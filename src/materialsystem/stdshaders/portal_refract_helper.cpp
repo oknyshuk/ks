@@ -3,7 +3,6 @@
 
 import ks.math.vmatrix;
 import ks.platform;
-import ks.simd;
 #include "BaseVSShader.h"
 import std;
 #include "portal_refract_helper.h"
@@ -103,7 +102,7 @@ void DrawPortalRefract( CBaseVSShader *pShader, IMaterialVar** params,
 		bool bShaderSRGBRead = false;
 
 		// Pixel Shader
-		if( g_pHardwareConfig->SupportsPixelShaders_2_b() || g_pHardwareConfig->ShouldAlwaysUseShaderModel2bShaders() ) // Always send OpenGL / Posix down this path
+		if( g_pHardwareConfig->SupportsPixelShaders_2_b() )
 		{
 			DECLARE_STATIC_PIXEL_SHADER( portal_refract_ps20b );
 			SET_STATIC_PIXEL_SHADER_COMBO( STAGE, nStage );
@@ -190,7 +189,7 @@ void DrawPortalRefract( CBaseVSShader *pShader, IMaterialVar** params,
 		}
 
 		// Set Pixel Shader Combos
-		if( g_pHardwareConfig->SupportsPixelShaders_2_b() || g_pHardwareConfig->ShouldAlwaysUseShaderModel2bShaders() ) // Always send OpenGL / Posix down this path
+		if( g_pHardwareConfig->SupportsPixelShaders_2_b() )
 		{
 			DECLARE_DYNAMIC_PIXEL_SHADER( portal_refract_ps20b );
 			SET_DYNAMIC_PIXEL_SHADER_COMBO( D_NVIDIA_STEREO, bNvidiaStereoActiveThisFrame );

@@ -15,6 +15,7 @@ import ks.math.vector;
 import ks.platform;
 import ks.simd;
 #include "particles/particles.h"
+#include "particle_operator_kinds.h"
 
 extern int g_nParticle_Multiplier;
 
@@ -31,186 +32,168 @@ struct InstantaneousEmitterContext_t
 	bool  m_bOn;
 };
 
-class C_OP_InstantaneousEmitter : public CParticleOperatorInstance
+uint32 C_OP_InstantaneousEmitter::GetWrittenAttributes_Impl( void ) const
 {
-	DECLARE_PARTICLE_OPERATOR( C_OP_InstantaneousEmitter );
+	return PARTICLE_ATTRIBUTE_CREATION_TIME_MASK;
+}
 
-	uint32 GetWrittenAttributes( void ) const
+uint32 C_OP_InstantaneousEmitter::GetReadAttributes_Impl( void ) const
+{
+	return 0;
+}
+
+uint64 C_OP_InstantaneousEmitter::GetReadControlPointMask_Impl() const
+{
+	uint64 nMask = 0;
+	if ( m_nScaleControlPoint >= 0 )
+		nMask |= ( 1ULL << m_nScaleControlPoint );
+	if ( m_nSnapshotControlPoint >= 0 )
+		nMask |= ( 1ULL << m_nSnapshotControlPoint );
+	return nMask;
+}
+
+uint64 C_OP_InstantaneousEmitter::GetNonPositionalControlPointMask_Impl() const
+{
+	if ( m_nScaleControlPoint >= 0 )
+		return ( 1ULL << m_nScaleControlPoint );
+	return 0; 
+}
+
+void C_OP_InstantaneousEmitter::InitParams_Impl( CParticleSystemDefinition *pDef )
+{
+	if ( ( m_nMinParticlesToEmit >= 0 ) && ( m_nMinParticlesToEmit > m_nParticlesToEmit ) )
 	{
-		return PARTICLE_ATTRIBUTE_CREATION_TIME_MASK;
+		V_swap( m_nParticlesToEmit, m_nMinParticlesToEmit );
 	}
-
-	uint32 GetReadAttributes( void ) const
+	if ( m_nMaxEmittedPerFrame < 0 )
 	{
-		return 0;
+		m_nMaxEmittedPerFrame = std::min( pDef->m_nMaxParticles, MAX_PARTICLES_IN_A_SYSTEM );
 	}
+	m_nScaleControlPointField = clamp( m_nScaleControlPointField, 0, 2 );
+	m_nScaleControlPoint      = clamp( m_nScaleControlPoint,    -1, MAX_PARTICLE_CONTROL_POINTS );
+	m_nSnapshotControlPoint   = clamp( m_nSnapshotControlPoint, -1, MAX_PARTICLE_CONTROL_POINTS );
+}
 
-	uint64 GetReadControlPointMask() const 
+void C_OP_InstantaneousEmitter::StopEmission_Impl( CParticleCollection *pParticles, void *pContext, bool bInfiniteOnly ) const
+{
+	InstantaneousEmitterContext_t *pCtx = reinterpret_cast<InstantaneousEmitterContext_t *>( pContext );
+	if ( !bInfiniteOnly )
 	{
-		uint64 nMask = 0;
-		if ( m_nScaleControlPoint >= 0 )
-			nMask |= ( 1ULL << m_nScaleControlPoint );
-		if ( m_nSnapshotControlPoint >= 0 )
-			nMask |= ( 1ULL << m_nSnapshotControlPoint );
-		return nMask;
+		pCtx->m_bOn = false;
 	}
+}
 
-	uint64 GetNonPositionalControlPointMask() const
+void C_OP_InstantaneousEmitter::StartEmission_Impl( CParticleCollection *pParticles, void *pContext, bool bInfiniteOnly ) const
+{
+	InstantaneousEmitterContext_t *pCtx = reinterpret_cast<InstantaneousEmitterContext_t *>( pContext );
+	if ( !bInfiniteOnly )
 	{
-		if ( m_nScaleControlPoint >= 0 )
-			return ( 1ULL << m_nScaleControlPoint );
-		return 0; 
-	}
-
-	uint32 Emit( CParticleCollection *pParticles, float flCurStrength, 
-						 void *pContext ) const;
-
-	// unpack structure will be applied by creator. add extra initialization needed here
-	void InitParams( CParticleSystemDefinition *pDef )
-	{
-		if ( ( m_nMinParticlesToEmit >= 0 ) && ( m_nMinParticlesToEmit > m_nParticlesToEmit ) )
-		{
-			V_swap( m_nParticlesToEmit, m_nMinParticlesToEmit );
-		}
-		if ( m_nMaxEmittedPerFrame < 0 )
-		{
-			m_nMaxEmittedPerFrame = std::min( pDef->m_nMaxParticles, MAX_PARTICLES_IN_A_SYSTEM );
-		}
-		m_nScaleControlPointField = clamp( m_nScaleControlPointField, 0, 2 );
-		m_nScaleControlPoint      = clamp( m_nScaleControlPoint,    -1, MAX_PARTICLE_CONTROL_POINTS );
-		m_nSnapshotControlPoint   = clamp( m_nSnapshotControlPoint, -1, MAX_PARTICLE_CONTROL_POINTS );
-	}
-
-	void StopEmission( CParticleCollection *pParticles, void *pContext, bool bInfiniteOnly ) const
-	{
-		InstantaneousEmitterContext_t *pCtx = reinterpret_cast<InstantaneousEmitterContext_t *>( pContext );
-		if ( !bInfiniteOnly )
-		{
-			pCtx->m_bOn = false;
-		}
-	}
-
-	void StartEmission( CParticleCollection *pParticles, void *pContext, bool bInfiniteOnly ) const
-	{
-		InstantaneousEmitterContext_t *pCtx = reinterpret_cast<InstantaneousEmitterContext_t *>( pContext );
-		if ( !bInfiniteOnly )
-		{
-			// Recompute the number of particles to emit (control points may have changed) - this will reset the remaining particle count:
-			UpdateActualParticlesToEmit( pParticles, pCtx, true );
-			SkipToTime( pParticles->m_flCurTime, pParticles, pCtx );
-			pCtx->m_bOn = true;
-		}
-	}
-
-	// Called when the SFM wants to skip forward in time
-	void SkipToTime( float flTime, CParticleCollection *pParticles, void *pContext ) const
-	{
-		// NOTE: This is a bit of a hack. We're saying that if we're skipping more than two seconds, that we're
-		//		 probably not going to bother emitting at all.  Really, this would have to know the maximum 
-		//		 lifetime of the child particles and only skip if past that.
-
-		InstantaneousEmitterContext_t *pCtx = reinterpret_cast<InstantaneousEmitterContext_t *>( pContext );
-		float flStartTime = m_flStartTime + pCtx->m_flTimeOffset;
-		if ( flTime > ( flStartTime + 2.0f ) )
-		{
-			pCtx->m_bOn = false;
-		}
-	}
-
-	void InitializeContextData( CParticleCollection *pParticles, void *pContext ) const
-	{
-		InstantaneousEmitterContext_t *pCtx = reinterpret_cast<InstantaneousEmitterContext_t *>( pContext );
-		// Compute the desired number of particles to emit
-		if ( m_nMinParticlesToEmit >= 0 )
-		{
-			pCtx->m_StartingParticlesToEmit = pParticles->RandomInt( m_nMinParticlesToEmit, m_nParticlesToEmit );
-		}
-		else
-		{
-			pCtx->m_StartingParticlesToEmit = m_nParticlesToEmit;
-		}
-		// Start with that many particles 'remaining to emit'
-		pCtx->m_nRemainingParticles = pCtx->m_StartingParticlesToEmit;
-		// Later, when we can access control points, we may modify the number of particles to emit
-		pCtx->m_bComputedActualParticlesToEmit = false;
-		pCtx->m_flTimeOffset = 0.0f;
-		pCtx->m_bOn = true;
-
-		if ( m_flStartTimeMax > 0 )
-			pCtx->m_flRandomStartTime = pParticles->RandomFloat( m_flStartTime, m_flStartTimeMax );
-		else
-			pCtx->m_flRandomStartTime = m_flStartTime;
-
-	}
-
-	void Restart( CParticleCollection *pParticles, void *pContext )
-	{
-		InstantaneousEmitterContext_t *pCtx = reinterpret_cast<InstantaneousEmitterContext_t *>( pContext );
 		// Recompute the number of particles to emit (control points may have changed) - this will reset the remaining particle count:
 		UpdateActualParticlesToEmit( pParticles, pCtx, true );
-		pCtx->m_flTimeOffset = pParticles->m_flCurTime;
+		SkipToTime( pParticles->m_flCurTime, pParticles, pCtx );
 		pCtx->m_bOn = true;
-		if ( m_flStartTimeMax > 0 )
-			pCtx->m_flRandomStartTime = pParticles->RandomFloat( m_flStartTime, m_flStartTimeMax );
+	}
+}
+
+void C_OP_InstantaneousEmitter::SkipToTime_Impl( float flTime, CParticleCollection *pParticles, void *pContext ) const
+{
+	// NOTE: This is a bit of a hack. We're saying that if we're skipping more than two seconds, that we're
+	//		 probably not going to bother emitting at all.  Really, this would have to know the maximum 
+	//		 lifetime of the child particles and only skip if past that.
+
+	InstantaneousEmitterContext_t *pCtx = reinterpret_cast<InstantaneousEmitterContext_t *>( pContext );
+	float flStartTime = m_flStartTime + pCtx->m_flTimeOffset;
+	if ( flTime > ( flStartTime + 2.0f ) )
+	{
+		pCtx->m_bOn = false;
+	}
+}
+
+void C_OP_InstantaneousEmitter::InitializeContextData_Impl( CParticleCollection *pParticles, void *pContext ) const
+{
+	InstantaneousEmitterContext_t *pCtx = reinterpret_cast<InstantaneousEmitterContext_t *>( pContext );
+	// Compute the desired number of particles to emit
+	if ( m_nMinParticlesToEmit >= 0 )
+	{
+		pCtx->m_StartingParticlesToEmit = pParticles->RandomInt( m_nMinParticlesToEmit, m_nParticlesToEmit );
+	}
+	else
+	{
+		pCtx->m_StartingParticlesToEmit = m_nParticlesToEmit;
+	}
+	// Start with that many particles 'remaining to emit'
+	pCtx->m_nRemainingParticles = pCtx->m_StartingParticlesToEmit;
+	// Later, when we can access control points, we may modify the number of particles to emit
+	pCtx->m_bComputedActualParticlesToEmit = false;
+	pCtx->m_flTimeOffset = 0.0f;
+	pCtx->m_bOn = true;
+
+	if ( m_flStartTimeMax > 0 )
+		pCtx->m_flRandomStartTime = pParticles->RandomFloat( m_flStartTime, m_flStartTimeMax );
+	else
+		pCtx->m_flRandomStartTime = m_flStartTime;
+
+}
+
+void C_OP_InstantaneousEmitter::Restart_Impl( CParticleCollection *pParticles, void *pContext )
+{
+	InstantaneousEmitterContext_t *pCtx = reinterpret_cast<InstantaneousEmitterContext_t *>( pContext );
+	// Recompute the number of particles to emit (control points may have changed) - this will reset the remaining particle count:
+	UpdateActualParticlesToEmit( pParticles, pCtx, true );
+	pCtx->m_flTimeOffset = pParticles->m_flCurTime;
+	pCtx->m_bOn = true;
+	if ( m_flStartTimeMax > 0 )
+		pCtx->m_flRandomStartTime = pParticles->RandomFloat( m_flStartTime, m_flStartTimeMax );
+	else
+		pCtx->m_flRandomStartTime = m_flStartTime;
+}
+
+std::size_t C_OP_InstantaneousEmitter::GetRequiredContextBytes_Impl( void ) const
+{
+	return sizeof( InstantaneousEmitterContext_t );
+}
+
+bool C_OP_InstantaneousEmitter::MayCreateMoreParticles_Impl( CParticleCollection const *pParticles, void *pContext ) const
+{
+	InstantaneousEmitterContext_t *pCtx = reinterpret_cast<InstantaneousEmitterContext_t *>( pContext );
+	return ( pCtx->m_bOn && (pCtx->m_nRemainingParticles > 0) );
+}
+
+void C_OP_InstantaneousEmitter::UpdateActualParticlesToEmit( CParticleCollection *pParticles, InstantaneousEmitterContext_t *pCtx, bool bForceUpdate ) const
+{
+	if ( !bForceUpdate && pCtx->m_bComputedActualParticlesToEmit )
+		return; // Already initted
+
+	int nActualParticlesToEmit = pCtx->m_StartingParticlesToEmit;
+	if ( m_nSnapshotControlPoint >= 0 )
+	{
+		// Optionally override the number of particles to emit with the size a CP-attached Snapshot (can't do this at Init time)
+		// NOTE: this causes m_nScaleControlPoint to be ignored
+		CParticleSnapshot *pSnapshot = pParticles->GetControlPointSnapshot( m_nSnapshotControlPoint );
+		if ( pSnapshot )
+		{
+			nActualParticlesToEmit = pSnapshot->NumCols(); // TODO: may want to add a NumParticles() accessor, for snapshots w/ multi-dimensional data
+		}
+	}
+	else if ( m_nScaleControlPoint >= 0 )
+	{
+		Vector vecScale;
+		float flStartTime = m_flStartTime + pCtx->m_flTimeOffset;
+		if ( ( flStartTime <= pParticles->m_flCurTime ) && ( flStartTime >= pParticles->m_flCurTime - pParticles->m_flPreviousDt ) )
+		{
+			pParticles->GetControlPointAtTime( m_nScaleControlPoint, flStartTime, &vecScale );
+		}
 		else
-			pCtx->m_flRandomStartTime = m_flStartTime;
-	}
-
-	std::size_t GetRequiredContextBytes( void ) const
-	{
-		return sizeof( InstantaneousEmitterContext_t );
-	}
-
-	bool MayCreateMoreParticles( CParticleCollection const *pParticles, void *pContext ) const
-	{
-		InstantaneousEmitterContext_t *pCtx = reinterpret_cast<InstantaneousEmitterContext_t *>( pContext );
-		return ( pCtx->m_bOn && (pCtx->m_nRemainingParticles > 0) );
-	}
-
-	void UpdateActualParticlesToEmit( CParticleCollection *pParticles, InstantaneousEmitterContext_t *pCtx, bool bForceUpdate = false ) const
-	{
-		if ( !bForceUpdate && pCtx->m_bComputedActualParticlesToEmit )
-			return; // Already initted
-
-		int nActualParticlesToEmit = pCtx->m_StartingParticlesToEmit;
-		if ( m_nSnapshotControlPoint >= 0 )
 		{
-			// Optionally override the number of particles to emit with the size a CP-attached Snapshot (can't do this at Init time)
-			// NOTE: this causes m_nScaleControlPoint to be ignored
-			CParticleSnapshot *pSnapshot = pParticles->GetControlPointSnapshot( m_nSnapshotControlPoint );
-			if ( pSnapshot )
-			{
-				nActualParticlesToEmit = pSnapshot->NumCols(); // TODO: may want to add a NumParticles() accessor, for snapshots w/ multi-dimensional data
-			}
+			pParticles->GetControlPointAtPrevTime( m_nScaleControlPoint, &vecScale );
 		}
-		else if ( m_nScaleControlPoint >= 0 )
-		{
-			Vector vecScale;
-			float flStartTime = m_flStartTime + pCtx->m_flTimeOffset;
-			if ( ( flStartTime <= pParticles->m_flCurTime ) && ( flStartTime >= pParticles->m_flCurTime - pParticles->m_flPreviousDt ) )
-			{
-				pParticles->GetControlPointAtTime( m_nScaleControlPoint, flStartTime, &vecScale );
-			}
-			else
-			{
-				pParticles->GetControlPointAtPrevTime( m_nScaleControlPoint, &vecScale );
-			}
 
-			nActualParticlesToEmit = pCtx->m_StartingParticlesToEmit * vecScale[m_nScaleControlPointField];
-		}
-		pCtx->m_nRemainingParticles = std::max( 0, nActualParticlesToEmit );
-		pCtx->m_bComputedActualParticlesToEmit = true;
+		nActualParticlesToEmit = pCtx->m_StartingParticlesToEmit * vecScale[m_nScaleControlPointField];
 	}
+	pCtx->m_nRemainingParticles = std::max( 0, nActualParticlesToEmit );
+	pCtx->m_bComputedActualParticlesToEmit = true;
+}
 
-	int m_nParticlesToEmit;
-	int m_nMinParticlesToEmit;
-	float m_flStartTime;
-	float m_flStartTimeMax;
-	int m_nMaxEmittedPerFrame;
-	int m_nScaleControlPoint;
-	int m_nScaleControlPointField;
-	int m_nSnapshotControlPoint;
-};
 
 DEFINE_PARTICLE_OPERATOR( C_OP_InstantaneousEmitter, "emit_instantaneously", OPERATOR_GENERIC );
 
@@ -226,7 +209,7 @@ BEGIN_PARTICLE_OPERATOR_UNPACK( C_OP_InstantaneousEmitter )
 END_PARTICLE_OPERATOR_UNPACK( C_OP_InstantaneousEmitter )
 
 
-uint32 C_OP_InstantaneousEmitter::Emit( CParticleCollection *pParticles, float flCurStrength, 
+uint32 C_OP_InstantaneousEmitter::Emit_Impl( CParticleCollection *pParticles, float flCurStrength, 
 										void *pContext ) const
 {
 	InstantaneousEmitterContext_t *pCtx = reinterpret_cast<InstantaneousEmitterContext_t *>( pContext );
@@ -284,236 +267,217 @@ struct ContinuousEmitterContext_t
 bool g_bDontMakeSkipToTimeTakeForever = false;
 
 
-class C_OP_ContinuousEmitter : public CParticleOperatorInstance
+uint32 C_OP_ContinuousEmitter::GetWrittenAttributes_Impl( void ) const
 {
-	DECLARE_PARTICLE_OPERATOR( C_OP_ContinuousEmitter );
+	return PARTICLE_ATTRIBUTE_CREATION_TIME_MASK;
+}
 
-	uint32 GetWrittenAttributes( void ) const
+uint32 C_OP_ContinuousEmitter::GetReadAttributes_Impl( void ) const
+{
+	return 0;
+}
+
+uint64 C_OP_ContinuousEmitter::GetReadControlPointMask_Impl() const
+{
+	if ( m_nScaleControlPoint >= 0 )
+		return ( 1ULL << m_nScaleControlPoint );
+	return 0; 
+}
+
+uint64 C_OP_ContinuousEmitter::GetNonPositionalControlPointMask_Impl() const
+{
+	if ( m_nScaleControlPoint >= 0 )
+		return ( 1ULL << m_nScaleControlPoint );
+	return 0; 
+}
+
+void C_OP_ContinuousEmitter::InitParams_Impl( CParticleSystemDefinition *pDef )
+{
+	if ( m_flEmitRate < 0.0f )
 	{
-		return PARTICLE_ATTRIBUTE_CREATION_TIME_MASK;
+		m_flEmitRate = 0.0f;
 	}
-
-	uint32 GetReadAttributes( void ) const
+	if ( m_flEmissionDuration < 0.0f )
 	{
-		return 0;
+		m_flEmissionDuration = 0.0f;
 	}
+	m_flEmitRate *= g_nParticle_Multiplier;
+}
 
-	uint64 GetReadControlPointMask() const 
+bool C_OP_ContinuousEmitter::IsInfinitelyEmitting() const
+{
+	return ( m_flEmissionDuration == 0.0f );
+}
+
+void C_OP_ContinuousEmitter::StopEmission_Impl( CParticleCollection *pParticles, void *pContext, bool bInfiniteOnly ) const
+{
+	ContinuousEmitterContext_t *pCtx = reinterpret_cast<ContinuousEmitterContext_t *>( pContext );
+	if ( !bInfiniteOnly || IsInfinitelyEmitting() )
 	{
-		if ( m_nScaleControlPoint >= 0 )
-			return ( 1ULL << m_nScaleControlPoint );
-		return 0; 
+		pCtx->m_bOn = false;
 	}
+}
 
-	uint64 GetNonPositionalControlPointMask() const
+void C_OP_ContinuousEmitter::StartEmission_Impl( CParticleCollection *pParticles, void *pContext, bool bInfiniteOnly ) const
+{
+	ContinuousEmitterContext_t *pCtx = reinterpret_cast<ContinuousEmitterContext_t *>( pContext );
+	if ( !bInfiniteOnly || IsInfinitelyEmitting() )
 	{
-		if ( m_nScaleControlPoint >= 0 )
-			return ( 1ULL << m_nScaleControlPoint );
-		return 0; 
+		pCtx->m_bOn = true;
+		SkipToTime( pParticles->m_flCurTime, pParticles, pCtx );
 	}
+}
 
-	void InitParams( CParticleSystemDefinition *pDef )
-	{
-		if ( m_flEmitRate < 0.0f )
-		{
-			m_flEmitRate = 0.0f;
-		}
-		if ( m_flEmissionDuration < 0.0f )
-		{
-			m_flEmissionDuration = 0.0f;
-		}
-		m_flEmitRate *= g_nParticle_Multiplier;
-	}
+void C_OP_ContinuousEmitter::InitializeContextData_Impl( CParticleCollection *pParticles, void *pContext ) const
+{
+	ContinuousEmitterContext_t *pCtx = reinterpret_cast<ContinuousEmitterContext_t *>( pContext );
+	pCtx->m_flNextEmitTime = m_flStartTime;
+	pCtx->m_flTotalActualParticlesSoFar = 0.0f;
+	pCtx->m_nTotalEmittedSoFar = 0;
+	pCtx->m_flTimeOffset = 0.0f;
+	pCtx->m_bOn = true;
+}
 
-	uint32 Emit( CParticleCollection *pParticles, float flCurStrength,
-						 void *pContext ) const ;
-
-	inline bool IsInfinitelyEmitting() const
-	{
-		return ( m_flEmissionDuration == 0.0f );
-	}
-
-	void StopEmission( CParticleCollection *pParticles, void *pContext, bool bInfiniteOnly ) const
+void C_OP_ContinuousEmitter::Restart_Impl( CParticleCollection *pParticles, void *pContext )
+{
+	if ( !IsInfinitelyEmitting() )
 	{
 		ContinuousEmitterContext_t *pCtx = reinterpret_cast<ContinuousEmitterContext_t *>( pContext );
-		if ( !bInfiniteOnly || IsInfinitelyEmitting() )
-		{
-			pCtx->m_bOn = false;
-		}
-	}
-	void StartEmission( CParticleCollection *pParticles, void *pContext, bool bInfiniteOnly ) const
-	{
-		ContinuousEmitterContext_t *pCtx = reinterpret_cast<ContinuousEmitterContext_t *>( pContext );
-		if ( !bInfiniteOnly || IsInfinitelyEmitting() )
-		{
-			pCtx->m_bOn = true;
-			SkipToTime( pParticles->m_flCurTime, pParticles, pCtx );
-		}
-	}
-
-	void InitializeContextData( CParticleCollection *pParticles, void *pContext ) const
-	{
-		ContinuousEmitterContext_t *pCtx = reinterpret_cast<ContinuousEmitterContext_t *>( pContext );
-		pCtx->m_flNextEmitTime = m_flStartTime;
+		pCtx->m_flNextEmitTime = pParticles->m_flCurTime + m_flStartTime;
 		pCtx->m_flTotalActualParticlesSoFar = 0.0f;
 		pCtx->m_nTotalEmittedSoFar = 0;
-		pCtx->m_flTimeOffset = 0.0f;
-		pCtx->m_bOn = true;
+		pCtx->m_flTimeOffset = pParticles->m_flCurTime;
+	}
+}
+
+void C_OP_ContinuousEmitter::SkipToTime_Impl( float flTime, CParticleCollection *pParticles, void *pContext ) const
+{
+	ContinuousEmitterContext_t *pCtx = reinterpret_cast<ContinuousEmitterContext_t *>( pContext );
+	float flStartTime = m_flStartTime + pCtx->m_flTimeOffset;
+	if ( flTime <= flStartTime )
+		return;
+
+	if ( m_bInitFromKilledParentParticles ) // Only emit when parent particles die
+		return;
+
+	float flControlPointScale = pParticles->GetHighestControlPoint();
+	flControlPointScale *= m_flEmissionScale;
+
+	float flEmissionRate = m_flEmitRate;
+
+	float flEmitStrength;
+	if ( pParticles->CheckIfOperatorShouldRun( this, &flEmitStrength ) )
+	{
+		flEmissionRate *= flEmitStrength;
 	}
 
-	void Restart( CParticleCollection *pParticles, void *pContext )
+	if ( ( m_nScaleControlPoint >= 0 ) )
 	{
-		if ( !IsInfinitelyEmitting() )
+		Vector vecScale;
+		pParticles->GetControlPointAtTime( m_nScaleControlPoint, pParticles->m_flCurTime, &vecScale );
+		float flScale = vecScale[m_nScaleControlPointField];
+		contract_assert( flScale >= 0.0f );
+		flEmissionRate *= std::max( 0.0f, flScale );
+	}
+
+	if ( flControlPointScale != 0.0f )
+	{
+		flEmissionRate *= flControlPointScale;
+	}
+
+	float flPrevDrawTime = pParticles->m_flCurTime - flTime;
+	float flCurrDrawTime = pParticles->m_flCurTime;
+
+	if ( !IsInfinitelyEmitting() )
+	{
+		if ( flPrevDrawTime < flStartTime )
 		{
-			ContinuousEmitterContext_t *pCtx = reinterpret_cast<ContinuousEmitterContext_t *>( pContext );
-			pCtx->m_flNextEmitTime = pParticles->m_flCurTime + m_flStartTime;
-			pCtx->m_flTotalActualParticlesSoFar = 0.0f;
-			pCtx->m_nTotalEmittedSoFar = 0;
-			pCtx->m_flTimeOffset = pParticles->m_flCurTime;
+			flPrevDrawTime = flStartTime;
 		}
+		//if ( flCurrDrawTime > flStartTime + m_flEmissionDuration )
+		//{
+		//	flCurrDrawTime = flStartTime + m_flEmissionDuration;
+		//}
 	}
-
-	// Called when the SFM wants to skip forward in time
-	// Currently hacked for save/load pre-sim - correct solution is to serialize rather 
-	// than skip-to-time and simulate
-	void SkipToTime( float flTime, CParticleCollection *pParticles, void *pContext ) const
-	{
-		ContinuousEmitterContext_t *pCtx = reinterpret_cast<ContinuousEmitterContext_t *>( pContext );
-		float flStartTime = m_flStartTime + pCtx->m_flTimeOffset;
-		if ( flTime <= flStartTime )
-			return;
+	float flDeltaTime = flCurrDrawTime - flPrevDrawTime;
+	flDeltaTime = fpmin (flDeltaTime, 4.0f);
+	flPrevDrawTime = flCurrDrawTime - flDeltaTime;
+	//disabled for now
+	pCtx->m_flTotalActualParticlesSoFar = flDeltaTime * flEmissionRate;
 	
-		if ( m_bInitFromKilledParentParticles ) // Only emit when parent particles die
-			return;
+
+	//if ( !IsInfinitelyEmitting() )
+	//	pCtx->m_flTotalActualParticlesSoFar = min( pCtx->m_ActualParticlesToEmit, pCtx->m_flTotalActualParticlesSoFar );
+	pCtx->m_nTotalEmittedSoFar = 0;
+	//simulate a bunch
+	int nActualParticlesToEmit = std::floor (pCtx->m_flTotalActualParticlesSoFar);
+	int nStartParticle = pParticles->m_nActiveParticles;
+
+	if ( pParticles->m_nMaxAllowedParticles < nStartParticle + nActualParticlesToEmit )
+	{
+		nActualParticlesToEmit = pParticles->m_nMaxAllowedParticles - nStartParticle;
+	}
+
+	pParticles->SetNActiveParticles( nActualParticlesToEmit + pParticles->m_nActiveParticles );
 	
-		float flControlPointScale = pParticles->GetHighestControlPoint();
-		flControlPointScale *= m_flEmissionScale;
+	float flTimeStampStep = ( flDeltaTime ) / ( nActualParticlesToEmit );
+	float flTimeStep = flPrevDrawTime + flTimeStampStep;
 
-		float flEmissionRate = m_flEmitRate;
-	
-		float flEmitStrength;
-		if ( pParticles->CheckIfOperatorShouldRun( this, &flEmitStrength ) )
-		{
-			flEmissionRate *= flEmitStrength;
-		}
-
-		if ( ( m_nScaleControlPoint >= 0 ) )
-		{
-			Vector vecScale;
-			pParticles->GetControlPointAtTime( m_nScaleControlPoint, pParticles->m_flCurTime, &vecScale );
-			float flScale = vecScale[m_nScaleControlPointField];
-			contract_assert( flScale >= 0.0f );
-			flEmissionRate *= std::max( 0.0f, flScale );
-		}
-
-		if ( flControlPointScale != 0.0f )
-		{
-			flEmissionRate *= flControlPointScale;
-		}
-
-		float flPrevDrawTime = pParticles->m_flCurTime - flTime;
-		float flCurrDrawTime = pParticles->m_flCurTime;
-
-		if ( !IsInfinitelyEmitting() )
-		{
-			if ( flPrevDrawTime < flStartTime )
-			{
-				flPrevDrawTime = flStartTime;
-			}
-			//if ( flCurrDrawTime > flStartTime + m_flEmissionDuration )
-			//{
-			//	flCurrDrawTime = flStartTime + m_flEmissionDuration;
-			//}
-		}
-		float flDeltaTime = flCurrDrawTime - flPrevDrawTime;
-		flDeltaTime = fpmin (flDeltaTime, 4.0f);
-		flPrevDrawTime = flCurrDrawTime - flDeltaTime;
-		//disabled for now
-		pCtx->m_flTotalActualParticlesSoFar = flDeltaTime * flEmissionRate;
-		
-
-		//if ( !IsInfinitelyEmitting() )
-		//	pCtx->m_flTotalActualParticlesSoFar = min( pCtx->m_ActualParticlesToEmit, pCtx->m_flTotalActualParticlesSoFar );
-		pCtx->m_nTotalEmittedSoFar = 0;
-		//simulate a bunch
-		int nActualParticlesToEmit = std::floor (pCtx->m_flTotalActualParticlesSoFar);
-		int nStartParticle = pParticles->m_nActiveParticles;
-
-		if ( pParticles->m_nMaxAllowedParticles < nStartParticle + nActualParticlesToEmit )
-		{
-			nActualParticlesToEmit = pParticles->m_nMaxAllowedParticles - nStartParticle;
-		}
-
-		pParticles->SetNActiveParticles( nActualParticlesToEmit + pParticles->m_nActiveParticles );
-		
-		float flTimeStampStep = ( flDeltaTime ) / ( nActualParticlesToEmit );
-		float flTimeStep = flPrevDrawTime + flTimeStampStep;
-
-		// Set the particle creation time to the exact sub-frame particle emission time
-		// !! speed!! do sse init here
-		for( int i = nStartParticle; i < nStartParticle + nActualParticlesToEmit; i++ )
-		{
-			float *pTimeStamp = pParticles->GetFloatAttributePtrForWrite( PARTICLE_ATTRIBUTE_CREATION_TIME, i );
-			flTimeStep = std::min( flTimeStep, flCurrDrawTime );
-			*pTimeStamp = flTimeStep;
-			flTimeStep += flTimeStampStep;
-		}
-
-		if ( !g_bDontMakeSkipToTimeTakeForever )
-		{
-			flPrevDrawTime = std::max( flPrevDrawTime, flCurrDrawTime - pParticles->m_pDef->m_flNoDrawTimeToGoToSleep );
-			pParticles->m_flCurTime = flPrevDrawTime;
-			pParticles->m_fl4CurTime = ReplicateX4( flPrevDrawTime );
-			pParticles->m_flTargetDrawTime = flPrevDrawTime;
-			for( float i = flPrevDrawTime; i < flCurrDrawTime; i += 0.1 )
-			{
-				pParticles->Simulate( .1 );
-			}
-		}
-	}
-
-	std::size_t GetRequiredContextBytes( void ) const
+	// Set the particle creation time to the exact sub-frame particle emission time
+	// !! speed!! do sse init here
+	for( int i = nStartParticle; i < nStartParticle + nActualParticlesToEmit; i++ )
 	{
-		return sizeof( ContinuousEmitterContext_t );
+		float *pTimeStamp = pParticles->GetFloatAttributePtrForWrite( PARTICLE_ATTRIBUTE_CREATION_TIME, i );
+		flTimeStep = std::min( flTimeStep, flCurrDrawTime );
+		*pTimeStamp = flTimeStep;
+		flTimeStep += flTimeStampStep;
 	}
 
-	bool MayCreateMoreParticles( CParticleCollection const *pParticles, void *pContext ) const
+	if ( !g_bDontMakeSkipToTimeTakeForever )
 	{
-		ContinuousEmitterContext_t *pCtx = reinterpret_cast<ContinuousEmitterContext_t *>( pContext );
-		if ( !pCtx->m_bOn )
-			return false;
-
-		if ( m_bInitFromKilledParentParticles ) // We only emit when parent particles die, so defer to what the parent returns from MayCreateMoreParticles
-			return false;
-
-		if ( m_flEmitRate <= 0.0f )
-			return false;
-
-		float flStartTime = m_flStartTime + pCtx->m_flTimeOffset;
-		if ( m_flEmissionDuration != 0.0f && ( pParticles->m_flCurTime - pParticles->m_flDt ) > ( flStartTime + m_flEmissionDuration ) )
-			return false;
-
-		return true;
+		flPrevDrawTime = std::max( flPrevDrawTime, flCurrDrawTime - pParticles->m_pDef->m_flNoDrawTimeToGoToSleep );
+		pParticles->m_flCurTime = flPrevDrawTime;
+		pParticles->m_fl4CurTime = ReplicateX4( flPrevDrawTime );
+		pParticles->m_flTargetDrawTime = flPrevDrawTime;
+		for( float i = flPrevDrawTime; i < flCurrDrawTime; i += 0.1 )
+		{
+			pParticles->Simulate( .1 );
+		}
 	}
+}
 
-	bool ShouldRun( bool bApplyingParentKillList ) const
-	{
-		if ( m_bInitFromKilledParentParticles )
-			return bApplyingParentKillList;
-		else
-			return !bApplyingParentKillList;
-	}
+std::size_t C_OP_ContinuousEmitter::GetRequiredContextBytes_Impl( void ) const
+{
+	return sizeof( ContinuousEmitterContext_t );
+}
 
-	float m_flEmissionDuration;
-	float m_flStartTime;
-	float m_flEmitRate;
-	float m_flTimePerEmission;
-	float m_flEmissionScale;
-	int	  m_nScaleControlPoint;
-	int   m_nScaleControlPointField;
-	bool  m_bScalePerParticle;
-	bool  m_bInitFromKilledParentParticles;
-};
+bool C_OP_ContinuousEmitter::MayCreateMoreParticles_Impl( CParticleCollection const *pParticles, void *pContext ) const
+{
+	ContinuousEmitterContext_t *pCtx = reinterpret_cast<ContinuousEmitterContext_t *>( pContext );
+	if ( !pCtx->m_bOn )
+		return false;
+
+	if ( m_bInitFromKilledParentParticles ) // We only emit when parent particles die, so defer to what the parent returns from MayCreateMoreParticles
+		return false;
+
+	if ( m_flEmitRate <= 0.0f )
+		return false;
+
+	float flStartTime = m_flStartTime + pCtx->m_flTimeOffset;
+	if ( m_flEmissionDuration != 0.0f && ( pParticles->m_flCurTime - pParticles->m_flDt ) > ( flStartTime + m_flEmissionDuration ) )
+		return false;
+
+	return true;
+}
+
+bool C_OP_ContinuousEmitter::ShouldRun_Impl( bool bApplyingParentKillList ) const
+{
+	if ( m_bInitFromKilledParentParticles )
+		return bApplyingParentKillList;
+	else
+		return !bApplyingParentKillList;
+}
+
 
 DEFINE_PARTICLE_OPERATOR( C_OP_ContinuousEmitter, "emit_continuously", OPERATOR_GENERIC );
 
@@ -528,7 +492,7 @@ BEGIN_PARTICLE_OPERATOR_UNPACK( C_OP_ContinuousEmitter )
 	DMXELEMENT_UNPACK_FIELD( "emit particles for killed parent particles", "0", bool, m_bInitFromKilledParentParticles )
 END_PARTICLE_OPERATOR_UNPACK( C_OP_ContinuousEmitter )
 
-uint32 C_OP_ContinuousEmitter::Emit( CParticleCollection *pParticles, float flCurStrength,
+uint32 C_OP_ContinuousEmitter::Emit_Impl( CParticleCollection *pParticles, float flCurStrength,
 									 void *pContext ) const
 {
 	ContinuousEmitterContext_t *pCtx = reinterpret_cast<ContinuousEmitterContext_t *>( pContext );
@@ -595,7 +559,7 @@ uint32 C_OP_ContinuousEmitter::Emit( CParticleCollection *pParticles, float flCu
 
 			// Have we emitted all the particles we're going to emit?
 			// NOTE: Using C_OP_ContinuousEmitter:: avoids a virtual function call
-		if ( !C_OP_ContinuousEmitter::MayCreateMoreParticles( pParticles, pContext ) )
+		if ( !C_OP_ContinuousEmitter::MayCreateMoreParticles_Impl( pParticles, pContext ) )
 			return 0;
 
 		// determine our previous and current draw times and clamp them to start time and emission duration
@@ -671,136 +635,117 @@ struct NoiseEmitterContext_t
 	bool	m_bOn;
 };
 
-class C_OP_NoiseEmitter : public CParticleOperatorInstance
+uint32 C_OP_NoiseEmitter::GetWrittenAttributes_Impl( void ) const
 {
-	DECLARE_PARTICLE_OPERATOR( C_OP_NoiseEmitter );
+	return PARTICLE_ATTRIBUTE_CREATION_TIME_MASK;
+}
 
-	uint32 GetWrittenAttributes( void ) const
-	{
-		return PARTICLE_ATTRIBUTE_CREATION_TIME_MASK;
-	}
+uint32 C_OP_NoiseEmitter::GetReadAttributes_Impl( void ) const
+{
+	return 0;
+}
 
-	uint32 GetReadAttributes( void ) const
+void C_OP_NoiseEmitter::InitParams_Impl( CParticleSystemDefinition *pDef )
+{
+	if ( m_flEmissionDuration < 0.0f )
 	{
-		return 0;
+		m_flEmissionDuration = 0.0f;
 	}
+}
 
-	void InitParams( CParticleSystemDefinition *pDef )
-	{
-		if ( m_flEmissionDuration < 0.0f )
-		{
-			m_flEmissionDuration = 0.0f;
-		}
-	}
+bool C_OP_NoiseEmitter::IsInfinitelyEmitting() const
+{
+	return ( m_flEmissionDuration == 0.0f );
+}
 
-	uint32 Emit( CParticleCollection *pParticles, float flCurStrength,
-		void *pContext ) const ;
+void C_OP_NoiseEmitter::StopEmission_Impl( CParticleCollection *pParticles, void *pContext, bool bInfiniteOnly ) const
+{
+	NoiseEmitterContext_t *pCtx = reinterpret_cast<NoiseEmitterContext_t *>( pContext );
+	if ( !bInfiniteOnly || IsInfinitelyEmitting() )
+	{
+		pCtx->m_bOn = false;
+	}
+}
 
-	inline bool IsInfinitelyEmitting() const
+void C_OP_NoiseEmitter::StartEmission_Impl( CParticleCollection *pParticles, void *pContext, bool bInfiniteOnly ) const
+{
+	NoiseEmitterContext_t *pCtx = reinterpret_cast<NoiseEmitterContext_t *>( pContext );
+	if ( !bInfiniteOnly || IsInfinitelyEmitting() )
 	{
-		return ( m_flEmissionDuration == 0.0f );
-	}
-
-	void StopEmission( CParticleCollection *pParticles, void *pContext, bool bInfiniteOnly ) const
-	{
-		NoiseEmitterContext_t *pCtx = reinterpret_cast<NoiseEmitterContext_t *>( pContext );
-		if ( !bInfiniteOnly || IsInfinitelyEmitting() )
-		{
-			pCtx->m_bOn = false;
-		}
-	}
-	void StartEmission( CParticleCollection *pParticles, void *pContext, bool bInfiniteOnly ) const
-	{
-		NoiseEmitterContext_t *pCtx = reinterpret_cast<NoiseEmitterContext_t *>( pContext );
-		if ( !bInfiniteOnly || IsInfinitelyEmitting() )
-		{
-			pCtx->m_bOn = true;
-			SkipToTime( pParticles->m_flCurTime, pParticles, pCtx );
-		}
-	}
-	 
-	void InitializeContextData( CParticleCollection *pParticles, void *pContext ) const
-	{
-		NoiseEmitterContext_t *pCtx = reinterpret_cast<NoiseEmitterContext_t *>( pContext );
-		pCtx->m_flNextEmitTime = m_flStartTime;
-		pCtx->m_flTotalActualParticlesSoFar = 1.0f;
-		pCtx->m_nTotalEmittedSoFar = 0;
-		pCtx->m_flTimeOffset = 0.0f;
 		pCtx->m_bOn = true;
+		SkipToTime( pParticles->m_flCurTime, pParticles, pCtx );
 	}
+}
 
-	void Restart( CParticleCollection *pParticles, void *pContext )
-	{
-		if ( !IsInfinitelyEmitting() )
-		{
-			NoiseEmitterContext_t *pCtx = reinterpret_cast<NoiseEmitterContext_t *>( pContext );
-			pCtx->m_flNextEmitTime = m_flStartTime + pParticles->m_flCurTime;
-			pCtx->m_flTotalActualParticlesSoFar = 1.0f;
-			pCtx->m_nTotalEmittedSoFar = 0;
-			pCtx->m_flTimeOffset = pParticles->m_flCurTime;
-		}
-	}
+void C_OP_NoiseEmitter::InitializeContextData_Impl( CParticleCollection *pParticles, void *pContext ) const
+{
+	NoiseEmitterContext_t *pCtx = reinterpret_cast<NoiseEmitterContext_t *>( pContext );
+	pCtx->m_flNextEmitTime = m_flStartTime;
+	pCtx->m_flTotalActualParticlesSoFar = 1.0f;
+	pCtx->m_nTotalEmittedSoFar = 0;
+	pCtx->m_flTimeOffset = 0.0f;
+	pCtx->m_bOn = true;
+}
 
-	// Called when the SFM wants to skip forward in time
-	void SkipToTime( float flTime, CParticleCollection *pParticles, void *pContext ) const
+void C_OP_NoiseEmitter::Restart_Impl( CParticleCollection *pParticles, void *pContext )
+{
+	if ( !IsInfinitelyEmitting() )
 	{
 		NoiseEmitterContext_t *pCtx = reinterpret_cast<NoiseEmitterContext_t *>( pContext );
-		float flStartTime = m_flStartTime + pCtx->m_flTimeOffset;
-		if ( flTime <= flStartTime )
-			return;
-
-		float flControlPointScale = pParticles->GetHighestControlPoint();
-		flControlPointScale *= m_flEmissionScale;
-		float flEmissionRate = 1.0f;
-
-		float flEmitStrength;
-		if ( pParticles->CheckIfOperatorShouldRun( this, &flEmitStrength ) )
-		{
-			flEmissionRate *= flEmitStrength;
-		}
-
-		if ( flControlPointScale != 0.0f )
-		{
-			flEmissionRate *= flControlPointScale;
-		}
+		pCtx->m_flNextEmitTime = m_flStartTime + pParticles->m_flCurTime;
 		pCtx->m_flTotalActualParticlesSoFar = 1.0f;
-
-		//if ( !IsInfinitelyEmitting() )
-		//	pCtx->m_flTotalActualParticlesSoFar = min( pCtx->m_ActualParticlesToEmit, pCtx->m_flTotalActualParticlesSoFar );
 		pCtx->m_nTotalEmittedSoFar = 0;
-
+		pCtx->m_flTimeOffset = pParticles->m_flCurTime;
 	}
+}
 
-	std::size_t GetRequiredContextBytes( void ) const
+void C_OP_NoiseEmitter::SkipToTime_Impl( float flTime, CParticleCollection *pParticles, void *pContext ) const
+{
+	NoiseEmitterContext_t *pCtx = reinterpret_cast<NoiseEmitterContext_t *>( pContext );
+	float flStartTime = m_flStartTime + pCtx->m_flTimeOffset;
+	if ( flTime <= flStartTime )
+		return;
+
+	float flControlPointScale = pParticles->GetHighestControlPoint();
+	flControlPointScale *= m_flEmissionScale;
+	float flEmissionRate = 1.0f;
+
+	float flEmitStrength;
+	if ( pParticles->CheckIfOperatorShouldRun( this, &flEmitStrength ) )
 	{
-		return sizeof( NoiseEmitterContext_t );
+		flEmissionRate *= flEmitStrength;
 	}
 
-	bool MayCreateMoreParticles( CParticleCollection const *pParticles, void *pContext ) const
+	if ( flControlPointScale != 0.0f )
 	{
-		NoiseEmitterContext_t *pCtx = reinterpret_cast<NoiseEmitterContext_t *>( pContext );
-		if ( !pCtx->m_bOn )
-			return false;
-
-		float flStartTime = m_flStartTime + pCtx->m_flTimeOffset;
-		if ( m_flEmissionDuration != 0.0f && ( pParticles->m_flCurTime - pParticles->m_flDt ) > ( flStartTime + m_flEmissionDuration ) )
-			return false;
-
-		return true;
+		flEmissionRate *= flControlPointScale;
 	}
+	pCtx->m_flTotalActualParticlesSoFar = 1.0f;
 
-	float	m_flEmissionDuration;
-	float	m_flStartTime;
-	float	m_flTimePerEmission;
-	float	m_flEmissionScale;
-	bool	m_bAbsVal, m_bAbsValInv;
-	float	m_flOffset;
-	float	m_flOutputMin;
-	float	m_flOutputMax;
-	float	m_flNoiseScale, m_flNoiseScaleLoc;
-	Vector  m_vecOffsetLoc;
-	float   m_flWorldTimeScale;
-};
+	//if ( !IsInfinitelyEmitting() )
+	//	pCtx->m_flTotalActualParticlesSoFar = min( pCtx->m_ActualParticlesToEmit, pCtx->m_flTotalActualParticlesSoFar );
+	pCtx->m_nTotalEmittedSoFar = 0;
+
+}
+
+std::size_t C_OP_NoiseEmitter::GetRequiredContextBytes_Impl( void ) const
+{
+	return sizeof( NoiseEmitterContext_t );
+}
+
+bool C_OP_NoiseEmitter::MayCreateMoreParticles_Impl( CParticleCollection const *pParticles, void *pContext ) const
+{
+	NoiseEmitterContext_t *pCtx = reinterpret_cast<NoiseEmitterContext_t *>( pContext );
+	if ( !pCtx->m_bOn )
+		return false;
+
+	float flStartTime = m_flStartTime + pCtx->m_flTimeOffset;
+	if ( m_flEmissionDuration != 0.0f && ( pParticles->m_flCurTime - pParticles->m_flDt ) > ( flStartTime + m_flEmissionDuration ) )
+		return false;
+
+	return true;
+}
+
 
 
 DEFINE_PARTICLE_OPERATOR( C_OP_NoiseEmitter, "emit noise", OPERATOR_GENERIC );
@@ -820,7 +765,7 @@ BEGIN_PARTICLE_OPERATOR_UNPACK( C_OP_NoiseEmitter )
 	DMXELEMENT_UNPACK_FIELD( "world time noise coordinate scale","0", float, m_flWorldTimeScale )
 END_PARTICLE_OPERATOR_UNPACK( C_OP_NoiseEmitter )
 
-uint32 C_OP_NoiseEmitter::Emit( CParticleCollection *pParticles, float flCurStrength,
+uint32 C_OP_NoiseEmitter::Emit_Impl( CParticleCollection *pParticles, float flCurStrength,
 									void *pContext ) const
 {
 	// Have we emitted all the particles we're going to emit?
@@ -897,7 +842,7 @@ uint32 C_OP_NoiseEmitter::Emit( CParticleCollection *pParticles, float flCurStre
 	if ( flEmissionRate == 0.0f )
 		return 0;
 
-	if ( !C_OP_NoiseEmitter::MayCreateMoreParticles( pParticles, pContext ) )
+	if ( !C_OP_NoiseEmitter::MayCreateMoreParticles_Impl( pParticles, pContext ) )
 		return 0;
 
 	float flStartTime = m_flStartTime + pCtx->m_flTimeOffset;
@@ -983,128 +928,114 @@ struct MaintainEmitterContext_t
 };
 
 
-class C_OP_MaintainEmitter : public CParticleOperatorInstance
+uint32 C_OP_MaintainEmitter::GetWrittenAttributes_Impl( void ) const
 {
-	DECLARE_PARTICLE_OPERATOR( C_OP_MaintainEmitter );
+	return PARTICLE_ATTRIBUTE_CREATION_TIME_MASK;
+}
 
-	uint32 GetWrittenAttributes( void ) const
+uint32 C_OP_MaintainEmitter::GetReadAttributes_Impl( void ) const
+{
+	return 0;
+}
+
+uint64 C_OP_MaintainEmitter::GetReadControlPointMask_Impl() const
+{
+	uint64 nMask = 0;
+	if ( m_nScaleControlPoint >= 0 )
+		nMask |= ( 1ULL << m_nScaleControlPoint );
+	if ( m_nSnapshotControlPoint >= 0 )
+		nMask |= ( 1ULL << m_nSnapshotControlPoint );
+	return nMask;
+}
+
+uint64 C_OP_MaintainEmitter::GetNonPositionalControlPointMask_Impl() const
+{
+	uint64 nMask = 0;
+	if ( m_nScaleControlPoint >= 0 )
+		nMask |= ( 1ULL << m_nScaleControlPoint );
+	if ( m_nSnapshotControlPoint >= 0 )
+		nMask |= ( 1ULL << m_nSnapshotControlPoint );
+	return nMask;
+}
+
+void C_OP_MaintainEmitter::InitParams_Impl( CParticleSystemDefinition *pDef )
+{
+	m_nScaleControlPointField = clamp( m_nScaleControlPointField, 0, 2 );
+	m_nScaleControlPoint      = clamp( m_nScaleControlPoint,    -1, MAX_PARTICLE_CONTROL_POINTS );
+	m_nSnapshotControlPoint   = clamp( m_nSnapshotControlPoint, -1, MAX_PARTICLE_CONTROL_POINTS );
+}
+
+void C_OP_MaintainEmitter::InitializeContextData_Impl( CParticleCollection *pParticles, void *pContext ) const
+{
+	MaintainEmitterContext_t *pCtx = reinterpret_cast<MaintainEmitterContext_t *>( pContext );
+	pCtx->m_flTimeOffset = 0.0f;
+	pCtx->m_bOn = true;
+	pCtx->m_ActualParticlesToMaintain = m_nParticlesToMaintain;
+}
+
+void C_OP_MaintainEmitter::StartEmission_Impl( CParticleCollection *pParticles, void *pContext, bool bInfiniteOnly ) const
+{
+	MaintainEmitterContext_t *pCtx = reinterpret_cast<MaintainEmitterContext_t *>( pContext );
+	pCtx->m_bOn = true;
+}
+
+void C_OP_MaintainEmitter::StopEmission_Impl( CParticleCollection *pParticles, void *pContext, bool bInfiniteOnly ) const
+{
+	MaintainEmitterContext_t *pCtx = reinterpret_cast<MaintainEmitterContext_t *>( pContext );
+	pCtx->m_bOn = false;
+}
+
+void C_OP_MaintainEmitter::Restart_Impl( CParticleCollection *pParticles, void *pContext )
+{
+	MaintainEmitterContext_t *pCtx = reinterpret_cast<MaintainEmitterContext_t *>( pContext );
+	pCtx->m_flTimeOffset = pParticles->m_flCurTime;
+	pCtx->m_bOn = true;
+}
+
+bool C_OP_MaintainEmitter::MayCreateMoreParticles_Impl( CParticleCollection const *pParticles, void *pContext ) const
+{
+	MaintainEmitterContext_t *pCtx = reinterpret_cast<MaintainEmitterContext_t *>( pContext );
+	return pCtx->m_bOn;
+}
+
+std::size_t C_OP_MaintainEmitter::GetRequiredContextBytes_Impl( void ) const
+{
+	return sizeof( MaintainEmitterContext_t );
+}
+
+void C_OP_MaintainEmitter::UpdateActualParticlesToMaintain( CParticleCollection *pParticles, MaintainEmitterContext_t *pCtx ) const
+{
+	pCtx->m_ActualParticlesToMaintain = m_nParticlesToMaintain;
+
+	if ( m_nSnapshotControlPoint >= 0 )
 	{
-		return PARTICLE_ATTRIBUTE_CREATION_TIME_MASK;
-	}
-
-	uint32 GetReadAttributes( void ) const
-	{
-		return 0;
-	}
-
-	uint64 GetReadControlPointMask() const 
-	{
-		uint64 nMask = 0;
-		if ( m_nScaleControlPoint >= 0 )
-			nMask |= ( 1ULL << m_nScaleControlPoint );
-		if ( m_nSnapshotControlPoint >= 0 )
-			nMask |= ( 1ULL << m_nSnapshotControlPoint );
-		return nMask;
-	}
-
-	uint64 GetNonPositionalControlPointMask() const
-	{
-		uint64 nMask = 0;
-		if ( m_nScaleControlPoint >= 0 )
-			nMask |= ( 1ULL << m_nScaleControlPoint );
-		if ( m_nSnapshotControlPoint >= 0 )
-			nMask |= ( 1ULL << m_nSnapshotControlPoint );
-		return nMask;
-	}
-
-	uint32 Emit( CParticleCollection *pParticles, float flCurStrength, 
-		void *pContext ) const;
-
-	// unpack structure will be applied by creator. add extra initialization needed here
-	void InitParams( CParticleSystemDefinition *pDef )
-	{
-		m_nScaleControlPointField = clamp( m_nScaleControlPointField, 0, 2 );
-		m_nScaleControlPoint      = clamp( m_nScaleControlPoint,    -1, MAX_PARTICLE_CONTROL_POINTS );
-		m_nSnapshotControlPoint   = clamp( m_nSnapshotControlPoint, -1, MAX_PARTICLE_CONTROL_POINTS );
-	}
-
-	void InitializeContextData( CParticleCollection *pParticles, void *pContext ) const
-	{
-		MaintainEmitterContext_t *pCtx = reinterpret_cast<MaintainEmitterContext_t *>( pContext );
-		pCtx->m_flTimeOffset = 0.0f;
-		pCtx->m_bOn = true;
-		pCtx->m_ActualParticlesToMaintain = m_nParticlesToMaintain;
-	}
-
-	void StartEmission( CParticleCollection *pParticles, void *pContext, bool bInfiniteOnly ) const
-	{
-		MaintainEmitterContext_t *pCtx = reinterpret_cast<MaintainEmitterContext_t *>( pContext );
-		pCtx->m_bOn = true;
-	}
-
-	void StopEmission( CParticleCollection *pParticles, void *pContext, bool bInfiniteOnly ) const
-	{
-		MaintainEmitterContext_t *pCtx = reinterpret_cast<MaintainEmitterContext_t *>( pContext );
-		pCtx->m_bOn = false;
-	}
-
-	void Restart( CParticleCollection *pParticles, void *pContext )
-	{
-		MaintainEmitterContext_t *pCtx = reinterpret_cast<MaintainEmitterContext_t *>( pContext );
-		pCtx->m_flTimeOffset = pParticles->m_flCurTime;
-		pCtx->m_bOn = true;
-	}
-
-	bool MayCreateMoreParticles( CParticleCollection const *pParticles, void *pContext ) const
-	{
-		MaintainEmitterContext_t *pCtx = reinterpret_cast<MaintainEmitterContext_t *>( pContext );
-		return pCtx->m_bOn;
-	}
-
-	std::size_t GetRequiredContextBytes( void ) const
-	{
-		return sizeof( MaintainEmitterContext_t );
-	}
-
-	void UpdateActualParticlesToMaintain( CParticleCollection *pParticles, MaintainEmitterContext_t *pCtx ) const
-	{
-		pCtx->m_ActualParticlesToMaintain = m_nParticlesToMaintain;
-
-		if ( m_nSnapshotControlPoint >= 0 )
+		// Optionally override the number of particles to emit with the size a CP-attached Snapshot (can't do this at Init time)
+		// NOTE: this causes m_nScaleControlPoint to be ignored
+		CParticleSnapshot *pSnapshot = pParticles->GetControlPointSnapshot( m_nSnapshotControlPoint );
+		if ( pSnapshot )
 		{
-			// Optionally override the number of particles to emit with the size a CP-attached Snapshot (can't do this at Init time)
-			// NOTE: this causes m_nScaleControlPoint to be ignored
-			CParticleSnapshot *pSnapshot = pParticles->GetControlPointSnapshot( m_nSnapshotControlPoint );
-			if ( pSnapshot )
-			{
-				pCtx->m_ActualParticlesToMaintain = pSnapshot->NumCols(); // TODO: may want to add a NumParticles() accessor, for snapshots w/ multi-dimensional data
-			}
+			pCtx->m_ActualParticlesToMaintain = pSnapshot->NumCols(); // TODO: may want to add a NumParticles() accessor, for snapshots w/ multi-dimensional data
 		}
-		else if ( m_nScaleControlPoint >= 0 )
+	}
+	else if ( m_nScaleControlPoint >= 0 )
+	{
+		Vector vecScale;
+		float flStartTime = m_flStartTime + pCtx->m_flTimeOffset;
+		if ( ( flStartTime <= pParticles->m_flCurTime ) && ( flStartTime >= pParticles->m_flCurTime - pParticles->m_flPreviousDt ) )
 		{
-			Vector vecScale;
-			float flStartTime = m_flStartTime + pCtx->m_flTimeOffset;
-			if ( ( flStartTime <= pParticles->m_flCurTime ) && ( flStartTime >= pParticles->m_flCurTime - pParticles->m_flPreviousDt ) )
-			{
-				pParticles->GetControlPointAtTime( m_nScaleControlPoint, flStartTime, &vecScale );
-			}
-			else
-			{
-				pParticles->GetControlPointAtPrevTime( m_nScaleControlPoint, &vecScale );
-			}
-
-			pCtx->m_ActualParticlesToMaintain = m_nParticlesToMaintain * vecScale[m_nScaleControlPointField];
+			pParticles->GetControlPointAtTime( m_nScaleControlPoint, flStartTime, &vecScale );
+		}
+		else
+		{
+			pParticles->GetControlPointAtPrevTime( m_nScaleControlPoint, &vecScale );
 		}
 
-		pCtx->m_ActualParticlesToMaintain = std::max( 0, pCtx->m_ActualParticlesToMaintain );
+		pCtx->m_ActualParticlesToMaintain = m_nParticlesToMaintain * vecScale[m_nScaleControlPointField];
 	}
 
-	int m_nParticlesToMaintain;
-	float m_flStartTime;
-	int m_nScaleControlPoint;
-	int m_nScaleControlPointField;
-	int m_nSnapshotControlPoint;
-};
+	pCtx->m_ActualParticlesToMaintain = std::max( 0, pCtx->m_ActualParticlesToMaintain );
+}
+
 
 DEFINE_PARTICLE_OPERATOR( C_OP_MaintainEmitter, "emit to maintain count", OPERATOR_GENERIC );
 
@@ -1117,7 +1048,7 @@ DMXELEMENT_UNPACK_FIELD( "control point with snapshot data", "-1", int, m_nSnaps
 END_PARTICLE_OPERATOR_UNPACK( C_OP_MaintainEmitter )
 
 
-uint32 C_OP_MaintainEmitter::Emit( CParticleCollection *pParticles, float flCurStrength, 
+uint32 C_OP_MaintainEmitter::Emit_Impl( CParticleCollection *pParticles, float flCurStrength, 
 									   void *pContext ) const
 {
 	MaintainEmitterContext_t *pCtx = reinterpret_cast<MaintainEmitterContext_t *>( pContext );
@@ -1182,5 +1113,3 @@ void AddBuiltInParticleEmitters( void )
 }
 
 
-#define KS_PARTICLE_OP_GROUP Emitters
-#include "particle_operator_dispatch.inl"

@@ -4,7 +4,6 @@
 import ks.core.perfstats;
 import ks.core.time;
 import ks.platform;
-import ks.simd;
 
 // First include standard libraries
 import std;

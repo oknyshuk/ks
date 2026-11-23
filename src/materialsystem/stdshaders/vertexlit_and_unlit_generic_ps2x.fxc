@@ -223,7 +223,7 @@ struct PS_INPUT
 {
 	// Stuff that isn't seen by the pixel shader
 	float4 projPos										: POSITION;	
-#if !defined( _X360 ) && !defined( SHADER_MODEL_VS_3_0 )
+#if !defined( SHADER_MODEL_VS_3_0 )
 	float  fog											: FOG;
 #endif
 	
@@ -256,7 +256,7 @@ struct PS_INPUT
 
 #define FLASHLIGHT_ONLY ( FLASHLIGHT && !SINGLE_PASS_FLASHLIGHT )
 
-#if ( CASCADED_SHADOW_MAPPING ) && !defined( _X360 ) && !defined( _PS3 ) && !defined( SHADER_MODEL_PS_2_B )
+#if ( CASCADED_SHADOW_MAPPING ) && !defined( SHADER_MODEL_PS_2_B )
 	const bool g_bCSMEnabled : register(b0);
 	#undef CASCADE_SIZE
 	#define CASCADE_SIZE 1
@@ -440,16 +440,16 @@ float4_color_return_type main( PS_INPUT i ) : COLOR
 	float flDirectionalShadow = 1.0f;	
 	#if ( CSM_ENABLED )
 	{
-#if !defined( _X360 ) && !defined( _PS3 ) && !defined( SHADER_MODEL_PS_2_B )
+#if !defined( SHADER_MODEL_PS_2_B )
 		if ( g_bCSMEnabled )
 		{
 #endif	
-#if !defined( _X360 ) && !defined( _PS3 ) && defined( SHADER_MODEL_PS_2_B )
+#if defined( SHADER_MODEL_PS_2_B )
 			flDirectionalShadow = CSMComputeShadowing( i.vWorldPos_csmXform0z.xyz, i.csmXform0or1_csmXform2.xy, i.csmXform0or1_csmXform2.zw, i.vWorldPos_csmXform0z.w );
 #else
 			flDirectionalShadow = CSMComputeShadowing( i.vWorldPos_csmXform0z.xyz );
 #endif
-#if !defined( _X360 ) && !defined( _PS3 ) && !defined( SHADER_MODEL_PS_2_B )
+#if !defined( SHADER_MODEL_PS_2_B )
 		}
 #endif	
 	}
@@ -464,7 +464,7 @@ float4_color_return_type main( PS_INPUT i ) : COLOR
 
 		#if ( CSM_ENABLED && !VERTEXCOLOR )
 		{
-#if !defined( _X360 ) && !defined( _PS3 ) && !defined( SHADER_MODEL_PS_2_B )
+#if !defined( SHADER_MODEL_PS_2_B )
 			if ( g_bCSMEnabled )
 			{
 #endif	
@@ -502,7 +502,7 @@ float4_color_return_type main( PS_INPUT i ) : COLOR
 					#endif
 				}
 				#endif
-#if !defined( _X360 ) && !defined( _PS3 ) && !defined( SHADER_MODEL_PS_2_B )
+#if !defined( SHADER_MODEL_PS_2_B )
 			}
 #endif					
 		}

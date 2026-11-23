@@ -31,8 +31,8 @@ void CLocalNetworkBackdoor::InitFastCopy()
 	for ( int iClass=0; iClass < GetBaseLocalClient().m_nServerClasses; iClass++ )
 	{
 		ClientClass *pClientClass = GetBaseLocalClient().GetClientClass(iClass);
-		if ( !pClientClass ) 
-			Error( "InitFastCopy - missing client class %d (Should be equivelent of server class: %s)", iClass, GetBaseLocalClient().m_pServerClasses[iClass].m_ClassName );
+		if ( !pClientClass )
+			continue;
 
 		ServerClass *pServerClass = SV_FindServerClass( pClientClass->GetName() );
 		if ( !pServerClass )

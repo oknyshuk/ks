@@ -4,6 +4,7 @@
 
 import std;
 #include "materialsystem/imaterialsystemhardwareconfig.h"
+#include "shader_contexts.h"
 class CBasePerMaterialContextData;
 
 //-----------------------------------------------------------------------------

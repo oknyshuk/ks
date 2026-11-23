@@ -7,7 +7,6 @@ import std;
 import ks.core.basetypes;
 import ks.core.vprof;
 import ks.platform;
-import ks.simd;
 export import ks.tier1.byte_reader;
 
 export extern "C++" {

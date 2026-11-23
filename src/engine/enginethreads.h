@@ -4,7 +4,6 @@
 
 import std;
 import ks.platform;
-import ks.simd;
 #include "const.h"
 
 extern bool g_bThreadedEngine;

@@ -74,7 +74,7 @@ VS_OUTPUT main( const VS_INPUT v )
 	o.texCoord.y *= g_FlTilingMultiplier;
 	o.argbcolor = float4( v.vTint.rgb, v.vTint.a );
 
-	#if !defined( _X360 ) && !defined( SHADER_MODEL_VS_3_0 )
+	#if !defined( SHADER_MODEL_VS_3_0 )
 	{
 		o.fog = CalcFixedFunctionFog( posrad.xyz, 0 );
 	}

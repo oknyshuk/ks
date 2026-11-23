@@ -12,7 +12,6 @@ import ks.core.platform;
 import ks.core.scratcharena;
 import ks.core.vprof;
 import ks.platform;
-import ks.simd;
 import ks.tier1.netadr;
 import ks.tier1.strtools;
 #include "dedicated.h"

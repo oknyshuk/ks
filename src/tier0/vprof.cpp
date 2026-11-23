@@ -13,7 +13,6 @@ import ks.core.types;
 import ks.core.vprof;
 import ks.core.wchartypes;
 import ks.platform;
-import ks.simd;
 import ks.tier1.icvar;
 
 // First include standard libraries
@@ -819,10 +818,17 @@ void CVProfile::HideBudgetGroup( int budgetGroupID, bool bHide )
 	}
 }
 
+// Counters are looked up and created by name from any thread (texture groups are set up on loader
+// threads, for one): a thread that is not the profiler's target must not be handed a shared
+// scratch counter, because callers accumulate into it (per-frame totals are never reset there) and
+// it quickly wraps. Creation is serialized; a counter's address is stable once created.
 int *CVProfile::FindOrCreateCounter( const tchar *pName, CounterGroup_t eCounterGroup )
-{	
+{
+	static std::mutex s_CounterMutex;
+	std::lock_guard lock( s_CounterMutex );
+
 	contract_assert( m_NumCounters+1 < MAXCOUNTERS );
-	if ( m_NumCounters + 1 >= MAXCOUNTERS || !InTargetThread() )
+	if ( m_NumCounters + 1 >= MAXCOUNTERS )
 	{
 		static int dummy;
 		return &dummy;

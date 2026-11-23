@@ -10,16 +10,16 @@
 // Implementation
 //
 
-CMatchNetworkMsgControllerBase::CMatchNetworkMsgControllerBase()
+IMatchNetworkMsgController::IMatchNetworkMsgController()
 {
 }
 
-CMatchNetworkMsgControllerBase::~CMatchNetworkMsgControllerBase()
+IMatchNetworkMsgController::~IMatchNetworkMsgController()
 {
 }
 
-static CMatchNetworkMsgControllerBase g_MatchNetMsgControllerBase;
-CMatchNetworkMsgControllerBase *g_pMatchNetMsgControllerBase = &g_MatchNetMsgControllerBase;
+static IMatchNetworkMsgController g_MatchNetMsgControllerBase;
+IMatchNetworkMsgController *g_pMatchNetMsgControllerBase = &g_MatchNetMsgControllerBase;
 
 //
 // A way to copy just value
@@ -49,15 +49,15 @@ static void CopyValue( KeyValues *pTo, KeyValues *pFrom )
 // Implementation
 //
 
-MM_QOS_t CMatchNetworkMsgControllerBase::GetQOS()
+MM_QOS_t IMatchNetworkMsgController::GetQOS()
 {
 	return MM_GetQos();
 }
 
-KeyValues * CMatchNetworkMsgControllerBase::GetActiveServerGameDetails( KeyValues *pRequest )
+KeyValues * IMatchNetworkMsgController::GetActiveServerGameDetails( KeyValues *pRequest )
 {
 	// Query server info
-	INetSupport::ServerInfo_t si;
+	CNetSupport::ServerInfo_t si;
 	g_pMatchExtensions->GetINetSupport()->GetServerInfo( &si );
 
 	KeyValues *pDetails = nullptr;
@@ -160,7 +160,7 @@ static KeyValues * GetLobbyDetailsTemplate( char const *szReason = "", KeyValues
 	return pDetails;
 }
 
-KeyValues * CMatchNetworkMsgControllerBase::UnpackGameDetailsFromQOS( MM_GameDetails_QOS_t const *pvQosReply )
+KeyValues * IMatchNetworkMsgController::UnpackGameDetailsFromQOS( MM_GameDetails_QOS_t const *pvQosReply )
 {
 	//
 	// Check if we have correct header
@@ -194,7 +194,7 @@ KeyValues * CMatchNetworkMsgControllerBase::UnpackGameDetailsFromQOS( MM_GameDet
 	return pDetails;
 }
 
-void CMatchNetworkMsgControllerBase::PackageGameDetailsForQOS( KeyValues *pSettings, ks::byte_writer &buf )
+void IMatchNetworkMsgController::PackageGameDetailsForQOS( KeyValues *pSettings, ks::byte_writer &buf )
 {
 	KeyValues *pDetails = GetLobbyDetailsTemplate( "qos", pSettings );
 	KeyValues::AutoDelete autodelete( pDetails );
@@ -209,7 +209,7 @@ void CMatchNetworkMsgControllerBase::PackageGameDetailsForQOS( KeyValues *pSetti
 	buf.write<int>( 0 );
 }
 
-KeyValues * CMatchNetworkMsgControllerBase::PackageGameDetailsForReservation( KeyValues *pSettings )
+KeyValues * IMatchNetworkMsgController::PackageGameDetailsForReservation( KeyValues *pSettings )
 {
 	KeyValues *res = GetLobbyDetailsTemplate( "reserve", pSettings );
 	res->SetName( COM_GetModDirectory() );
@@ -221,7 +221,6 @@ KeyValues * CMatchNetworkMsgControllerBase::PackageGameDetailsForReservation( Ke
 }
 
 //-----------------------------------------------------------------------------
-#include "facade/imatchnetworkmsgcontroller.inl"
 import ks.core.dbg;
 import ks.math.mathlib;
 import ks.tier1.byte_reader;

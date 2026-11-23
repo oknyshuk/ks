@@ -3,26 +3,15 @@
 
 
 
-#if defined(CLIENT_DLL)
-#include "rocketui/rmlui.h"
-#endif
-#if defined(CLIENT_DLL)
-import std;
-#include "const.h"
-#include "string_t.h"
-#endif
 #undef PROTECT_FILEIO_FUNCTIONS
 
 import ks.platform;
 #include "filesystem_init.h"
-#include "appframework/IAppSystemGroup.h"
 import ks.core.cmdline;
 import ks.core.dbg;
 import ks.core.platform;
 import ks.core.scratcharena;
 import ks.platform;
-import ks.simd;
-import ks.tier1.iappsystem;
 import ks.tier1.createinterface;
 import ks.tier1.interfaces;
 import ks.tier1.keyvalues;
@@ -69,14 +58,6 @@ CFSSetupInfo::CFSSetupInfo()
 {
 	m_pDirectoryName = nullptr;
 	m_bOnlyUseDirectoryName = false;
-}
-
-
-CFSLoadModuleInfo::CFSLoadModuleInfo()
-{
-	m_pFileSystemDLLName = nullptr;
-	m_pFileSystem = nullptr;
-	m_pModule = nullptr;
 }
 
 
@@ -718,36 +699,6 @@ FSReturnCode_t FileSystem_SetupEnvironment( CFSSetupInfo &fsInfo )
 
 	// This is so that processes spawned by this application will have the same VPROJECT
 	ks::platform::set_environment( GAMEDIR_TOKEN, fsInfo.m_GameInfoPath, true );
-
-	return FS_OK;
-}
-
-
-//-----------------------------------------------------------------------------
-// Loads the file system module
-//-----------------------------------------------------------------------------
-FSReturnCode_t FileSystem_LoadFileSystemModule( CFSLoadModuleInfo &fsInfo )
-{
-	// First, locate the directory with gameinfo.txt.
-	FSReturnCode_t ret = FileSystem_SetupEnvironment( fsInfo );
-	if ( ret != FS_OK )
-		return ret;
-
-	// Now that the environment is setup, load the filesystem module.
-	if ( !Sys_LoadInterface(
-		fsInfo.m_pFileSystemDLLName,
-		FILESYSTEM_INTERFACE_VERSION,
-		&fsInfo.m_pModule,
-		(void**)&fsInfo.m_pFileSystem ) )
-	{
-		return SetupFileSystemError( false, FS_UNABLE_TO_INIT, "Can't load %s.", fsInfo.m_pFileSystemDLLName );
-	}
-
-	if ( !fsInfo.m_pFileSystem->Connect( fsInfo.m_ConnectFactory ) )
-		return SetupFileSystemError( false, FS_UNABLE_TO_INIT, "%s IFileSystem::Connect failed.", fsInfo.m_pFileSystemDLLName );
-
-	if ( fsInfo.m_pFileSystem->Init() != INIT_OK )
-		return SetupFileSystemError( false, FS_UNABLE_TO_INIT, "%s IFileSystem::Init failed.", fsInfo.m_pFileSystemDLLName );
 
 	return FS_OK;
 }

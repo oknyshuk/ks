@@ -12,7 +12,6 @@
 import std;
 import ks.core.basetypes;
 import ks.platform;
-import ks.simd;
 import ks.tier1.convar;
 
 // REI 7/18/2016:
@@ -87,8 +86,8 @@ import ks.tier1.convar;
 //    - g_pVEngineServer->ClientCommand in vengineserver_impl.cpp (important
 //      note: "ClientCommand" here is different from "ClientCmd" below!!)
 //
-//    Received by CBaseClientState::NETMsg_StringCmd in baseclientstate.cpp
-//    -> CBaseClientState::InternalProcessStringCommand in baseclientstate.cpp
+//    Received by CClientState::NETMsg_StringCmd in baseclientstate.cpp
+//    -> CClientState::InternalProcessStringCommand in baseclientstate.cpp
 //    -> CBuf_AddText() (the normal way to put things into the console)
 //
 //    Note that in the absence of other access controls, these will also be in class (1),

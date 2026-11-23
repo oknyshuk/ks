@@ -3,6 +3,7 @@
 
 // HACKHACK fix this include
 import std;
+import std.compat;
 import ks.core.basetypes;
 import ks.core.cmdline;
 import ks.core.dbg;
@@ -16,7 +17,6 @@ import ks.math.compressed_vector;
 import ks.math.mathlib;
 import ks.math.vector;
 import ks.platform;
-import ks.simd;
 import ks.tier1.convar;
 import ks.tier1.cvar;
 import ks.tier1.fmtstr;
@@ -26,6 +26,7 @@ import ks.tier1.interfaces;
 import ks.tier1.keyvalues;
 import ks.tier1.strtools;
 #include "server.h"
+#include "modelloader.h"
 #include "host_cmd.h"
 #include "keys.h"
 #include "vengineserver_impl.h"
@@ -61,6 +62,7 @@ import ks.tier1.strtools;
 #include "matchmaking/imatchframework.h"
 #include "snd_audio_source.h"
 #include "netconsole.h"
+#include "cl_demo.h"
 
 extern IVEngineClient *engineClient;
 
@@ -208,9 +210,9 @@ Host_Status_PrintClient
 Print client info to console 
 ==================
 */
-void Host_Status_PrintClient( IClient *client, bool bShowAddress, void (*print) (const char *fmt, ...) )
+void Host_Status_PrintClient( CBaseClient *client, bool bShowAddress, void (*print) (const char *fmt, ...) )
 {
-	INetChannelInfo *nci = client->GetNetChannel();
+	INetChannel *nci = client->GetNetChannel();
 
 	const char *state = "challenging";
 
@@ -264,7 +266,7 @@ void Host_PrintStatus( cmd_source_t commandSource, void ( *print )(const char *f
 {
 	bool bWithAddresses = ( ( commandSource != kCommandSrcNetClient ) && ( commandSource != kCommandSrcNetServer ) && ( print == ConMsg ) ); // guarantee to never print for remote
 
-	IClient	*client;
+	CBaseClient	*client;
 	int j;
 
 	if ( !print ) { return; }
@@ -418,7 +420,7 @@ static void hltv_replay_status( const CCommand &args )
 
 	for ( int j = 0; j < sv.GetClientCount(); j++ )
 	{
-		IClient *client = sv.GetClient( j );
+		CBaseClient *client = sv.GetClient( j );
 
 		if ( !client->IsConnected() )
 			continue; // not connected yet, maybe challenging
@@ -426,7 +428,7 @@ static void hltv_replay_status( const CCommand &args )
 		if ( !CanShowHostTvStatus() && client->IsHLTV() )
 			continue;
 
-		INetChannelInfo *nci = client->GetNetChannel();
+		INetChannel *nci = client->GetNetChannel();
 
 		const char *state = "challenging";
 
@@ -453,7 +455,7 @@ static void hltv_replay_status( const CCommand &args )
 
 		if ( static_cast< CBaseClient * >( client )->m_client_kind == CBaseClient::client_kind_t::game )
 		{
-			CGameClient *pClient = static_cast< CGameClient * >( client );
+			CBaseClient *pClient = client;
 			if ( pClient->m_HltvReplayStats.nStartRequests )
 				hltvStats += pClient->m_HltvReplayStats;
 			if ( pClient->m_nForceWaitForTick > 0 )
@@ -496,7 +498,7 @@ static void ping( const CCommand &args )
 
 	for ( int i=0; i< sv.GetClientCount(); i++ )
 	{
-		IClient	*client = sv.GetClient(i);
+		CBaseClient	*client = sv.GetClient(i);
 
 		if ( !client->IsConnected() || client->IsFakeClient() )
 			continue;
@@ -1001,7 +1003,6 @@ static void pause( const CCommand &args );
 static ConCommand pause_command( "pause", pause, "Toggle the server pause state." );
 static void pause( const CCommand &args )
 {
-#if !defined( CLIENT_DLL )
 
 #ifndef DEDICATED
 	if ( !sv.IsDedicated() )
@@ -1020,7 +1021,6 @@ static void pause( const CCommand &args )
 	// send text message who paused the game
 	if ( host_client )
 		sv.BroadcastPrintf( "%s %s the game\n", host_client->GetClientName(), sv.IsPaused() ? "paused" : "unpaused" );
-#endif
 }
 
 //-----------------------------------------------------------------------------
@@ -1030,7 +1030,6 @@ static void setpause( const CCommand &args );
 static ConCommand setpause_command( "setpause", setpause, "Set the pause state of the server." );
 static void setpause( const CCommand &args )
 {
-#if !defined( CLIENT_DLL )
 
 #ifndef DEDICATED
 	if ( !sv.IsDedicated() )
@@ -1051,7 +1050,6 @@ static void setpause( const CCommand &args )
 		if ( host_client )
 			sv.BroadcastPrintf( "%s paused the game\n", host_client->GetClientName() );
 	}
-#endif
 }
 
 
@@ -1062,7 +1060,6 @@ static void unpause( const CCommand &args );
 static ConCommand unpause_command( "unpause", unpause, "Unpause the game." );
 static void unpause( const CCommand &args )
 {
-#if !defined( CLIENT_DLL )
 
 #ifndef DEDICATED
 	if ( !sv.IsDedicated() )
@@ -1083,7 +1080,6 @@ static void unpause( const CCommand &args )
 		if ( host_client )
 			sv.BroadcastPrintf( "%s unpaused the game\n", host_client->GetClientName() );
 	}
-#endif
 }
 
 //-----------------------------------------------------------------------------
@@ -1252,7 +1248,7 @@ static void kickid( const CCommand &args )
 
 void PerformKick( cmd_source_t commandSource, int iSearchIndex, char* szSearchString, bool bForceKick, const char* pszMessage )
 {
-	IClient		*client = nullptr;
+	CBaseClient		*client = nullptr;
 	const char	*who = "Console";
 
 	// find this client
@@ -1343,7 +1339,7 @@ static void kick( const CCommand &args )
 {
 	const char	*who = "Console";
 	char		*pszName = nullptr;
-	IClient		*client = nullptr;
+	CBaseClient		*client = nullptr;
 	int			i = 0;
 	char		name[64];
 

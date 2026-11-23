@@ -29,7 +29,6 @@ import ks.math.compressed_vector;
 import ks.math.mathlib;
 import ks.math.vector;
 import ks.platform;
-import ks.simd;
 import ks.tier1.convar;
 import ks.tier1.exprevaluator;
 import ks.tier1.iconvar;
@@ -39,19 +38,41 @@ import ks.tier1.keyvalues;
 import ks.tier1.reflect_wirevar;
 import ks.tier1.registry;
 import ks.tier1.strtools;
-import :vscript;
+import :shared_defs;
+import :vscript_glue;
+import :game_system;
+import :weapon_info;
+import :entity_list;
+import :physics;
+import :animating;
+import :combat_character;
+import :breakable;
+import :props;
+import :triggers;
+import :env;
+import :effects;
+import :logic;
 import :player;
-import :fish;
+import :gamerules;
+import :entity;
+import :flex;
+import :sound;
+import :tempent;
+import :entity_handle;
+import :entity_io;
+import :brush;
+import :nav;
 import :sharedvar;
-import :baseentity;
-import :nav_4;
+import :reflect_fields;
+import :phys_objects;
 import ks.game.mapentities_shared;
 import ks.game.shareddefs;
 import :cstrike15.bot.bot;
-import :entityutil;
+import :functors;
 import ks.game.gamemovement;
-import :entity_2;
 import ks.core.numeric;
+import :entity_kinds;
+import :baseentity_shared_ents;
 
 class CAmmoDef;
 class CBaseAnimating;
@@ -1139,16 +1160,16 @@ void CBaseEntity::VPhysicsUpdate_Impl( IPhysicsObject *pPhysics )
 			}
 			Vector prevOrigin = GetAbsOrigin();
 
-			if ( IsEntityPositionReasonable( origin ) )
-			{
-				SetAbsOrigin( origin );
-			}
-			else
+			if ( !IsEntityPositionReasonable( origin ) )
 			{
 				if ( CheckEmitReasonablePhysicsSpew() )
 				{
 					Warning( "Ignoring unreasonable position (%f,%f,%f) from vphysics! (entity %s)\n", origin.x, origin.y, origin.z, GetDebugName() );
 				}
+
+				// Keep where the entity is: falling through to the validity test below would
+				// apply the very position that was just rejected.
+				origin = prevOrigin;
 			}
 
 			for ( int i = 0; i < 3; ++i )
@@ -1567,31 +1588,8 @@ Go to the trouble of combining multiple pellets into a single damage call.
 ================
 */
 
-class CBulletsTraceFilter : public CTraceFilterSimpleList
-{
-public:
-	CBulletsTraceFilter( int collisionGroup ) : CTraceFilterSimpleList( collisionGroup ) {}
 
-	bool ShouldHitEntity( IHandleEntity *pHandleEntity, int contentsMask )
-	{
-		if ( !m_PassEntities.empty() )
-		{
-			CBaseEntity *pEntity = EntityFromEntityHandle( pHandleEntity );
-			CBaseEntity *pPassEntity = EntityFromEntityHandle( m_PassEntities[0] );
-			if ( pEntity && pPassEntity && pEntity->GetOwnerEntity() == pPassEntity && 
-				pPassEntity->IsSolidFlagSet(FSOLID_NOT_SOLID) && pPassEntity->IsSolidFlagSet( FSOLID_CUSTOMBOXTEST ) && 
-				pPassEntity->IsSolidFlagSet( FSOLID_CUSTOMRAYTEST ) )
-			{
-				// It's a bone follower of the entity to ignore (toml 8/3/2007)
-				return false;
-			}
-		}
-		return CTraceFilterSimpleList::ShouldHitEntity( pHandleEntity, contentsMask );
-	}
-
-};
-
-void CBaseEntity::FireBullets_Impl( const FireBulletsInfo_t &info )
+void CBaseEntity::FireBullets( const FireBulletsInfo_t &info )
 {
 	static int	tracerCount;
 	trace_t		tr;
@@ -1603,7 +1601,7 @@ void CBaseEntity::FireBullets_Impl( const FireBulletsInfo_t &info )
 
 	if( IsPlayer() )
 	{
-		CBasePlayer *pPlayer = dynamic_cast<CBasePlayer*>(this);
+		CBasePlayer *pPlayer = entity_cast<CBasePlayer>(this);
 
 		int rumbleEffect = pPlayer->GetActiveWeapon()->GetRumbleEffect();
 
@@ -1901,7 +1899,7 @@ bool CBaseEntity::ShouldDrawUnderwaterBulletBubbles()
 // Handle shot entering water
 //-----------------------------------------------------------------------------
 bool CBaseEntity::HandleShotImpactingWater( const FireBulletsInfo_t &info, 
-	const Vector &vecEnd, ITraceFilter *pTraceFilter, Vector *pVecTracerDest )
+	const Vector &vecEnd, TraceFilterView pTraceFilter, Vector *pVecTracerDest )
 {
 	trace_t	waterTrace;
 
@@ -1947,7 +1945,7 @@ bool CBaseEntity::HandleShotImpactingWater( const FireBulletsInfo_t &info,
 	return true;
 }
 
-ITraceFilter* CBaseEntity::GetBeamTraceFilter( void )
+TraceFilterView CBaseEntity::GetBeamTraceFilter( void )
 {
 	return nullptr;
 }
@@ -2532,3 +2530,10 @@ bool CBaseEntity::IsEffectActive( int nEffects ) const
 // variable (which might cause an LHS anyway)
 
 
+
+
+CBulletsTraceFilter::~CBulletsTraceFilter() = default;
+
+CBulletsTraceFilter::CBulletsTraceFilter( int collisionGroup) : CTraceFilterSimpleList( collisionGroup )
+{
+}

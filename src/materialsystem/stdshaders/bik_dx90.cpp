@@ -6,6 +6,7 @@
 #include "bik_ps20.inc"
 #include "bik_ps20b.inc"
 #include "bik_vs20.inc"
+#include "shader_classes.h"
 
 BEGIN_VS_SHADER( Bik, "Help for Bik" )
 	

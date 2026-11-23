@@ -2,8 +2,6 @@
 // Copyright (c) 1996-2005 Valve Corporation
 
 module;
-#include <stdio.h>
-#include <stdlib.h>
 #include "edict.h"
 #include "cdll_util.h"
 #include "predictable_entity.h"
@@ -15,14 +13,16 @@ module;
 #include "view_shared.h"
 module ks.client;
 
+
+import :entity_kinds;
 import std;
+import std.compat;
 import ks.core.basetypes;
 import ks.core.dbg;
 import ks.math.compressed_vector;
 import ks.math.mathlib;
 import ks.math.vector;
 import ks.platform;
-import ks.simd;
 import ks.tier1.convar;
 import ks.tier1.iconvar;
 import ks.tier1.createinterface;
@@ -30,18 +30,37 @@ import ks.tier1.keyvalues;
 import ks.tier1.reflect_wirevar;
 import ks.tier1.registry;
 import ks.tier1.strtools;
-import :props;
-import :baseentity;
-import :util;
-import :particlemgr;
+import :animating;
+import :brush;
+import :clientmode;
+import :combat_character;
+import :core_types;
+import :cstrike15.gamerules;
+import :cstrike15.hud;
+import :cstrike15.player;
+import :cstrike15.stats;
+import :cstrike15.weapons;
+import :effects;
+import :entity;
+import :entity_core;
+import :entity_handle;
+import :entity_list;
+import :env_lighting;
+import :flex;
+import :game_system;
+import :gamerules;
+import :hud_core;
+import :particles;
+import :player;
+import :reflect_fields;
+import :render;
+import :shared_defs;
+import :vscript_glue;
+import :weapon_info;
 import :precache;
 import :achievements_and_stats_interface;
-import :iinput;
-import :baseanimatedtextureproxy;
-import :sharedvar;
 import ks.game.mapentities_shared;
 import ks.game.shareddefs;
-import :noopanimcontroller;
 import ks.core.platform;
 import ks.core.vprof;
 import ks.tier1.interfaces;
@@ -172,12 +191,12 @@ CViewAngleAnimation::CViewAngleAnimation()
 {
 }
 
-CViewAngleAnimation::~CViewAngleAnimation()
+CViewAngleAnimation::~CViewAngleAnimation() noexcept
 {
 	DeleteKeyFrames();
 }
 
-void CViewAngleAnimation::Spawn( void )
+void CViewAngleAnimation::Spawn_Impl( void )
 {
 	m_iFlags = 0;
 	QAngle angles;
@@ -315,7 +334,7 @@ void CViewAngleAnimation::RunAnimation( QAngle angles )
 	}
 }
 
-void CViewAngleAnimation::ClientThink()
+void CViewAngleAnimation::ClientThink_Impl()
 {
 	if ( IsFinished() )
 		return;
@@ -474,25 +493,18 @@ static ConVar cl_custommaterial_debug_graph( side_registry(), "cl_custommaterial
 // Lightmap debugging mode view
 //-----------------------------------------------------------------------------
 extern bool s_bCanAccessCurrentView;
-class CLightmapDebugView : public CRendering3dView
+void CLightmapDebugView::Draw_Impl()
 {
-public:
-	explicit CLightmapDebugView(CViewRender *pMainView) : CRendering3dView( pMainView ) {}
+	AllowCurrentViewAccess( true );
+	Frustum frustum;
+	CMatRenderContextPtr pRenderContext( materials );
+	render->Push3DView( pRenderContext, *this, 0, nullptr, frustum );
+	BuildWorldRenderLists( true, -1, true, true );
+	render->PopView( pRenderContext, frustum );
+	AllowCurrentViewAccess( false );
 
-	void Draw()
-	{
-		AllowCurrentViewAccess( true );
-		Frustum frustum;
-		CMatRenderContextPtr pRenderContext( materials );
-		render->Push3DView( pRenderContext, *this, 0, nullptr, frustum );
-		BuildWorldRenderLists( true, -1, true, true );
-		render->PopView( pRenderContext, frustum );
-		AllowCurrentViewAccess( false );
-
-		render->DrawLightmaps( m_pWorldRenderList, mat_showlightmappage.GetInt() );
-	}
-
-};
+	render->DrawLightmaps( m_pWorldRenderList, mat_showlightmappage.GetInt() );
+}
 
 //-----------------------------------------------------------------------------
 // Renders a material orthographically to screen...

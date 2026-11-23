@@ -10,7 +10,6 @@ import ks.core.tslist;
 import ks.core.types;
 import ks.core.wchartypes;
 import ks.platform;
-import ks.simd;
 import ks.tier1.bitbuf;
 import ks.tier1.byte_reader;
 import ks.tier1.byte_writer;
@@ -233,7 +232,7 @@ bool CmdEncryptedDataMessageCodec::SVCMsg_EncryptedData_EncryptMessage( CSVCMsg_
 bool CmdEncryptedDataMessageCodec::SVCMsg_EncryptedData_Process( ks::net::CSVCMsg_EncryptedData const &msgEncryptedInput, INetChannel *pProcessingChannelInterface, char const *key )
 {
 	ks::ScratchArena<> arena;
-	CNetChan *pProcessingChannel = ( CNetChan * ) pProcessingChannelInterface;
+	INetChannel *pProcessingChannel = pProcessingChannelInterface;
 	if ( !pProcessingChannel )
 		return false;
 

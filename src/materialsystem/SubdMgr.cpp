@@ -11,54 +11,16 @@ constexpr auto SUBD_TEXTURE_WIDTH = 30;
 constexpr auto SUBD_TEXTURE_HEIGHT = 8192; // If we need more than 8192 patches, we may be in trouble
 
 //-----------------------------------------------------------------------------
-// Subdivision surface manager class
-//-----------------------------------------------------------------------------
-class CSubDMgr
-{
-public:
-	CSubDMgr();
-
-	bool ShouldAllocateTextures();
-	void AllocateTextures();
-	void FreeTextures();
-	void ReacquireResources();
-	void ReleaseResources();
-	
-	int GetWidth();
-	int GetHeight();
-	int GetOffsetGeometry();
-	int GetOffsetTangents();
-
-	float* Lock( int nNumRows );
-	void Unlock();
-
-	ShaderAPITextureHandle_t SubDTexture();
-
-private:
-	ShaderAPITextureHandle_t m_hSysMem;
-	ShaderAPITextureHandle_t m_hDefaultPool;
-	int m_nRowsLocked;
-	int m_nOffsetGeometry;
-	int m_nOffsetTangents;
-};
-
-
-//-----------------------------------------------------------------------------
 // Singleton
 //-----------------------------------------------------------------------------
-static CSubDMgr s_SubDMgr;
-
-// ISubDMgr is a stateless facade; its members, defined below, forward to s_SubDMgr.
-static ISubDMgr s_SubDMgrFacade;
-ISubDMgr *g_pSubDMgr = &s_SubDMgrFacade;
-static CSubDMgr &SubDMgrImpl() { return s_SubDMgr; }
-#include "facade/isubdmgr.inl"
+static ISubDMgr s_SubDMgr;
+ISubDMgr *g_pSubDMgr = &s_SubDMgr;
 
 
 //-----------------------------------------------------------------------------
 // Constructor
 //-----------------------------------------------------------------------------
-CSubDMgr::CSubDMgr()
+ISubDMgr::ISubDMgr()
 {
 	m_nRowsLocked = 0;
 	m_nOffsetGeometry = 0;
@@ -67,43 +29,43 @@ CSubDMgr::CSubDMgr()
 	m_hDefaultPool = INVALID_SHADERAPI_TEXTURE_HANDLE;
 }
 
-bool CSubDMgr::ShouldAllocateTextures()
+bool ISubDMgr::ShouldAllocateTextures()
 {
 	return true;
 //	return g_pMaterialSystemHardwareConfig->SupportsSubdivisionSurfaces(); 
 }
 
-int CSubDMgr::GetWidth()
+int ISubDMgr::GetWidth()
 {
 	return SUBD_TEXTURE_WIDTH;
 }
 
-int CSubDMgr::GetHeight()
+int ISubDMgr::GetHeight()
 {
 	return SUBD_TEXTURE_HEIGHT;
 }
 
-int CSubDMgr::GetOffsetGeometry()
+int ISubDMgr::GetOffsetGeometry()
 {
 	return m_nOffsetGeometry;
 }
 
-int CSubDMgr::GetOffsetTangents()
+int ISubDMgr::GetOffsetTangents()
 {
 	return m_nOffsetTangents;
 }
 
-void CSubDMgr::AllocateTextures()
+void ISubDMgr::AllocateTextures()
 {
 	ReacquireResources();
 }
 
-void CSubDMgr::FreeTextures()
+void ISubDMgr::FreeTextures()
 {
 	ReleaseResources();
 }
 
-void CSubDMgr::ReleaseResources()
+void ISubDMgr::ReleaseResources()
 {
 	if ( g_pShaderAPI->IsTexture( m_hSysMem ) )
 	{
@@ -118,7 +80,7 @@ void CSubDMgr::ReleaseResources()
 	}
 }
 
-void CSubDMgr::ReacquireResources()
+void ISubDMgr::ReacquireResources()
 {
 	contract_assert( m_hSysMem == INVALID_SHADERAPI_TEXTURE_HANDLE );
 	contract_assert( m_hDefaultPool == INVALID_SHADERAPI_TEXTURE_HANDLE );
@@ -133,19 +95,19 @@ void CSubDMgr::ReacquireResources()
 	g_pShaderAPI->TexMagFilter( SHADER_TEXFILTERMODE_NEAREST );
 }
 
-float *CSubDMgr::Lock( int nRows )
+float *ISubDMgr::Lock( int nRows )
 {
 	m_nRowsLocked = nRows;
 	return (float *) g_pShaderAPI->LockTex( m_hSysMem );
 }
 
-void CSubDMgr::Unlock()
+void ISubDMgr::Unlock()
 {
 	g_pShaderAPI->UnlockTex( m_hSysMem );
 	g_pShaderAPI->UpdateTexture( 0, 0, SUBD_TEXTURE_WIDTH, m_nRowsLocked, m_hDefaultPool, m_hSysMem );
 }
 
-ShaderAPITextureHandle_t CSubDMgr::SubDTexture()
+ShaderAPITextureHandle_t ISubDMgr::SubDTexture()
 {
 	return m_hDefaultPool;
 }

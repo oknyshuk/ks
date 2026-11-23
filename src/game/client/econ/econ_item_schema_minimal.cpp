@@ -10,21 +10,40 @@ import std;
 import ks.core.dbg;
 import ks.core.types;
 import ks.platform;
-import ks.simd;
 import ks.tier1.interfaces;
 import ks.tier1.keyvalues;
 import ks.tier1.strtools;
-import :util;
-import :cstrike15.cs_player;
-import :cstrike15.cs_shareddefs;
+import :animating;
+import :brush;
+import :clientmode;
+import :combat_character;
+import :core_types;
+import :cstrike15.gamerules;
+import :cstrike15.hud;
+import :cstrike15.player;
+import :cstrike15.stats;
+import :cstrike15.weapons;
+import :effects;
+import :entity;
+import :entity_core;
+import :entity_handle;
+import :entity_list;
+import :env_lighting;
+import :flex;
+import :game_system;
+import :gamerules;
+import :hud_core;
+import :particles;
+import :player;
+import :props;
+import :reflect_fields;
+import :render;
+import :shared_defs;
+import :vscript_glue;
+import :weapon_info;
 import :econ.econ_item_schema_minimal;
 import ks.game.shareddefs;
 import :achievements_and_stats_interface;
-import :iinput;
-import :baseanimatedtextureproxy;
-import :baseentity;
-import :sharedvar;
-import :particlemgr;
 
 class CEconItemDefinition;
 class CEconItemSchema;
@@ -155,7 +174,7 @@ CEconItemDefinition::CEconItemDefinition()
 	}
 }
 
-CEconItemDefinition::~CEconItemDefinition()
+CEconItemDefinition::~CEconItemDefinition() noexcept
 {
 	if ( m_pKVItem )
 	{
@@ -358,7 +377,7 @@ CEconItemSchema::CEconItemSchema()
 	m_bInitialized = false;
 }
 
-CEconItemSchema::~CEconItemSchema()
+CEconItemSchema::~CEconItemSchema() noexcept
 {
 	m_dictItemsByName.clear();
 }

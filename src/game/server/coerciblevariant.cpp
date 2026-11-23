@@ -2,8 +2,6 @@
 // Copyright (c) 1996-2008 Valve Corporation
 
 module;
-#include <time.h>
-#include <math.h>
 #include "datamap.h"
 #include "networkvar.h"
 #include "dt_send.h"
@@ -22,27 +20,47 @@ module;
 #include "server_class.h"
 #include "studio.h"
 #include "baseentity.h"
-#include "entity_dispatch.h"
-#include "entity_dispatch_list.h"
-#include "entity_kinds_dump.h"
 #include "shareddefs.h"
 #include "util.h"
 #include "declare_class.h"
 module ks.server;
 
+import ks.tier1.closed_set;
+
 import std;
+import std.compat;
 import ks.platform;
-import ks.simd;
 import ks.tier1.reflect_wirevar;
 import ks.tier1.strtools;
-import :vscript;
-import :fish;
-import :sharedvar;
-import :baseentity;
+import :shared_defs;
+import :vscript_glue;
+import :game_system;
+import :weapon_info;
+import :entity_list;
+import :physics;
+import :animating;
+import :combat_character;
+import :breakable;
+import :props;
+import :triggers;
+import :env;
+import :effects;
+import :logic;
 import :player;
+import :gamerules;
+import :entity_handle;
+import :entity_io;
+import :flex;
+import :brush;
+import :tempent;
+import :nav;
+import :entity;
+import :sharedvar;
+import :sound;
+import :reflect_fields;
 import ks.game.shareddefs;
 import ks.game.mapentities_shared;
-import :nav_4;
+import :phys_objects;
 import ks.core.basetypes;
 import ks.core.numeric;
 import ks.core.platform;
@@ -54,13 +72,10 @@ import ks.math.mathlib;
 import ks.math.ssemath;
 import ks.math.vector;
 import ks.math.vmatrix;
-import :entity_2;
 import ks.math.transform;
 import ks.tier1.interfaces;
-import :entity_dispatch;
-import :entity_kind;
 import :cstrike15.bot.bot;
-import :entityutil;
+import :functors;
 import ks.game.gamemovement;
 import ks.core.dbg;
 import ks.tier1.convar;
@@ -76,6 +91,9 @@ import ks.core.vprof;
 import ks.tier1.intern_pool;
 import ks.tier1.keyvalues;
 import ks.tier1.map_ops;
+import :coerciblevariant_ents;
+import :entity_kinds;
+import :gamesystem_kinds;
 
 class CBaseEntity;
 
@@ -353,48 +371,6 @@ using namespace ::ks::reflect;
 //-----------------------------------------------------------------------------
 // KD tree query callbacks
 //-----------------------------------------------------------------------------
-class CDirtySpatialPartitionEntityList : public CAutoGameSystem, public IPartitionQueryCallback
-{
-public:
-	CDirtySpatialPartitionEntityList( char const *name );
-
-	// Members of IGameSystem
-	virtual bool Init();
-	virtual void Shutdown();
-	virtual void LevelShutdownPostEntity();
-
-	// Members of IPartitionQueryCallback
-	virtual void OnPreQuery( SpatialPartitionListMask_t listMask );
-	virtual void OnPostQuery( SpatialPartitionListMask_t listMask );
-
-	void AddEntity( CBaseEntity *pEntity );
-	
-	~CDirtySpatialPartitionEntityList();
-	void LockPartitionForRead()
-	{
-		int nThreadId = g_nThreadID;
-		if ( m_nReadLockCount[nThreadId] == 0 )
-		{
-			m_partitionMutex.lock_shared();
-		}
-		m_nReadLockCount[nThreadId]++;
-	}
-	void UnlockPartitionForRead()
-	{
-		int nThreadId = g_nThreadID;
-		m_nReadLockCount[nThreadId]--;
-		if ( m_nReadLockCount[nThreadId] == 0 )
-		{
-			m_partitionMutex.unlock_shared();
-		}
-	}
-
-private:
-	CTSListWithFreeList<CBaseHandle> m_DirtyEntities;
-	std::shared_mutex	 m_partitionMutex;
-	int			 m_partitionWriteId;
-	int m_nReadLockCount[MAX_THREADS_SUPPORTED];
-};
 
 //-----------------------------------------------------------------------------
 // Singleton instance
@@ -417,6 +393,7 @@ void UpdateDirtySpatialPartitionEntities()
 //-----------------------------------------------------------------------------
 CDirtySpatialPartitionEntityList::CDirtySpatialPartitionEntityList( char const *name ) : CAutoGameSystem( name )
 {
+	m_kind = GameSystemKinds::kind_of< CDirtySpatialPartitionEntityList >;
 	m_DirtyEntities.Purge();
 	std::memset( m_nReadLockCount, 0, sizeof( m_nReadLockCount ) );
 }
@@ -432,13 +409,13 @@ CDirtySpatialPartitionEntityList::~CDirtySpatialPartitionEntityList()
 //-----------------------------------------------------------------------------
 // Initialization, shutdown
 //-----------------------------------------------------------------------------
-bool CDirtySpatialPartitionEntityList::Init()
+bool CDirtySpatialPartitionEntityList::Init_Impl()
 {
 	::partition->InstallQueryCallback( this );
 	return true;
 }
 
-void CDirtySpatialPartitionEntityList::Shutdown()
+void CDirtySpatialPartitionEntityList::Shutdown_Impl()
 {
 	::partition->RemoveQueryCallback( this );
 }
@@ -454,7 +431,7 @@ void CDirtySpatialPartitionEntityList::AddEntity( CBaseEntity *pEntity )
 //-----------------------------------------------------------------------------
 // Members of IGameSystem
 //-----------------------------------------------------------------------------
-void CDirtySpatialPartitionEntityList::LevelShutdownPostEntity()
+void CDirtySpatialPartitionEntityList::LevelShutdownPostEntity_Impl()
 {
 	m_DirtyEntities.RemoveAll();
 }
@@ -562,8 +539,15 @@ IMPLEMENT_REFLECT_TABLE( CCollisionProperty, DT_CollisionProperty );
 //-----------------------------------------------------------------------------
 // Constructor, destructor
 //-----------------------------------------------------------------------------
+// The hooks the engine's ICollideable methods call for a server entity's collision property.
+#define KS_SERVER_COLLIDEABLE_HOOK( Id, Ret, Name, Const, Params, Args ) \
+	[]( Const ICollideable *pSelf KS_COLLIDEABLE_TAIL Params ) -> Ret { return static_cast< Const CCollisionProperty * >( pSelf )->Name Args; },
+static const CollideableHooks s_serverCollideableHooks = { KS_COLLIDEABLE_METHODS( KS_SERVER_COLLIDEABLE_HOOK ) };
+static const bool s_serverCollideableHooksInstalled = ( g_pServerCollideableHooks = &s_serverCollideableHooks, true );
+
 CCollisionProperty::CCollisionProperty()
 {
+	m_collideableKind = CollideableKind::Server;
 	m_Partition = PARTITION_INVALID_HANDLE;
 	Init( nullptr );
 }
@@ -1973,7 +1957,7 @@ CColorCorrectionSystem *ColorCorrectionSystem( void )
 //-----------------------------------------------------------------------------
 // Purpose: Clear out the fog controller.
 //-----------------------------------------------------------------------------
-void CColorCorrectionSystem::LevelInitPreEntity( void )
+void CColorCorrectionSystem::LevelInitPreEntity_Impl( void )
 {
 	m_hMasterController = nullptr;
 	ListenForGameEvent( "round_start" );
@@ -1988,7 +1972,7 @@ void CColorCorrectionSystem::InitMasterController( void )
 	CColorCorrection *pColorCorrection = nullptr;
 	do
 	{
-		pColorCorrection = dynamic_cast<CColorCorrection*>( gEntList.FindEntityByClassname( pColorCorrection, "color_correction" ) );
+		pColorCorrection = entity_cast<CColorCorrection>( gEntList.FindEntityByClassname( pColorCorrection, "color_correction" ) );
 		if ( pColorCorrection )
 		{
 			if ( m_hMasterController.Get() == nullptr )
@@ -2018,7 +2002,7 @@ void CColorCorrectionSystem::FireGameEvent( IGameEvent *pEvent )
 // Purpose: On level load find the master fog controller.  If no controller is 
 //			set as Master, use the first fog controller found.
 //-----------------------------------------------------------------------------
-void CColorCorrectionSystem::LevelInitPostEntity( void )
+void CColorCorrectionSystem::LevelInitPostEntity_Impl( void )
 {
 	InitMasterController();
 
@@ -2051,52 +2035,6 @@ using namespace ::ks::reflect;
 //------------------------------------------------------------------------------
 // Purpose : Shadow control entity
 //------------------------------------------------------------------------------
-class CColorCorrectionVolume : public CBaseTrigger
-{
-	[[= ks::reflect::NetTable{ .name = "DT_ColorCorrectionVolume", .base = false } ]]
-	static constexpr bool ks_class = true;
-
-	DECLARE_CLASS( CColorCorrectionVolume, CBaseTrigger );
-public:
-	DECLARE_SERVERCLASS();
-	DECLARE_DATADESC();
-
-	CColorCorrectionVolume();
-
-	void Spawn_Impl( void );
-	using BaseClass::KeyValue_Impl;
-	bool KeyValue_Impl( const char *szKeyName, const char *szValue );
-	int  UpdateTransmitState_Impl();
-
-	void ThinkFunc();
-
-	virtual bool PassesTriggerFilters(CBaseEntity *pOther);
-	void StartTouch_Impl( CBaseEntity *pEntity );
-	void EndTouch_Impl( CBaseEntity *pEntity );
-
-	int	ObjectCaps_Impl( void ) { return BaseClass::ObjectCaps_Impl() & ~FCAP_ACROSS_TRANSITION; }
-	
-	// Inputs
-	[[= ks::reflect::Input{ .name = "Enable", .type = FIELD_VOID } ]] void	InputEnable( inputdata_t &inputdata );
-	[[= ks::reflect::Input{ .name = "Disable", .type = FIELD_VOID } ]] void	InputDisable( inputdata_t &inputdata );
-
-private:
-
-	[[= ks::reflect::Key{ .name = "enabled" } ]] bool		m_bEnabled;
-	[[= ks::reflect::Key{ .name = "StartDisabled" } ]] bool		m_bStartDisabled;
-
-	CNetworkVar( float, m_Weight, [[= ks::reflect::Net{ .bits = 32 } ]] );
-	CNetworkVar( float, m_MaxWeight, [[= ks::reflect::Key{ .name = "maxweight" } ]] ); 
-	CNetworkString( m_lookupFilename, MAX_PATH, [[= ks::reflect::Net{} ]] );
-
-	float		m_LastEnterWeight;
-	float		m_LastEnterTime;
-
-	float		m_LastExitWeight;
-	float		m_LastExitTime;
-
-	[[= ks::reflect::Key{ .name = "fadeDuration" } ]] float		m_FadeDuration;
-};
 
 LINK_ENTITY_TO_CLASS(color_correction_volume, CColorCorrectionVolume);
 
@@ -2167,7 +2105,7 @@ void CColorCorrectionVolume::Spawn_Impl( void )
 	}
 }
 
-bool CColorCorrectionVolume::PassesTriggerFilters( CBaseEntity *pEntity )
+bool CColorCorrectionVolume::PassesTriggerFilters_Impl( CBaseEntity *pEntity )
 {
 	if( pEntity == UTIL_GetLocalPlayer() )
 		return true;
@@ -2231,12 +2169,12 @@ void CColorCorrectionVolume::ThinkFunc( )
 //------------------------------------------------------------------------------
 // Purpose : Input handlers
 //------------------------------------------------------------------------------
-void CColorCorrectionVolume::InputEnable( inputdata_t &inputdata )
+void CColorCorrectionVolume::InputEnable_Impl( inputdata_t &inputdata )
 {
 	m_bEnabled = true;
 }
 
-void CColorCorrectionVolume::InputDisable( inputdata_t &inputdata )
+void CColorCorrectionVolume::InputDisable_Impl( inputdata_t &inputdata )
 {
 	m_bEnabled = false;
 }
@@ -2252,18 +2190,6 @@ using namespace ::ks::reflect;
 //-----------------------------------------------------------------------------
 // Purpose: when fired, it changes which track the CD is playing
 //-----------------------------------------------------------------------------
-class CTargetCDAudioRep : public CPointEntity
-{
-public:
-	DECLARE_CLASS( CTargetCDAudioRep, CPointEntity );
-
-	[[= ks::reflect::Input{ .name = "ChangeCDTrack", .type = FIELD_VOID } ]] void InputChangeCDTrack( inputdata_t &inputdata );
-	
-	DECLARE_DATADESC();
-
-private:
-	[[= ks::reflect::Key{ .name = "track" } ]] int m_iTrack;  // CD track to change to when fired
-};
 
 LINK_ENTITY_TO_CLASS( target_cdaudio, CTargetCDAudioRep );
 
@@ -2314,20 +2240,6 @@ void CTargetCDAudioRep::InputChangeCDTrack( inputdata_t &inputdata )
 //-----------------------------------------------------------------------------
 // Purpose: changes the gravity of the player who activates this entity
 //-----------------------------------------------------------------------------
-class CTargetChangeGravity : public CPointEntity
-{
-public:
-	DECLARE_CLASS( CTargetChangeGravity, CPointEntity );
-
-	DECLARE_DATADESC();
-
-	[[= ks::reflect::Input{ .name = "ChangeGrav", .type = FIELD_VOID } ]] void InputChangeGrav( inputdata_t &inputdata );
-	[[= ks::reflect::Input{ .name = "ResetGrav", .type = FIELD_VOID } ]] void InputResetGrav( inputdata_t &inputdata );
-
-	[[= ks::reflect::Key{ .name = "gravity" } ]] int m_iGravity;
-
-	int m_iOldGrav;
-};
 
 LINK_ENTITY_TO_CLASS( target_changegravity, CTargetChangeGravity );
 
@@ -2644,55 +2556,9 @@ ConVar vismon_trace_limit(side_registry(), "vismon_trace_limit", "12", FCVAR_CHE
 // This structure packages up an entity for the visibility monitor.
 //=============================================================================
 static constexpr auto NO_VISIBILITY_MEMORY = 0;
-struct visibility_target_t
-{
-	EHANDLE						entity;
-	float						minDistSqr;
-	int							memory;// A bit vector that remembers which clients have seen this thing already.
-	bool						bNotVisibleThroughGlass;
-	VisibilityMonitorCallback	pfnCallback;
-	VisibilityMonitorEvaluator  pfnEvaluator;
-};
 
 //-----------------------------------------------------------------------------
 //-----------------------------------------------------------------------------
-class CVisibilityMonitor : public CAutoGameSystemPerFrame
-{
-public:
-	CVisibilityMonitor( char const *name ) : CAutoGameSystemPerFrame( name )
-	{
-		m_flPollFrequency = 1.0f;
-		m_flTimeNextPoll = 0.0f;
-	}
-
-	// Methods of IGameSystem
-	virtual char const *Name() { return "VisibilityMonitor"; }
-
-	virtual bool Init();
-	virtual void FrameUpdatePostEntityThink();
-	virtual bool EntityIsVisibleToPlayer( const visibility_target_t &target, CBasePlayer *pPlayer, int *numTraces );
-	virtual void Shutdown();
-
-	virtual void LevelInitPreEntity();
-	virtual void LevelInitPostEntity();
-	virtual void LevelShutdownPreEntity();
-
-	// Visibility Monitor Methods
-	void AddEntity( CBaseEntity *pEntity, float flMinDist, VisibilityMonitorCallback pfnCallback, VisibilityMonitorEvaluator pfnEvaluator, bool bNotVisibleThroughGlass = false );
-	void RemoveEntity( CBaseEntity *pEntity );
-
-	bool IsTrackingEntity( CBaseEntity *pEntity );
-
-private:
-	std::vector< visibility_target_t >	m_Entities;
-	float								m_flPollFrequency;
-	float								m_flTimeNextPoll;
-
-	int									m_iMaxTracesPerThink;
-	int									m_iMaxEntitiesPerThink;
-
-	int									m_iStartElement;
-};
 
 //=========================================================
 // Auto game system instantiation
@@ -2701,7 +2567,7 @@ CVisibilityMonitor VisibilityMonitor( "CVisibilityMonitor" );
 
 //---------------------------------------------------------
 //---------------------------------------------------------
-bool CVisibilityMonitor::Init()
+bool CVisibilityMonitor::Init_Impl()
 {
 	return true;
 }
@@ -2711,7 +2577,7 @@ bool CVisibilityMonitor::Init()
 //
 // SOON: We need to load-balance this. 
 //---------------------------------------------------------
-void CVisibilityMonitor::FrameUpdatePostEntityThink()
+void CVisibilityMonitor::FrameUpdatePostEntityThink_Impl()
 {
 	if( gpGlobals->curtime < m_flTimeNextPoll )
 		return;
@@ -2909,19 +2775,19 @@ bool CVisibilityMonitor::EntityIsVisibleToPlayer( const visibility_target_t &tar
 
 //---------------------------------------------------------
 //---------------------------------------------------------
-void CVisibilityMonitor::Shutdown()
+void CVisibilityMonitor::Shutdown_Impl()
 {
 }
 
 //---------------------------------------------------------
 //---------------------------------------------------------
-void CVisibilityMonitor::LevelInitPreEntity()
+void CVisibilityMonitor::LevelInitPreEntity_Impl()
 {
 }
 
 //---------------------------------------------------------
 //---------------------------------------------------------
-void CVisibilityMonitor::LevelInitPostEntity()
+void CVisibilityMonitor::LevelInitPostEntity_Impl()
 {
 	m_iMaxTracesPerThink = 0;
 	m_iMaxEntitiesPerThink = 0;
@@ -2931,7 +2797,7 @@ void CVisibilityMonitor::LevelInitPostEntity()
 
 //---------------------------------------------------------
 //---------------------------------------------------------
-void CVisibilityMonitor::LevelShutdownPreEntity()
+void CVisibilityMonitor::LevelShutdownPreEntity_Impl()
 {
 	m_Entities.clear();
 }
@@ -3917,80 +3783,9 @@ inline constexpr const char *TRANSLATION_DATA_SECTION = "TranslationData";
 //-----------------------------------------------------------------------------
 // Purpose: 
 //-----------------------------------------------------------------------------
-class CDecalEmitterSystem : public IDecalEmitterSystem, public CAutoGameSystem
-{
-public:
-	CDecalEmitterSystem( char const *name ) : CAutoGameSystem( name )
-	{
-	}
-
-	virtual bool		Init();
-	virtual void		Shutdown();
-	virtual void		LevelInitPreEntity();
-
-	// Public interface
-	virtual int			GetDecalIndexForName( char const *decalname );
-	virtual char const *TranslateDecalForGameMaterial( char const *decalName, unsigned char gamematerial );
-
-private:
-	char const		*ImpactDecalForGameMaterial( int gamematerial );
-	void			LoadDecalsFromScript( char const *filename );
-	void			Clear();
-
-	struct DecalListEntry
-	{
-		DecalListEntry()
-		{
-			precache_index	= -1;
-			weight			= 1.0f;
-		}
-
-		std::string_view	name;	// view into m_DecalFileNames
-		int			precache_index;
-		float		weight;
-	};
-
-	struct DecalEntry
-	{
-		DecalEntry()
-		{
-		}
-
-		DecalEntry( const DecalEntry& src )
-		{
-			int c = std::ssize( src.indices );
-			for ( int i = 0; i < c; i++ )
-			{
-				indices.push_back( src.indices[ i ] );
-			}
-		}
-
-		DecalEntry& operator = ( const DecalEntry& src )
-		{
-			if ( this == &src )
-				return *this;
-
-			int c = std::ssize( src.indices );
-			for ( int i = 0; i < c; i++ )
-			{
-				indices.push_back( src.indices[ i ] );
-			}
-
-			return *this;
-		}
-
-		std::vector< int >	indices;
-	};
-
-	std::vector< DecalListEntry >	m_AllDecals;
-	ks::idict< DecalEntry >			m_Decals;
-	ks::intern_pool					m_DecalFileNames;
-	// Game material -> its decal in m_Decals; both are only cleared together.
-	ks::idict< ks::idict< DecalEntry >::const_iterator >	m_GameMaterialTranslation;
-};
 
 static CDecalEmitterSystem g_DecalSystem( "CDecalEmitterSystem" );
-IDecalEmitterSystem *decalsystem = &g_DecalSystem;
+CDecalEmitterSystem *decalsystem = &g_DecalSystem;
 
 //-----------------------------------------------------------------------------
 // Purpose: 
@@ -4040,7 +3835,7 @@ int CDecalEmitterSystem::GetDecalIndexForName( char const *decalname )
 // Purpose: 
 // Output : Returns true on success, false on failure.
 //-----------------------------------------------------------------------------
-bool CDecalEmitterSystem::Init()
+bool CDecalEmitterSystem::Init_Impl()
 {
 	LoadDecalsFromScript( DECAL_LIST_FILE );
 	return true;
@@ -4049,7 +3844,7 @@ bool CDecalEmitterSystem::Init()
 //-----------------------------------------------------------------------------
 // Purpose: 
 //-----------------------------------------------------------------------------
-void CDecalEmitterSystem::LevelInitPreEntity()
+void CDecalEmitterSystem::LevelInitPreEntity_Impl()
 {
 	// Precache all entries
 	int c = std::ssize( m_AllDecals );
@@ -4182,7 +3977,7 @@ char const *CDecalEmitterSystem::ImpactDecalForGameMaterial( int gamematerial )
 //-----------------------------------------------------------------------------
 // Purpose: 
 //-----------------------------------------------------------------------------
-void CDecalEmitterSystem::Shutdown()
+void CDecalEmitterSystem::Shutdown_Impl()
 {
 	Clear();
 }
@@ -4225,3 +4020,31 @@ char const *CDecalEmitterSystem::TranslateDecalForGameMaterial( char const *deca
 }
 
 #undef DECAL_LIST_FILE
+
+
+CColorCorrectionVolume::~CColorCorrectionVolume() = default;
+CTargetCDAudioRep::~CTargetCDAudioRep() = default;
+CTargetChangeGravity::~CTargetChangeGravity() = default;
+
+CVisibilityMonitor::~CVisibilityMonitor() = default;
+CDecalEmitterSystem::~CDecalEmitterSystem() = default;
+
+CColorCorrectionSystem::CColorCorrectionSystem( char const *name) : CAutoGameSystem( name )
+{
+	m_kind = GameSystemKinds::kind_of< CColorCorrectionSystem >;
+		m_hMasterController = nullptr;
+	
+}
+
+CDecalEmitterSystem::CDecalEmitterSystem( char const *name) : CAutoGameSystem( name )
+{
+	m_kind = GameSystemKinds::kind_of< CDecalEmitterSystem >;
+}
+
+CVisibilityMonitor::CVisibilityMonitor( char const *name) : CAutoGameSystemPerFrame( name )
+{
+	m_kind = GameSystemKinds::kind_of< CVisibilityMonitor >;
+		m_flPollFrequency = 1.0f;
+		m_flTimeNextPoll = 0.0f;
+	
+}

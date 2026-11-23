@@ -9,7 +9,6 @@ import ks.math.pfns;
 import ks.math.ssemath;
 import ks.math.vector;
 import ks.platform;
-import ks.simd;
 import ks.tier1.strtools;
 import std;
 

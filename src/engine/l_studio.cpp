@@ -28,7 +28,6 @@ import ks.math.vector;
 import ks.math.vector4d;
 import ks.math.vmatrix;
 import ks.platform;
-import ks.simd;
 import ks.tier1.convar;
 import ks.tier1.exprevaluator;
 import ks.tier1.filename_table;
@@ -88,6 +87,7 @@ import ks.vstdlib.jobthread;
 #include "staticpropmgr.h"
 #include "materialsystem/hardwareverts.h"
 import std;
+import std.compat;
 #include "ipooledvballocator.h"
 
 // #define VISUALIZE_TIME_AVERAGE 1
@@ -531,51 +531,16 @@ float Engine_WorldLightAngle( const dworldlight_t *wl, const Vector& lnormal, co
 // It uses a trivial allocation scheme, which assumes that allocations and
 // deallocations are not interleaved (you do all allocs, then all deallocs).
 //-----------------------------------------------------------------------------
-class CPooledVBAllocator_ColorMesh : public IPooledVBAllocator
-{
-public:
+IMesh *IPooledVBAllocator::GetSharedMesh()
+{ return m_pMesh; }
 
-	CPooledVBAllocator_ColorMesh();
-	~CPooledVBAllocator_ColorMesh();
+void *IPooledVBAllocator::GetVertexBufferBase()
+{ return m_pVertexBufferBase; }
 
-	// Allocate the shared mesh (vertex buffer)
-	bool			Init( VertexFormat_t format, int numVerts );
-	// Free the shared mesh (after Deallocate is called for all sub-allocs)
-	void			Clear();
+int IPooledVBAllocator::GetNumVertsAllocated()
+{ return m_totalVerts; }
 
-	// Get the shared mesh (vertex buffer) from which sub-allocations are made
-	IMesh			*GetSharedMesh() { return m_pMesh; }
 
-	// Get a pointer to the start of the vertex buffer data
-	void			*GetVertexBufferBase() { return m_pVertexBufferBase; }
-	int				GetNumVertsAllocated() { return m_totalVerts; } 
-
-	// Allocate a sub-range of 'numVerts' from free space in the shared vertex buffer
-	// (returns the byte offset from the start of the VB to the new allocation)
-	int				Allocate( int numVerts );
-	// Deallocate an existing allocation
-	void			Deallocate( int offset, int numVerts );
-
-public:
-
-	// Assert/warn that the allocator is in a clear/empty state (returns false if not)
-	bool					CheckIsClear( void );
-
-	IMesh		*m_pMesh;				// The shared mesh (vertex buffer) from which sub-allocations are made
-	void		*m_pVertexBufferBase;	// A pointer to the start of the vertex buffer data
-	int			m_totalVerts;			// The number of verts in the shared vertex buffer
-	int			m_vertexSize;			// The stride of the shared vertex buffer
-
-	int			m_numAllocations;		// The number of extant allocations
-	int			m_numVertsAllocated;	// The number of vertices in extant allocations
-	int			m_nextFreeOffset;		// The offset to be returned by the next call to Allocate()
-	// (incremented as a simple stack)
-	bool		m_bStartedDeallocation;	// This is set when Deallocate() is called for the first time,
-	// at which point Allocate() cannot be called again until all
-	// extant allocations have been deallocated.
-};
-
-#include "facade/ipooledvballocator.inl"
 
 
 struct colormeshparams_t
@@ -751,248 +716,57 @@ public:
 //
 //-----------------------------------------------------------------------------
 
-// UNDONE: Move this to hud export code, subsume previous functions
-class CModelRender : public CManagedDataCacheClient< CColorMeshData, colormeshparams_t >,
-					 public IVModelRender
+struct IVModelRender::ModelInstanceLightingState_t : public ks::pooled< ModelInstanceLightingState_t >
 {
-public:
-	// members of the IVModelRender interface
-	void ForcedMaterialOverride( IMaterial *newMaterial, OverrideType_t nOverrideType = OVERRIDE_NORMAL, int nMaterialIndex = -1 );
-	bool IsForcedMaterialOverride();
-	int DrawModel( 	
-					int flags, IClientRenderable *cliententity,
-					ModelInstanceHandle_t instance, int entity_index, const model_t *model, 
-					const Vector& origin, QAngle const& angles,
-					int skin, int body, int hitboxset, 
-					const matrix3x4_t* pModelToWorld,
-					const matrix3x4_t *pLightingOffset );
-
-	void  SetViewTarget( const CStudioHdr *pStudioHdr, int nBodyIndex, const Vector& target );
-
-	// Creates, destroys instance data to be associated with the model
-	ModelInstanceHandle_t CreateInstance( IClientRenderable *pRenderable, LightCacheHandle_t* pHandle );
-	void SetStaticLighting( ModelInstanceHandle_t handle, LightCacheHandle_t* pCache );
-	LightCacheHandle_t GetStaticLighting( ModelInstanceHandle_t handle );
-	void DestroyInstance( ModelInstanceHandle_t handle );
-	bool ChangeInstance( ModelInstanceHandle_t handle, IClientRenderable *pRenderable );
-
-	// Creates a decal on a model instance by doing a planar projection
-	// along the ray. The material is the decal material, the radius is the
-	// radius of the decal to create.
-	void AddDecal( ModelInstanceHandle_t handle, Ray_t const& ray, 
-		const Vector& decalUp, int decalIndex, int body, bool noPokethru = false, int maxLODToDecal = ADDDECAL_TO_ALL_LODS, IMaterial *pSpecifyMaterial = nullptr, float w=1.0f, float h=1.0f, void *pvProxyUserData = nullptr, int nAdditionalDecalFlags = 0 );
-
-	// Removes all the decals on a model instance
-	void RemoveAllDecals( ModelInstanceHandle_t handle );
-
-	// Returns true if both the instance handle is valid and has a non-zero decal count
-	bool ModelHasDecals( ModelInstanceHandle_t handle );
-
-	// Remove all decals from all models
-	void RemoveAllDecalsFromAllModels( bool bRenderContextValid );
-
-	// Shadow rendering (render-to-texture)
-	matrix3x4a_t* DrawModelShadowSetup( IClientRenderable *pRenderable, int body, int skin, DrawModelInfo_t *pInfo, matrix3x4a_t *pBoneToWorld );
-	void DrawModelShadow( IClientRenderable *pRenderable, const DrawModelInfo_t &info, matrix3x4a_t *pBoneToWorld );
-
-	// Used to allow the shadow mgr to manage a list of shadows per model
-	unsigned short& FirstShadowOnModelInstance( ModelInstanceHandle_t handle ) { return m_ModelInstances[handle].m_FirstShadow; }
-
-	// This gets called when overbright, etc gets changed to recompute static prop lighting.
-	bool RecomputeStaticLighting( ModelInstanceHandle_t handle );
-
-	// Handlers for alt-tab
-	void ReleaseAllStaticPropColorData( void );
-	void RestoreAllStaticPropColorData( void );
-
-	// Extended version of drawmodel
-	bool DrawModelSetup( IMatRenderContext *pRenderContext, ModelRenderInfo_t &pInfo, DrawModelState_t *pState, matrix3x4_t **ppBoneToWorldOut );
-	int	DrawModelEx( ModelRenderInfo_t &pInfo );
-	int	DrawModelExStaticProp( IMatRenderContext *pRenderContext, ModelRenderInfo_t &pInfo );
-	int DrawStaticPropArrayFast( StaticPropRenderInfo_t *pProps, int count, bool bShadowDepth );
-
-	// Sets up lighting context for a point in space
-	void SetupLighting( const Vector &vecCenter );
-	void SuppressEngineLighting( bool bSuppress );
-	void ComputeLightingState( int nCount, const LightingQuery_t *pQuery, MaterialLightingState_t *pState, ITexture **ppEnvCubemapTexture );
-	void ComputeStaticLightingState( int nCount, const StaticLightingQuery_t *pQuery, MaterialLightingState_t *pState, MaterialLightingState_t *pDecalState, ColorMeshInfo_t **ppStaticLighting, ITexture **ppEnvCubemapTexture, DataCacheHandle_t *pColorMeshHandles );
-	void GetModelDecalHandles( StudioDecalHandle_t *pDecals, int nDecalStride, int nCount, const ModelInstanceHandle_t *pHandles );
-	void CleanupStaticLightingState( int nCount, DataCacheHandle_t *pColorMeshHandles );
-	void UnlockCacheCacheHandleArray( int nCount, DataCacheHandle_t *pColorMeshHandles )
-	{
-		for ( int i = 0; i < nCount; ++i )
-		{
-			if ( pColorMeshHandles[i] != DC_INVALID_HANDLE )
-			{
-				CacheUnlock( pColorMeshHandles[i] );
-			}
-		}
-	}
-
-	inline vertexFileHeader_t *CacheVertexData() 
-	{
-		return g_pMDLCache->GetVertexData( VoidPtrToMDLHandle( m_pStudioHdr->VirtualModel() ) );
-	}
-
-	bool Init();
-	void Shutdown();
-
-	bool GetItemName( DataCacheClientID_t clientId, const void *pItem, char *pDest, unsigned nMaxLen );
-
-	struct staticPropAsyncContext_t
-	{
-		DataCacheHandle_t	m_ColorMeshHandle;
-		CColorMeshData		*m_pColorMeshData;
-		int					m_StaticPropIndex;
-		int					m_nMeshes;
-		unsigned int		m_nRootLOD;
-		char				m_szFilename[MAX_PATH];
-	};
-	void StaticPropColorMeshCallback( void *pContext, const void *pData, int numReadBytes, FSAsyncStatus_t asyncStatus );
-
-	// 360 holds onto static prop color meshes during same map transitions
-	void PurgeCachedStaticPropColorData();
-	bool IsStaticPropColorDataCached( const char *pName );
-	DataCacheHandle_t GetCachedStaticPropColorData( const char *pName );
-
-	void SetupColorMeshes( int nTotalVerts );
-
-	void SetupLightingEx( const Vector &vecCenter, ModelInstanceHandle_t handle );
-
-	bool GetBrightestShadowingLightSource( const Vector &vecCenter, Vector& lightPos, Vector& lightBrightness, bool bAllowNonTaggedLights );
-
-public:
-	enum
-	{
-		CURRENT_LIGHTING_UNINITIALIZED = -999999
-	};
-
-	enum ModelInstanceFlags_t
-	{
-		MODEL_INSTANCE_HAS_STATIC_LIGHTING    = 0x1,
-		MODEL_INSTANCE_HAS_DISKCOMPILED_COLOR = 0x2,
-		MODEL_INSTANCE_DISKCOMPILED_COLOR_BAD = 0x4,
-		MODEL_INSTANCE_HAS_COLOR_DATA		  = 0x8
-	};
-
-	struct ModelInstanceLightingState_t : public ks::pooled< ModelInstanceLightingState_t >
-	{
-		// Stores off the current lighting state
-		float m_flLightingTime;
-		LightingState_t m_CurrentLightingState;
-		LightingState_t	m_AmbientLightingState;
-		Vector m_flLightIntensity[MAXLOCALLIGHTS];
-		public:
-			static ks::fixed_pool s_Allocator;
-			friend class ks::pooled< ModelInstanceLightingState_t >;
-	};
-
-	struct ModelInstance_t
-	{
-		ModelInstance_t()
-		{
-			m_pLightingState = new ModelInstanceLightingState_t;
-		}
-
-		~ModelInstance_t()
-		{
-			delete m_pLightingState;
-		}
-
-		IClientRenderable* m_pRenderable;
-
-		// Need to store off the model. When it changes, we lose all instance data..
-		model_t* m_pModel;
-		StudioDecalHandle_t	m_DecalHandle;
-
-		// First shadow projected onto the model
-		unsigned short	m_FirstShadow;
-		unsigned short  m_nFlags;
-
-		// Static lighting
-		LightCacheHandle_t m_LightCacheHandle;
-
-		// Color mesh managed by cache
-		DataCacheHandle_t m_ColorMeshHandle;
-
-		ModelInstanceLightingState_t *m_pLightingState;
-	};
-
-	int ComputeLOD( IMatRenderContext *pRenderContext, const ModelRenderInfo_t &info, studiohwdata_t *pStudioHWData );
-
-	void DrawModelExecute( IMatRenderContext *pRenderContext, const DrawModelState_t &state, const ModelRenderInfo_t &pInfo, matrix3x4_t *pCustomBoneToWorld = nullptr );
-
-	void InitColormeshParams( ModelInstance_t &instance, studiohwdata_t *pStudioHWData, colormeshparams_t *pColorMeshParams );
-	CColorMeshData *FindOrCreateStaticPropColorData( ModelInstanceHandle_t handle );
-	void DestroyStaticPropColorData( ModelInstanceHandle_t handle );
-	bool UpdateStaticPropColorData( IHandleEntity *pEnt, ModelInstanceHandle_t handle );
-	void ProtectColorDataIfQueued( DataCacheHandle_t );
-	void ComputeAmbientBoost( int nCount, const LightingQuery_t *pQuery, MaterialLightingState_t *pState );
-
-	void ValidateStaticPropColorData( ModelInstanceHandle_t handle );
-	bool LoadStaticPropColorData( IHandleEntity *pProp, DataCacheHandle_t colorMeshHandle, studiohwdata_t *pStudioHWData );
-
-	// Returns true if the model instance is valid
-	bool IsModelInstanceValid( ModelInstanceHandle_t handle );
-	
-	void DebugDrawLightingOrigin( const DrawModelState_t& state, const ModelRenderInfo_t &pInfo );
-
-	LightingState_t *TimeAverageLightingState( ModelInstanceHandle_t handle,
-		LightingState_t *pLightingState, int nEntIndex, const Vector *pLightingOrigin );
-
-	// Cause the current lighting state to match the given one
-	void SnapCurrentLightingState( ModelInstance_t &inst, LightingState_t *pLightingState );
-
-	// Sets up lighting state for rendering
-	void StudioSetupLighting( const DrawModelState_t &state, const Vector& absEntCenter, 
-		LightCacheHandle_t* pLightcache, bool bVertexLit, bool bNeedsEnvCubemap, bool &bStaticLighting, 
-		DrawModelInfo_t &drawInfo, const ModelRenderInfo_t &pInfo, int drawFlags );
-
-	// Time average the ambient term
-	void TimeAverageAmbientLight( LightingState_t &actualLightingState, ModelInstance_t &inst, 
-		float flAttenFactor, LightingState_t *pLightingState, const Vector *pLightingOrigin );
-
-	int GetLightingConditions( const Vector &vecLightingOrigin, Vector *pColors, int nMaxLocalLights, LightDesc_t *pLocalLights,
-		ITexture *&pEnvCubemapTexture, ModelInstanceHandle_t handle, bool bAllowFast = false );
-
-	// Old-style computation of vertex lighting
-	void ComputeModelVertexLightingOld( mstudiomodel_t *pModel, 
-		matrix3x4_t& matrix, const LightingState_t &lightingState, color24 *pLighting,
-		bool bUseConstDirLighting, float flConstDirLightAmount );
-
-	// New-style computation of vertex lighting
-	void ComputeModelVertexLighting( IHandleEntity *pProp, 
-		mstudiomodel_t *pModel, OptimizedModel::ModelLODHeader_t *pVtxLOD,
-		matrix3x4_t& matrix, Vector4D *pTempMem, color24 *pLighting );
-
-	void SetFullbrightLightingState( int nCount, MaterialLightingState_t *pState );
-
-	void EngineLightingToMaterialLighting( MaterialLightingState_t *pLightingState, const Vector &vecLightingOrigin, const LightingState_t &srcLightingState );
-
-	// Model instance data
-	// Handles escape through IVModelRender; the per-instance loops below are order-independent.
-	ks::slot_pool< ModelInstance_t, ModelInstanceHandle_t > m_ModelInstances;
-
-	// current active model
-	studiohdr_t *m_pStudioHdr;
-
-	bool m_bSuppressEngineLighting;
-
-	ks::idict< DataCacheHandle_t > m_CachedStaticPropColorData;
-	std::recursive_mutex m_CachedStaticPropMutex;
-
-	// Allocator for static prop color mesh vertex buffers (all are pooled into one VB)
-	CPooledVBAllocator_ColorMesh	m_colorMeshVBAllocator;
+	// Stores off the current lighting state
+	float m_flLightingTime;
+	LightingState_t m_CurrentLightingState;
+	LightingState_t	m_AmbientLightingState;
+	Vector m_flLightIntensity[MAXLOCALLIGHTS];
+	public:
+		static ks::fixed_pool s_Allocator;
+		friend class ks::pooled< ModelInstanceLightingState_t >;
 };
 
-#include "facade/ivmodelrender.inl"
+IVModelRender::ModelInstance_t::ModelInstance_t()
+{
+	m_pLightingState = new ModelInstanceLightingState_t;
+}
+
+IVModelRender::ModelInstance_t::~ModelInstance_t()
+{
+	delete m_pLightingState;
+}
+
+unsigned short& IVModelRender::FirstShadowOnModelInstance( ModelInstanceHandle_t handle )
+{
+	return m_ModelInstances[handle].m_FirstShadow;
+}
+
+void IVModelRender::UnlockCacheCacheHandleArray( int nCount, DataCacheHandle_t *pColorMeshHandles )
+{
+	for ( int i = 0; i < nCount; ++i )
+	{
+		if ( pColorMeshHandles[i] != DC_INVALID_HANDLE )
+		{
+			m_ColorMeshCache.CacheUnlock( pColorMeshHandles[i] );
+		}
+	}
+}
+
+vertexFileHeader_t *IVModelRender::CacheVertexData()
+{
+	return g_pMDLCache->GetVertexData( VoidPtrToMDLHandle( m_pStudioHdr->VirtualModel() ) );
+}
 
 
-static CModelRender s_ModelRender;
-static InterfaceReg s_Reg_CModelRender_IVModelRender( []() -> void * { return static_cast<IVModelRender *>( &s_ModelRender ); }, VENGINE_HUDMODEL_INTERFACE_VERSION );;
+
+static IVModelRender s_ModelRender;
+#include "engine_entry.h"
+IVModelRender &ks::eng::model_render() { return s_ModelRender; }
 IVModelRender* modelrender = &s_ModelRender;
 
-ks::fixed_pool CModelRender::ModelInstanceLightingState_t::s_Allocator( sizeof(CModelRender::ModelInstanceLightingState_t), 100, ks::fixed_pool::grow::slow, "CModelRender::ModelInstanceLightingState_t pool", alignof(CModelRender::ModelInstanceLightingState_t) );
+ks::fixed_pool IVModelRender::ModelInstanceLightingState_t::s_Allocator( sizeof(IVModelRender::ModelInstanceLightingState_t), 100, ks::fixed_pool::grow::slow, "IVModelRender::ModelInstanceLightingState_t pool", alignof(IVModelRender::ModelInstanceLightingState_t) );
 
 
 //-----------------------------------------------------------------------------
@@ -1028,11 +802,11 @@ void R_RemoveAllDecalsFromAllModels()
 //-----------------------------------------------------------------------------
 //
 //-----------------------------------------------------------------------------
-bool CModelRender::Init()
+bool IVModelRender::Init()
 {
 	// start a managed section in the cache
 	DataCacheLimits_t limits( (unsigned)-1, (unsigned)-1, 0, 0 );
-	CCacheClientBaseClass::Init( g_pDataCache, "ColorMesh", limits );
+	m_ColorMeshCache.Init( g_pDataCache, "ColorMesh", limits );
 
 	return true;
 }
@@ -1040,10 +814,10 @@ bool CModelRender::Init()
 //-----------------------------------------------------------------------------
 //
 //-----------------------------------------------------------------------------
-void CModelRender::Shutdown()
+void IVModelRender::Shutdown()
 {
 	// end the managed section
-	CCacheClientBaseClass::Shutdown();
+	m_ColorMeshCache.Shutdown();
 	m_colorMeshVBAllocator.Clear();
 }
 
@@ -1051,7 +825,7 @@ void CModelRender::Shutdown()
 //-----------------------------------------------------------------------------
 // Used by the client to allow it to set lighting state instead of this code
 //-----------------------------------------------------------------------------
-void CModelRender::SuppressEngineLighting( bool bSuppress )
+void IVModelRender::SuppressEngineLighting( bool bSuppress )
 {
 	m_bSuppressEngineLighting = bSuppress;
 }
@@ -1060,7 +834,7 @@ void CModelRender::SuppressEngineLighting( bool bSuppress )
 //-----------------------------------------------------------------------------
 //
 //-----------------------------------------------------------------------------
-bool CModelRender::GetItemName( DataCacheClientID_t clientId, const void *pItem, char *pDest, unsigned nMaxLen )
+bool IVModelRender::GetItemName( DataCacheClientID_t clientId, const void *pItem, char *pDest, unsigned nMaxLen )
 {
 	CColorMeshData *pColorMeshData = (CColorMeshData *)pItem;
 	g_pFileSystem->String( pColorMeshData->m_fnHandle, pDest, nMaxLen );
@@ -1071,7 +845,7 @@ bool CModelRender::GetItemName( DataCacheClientID_t clientId, const void *pItem,
 //-----------------------------------------------------------------------------
 // Cause the current lighting state to match the given one
 //-----------------------------------------------------------------------------
-void CModelRender::SnapCurrentLightingState( ModelInstance_t &inst, LightingState_t *pLightingState )
+void IVModelRender::SnapCurrentLightingState( ModelInstance_t &inst, LightingState_t *pLightingState )
 {
 	ModelInstanceLightingState_t &lightingState = *inst.m_pLightingState;
 	lightingState.m_CurrentLightingState = *pLightingState;
@@ -1098,7 +872,7 @@ constexpr auto AMBIENT_MAX = 8.0;
 //-----------------------------------------------------------------------------
 // Time average the ambient term
 //-----------------------------------------------------------------------------
-void CModelRender::TimeAverageAmbientLight( LightingState_t &actualLightingState, 
+void IVModelRender::TimeAverageAmbientLight( LightingState_t &actualLightingState, 
 										   ModelInstance_t &inst, float flAttenFactor, LightingState_t *pLightingState, const Vector *pLightingOrigin )
 {
 	ModelInstanceLightingState_t &lightingState = *inst.m_pLightingState;
@@ -1127,7 +901,7 @@ void CModelRender::TimeAverageAmbientLight( LightingState_t &actualLightingState
 // Do time averaging of the lighting state to avoid popping...
 //-----------------------------------------------------------------------------
 static LightingState_t actualLightingState;
-LightingState_t *CModelRender::TimeAverageLightingState( ModelInstanceHandle_t handle, LightingState_t *pLightingState, int nEntIndex, const Vector *pLightingOrigin )
+LightingState_t *IVModelRender::TimeAverageLightingState( ModelInstanceHandle_t handle, LightingState_t *pLightingState, int nEntIndex, const Vector *pLightingOrigin )
 {
 	if ( r_lightaverage.GetInt() == 0 )
 		return pLightingState;
@@ -1278,11 +1052,11 @@ static ConVar r_modelAmbientMin( "r_modelAmbientMin", "0.0", FCVAR_CHEAT, "Minim
 //-----------------------------------------------------------------------------
 // Sets up lighting state for rendering
 //-----------------------------------------------------------------------------
-void CModelRender::StudioSetupLighting( const DrawModelState_t &state, const Vector& absEntCenter, 
+void IVModelRender::StudioSetupLighting( const DrawModelState_t &state, const Vector& absEntCenter, 
 	LightCacheHandle_t* pLightcache, bool bVertexLit, bool bNeedsEnvCubemap, bool &bStaticLighting, 
 	DrawModelInfo_t &drawInfo, const ModelRenderInfo_t &pInfo, int drawFlags )
 {
-	CVProfScope _( "CModelRender::StudioSetupLighting", 1, VPROF_BUDGETGROUP_OTHER_UNACCOUNTED, false, 0 );
+	CVProfScope _( "IVModelRender::StudioSetupLighting", 1, VPROF_BUDGETGROUP_OTHER_UNACCOUNTED, false, 0 );
 	if ( m_bSuppressEngineLighting )
 		return;
 
@@ -1609,7 +1383,7 @@ void CModelRender::StudioSetupLighting( const DrawModelState_t &state, const Vec
 //-----------------------------------------------------------------------------
 // Converts lighting state
 //-----------------------------------------------------------------------------
-void CModelRender::EngineLightingToMaterialLighting( MaterialLightingState_t *pLightingState, const Vector &vecLightingOrigin, const LightingState_t &srcLightingState )
+void IVModelRender::EngineLightingToMaterialLighting( MaterialLightingState_t *pLightingState, const Vector &vecLightingOrigin, const LightingState_t &srcLightingState )
 {
 	std::memcpy( pLightingState->m_vecAmbientCube, srcLightingState.r_boxcolor, sizeof(srcLightingState.r_boxcolor) );
 	pLightingState->m_vecLightingOrigin = vecLightingOrigin;
@@ -1641,7 +1415,7 @@ void CModelRender::EngineLightingToMaterialLighting( MaterialLightingState_t *pL
 //-----------------------------------------------------------------------------
 // FIXME: a duplicate of what's in CEngineTool::GetLightingConditions
 //-----------------------------------------------------------------------------
-int CModelRender::GetLightingConditions( const Vector &vecLightingOrigin, Vector *pColors, int nMaxLocalLights, LightDesc_t *pLocalLights,
+int IVModelRender::GetLightingConditions( const Vector &vecLightingOrigin, Vector *pColors, int nMaxLocalLights, LightDesc_t *pLocalLights,
 										 ITexture *&pEnvCubemapTexture, ModelInstanceHandle_t handle, bool bAllowFast )
 {
 	int nLightCount = 0;
@@ -1695,13 +1469,13 @@ int CModelRender::GetLightingConditions( const Vector &vecLightingOrigin, Vector
 	return nLightCount;
 }
 
-void CModelRender::SetupLighting( const Vector &vecCenter )
+void IVModelRender::SetupLighting( const Vector &vecCenter )
 {
 	SetupLightingEx( vecCenter, MODEL_INSTANCE_INVALID );
 }
 
 // FIXME: a duplicate of what's in CCDmeMdlRenderable<T>::SetUpLighting and CDmeEmitter::SetUpLighting
-void CModelRender::SetupLightingEx( const Vector &vecCenter, ModelInstanceHandle_t handle )
+void IVModelRender::SetupLightingEx( const Vector &vecCenter, ModelInstanceHandle_t handle )
 {
 #ifndef DEDICATED
 	// Set up lighting conditions
@@ -1723,7 +1497,7 @@ void CModelRender::SetupLightingEx( const Vector &vecCenter, ModelInstanceHandle
 // Fast-path method to compute lighting state
 // Don't mess with this without being careful about regressing perf!
 //-----------------------------------------------------------------------------
-void CModelRender::SetFullbrightLightingState( int nCount, MaterialLightingState_t *pState )
+void IVModelRender::SetFullbrightLightingState( int nCount, MaterialLightingState_t *pState )
 {
 	for ( int i = 0; i < nCount; ++i )
 	{
@@ -1738,7 +1512,7 @@ void CModelRender::SetFullbrightLightingState( int nCount, MaterialLightingState
 	}
 }
 
-void CModelRender::ComputeAmbientBoost( int nCount, const LightingQuery_t *pQuery, MaterialLightingState_t *pState )
+void IVModelRender::ComputeAmbientBoost( int nCount, const LightingQuery_t *pQuery, MaterialLightingState_t *pState )
 {
 	// If we have any lights and want to do ambient boost on this model
 	if ( !r_ambientboost.GetBool() )
@@ -1801,7 +1575,7 @@ void CModelRender::ComputeAmbientBoost( int nCount, const LightingQuery_t *pQuer
 	}
 }
 
-void CModelRender::ComputeLightingState( int nCount, const LightingQuery_t *pQuery, MaterialLightingState_t *pState, ITexture **ppEnvCubemapTexture )
+void IVModelRender::ComputeLightingState( int nCount, const LightingQuery_t *pQuery, MaterialLightingState_t *pState, ITexture **ppEnvCubemapTexture )
 {
 	for ( int i = 0; i < nCount; ++i )
 	{
@@ -1826,7 +1600,7 @@ void CModelRender::ComputeLightingState( int nCount, const LightingQuery_t *pQue
 //-----------------------------------------------------------------------------
 // Computes lighting state for static props
 //-----------------------------------------------------------------------------
-void CModelRender::CleanupStaticLightingState( int nCount, DataCacheHandle_t *pColorMeshHandles )
+void IVModelRender::CleanupStaticLightingState( int nCount, DataCacheHandle_t *pColorMeshHandles )
 {
 	CMatRenderContextPtr pRenderContext( materials );
 	ICallQueue *pCallQueue = pRenderContext->GetCallQueue();
@@ -1836,20 +1610,20 @@ void CModelRender::CleanupStaticLightingState( int nCount, DataCacheHandle_t *pC
 		{
 			if ( pColorMeshHandles[i] != DC_INVALID_HANDLE )
 			{
-				CacheUnlock( pColorMeshHandles[i] );
+				m_ColorMeshCache.CacheUnlock( pColorMeshHandles[i] );
 			}
 		}
 		return;
 	}
 
 	CMatRenderData< DataCacheHandle_t > renderData( pRenderContext, nCount, pColorMeshHandles );
-	pCallQueue->QueueCall( this, &CModelRender::UnlockCacheCacheHandleArray, nCount, renderData.Base() );
+	pCallQueue->QueueCall( this, &IVModelRender::UnlockCacheCacheHandleArray, nCount, renderData.Base() );
 }
 
 //-----------------------------------------------------------------------------
 // Computes lighting state for static props
 //-----------------------------------------------------------------------------
-void CModelRender::ComputeStaticLightingState( int nCount, const StaticLightingQuery_t *pQuery, 
+void IVModelRender::ComputeStaticLightingState( int nCount, const StaticLightingQuery_t *pQuery, 
 	MaterialLightingState_t *pLightingState, MaterialLightingState_t *pDecalState, 
 	ColorMeshInfo_t **ppStaticLighting, ITexture **ppEnvCubemapTexture, DataCacheHandle_t *pColorMeshHandles )
 {
@@ -1903,7 +1677,7 @@ void CModelRender::ComputeStaticLightingState( int nCount, const StaticLightingQ
 		bool bStaticLighting = ( hInstance != MODEL_INSTANCE_INVALID ) && modelinfo->UsesStaticLighting( pModel );
 		pColorMeshHandles[i] = bStaticLighting ? m_ModelInstances[ hInstance ].m_ColorMeshHandle : DC_INVALID_HANDLE;
 	}
-	CacheGetAndLockMultiple( ppColorMeshData, nCount, pColorMeshHandles );
+	m_ColorMeshCache.CacheGetAndLockMultiple( ppColorMeshData, nCount, pColorMeshHandles );
 
 	for ( int i = 0; i < nCount; ++i )
 	{
@@ -1924,11 +1698,11 @@ void CModelRender::ComputeStaticLightingState( int nCount, const StaticLightingQ
 				// color meshes are not present, try to re-establish
 				if ( UpdateStaticPropColorData( pRenderable->GetIClientUnknown(), hInstance ) )
 				{
-					ppColorMeshData[i] = CacheGet( pColorMeshHandles[i] );
+					ppColorMeshData[i] = m_ColorMeshCache.CacheGet( pColorMeshHandles[i] );
 
 					// CacheCreate above will call functions that won't take place until later.
 					// If color mesh isn't used right away, it could get dumped
-					if ( !CacheLock( pColorMeshHandles[i] ) ) 
+					if ( !m_ColorMeshCache.CacheLock( pColorMeshHandles[i] ) ) 
 					{
 						// No lock occured, ensure the handle is invalid, this prevents an unpaired unlock
 						// from occuring in CleanupStaticLightingState
@@ -2055,7 +1829,7 @@ void CModelRender::ComputeStaticLightingState( int nCount, const StaticLightingQ
 // Fast-path method to get decal data
 // Don't mess with this without being careful about regressing perf!
 //-----------------------------------------------------------------------------
-void CModelRender::GetModelDecalHandles( StudioDecalHandle_t *pDecals, int nDecalStride, int nCount, const ModelInstanceHandle_t *pHandles )
+void IVModelRender::GetModelDecalHandles( StudioDecalHandle_t *pDecals, int nDecalStride, int nCount, const ModelInstanceHandle_t *pHandles )
 {
 	for ( int i = 0; i < nCount; ++i, pDecals = (StudioDecalHandle_t*)( (char*)pDecals + nDecalStride ) )
 	{
@@ -2065,7 +1839,7 @@ void CModelRender::GetModelDecalHandles( StudioDecalHandle_t *pDecals, int nDeca
 	}
 }
 
-bool CModelRender::GetBrightestShadowingLightSource( const Vector &vecCenter, Vector& lightPos, Vector& lightBrightness, bool bAllowNonTaggedLights )
+bool IVModelRender::GetBrightestShadowingLightSource( const Vector &vecCenter, Vector& lightPos, Vector& lightBrightness, bool bAllowNonTaggedLights )
 {
 #ifndef DEDICATED
 	LightcacheGetDynamic_Stats stats;
@@ -2140,12 +1914,12 @@ bool CModelRender::GetBrightestShadowingLightSource( const Vector &vecCenter, Ve
 //-----------------------------------------------------------------------------
 // Uses this material instead of the one the model was compiled with
 //-----------------------------------------------------------------------------
-void CModelRender::ForcedMaterialOverride( IMaterial *newMaterial, OverrideType_t nOverrideType, int nMaterialIndex )
+void IVModelRender::ForcedMaterialOverride( IMaterial *newMaterial, OverrideType_t nOverrideType, int nMaterialIndex )
 {
 	g_pStudioRender->ForcedMaterialOverride( newMaterial, nOverrideType, nMaterialIndex );
 }
 
-bool CModelRender::IsForcedMaterialOverride()
+bool IVModelRender::IsForcedMaterialOverride()
 {
 	return g_pStudioRender->IsForcedMaterialOverride();
 }
@@ -2310,7 +2084,7 @@ void DrawSavedModelDebugOverlays( void )
 	ClearSaveModelDebugOverlays();
 }
 
-void CModelRender::DebugDrawLightingOrigin( const DrawModelState_t& state, const ModelRenderInfo_t &pInfo )
+void IVModelRender::DebugDrawLightingOrigin( const DrawModelState_t& state, const ModelRenderInfo_t &pInfo )
 {
 #ifndef DEDICATED
 	// determine light origin in world space
@@ -2393,7 +2167,7 @@ void CModelRender::DebugDrawLightingOrigin( const DrawModelState_t& state, const
 //-----------------------------------------------------------------------------
 // Actually renders the model
 //-----------------------------------------------------------------------------
-void CModelRender::DrawModelExecute( IMatRenderContext *pRenderContext, const DrawModelState_t &state, const ModelRenderInfo_t &pInfo, matrix3x4_t *pBoneToWorld )
+void IVModelRender::DrawModelExecute( IMatRenderContext *pRenderContext, const DrawModelState_t &state, const ModelRenderInfo_t &pInfo, matrix3x4_t *pBoneToWorld )
 {
 #ifndef DEDICATED
 	bool bShadowDepth = (pInfo.flags & STUDIO_SHADOWDEPTHTEXTURE) != 0;
@@ -2463,13 +2237,13 @@ void CModelRender::DrawModelExecute( IMatRenderContext *pRenderContext, const Dr
 		{
 			// have static lighting, get from cache
 			hColorMeshData = m_ModelInstances[pInfo.instance].m_ColorMeshHandle;
-			CColorMeshData *pColorMeshData = CacheGet( hColorMeshData );
+			CColorMeshData *pColorMeshData = m_ColorMeshCache.CacheGet( hColorMeshData );
 			if ( !pColorMeshData || pColorMeshData->m_bNeedsRetry )
 			{
 				// color meshes are not present, try to re-establish
 				if ( RecomputeStaticLighting( pInfo.instance ) )
 				{
-					pColorMeshData = CacheGet( hColorMeshData );
+					pColorMeshData = m_ColorMeshCache.CacheGet( hColorMeshData );
 				}
 				else if ( !pColorMeshData || !pColorMeshData->m_bNeedsRetry )
 				{
@@ -2603,7 +2377,7 @@ void CModelRender::DrawModelExecute( IMatRenderContext *pRenderContext, const Dr
 //-----------------------------------------------------------------------------
 // Main entry point for model rendering in the engine
 //-----------------------------------------------------------------------------
-int CModelRender::DrawModel( 	
+int IVModelRender::DrawModel( 	
 	int flags,
 	IClientRenderable *pRenderable,
 	ModelInstanceHandle_t instance,
@@ -2645,7 +2419,7 @@ static inline int GetLOD()
 	return 0;
 }
 
-int	CModelRender::ComputeLOD( IMatRenderContext *pRenderContext, const ModelRenderInfo_t &info, studiohwdata_t *pStudioHWData )
+int	IVModelRender::ComputeLOD( IMatRenderContext *pRenderContext, const ModelRenderInfo_t &info, studiohwdata_t *pStudioHWData )
 {
 	int lod = GetLOD();
 	// FIXME!!!  This calc should be in studiorender, not here!!!!!  But since the bone setup
@@ -2695,7 +2469,7 @@ int	CModelRender::ComputeLOD( IMatRenderContext *pRenderContext, const ModelRend
 // Purpose: 
 // Input  : &pInfo - 
 //-----------------------------------------------------------------------------
-bool CModelRender::DrawModelSetup( IMatRenderContext *pRenderContext, ModelRenderInfo_t &pInfo, DrawModelState_t *pState, matrix3x4_t **ppBoneToWorldOut )
+bool IVModelRender::DrawModelSetup( IMatRenderContext *pRenderContext, ModelRenderInfo_t &pInfo, DrawModelState_t *pState, matrix3x4_t **ppBoneToWorldOut )
 {
 	*ppBoneToWorldOut = nullptr;
 
@@ -2706,7 +2480,7 @@ bool CModelRender::DrawModelSetup( IMatRenderContext *pRenderContext, ModelRende
 #if _DEBUG
 	if ( (char*)pInfo.pRenderable < (char*)1024 )
 	{
-		Error( "CModelRender::DrawModel: pRenderable == 0x%p", pInfo.pRenderable );
+		Error( "IVModelRender::DrawModel: pRenderable == 0x%p", pInfo.pRenderable );
 	}
 #endif
 
@@ -2820,7 +2594,7 @@ bool CModelRender::DrawModelSetup( IMatRenderContext *pRenderContext, ModelRende
 #endif
 }
 
-int	CModelRender::DrawModelEx( ModelRenderInfo_t &pInfo )
+int	IVModelRender::DrawModelEx( ModelRenderInfo_t &pInfo )
 {
 #ifndef DEDICATED
 	DrawModelState_t state;
@@ -2852,9 +2626,9 @@ int	CModelRender::DrawModelEx( ModelRenderInfo_t &pInfo )
 #endif
 }
 
-int	CModelRender::DrawModelExStaticProp( IMatRenderContext *pRenderContext, ModelRenderInfo_t &pInfo )
+int	IVModelRender::DrawModelExStaticProp( IMatRenderContext *pRenderContext, ModelRenderInfo_t &pInfo )
 {
-	CVProfScope _( "CModelRender::DrawModelExStaticProp", 1, VPROF_BUDGETGROUP_OTHER_UNACCOUNTED, false, 0 );
+	CVProfScope _( "IVModelRender::DrawModelExStaticProp", 1, VPROF_BUDGETGROUP_OTHER_UNACCOUNTED, false, 0 );
 
 #ifndef DEDICATED
 	bool bShadowDepth = ( pInfo.flags & STUDIO_SHADOWDEPTHTEXTURE ) != 0;
@@ -2863,7 +2637,7 @@ int	CModelRender::DrawModelExStaticProp( IMatRenderContext *pRenderContext, Mode
 #if _DEBUG
 	if ( (char*)pInfo.pRenderable < (char*)1024 )
 	{
-		Error( "CModelRender::DrawModel: pRenderable == 0x%p", pInfo.pRenderable );
+		Error( "IVModelRender::DrawModel: pRenderable == 0x%p", pInfo.pRenderable );
 	}	
 
 	// Can only deal with studio models
@@ -2952,13 +2726,13 @@ int	CModelRender::DrawModelExStaticProp( IMatRenderContext *pRenderContext, Mode
 		CVProfScope _( "DrawModelExStaticProp get static lighting", 1, VPROF_BUDGETGROUP_OTHER_UNACCOUNTED, false, 0 );
 		// have static lighting, get from cache
 		hColorMeshData = m_ModelInstances[pInfo.instance].m_ColorMeshHandle;
-		CColorMeshData *pColorMeshData = CacheGet( hColorMeshData );
+		CColorMeshData *pColorMeshData = m_ColorMeshCache.CacheGet( hColorMeshData );
 		if ( !pColorMeshData || pColorMeshData->m_bNeedsRetry )
 		{
 			// color meshes are not present, try to re-establish
 			if ( RecomputeStaticLighting( pInfo.instance ) )
 			{
-				pColorMeshData = CacheGet( hColorMeshData );
+				pColorMeshData = m_ColorMeshCache.CacheGet( hColorMeshData );
 			}
 			else if ( !pColorMeshData || !pColorMeshData->m_bNeedsRetry )
 			{
@@ -3147,10 +2921,10 @@ inline int FindModel( const rmodel_t *pList, int listCount, const model_t *pMode
 // UNDONE: Build a similar pipeline for non-static prop models
 // UNDONE: Split this into several functions in a sub-object
 ConVar r_staticprop_lod( "r_staticprop_lod", "-1", FCVAR_DEVELOPMENTONLY );
-int CModelRender::DrawStaticPropArrayFast( StaticPropRenderInfo_t *pProps, int count, bool bShadowDepth )
+int IVModelRender::DrawStaticPropArrayFast( StaticPropRenderInfo_t *pProps, int count, bool bShadowDepth )
 {
 #ifndef DEDICATED
-	CVProfScope _( "CModelRender::DrawStaticPropArrayFast", 1, VPROF_BUDGETGROUP_OTHER_UNACCOUNTED, false, 0 );
+	CVProfScope _( "IVModelRender::DrawStaticPropArrayFast", 1, VPROF_BUDGETGROUP_OTHER_UNACCOUNTED, false, 0 );
 	MDLCACHE_CRITICAL_SECTION_( g_pMDLCache );
 	CMatRenderContextPtr pRenderContext( materials );
 	const int MAX_OBJECTS = 1024;
@@ -3281,14 +3055,14 @@ int CModelRender::DrawStaticPropArrayFast( StaticPropRenderInfo_t *pProps, int c
 			{
 				// have static lighting, get from cache
 				hColorMeshData = m_ModelInstances[obj.instance].m_ColorMeshHandle;
-				CColorMeshData *pColorMeshData = CacheGet( hColorMeshData );
+				CColorMeshData *pColorMeshData = m_ColorMeshCache.CacheGet( hColorMeshData );
 				if ( !pColorMeshData || pColorMeshData->m_bNeedsRetry )
 				{
 					// color meshes are not present, try to re-establish
 					
 					if ( UpdateStaticPropColorData( obj.pRenderable->GetIClientUnknown(), obj.instance ) )
 					{
-						pColorMeshData = CacheGet( hColorMeshData );
+						pColorMeshData = m_ColorMeshCache.CacheGet( hColorMeshData );
 					}
 					else if ( !pColorMeshData || !pColorMeshData->m_bNeedsRetry )
 					{
@@ -3302,9 +3076,9 @@ int CModelRender::DrawStaticPropArrayFast( StaticPropRenderInfo_t *pProps, int c
 					obj.pColorMeshes = pColorMeshData->m_pMeshInfos;
 					if ( pCallQueue )
 					{
-						if ( CacheLock( hColorMeshData ) ) // CacheCreate above will call functions that won't take place until later. If color mesh isn't used right away, it could get dumped
+						if ( m_ColorMeshCache.CacheLock( hColorMeshData ) ) // CacheCreate above will call functions that won't take place until later. If color mesh isn't used right away, it could get dumped
 						{
-							pCallQueue->QueueCall( this, &CModelRender::CacheUnlock, hColorMeshData );
+							pCallQueue->QueueCall( &m_ColorMeshCache, &ColorMeshCache_t::CacheUnlock, hColorMeshData );
 						}
 					}
 				}
@@ -3607,7 +3381,7 @@ static ConVar r_shadowlodbias("r_shadowlodbias", "2");
 //-----------------------------------------------------------------------------
 // Shadow rendering
 //-----------------------------------------------------------------------------
-matrix3x4a_t* CModelRender::DrawModelShadowSetup( IClientRenderable *pRenderable, int body, int skin, DrawModelInfo_t *pInfo, matrix3x4a_t *pCustomBoneToWorld )
+matrix3x4a_t* IVModelRender::DrawModelShadowSetup( IClientRenderable *pRenderable, int body, int skin, DrawModelInfo_t *pInfo, matrix3x4a_t *pCustomBoneToWorld )
 {
 #ifndef DEDICATED
 	DrawModelInfo_t &info = *pInfo;
@@ -3686,7 +3460,7 @@ matrix3x4a_t* CModelRender::DrawModelShadowSetup( IClientRenderable *pRenderable
 #endif
 }
 
-void CModelRender::DrawModelShadow( IClientRenderable *pRenderable, const DrawModelInfo_t &info, matrix3x4a_t *pBoneToWorld )
+void IVModelRender::DrawModelShadow( IClientRenderable *pRenderable, const DrawModelInfo_t &info, matrix3x4a_t *pBoneToWorld )
 {
 #ifndef DEDICATED
 	// Needed because we don't call SetupWeights
@@ -3708,12 +3482,12 @@ void CModelRender::DrawModelShadow( IClientRenderable *pRenderable, const DrawMo
 #endif
 }
 
-void  CModelRender::SetViewTarget( const CStudioHdr *pStudioHdr, int nBodyIndex, const Vector& target )
+void  IVModelRender::SetViewTarget( const CStudioHdr *pStudioHdr, int nBodyIndex, const Vector& target )
 {
 	g_pStudioRender->SetEyeViewTarget( pStudioHdr->GetRenderHdr(), nBodyIndex, target );
 }
 
-void CModelRender::InitColormeshParams( ModelInstance_t &instance, studiohwdata_t *pStudioHWData, colormeshparams_t *pColorMeshParams )
+void IVModelRender::InitColormeshParams( ModelInstance_t &instance, studiohwdata_t *pStudioHWData, colormeshparams_t *pColorMeshParams )
 {
 	pColorMeshParams->m_nMeshes = 0;
 	pColorMeshParams->m_nTotalVertexes = 0;
@@ -3749,7 +3523,7 @@ void CModelRender::InitColormeshParams( ModelInstance_t &instance, studiohwdata_
 // Allocates the static prop color data meshes
 //-----------------------------------------------------------------------------
 // FIXME? : Move this to StudioRender?
-CColorMeshData *CModelRender::FindOrCreateStaticPropColorData( ModelInstanceHandle_t handle )
+CColorMeshData *IVModelRender::FindOrCreateStaticPropColorData( ModelInstanceHandle_t handle )
 {
 	if ( handle == MODEL_INSTANCE_INVALID )
 	{
@@ -3758,7 +3532,7 @@ CColorMeshData *CModelRender::FindOrCreateStaticPropColorData( ModelInstanceHand
 	}
 
 	ModelInstance_t& instance = m_ModelInstances[handle];
-	CColorMeshData *pColorMeshData = CacheGet( instance.m_ColorMeshHandle );
+	CColorMeshData *pColorMeshData = m_ColorMeshCache.CacheGet( instance.m_ColorMeshHandle );
 	if ( pColorMeshData )
 	{
 		// found in cache
@@ -3793,9 +3567,9 @@ CColorMeshData *CModelRender::FindOrCreateStaticPropColorData( ModelInstanceHand
 
 	// create the meshes
 	params.m_fnHandle = instance.m_pModel->fnHandle;
-	instance.m_ColorMeshHandle = CacheCreate( params );
+	instance.m_ColorMeshHandle = m_ColorMeshCache.CacheCreate( params );
 	ProtectColorDataIfQueued( instance.m_ColorMeshHandle );
-	pColorMeshData = CacheGet( instance.m_ColorMeshHandle );
+	pColorMeshData = m_ColorMeshCache.CacheGet( instance.m_ColorMeshHandle );
 
 	return pColorMeshData;
 }
@@ -3804,7 +3578,7 @@ CColorMeshData *CModelRender::FindOrCreateStaticPropColorData( ModelInstanceHand
 // Allocates the static prop color data meshes
 //-----------------------------------------------------------------------------
 // FIXME? : Move this to StudioRender?
-void CModelRender::ProtectColorDataIfQueued( DataCacheHandle_t hColorMesh )
+void IVModelRender::ProtectColorDataIfQueued( DataCacheHandle_t hColorMesh )
 {
 	if ( hColorMesh != DC_INVALID_HANDLE)
 	{
@@ -3812,9 +3586,9 @@ void CModelRender::ProtectColorDataIfQueued( DataCacheHandle_t hColorMesh )
 		ICallQueue *pCallQueue = pRenderContext->GetCallQueue();
 		if ( pCallQueue )
 		{
-			if ( CacheLock( hColorMesh ) ) // CacheCreate above will call functions that won't take place until later. If color mesh isn't used right away, it could get dumped
+			if ( m_ColorMeshCache.CacheLock( hColorMesh ) ) // CacheCreate above will call functions that won't take place until later. If color mesh isn't used right away, it could get dumped
 			{
-				pCallQueue->QueueCall( this, &CModelRender::CacheUnlock, hColorMesh );
+				pCallQueue->QueueCall( &m_ColorMeshCache, &ColorMeshCache_t::CacheUnlock, hColorMesh );
 			}
 		}
 	}
@@ -3824,7 +3598,7 @@ void CModelRender::ProtectColorDataIfQueued( DataCacheHandle_t hColorMesh )
 //-----------------------------------------------------------------------------
 // Old-style computation of vertex lighting ( Currently In Use )
 //-----------------------------------------------------------------------------
-void CModelRender::ComputeModelVertexLightingOld( mstudiomodel_t *pModel, 
+void IVModelRender::ComputeModelVertexLightingOld( mstudiomodel_t *pModel, 
 	matrix3x4_t& matrix, const LightingState_t &lightingState, color24 *pLighting,
 	bool bUseConstDirLighting, float flConstDirLightAmount )
 {
@@ -3905,7 +3679,7 @@ void CModelRender::ComputeModelVertexLightingOld( mstudiomodel_t *pModel,
 //-----------------------------------------------------------------------------
 // New-style computation of vertex lighting ( Not Used Yet )
 //-----------------------------------------------------------------------------
-void CModelRender::ComputeModelVertexLighting( IHandleEntity *pProp, 
+void IVModelRender::ComputeModelVertexLighting( IHandleEntity *pProp, 
 	mstudiomodel_t *pModel, OptimizedModel::ModelLODHeader_t *pVtxLOD,
 	matrix3x4_t& matrix, Vector4D *pTempMem, color24 *pLighting )
 {
@@ -4032,7 +3806,7 @@ void CModelRender::ComputeModelVertexLighting( IHandleEntity *pProp,
 // Sanity check and setup the compiled color mesh for an optimal async load
 // during runtime.
 //-----------------------------------------------------------------------------
-void CModelRender::ValidateStaticPropColorData( ModelInstanceHandle_t handle )
+void IVModelRender::ValidateStaticPropColorData( ModelInstanceHandle_t handle )
 {
 	if ( !r_proplightingfromdisk.GetBool() )
 	{
@@ -4121,7 +3895,7 @@ void CModelRender::ValidateStaticPropColorData( ModelInstanceHandle_t handle )
 // Async loader callback
 // Called from async i/o thread - must spend minimal cycles in this context
 //-----------------------------------------------------------------------------
-void CModelRender::StaticPropColorMeshCallback( void *pContext, const void *pData, int numReadBytes, FSAsyncStatus_t asyncStatus )
+void IVModelRender::StaticPropColorMeshCallback( void *pContext, const void *pData, int numReadBytes, FSAsyncStatus_t asyncStatus )
 {
 		static bool s_bTextMode = false;
 
@@ -4208,7 +3982,7 @@ cleanUp:
 
 	// mark as completed in single atomic operation
 	pStaticPropContext->m_pColorMeshData->m_bColorMeshValid = true;
-	CacheUnlock( pStaticPropContext->m_ColorMeshHandle );
+	m_ColorMeshCache.CacheUnlock( pStaticPropContext->m_ColorMeshHandle );
 	
 
 	delete pStaticPropContext;
@@ -4233,7 +4007,7 @@ static void StaticPropColorMeshCallback( const FileAsyncRequest_t &request, int 
 // Loads the serialized static prop color data.
 // Returns false if legacy path should be used.
 //-----------------------------------------------------------------------------
-bool CModelRender::LoadStaticPropColorData( IHandleEntity *pProp, DataCacheHandle_t colorMeshHandle, studiohwdata_t *pStudioHWData )
+bool IVModelRender::LoadStaticPropColorData( IHandleEntity *pProp, DataCacheHandle_t colorMeshHandle, studiohwdata_t *pStudioHWData )
 {
 	if ( !g_bLoadedMapHasBakedPropLighting || !r_proplightingfromdisk.GetBool() )
 	{
@@ -4242,7 +4016,7 @@ bool CModelRender::LoadStaticPropColorData( IHandleEntity *pProp, DataCacheHandl
 
 	// lock the mesh memory during async transfer
 	// the color meshes should already have low quality data to be used during rendering
-	CColorMeshData *pColorMeshData = CacheLock( colorMeshHandle );
+	CColorMeshData *pColorMeshData = m_ColorMeshCache.CacheLock( colorMeshHandle );
 	if ( !pColorMeshData )
 	{
 		return false;
@@ -4252,7 +4026,7 @@ bool CModelRender::LoadStaticPropColorData( IHandleEntity *pProp, DataCacheHandl
 	{
 		// load in progress, ignore additional request 
 		// or already loaded, ignore until discarded from cache
-		CacheUnlock( colorMeshHandle );
+		m_ColorMeshCache.CacheUnlock( colorMeshHandle );
 		return true;
 	}
 
@@ -4332,7 +4106,7 @@ bool CModelRender::LoadStaticPropColorData( IHandleEntity *pProp, DataCacheHandl
 // Returns false if data not available or error. For retry polling pattern.
 // Resturns true if operation succesful or in progress (succeeds later).
 //-----------------------------------------------------------------------------
-bool CModelRender::UpdateStaticPropColorData( IHandleEntity *pProp, ModelInstanceHandle_t handle )
+bool IVModelRender::UpdateStaticPropColorData( IHandleEntity *pProp, ModelInstanceHandle_t handle )
 {
 	MDLCACHE_CRITICAL_SECTION_( g_pMDLCache );
 
@@ -4566,7 +4340,7 @@ bool CModelRender::UpdateStaticPropColorData( IHandleEntity *pProp, ModelInstanc
 //-----------------------------------------------------------------------------
 // FIXME? : Move this to StudioRender?
 //-----------------------------------------------------------------------------
-void CModelRender::DestroyStaticPropColorData( ModelInstanceHandle_t handle )
+void IVModelRender::DestroyStaticPropColorData( ModelInstanceHandle_t handle )
 {
 #ifndef DEDICATED
 	if ( handle == MODEL_INSTANCE_INVALID )
@@ -4574,14 +4348,14 @@ void CModelRender::DestroyStaticPropColorData( ModelInstanceHandle_t handle )
 
 	if ( m_ModelInstances[handle].m_ColorMeshHandle != DC_INVALID_HANDLE )
 	{
-		CacheRemove( m_ModelInstances[handle].m_ColorMeshHandle );
+		m_ColorMeshCache.CacheRemove( m_ModelInstances[handle].m_ColorMeshHandle );
 		m_ModelInstances[handle].m_ColorMeshHandle = DC_INVALID_HANDLE;
 	}
 #endif
 }
 
 
-void CModelRender::ReleaseAllStaticPropColorData( void )
+void IVModelRender::ReleaseAllStaticPropColorData( void )
 {
 	for ( auto it = m_ModelInstances.begin(); it != m_ModelInstances.end(); ++it )
 	{
@@ -4590,7 +4364,7 @@ void CModelRender::ReleaseAllStaticPropColorData( void )
 }
 
 
-void CModelRender::RestoreAllStaticPropColorData( void )
+void IVModelRender::RestoreAllStaticPropColorData( void )
 {
 #if !defined( DEDICATED )
 	if ( !host_state.worldmodel )
@@ -4616,7 +4390,7 @@ void RestoreAllStaticPropColorData( void )
 //-----------------------------------------------------------------------------
 // Creates, destroys instance data to be associated with the model
 //-----------------------------------------------------------------------------
-ModelInstanceHandle_t CModelRender::CreateInstance( IClientRenderable *pRenderable, LightCacheHandle_t *pCache )
+ModelInstanceHandle_t IVModelRender::CreateInstance( IClientRenderable *pRenderable, LightCacheHandle_t *pCache )
 {
 	contract_assert( pRenderable );
 
@@ -4666,7 +4440,7 @@ ModelInstanceHandle_t CModelRender::CreateInstance( IClientRenderable *pRenderab
 //-----------------------------------------------------------------------------
 // Assigns static lighting to the model instance
 //-----------------------------------------------------------------------------
-void CModelRender::SetStaticLighting( ModelInstanceHandle_t handle, LightCacheHandle_t *pCache )
+void IVModelRender::SetStaticLighting( ModelInstanceHandle_t handle, LightCacheHandle_t *pCache )
 {
 	// FIXME: If we make static lighting available for client-side props,
 	// we must clean up the lightcache handles as the model instances are removed.
@@ -4693,7 +4467,7 @@ void CModelRender::SetStaticLighting( ModelInstanceHandle_t handle, LightCacheHa
 	}
 }
 
-LightCacheHandle_t CModelRender::GetStaticLighting( ModelInstanceHandle_t handle )
+LightCacheHandle_t IVModelRender::GetStaticLighting( ModelInstanceHandle_t handle )
 {
 	if (handle != MODEL_INSTANCE_INVALID)
 	{
@@ -4714,11 +4488,11 @@ LightCacheHandle_t CModelRender::GetStaticLighting( ModelInstanceHandle_t handle
 // Callers use this to track state in a retry pattern, so the expensive computation
 // only happens once as needed or can continue to be polled until success.
 //-----------------------------------------------------------------------------
-bool CModelRender::RecomputeStaticLighting( ModelInstanceHandle_t handle )
+bool IVModelRender::RecomputeStaticLighting( ModelInstanceHandle_t handle )
 {
 #ifndef DEDICATED
 
-	CVProfScope _( "CModelRender::RecomputeStaticLighting", 1, VPROF_BUDGETGROUP_OTHER_UNACCOUNTED, false, 0 );
+	CVProfScope _( "IVModelRender::RecomputeStaticLighting", 1, VPROF_BUDGETGROUP_OTHER_UNACCOUNTED, false, 0 );
 	if ( handle == MODEL_INSTANCE_INVALID )
 	{
 		return false;
@@ -4750,7 +4524,7 @@ bool CModelRender::RecomputeStaticLighting( ModelInstanceHandle_t handle )
 	return true;
 }
 
-void CModelRender::PurgeCachedStaticPropColorData( void )
+void IVModelRender::PurgeCachedStaticPropColorData( void )
 {
 	// valid for console only
 	contract_assert( false );
@@ -4759,33 +4533,33 @@ void CModelRender::PurgeCachedStaticPropColorData( void )
 	}
 
 	// flush all the color mesh data
-	GetCacheSection()->Flush( true, true );
+	m_ColorMeshCache.GetCacheSection()->Flush( true, true );
 	DataCacheStatus_t status;
-	GetCacheSection()->GetStatus( &status );
+	m_ColorMeshCache.GetCacheSection()->GetStatus( &status );
 	if ( status.nBytes )
 	{
-		DevWarning( "CModelRender: ColorMesh %d bytes failed to flush!\n", status.nBytes );
+		DevWarning( "IVModelRender: ColorMesh %d bytes failed to flush!\n", status.nBytes );
 	}
 
 	m_colorMeshVBAllocator.Clear();
 	m_CachedStaticPropColorData.clear();
 }
 
-bool CModelRender::IsStaticPropColorDataCached( const char *pName )
+bool IVModelRender::IsStaticPropColorDataCached( const char *pName )
 {
 	// valid for console only
 	contract_assert( false );
 	return false;
 }
 
-DataCacheHandle_t CModelRender::GetCachedStaticPropColorData( const char *pName )
+DataCacheHandle_t IVModelRender::GetCachedStaticPropColorData( const char *pName )
 {
 	// valid for console only
 	contract_assert( false );
 	return DC_INVALID_HANDLE;
 }
 
-void CModelRender::SetupColorMeshes( int nTotalVerts )
+void IVModelRender::SetupColorMeshes( int nTotalVerts )
 {
 	// valid for console only
 	contract_assert( false );
@@ -4811,7 +4585,7 @@ void CModelRender::SetupColorMeshes( int nTotalVerts )
 			if ( nTotalVerts )
 			{
 				// Allocate a mesh (vertex buffer) big enough to accommodate all static prop color meshes
-				// (which are allocated inside CModelRender::FindOrCreateStaticPropColorData() ):
+				// (which are allocated inside IVModelRender::FindOrCreateStaticPropColorData() ):
 				m_colorMeshVBAllocator.Init( VERTEX_SPECULAR, nTotalVerts );
 			}
 		}
@@ -4824,7 +4598,7 @@ void CModelRender::SetupColorMeshes( int nTotalVerts )
 	}
 }
 
-void CModelRender::DestroyInstance( ModelInstanceHandle_t handle )
+void IVModelRender::DestroyInstance( ModelInstanceHandle_t handle )
 {
 	if ( handle == MODEL_INSTANCE_INVALID )
 		return;
@@ -4847,7 +4621,7 @@ void CModelRender::DestroyInstance( ModelInstanceHandle_t handle )
 	m_ModelInstances.erase( handle );
 }
 
-bool CModelRender::ChangeInstance( ModelInstanceHandle_t handle, IClientRenderable *pRenderable )
+bool IVModelRender::ChangeInstance( ModelInstanceHandle_t handle, IClientRenderable *pRenderable )
 {
 	if ( handle == MODEL_INSTANCE_INVALID || !pRenderable )
 		return false;
@@ -4874,7 +4648,7 @@ bool CModelRender::ChangeInstance( ModelInstanceHandle_t handle, IClientRenderab
 //-----------------------------------------------------------------------------
 // It's not valid if the model index changed + we have non-zero instance data
 //-----------------------------------------------------------------------------
-bool CModelRender::IsModelInstanceValid( ModelInstanceHandle_t handle )
+bool IVModelRender::IsModelInstanceValid( ModelInstanceHandle_t handle )
 {
 	if ( handle == MODEL_INSTANCE_INVALID )
 		return false;
@@ -4897,7 +4671,7 @@ bool CModelRender::IsModelInstanceValid( ModelInstanceHandle_t handle )
 static unsigned int s_DecalFadeVarCache = 0;
 static unsigned int s_DecalSkipVarCache = 0;
 
-void CModelRender::AddDecal( ModelInstanceHandle_t handle, Ray_t const& ray,
+void IVModelRender::AddDecal( ModelInstanceHandle_t handle, Ray_t const& ray,
 	const Vector& decalUp, int decalIndex, int body, bool noPokeThru, int maxLODToDecal, IMaterial *pSpecifyMaterial, float w, float h, void *pvProxyUserData, int nAdditionalDecalFlags )
 {
 #ifndef DEDICATED
@@ -4977,7 +4751,7 @@ void CModelRender::AddDecal( ModelInstanceHandle_t handle, Ray_t const& ray,
 //-----------------------------------------------------------------------------
 // Purpose: Returns true if both the instance handle is valid and has a non-zero decal count
 //-----------------------------------------------------------------------------
-bool CModelRender::ModelHasDecals( ModelInstanceHandle_t handle )
+bool IVModelRender::ModelHasDecals( ModelInstanceHandle_t handle )
 {
 	if (handle == MODEL_INSTANCE_INVALID)
 		return false;
@@ -4997,7 +4771,7 @@ bool CModelRender::ModelHasDecals( ModelInstanceHandle_t handle )
 //-----------------------------------------------------------------------------
 // Purpose: Removes all the decals on a model instance
 //-----------------------------------------------------------------------------
-void CModelRender::RemoveAllDecals( ModelInstanceHandle_t handle )
+void IVModelRender::RemoveAllDecals( ModelInstanceHandle_t handle )
 {
 	if (handle == MODEL_INSTANCE_INVALID)
 		return;
@@ -5013,7 +4787,7 @@ void CModelRender::RemoveAllDecals( ModelInstanceHandle_t handle )
 //-----------------------------------------------------------------------------
 // Purpose: 
 //-----------------------------------------------------------------------------
-void CModelRender::RemoveAllDecalsFromAllModels( bool bRenderContextValid )
+void IVModelRender::RemoveAllDecalsFromAllModels( bool bRenderContextValid )
 {
 	for ( auto it = m_ModelInstances.begin(); it != m_ModelInstances.end(); ++it )
 	{
@@ -5079,24 +4853,24 @@ void FlushLOD_f()
 
 //-----------------------------------------------------------------------------
 //
-// CPooledVBAllocator_ColorMesh implementation
+// IPooledVBAllocator implementation
 //
 //-----------------------------------------------------------------------------
 
 //-----------------------------------------------------------------------------
-// CPooledVBAllocator_ColorMesh constructor
+// IPooledVBAllocator constructor
 //-----------------------------------------------------------------------------
-CPooledVBAllocator_ColorMesh::CPooledVBAllocator_ColorMesh()
+IPooledVBAllocator::IPooledVBAllocator()
 : m_pMesh( nullptr )
 {
 	Clear();
 }
 
 //-----------------------------------------------------------------------------
-// CPooledVBAllocator_ColorMesh destructor
+// IPooledVBAllocator destructor
 //  - Clear should have been called
 //-----------------------------------------------------------------------------
-CPooledVBAllocator_ColorMesh::~CPooledVBAllocator_ColorMesh()
+IPooledVBAllocator::~IPooledVBAllocator()
 {
 	CheckIsClear();
 
@@ -5108,7 +4882,7 @@ CPooledVBAllocator_ColorMesh::~CPooledVBAllocator_ColorMesh()
 // Init
 //  - Allocate the internal shared mesh (vertex buffer)
 //-----------------------------------------------------------------------------
-bool CPooledVBAllocator_ColorMesh::Init( VertexFormat_t format, int numVerts )
+bool IPooledVBAllocator::Init( VertexFormat_t format, int numVerts )
 {
 	if ( !CheckIsClear() )
 		return false;
@@ -5146,7 +4920,7 @@ bool CPooledVBAllocator_ColorMesh::Init( VertexFormat_t format, int numVerts )
 // Clear
 //  - frees the shared mesh (vertex buffer), resets member variables
 //-----------------------------------------------------------------------------
-void CPooledVBAllocator_ColorMesh::Clear( void )
+void IPooledVBAllocator::Clear( void )
 {
 	if ( m_pMesh != nullptr )
 	{
@@ -5175,7 +4949,7 @@ void CPooledVBAllocator_ColorMesh::Clear( void )
 //  - assert/warn if the allocator isn't in a clear state
 //    (no extant allocations, no internal mesh)
 //-----------------------------------------------------------------------------
-bool CPooledVBAllocator_ColorMesh::CheckIsClear( void )
+bool IPooledVBAllocator::CheckIsClear( void )
 {
 	if ( m_pMesh )
 	{
@@ -5200,7 +4974,7 @@ bool CPooledVBAllocator_ColorMesh::CheckIsClear( void )
 //    (returns the byte offset from the start of the VB to the new allocation)
 //  - returns -1 on failure
 //-----------------------------------------------------------------------------
-int CPooledVBAllocator_ColorMesh::Allocate( int numVerts )
+int IPooledVBAllocator::Allocate( int numVerts )
 {
 	if ( m_pMesh == nullptr )
 	{
@@ -5237,7 +5011,7 @@ int CPooledVBAllocator_ColorMesh::Allocate( int numVerts )
 // Deallocate
 //  - Deallocate an existing allocation
 //-----------------------------------------------------------------------------
-void CPooledVBAllocator_ColorMesh::Deallocate( int offset, int numVerts )
+void IPooledVBAllocator::Deallocate( int offset, int numVerts )
 {
 	if ( m_pMesh == nullptr )
 	{

@@ -2,8 +2,6 @@
 // Copyright (c) 1996-2008 Valve Corporation
 
 module;
-#include <math.h>
-#include <stdlib.h>
 #include "coordsize.h"
 #include "engine/IEngineTrace.h"
 #include "gametrace.h"
@@ -15,6 +13,7 @@ module;
 module ks.game.gamemovement;
 
 import std;
+import std.compat;
 import ks.core.basetypes;
 import ks.core.dbg;
 import ks.core.numeric;
@@ -27,7 +26,6 @@ import ks.math.mathlib;
 import ks.math.ssemath;
 import ks.math.vector;
 import ks.platform;
-import ks.simd;
 import ks.tier1.convar;
 import ks.tier1.strtools;
 import ks.game.shareddefs;
@@ -115,14 +113,14 @@ CGameMovement::~CGameMovement( void )
 }
 
 
-ITraceFilter *CGameMovement::LockTraceFilter( int collisionGroup )
+TraceFilterView CGameMovement::LockTraceFilter( int collisionGroup )
 {
 	return m_Services.LockTraceFilter( mv->m_nPlayerHandle, collisionGroup );
 }
 
-void CGameMovement::UnlockTraceFilter( ITraceFilter *&pFilter )
+void CGameMovement::UnlockTraceFilter( TraceFilterView &pFilter )
 {
-	m_Services.UnlockTraceFilter( pFilter );
+	m_Services.UnlockTraceFilter();
 	pFilter = nullptr;
 }
 
@@ -266,11 +264,11 @@ CBaseHandle CGameMovement::TestPlayerPosition( const Vector& pos, int collisionG
 	++m_nTraceCount;
 	Ray_t ray;
 	ray.Init( pos, pos, GetPlayerMins(), GetPlayerMaxs() );
-	ITraceFilter *filter = LockTraceFilter( collisionGroup );
-	enginetrace->TraceRay( ray, PlayerSolidMask(), filter, &pm );
+	TraceFilterView filter = LockTraceFilter( collisionGroup );
+	enginetrace->TraceRay( ray, PlayerSolidMask_dyn(), filter, &pm );
 	UnlockTraceFilter( filter );
-	if ( (pm.contents & PlayerSolidMask()) && TraceEntity( pm ) )
-		return TraceEntity( pm )->GetRefEHandle();
+	if ( (pm.contents & PlayerSolidMask_dyn()) && TraceEntity( pm ) )
+		return TraceEntity( pm )->GetCoreEHandle();
 	return INVALID_EHANDLE;
 }
 
@@ -562,7 +560,7 @@ void CGameMovement::ProcessMovement( CPlayerMoveCore *pCore, CMoveData *pMove )
 	DiffPrint( "start %f %f %f", mv->GetAbsOrigin().x, mv->GetAbsOrigin().y, mv->GetAbsOrigin().z );
 
 	// Run the command.
-	PlayerMove();
+	PlayerMove_dyn();
 
 	FinishMove();
 
@@ -745,7 +743,7 @@ void CGameMovement::CheckWaterJump( void )
 	VectorMA( vecStart, 24.0f, flatforward, vecEnd );
 
 	trace_t tr;
-	TracePlayerBBox( vecStart, vecEnd, PlayerSolidMask(), COLLISION_GROUP_PLAYER_MOVEMENT, tr );
+	TracePlayerBBox( vecStart, vecEnd, PlayerSolidMask_dyn(), COLLISION_GROUP_PLAYER_MOVEMENT, tr );
 	if ( tr.fraction < 1.0 )		// solid at waist
 	{
 		IPhysicsObject *pPhysObj = TraceEntity( tr )->VPhysicsGetObject();
@@ -759,13 +757,13 @@ void CGameMovement::CheckWaterJump( void )
 		VectorMA( vecStart, 24.0f, flatforward, vecEnd );
 		VectorMA( vec3_origin, -50.0f, tr.plane.normal, player->m_vecWaterJumpVel );
 
-		TracePlayerBBox( vecStart, vecEnd, PlayerSolidMask(), COLLISION_GROUP_PLAYER_MOVEMENT, tr );
+		TracePlayerBBox( vecStart, vecEnd, PlayerSolidMask_dyn(), COLLISION_GROUP_PLAYER_MOVEMENT, tr );
 		if ( tr.fraction == 1.0 )		// open at eye level
 		{
 			// Now trace down to see if we would actually land on a standable surface.
 			VectorCopy( vecEnd, vecStart );
 			vecEnd.z -= 1024.0f;
-			TracePlayerBBox( vecStart, vecEnd, PlayerSolidMask(), COLLISION_GROUP_PLAYER_MOVEMENT, tr );
+			TracePlayerBBox( vecStart, vecEnd, PlayerSolidMask_dyn(), COLLISION_GROUP_PLAYER_MOVEMENT, tr );
 			if ( ( tr.fraction < 1.0f ) && ( tr.plane.normal.z >= 0.7 ) )
 			{
 				mv->m_vecVelocity[2] = 256.0f;			// Push up
@@ -903,7 +901,7 @@ void CGameMovement::WaterMove( void )
 	// assume it is a stair or a slope, so press down from stepheight above
 	VectorMA (mv->GetAbsOrigin(), gpGlobals->frametime, mv->m_vecVelocity, dest);
 	
-	TracePlayerBBox( mv->GetAbsOrigin(), dest, PlayerSolidMask(), COLLISION_GROUP_PLAYER_MOVEMENT, pm );
+	TracePlayerBBox( mv->GetAbsOrigin(), dest, PlayerSolidMask_dyn(), COLLISION_GROUP_PLAYER_MOVEMENT, pm );
 	if ( pm.fraction == 1.0f )
 	{
 		VectorCopy( dest, start );
@@ -912,7 +910,7 @@ void CGameMovement::WaterMove( void )
 			start[2] += player->Local().m_flStepSize + 1;
 		}
 		
-		TracePlayerBBox( start, dest, PlayerSolidMask(), COLLISION_GROUP_PLAYER_MOVEMENT, pm );
+		TracePlayerBBox( start, dest, PlayerSolidMask_dyn(), COLLISION_GROUP_PLAYER_MOVEMENT, pm );
 		
 		if (!pm.startsolid && !pm.allsolid)
 		{	
@@ -988,7 +986,7 @@ void CGameMovement::StepMove( Vector &vecDestination, trace_t &trace )
 	}
 
 	// Only step up as high as we have headroom to do so.	
-	TracePlayerBBox( mv->GetAbsOrigin(), vecEndPos, PlayerSolidMask(), COLLISION_GROUP_PLAYER_MOVEMENT, trace );
+	TracePlayerBBox( mv->GetAbsOrigin(), vecEndPos, PlayerSolidMask_dyn(), COLLISION_GROUP_PLAYER_MOVEMENT, trace );
 	if ( !trace.startsolid && !trace.allsolid )
 	{
 		mv->SetAbsOrigin( trace.endpos );
@@ -1005,7 +1003,7 @@ void CGameMovement::StepMove( Vector &vecDestination, trace_t &trace )
 		vecEndPos.z -= player->Local().m_flStepSize + DIST_EPSILON;
 	}
 		
-	TracePlayerBBox( mv->GetAbsOrigin(), vecEndPos, PlayerSolidMask(), COLLISION_GROUP_PLAYER_MOVEMENT, trace );
+	TracePlayerBBox( mv->GetAbsOrigin(), vecEndPos, PlayerSolidMask_dyn(), COLLISION_GROUP_PLAYER_MOVEMENT, trace );
 	
 	// If we are not on the ground any more then use the original movement attempt.
 	if ( trace.plane.normal[2] < 0.7 )
@@ -1253,7 +1251,7 @@ void CGameMovement::Accelerate( Vector& wishdir, float wishspeed, float accel )
 
 	// This gets overridden because some games (CSPort) want to allow dead (observer) players
 	// to be able to move around.
-	if ( !CanAccelerate() )
+	if ( !CanAccelerate_dyn() )
 		return;
 
 	// See if we are changing direction a bit
@@ -1295,14 +1293,14 @@ void CGameMovement::StayOnGround( void )
 
 	// See how far up we can go without getting stuck
 
-	TracePlayerBBox( mv->GetAbsOrigin(), start, PlayerSolidMask(), COLLISION_GROUP_PLAYER_MOVEMENT, trace );
+	TracePlayerBBox( mv->GetAbsOrigin(), start, PlayerSolidMask_dyn(), COLLISION_GROUP_PLAYER_MOVEMENT, trace );
 	start = trace.endpos;
 
 	// using trace.startsolid is unreliable here, it doesn't get set when
 	// tracing bounding box vs. terrain
 
 	// Now trace down from a known safe position
-	TracePlayerBBox( start, end, PlayerSolidMask(), COLLISION_GROUP_PLAYER_MOVEMENT, trace );
+	TracePlayerBBox( start, end, PlayerSolidMask_dyn(), COLLISION_GROUP_PLAYER_MOVEMENT, trace );
 	if ( trace.fraction > 0.0f &&			// must go somewhere
 		trace.fraction < 1.0f &&			// must hit something
 		!trace.startsolid &&				// can't be embedded in a solid
@@ -1386,7 +1384,7 @@ void CGameMovement::WalkMove( void )
 
 	// Set pmove velocity
 	mv->m_vecVelocity[2] = 0;
-	Accelerate( wishdir, wishspeed, cv.sv_accelerate->GetFloat() );
+	Accelerate_dyn( wishdir, wishspeed, cv.sv_accelerate->GetFloat() );
 	mv->m_vecVelocity[2] = 0;
 
 	// Additional max speed clamp to keep us from going faster than allowed while turning
@@ -1415,7 +1413,7 @@ void CGameMovement::WalkMove( void )
 	dest[2] = mv->GetAbsOrigin()[2];
 
 	// first try moving directly to the next spot
-	TracePlayerBBox( mv->GetAbsOrigin(), dest, PlayerSolidMask(), COLLISION_GROUP_PLAYER_MOVEMENT, pm );
+	TracePlayerBBox( mv->GetAbsOrigin(), dest, PlayerSolidMask_dyn(), COLLISION_GROUP_PLAYER_MOVEMENT, pm );
 
 	// If we made it all the way, then copy trace end as new player position.
 	mv->m_outWishVel += wishdir * wishspeed;
@@ -1493,7 +1491,7 @@ void CGameMovement::FullWalkMove( )
 		// Was jump button pressed?
 		if (mv->m_nButtons & IN_JUMP)
 		{
-			CheckJumpButton();
+			CheckJumpButton_dyn();
 		}
 		else
 		{
@@ -1518,7 +1516,7 @@ void CGameMovement::FullWalkMove( )
 		// Was jump button pressed?
 		if (mv->m_nButtons & IN_JUMP)
 		{
- 			CheckJumpButton();
+ 			CheckJumpButton_dyn();
 		}
 		else
 		{
@@ -1539,14 +1537,14 @@ void CGameMovement::FullWalkMove( )
 
 		if (player->GetGroundEntity() != nullptr)
 		{
-			WalkMove();
+			WalkMove_dyn();
 
 			// the player is on the ground again
 			player->m_bHasWalkMovedSinceLastJump = true;
 		}
 		else
 		{
-			AirMove();  // Take into account movement when in air.
+			AirMove_dyn();  // Take into account movement when in air.
 		}
 
 		// Set final flags.
@@ -1658,7 +1656,7 @@ void CGameMovement::FullObserverMove( void )
 	}
 
 	// Set pmove velocity, give observer 50% acceration bonus
-	Accelerate ( wishdir, wishspeed, cv.sv_specaccelerate->GetFloat() );
+	Accelerate_dyn ( wishdir, wishspeed, cv.sv_specaccelerate->GetFloat() );
 
 	float spd = VectorLength( mv->m_vecVelocity );
 	if (spd < 1.0f)
@@ -1732,7 +1730,7 @@ void CGameMovement::FullNoClipMove( float factor, float maxacceleration )
 	if ( maxacceleration > 0.0 )
 	{
 		// Set pmove velocity
-		Accelerate ( wishdir, wishspeed, maxacceleration );
+		Accelerate_dyn ( wishdir, wishspeed, maxacceleration );
 
 		float spd = VectorLength( mv->m_vecVelocity );
 		if (spd < 1.0f)
@@ -1904,7 +1902,7 @@ bool CGameMovement::CheckJumpButton( void )
 	mv->m_outJumpVel.z += mv->m_vecVelocity[2] - startz;
 	mv->m_outStepHeight += 0.15f;
 
-	OnJump(mv->m_outJumpVel.z);
+	OnJump_dyn(mv->m_outJumpVel.z);
 
 	bool bSetDuckJump = (gpGlobals->maxClients == 1); //most games we only set duck jump if the game is single player
 
@@ -1930,7 +1928,7 @@ void CGameMovement::FullLadderMove()
 	// Was jump button pressed? If so, set velocity to 270 away from ladder.  
 	if ( mv->m_nButtons & IN_JUMP )
 	{
-		CheckJumpButton();
+		CheckJumpButton_dyn();
 	}
 	else
 	{
@@ -1994,12 +1992,12 @@ int CGameMovement::TryPlayerMove( Vector *pFirstDest, trace_t *pFirstTrace )
 			}
 			else
 			{
-				TracePlayerBBox( mv->GetAbsOrigin(), end, PlayerSolidMask(), COLLISION_GROUP_PLAYER_MOVEMENT, pm );
+				TracePlayerBBox( mv->GetAbsOrigin(), end, PlayerSolidMask_dyn(), COLLISION_GROUP_PLAYER_MOVEMENT, pm );
 			}
 		}
 		else
 		{
-			TracePlayerBBox( mv->GetAbsOrigin(), end, PlayerSolidMask(), COLLISION_GROUP_PLAYER_MOVEMENT, pm );
+			TracePlayerBBox( mv->GetAbsOrigin(), end, PlayerSolidMask_dyn(), COLLISION_GROUP_PLAYER_MOVEMENT, pm );
 		}
 
 		if ( pm.fraction > 0 && pm.fraction < MINIMUM_MOVE_FRACTION )
@@ -2032,7 +2030,7 @@ int CGameMovement::TryPlayerMove( Vector *pFirstDest, trace_t *pFirstTrace )
 				// case until the bug is fixed.
 				// If we detect getting stuck, don't allow the movement
 				trace_t stuck;
-				TracePlayerBBox( pm.endpos, pm.endpos, PlayerSolidMask(), COLLISION_GROUP_PLAYER_MOVEMENT, stuck );
+				TracePlayerBBox( pm.endpos, pm.endpos, PlayerSolidMask_dyn(), COLLISION_GROUP_PLAYER_MOVEMENT, stuck );
 				if ( stuck.startsolid || stuck.fraction != 1.0f )
 				{
 					//Msg( "Player will become stuck!!!\n" );
@@ -2269,11 +2267,11 @@ bool CGameMovement::LadderMove( void )
 	}
 
 	// wishdir points toward the ladder if any exists
-	VectorMA( mv->GetAbsOrigin(), LadderDistance(), wishdir, end );
-	TracePlayerBBox( mv->GetAbsOrigin(), end, LadderMask(), COLLISION_GROUP_PLAYER_MOVEMENT, pm );
+	VectorMA( mv->GetAbsOrigin(), LadderDistance_dyn(), wishdir, end );
+	TracePlayerBBox( mv->GetAbsOrigin(), end, LadderMask_dyn(), COLLISION_GROUP_PLAYER_MOVEMENT, pm );
 
 	// no ladder in that direction, return
-	if ( pm.fraction == 1.0f || !OnLadder( pm ) )
+	if ( pm.fraction == 1.0f || !OnLadder_dyn( pm ) )
 	{
 		// we may have walked off the edge of a cliff, check backward to see if we can grab a ladder once over the edge
 		bool bCatchCliffLadder = false;
@@ -2293,11 +2291,11 @@ bool CGameMovement::LadderMove( void )
 			Vector vecTraceFrom = mv->GetAbsOrigin(); vecTraceFrom.z -= LADDER_EDGE_GRAB_HEIGHT_DELTA;
 			Vector vecTraceTo = mv->GetAbsOrigin() - mv->m_vecVelocity.Normalized() * LADDER_EDGE_GRAB_DISTACE;
 			
-			TracePlayerBBox( vecTraceFrom, vecTraceTo, (PlayerSolidMask() & (~CONTENTS_PLAYERCLIP)), COLLISION_GROUP_PLAYER_MOVEMENT, pm );
+			TracePlayerBBox( vecTraceFrom, vecTraceTo, (PlayerSolidMask_dyn() & (~CONTENTS_PLAYERCLIP)), COLLISION_GROUP_PLAYER_MOVEMENT, pm );
 
 			//debugoverlay->AddLineOverlay( vecTraceFrom, vecTraceTo, 100,0,0,20,1, 1 );
 
-			if ( pm.fraction != 1.0f && OnLadder( pm ) && pm.plane.normal.z != 1.0f )
+			if ( pm.fraction != 1.0f && OnLadder_dyn( pm ) && pm.plane.normal.z != 1.0f )
 			{
 				//debugoverlay->AddLineOverlay( vecTraceFrom, vecTraceTo, 255,0,0,20,1, 5 );
 
@@ -2311,7 +2309,7 @@ bool CGameMovement::LadderMove( void )
 				// flush with a ladder.  This causes the above tracehull to fail unless we ignore playerclips.
 				// However, we have to check for playerclips before we snap to that pos, so we don't warp a
 				// player into a clipbrush.
-				TracePlayerBBox( vecTraceFrom, vecTraceTo, PlayerSolidMask(), COLLISION_GROUP_PLAYER_MOVEMENT, pm );
+				TracePlayerBBox( vecTraceFrom, vecTraceTo, PlayerSolidMask_dyn(), COLLISION_GROUP_PLAYER_MOVEMENT, pm );
 
 				mv->SetAbsOrigin( pm.endpos );
 
@@ -2350,7 +2348,7 @@ bool CGameMovement::LadderMove( void )
 
 	player->SetGravity( 0 );
 
-	float climbSpeed = ClimbSpeed();
+	float climbSpeed = ClimbSpeed_dyn();
 
 	float forwardSpeed = 0, rightSpeed = 0;
 	if ( mv->m_nButtons & IN_BACK )
@@ -2552,7 +2550,7 @@ void CGameMovement::PushEntity( Vector& push, trace_t *pTrace )
 	Vector	end;
 		
 	VectorAdd (mv->GetAbsOrigin(), push, end);
-	TracePlayerBBox( mv->GetAbsOrigin(), end, PlayerSolidMask(), COLLISION_GROUP_PLAYER_MOVEMENT, *pTrace );
+	TracePlayerBBox( mv->GetAbsOrigin(), end, PlayerSolidMask_dyn(), COLLISION_GROUP_PLAYER_MOVEMENT, *pTrace );
 	mv->SetAbsOrigin( pTrace->endpos );
 
 	// So we can run impact function afterwards.
@@ -3073,7 +3071,7 @@ void CGameMovement::SetGroundEntity( trace_t *pm )
 	}
 }
 
-static inline void DoTrace( IEngineTrace *enginetrace, ITraceListData *pTraceListData, const Ray_t &ray, uint32 fMask, ITraceFilter *filter, trace_t *ptr, int *counter )
+static inline void DoTrace( IEngineTrace *enginetrace, ITraceListData *pTraceListData, const Ray_t &ray, uint32 fMask, TraceFilterView filter, trace_t *ptr, int *counter )
 {
 	++*counter;
 
@@ -3096,7 +3094,7 @@ static inline void DoTrace( IEngineTrace *enginetrace, ITraceListData *pTraceLis
 //-----------------------------------------------------------------------------
 static void TracePlayerBBoxForGround( const GameMovementServices &services, ITraceListData *pTraceListData, const Vector& start, const Vector& end, const Vector& minsSrc,
 							  const Vector& maxsSrc, unsigned int fMask,
-							  ITraceFilter *filter, trace_t& pm, float minGroundNormalZ, bool overwriteEndpos, int *pCounter )
+							  TraceFilterView filter, trace_t& pm, float minGroundNormalZ, bool overwriteEndpos, int *pCounter )
 {
 	CVProfScope _( "TracePlayerBBoxForGround", 1, VPROF_BUDGETGROUP_OTHER_UNACCOUNTED, false, 0 );
 
@@ -3271,7 +3269,7 @@ static constexpr auto NON_JUMP_VELOCITY = 140.0f;
 	else
 	{
 		// Try and move down.
-		TracePlayerBBox( bumpOrigin, point, PlayerSolidMask(), COLLISION_GROUP_PLAYER_MOVEMENT, pm );
+		TracePlayerBBox( bumpOrigin, point, PlayerSolidMask_dyn(), COLLISION_GROUP_PLAYER_MOVEMENT, pm );
 
 		// Was on ground, but now suddenly am not.  If we hit a steep plane, we are not on ground
 		float flStandableZ = 0.7;
@@ -3279,9 +3277,9 @@ static constexpr auto NON_JUMP_VELOCITY = 140.0f;
 		if ( !CheckValidStandableGroundCandidate( pm, flStandableZ ) )
 		{
 			// Test four sub-boxes, to see if any of them would have found shallower slope we could actually stand on
-			ITraceFilter *pFilter = LockTraceFilter( COLLISION_GROUP_PLAYER_MOVEMENT );
+			TraceFilterView pFilter = LockTraceFilter( COLLISION_GROUP_PLAYER_MOVEMENT );
 			TracePlayerBBoxForGround( m_Services, m_pTraceListData, bumpOrigin, point, GetPlayerMins(), 
-				GetPlayerMaxs(), PlayerSolidMask(), pFilter, pm, flStandableZ, true, &m_nTraceCount );
+				GetPlayerMaxs(), PlayerSolidMask_dyn(), pFilter, pm, flStandableZ, true, &m_nTraceCount );
 			UnlockTraceFilter( pFilter );
 			if ( !CheckValidStandableGroundCandidate( pm, flStandableZ ) )
 			{
@@ -3406,7 +3404,7 @@ void CGameMovement::CheckFalling( void )
 	//
 	// Clear the fall velocity so the impact doesn't happen again.
 	//
-	OnLand(player->Local().m_flFallVelocity);
+	OnLand_dyn(player->Local().m_flFallVelocity);
 	player->Local().m_flFallVelocity = 0;
 }
 
@@ -3511,7 +3509,7 @@ bool CGameMovement::CanUnduck()
 
 	bool saveducked = player->Local().m_bDucked;
 	player->Local().m_bDucked = false;
-	TracePlayerBBox( mv->GetAbsOrigin(), newOrigin, PlayerSolidMask(), COLLISION_GROUP_PLAYER_MOVEMENT, trace );
+	TracePlayerBBox( mv->GetAbsOrigin(), newOrigin, PlayerSolidMask_dyn(), COLLISION_GROUP_PLAYER_MOVEMENT, trace );
 	player->Local().m_bDucked = saveducked;
 	if ( trace.startsolid || ( trace.fraction != 1.0f ) )
 		return false;	
@@ -3737,7 +3735,7 @@ bool CGameMovement::CanUnDuckJump( trace_t &trace )
 	// Trace down to the stand position and see if we can stand.
 	Vector vecEnd( mv->GetAbsOrigin() );
 	vecEnd.z -= 36.0f;						// This will have to change if bounding hull change!
-	TracePlayerBBox( mv->GetAbsOrigin(), vecEnd, PlayerSolidMask(), COLLISION_GROUP_PLAYER_MOVEMENT, trace );
+	TracePlayerBBox( mv->GetAbsOrigin(), vecEnd, PlayerSolidMask_dyn(), COLLISION_GROUP_PLAYER_MOVEMENT, trace );
 	if ( trace.fraction < 1.0f )
 	{
 		// Find the endpoint.
@@ -3747,7 +3745,7 @@ bool CGameMovement::CanUnDuckJump( trace_t &trace )
 		trace_t traceUp;
 		bool bWasDucked = player->Local().m_bDucked;
 		player->Local().m_bDucked = false;
-		TracePlayerBBox( vecEnd, vecEnd, PlayerSolidMask(), COLLISION_GROUP_PLAYER_MOVEMENT, traceUp );
+		TracePlayerBBox( vecEnd, vecEnd, PlayerSolidMask_dyn(), COLLISION_GROUP_PLAYER_MOVEMENT, traceUp );
 		player->Local().m_bDucked = bWasDucked;
 		if ( !traceUp.startsolid  )
 			return true;	
@@ -3809,7 +3807,7 @@ void CGameMovement::Duck( void )
 				// Finish in duck transition when transition time is over, in "duck", in air.
 				if ( ( nDuckMilliseconds > TIME_TO_DUCK_MSECS ) || bInDuck || bInAir )
 				{
-					FinishDuck();
+					FinishDuck_dyn();
 				}
 				else
 				{
@@ -3893,7 +3891,7 @@ void CGameMovement::Duck( void )
 				}
 				
 				// Check to see if we are capable of unducking.
-				if ( CanUnduck() )
+				if ( CanUnduck_dyn() )
 				{
 					// or unducking
 					if ( ( player->Local().m_bDucking || player->Local().m_bDucked ) )
@@ -3903,7 +3901,7 @@ void CGameMovement::Duck( void )
 						// Finish ducking immediately if duck time is over or not on ground
 						if ( nDuckMilliseconds > TIME_TO_UNDUCK_MSECS || ( bInAir && !bDuckJump ) )
 						{
-							FinishUnDuck();
+							FinishUnDuck_dyn();
 						}
 						else
 						{
@@ -3960,7 +3958,7 @@ void CGameMovement::PlayerMove( void )
 {
 	CVProfScope _( "CGameMovement::PlayerMove", 1, VPROF_BUDGETGROUP_OTHER_UNACCOUNTED, false, 0 );
 
-	CheckParameters();
+	CheckParameters_dyn();
 	
 	// clear output applied velocity
 	mv->m_outWishVel.Init();
@@ -3968,7 +3966,7 @@ void CGameMovement::PlayerMove( void )
 
 	MoveHelper( )->ResetTouchList();                    // Assume we don't touch anything
 
-	ReduceTimers();
+	ReduceTimers_dyn();
 
 	AngleVectors (mv->m_vecViewAngles, &m_vecForward, &m_vecRight, &m_vecUp );  // Determine movement angles
 
@@ -4019,7 +4017,7 @@ void CGameMovement::PlayerMove( void )
 	player->UpdateStepSound( player->m_pSurfaceData, mv->GetAbsOrigin(), mv->m_vecVelocity );
 
 	UpdateDuckJumpEyeOffset();
-	Duck();
+	Duck_dyn();
 
 	// Don't run ladder code if dead on on a train
 	if ( !player->IsDeadFlag() && !(player->GetFlags() & FL_ONTRAIN) )
@@ -4031,7 +4029,7 @@ void CGameMovement::PlayerMove( void )
 		//bool bCheckLadder = CheckInterval( LADDER );
 		//if ( bCheckLadder || player->GetMoveType() == MOVETYPE_LADDER )
 		{
-			if ( !LadderMove() && 
+			if ( !LadderMove_dyn() && 
 				( player->GetMoveType() == MOVETYPE_LADDER ) )
 			{
 				// Clear ladder stuff unless player is dead or riding a train
@@ -4195,7 +4193,7 @@ void CGameMovement::FullTossMove( void )
 		}
 
 		// Set pmove velocity
-		Accelerate ( wishdir, wishspeed, cv.sv_accelerate->GetFloat() );
+		Accelerate_dyn ( wishdir, wishspeed, cv.sv_accelerate->GetFloat() );
 	}
 
 	if ( mv->m_vecVelocity[2] > 0 )
@@ -4302,7 +4300,7 @@ void CGameMovement::TracePlayerBBox( const Vector& start, const Vector& end, uns
 
 	Ray_t ray;
 	ray.Init( start, end, GetPlayerMins(), GetPlayerMaxs() );
-	ITraceFilter *pFilter = LockTraceFilter( collisionGroup );
+	TraceFilterView pFilter = LockTraceFilter( collisionGroup );
 	if ( m_pTraceListData && m_pTraceListData->CanTraceRay(ray) )
 	{
 		enginetrace->TraceRayAgainstLeafAndEntityList( ray, m_pTraceListData, fMask, pFilter, &pm );
@@ -4314,7 +4312,7 @@ void CGameMovement::TracePlayerBBox( const Vector& start, const Vector& end, uns
 	UnlockTraceFilter( pFilter );
 }
 
-void CGameMovement::GameMovementTraceHull( const Vector& start, const Vector& end, const Vector &mins, const Vector &maxs, unsigned int fMask, ITraceFilter *pFilter, trace_t *pTrace )
+void CGameMovement::GameMovementTraceHull( const Vector& start, const Vector& end, const Vector &mins, const Vector &maxs, unsigned int fMask, TraceFilterView pFilter, trace_t *pTrace )
 {
 	++m_nTraceCount;
 	Ray_t ray;
@@ -4328,3 +4326,131 @@ void CGameMovement::GameMovementTraceHull( const Vector& start, const Vector& en
 		enginetrace->TraceRay( ray, fMask, pFilter, pTrace );
 	}
 }
+
+// ---- hooks the side overrides: dispatch to the side's version ----
+void CGameMovement::Accelerate_dyn( Vector& wishdir, float wishspeed, float accel )
+{
+	CGameMovement &self = *this;
+	m_Services.side == MoveHelperSide::Client ? ks_gm_client::Accelerate( self, wishdir, wishspeed, accel ) : ks_gm_server::Accelerate( self, wishdir, wishspeed, accel );
+}
+
+void CGameMovement::AirMove_dyn(  )
+{
+	CGameMovement &self = *this;
+	m_Services.side == MoveHelperSide::Client ? ks_gm_client::AirMove( self ) : ks_gm_server::AirMove( self );
+}
+
+bool CGameMovement::CanAccelerate_dyn(  )
+{
+	CGameMovement &self = *this;
+	return m_Services.side == MoveHelperSide::Client ? ks_gm_client::CanAccelerate( self ) : ks_gm_server::CanAccelerate( self );
+}
+
+bool CGameMovement::CanUnduck_dyn(  )
+{
+	CGameMovement &self = *this;
+	return m_Services.side == MoveHelperSide::Client ? ks_gm_client::CanUnduck( self ) : ks_gm_server::CanUnduck( self );
+}
+
+bool CGameMovement::CheckJumpButton_dyn(  )
+{
+	CGameMovement &self = *this;
+	return m_Services.side == MoveHelperSide::Client ? ks_gm_client::CheckJumpButton( self ) : ks_gm_server::CheckJumpButton( self );
+}
+
+void CGameMovement::CheckParameters_dyn(  )
+{
+	CGameMovement &self = *this;
+	m_Services.side == MoveHelperSide::Client ? ks_gm_client::CheckParameters( self ) : ks_gm_server::CheckParameters( self );
+}
+
+float CGameMovement::ClimbSpeed_dyn(  ) const
+{
+	CGameMovement &self = const_cast<CGameMovement &>( *this );
+	return m_Services.side == MoveHelperSide::Client ? ks_gm_client::ClimbSpeed( self ) : ks_gm_server::ClimbSpeed( self );
+}
+
+void CGameMovement::Duck_dyn(  )
+{
+	CGameMovement &self = *this;
+	m_Services.side == MoveHelperSide::Client ? ks_gm_client::Duck( self ) : ks_gm_server::Duck( self );
+}
+
+void CGameMovement::FinishDuck_dyn(  )
+{
+	CGameMovement &self = *this;
+	m_Services.side == MoveHelperSide::Client ? ks_gm_client::FinishDuck( self ) : ks_gm_server::FinishDuck( self );
+}
+
+void CGameMovement::FinishUnDuck_dyn(  )
+{
+	CGameMovement &self = *this;
+	m_Services.side == MoveHelperSide::Client ? ks_gm_client::FinishUnDuck( self ) : ks_gm_server::FinishUnDuck( self );
+}
+
+float CGameMovement::LadderDistance_dyn(  ) const
+{
+	CGameMovement &self = const_cast<CGameMovement &>( *this );
+	return m_Services.side == MoveHelperSide::Client ? ks_gm_client::LadderDistance( self ) : ks_gm_server::LadderDistance( self );
+}
+
+float CGameMovement::LadderLateralMultiplier_dyn(  ) const
+{
+	CGameMovement &self = const_cast<CGameMovement &>( *this );
+	return m_Services.side == MoveHelperSide::Client ? ks_gm_client::LadderLateralMultiplier( self ) : ks_gm_server::LadderLateralMultiplier( self );
+}
+
+unsigned int CGameMovement::LadderMask_dyn(  ) const
+{
+	CGameMovement &self = const_cast<CGameMovement &>( *this );
+	return m_Services.side == MoveHelperSide::Client ? ks_gm_client::LadderMask( self ) : ks_gm_server::LadderMask( self );
+}
+
+bool CGameMovement::LadderMove_dyn(  )
+{
+	CGameMovement &self = *this;
+	return m_Services.side == MoveHelperSide::Client ? ks_gm_client::LadderMove( self ) : ks_gm_server::LadderMove( self );
+}
+
+void CGameMovement::OnJump_dyn( float fImpulse )
+{
+	CGameMovement &self = *this;
+	m_Services.side == MoveHelperSide::Client ? ks_gm_client::OnJump( self, fImpulse ) : ks_gm_server::OnJump( self, fImpulse );
+}
+
+bool CGameMovement::OnLadder_dyn( trace_t &trace )
+{
+	CGameMovement &self = *this;
+	return m_Services.side == MoveHelperSide::Client ? ks_gm_client::OnLadder( self, trace ) : ks_gm_server::OnLadder( self, trace );
+}
+
+void CGameMovement::OnLand_dyn( float fVelocity )
+{
+	CGameMovement &self = *this;
+	m_Services.side == MoveHelperSide::Client ? ks_gm_client::OnLand( self, fVelocity ) : ks_gm_server::OnLand( self, fVelocity );
+}
+
+void CGameMovement::PlayerMove_dyn(  )
+{
+	CGameMovement &self = *this;
+	m_Services.side == MoveHelperSide::Client ? ks_gm_client::PlayerMove( self ) : ks_gm_server::PlayerMove( self );
+}
+
+unsigned int CGameMovement::PlayerSolidMask_dyn( bool brushOnly, CPlayerMoveCore *testPlayer ) const
+{
+	CGameMovement &self = const_cast<CGameMovement &>( *this );
+	return m_Services.side == MoveHelperSide::Client ? ks_gm_client::PlayerSolidMask( self, brushOnly, testPlayer ) : ks_gm_server::PlayerSolidMask( self, brushOnly, testPlayer );
+}
+
+void CGameMovement::ReduceTimers_dyn(  )
+{
+	CGameMovement &self = *this;
+	m_Services.side == MoveHelperSide::Client ? ks_gm_client::ReduceTimers( self ) : ks_gm_server::ReduceTimers( self );
+}
+
+void CGameMovement::WalkMove_dyn(  )
+{
+	CGameMovement &self = *this;
+	m_Services.side == MoveHelperSide::Client ? ks_gm_client::WalkMove( self ) : ks_gm_server::WalkMove( self );
+}
+

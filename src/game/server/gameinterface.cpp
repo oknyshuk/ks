@@ -2,10 +2,8 @@
 // Copyright (c) 1996-2005 Valve Corporation
 
 module;
-#include <math.h>
-#include <stdlib.h>
-#include <string.h>
 #include "datacache/idatacache.h"
+#include "engine_entry.h"
 #include "eiface.h"
 #include "engine/IEngineSound.h"
 #include "engine/IEngineTrace.h"
@@ -28,6 +26,7 @@ module;
 module ks.server;
 
 import std;
+import std.compat;
 import ks.core.basetypes;
 import ks.core.cmdline;
 import ks.core.dbg;
@@ -44,7 +43,6 @@ import ks.math.mathlib;
 import ks.math.ssemath;
 import ks.math.vector;
 import ks.platform;
-import ks.simd;
 import ks.tier1.bitbuf;
 import ks.tier1.convar;
 import ks.tier1.cvar;
@@ -59,23 +57,46 @@ import ks.tier1.reflect_wirevar;
 import ks.tier1.registry;
 import ks.tier1.strtools;
 import ks.vstdlib.jobthread;
+import :shared_defs;
+import :game_system;
+import :entity_io;
+import :entity;
 import :sharedvar;
-import :vscript;
-import :baseentity;
+import :physics;
+import :animating;
+import :combat_character;
+import :triggers;
+import :env;
+import :effects;
+import :sound;
+import :tempent;
+import :logic;
+import :gamerules;
+import :vscript_glue;
+import :weapon_info;
+import :entity_list;
+import :breakable;
+import :props;
 import :player;
-import :fish;
+import :reflect_fields;
+import :entity_handle;
+import :nav;
+import :flex;
+import :brush;
 import :cstrike15.bot.bot;
 import :cstrike15.bot.cs_bot;
-import :cstrike15.cs_player;
-import :nav_4;
-import :entity_kind;
-import :entityutil;
+import :cstrike15.weapons;
+import :cstrike15.gamerules;
+import :cstrike15.nav;
+import :cstrike15.player;
+import :cstrike15.stats;
+import :phys_objects;
+import :functors;
 import ks.game.shareddefs;
-import :cstrike15.cs_player_2;
 import ks.game.gamemovement;
 import ks.game.mapentities_shared;
-import :entity_2;
 import ks.tier1.playerid;
+import :entity_kinds;
 
 class CBaseAnimating;
 class CBaseEntity;
@@ -124,7 +145,6 @@ IGameEventManager2 *gameeventmanager = nullptr;
 IDataCache *datacache = nullptr;
 IVDebugOverlay * debugoverlay = nullptr;
 ISoundEmitterSystemBase *soundemitterbase = nullptr;
-IServerPluginHelpers *serverpluginhelpers = nullptr;
 ISceneFileCache *scenefilecache = nullptr;
 IScriptManager *scriptmanager = nullptr;
 IBlackBox *blackboxrecorder = nullptr;
@@ -361,7 +381,6 @@ static bool InitGameSystems( CreateInterfaceFn appSystemFactory )
 }
 
 CServerGameDLL g_ServerGameDLL;
-static InterfaceReg s_Reg_CServerGameDLL_IServerGameDLL( side_registry(), []() -> void * { return static_cast<IServerGameDLL *>( &g_ServerGameDLL ); }, INTERFACEVERSION_SERVERGAMEDLL );;
 
 bool CServerGameDLL::DLLInit( CreateInterfaceFn appSystemFactory, 
 		CreateInterfaceFn physicsFactory, CreateInterfaceFn fileSystemFactory, 
@@ -373,68 +392,45 @@ bool CServerGameDLL::DLLInit( CreateInterfaceFn appSystemFactory,
 
 	COM_TimestampedLog( "Factories - Start" );
 
-	// init each (seperated for ease of debugging)
-	if ( (engine = (IVEngineServer*)appSystemFactory(INTERFACEVERSION_VENGINESERVER, nullptr)) == nullptr )
-		return false;
+	// The engine objects, reached directly.
+	engine = &ks::eng::engine_server();
+	g_pVoiceServer = &ks::eng::voice_server();
+	networkstringtable = &ks::eng::string_tables_server();
+	staticpropmgr = &ks::eng::static_props();
+	random_valve = &GlobalUniformRandomStream();
+	enginesound = &ks::eng::sound_server();
+	::partition = &ks::eng::spatial_partition();
+	modelinfo = &ks::eng::model_info_server();
+	enginetrace = &ks::eng::trace_server();
+	filelogginglistener = &ks::eng::file_logging_listener();
+	gameeventmanager = &ks::eng::game_events();
+	gamestatsuploader = &ks::eng::upload_game_stats();
+	blackboxrecorder = &ks::eng::black_box();
+	filesystem = g_pFullFileSystem;
 
-	if ( (g_pVoiceServer = (IVoiceServer*)appSystemFactory(INTERFACEVERSION_VOICESERVER, nullptr)) == nullptr )
-		return false;
-	if ( (networkstringtable = (INetworkStringTableContainer *)appSystemFactory(INTERFACENAME_NETWORKSTRINGTABLESERVER,nullptr)) == nullptr )
-		return false;
-	if ( (staticpropmgr = (IStaticPropMgrServer *)appSystemFactory(INTERFACEVERSION_STATICPROPMGR_SERVER,nullptr)) == nullptr )
-		return false;
-	if ( (random_valve = (CUniformRandomStream *)appSystemFactory(VENGINE_SERVER_RANDOM_INTERFACE_VERSION, nullptr)) == nullptr )
-		return false;
-	if ( (enginesound = (IEngineSound *)appSystemFactory(IENGINESOUND_SERVER_INTERFACE_VERSION, nullptr)) == nullptr )
-		return false;
-	if ( (::partition = (ISpatialPartition *)appSystemFactory(INTERFACEVERSION_SPATIALPARTITION, nullptr)) == nullptr )
-		return false;
-	if ( (modelinfo = (IVModelInfo *)appSystemFactory(VMODELINFO_SERVER_INTERFACE_VERSION, nullptr)) == nullptr )
-		return false;
-	if ( (enginetrace = (IEngineTrace *)appSystemFactory(INTERFACEVERSION_ENGINETRACE_SERVER,nullptr)) == nullptr )
-		return false;
-	if ( (filelogginglistener = (CFileLoggingListener *)appSystemFactory(FILELOGGINGLISTENER_INTERFACE_VERSION, nullptr)) == nullptr )
-		return false;
-	if ( (filesystem = (IFileSystem *)fileSystemFactory(FILESYSTEM_INTERFACE_VERSION,nullptr)) == nullptr )
-		return false;
-
-	if ( (gameeventmanager = (IGameEventManager2 *)appSystemFactory(INTERFACEVERSION_GAMEEVENTSMANAGER2,nullptr)) == nullptr )
-		return false;
-	if ( (datacache = (IDataCache*)appSystemFactory(DATACACHE_INTERFACE_VERSION, nullptr )) == nullptr )
-		return false;
-	if ( (soundemitterbase = (ISoundEmitterSystemBase *)appSystemFactory(SOUNDEMITTERSYSTEM_INTERFACE_VERSION, nullptr)) == nullptr )
-		return false;
-	if ( (gamestatsuploader = (IUploadGameStats *)appSystemFactory( INTERFACEVERSION_UPLOADGAMESTATS, nullptr )) == nullptr )
-		return false;
+	datacache = g_pDataCache;
+	soundemitterbase = g_pSoundEmitterSystem;
 	if ( !mdlcache )
 		return false;
-	if ( (serverpluginhelpers = (IServerPluginHelpers *)appSystemFactory(INTERFACEVERSION_ISERVERPLUGINHELPERS, nullptr)) == nullptr )
-		return false;
-	if ( (scenefilecache = (ISceneFileCache *)appSystemFactory( SCENE_FILE_CACHE_INTERFACE_VERSION, nullptr )) == nullptr )
-		return false;
-	if ( (blackboxrecorder = (IBlackBox *)appSystemFactory(BLACKBOX_INTERFACE_VERSION, nullptr)) == nullptr )
-		return false;
+	scenefilecache = &g_SceneFileCache;
 
 	if ( !CommandLine()->CheckParm( "-noscripting") )
 	{
-		scriptmanager = (IScriptManager *)appSystemFactory( VSCRIPT_INTERFACE_VERSION, nullptr );
+		scriptmanager = &g_ScriptManager;
 	}
-
-	if ( ( g_pGameTypes = (IGameTypes *)appSystemFactory( VENGINE_GAMETYPES_VERSION, nullptr )) == nullptr )
-		return false;
 
 	if ( !g_pMatchFramework )
 		return false;
 	if ( IMatchExtensions *pIMatchExtensions = g_pMatchFramework->GetMatchExtensions() )
 		pIMatchExtensions->RegisterExtensionInterface(
-			INTERFACEVERSION_SERVERGAMEDLL, static_cast< IServerGameDLL * >( this ) );
+			INTERFACEVERSION_SERVERGAMEDLL, &ServerGameDLLEntry );
 
 	COM_TimestampedLog( "Factories - Finish" );
 
 	COM_TimestampedLog( "soundemitterbase->Connect" );
 
 	// Yes, both the client and game .dlls will try to Connect, the soundemittersystem.dll will handle this gracefully
-	if ( !soundemitterbase->Connect( appSystemFactory ) )
+	if ( !soundemitterbase->Connect() )
 		return false;
 
 	if ( CommandLine()->FindParm( "-headtracking" ) )
@@ -513,7 +509,7 @@ bool CServerGameDLL::DLLInit( CreateInterfaceFn appSystemFactory,
 		COM_TimestampedLog( "InitGameSystems - Finish" );
 	}
 	// try to get debug overlay, may be NULL if on HLDS
-	debugoverlay = (IVDebugOverlay *)appSystemFactory( VDEBUG_OVERLAY_INTERFACE_VERSION, nullptr );
+	debugoverlay = &ks::eng::debug_overlay();
 
 	// init the gamestatsupload connection
 	gamestatsuploader->InitConnection();
@@ -1757,18 +1753,17 @@ bool IsEngineThreaded()
 	return false;
 }
 
-class CServerGameEnts : public IServerGameEnts
+class CServerGameEnts
 {
 public:
-	virtual void			MarkEntitiesAsTouching( edict_t *e1, edict_t *e2 );
-	virtual void			FreeContainingEntity( edict_t * ); 
-	virtual edict_t*		BaseEntityToEdict( IServerUnknown *pEnt );
-	virtual CBaseEntity*	EdictToBaseEntity( edict_t *pEdict );
-	virtual void			CheckTransmit( CCheckTransmitInfo *pInfo, const unsigned short *pEdictIndices, int nEdicts );
-	virtual void			PrepareForFullUpdate( edict_t *pEdict );
+	void			MarkEntitiesAsTouching( edict_t *e1, edict_t *e2 );
+	void			FreeContainingEntity( edict_t * ); 
+	edict_t*		BaseEntityToEdict( IServerUnknown *pEnt );
+	CBaseEntity*	EdictToBaseEntity( edict_t *pEdict );
+	void			CheckTransmit( CCheckTransmitInfo *pInfo, const unsigned short *pEdictIndices, int nEdicts );
+	void			PrepareForFullUpdate( edict_t *pEdict );
 };
 static CServerGameEnts s_Singleton_CServerGameEnts;
-static InterfaceReg s_Reg_CServerGameEnts_IServerGameEnts( side_registry(), []() -> void * { return static_cast<IServerGameEnts *>( &s_Singleton_CServerGameEnts ); }, INTERFACEVERSION_SERVERGAMEENTS );;
 
 //-----------------------------------------------------------------------------
 // Purpose: Marks entities as touching
@@ -1971,7 +1966,7 @@ void CServerGameEnts::CheckTransmit( CCheckTransmitInfo *pInfo, const unsigned s
 
 		// FIXME: Would like to remove all dependencies
 		CBaseEntity *pEnt = ( CBaseEntity * )pEdict->GetUnknown();
-		contract_assert( dynamic_cast< CBaseEntity* >( pEdict->GetUnknown() ) == pEnt );
+		contract_assert( entity_cast<CBaseEntity>( pEnt ) == pEnt );
 
 		if ( pEnt->entindex() <= MAX_PLAYERS )
 		{
@@ -2191,7 +2186,6 @@ void CServerGameEnts::PrepareForFullUpdate( edict_t *pEdict )
 }
 
 CServerGameClients g_ServerGameClients;
-static InterfaceReg s_Reg_CServerGameClients_IServerGameClients( side_registry(), []() -> void * { return static_cast<IServerGameClients *>( &g_ServerGameClients ); }, INTERFACEVERSION_SERVERGAMECLIENTS );;
 
 //-----------------------------------------------------------------------------
 // Purpose: called when a player tries to connect to the server
@@ -3024,41 +3018,6 @@ void MessageWriteBits( const void *pIn, int nBits )
 	g_pMsgBuffer->WriteBits( pIn, nBits );
 }
 
-class CServerDLLSharedAppSystems : public IServerDLLSharedAppSystems
-{
-public:
-	CServerDLLSharedAppSystems()
-	{
-		AddAppSystem( "engine", SOUNDEMITTERSYSTEM_INTERFACE_VERSION );
-		AddAppSystem( "engine", SCENE_FILE_CACHE_INTERFACE_VERSION );
-	}
-
-	virtual int	Count()
-	{
-		return std::ssize( m_Systems );
-	}
-	virtual char const *GetDllName( int idx )
-	{
-		return m_Systems[ idx ].m_pModuleName;
-	}
-	virtual char const *GetInterfaceName( int idx )
-	{
-		return m_Systems[ idx ].m_pInterfaceName;
-	}
-private:
-	void AddAppSystem( char const *moduleName, char const *interfaceName )
-	{
-		AppSystemInfo_t sys;
-		sys.m_pModuleName = moduleName;
-		sys.m_pInterfaceName = interfaceName;
-		m_Systems.push_back( sys );
-	}
-
-	std::vector< AppSystemInfo_t >	m_Systems;
-};
-
-static CServerDLLSharedAppSystems s_Singleton_CServerDLLSharedAppSystems;
-static InterfaceReg s_Reg_CServerDLLSharedAppSystems_IServerDLLSharedAppSystems( side_registry(), []() -> void * { return static_cast<IServerDLLSharedAppSystems *>( &s_Singleton_CServerDLLSharedAppSystems ); }, SERVER_DLL_SHARED_APPSYSTEMS );;
 
 //-----------------------------------------------------------------------------
 //
@@ -3093,4 +3052,355 @@ CBaseEntity * CMapLoadEntityFilter::CreateNextEntity(const char *pClassname)
 
   g_MapEntityRefs.push_back(ref);
   return pRet;
+}
+
+// The engine-facing entry points (eiface.h): the engine calls these, they forward to the side objects.
+extern "C++" {
+
+bool IServerGameDLL::DLLInit( CreateInterfaceFn engineFactory, CreateInterfaceFn physicsFactory, CreateInterfaceFn fileSystemFactory, CGlobalVars *pGlobals )
+{
+	return g_ServerGameDLL.DLLInit( engineFactory, physicsFactory, fileSystemFactory, pGlobals );
+}
+
+bool IServerGameDLL::GameInit(  )
+{
+	return g_ServerGameDLL.GameInit(  );
+}
+
+bool IServerGameDLL::LevelInit( char const *pMapName, char const *pMapEntities, char const *pOldLevel, char const *pLandmarkName, bool loadGame, bool background )
+{
+	return g_ServerGameDLL.LevelInit( pMapName, pMapEntities, pOldLevel, pLandmarkName, loadGame, background );
+}
+
+void IServerGameDLL::ServerActivate( edict_t *pEdictList, int edictCount, int clientMax )
+{
+	g_ServerGameDLL.ServerActivate( pEdictList, edictCount, clientMax );
+}
+
+void IServerGameDLL::GameFrame( bool simulating )
+{
+	g_ServerGameDLL.GameFrame( simulating );
+}
+
+void IServerGameDLL::PreClientUpdate( bool simulating )
+{
+	g_ServerGameDLL.PreClientUpdate( simulating );
+}
+
+void IServerGameDLL::LevelShutdown(  )
+{
+	g_ServerGameDLL.LevelShutdown(  );
+}
+
+void IServerGameDLL::GameShutdown(  )
+{
+	g_ServerGameDLL.GameShutdown(  );
+}
+
+void IServerGameDLL::DLLShutdown(  )
+{
+	g_ServerGameDLL.DLLShutdown(  );
+}
+
+float IServerGameDLL::GetTickInterval(  ) const
+{
+	return g_ServerGameDLL.GetTickInterval(  );
+}
+
+ServerClass* IServerGameDLL::GetAllServerClasses(  )
+{
+	return g_ServerGameDLL.GetAllServerClasses(  );
+}
+
+const char * IServerGameDLL::GetGameDescription(  )
+{
+	return g_ServerGameDLL.GetGameDescription(  );
+}
+
+void IServerGameDLL::CreateNetworkStringTables(  )
+{
+	g_ServerGameDLL.CreateNetworkStringTables(  );
+}
+
+bool IServerGameDLL::IsRestoring(  )
+{
+	return g_ServerGameDLL.IsRestoring(  );
+}
+
+CStandardSendProxies* IServerGameDLL::GetStandardSendProxies(  )
+{
+	return g_ServerGameDLL.GetStandardSendProxies(  );
+}
+
+void IServerGameDLL::PostInit(  )
+{
+	g_ServerGameDLL.PostInit(  );
+}
+
+void IServerGameDLL::Think( bool finalTick )
+{
+	g_ServerGameDLL.Think( finalTick );
+}
+
+bool IServerGameDLL::ShouldHideServer(  )
+{
+	return g_ServerGameDLL.ShouldHideServer(  );
+}
+
+void IServerGameDLL::InvalidateMdlCache(  )
+{
+	g_ServerGameDLL.InvalidateMdlCache(  );
+}
+
+void IServerGameDLL::OnQueryCvarValueFinished( QueryCvarCookie_t iCookie, edict_t *pPlayerEntity, EQueryCvarValueStatus eStatus, const char *pCvarName, const char *pCvarValue )
+{
+	g_ServerGameDLL.OnQueryCvarValueFinished( iCookie, pPlayerEntity, eStatus, pCvarName, pCvarValue );
+}
+
+void IServerGameDLL::ApplyGameSettings( KeyValues *pKV )
+{
+	g_ServerGameDLL.ApplyGameSettings( pKV );
+}
+
+void IServerGameDLL::GetMatchmakingTags( char *buf, std::size_t bufSize )
+{
+	g_ServerGameDLL.GetMatchmakingTags( buf, bufSize );
+}
+
+void IServerGameDLL::ServerHibernationUpdate( bool bHibernating )
+{
+	g_ServerGameDLL.ServerHibernationUpdate( bHibernating );
+}
+
+bool IServerGameDLL::ShouldAllowDirectConnect(  )
+{
+	return g_ServerGameDLL.ShouldAllowDirectConnect(  );
+}
+
+bool IServerGameDLL::FriendsReqdForDirectConnect(  )
+{
+	return g_ServerGameDLL.FriendsReqdForDirectConnect(  );
+}
+
+bool IServerGameDLL::IsLoadTestServer(  )
+{
+	return g_ServerGameDLL.IsLoadTestServer(  );
+}
+
+bool IServerGameDLL::IsValveDS(  )
+{
+	return g_ServerGameDLL.IsValveDS(  );
+}
+
+KeyValues* IServerGameDLL::GetExtendedServerInfoForNewClient(  )
+{
+	return g_ServerGameDLL.GetExtendedServerInfoForNewClient(  );
+}
+
+void IServerGameDLL::ReportGCQueuedMatchStart( int32 iReservationStage, uint32 *puiConfirmedAccounts, int numConfirmedAccounts )
+{
+	g_ServerGameDLL.ReportGCQueuedMatchStart( iReservationStage, puiConfirmedAccounts, numConfirmedAccounts );
+}
+
+void IServerGameDLL::GetMatchmakingGameData( char *buf, std::size_t bufSize )
+{
+	g_ServerGameDLL.GetMatchmakingGameData( buf, bufSize );
+}
+
+EncryptedMessageKeyType_t IServerGameDLL::GetMessageEncryptionKey( INetMessage *pMessage )
+{
+	return g_ServerGameDLL.GetMessageEncryptionKey( pMessage );
+}
+
+bool IServerGameDLL::ShouldHoldGameServerReservation( float flTimeElapsedWithoutClients )
+{
+	return g_ServerGameDLL.ShouldHoldGameServerReservation( flTimeElapsedWithoutClients );
+}
+
+void IServerGameDLL::OnPureServerFileValidationFailure( edict_t *edictClient, const char *path, const char *fileName, uint32 crc, int32 hashType, int32 len, int packNumber, int packFileID )
+{
+	g_ServerGameDLL.OnPureServerFileValidationFailure( edictClient, path, fileName, crc, hashType, len, packNumber, packFileID );
+}
+
+void IServerGameDLL::PrecacheParticleSystemFile( const char *pParticleSystemFile )
+{
+	g_ServerGameDLL.PrecacheParticleSystemFile( pParticleSystemFile );
+}
+
+char const * IServerGameDLL::ClientConnectionValidatePreNetChan( bool bGameServer, char const *adr, int nAuthProtocol, uint64 ullPlayerID )
+{
+	return g_ServerGameDLL.ClientConnectionValidatePreNetChan( bGameServer, adr, nAuthProtocol, ullPlayerID );
+}
+
+void IServerGameDLL::OnEngineClientNetworkEvent( edict_t *edictClient, uint64 ullPlayerID, int nEventType, void *pvParam )
+{
+	g_ServerGameDLL.OnEngineClientNetworkEvent( edictClient, ullPlayerID, nEventType, pvParam );
+}
+
+void IServerGameDLL::EngineGotvSyncPacket( const ks::net::CEngineGotvSyncPacket *pPkt )
+{
+	g_ServerGameDLL.EngineGotvSyncPacket( pPkt );
+}
+
+bool IServerGameDLL::OnEngineClientProxiedRedirect( uint64 ullClient, const char *adrProxiedRedirect, const char *adrRegular )
+{
+	return g_ServerGameDLL.OnEngineClientProxiedRedirect( ullClient, adrProxiedRedirect, adrRegular );
+}
+
+void IServerGameEnts::MarkEntitiesAsTouching( edict_t *e1, edict_t *e2 )
+{
+	s_Singleton_CServerGameEnts.MarkEntitiesAsTouching( e1, e2 );
+}
+
+void IServerGameEnts::FreeContainingEntity( edict_t *pEdict )
+{
+	s_Singleton_CServerGameEnts.FreeContainingEntity( pEdict );
+}
+
+edict_t* IServerGameEnts::BaseEntityToEdict( IServerUnknown *pEnt )
+{
+	return s_Singleton_CServerGameEnts.BaseEntityToEdict( pEnt );
+}
+
+IServerUnknown* IServerGameEnts::EdictToBaseEntity( edict_t *pEdict )
+{
+	return s_Singleton_CServerGameEnts.EdictToBaseEntity( pEdict );
+}
+
+void IServerGameEnts::CheckTransmit( CCheckTransmitInfo *pInfo, const unsigned short *pEdictIndices, int nEdicts )
+{
+	s_Singleton_CServerGameEnts.CheckTransmit( pInfo, pEdictIndices, nEdicts );
+}
+
+void IServerGameEnts::PrepareForFullUpdate( edict_t *pEdict )
+{
+	s_Singleton_CServerGameEnts.PrepareForFullUpdate( pEdict );
+}
+
+void IServerGameClients::GetPlayerLimits( int& minplayers, int& maxplayers, int &defaultMaxPlayers ) const
+{
+	g_ServerGameClients.GetPlayerLimits( minplayers, maxplayers, defaultMaxPlayers );
+}
+
+bool IServerGameClients::ClientConnect( edict_t *pEntity, const char *pszName, const char *pszAddress, char *reject, int maxrejectlen )
+{
+	return g_ServerGameClients.ClientConnect( pEntity, pszName, pszAddress, reject, maxrejectlen );
+}
+
+void IServerGameClients::ClientActive( edict_t *pEntity, bool bLoadGame )
+{
+	g_ServerGameClients.ClientActive( pEntity, bLoadGame );
+}
+
+void IServerGameClients::ClientFullyConnect( edict_t *pEntity )
+{
+	g_ServerGameClients.ClientFullyConnect( pEntity );
+}
+
+void IServerGameClients::ClientDisconnect( edict_t *pEntity )
+{
+	g_ServerGameClients.ClientDisconnect( pEntity );
+}
+
+void IServerGameClients::ClientPutInServer( edict_t *pEntity, char const *playername )
+{
+	g_ServerGameClients.ClientPutInServer( pEntity, playername );
+}
+
+void IServerGameClients::ClientCommand( edict_t *pEntity, const CCommand &args )
+{
+	g_ServerGameClients.ClientCommand( pEntity, args );
+}
+
+void IServerGameClients::SetCommandClient( int index )
+{
+	g_ServerGameClients.SetCommandClient( index );
+}
+
+void IServerGameClients::ClientSettingsChanged( edict_t *pEdict )
+{
+	g_ServerGameClients.ClientSettingsChanged( pEdict );
+}
+
+void IServerGameClients::ClientSetupVisibility( edict_t *pViewEntity, edict_t *pClient, unsigned char *pvs, int pvssize )
+{
+	g_ServerGameClients.ClientSetupVisibility( pViewEntity, pClient, pvs, pvssize );
+}
+
+float IServerGameClients::ProcessUsercmds( edict_t *player, bf_read *buf, int numcmds, int totalcmds, int dropped_packets, bool ignore, bool paused )
+{
+	return g_ServerGameClients.ProcessUsercmds( player, buf, numcmds, totalcmds, dropped_packets, ignore, paused );
+}
+
+void IServerGameClients::PostClientMessagesSent(  )
+{
+	g_ServerGameClients.PostClientMessagesSent(  );
+}
+
+void * IServerGameClients::GetPlayerState( edict_t *player )
+{
+	return g_ServerGameClients.GetPlayerState( player );
+}
+
+void IServerGameClients::ClientEarPosition( edict_t *pEntity, Vector *pEarOrigin )
+{
+	g_ServerGameClients.ClientEarPosition( pEntity, pEarOrigin );
+}
+
+bool IServerGameClients::ClientReplayEvent( edict_t *pEntity, const ClientReplayEventParams_t &params )
+{
+	return g_ServerGameClients.ClientReplayEvent( pEntity, params );
+}
+
+int IServerGameClients::GetReplayDelay( edict_t *player, int& entity )
+{
+	return g_ServerGameClients.GetReplayDelay( player, entity );
+}
+
+void IServerGameClients::GetBugReportInfo( char *buf, int buflen )
+{
+	g_ServerGameClients.GetBugReportInfo( buf, buflen );
+}
+
+void IServerGameClients::ClientVoice( edict_t *pEdict )
+{
+	g_ServerGameClients.ClientVoice( pEdict );
+}
+
+void IServerGameClients::NetworkIDValidated( const char *pszUserName, const char *pszNetworkID, CPlayerId playerUID )
+{
+	g_ServerGameClients.NetworkIDValidated( pszUserName, pszNetworkID, playerUID );
+}
+
+int IServerGameClients::GetMaxSplitscreenPlayers(  )
+{
+	return g_ServerGameClients.GetMaxSplitscreenPlayers(  );
+}
+
+int IServerGameClients::GetMaxHumanPlayers(  )
+{
+	return g_ServerGameClients.GetMaxHumanPlayers(  );
+}
+
+void IServerGameClients::ClientCommandKeyValues( edict_t *pEntity, KeyValues *pKeyValues )
+{
+	g_ServerGameClients.ClientCommandKeyValues( pEntity, pKeyValues );
+}
+
+const char * IServerGameClients::ClientNameHandler( uint64 xuid, const char *pchName )
+{
+	return g_ServerGameClients.ClientNameHandler( xuid, pchName );
+}
+
+void IServerGameClients::ClientSvcUserMessage( edict_t *pEntity, int nType, int nPassthrough, uint32 cbSize, const void *pvBuffer )
+{
+	g_ServerGameClients.ClientSvcUserMessage( pEntity, nType, nPassthrough, cbSize, pvBuffer );
+}
+
+
+void IServerGameTags::GetTaggedConVarList( KeyValues *pCvarTagList )
+{
+	s_Singleton_CServerGameTags.GetTaggedConVarList( pCvarTagList );
+}
+
 }

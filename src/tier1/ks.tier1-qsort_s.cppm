@@ -5,7 +5,6 @@ export module ks.tier1.qsort_s;
 
 import std;
 import ks.platform;
-import ks.simd;
 
 export extern "C++" {
 

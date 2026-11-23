@@ -2,6 +2,7 @@
 // Copyright (c) Valve Corporation
 
 import std;
+import std.compat;
 
 // HACK: Need ShellExecute for PSD updates
 
@@ -20,7 +21,6 @@ import ks.math.polyhedron;
 import ks.math.ssequaternion;
 import ks.math.vector;
 import ks.platform;
-import ks.simd;
 import ks.tier1.byte_reader;
 import ks.tier1.convar;
 import ks.tier1.exprevaluator;
@@ -208,937 +208,11 @@ namespace TextureLodExclude
 
 
 
-//-----------------------------------------------------------------------------
-// Base texture class
-//-----------------------------------------------------------------------------
-
-class CTexture : public ITextureInternal
-{
-public:
-	CTexture( TextureKind kind = TextureKind::Standard );
-	~CTexture();
-
-	const char *GetName( void ) const;
-	const char *GetTextureGroupName( void ) const;
-
-	// Stats about the texture itself
-	ImageFormat GetImageFormat() const;
-	int GetMappingWidth() const;
-	int GetMappingHeight() const;
-	int GetActualWidth() const;
-	int GetActualHeight() const;
-	int GetNumAnimationFrames() const;
-	bool IsTranslucent() const;
-	void GetReflectivity( Vector& reflectivity );
-
-	// Reference counting
-	void IncrementReferenceCount( );
-	void DecrementReferenceCount( );
-	int GetReferenceCount() const;
-
-	// Used to modify the texture bits (procedural textures only)
-	void SetTextureRegenerator( ITextureRegenerator *pTextureRegen, bool releaseExisting = true );
-
-	// Little helper polling methods
-	bool IsNormalMap( ) const;
-	bool IsCubeMap( void ) const;
-	bool IsRenderTarget( ) const;
-	bool IsTempRenderTarget( void ) const;
-	bool IsProcedural() const;
-	bool IsMipmapped() const;
-	bool IsError() const;
-	bool IsDefaultPool() const;
-
-	// For volume textures
-	bool IsVolumeTexture() const;
-	int GetMappingDepth() const;
-	int GetActualDepth() const;
-
-	// Various ways of initializing the texture
-	void InitFileTexture( const char *pTextureFile, const char *pTextureGroupName );
-	void InitProceduralTexture( const char *pTextureName, const char *pTextureGroupName, int w, int h, int d, ImageFormat fmt, int nFlags );
-
-	// Releases the texture's hw memory
-	void Release();
-
-	void OnRestore();
-
-	// Sets the filtering modes on the texture we're modifying
-	void SetFilteringAndClampingMode();
-	void Download( Rect_t *pRect = nullptr, int nAdditionalCreationFlags = 0 );
-
-	// Loads up information about the texture 
-	void Precache();
-
-	// FIXME: Bogus methods... can we please delete these?
-	void GetLowResColorSample( float s, float t, float *color ) const;
-
-	// Gets texture resource data of the specified type.
-	// Params:
-	//		eDataType		type of resource to retrieve.
-	//		pnumBytes		on return is the number of bytes available in the read-only data buffer or is undefined
-	// Returns:
-	//		pointer to the resource data, or NULL. Note that the data from this pointer can disappear when
-	// the texture goes away - you want to copy this data!
-	void *GetResourceData( uint32 eDataType, std::size_t *pNumBytes ) const;
-
-	int GetApproximateVidMemBytes( void ) const;
-
-	// Stretch blit the framebuffer into this texture.
-	void CopyFrameBufferToMe( int nRenderTargetID = 0, Rect_t *pSrcRect = nullptr, Rect_t *pDstRect = nullptr );
-	void CopyMeToFrameBuffer( int nRenderTargetID = 0, Rect_t *pSrcRect = nullptr, Rect_t *pDstRect = nullptr );
-
-	ITexture *GetEmbeddedTexture( int nIndex );
-
-	// Get the shaderapi texture handle associated w/ a particular frame
-	ShaderAPITextureHandle_t GetTextureHandle( int nFrame, int nChannel = 0 );
-
-	// Sets the texture as the render target
-	void Bind( Sampler_t sampler, TextureBindFlags_t nBindFlags );
-	void Bind( Sampler_t sampler1, TextureBindFlags_t nBindFlags, int nFrame, Sampler_t sampler2 = SHADER_SAMPLER_INVALID );
-	void BindVertexTexture( VertexTextureSampler_t stage, int nFrame );
-
-	// Set this texture as a render target	
-	bool SetRenderTarget( int nRenderTargetID );
-
-	// Set this texture as a render target (optionally set depth texture as depth buffer as well)
-	bool SetRenderTarget( int nRenderTargetID, ITexture *pDepthTexture);
-
-	void MarkAsPreloaded( bool bSet );
-	bool IsPreloaded() const;
-
-	void MarkAsExcluded( bool bSet, int nDimensionsLimit, bool bMarkAsTrumpedExclude );
-	bool UpdateExcludedState();
-
-	// Retrieve the vtf flags mask
-	unsigned int GetFlags( void ) const;
-
-	void ForceLODOverride( int iNumLodsOverrideUpOrDown );
-	void ForceExcludeOverride( int iExcludeOverride );
-
-	//this isn't a MultiRenderTarget texture, do nothing
-	void AddDownsizedSubTarget( const char *pName, int iDownsizePow2, MaterialRenderTargetDepth_t depth ) {}
-	void SetActiveSubTarget( const char *pName ) {}
-
-	void GetFilename( char *pOut, int maxLen ) const;
-	void ReloadFilesInList( IFileList *pFilesToReload );
-
-	bool MarkAsTempExcluded( bool bSet, int nExcludedDimensionLimit );
-
-	bool IsTempExcluded() const;
-	bool CanBeTempExcluded() const;
-
-	bool FinishAsyncDownload( AsyncTextureContext_t *pContext, void *pData, int nNumReadBytes, bool bAbort, float flMaxTimeMs );
-
-	bool IsForceExcluded() const;
-	bool ClearForceExclusion();
-
-	bool IsAsyncDone() const;
-
-protected:
-	bool IsDepthTextureFormat( ImageFormat fmt );
-	void ReconstructTexture( void *pSourceData = nullptr, int nSourceDataSize = 0 );
-	void ReconstructPartialTexture( const Rect_t *pRect );
-	bool HasBeenAllocated() const;
-	void WriteDataToShaderAPITexture( int nFrameCount, int nFaceCount, int nFirstFace, int nMipCount, IVTFTexture *pVTFTexture, ImageFormat fmt );
-
-	// Initializes/shuts down the texture
-	void Init( int w, int h, int d, ImageFormat fmt, int iFlags, int iFrameCount );
-	void Shutdown();
-
-	// Sets the texture name
-	void SetName( const char* pName );
-
-	// Assigns/releases texture IDs for our animation frames
-	void AllocateTextureHandles();
-	void ReleaseTextureHandles();
-
-	// Calculates info about whether we can make the texture smaller and by how much
-	// Returns the number of skipped mip levels
-	int ComputeActualSize( bool bIgnorePicmip = false, IVTFTexture *pVTFTexture = nullptr );
-
-	// Computes the actual format of the texture given a desired src format
-	ImageFormat ComputeActualFormat( ImageFormat srcFormat );
-
-	// Compute the actual mip count based on the actual size
-	int ComputeActualMipCount( ) const;
-
-	// Creates/releases the shader api texture
-	bool AllocateShaderAPITextures();
-	void FreeShaderAPITextures();
-	// The two above as the texture's own kind implements them
-	bool AllocateShaderAPITexturesDispatch();
-	void FreeShaderAPITexturesDispatch();
-
-	// Download bits
-	void DownloadTexture( Rect_t *pRect, void *pSourceData = nullptr, int nSourceDataSize = 0 );
-	bool DownloadAsyncTexture( AsyncTextureContext_t *pContext, void *pSourceData, int nSourceDataSize, float flMaxTimeMs );
-	void ReconstructTextureBits( Rect_t *pRect );
-
-	// Gets us modifying a particular frame of our texture
-	void Modify( int iFrame );
-
-	// Sets the texture clamping state on the currently modified frame
-	void SetWrapState( );
-
-	// Sets the texture filtering state on the currently modified frame
-	void SetFilterState();
-
-	// Loads the texture bits from a file. Optionally provides absolute path
-	IVTFTexture *LoadTexttureBitsFromFileOrData( void *pSourceData, int nSourceDataSize, char **pResolvedFilename );
-	IVTFTexture *LoadTextureBitsFromFile( char *pCacheFileName, char **pResolvedFilename );
-	IVTFTexture *LoadTextureBitsFromData( char *pCacheFileName, void *pSourceData, int nSourceDataSize );
-	IVTFTexture *HandleFileLoadFailedTexture( IVTFTexture *pVTFTexture );
-
-	// Generates the procedural bits
-	IVTFTexture *ReconstructProceduralBits( );
-	IVTFTexture *ReconstructPartialProceduralBits( const Rect_t *pRect, Rect_t *pActualRect );
-
-	// Sets up debugging texture bits, if appropriate
-	bool SetupDebuggingTextures( IVTFTexture *pTexture );
-
-	// Generate a texture that shows the various mip levels
-	void GenerateShowMipLevelsTextures( IVTFTexture *pTexture );
-
-	// Generate a RGBA 128 128 128 255 gray texture
-	void GenerateGrayTexture( IVTFTexture *pTexture );
-
-	void Cleanup( void );
-
-	// Converts a source image read from disk into its actual format
-	bool ConvertToActualFormat( IVTFTexture *pTexture );
-
-	// Builds the low-res image from the texture 
-	void LoadLowResTexture( IVTFTexture *pTexture );
-	void CopyLowResImageToTexture( IVTFTexture *pTexture );
-	
-	void GetDownloadFaceCount( int &nFirstFace, int &nFaceCount );
-	void ComputeMipLevelSubRect( const Rect_t* pSrcRect, int nMipLevel, Rect_t *pSubRect );
-
-	IVTFTexture *GetScratchVTFTexture();
-	IVTFTexture *GetScratchVTFAsyncTexture();
-
-	int GetOptimalReadBuffer( FileHandle_t hFile, int nFileSize, std::span< std::byte > &optimalBuffer );
-	void FreeOptimalReadBuffer( int nMaxSize );
-
-	void ApplyRenderTargetSizeMode( int &width, int &height, ImageFormat fmt );
-
-public:
-	bool IsMultiRenderTarget( void ) { return false; }
-protected:
-
-	void LoadResourceData( IVTFTexture *pTexture );
-	void FreeResourceData();
-
-protected:
-#ifdef _DEBUG
-	char *m_pDebugName;
-#endif
-
-	// Reflectivity vector
-	Vector m_vecReflectivity;
-
-	// Views into ks::global_symbols(): SwapContents memcpys whole textures. Resolved names are null until set.
-	std::string_view m_Name = "";
-
-	std::string_view m_ExcludedResolvedFileName;
-	std::string_view m_ResolvedFileName;
-	FSAsyncControl_t m_hAsyncControl;
-
-	// What texture group this texture is in (winds up setting counters based on the group name,
-	// then the budget panel views the counters).
-	std::string_view m_TextureGroupName = "";
-
-	unsigned int m_nFlags;
-	unsigned int m_nInternalFlags;
-
-	std::atomic<int> m_nRefCount;
-
-	// This is the *desired* image format, which may or may not represent reality
-	ImageFormat m_ImageFormat;
-
-	// mappingWidth/Height and actualWidth/Height only differ 
-	// if g_config.skipMipLevels != 0, or if the card has a hard limit
-	// on the maximum texture size
-	// This is the iWidth/iHeight for the data that m_pImageData points to.
-	unsigned short m_nMappingWidth;
-	unsigned short m_nMappingHeight;
-	unsigned short m_nMappingDepth;
-
-	// This is the iWidth/iHeight for whatever is downloaded to the card.
-	unsigned short m_nActualWidth;		// needed for procedural
-	unsigned short m_nActualHeight;		// needed for procedural
-	unsigned short m_nActualDepth;
-
-	unsigned short m_nActualMipCount;	// Mip count when it's actually used
-	unsigned short m_nFrameCount;
-
-	unsigned short m_nOriginalRTWidth;	// The values they initially specified. We generated a different width
-	unsigned short m_nOriginalRTHeight;	// and height based on screen size and the flags they specify.
-
-	unsigned char m_LowResImageWidth;
-	unsigned char m_LowResImageHeight;
-
-	short m_nDesiredDimensionLimit;			// part of texture exclusion
-	short m_nDesiredTempDimensionLimit;
-	short m_nActualDimensionLimit;			// value not necessarily accurate, but mismatch denotes dirty state
-	unsigned short m_nMipSkipCount;
-
-	// The set of texture ids for each animation frame
-	ShaderAPITextureHandle_t *m_pTextureHandles;
-
-	// a temporary copy of the texture handles used to support the temporary exclude feature
-	ShaderAPITextureHandle_t *m_pTempTextureHandles;
-
-	// lowresimage info - used for getting color data from a texture
-	// without having a huge system mem overhead.
-	// FIXME: We should keep this in compressed form. .is currently decompressed at load time.
-	unsigned char *m_pLowResImage;
-
-	ITextureRegenerator *m_pTextureRegenerator;
-
-	// Used to help decide whether or not to recreate the render target if AA changes.
-	RenderTargetType_t m_nOriginalRenderTargetType;
-	RenderTargetSizeMode_t m_RenderTargetSizeMode;
-
-	// Fixed-size allocator
-//	DECLARE_FIXEDSIZE_ALLOCATOR( CTexture );
-public:
-	void InitRenderTarget( const char *pRTName, int w, int h, RenderTargetSizeMode_t sizeMode, 
-		ImageFormat fmt, RenderTargetType_t type, unsigned int textureFlags,
-		unsigned int renderTargetFlags );
-	
-	void DeleteIfUnreferenced();
-
-
-	void SwapContents( ITexture *pOther );
-
-protected:
-	// private data, generally from VTF resource extensions
-	struct DataChunk
-	{
-		void Allocate( unsigned int numBytes ) 
-		{
-			m_pvData = new unsigned char[ numBytes ];
-			m_numBytes = numBytes;
-		}
-		void Deallocate() const { delete [] m_pvData; }
-		
-		unsigned int m_eType;
-		unsigned int m_numBytes;
-		unsigned char *m_pvData;
-	};
-	std::vector< DataChunk > m_arrDataChunks;
-
-private:
-	bool ScheduleExcludeAsyncDownload();
-	bool ScheduleAsyncDownload();
-};
-
-//a render target that is actually multiple textures that can be swapped out depending on the situation. Mostly to support recursive water in portal
-class CTexture_MultipleRenderTarget : public CTexture
-{
-public:
-	typedef CTexture BaseClass;
-
-	CTexture_MultipleRenderTarget() :
-	CTexture( TextureKind::MultiRenderTarget ),
-	m_nActiveTarget( -1 ),
-	m_nQueuedActiveTarget( -1 )
-	{
-
-	}
-
-	void Bind( Sampler_t sampler, TextureBindFlags_t nBindFlags )
-	{
-		contract_assert( materials->GetRenderContext()->GetCallQueue() == nullptr );
-		contract_assert( m_nActiveTarget < std::ssize( m_Targets ) );
-
-		if( m_nActiveTarget < 0 )
-			return BaseClass::Bind( sampler, nBindFlags );
-		
-		if( m_nActiveTarget < std::ssize( m_Targets ) )
-		{
-			g_pShaderAPI->BindTexture( sampler, nBindFlags, m_Targets[m_nActiveTarget].handle );
-		}
-		else
-		{
-			g_pShaderAPI->BindTexture( sampler, nBindFlags, INVALID_SHADERAPI_TEXTURE_HANDLE );
-		}
-	}
-
-	void Bind( Sampler_t sampler1, TextureBindFlags_t nBindFlags, int nFrame, Sampler_t sampler2 = SHADER_SAMPLER_INVALID )
-	{
-		contract_assert( materials->GetRenderContext()->GetCallQueue() == nullptr );
-		contract_assert( m_nActiveTarget < std::ssize( m_Targets ) );
-		if( m_nActiveTarget < 0 )
-			return BaseClass::Bind( sampler1, nBindFlags, nFrame, sampler2 );
-
-		if ( g_pShaderDevice->IsUsingGraphics() )
-		{
-			if( m_nActiveTarget < std::ssize( m_Targets ) )
-			{
-				g_pShaderAPI->BindTexture( sampler1, nBindFlags, m_Targets[m_nActiveTarget].handle );
-			}
-			else
-			{
-				g_pShaderAPI->BindTexture( sampler1, nBindFlags, INVALID_SHADERAPI_TEXTURE_HANDLE );
-			}
-		}		
-	}
-
-	ShaderAPITextureHandle_t GetTextureHandle( int nFrame, int nTextureChannel =0 )
-	{
-		contract_assert( materials->GetRenderContext()->GetCallQueue() == nullptr );
-		contract_assert( m_nActiveTarget < std::ssize( m_Targets ) );
-
-		if( m_nActiveTarget < 0 )
-			return BaseClass::GetTextureHandle( nFrame, nTextureChannel );
-
-		if( m_nActiveTarget < std::ssize( m_Targets ) )
-		{
-			return m_Targets[m_nActiveTarget].handle;
-		}
-		else
-		{
-			return INVALID_SHADERAPI_TEXTURE_HANDLE;
-		}
-	}
-
-	void AddDownsizedSubTarget( const char *szName, int iDownsizePow2, MaterialRenderTargetDepth_t depth )
-	{
-		// normalize and convert to a symbol
-		char szCleanName[MAX_PATH];
-		SubTarget_t temp;
-		temp.name = NormalizeTextureName( szName, szCleanName, sizeof( szCleanName ) );
-		temp.iDownSizePow2 = iDownsizePow2;
-		temp.handle = INVALID_SHADERAPI_TEXTURE_HANDLE;
-		temp.depthHandle = INVALID_SHADERAPI_TEXTURE_HANDLE;
-		temp.bHasSeparateDepth = (depth == MATERIAL_RT_DEPTH_SEPARATE) || (depth == MATERIAL_RT_DEPTH_ONLY);
-
-		{
-			contract_assert( HasBeenAllocated() );
-		}
-
-		m_Targets.push_back( temp );
-	}
-
-	void SetActiveSubTarget( const char *szName )
-	{
-		ICallQueue *pCallQueue = materials->GetRenderContext()->GetCallQueue();
-		if ( pCallQueue )
-		{
-			m_nQueuedActiveTarget = -1;
-			if( szName == nullptr )
-			{
-				return;
-			}
-
-			char szCleanName[MAX_PATH];
-			NormalizeTextureName( szName, szCleanName, sizeof( szCleanName ) );
-
-			for( int i = 0; i != std::ssize( m_Targets ); ++i )
-			{
-				if( m_Targets[i].name == szCleanName )
-				{
-					m_nQueuedActiveTarget = i;
-					break;
-				}
-			}
-
-			pCallQueue->QueueCall( this, &CTexture_MultipleRenderTarget::SetActiveSubTarget, szName );
-			return;
-		}
-		else
-		{
-			m_nActiveTarget = -1;
-			if( szName == nullptr )
-			{
-				return;
-			}
-
-			char szCleanName[MAX_PATH];
-			NormalizeTextureName( szName, szCleanName, sizeof( szCleanName ) );
-			
-			for( int i = 0; i != std::ssize( m_Targets ); ++i )
-			{
-				if( m_Targets[i].name == szCleanName )
-				{
-					m_nActiveTarget = i;
-					break;
-				}
-			}
-		}
-	}
-
-
-	int GetActualWidth() const
-	{
-		int iDownSize = 1;
-		
-		ICallQueue *pCallQueue = materials->GetRenderContext()->GetCallQueue();
-		if ( pCallQueue )
-		{
-			contract_assert( m_nQueuedActiveTarget < std::ssize( m_Targets ) );
-			if( (m_nQueuedActiveTarget >= 0) && (m_nQueuedActiveTarget < std::ssize( m_Targets )) )
-			{
-				iDownSize = m_Targets[m_nQueuedActiveTarget].iDownSizePow2;
-			}
-		}
-		else
-		{
-			contract_assert( m_nActiveTarget < std::ssize( m_Targets ) );
-			if( (m_nActiveTarget >= 0) && (m_nActiveTarget < std::ssize( m_Targets )) )
-			{
-				iDownSize = m_Targets[m_nActiveTarget].iDownSizePow2;
-			}
-		}
-
-		return BaseClass::GetActualWidth() / iDownSize;
-	}
-
-	int GetActualHeight() const
-	{
-		int iDownSize = 1;
-
-		ICallQueue *pCallQueue = materials->GetRenderContext()->GetCallQueue();
-		if ( pCallQueue )
-		{
-			contract_assert( m_nQueuedActiveTarget < std::ssize( m_Targets ) );
-			if( (m_nQueuedActiveTarget >= 0) && (m_nQueuedActiveTarget < std::ssize( m_Targets )) )
-			{
-				iDownSize = m_Targets[m_nQueuedActiveTarget].iDownSizePow2;
-			}
-		}
-		else
-		{
-			contract_assert( m_nActiveTarget < std::ssize( m_Targets ) );
-			if( (m_nActiveTarget >= 0) && (m_nActiveTarget < std::ssize( m_Targets )) )
-			{
-				iDownSize = m_Targets[m_nActiveTarget].iDownSizePow2;
-			}
-		}
-
-		return BaseClass::GetActualHeight() / iDownSize;
-	}
-
-	bool AllocateShaderAPITextures()
-	{
-		contract_assert( materials->GetRenderContext()->GetCallQueue() == nullptr );
-		contract_assert( !HasBeenAllocated() );
-
-		if ( !BaseClass::AllocateShaderAPITextures() )
-			return false;
-
-		if( m_Targets.empty() )
-			return true;
-
-		extern int GetCreationFlags( int iTextureFlags, int iInternalTextureFlags, ImageFormat fmt ); //defined about 1000 lines down where it makes more logical sense to be
-		int nCreateFlags = GetCreationFlags( m_nFlags, m_nInternalFlags, m_ImageFormat );
-
-		// For depth only render target: adjust texture width/height
-		// Currently we just leave it the same size, will update with further testing
-		int nShaderApiCreateTextureDepth = ( ( m_nFlags & TEXTUREFLAGS_DEPTHRENDERTARGET ) && ( m_nOriginalRenderTargetType == RENDER_TARGET_ONLY_DEPTH ) ) ? 1 : m_nActualDepth;
-
-		for( int i = 0; i != std::ssize( m_Targets ); ++i )
-		{
-			// Create all animated texture frames in a single call
-			g_pShaderAPI->CreateTextures(
-				&m_Targets[i].handle, 1,
-				m_nActualWidth / m_Targets[i].iDownSizePow2, m_nActualHeight / m_Targets[i].iDownSizePow2, nShaderApiCreateTextureDepth, m_ImageFormat, m_nActualMipCount,
-				1, nCreateFlags, GetName(), GetTextureGroupName() );
-
-			// Create the depth render target buffer
-			if ( m_Targets[i].bHasSeparateDepth )
-			{
-
-				char debugName[128];
-				std::sprintf( debugName, "%s_ZBuffer", GetName() );
-
-				m_Targets[i].depthHandle = g_pShaderAPI->CreateDepthTexture(
-					m_ImageFormat,
-					m_nActualWidth / m_Targets[i].iDownSizePow2,
-					m_nActualHeight / m_Targets[i].iDownSizePow2,
-					debugName,
-					( m_nOriginalRenderTargetType == RENDER_TARGET_ONLY_DEPTH ) );
-			}
-		}
-
-		return true;
-	}
-
-
-	void FreeShaderAPITextures()
-	{
-		contract_assert( materials->GetRenderContext()->GetCallQueue() == nullptr );
-		for( int i = 0; i != std::ssize( m_Targets ); ++i )
-		{
-			if ( g_pShaderAPI->IsTexture( m_Targets[i].handle ) )
-			{
-				g_pShaderAPI->DeleteTexture( m_Targets[i].handle );
-				m_Targets[i].handle = INVALID_SHADERAPI_TEXTURE_HANDLE;
-			}
-
-			if ( g_pShaderAPI->IsTexture( m_Targets[i].depthHandle ) )
-			{
-				g_pShaderAPI->DeleteTexture( m_Targets[i].depthHandle );
-				m_Targets[i].depthHandle = INVALID_SHADERAPI_TEXTURE_HANDLE;
-			}
-		}
-
-		BaseClass::FreeShaderAPITextures();
-	}
-
-	//-----------------------------------------------------------------------------
-	// Set this texture as a render target
-	//-----------------------------------------------------------------------------
-	bool SetRenderTarget( int nRenderTargetID )
-	{
-		contract_assert( materials->GetRenderContext()->GetCallQueue() == nullptr );
-		return SetRenderTarget( nRenderTargetID, nullptr );
-	}
-
-	//-----------------------------------------------------------------------------
-	// Set this texture as a render target
-	// Optionally bind pDepthTexture as depth buffer
-	//-----------------------------------------------------------------------------
-	bool SetRenderTarget( int nRenderTargetID, ITexture *pDepthTexture )
-	{
-		contract_assert( materials->GetRenderContext()->GetCallQueue() == nullptr );
-		contract_assert( m_nActiveTarget < std::ssize( m_Targets ) );
-		if( (m_nActiveTarget < 0) || (m_nActiveTarget >= std::ssize( m_Targets )) )
-			return BaseClass::SetRenderTarget( nRenderTargetID, pDepthTexture );
-
-		if ( ( m_nFlags & TEXTUREFLAGS_RENDERTARGET ) == 0 )
-			return false;
-
-		// Make sure we've actually allocated the texture handles
-		contract_assert( HasBeenAllocated() );
-
-		ShaderAPITextureHandle_t textureHandle = m_Targets[m_nActiveTarget].handle;
-		ShaderAPITextureHandle_t depthTextureHandle = (unsigned int)SHADER_RENDERTARGET_DEPTHBUFFER;
-
-		if ( m_Targets[m_nActiveTarget].bHasSeparateDepth )
-		{
-			depthTextureHandle = m_Targets[m_nActiveTarget].depthHandle;
-		} 
-		else if ( m_nFlags & TEXTUREFLAGS_NODEPTHBUFFER )
-		{
-			// GR - render target without depth buffer	
-			depthTextureHandle = (unsigned int)SHADER_RENDERTARGET_NONE;
-		}
-
-		if ( pDepthTexture)
-		{
-			depthTextureHandle = static_cast<ITextureInternal *>(pDepthTexture)->GetTextureHandle(0);
-		}
-
-		g_pShaderAPI->SetRenderTargetEx( nRenderTargetID, textureHandle, depthTextureHandle );
-		return true;
-	}
-
-	// Stretch blit the framebuffer into this texture.
-	void CopyFrameBufferToMe( int nRenderTargetID = 0, Rect_t *pSrcRect = nullptr, Rect_t *pDstRect = nullptr )
-	{
-		contract_assert( materials->GetRenderContext()->GetCallQueue() == nullptr );
-		contract_assert( m_nActiveTarget < std::ssize( m_Targets ) );
-		if( (m_nActiveTarget < 0) || (m_nActiveTarget >= std::ssize( m_Targets )) )
-			return BaseClass::CopyFrameBufferToMe( nRenderTargetID, pSrcRect, pDstRect );
-
-		contract_assert( m_pTextureHandles && m_nFrameCount >= 1 );
-
-		if ( m_pTextureHandles && m_nFrameCount >= 1 )
-		{
-			g_pShaderAPI->CopyRenderTargetToTextureEx( m_Targets[m_nActiveTarget].handle, nRenderTargetID, pSrcRect, pDstRect );
-		}
-	}
-
-	bool IsMultiRenderTarget( void ) { return true; }
-
-	struct SubTarget_t
-	{
-		std::string name;
-		int iDownSizePow2;
-		ShaderAPITextureHandle_t handle;
-		ShaderAPITextureHandle_t depthHandle;
-		bool bHasSeparateDepth;
-	};
-
-	std::vector< SubTarget_t > m_Targets;
-	int m_nActiveTarget;
-	int m_nQueuedActiveTarget;
-};
-
-//////////////////////////////////////////////////////////////////////////
-//
-// CReferenceToHandleTexture is a special implementation of ITexture
-// to be used solely for binding the texture handle when rendering.
-// It is used when a D3D texture handle is available, but should be used
-// at a higher level of abstraction requiring an ITexture or ITextureInternal.
-//
-//////////////////////////////////////////////////////////////////////////
-class CReferenceToHandleTexture : public ITextureInternal
-{
-public:
-	CReferenceToHandleTexture();
-	~CReferenceToHandleTexture();
-
-	const char *GetName( void ) const { return m_Name.data(); }
-	const char *GetTextureGroupName( void ) const { return m_TextureGroupName.data(); }
-
-	// Stats about the texture itself
-	ImageFormat GetImageFormat() const { return IMAGE_FORMAT_UNKNOWN; }
-	int GetMappingWidth() const { return 1; }
-	int GetMappingHeight() const { return 1; }
-	int GetActualWidth() const { return m_nActualWidth; }
-	int GetActualHeight() const { return m_nActualHeight; }
-	int GetNumAnimationFrames() const { return 1; }
-	bool IsTranslucent() const { return false; }
-	void GetReflectivity( Vector& reflectivity ) { reflectivity.Zero(); }
-
-	// Reference counting
-	void IncrementReferenceCount( ) { ++ m_nRefCount; }
-	void DecrementReferenceCount( ) { -- m_nRefCount; }
-	int GetReferenceCount( ) const { return m_nRefCount; }
-
-	// Used to modify the texture bits (procedural textures only)
-	void SetTextureRegenerator( ITextureRegenerator *pTextureRegen, bool releaseExisting = true ) { nullptr; }
-
-	// Little helper polling methods
-	bool IsNormalMap( ) const { return false; }
-	bool IsCubeMap( void ) const { return false; }
-	bool IsRenderTarget( ) const { return false; }
-	bool IsTempRenderTarget( void ) const { return false; }
-	bool IsProcedural() const { return true; }
-	bool IsMipmapped() const { return false; }
-	bool IsError() const { return false; }
-	bool IsDefaultPool() const { return false; }
-
-	// For volume textures
-	bool IsVolumeTexture() const { return false; }
-	int GetMappingDepth() const { return 1; }
-	int GetActualDepth() const { return 1; }
-
-	// Releases the texture's hw memory
-	void Release() { nullptr; }
-
-	void OnRestore() { nullptr; }
-
-	// Sets the filtering modes on the texture we're modifying
-	void SetFilteringAndClampingMode() { nullptr; }
-	void Download( Rect_t *pRect = nullptr, int nAdditionalCreationFlags = 0 ) { nullptr; }
-
-	// Loads up information about the texture 
-	void Precache() { nullptr; }
-
-	// FIXME: Bogus methods... can we please delete these?
-	void GetLowResColorSample( float s, float t, float *color ) const { nullptr; }
-
-	// Gets texture resource data of the specified type.
-	// Params:
-	//		eDataType		type of resource to retrieve.
-	//		pnumBytes		on return is the number of bytes available in the read-only data buffer or is undefined
-	// Returns:
-	//		pointer to the resource data, or NULL. Note that the data from this pointer can disappear when
-	// the texture goes away - you want to copy this data!
-	void *GetResourceData( uint32 eDataType, std::size_t *pNumBytes ) const { return nullptr; }
-
-	int GetApproximateVidMemBytes( void ) const { return 32; }
-
-	// Stretch blit the framebuffer into this texture.
-	void CopyFrameBufferToMe( int nRenderTargetID = 0, Rect_t *pSrcRect = nullptr, Rect_t *pDstRect = nullptr ) { nullptr; }
-	void CopyMeToFrameBuffer( int nRenderTargetID = 0, Rect_t *pSrcRect = nullptr, Rect_t *pDstRect = nullptr ) { nullptr; }
-
-	ITexture *GetEmbeddedTexture( int nIndex ) { return ( nIndex == 0 ) ? this : nullptr; }
-
-	// Get the shaderapi texture handle associated w/ a particular frame
-	ShaderAPITextureHandle_t GetTextureHandle( int nFrame, int nTextureChannel = 0 ) { return m_hTexture; }
-
-	// Bind the texture
-	void Bind( Sampler_t sampler, TextureBindFlags_t nBindFlags );
-	void Bind( Sampler_t sampler1, TextureBindFlags_t nBindFlags, int nFrame, Sampler_t sampler2 = SHADER_SAMPLER_INVALID );
-	void BindVertexTexture( VertexTextureSampler_t stage, int nFrame );
-
-	// Set this texture as a render target	
-	bool SetRenderTarget( int nRenderTargetID ) { return SetRenderTarget( nRenderTargetID, nullptr ); }
-
-	// Set this texture as a render target (optionally set depth texture as depth buffer as well)
-	bool SetRenderTarget( int nRenderTargetID, ITexture *pDepthTexture) { return false; }
-
-	void MarkAsPreloaded( bool bSet ) { nullptr; }
-	bool IsPreloaded() const { return true; }
-
-	void MarkAsExcluded( bool bSet, int nDimensionsLimit, bool bMarkAsTrumpedExclude ) { nullptr; }
-	bool UpdateExcludedState() { return true; }
-
-	// Retrieve the vtf flags mask
-	unsigned int GetFlags( void ) const { return 0; }
-
-	void ForceLODOverride( int iNumLodsOverrideUpOrDown ) { nullptr; }
-	void ForceExcludeOverride( int iExcludeOverride ) { nullptr; };
-
-	void ReloadFilesInList( IFileList *pFilesToReload ) {}
-
-	void AddDownsizedSubTarget( const char *szName, int iDownsizePow2, MaterialRenderTargetDepth_t depth ) { nullptr; }
-	void SetActiveSubTarget( const char *szName ) { nullptr; }
-	bool IsMultiRenderTarget( void ) { return false; }
-
-	bool MarkAsTempExcluded( bool bSet, int nExcludedDimensionLimit ) { return false; }
-
-	bool IsTempExcluded() const { return false; }
-	bool CanBeTempExcluded() const { return false; }
-
-	bool FinishAsyncDownload( AsyncTextureContext_t *pContext, void *pData, int nNumReadBytes, bool bAbort, float flMaxTimeMs ) { return true; }
-
-	bool IsForceExcluded() const { return false; }
-	bool ClearForceExclusion() { return false; }
-
-	bool IsAsyncDone() const { return true; }
-
-protected:
-#ifdef _DEBUG
-	char *m_pDebugName;
-#endif
-
-	std::string_view m_Name = "";				// both in ks::global_symbols()
-
-	// What texture group this texture is in (winds up setting counters based on the group name,
-	// then the budget panel views the counters).
-	std::string_view m_TextureGroupName = "";
-
-	// The set of texture ids for each animation frame
-	ShaderAPITextureHandle_t m_hTexture;
-
-	// Refcount
-	int m_nRefCount;
-
-	int m_nActualWidth;
-	int m_nActualHeight;
-	int m_nActualDepth;
-
-public:
-	void DeleteIfUnreferenced();
-
-
-	void SwapContents( ITexture *pOther ) { nullptr; }
-
-public:
-	void SetName( char const *szName );
-	void InitFromHandle(
-		const char *pTextureName,
-		const char *pTextureGroupName,
-		ShaderAPITextureHandle_t hTexture );
-};
-
-bool CTexture::AllocateShaderAPITexturesDispatch()
-{
-	if ( Kind() == TextureKind::MultiRenderTarget )
-		return static_cast<CTexture_MultipleRenderTarget *>( this )->AllocateShaderAPITextures();
-	return AllocateShaderAPITextures();
-}
-
-void CTexture::FreeShaderAPITexturesDispatch()
-{
-	if ( Kind() == TextureKind::MultiRenderTarget )
-		static_cast<CTexture_MultipleRenderTarget *>( this )->FreeShaderAPITextures();
-	else
-		FreeShaderAPITextures();
-}
-
-#include "facade/itexture.inl"
-#include "facade/itextureinternal.inl"
-
-CReferenceToHandleTexture::CReferenceToHandleTexture() :
-	ITextureInternal( TextureKind::Reference ),
-	m_hTexture( INVALID_SHADERAPI_TEXTURE_HANDLE ),
-#ifdef _DEBUG
-	m_pDebugName( nullptr ),
-#endif
-	m_nRefCount( 0 ),
-	m_nActualWidth( 0 ),
-	m_nActualHeight( 0 ),
-	m_nActualDepth( 1 )
-{
-	nullptr;
-}
-
-CReferenceToHandleTexture::~CReferenceToHandleTexture()
-{
-#ifdef _DEBUG
-	if ( m_nRefCount != 0 )
-	{
-		Warning( "Reference Count(%d) != 0 in ~CReferenceToHandleTexture for texture \"%s\"\n", m_nRefCount, m_Name.data() );
-	}
-	if ( m_pDebugName )
-	{
-		delete [] m_pDebugName;
-	}
-#endif
-}
-
-void CReferenceToHandleTexture::SetName( char const *szName )
-{
-	// normalize and convert to a symbol
-	char szCleanName[MAX_PATH];
-	m_Name = ks::global_symbols().intern( NormalizeTextureName( szName, szCleanName, sizeof( szCleanName ) ) );
-
-#ifdef _DEBUG
-	if ( m_pDebugName )
-	{
-		delete [] m_pDebugName;
-	}
-	int nLen = V_strlen( szCleanName ) + 1;
-	m_pDebugName = new char[nLen];
-	V_memcpy( m_pDebugName, szCleanName, nLen );
-#endif
-}
-
-void CReferenceToHandleTexture::InitFromHandle( const char *pTextureName, const char *pTextureGroupName, ShaderAPITextureHandle_t hTexture )
-{
-	SetName( pTextureName );
-	m_TextureGroupName = ks::global_symbols().intern( ks::nz( pTextureGroupName ) );
-	m_hTexture = hTexture;
-	g_pShaderAPI->GetTextureDimensions( hTexture, m_nActualWidth, m_nActualHeight, m_nActualDepth );
-}
-
-void CReferenceToHandleTexture::Bind( Sampler_t sampler, TextureBindFlags_t nBindFlags )
-{
-	if ( g_pShaderDevice->IsUsingGraphics() )
-	{
-		g_pShaderAPI->BindTexture( sampler, nBindFlags, m_hTexture );
-	}
-}
-
-void CReferenceToHandleTexture::Bind( Sampler_t sampler1, TextureBindFlags_t nBindFlags, int nFrame, Sampler_t sampler2 /* = -1 */ )
-{
-	if ( g_pShaderDevice->IsUsingGraphics() )
-	{
-		g_pShaderAPI->BindTexture( sampler1, nBindFlags, m_hTexture );
-	}
-}
-
-
-void CReferenceToHandleTexture::BindVertexTexture( VertexTextureSampler_t sampler, int nFrame )
-{
-	if ( g_pShaderDevice->IsUsingGraphics() )
-	{
-		g_pShaderAPI->BindVertexTexture( sampler, m_hTexture );
-	}
-}
-
-void CReferenceToHandleTexture::DeleteIfUnreferenced()
-{
-	if ( m_nRefCount > 0 )
-		return;
-
-	TextureManager()->RemoveTexture( this );
-}
-
 
 //-----------------------------------------------------------------------------
 // Fixed-size allocator
 //-----------------------------------------------------------------------------
-//DEFINE_FIXEDSIZE_ALLOCATOR( CTexture, 1024, true );
+//DEFINE_FIXEDSIZE_ALLOCATOR( ITexture, 1024, true );
 
 
 //-----------------------------------------------------------------------------
@@ -1153,24 +227,24 @@ static int s_nOptimalReadBufferSize = 0;
 //-----------------------------------------------------------------------------
 // Class factory methods
 //-----------------------------------------------------------------------------
-ITextureInternal *ITextureInternal::CreateFileTexture( const char *pFileName, const char *pTextureGroupName )
+ITexture *ITexture::CreateFileTexture( const char *pFileName, const char *pTextureGroupName )
 {
-	CTexture *pTex = new CTexture;
+	ITexture *pTex = new ITexture;
 	pTex->InitFileTexture( pFileName, pTextureGroupName );
 	return pTex;
 }
 
-ITextureInternal *ITextureInternal::CreateReferenceTextureFromHandle(
+ITexture *ITexture::CreateReferenceTextureFromHandle(
 	const char *pTextureName,
 	const char *pTextureGroupName,
 	ShaderAPITextureHandle_t hTexture )
 {
-	CReferenceToHandleTexture *pTex = new CReferenceToHandleTexture;
+	ITexture *pTex = new ITexture;
 	pTex->InitFromHandle( pTextureName, pTextureGroupName, hTexture );
 	return pTex;
 }
 
-ITextureInternal *ITextureInternal::CreateProceduralTexture( 
+ITexture *ITexture::CreateProceduralTexture( 
 	const char			*pTextureName, 
 	const char			*pTextureGroupName, 
 	int					w, 
@@ -1179,14 +253,14 @@ ITextureInternal *ITextureInternal::CreateProceduralTexture(
 	ImageFormat			fmt, 
 	int					nFlags )
 {
-	CTexture *pTex = new CTexture;
+	ITexture *pTex = new ITexture;
 	pTex->InitProceduralTexture( pTextureName, pTextureGroupName, w, h, d, fmt, nFlags );
 	pTex->IncrementReferenceCount();
 	return pTex;
 }
 
 // GR - named RT
-ITextureInternal *ITextureInternal::CreateRenderTarget( 
+ITexture *ITexture::CreateRenderTarget( 
 	const char *pRTName, 
 	int w, 
 	int h, 
@@ -1197,7 +271,8 @@ ITextureInternal *ITextureInternal::CreateRenderTarget(
 	unsigned int renderTargetFlags,
 	bool bMultipleTargets )
 {
-	CTexture *pTex = bMultipleTargets ? new CTexture_MultipleRenderTarget : new CTexture;
+	ITexture *pTex = new ITexture;
+	pTex->m_bMultiTarget = bMultipleTargets;
 	pTex->InitRenderTarget( pRTName, w, h, sizeMode, fmt, type, textureFlags, renderTargetFlags );
 
 	return pTex;
@@ -1206,8 +281,8 @@ ITextureInternal *ITextureInternal::CreateRenderTarget(
 //-----------------------------------------------------------------------------
 // Rebuild and exisiting render target in place.
 //-----------------------------------------------------------------------------
-void ITextureInternal::ChangeRenderTarget( 
-	ITextureInternal *pTex,
+void ITexture::ChangeRenderTarget( 
+	ITexture *pTex,
 	int w,
 	int	h,
 	RenderTargetSizeMode_t sizeMode, 
@@ -1216,25 +291,14 @@ void ITextureInternal::ChangeRenderTarget(
 	unsigned int textureFlags, 
 	unsigned int renderTargetFlags )
 {
-	pTex->Release();
-	static_cast< CTexture * >(pTex)->InitRenderTarget( pTex->GetName(), w, h, sizeMode, fmt, type, textureFlags, renderTargetFlags );
-}
-
-void ITextureInternal::Destroy( ITextureInternal *pTex )
-{
-	switch ( pTex->Kind() )
-	{
-	case TextureKind::Standard:			delete static_cast<CTexture *>( pTex ); return;
-	case TextureKind::MultiRenderTarget:	delete static_cast<CTexture_MultipleRenderTarget *>( pTex ); return;
-	case TextureKind::Reference:		delete static_cast<CReferenceToHandleTexture *>( pTex ); return;
-	}
-	std::unreachable();
+	pTex->ReleaseMemory();
+	static_cast< ITexture * >(pTex)->InitRenderTarget( pTex->GetName(), w, h, sizeMode, fmt, type, textureFlags, renderTargetFlags );
 }
 
 //-----------------------------------------------------------------------------
 // Constructor, destructor
 //-----------------------------------------------------------------------------
-CTexture::CTexture( TextureKind kind ) : ITextureInternal( kind ), m_ImageFormat( IMAGE_FORMAT_UNKNOWN )
+ITexture::ITexture() : m_ImageFormat( IMAGE_FORMAT_UNKNOWN )
 {
 	m_nActualMipCount = 0;
 	m_nMappingWidth = 0;
@@ -1271,15 +335,12 @@ CTexture::CTexture( TextureKind kind ) : ITextureInternal( kind ), m_ImageFormat
 #endif
 }
 
-CTexture::~CTexture()
+ITexture::~ITexture()
 {
-	// From here on the object is a plain CTexture, as it was for the virtual calls of its destructor.
-	BecomeKind( TextureKind::Standard );
-
 #ifdef _DEBUG
 	if ( m_nRefCount != 0 )
 	{
-		Warning( "Reference Count(%d) != 0 in ~CTexture for texture \"%s\"\n", (int)m_nRefCount, m_Name.data() );
+		Warning( "Reference Count(%d) != 0 in ~ITexture for texture \"%s\"\n", (int)m_nRefCount, m_Name.data() );
 	}
 	if ( m_pDebugName )
 	{
@@ -1294,7 +355,7 @@ CTexture::~CTexture()
 //-----------------------------------------------------------------------------
 // Initializes the texture
 //-----------------------------------------------------------------------------
-void CTexture::Init( int w, int h, int d, ImageFormat fmt, int iFlags, int iFrameCount )
+void ITexture::Init( int w, int h, int d, ImageFormat fmt, int iFlags, int iFrameCount )
 {
 	contract_assert( iFrameCount > 0 );
 
@@ -1304,7 +365,7 @@ void CTexture::Init( int w, int h, int d, ImageFormat fmt, int iFlags, int iFram
 
 	// free and release previous data
 	// cannot change to new intialization parameters yet
-	FreeShaderAPITexturesDispatch();
+	FreeShaderAPITextures();
 	ReleaseTextureHandles();
 
 	// update to new initialization parameters
@@ -1328,8 +389,10 @@ void CTexture::Init( int w, int h, int d, ImageFormat fmt, int iFlags, int iFram
 //-----------------------------------------------------------------------------
 // Shuts down the texture
 //-----------------------------------------------------------------------------
-void CTexture::Shutdown()
+void ITexture::Shutdown()
 {
+	if ( m_bReference )
+		return;
 	// Clean up the low-res texture
 	delete[] m_pLowResImage;
 	m_pLowResImage = 0;
@@ -1344,16 +407,18 @@ void CTexture::Shutdown()
 	}
 
 	// This deletes the textures
-	FreeShaderAPITexturesDispatch();
+	FreeShaderAPITextures();
 	ReleaseTextureHandles();
 }
 
-void CTexture::Release()
+void ITexture::ReleaseMemory()
 {
-	FreeShaderAPITexturesDispatch();
+	if ( m_bReference )
+		return;
+	FreeShaderAPITextures();
 }
 
-IVTFTexture *CTexture::GetScratchVTFTexture()
+IVTFTexture *ITexture::GetScratchVTFTexture()
 {
 	if ( !s_pVTFTexture )
 	{
@@ -1362,7 +427,7 @@ IVTFTexture *CTexture::GetScratchVTFTexture()
 	return s_pVTFTexture;
 }
 
-IVTFTexture *CTexture::GetScratchVTFAsyncTexture()
+IVTFTexture *ITexture::GetScratchVTFAsyncTexture()
 {
 	if (!s_pVTFAsyncTexture)
 	{
@@ -1374,7 +439,7 @@ IVTFTexture *CTexture::GetScratchVTFAsyncTexture()
 //-----------------------------------------------------------------------------
 // Get an optimal read buffer, persists and avoids excessive allocations
 //-----------------------------------------------------------------------------
-int CTexture::GetOptimalReadBuffer( FileHandle_t hFile, int nSize, std::span< std::byte > &optimalBuffer )
+int ITexture::GetOptimalReadBuffer( FileHandle_t hFile, int nSize, std::span< std::byte > &optimalBuffer )
 {
 	// get an optimal read buffer, only resize if necessary
 	int minSize = false ? 0 : 2 * 1024 * 1024;	// 360 has no min, PC uses 2MB min to avoid fragmentation
@@ -1401,7 +466,7 @@ int CTexture::GetOptimalReadBuffer( FileHandle_t hFile, int nSize, std::span< st
 //-----------------------------------------------------------------------------
 // Free the optimal read buffer if it grows too large
 //-----------------------------------------------------------------------------
-void CTexture::FreeOptimalReadBuffer( int nMaxSize )
+void ITexture::FreeOptimalReadBuffer( int nMaxSize )
 {
 	if ( s_pOptimalReadBuffer && s_nOptimalReadBufferSize >= nMaxSize )
 	{
@@ -1421,7 +486,7 @@ void CTexture::FreeOptimalReadBuffer( int nMaxSize )
 //-----------------------------------------------------------------------------
 
 
-void CTexture::ApplyRenderTargetSizeMode( int &width, int &height, ImageFormat fmt )
+void ITexture::ApplyRenderTargetSizeMode( int &width, int &height, ImageFormat fmt )
 {
 	width = m_nOriginalRTWidth;
 	height = m_nOriginalRTHeight;
@@ -1520,7 +585,7 @@ void CTexture::ApplyRenderTargetSizeMode( int &width, int &height, ImageFormat f
 //-----------------------------------------------------------------------------
 // Creates named render target texture
 //-----------------------------------------------------------------------------
-void CTexture::InitRenderTarget( 
+void ITexture::InitRenderTarget( 
 	const char *pRTName, 
 	int w, 
 	int h, 
@@ -1594,8 +659,10 @@ void CTexture::InitRenderTarget(
 }
 
 
-void CTexture::OnRestore()
+void ITexture::OnRestore()
 { 
+	if ( m_bReference )
+		return;
 	// May have to change whether or not we have a depth buffer.
 	// Are we a render target?
 	if ( ( m_nFlags & TEXTUREFLAGS_RENDERTARGET ) )
@@ -1650,7 +717,7 @@ void CTexture::OnRestore()
 //-----------------------------------------------------------------------------
 // Creates a procedural texture
 //-----------------------------------------------------------------------------
-void CTexture::InitProceduralTexture( const char *pTextureName, const char *pTextureGroupName, int w, int h, int d, ImageFormat fmt, int nFlags )
+void ITexture::InitProceduralTexture( const char *pTextureName, const char *pTextureGroupName, int w, int h, int d, ImageFormat fmt, int nFlags )
 {
 	// Compressed textures aren't allowed for procedural textures, except the runtime ones
 	contract_assert( !ImageLoader::IsCompressed( fmt ) || ImageLoader::IsRuntimeCompressed( fmt ) );
@@ -1686,7 +753,7 @@ void CTexture::InitProceduralTexture( const char *pTextureName, const char *pTex
 //-----------------------------------------------------------------------------
 // Creates a file texture
 //-----------------------------------------------------------------------------
-void CTexture::InitFileTexture( const char *pTextureFile, const char *pTextureGroupName )
+void ITexture::InitFileTexture( const char *pTextureFile, const char *pTextureGroupName )
 {
 	// For files, we only really know about the file name
 	// At any time, the file contents could change, and we could have
@@ -1698,14 +765,14 @@ void CTexture::InitFileTexture( const char *pTextureFile, const char *pTextureGr
 //-----------------------------------------------------------------------------
 // Assigns/releases texture IDs for our animation frames
 //-----------------------------------------------------------------------------
-void CTexture::AllocateTextureHandles()
+void ITexture::AllocateTextureHandles()
 {
 	contract_assert( !m_pTextureHandles );
 
 	if ( m_nFrameCount <= 0 )
 	{
-		contract_assert( false && "CTexture::AllocateTextureHandles attempted to allocate 0 frames of texture handles!" );
-		Warning( "CTexture::AllocateTextureHandles \"%s\" attempted to allocate 0 frames of texture handles!", GetName() );
+		contract_assert( false && "ITexture::AllocateTextureHandles attempted to allocate 0 frames of texture handles!" );
+		Warning( "ITexture::AllocateTextureHandles \"%s\" attempted to allocate 0 frames of texture handles!", GetName() );
 		m_nFrameCount = 1;
 	}
 
@@ -1724,7 +791,7 @@ void CTexture::AllocateTextureHandles()
 	}
 }
 
-void CTexture::ReleaseTextureHandles()
+void ITexture::ReleaseTextureHandles()
 {
 	if ( m_pTextureHandles )
 	{
@@ -1791,7 +858,48 @@ int GetCreationFlags( int iTextureFlags, int iInternalTextureFlags, ImageFormat 
 //-----------------------------------------------------------------------------
 // Creates the texture
 //-----------------------------------------------------------------------------
-bool CTexture::AllocateShaderAPITextures()
+bool ITexture::AllocateShaderAPITextures()
+{
+	contract_assert( !m_bMultiTarget || materials->GetRenderContext()->GetCallQueue() == nullptr );
+	if ( !AllocateFrameTextures() )
+		return false;
+
+	if ( m_Targets.empty() )
+		return true;
+
+	int nCreateFlags = GetCreationFlags( m_nFlags, m_nInternalFlags, m_ImageFormat );
+
+	// For depth only render target: adjust texture width/height
+	// Currently we just leave it the same size, will update with further testing
+	int nShaderApiCreateTextureDepth = ( ( m_nFlags & TEXTUREFLAGS_DEPTHRENDERTARGET ) && ( m_nOriginalRenderTargetType == RENDER_TARGET_ONLY_DEPTH ) ) ? 1 : m_nActualDepth;
+
+	for ( SubTarget_t &target : m_Targets )
+	{
+		// Create all animated texture frames in a single call
+		g_pShaderAPI->CreateTextures(
+			&target.handle, 1,
+			m_nActualWidth / target.iDownSizePow2, m_nActualHeight / target.iDownSizePow2, nShaderApiCreateTextureDepth, m_ImageFormat, m_nActualMipCount,
+			1, nCreateFlags, GetName(), GetTextureGroupName() );
+
+		// Create the depth render target buffer
+		if ( target.bHasSeparateDepth )
+		{
+			char debugName[128];
+			std::sprintf( debugName, "%s_ZBuffer", GetName() );
+
+			target.depthHandle = g_pShaderAPI->CreateDepthTexture(
+				m_ImageFormat,
+				m_nActualWidth / target.iDownSizePow2,
+				m_nActualHeight / target.iDownSizePow2,
+				debugName,
+				( m_nOriginalRenderTargetType == RENDER_TARGET_ONLY_DEPTH ) );
+		}
+	}
+
+	return true;
+}
+
+bool ITexture::AllocateFrameTextures()
 {
 	contract_assert( !HasBeenAllocated() );
 
@@ -1873,8 +981,24 @@ bool CTexture::AllocateShaderAPITextures()
 //-----------------------------------------------------------------------------
 // Releases the texture's hardware memory
 //-----------------------------------------------------------------------------
-void CTexture::FreeShaderAPITextures()
+void ITexture::FreeShaderAPITextures()
 {
+	contract_assert( !m_bMultiTarget || materials->GetRenderContext()->GetCallQueue() == nullptr );
+	for ( SubTarget_t &target : m_Targets )
+	{
+		if ( g_pShaderAPI->IsTexture( target.handle ) )
+		{
+			g_pShaderAPI->DeleteTexture( target.handle );
+			target.handle = INVALID_SHADERAPI_TEXTURE_HANDLE;
+		}
+
+		if ( g_pShaderAPI->IsTexture( target.depthHandle ) )
+		{
+			g_pShaderAPI->DeleteTexture( target.depthHandle );
+			target.depthHandle = INVALID_SHADERAPI_TEXTURE_HANDLE;
+		}
+	}
+
 	if ( m_pTextureHandles && HasBeenAllocated() )
 	{
 		// Release the frames
@@ -1894,7 +1018,7 @@ void CTexture::FreeShaderAPITextures()
 //-----------------------------------------------------------------------------
 // Computes the actual format of the texture
 //-----------------------------------------------------------------------------
-ImageFormat CTexture::ComputeActualFormat( ImageFormat srcFormat )
+ImageFormat ITexture::ComputeActualFormat( ImageFormat srcFormat )
 {
 	ImageFormat dstFormat;
 	bool bIsCompressed = ImageLoader::IsCompressed( srcFormat );
@@ -1945,7 +1069,7 @@ ImageFormat CTexture::ComputeActualFormat( ImageFormat srcFormat )
 //-----------------------------------------------------------------------------
 // Compute the actual mip count based on the actual size
 //-----------------------------------------------------------------------------
-int CTexture::ComputeActualMipCount() const
+int ITexture::ComputeActualMipCount() const
 {
 	bool bForceTextureAllMips = g_bForceTextureAllMips; // Init with global set from -forceallmips on the command line
 
@@ -1974,21 +1098,12 @@ int CTexture::ComputeActualMipCount() const
 		bMostMips = true;
 	}
 
-	// OpenGL - Don't ever drop mips
-	if ( IsOpenGL() )
-	{
-		bForceTextureAllMips = true;
-		bMostMips = false;
-	}
-
 	// If on the PC and running a newer OS than WinXP, then don't drop mips.
 	// XP can crash if we run out of paged pool memory since each mip consumes ~1kb of paged pool memory.
 
 
-	bool bIsFlashlightTextureOnGL = false;
-	
 	// If we are not loading all mips, then count the number of mips we want to load
-	if ( ( !IsOpenGL() && !bForceTextureAllMips ) || bMostMips || bIsFlashlightTextureOnGL )
+	if ( !bForceTextureAllMips || bMostMips )
 	{
 		// Stop loading mips when width or height is < 32
 		int nMaxMipSize = 32; // Default for windows XP
@@ -2021,7 +1136,7 @@ int CTexture::ComputeActualMipCount() const
 //-----------------------------------------------------------------------------
 // Calculates info about whether we can make the texture smaller and by how much
 //-----------------------------------------------------------------------------
-int CTexture::ComputeActualSize( bool bIgnorePicmip, IVTFTexture *pVTFTexture )
+int ITexture::ComputeActualSize( bool bIgnorePicmip, IVTFTexture *pVTFTexture )
 {
 	// Must skip mip levels if the texture is too large for our board to handle
 	m_nActualWidth = m_nMappingWidth;
@@ -2236,8 +1351,10 @@ int CTexture::ComputeActualSize( bool bIgnorePicmip, IVTFTexture *pVTFTexture )
 //-----------------------------------------------------------------------------
 // Used to modify the texture bits (procedural textures only)
 //-----------------------------------------------------------------------------
-void CTexture::SetTextureRegenerator( ITextureRegenerator *pTextureRegen, bool releaseExisting )
+void ITexture::SetTextureRegenerator( ITextureRegenerator *pTextureRegen, bool releaseExisting )
 {
+	if ( m_bReference )
+		return;
 	// NOTE: These can only be used by procedural textures
 	contract_assert( IsProcedural() );
 
@@ -2252,7 +1369,7 @@ void CTexture::SetTextureRegenerator( ITextureRegenerator *pTextureRegen, bool r
 //-----------------------------------------------------------------------------
 // Gets us modifying a particular frame of our texture
 //-----------------------------------------------------------------------------
-void CTexture::Modify( int iFrame )
+void ITexture::Modify( int iFrame )
 {
 	contract_assert( iFrame >= 0 && iFrame < m_nFrameCount );
 	contract_assert( HasBeenAllocated() );
@@ -2264,7 +1381,7 @@ void CTexture::Modify( int iFrame )
 //-----------------------------------------------------------------------------
 // Sets the texture clamping state on the currently modified frame
 //-----------------------------------------------------------------------------
-void CTexture::SetWrapState( )
+void ITexture::SetWrapState( )
 {
 	// Border clamp applies to all texture coordinates
 	if ( m_nFlags & TEXTUREFLAGS_BORDER )
@@ -2310,7 +1427,7 @@ void CTexture::SetWrapState( )
 //-----------------------------------------------------------------------------
 // Sets the texture filtering state on the currently modified frame
 //-----------------------------------------------------------------------------
-void CTexture::SetFilterState()
+void ITexture::SetFilterState()
 {
 	// Turns off filtering when we're point sampling
 	if( m_nFlags & TEXTUREFLAGS_POINTSAMPLE )
@@ -2365,7 +1482,7 @@ void CTexture::SetFilterState()
 //-----------------------------------------------------------------------------
 // Download bits main entry point!!
 //-----------------------------------------------------------------------------
-void CTexture::DownloadTexture( Rect_t *pRect, void *pSourceData, int nSourceDataSize )
+void ITexture::DownloadTexture( Rect_t *pRect, void *pSourceData, int nSourceDataSize )
 {
 	// No downloading necessary if there's no graphics
 	if ( !g_pShaderDevice->IsUsingGraphics() )
@@ -2446,7 +1563,7 @@ void CTexture::DownloadTexture( Rect_t *pRect, void *pSourceData, int nSourceDat
 }
 
 //-----------------------------------------------------------------------------
-// Download bits main entry point for async textures (based on CTexture::DownloadTexture)
+// Download bits main entry point for async textures (based on ITexture::DownloadTexture)
 // Very controlled environment: no procedural textures, no render target, console not supported
 // The download is done is 2 parts:
 //		* Generating the VTF
@@ -2458,7 +1575,7 @@ void CTexture::DownloadTexture( Rect_t *pRect, void *pSourceData, int nSourceDat
 // the VTF of the other texture) - Done in CMaterialSystem::ServiceAsyncTextureLoads)
 // Returns true if the download has been completed (ie interrupted after generating the VTF), false otherwise
 //-----------------------------------------------------------------------------
-bool CTexture::DownloadAsyncTexture( AsyncTextureContext_t *pContext, void *pSourceData, int nSourceDataSize, float flMaxTimeMs )
+bool ITexture::DownloadAsyncTexture( AsyncTextureContext_t *pContext, void *pSourceData, int nSourceDataSize, float flMaxTimeMs )
 {
 	// No downloading necessary if there's no graphics
 	if (!g_pShaderDevice->IsUsingGraphics())
@@ -2493,11 +1610,11 @@ bool CTexture::DownloadAsyncTexture( AsyncTextureContext_t *pContext, void *pSou
 				// This is necessary for the reload case, we may discover there
 				// are more frames of a texture animation, for example, which means
 				// we can't rely on having the same number of texture frames.
-				FreeShaderAPITexturesDispatch();
+				FreeShaderAPITextures();
 			}
 
 			// Create the shader api textures
-			if (!AllocateShaderAPITexturesDispatch())
+			if (!AllocateShaderAPITextures())
 				return true;
 		}
 
@@ -2524,8 +1641,10 @@ bool CTexture::DownloadAsyncTexture( AsyncTextureContext_t *pContext, void *pSou
 	return true;
 }
 
-void CTexture::Download( Rect_t *pRect, int nAdditionalCreationFlags /* = 0 */ )
+void ITexture::Download( Rect_t *pRect, int nAdditionalCreationFlags /* = 0 */ )
 {
+	if ( m_bReference )
+		return;
 	if ( nAdditionalCreationFlags & TEXTUREFLAGS_ASYNC_DOWNLOAD )
 	{
 		m_nFlags |= nAdditionalCreationFlags;
@@ -2551,16 +1670,32 @@ void CTexture::Download( Rect_t *pRect, int nAdditionalCreationFlags /* = 0 */ )
 }
 
 
-void CTexture::Bind( Sampler_t sampler, TextureBindFlags_t nBindFlags )
+void ITexture::Bind( Sampler_t sampler, TextureBindFlags_t nBindFlags )
 {
-	ITextureInternal::Bind( sampler, nBindFlags, 0 );
+	if ( m_nActiveTarget >= 0 )
+	{
+		contract_assert( materials->GetRenderContext()->GetCallQueue() == nullptr );
+		contract_assert( m_nActiveTarget < std::ssize( m_Targets ) );
+		g_pShaderAPI->BindTexture( sampler, nBindFlags, m_nActiveTarget < std::ssize( m_Targets ) ? m_Targets[m_nActiveTarget].handle : INVALID_SHADERAPI_TEXTURE_HANDLE );
+		return;
+	}
+	Bind( sampler, nBindFlags, 0 );
 }
 
 //-----------------------------------------------------------------------------
 // Binds a particular texture
 //-----------------------------------------------------------------------------
-void CTexture::Bind( Sampler_t sampler1, TextureBindFlags_t nBindFlags, int nFrame, Sampler_t sampler2 /* = -1 */ )
+void ITexture::Bind( Sampler_t sampler1, TextureBindFlags_t nBindFlags, int nFrame, Sampler_t sampler2 /* = -1 */ )
 {
+	if ( m_bReference || m_nActiveTarget >= 0 )
+	{
+		contract_assert( m_bReference || materials->GetRenderContext()->GetCallQueue() == nullptr );
+		contract_assert( m_nActiveTarget < std::ssize( m_Targets ) );
+		if ( g_pShaderDevice->IsUsingGraphics() )
+			g_pShaderAPI->BindTexture( sampler1, nBindFlags, m_bReference ? m_hReferenceHandle
+				: m_nActiveTarget < std::ssize( m_Targets ) ? m_Targets[m_nActiveTarget].handle : INVALID_SHADERAPI_TEXTURE_HANDLE );
+		return;
+	}
 	if ( g_pShaderDevice->IsUsingGraphics() )
 	{
 		if ( nFrame < 0 || nFrame >= m_nFrameCount )
@@ -2585,8 +1720,14 @@ void CTexture::Bind( Sampler_t sampler1, TextureBindFlags_t nBindFlags, int nFra
 
 
 
-void CTexture::BindVertexTexture( VertexTextureSampler_t sampler, int nFrame )
+void ITexture::BindVertexTexture( VertexTextureSampler_t sampler, int nFrame )
 {
+	if ( m_bReference )
+	{
+		if ( g_pShaderDevice->IsUsingGraphics() )
+			g_pShaderAPI->BindVertexTexture( sampler, m_hReferenceHandle );
+		return;
+	}
 	if ( g_pShaderDevice->IsUsingGraphics() )
 	{
 		if ( nFrame < 0 || nFrame >= m_nFrameCount )
@@ -2607,7 +1748,7 @@ void CTexture::BindVertexTexture( VertexTextureSampler_t sampler, int nFrame )
 //-----------------------------------------------------------------------------
 // Set this texture as a render target
 //-----------------------------------------------------------------------------
-bool CTexture::SetRenderTarget( int nRenderTargetID )
+bool ITexture::SetRenderTarget( int nRenderTargetID )
 {
 	return SetRenderTarget( nRenderTargetID, nullptr );
 }
@@ -2616,8 +1757,30 @@ bool CTexture::SetRenderTarget( int nRenderTargetID )
 // Set this texture as a render target
 // Optionally bind pDepthTexture as depth buffer
 //-----------------------------------------------------------------------------
-bool CTexture::SetRenderTarget( int nRenderTargetID, ITexture *pDepthTexture )
+bool ITexture::SetRenderTarget( int nRenderTargetID, ITexture *pDepthTexture )
 {
+	if ( m_nActiveTarget >= 0 && m_nActiveTarget < std::ssize( m_Targets ) )
+	{
+		contract_assert( materials->GetRenderContext()->GetCallQueue() == nullptr );
+		if ( ( m_nFlags & TEXTUREFLAGS_RENDERTARGET ) == 0 )
+			return false;
+
+		// Make sure we've actually allocated the texture handles
+		contract_assert( HasBeenAllocated() );
+
+		const SubTarget_t &target = m_Targets[m_nActiveTarget];
+		ShaderAPITextureHandle_t depthTextureHandle = (unsigned int)SHADER_RENDERTARGET_DEPTHBUFFER;
+		if ( target.bHasSeparateDepth )
+			depthTextureHandle = target.depthHandle;
+		else if ( m_nFlags & TEXTUREFLAGS_NODEPTHBUFFER )
+			depthTextureHandle = (unsigned int)SHADER_RENDERTARGET_NONE; // GR - render target without depth buffer
+
+		if ( pDepthTexture )
+			depthTextureHandle = static_cast<ITexture *>(pDepthTexture)->GetTextureHandle(0);
+
+		g_pShaderAPI->SetRenderTargetEx( nRenderTargetID, target.handle, depthTextureHandle );
+		return true;
+	}
 	if ( ( m_nFlags & TEXTUREFLAGS_RENDERTARGET ) == 0 )
 		return false;
 
@@ -2642,7 +1805,7 @@ bool CTexture::SetRenderTarget( int nRenderTargetID, ITexture *pDepthTexture )
 
 	if ( pDepthTexture)
 	{
-		depthTextureHandle = static_cast<ITextureInternal *>(pDepthTexture)->GetTextureHandle(0);
+		depthTextureHandle = static_cast<ITexture *>(pDepthTexture)->GetTextureHandle(0);
 	}
 
 	g_pShaderAPI->SetRenderTargetEx( nRenderTargetID, textureHandle, depthTextureHandle );
@@ -2653,12 +1816,12 @@ bool CTexture::SetRenderTarget( int nRenderTargetID, ITexture *pDepthTexture )
 //-----------------------------------------------------------------------------
 // Reference counting
 //-----------------------------------------------------------------------------
-void CTexture::IncrementReferenceCount( void )
+void ITexture::IncrementReferenceCount( void )
 {
 	++m_nRefCount;
 }
 
-void CTexture::DecrementReferenceCount( void )
+void ITexture::DecrementReferenceCount( void )
 {
 	--m_nRefCount;
 
@@ -2668,7 +1831,7 @@ void CTexture::DecrementReferenceCount( void )
 	*/
 }
 
-int CTexture::GetReferenceCount() const
+int ITexture::GetReferenceCount() const
 {
 	return m_nRefCount;
 }
@@ -2677,17 +1840,17 @@ int CTexture::GetReferenceCount() const
 //-----------------------------------------------------------------------------
 // Various accessor methods
 //-----------------------------------------------------------------------------
-const char* CTexture::GetName( ) const
+const char* ITexture::GetName( ) const
 {
 	return m_Name.data();
 }
 
-const char* CTexture::GetTextureGroupName( ) const
+const char* ITexture::GetTextureGroupName( ) const
 {
 	return m_TextureGroupName.data();
 }
 
-void CTexture::SetName( const char* pName )
+void ITexture::SetName( const char* pName )
 {
 	// normalize and convert to a symbol
 	char szCleanName[MAX_PATH];
@@ -2704,47 +1867,47 @@ void CTexture::SetName( const char* pName )
 #endif
 }
 
-ImageFormat CTexture::GetImageFormat()	const
+ImageFormat ITexture::GetImageFormat()	const
 {
 	return m_ImageFormat;
 }
 
-int CTexture::GetMappingWidth()	const
+int ITexture::GetMappingWidth()	const
 {
 	return m_nMappingWidth;
 }
 
-int CTexture::GetMappingHeight() const
+int ITexture::GetMappingHeight() const
 {
 	return m_nMappingHeight;
 }
 
-int CTexture::GetMappingDepth() const
+int ITexture::GetMappingDepth() const
 {
 	return m_nMappingDepth;
 }
 
-int CTexture::GetActualWidth() const
+int ITexture::GetActualWidth() const
 {
-	return m_nActualWidth;
+	return m_nActualWidth / ActiveSubTargetDownSize();
 }
 
-int CTexture::GetActualHeight()	const
+int ITexture::GetActualHeight() const
 {
-	return m_nActualHeight;
+	return m_nActualHeight / ActiveSubTargetDownSize();
 }
 
-int CTexture::GetActualDepth()	const
+int ITexture::GetActualDepth()	const
 {
 	return m_nActualDepth;
 }
 
-int CTexture::GetNumAnimationFrames() const
+int ITexture::GetNumAnimationFrames() const
 {
 	return m_nFrameCount;
 }
 
-void CTexture::GetReflectivity( Vector& reflectivity )
+void ITexture::GetReflectivity( Vector& reflectivity )
 {
 	Precache();
 	VectorCopy( m_vecReflectivity, reflectivity );
@@ -2753,78 +1916,82 @@ void CTexture::GetReflectivity( Vector& reflectivity )
 //-----------------------------------------------------------------------------
 // Little helper polling methods
 //-----------------------------------------------------------------------------
-bool CTexture::IsTranslucent() const
+bool ITexture::IsTranslucent() const
 {
 	return ( m_nFlags & (TEXTUREFLAGS_ONEBITALPHA | TEXTUREFLAGS_EIGHTBITALPHA) ) != 0;
 }
 
-bool CTexture::IsNormalMap( void ) const
+bool ITexture::IsNormalMap( void ) const
 {
 	return ( ( m_nFlags & TEXTUREFLAGS_NORMAL ) != 0 );
 }
 
-bool CTexture::IsCubeMap( void ) const
+bool ITexture::IsCubeMap( void ) const
 {
 	return ( ( m_nFlags & TEXTUREFLAGS_ENVMAP ) != 0 );
 }
 
-bool CTexture::IsRenderTarget( void ) const
+bool ITexture::IsRenderTarget( void ) const
 {
 	return ( ( m_nFlags & TEXTUREFLAGS_RENDERTARGET ) != 0 );
 }
 
-bool CTexture::IsTempRenderTarget( void ) const
+bool ITexture::IsTempRenderTarget( void ) const
 {
 	return ( ( m_nInternalFlags & TEXTUREFLAGSINTERNAL_TEMPRENDERTARGET ) != 0 );
 }
 
-bool CTexture::IsProcedural() const
+bool ITexture::IsProcedural() const
 {
-	return ( (m_nFlags & TEXTUREFLAGS_PROCEDURAL) != 0 );
+	return m_bReference || ( m_nFlags & TEXTUREFLAGS_PROCEDURAL ) != 0;
 }
 
-bool CTexture::IsMipmapped() const
+bool ITexture::IsMipmapped() const
 {
-	return ( (m_nFlags & TEXTUREFLAGS_NOMIP) == 0 );
+	return !m_bReference && ( m_nFlags & TEXTUREFLAGS_NOMIP ) == 0;
 }
 
-unsigned int CTexture::GetFlags() const
+unsigned int ITexture::GetFlags() const
 {
 	return m_nFlags;
 }
 
-void CTexture::ForceLODOverride( int iNumLodsOverrideUpOrDown )
+void ITexture::ForceLODOverride( int iNumLodsOverrideUpOrDown )
 {
+	if ( m_bReference )
+		return;
 
 	TextureLodOverride::OverrideInfo oi( iNumLodsOverrideUpOrDown, iNumLodsOverrideUpOrDown );
 	TextureLodOverride::Add( GetName(), oi );
 	Download( nullptr );
 }
 
-void CTexture::ForceExcludeOverride( int iExcludeOverride )
+void ITexture::ForceExcludeOverride( int iExcludeOverride )
 {
+	if ( m_bReference )
+		return;
 
 	TextureLodExclude::Add( GetName(), iExcludeOverride );
 	Download( nullptr );
 }
 
 
-bool CTexture::IsError() const
+bool ITexture::IsError() const
 {
 	return ( (m_nInternalFlags & TEXTUREFLAGSINTERNAL_ERROR) != 0 );
 }
 
-bool CTexture::IsDefaultPool() const
+bool ITexture::IsDefaultPool() const
 {
 	return ( ( m_nFlags & TEXTUREFLAGS_DEFAULT_POOL ) != 0 );
 }
 
-bool CTexture::HasBeenAllocated() const
+bool ITexture::HasBeenAllocated() const
 {
 	return ( (m_nInternalFlags & TEXTUREFLAGSINTERNAL_ALLOCATED) != 0 );
 }
 
-bool CTexture::IsVolumeTexture() const
+bool ITexture::IsVolumeTexture() const
 {
 	return (m_nMappingDepth > 1);
 }
@@ -2832,7 +1999,7 @@ bool CTexture::IsVolumeTexture() const
 //-----------------------------------------------------------------------------
 // Sets the filtering + clamping modes on the texture
 //-----------------------------------------------------------------------------
-void CTexture::SetFilteringAndClampingMode()
+void ITexture::SetFilteringAndClampingMode()
 {
 	if( !HasBeenAllocated() )
 		return;
@@ -2851,8 +2018,10 @@ void CTexture::SetFilteringAndClampingMode()
 //-----------------------------------------------------------------------------
 // Loads up the non-fallback information about the texture 
 //-----------------------------------------------------------------------------
-void CTexture::Precache()
+void ITexture::Precache()
 {
+	if ( m_bReference )
+		return;
 	int nHackExtraFlags = 0;
 
 	// We only have to do something in the case of a file texture
@@ -2925,7 +2094,7 @@ precacheFailed:
 //-----------------------------------------------------------------------------
 // Loads the low-res image from the texture
 //-----------------------------------------------------------------------------
-void CTexture::LoadLowResTexture( IVTFTexture *pTexture )
+void ITexture::LoadLowResTexture( IVTFTexture *pTexture )
 {
 	delete [] m_pLowResImage;
 	m_pLowResImage = nullptr;
@@ -2950,7 +2119,7 @@ void CTexture::LoadLowResTexture( IVTFTexture *pTexture )
 #endif
 }
 
-void *CTexture::GetResourceData( uint32 eDataType, std::size_t *pnumBytes ) const
+void *ITexture::GetResourceData( uint32 eDataType, std::size_t *pnumBytes ) const
 {
 	for ( DataChunk const *pDataChunk = m_arrDataChunks.data(),
 		  *pDataChunkEnd = pDataChunk + std::ssize( m_arrDataChunks );
@@ -2978,7 +2147,7 @@ void *CTexture::GetResourceData( uint32 eDataType, std::size_t *pnumBytes ) cons
 	return nullptr;
 }
 
-void CTexture::FreeResourceData()
+void ITexture::FreeResourceData()
 {
 	// Clean up the resources data
 	for ( DataChunk const *pDataChunk = m_arrDataChunks.data(),
@@ -2990,7 +2159,7 @@ void CTexture::FreeResourceData()
 	m_arrDataChunks.clear();
 }
 
-void CTexture::LoadResourceData( IVTFTexture *pVTFTexture )
+void ITexture::LoadResourceData( IVTFTexture *pVTFTexture )
 {
 	ks::ScratchArena<> scratch;
 	// purge any prior resource data
@@ -3124,7 +2293,7 @@ static void FillCompressedTextureWithSingleColor( int red, int green, int blue, 
 //-----------------------------------------------------------------------------
 // Generate a gray texture
 //-----------------------------------------------------------------------------
-void CTexture::GenerateGrayTexture( IVTFTexture *pTexture )
+void ITexture::GenerateGrayTexture( IVTFTexture *pTexture )
 {
 	if( pTexture->FaceCount() > 1 )
 		return;
@@ -3188,7 +2357,7 @@ void CTexture::GenerateGrayTexture( IVTFTexture *pTexture )
 //-----------------------------------------------------------------------------
 // Generate a texture that shows the various mip levels
 //-----------------------------------------------------------------------------
-void CTexture::GenerateShowMipLevelsTextures( IVTFTexture *pTexture )
+void ITexture::GenerateShowMipLevelsTextures( IVTFTexture *pTexture )
 {
 	if( pTexture->FaceCount() > 1 )
 		return;
@@ -3251,7 +2420,7 @@ void CTexture::GenerateShowMipLevelsTextures( IVTFTexture *pTexture )
 //-----------------------------------------------------------------------------
 // Generate a texture that shows the various mip levels
 //-----------------------------------------------------------------------------
-void CTexture::CopyLowResImageToTexture( IVTFTexture *pTexture )
+void ITexture::CopyLowResImageToTexture( IVTFTexture *pTexture )
 {
 	int nFlags = pTexture->Flags();
 	nFlags |= TEXTUREFLAGS_NOMIP | TEXTUREFLAGS_POINTSAMPLE;
@@ -3295,7 +2464,7 @@ void CTexture::CopyLowResImageToTexture( IVTFTexture *pTexture )
 //-----------------------------------------------------------------------------
 // Sets up debugging texture bits, if appropriate
 //-----------------------------------------------------------------------------
-bool CTexture::SetupDebuggingTextures( IVTFTexture *pVTFTexture )
+bool ITexture::SetupDebuggingTextures( IVTFTexture *pVTFTexture )
 {
 
 	if ( pVTFTexture->Flags() & TEXTUREFLAGS_NODEBUGOVERRIDE )
@@ -3337,7 +2506,7 @@ bool CTexture::SetupDebuggingTextures( IVTFTexture *pVTFTexture )
 // Converts the texture to the actual format
 // Returns true if conversion applied, false otherwise
 //-----------------------------------------------------------------------------
-bool CTexture::ConvertToActualFormat( IVTFTexture *pVTFTexture )
+bool ITexture::ConvertToActualFormat( IVTFTexture *pVTFTexture )
 {
 	if ( !g_pShaderDevice->IsUsingGraphics() )
 		return false;
@@ -3365,7 +2534,7 @@ bool CTexture::ConvertToActualFormat( IVTFTexture *pVTFTexture )
 	return bConverted;
 }
 
-void CTexture::GetFilename( char *pOut, int maxLen ) const
+void ITexture::GetFilename( char *pOut, int maxLen ) const
 {
 	const char *pName = m_Name.data();
 	bool bIsUNCName = ( pName[0] == '/' && pName[1] == '/' && pName[2] != '/' );
@@ -3382,8 +2551,10 @@ void CTexture::GetFilename( char *pOut, int maxLen ) const
 }
 
 
-void CTexture::ReloadFilesInList( IFileList *pFilesToReload )
+void ITexture::ReloadFilesInList( IFileList *pFilesToReload )
 {
+	if ( m_bReference )
+		return;
 	if ( IsProcedural() || IsRenderTarget() )
 		return;
 
@@ -3399,7 +2570,7 @@ void CTexture::ReloadFilesInList( IFileList *pFilesToReload )
 //-----------------------------------------------------------------------------
 // Loads the texture bits from a file or data.
 //-----------------------------------------------------------------------------
-IVTFTexture *CTexture::LoadTexttureBitsFromFileOrData( void *pSourceData, int nSourceDataSize, char **pResolvedFilename )
+IVTFTexture *ITexture::LoadTexttureBitsFromFileOrData( void *pSourceData, int nSourceDataSize, char **pResolvedFilename )
 {
 	char pCacheFileName[MATERIAL_MAX_PATH] = { 0 };
 	const char *pName;
@@ -3444,7 +2615,7 @@ IVTFTexture *CTexture::LoadTexttureBitsFromFileOrData( void *pSourceData, int nS
 //-----------------------------------------------------------------------------
 // Loads the texture bits from a file.
 //-----------------------------------------------------------------------------
-IVTFTexture *CTexture::LoadTextureBitsFromFile( char *pCacheFileName, char **ppResolvedFilename )
+IVTFTexture *ITexture::LoadTextureBitsFromFile( char *pCacheFileName, char **ppResolvedFilename )
 {
 	int nHeaderSize;
 	int	nFileSize;
@@ -3596,7 +2767,7 @@ IVTFTexture *CTexture::LoadTextureBitsFromFile( char *pCacheFileName, char **ppR
 //-----------------------------------------------------------------------------
 // Loads the texture bits from provided data.
 //-----------------------------------------------------------------------------
-IVTFTexture *CTexture::LoadTextureBitsFromData( char *pCacheFileName, void *pSourceData, int nSourceDataSize )
+IVTFTexture *ITexture::LoadTextureBitsFromData( char *pCacheFileName, void *pSourceData, int nSourceDataSize )
 {
 	IVTFTexture *pVTFTexture = ( m_nFlags & TEXTUREFLAGS_ASYNC_DOWNLOAD ) ? GetScratchVTFAsyncTexture() : GetScratchVTFTexture();
 
@@ -3687,7 +2858,7 @@ IVTFTexture *CTexture::LoadTextureBitsFromData( char *pCacheFileName, void *pSou
 	return pVTFTexture;
 }
 
-IVTFTexture *CTexture::HandleFileLoadFailedTexture( IVTFTexture *pVTFTexture )
+IVTFTexture *ITexture::HandleFileLoadFailedTexture( IVTFTexture *pVTFTexture )
 {
 	// This will make a checkerboard texture to indicate failure
 	pVTFTexture->Init( 32, 32, 1, IMAGE_FORMAT_BGRA8888, m_nFlags, 1 );
@@ -3715,7 +2886,7 @@ IVTFTexture *CTexture::HandleFileLoadFailedTexture( IVTFTexture *pVTFTexture )
 //-----------------------------------------------------------------------------
 // Computes subrect for a particular miplevel
 //-----------------------------------------------------------------------------
-void CTexture::ComputeMipLevelSubRect( const Rect_t* pSrcRect, int nMipLevel, Rect_t *pSubRect )
+void ITexture::ComputeMipLevelSubRect( const Rect_t* pSrcRect, int nMipLevel, Rect_t *pSubRect )
 {
 	if (nMipLevel == 0)
 	{
@@ -3734,7 +2905,7 @@ void CTexture::ComputeMipLevelSubRect( const Rect_t* pSrcRect, int nMipLevel, Re
 //-----------------------------------------------------------------------------
 // Computes the face count + first face
 //-----------------------------------------------------------------------------
-void CTexture::GetDownloadFaceCount( int &nFirstFace, int &nFaceCount )
+void ITexture::GetDownloadFaceCount( int &nFirstFace, int &nFaceCount )
 {
 	nFaceCount = 1;
 	nFirstFace = 0;
@@ -3748,7 +2919,7 @@ void CTexture::GetDownloadFaceCount( int &nFirstFace, int &nFaceCount )
 //-----------------------------------------------------------------------------
 // Generates the procedural bits
 //-----------------------------------------------------------------------------
-IVTFTexture *CTexture::ReconstructPartialProceduralBits( const Rect_t *pRect, Rect_t *pActualRect )
+IVTFTexture *ITexture::ReconstructPartialProceduralBits( const Rect_t *pRect, Rect_t *pActualRect )
 {
 	// Figure out the actual size for this texture based on the current mode
 	ComputeActualSize();
@@ -3798,7 +2969,7 @@ IVTFTexture *CTexture::ReconstructPartialProceduralBits( const Rect_t *pRect, Re
 //-----------------------------------------------------------------------------
 // Regenerates the bits of a texture within a particular rectangle
 //-----------------------------------------------------------------------------
-void CTexture::ReconstructPartialTexture( const Rect_t *pRect )
+void ITexture::ReconstructPartialTexture( const Rect_t *pRect )
 {
 	// FIXME: for now, only procedural textures can handle sub-rect specification.
 	contract_assert( IsProcedural() );
@@ -3816,7 +2987,7 @@ void CTexture::ReconstructPartialTexture( const Rect_t *pRect )
 	// Make sure we've allocated the API textures
 	if ( !HasBeenAllocated() )
 	{
-		if ( !AllocateShaderAPITexturesDispatch() )
+		if ( !AllocateShaderAPITextures() )
 			return;
 	}
 
@@ -3859,7 +3030,7 @@ void CTexture::ReconstructPartialTexture( const Rect_t *pRect )
 //-----------------------------------------------------------------------------
 // Generates the procedural bits
 //-----------------------------------------------------------------------------
-IVTFTexture *CTexture::ReconstructProceduralBits()
+IVTFTexture *ITexture::ReconstructProceduralBits()
 {
 	// Figure out the actual size for this texture based on the current mode
 	ComputeActualSize();
@@ -3890,7 +3061,7 @@ IVTFTexture *CTexture::ReconstructProceduralBits()
 	return pVTFTexture;
 }
 
-void CTexture::WriteDataToShaderAPITexture( int nFrameCount, int nFaceCount, int nFirstFace, int nMipCount, IVTFTexture *pVTFTexture, ImageFormat fmt )
+void ITexture::WriteDataToShaderAPITexture( int nFrameCount, int nFaceCount, int nFirstFace, int nMipCount, IVTFTexture *pVTFTexture, ImageFormat fmt )
 {
 	for ( int iFrame = 0; iFrame < m_nFrameCount; ++iFrame )
 	{
@@ -3914,7 +3085,7 @@ void CTexture::WriteDataToShaderAPITexture( int nFrameCount, int nFaceCount, int
 	}
 }
 
-bool CTexture::IsDepthTextureFormat( ImageFormat fmt )
+bool ITexture::IsDepthTextureFormat( ImageFormat fmt )
 {
 	return ( ( m_ImageFormat == IMAGE_FORMAT_D16_SHADOW  ) || 
 			 ( m_ImageFormat == IMAGE_FORMAT_D24X8_SHADOW ) ||
@@ -3925,7 +3096,7 @@ bool CTexture::IsDepthTextureFormat( ImageFormat fmt )
 //-----------------------------------------------------------------------------
 // Sets or updates the texture bits
 //-----------------------------------------------------------------------------
-void CTexture::ReconstructTexture( void *pSourceData, int nSourceDataSize )
+void ITexture::ReconstructTexture( void *pSourceData, int nSourceDataSize )
 {
 	int oldWidth = m_nActualWidth;
 	int oldHeight = m_nActualHeight;
@@ -3964,11 +3135,11 @@ void CTexture::ReconstructTexture( void *pSourceData, int nSourceDataSize )
 			// This is necessary for the reload case, we may discover there
 			// are more frames of a texture animation, for example, which means
 			// we can't rely on having the same number of texture frames.
-			FreeShaderAPITexturesDispatch();
+			FreeShaderAPITextures();
 		}
 
 		// Create the shader api textures, except temp render targets on 360.
-		if ( !AllocateShaderAPITexturesDispatch() )
+		if ( !AllocateShaderAPITextures() )
 			return;
 	}
 
@@ -4007,12 +3178,20 @@ void CTexture::ReconstructTexture( void *pSourceData, int nSourceDataSize )
 }
 
 // Get the shaderapi texture handle associated w/ a particular frame
-ShaderAPITextureHandle_t CTexture::GetTextureHandle( int nFrame, int nTextureChannel )
+ShaderAPITextureHandle_t ITexture::GetTextureHandle( int nFrame, int nTextureChannel )
 {
+	if ( m_nActiveTarget >= 0 )
+	{
+		contract_assert( materials->GetRenderContext()->GetCallQueue() == nullptr );
+		contract_assert( m_nActiveTarget < std::ssize( m_Targets ) );
+		return m_nActiveTarget < std::ssize( m_Targets ) ? m_Targets[m_nActiveTarget].handle : INVALID_SHADERAPI_TEXTURE_HANDLE;
+	}
+	if ( m_bReference )
+		return m_hReferenceHandle;
 	if ( nFrame < 0 )
 	{
 		nFrame = 0;
-		Warning( "CTexture::GetTextureHandle(): nFrame is < 0!\n" );
+		Warning( "ITexture::GetTextureHandle(): nFrame is < 0!\n" );
 	}
 	if ( nFrame >= m_nFrameCount )
 	{
@@ -4032,8 +3211,10 @@ ShaderAPITextureHandle_t CTexture::GetTextureHandle( int nFrame, int nTextureCha
 	return m_pTextureHandles[nFrame];
 }
 
-void CTexture::GetLowResColorSample( float s, float t, float *color ) const
+void ITexture::GetLowResColorSample( float s, float t, float *color ) const
 {
+	if ( m_bReference )
+		return;
 	if ( m_LowResImageWidth <= 0 || m_LowResImageHeight <= 0 )
 	{
 //		Warning( "Programming error: GetLowResColorSample \"%s\": %dx%d\n", m_pName, ( int )m_LowResImageWidth, ( int )m_LowResImageHeight );
@@ -4085,11 +3266,13 @@ void CTexture::GetLowResColorSample( float s, float t, float *color ) const
 	color[2] = sColor[0][2] * ( 1.0f - fracT ) + sColor[1][2] * fracT;
 }
 
-int CTexture::GetApproximateVidMemBytes( void ) const
+int ITexture::GetApproximateVidMemBytes( void ) const
 {
+	if ( m_bReference )
+		return 32;
 	ImageFormat format = GetImageFormat();
-	int width = ITexture::GetActualWidth();
-	int height = ITexture::GetActualHeight();
+	int width = GetActualWidth();
+	int height = GetActualHeight();
 	int depth = GetActualDepth();
 	int numFrames = GetNumAnimationFrames();
 	bool isMipmapped = IsMipmapped();
@@ -4097,8 +3280,18 @@ int CTexture::GetApproximateVidMemBytes( void ) const
 	return numFrames * ImageLoader::GetMemRequired( width, height, depth, format, isMipmapped );
 }
 
-void CTexture::CopyFrameBufferToMe( int nRenderTargetID, Rect_t *pSrcRect, Rect_t *pDstRect )
+void ITexture::CopyFrameBufferToMe( int nRenderTargetID, Rect_t *pSrcRect, Rect_t *pDstRect )
 {
+	if ( m_bReference )
+		return;
+	if ( m_nActiveTarget >= 0 && m_nActiveTarget < std::ssize( m_Targets ) )
+	{
+		contract_assert( materials->GetRenderContext()->GetCallQueue() == nullptr );
+		contract_assert( m_pTextureHandles && m_nFrameCount >= 1 );
+		if ( m_pTextureHandles && m_nFrameCount >= 1 )
+			g_pShaderAPI->CopyRenderTargetToTextureEx( m_Targets[m_nActiveTarget].handle, nRenderTargetID, pSrcRect, pDstRect );
+		return;
+	}
 	contract_assert( m_pTextureHandles && m_nFrameCount >= 1 );
 
 	if ( m_pTextureHandles && m_nFrameCount >= 1 )
@@ -4107,8 +3300,10 @@ void CTexture::CopyFrameBufferToMe( int nRenderTargetID, Rect_t *pSrcRect, Rect_
 	}
 }
 
-void CTexture::CopyMeToFrameBuffer( int nRenderTargetID, Rect_t *pSrcRect, Rect_t *pDstRect )
+void ITexture::CopyMeToFrameBuffer( int nRenderTargetID, Rect_t *pSrcRect, Rect_t *pDstRect )
 {
+	if ( m_bReference )
+		return;
 	contract_assert( m_pTextureHandles && m_nFrameCount >= 1 );
 
 	if ( m_pTextureHandles && m_nFrameCount >= 1 )
@@ -4117,12 +3312,76 @@ void CTexture::CopyMeToFrameBuffer( int nRenderTargetID, Rect_t *pSrcRect, Rect_
 	}
 }
 
-ITexture *CTexture::GetEmbeddedTexture( int nIndex )
+ITexture *ITexture::GetEmbeddedTexture( int nIndex )
 {
 	return ( nIndex == 0 ) ? this : nullptr;
 }
 
-void CTexture::DeleteIfUnreferenced()
+void ITexture::InitFromHandle( const char *pTextureName, const char *pTextureGroupName, ShaderAPITextureHandle_t hTexture )
+{
+	m_bReference = true;
+	SetName( pTextureName );
+	m_TextureGroupName = ks::global_symbols().intern( ks::nz( pTextureGroupName ) );
+	m_hReferenceHandle = hTexture;
+	m_nMappingWidth = m_nMappingHeight = 1;
+	m_nFrameCount = 1;
+	int w, h, d;
+	g_pShaderAPI->GetTextureDimensions( hTexture, w, h, d );
+	m_nActualWidth = w;
+	m_nActualHeight = h;
+}
+
+int ITexture::ActiveSubTargetDownSize() const
+{
+	if ( m_Targets.empty() )
+		return 1;
+
+	int nTarget = m_nActiveTarget;
+	if ( materials->GetRenderContext()->GetCallQueue() )
+		nTarget = m_nQueuedActiveTarget;
+	contract_assert( nTarget < std::ssize( m_Targets ) );
+	return nTarget >= 0 && nTarget < std::ssize( m_Targets ) ? m_Targets[nTarget].iDownSizePow2 : 1;
+}
+
+void ITexture::AddDownsizedSubTarget( const char *szName, int iDownsizePow2, MaterialRenderTargetDepth_t depth )
+{
+	if ( !m_bMultiTarget )
+		return;
+
+	// normalize and convert to a symbol
+	char szCleanName[MAX_PATH];
+	contract_assert( HasBeenAllocated() );
+	m_Targets.push_back( {
+		.name = NormalizeTextureName( szName, szCleanName, sizeof( szCleanName ) ),
+		.iDownSizePow2 = iDownsizePow2,
+		.handle = INVALID_SHADERAPI_TEXTURE_HANDLE,
+		.depthHandle = INVALID_SHADERAPI_TEXTURE_HANDLE,
+		.bHasSeparateDepth = ( depth == MATERIAL_RT_DEPTH_SEPARATE ) || ( depth == MATERIAL_RT_DEPTH_ONLY ),
+	} );
+}
+
+void ITexture::SetActiveSubTarget( const char *szName )
+{
+	if ( !m_bMultiTarget )
+		return;
+
+	ICallQueue *pCallQueue = materials->GetRenderContext()->GetCallQueue();
+	int &nTarget = pCallQueue ? m_nQueuedActiveTarget : m_nActiveTarget;
+	nTarget = -1;
+	if ( szName )
+	{
+		char szCleanName[MAX_PATH];
+		NormalizeTextureName( szName, szCleanName, sizeof( szCleanName ) );
+		auto it = std::ranges::find( m_Targets, std::string_view( szCleanName ), &SubTarget_t::name );
+		if ( it != m_Targets.end() )
+			nTarget = int( it - m_Targets.begin() );
+	}
+
+	if ( pCallQueue )
+		pCallQueue->QueueCall( this, &ITexture::SetActiveSubTarget, szName );
+}
+
+void ITexture::DeleteIfUnreferenced()
 {
 	if ( m_nRefCount > 0 )
 		return;
@@ -4131,29 +3390,29 @@ void CTexture::DeleteIfUnreferenced()
 }
 
 //Swap everything about a texture except the name. Created to support Portal mod's need for swapping out water render targets in recursive stencil views
-void CTexture::SwapContents( ITexture *pOther )
+void ITexture::SwapContents( ITexture *pOther )
 {
 	ks::ScratchArena<> scratch;
-	if( (pOther == nullptr) || (pOther == this) )
+	if( (pOther == nullptr) || (pOther == this) || m_bReference )
 		return;
 
 	ICallQueue *pCallQueue = materials->GetRenderContext()->GetCallQueue();
 	if ( pCallQueue )
 	{
-		pCallQueue->QueueCall( this, &CTexture::SwapContents, pOther );
+		pCallQueue->QueueCall( this, &ITexture::SwapContents, pOther );
 		return;
 	}
 
-	contract_assert( ( static_cast<const ITextureInternal *>(pOther)->Kind() != TextureKind::Reference ) && "Texture swapping broken" );
 
-	CTexture *pOtherAsCTexture = (CTexture *)pOther;
+	ITexture *pOtherAsCTexture = pOther;
+	contract_assert( !pOtherAsCTexture->m_bReference && "Texture swapping broken" );
 
-	CTexture *pTemp = (CTexture *)scratch.AllocBytes( sizeof( CTexture ) );
+	ITexture *pTemp = (ITexture *)scratch.AllocBytes( sizeof( ITexture ) );
 	
 	//swap everything
-	std::memcpy( (void *)pTemp, (void *)this, sizeof( CTexture ) );
-	memcpy( (void *)this, (void *)pOtherAsCTexture, sizeof( CTexture ) );
-	memcpy( (void *)pOtherAsCTexture, (void *)pTemp, sizeof( CTexture ) );
+	std::memcpy( (void *)pTemp, (void *)this, sizeof( ITexture ) );
+	memcpy( (void *)this, (void *)pOtherAsCTexture, sizeof( ITexture ) );
+	memcpy( (void *)pOtherAsCTexture, (void *)pTemp, sizeof( ITexture ) );
 
 	//we have the other's name, give it back
 	pOtherAsCTexture->m_Name = m_Name;
@@ -4162,8 +3421,10 @@ void CTexture::SwapContents( ITexture *pOther )
 	m_Name = pTemp->m_Name;
 }
 
-void CTexture::MarkAsPreloaded( bool bSet )
+void ITexture::MarkAsPreloaded( bool bSet )
 {
+	if ( m_bReference )
+		return;
 	if ( bSet )
 	{
 		m_nInternalFlags |= TEXTUREFLAGSINTERNAL_PRELOADED;
@@ -4174,13 +3435,17 @@ void CTexture::MarkAsPreloaded( bool bSet )
 	}
 }
 
-bool CTexture::IsPreloaded() const
+bool ITexture::IsPreloaded() const
 {
+	if ( m_bReference )
+		return true;
 	return ( ( m_nInternalFlags & TEXTUREFLAGSINTERNAL_PRELOADED ) != 0 );
 }
 
-void CTexture::MarkAsExcluded( bool bSet, int nDimensionsLimit, bool bMarkAsTrumpedExclude )
+void ITexture::MarkAsExcluded( bool bSet, int nDimensionsLimit, bool bMarkAsTrumpedExclude )
 {
+	if ( m_bReference )
+		return;
 	if ( bSet )
 	{
 		// exclusion trumps picmipping
@@ -4201,12 +3466,12 @@ void CTexture::MarkAsExcluded( bool bSet, int nDimensionsLimit, bool bMarkAsTrum
 	}
 }
 
-bool CTexture::IsTempExcluded() const
+bool ITexture::IsTempExcluded() const
 {
 	return ( ( m_nInternalFlags & ( TEXTUREFLAGSINTERNAL_SHOULDTEMPEXCLUDE | TEXTUREFLAGSINTERNAL_TEMPEXCLUDED ) ) != 0 );
 }
 
-bool CTexture::CanBeTempExcluded() const
+bool ITexture::CanBeTempExcluded() const
 {
 	return ( m_nRefCount == 1 && 
 		m_nFrameCount == 1 && 
@@ -4216,7 +3481,7 @@ bool CTexture::CanBeTempExcluded() const
 		!IsCubeMap() );
 }
 
-bool CTexture::MarkAsTempExcluded( bool bSet, int nExcludedDimensionLimit )
+bool ITexture::MarkAsTempExcluded( bool bSet, int nExcludedDimensionLimit )
 {
 	if ( !CanBeTempExcluded() )
 	{
@@ -4244,8 +3509,10 @@ bool CTexture::MarkAsTempExcluded( bool bSet, int nExcludedDimensionLimit )
 	return true;
 }
 
-bool CTexture::UpdateExcludedState()
+bool ITexture::UpdateExcludedState()
 {
+	if ( m_bReference )
+		return true;
 	bool bRequiresDownload = false;
 
 	// temp excludes
@@ -4296,12 +3563,12 @@ bool CTexture::UpdateExcludedState()
 	return bRequiresDownload;
 }
 
-bool CTexture::IsForceExcluded() const
+bool ITexture::IsForceExcluded() const
 {
 	return ( ( m_nInternalFlags & TEXTUREFLAGSINTERNAL_FORCED_TO_EXCLUDE ) != 0 );
 }
 
-bool CTexture::ClearForceExclusion()
+bool ITexture::ClearForceExclusion()
 {
 	if ( !IsForceExcluded() )
 		return false;
@@ -4313,7 +3580,7 @@ bool CTexture::ClearForceExclusion()
 	return UpdateExcludedState();
 }
 
-bool CTexture::IsAsyncDone() const
+bool ITexture::IsAsyncDone() const
 {
 	// we only check for async completion on textures that were async downloaded
 	// this function gets called on textures that might be loaded normally sometimes, so it needs to handle that case
@@ -4344,7 +3611,7 @@ static void IOAsyncCallbackTexture( const FileAsyncRequest_t &asyncRequest, int 
 	g_MaterialSystem.OnAsyncTextureDataComplete( (AsyncTextureContext_t *)asyncRequest.pContext, asyncRequest.pData, numReadBytes, loaderError );
 }
 
-bool CTexture::ScheduleAsyncDownload()
+bool ITexture::ScheduleAsyncDownload()
 {
 	if ( !( m_nFlags & TEXTUREFLAGS_ASYNC_DOWNLOAD ) )
 	{
@@ -4407,7 +3674,7 @@ bool CTexture::ScheduleAsyncDownload()
 	return true;
 }
 
-bool CTexture::ScheduleExcludeAsyncDownload()
+bool ITexture::ScheduleExcludeAsyncDownload()
 {
 	if ( !( m_nInternalFlags & TEXTUREFLAGSINTERNAL_TEMPEXCLUDE_UPDATE ) )
 	{
@@ -4530,8 +3797,10 @@ bool CTexture::ScheduleExcludeAsyncDownload()
 //   In order to reduce spikes on the main thread (cf CMaterialSystem::ServiceAsyncTextureLoads), the flMaxTimeMs
 //   limit has been introduced =>  you can safely exit after generating the VTF and resume it at a later date
 //-----------------------------------------------------------------------------
-bool CTexture::FinishAsyncDownload( AsyncTextureContext_t *pContext, void *pData, int nNumReadBytes, bool bAbort, float flMaxTimeMs )
+bool ITexture::FinishAsyncDownload( AsyncTextureContext_t *pContext, void *pData, int nNumReadBytes, bool bAbort, float flMaxTimeMs )
 {
+	if ( m_bReference )
+		return true;
 	// The temp exclusions/restores are expected/desgined to be serviced at the only safe interval at the end of the frame
 	// and end of any current QMS jobs before QMS queues and start on it's next frame. Texture downloading is not thead safe
 	// and does not need to be made so. Instead, while the texture access pattens are quiescent and stable, the download

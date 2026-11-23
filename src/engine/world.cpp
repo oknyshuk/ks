@@ -113,7 +113,7 @@ static void CM_GetCollideableTriggerTestBox( ICollideable *pCollide, Vector *pMi
 //-----------------------------------------------------------------------------
 // Little enumeration class used to try touching all triggers
 //-----------------------------------------------------------------------------
-class CTouchLinks : public IPartitionEnumerator
+class CTouchLinks
 {
 public:
 	CTouchLinks( edict_t* pEnt, const Vector* pPrevAbsOrigin, bool accurateBboxTriggerChecks )
@@ -206,7 +206,7 @@ private:
 //-----------------------------------------------------------------------------
 // Little enumeration class used to try touching all triggers
 //-----------------------------------------------------------------------------
-class CTouchLinks_ClientSide : public IPartitionEnumerator
+class CTouchLinks_ClientSide
 {
 public:
 	CTouchLinks_ClientSide( IClientEntity *pEnt, const Vector* pPrevAbsOrigin, bool accurateBboxTriggerChecks )
@@ -309,7 +309,7 @@ private:
 
 // enumerator class that's used to update touch links for a trigger when 
 // it moves or changes solid type
-class CTriggerMoved : public IPartitionEnumerator
+class CTriggerMoved
 {
 public:
 	CTriggerMoved( bool accurateBboxTriggerChecks )
@@ -410,7 +410,7 @@ private:
 
 // enumerator class that's used to update touch links for a trigger when 
 // it moves or changes solid type
-class CTriggerMoved_ClientSide : public IPartitionEnumerator
+class CTriggerMoved_ClientSide
 {
 public:
 	CTriggerMoved_ClientSide( bool accurateBboxTriggerChecks )

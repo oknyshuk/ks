@@ -4,7 +4,6 @@
 import ks.core.dbg;
 import ks.core.platform;
 import ks.platform;
-import ks.simd;
 import ks.tier1.interfaces;
 import ks.tier1.keyvalues;
 import ks.vstdlib.callqueue;

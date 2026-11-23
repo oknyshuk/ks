@@ -5,7 +5,6 @@
 import std;
 import ks.core.types;
 import ks.platform;
-import ks.simd;
 #include "resourcefile/resourcestream.h"
 
 //! Global tuning constants based on meter-kilogram-seconds (MKS) units. Here adjusted 

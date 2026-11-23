@@ -39,7 +39,7 @@ struct RocketGeometry;
 struct RocketTexture;
 struct RocketCmdList;
 
-class RocketRenderD3D9 : public Rml::RenderInterface {
+class RocketRenderD3D9 {
 public:
   static RocketRenderD3D9 m_Instance;
 
@@ -74,27 +74,27 @@ public:
   // Rml::RenderInterface (recording; MAIN thread)
   Rml::CompiledGeometryHandle
   CompileGeometry(Rml::Span<const Rml::Vertex> vertices,
-                  Rml::Span<const int> indices) override;
+                  Rml::Span<const int> indices);
   void RenderGeometry(Rml::CompiledGeometryHandle handle,
                       Rml::Vector2f translation,
-                      Rml::TextureHandle texture) override;
-  void ReleaseGeometry(Rml::CompiledGeometryHandle geometry) override;
+                      Rml::TextureHandle texture);
+  void ReleaseGeometry(Rml::CompiledGeometryHandle geometry);
 
   Rml::TextureHandle LoadTexture(Rml::Vector2i &texture_dimensions,
-                                 const Rml::String &source) override;
+                                 const Rml::String &source);
   Rml::TextureHandle GenerateTexture(Rml::Span<const Rml::byte> source_data,
-                                     Rml::Vector2i source_dimensions) override;
-  void ReleaseTexture(Rml::TextureHandle texture_handle) override;
+                                     Rml::Vector2i source_dimensions);
+  void ReleaseTexture(Rml::TextureHandle texture_handle);
 
-  void EnableScissorRegion(bool enable) override;
-  void SetScissorRegion(Rml::Rectanglei region) override;
+  void EnableScissorRegion(bool enable);
+  void SetScissorRegion(Rml::Rectanglei region);
 
-  void EnableClipMask(bool enable) override;
+  void EnableClipMask(bool enable);
   void RenderToClipMask(Rml::ClipMaskOperation operation,
                         Rml::CompiledGeometryHandle geometry,
-                        Rml::Vector2f translation) override;
+                        Rml::Vector2f translation);
 
-  void SetTransform(const Rml::Matrix4f *transform) override;
+  void SetTransform(const Rml::Matrix4f *transform);
 
   static constexpr Rml::TextureHandle TextureEnableWithoutBinding =
       Rml::TextureHandle(-1);

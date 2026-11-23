@@ -2,6 +2,7 @@
 // Copyright 2022 Joshua Ashton and Josh Dowell (Slartibarty)
 
 
+#include "vjolt_jolt.h"
 #include <Jolt/Jolt.h>
 #include <Jolt/RegisterTypes.h>
 #include <Jolt/Core/TempAllocator.h>
@@ -44,7 +45,6 @@
 import std;
 import ks.core.logging;
 import ks.platform;
-import ks.simd;
 import ks.tier1.keyvalues;
 import ks.tier1.strtools;
 #include "compat/branch_overrides.h"
@@ -61,38 +61,10 @@ import ks.tier1.strtools;
 
 //-------------------------------------------------------------------------------------------------
 
-class JoltPhysicsParseKV final : public IVPhysicsKeyParser
-{
-public:
-	JoltPhysicsParseKV( KeyValues *pKV );
-	~JoltPhysicsParseKV();
-
-	const char* GetCurrentBlockName();
-	bool		Finished();
-	void		ParseSolid( solid_t *pSolid, IVPhysicsKeyHandler *unknownKeyHandler );
-	void		ParseFluid( fluid_t *pFluid, IVPhysicsKeyHandler *unknownKeyHandler );
-	void		ParseRagdollConstraint( constraint_ragdollparams_t *pConstraint, IVPhysicsKeyHandler *unknownKeyHandler );
-	void		ParseSurfaceTable( int *table, IVPhysicsKeyHandler *unknownKeyHandler );
-	void		ParseCustom( void *pCustom, IVPhysicsKeyHandler *unknownKeyHandler );
-	void		ParseVehicle( vehicleparams_t *pVehicle, IVPhysicsKeyHandler *unknownKeyHandler );
-	void		SkipBlock();
-	void		ParseCollisionRules( ragdollcollisionrules_t *pRules, IVPhysicsKeyHandler *unknownKeyHandler ) ;
-	void		ParseRagdollAnimatedFriction( ragdollanimatedfriction_t *pFriction, IVPhysicsKeyHandler *unknownKeyHandler ) ;	
-
-private:
-
-	void		NextBlock();
-
-	KeyValues *m_pKV;
-	KeyValues *m_pCurrentBlock;
-};
-
-//-------------------------------------------------------------------------------------------------
-
 struct JoltPhysicsCollisionRulesHelper
 {
 	ragdollcollisionrules_t	Rules;
-	IVPhysicsKeyHandler		*pUnknownKeyHandler;
+	IVPhysicsKeyHandler pUnknownKeyHandler;
 
 	JoltPhysicsIntPair		CollisionPair;
 };
@@ -372,19 +344,19 @@ static const JoltKVSchemaProp_t kRagdollAnimatedFrictionDescs[] =
 
 //-------------------------------------------------------------------------------------------------
 
-JoltPhysicsParseKV::JoltPhysicsParseKV( KeyValues *pKV )
+IVPhysicsKeyParser::IVPhysicsKeyParser( KeyValues *pKV )
 	: m_pKV( pKV )
 	, m_pCurrentBlock( m_pKV->GetFirstSubKey() )
 {
 }
 
-JoltPhysicsParseKV::~JoltPhysicsParseKV()
+IVPhysicsKeyParser::~IVPhysicsKeyParser()
 {
 }
 
 //-------------------------------------------------------------------------------------------------
 
-const char* JoltPhysicsParseKV::GetCurrentBlockName()
+const char* IVPhysicsKeyParser::GetCurrentBlockName()
 {
 	if ( !m_pCurrentBlock )
 		return nullptr;
@@ -392,15 +364,15 @@ const char* JoltPhysicsParseKV::GetCurrentBlockName()
 	return m_pCurrentBlock->GetName();
 }
 
-bool		JoltPhysicsParseKV::Finished()
+bool		IVPhysicsKeyParser::Finished()
 {
 	return !m_pCurrentBlock;
 }
 
-void		JoltPhysicsParseKV::ParseSolid( solid_t *pSolid, IVPhysicsKeyHandler *unknownKeyHandler )
+void		IVPhysicsKeyParser::ParseSolid( solid_t *pSolid, IVPhysicsKeyHandler unknownKeyHandler )
 {
 	if ( unknownKeyHandler )
-		unknownKeyHandler->SetDefaults( pSolid );
+		unknownKeyHandler.SetDefaults( pSolid );
 	else
 		V_memset( pSolid, 0, sizeof( *pSolid ) );
 
@@ -409,10 +381,10 @@ void		JoltPhysicsParseKV::ParseSolid( solid_t *pSolid, IVPhysicsKeyHandler *unkn
 	NextBlock();
 }
 
-void		JoltPhysicsParseKV::ParseFluid( fluid_t *pFluid, IVPhysicsKeyHandler *unknownKeyHandler )
+void		IVPhysicsKeyParser::ParseFluid( fluid_t *pFluid, IVPhysicsKeyHandler unknownKeyHandler )
 {
 	if ( unknownKeyHandler )
-		unknownKeyHandler->SetDefaults( pFluid );
+		unknownKeyHandler.SetDefaults( pFluid );
 	else
 	{
 		V_memset( pFluid, 0, sizeof( *pFluid ) );
@@ -424,10 +396,10 @@ void		JoltPhysicsParseKV::ParseFluid( fluid_t *pFluid, IVPhysicsKeyHandler *unkn
 	NextBlock();
 }
 
-void		JoltPhysicsParseKV::ParseRagdollConstraint( constraint_ragdollparams_t *pConstraint, IVPhysicsKeyHandler *unknownKeyHandler )
+void		IVPhysicsKeyParser::ParseRagdollConstraint( constraint_ragdollparams_t *pConstraint, IVPhysicsKeyHandler unknownKeyHandler )
 {
 	if ( unknownKeyHandler )
-		unknownKeyHandler->SetDefaults( pConstraint );
+		unknownKeyHandler.SetDefaults( pConstraint );
 	else
 	{
 		V_memset( pConstraint, 0, sizeof( *pConstraint ) );
@@ -443,11 +415,11 @@ void		JoltPhysicsParseKV::ParseRagdollConstraint( constraint_ragdollparams_t *pC
 	NextBlock();
 }
 
-void		JoltPhysicsParseKV::ParseSurfaceTable( int *table, IVPhysicsKeyHandler *unknownKeyHandler )
+void		IVPhysicsKeyParser::ParseSurfaceTable( int *table, IVPhysicsKeyHandler unknownKeyHandler )
 {
 	for ( KeyValues* pProp = m_pCurrentBlock->GetFirstSubKey(); pProp != nullptr; pProp = pProp->GetNextKey() )
 	{
-		int nPropIdx  = JoltPhysicsSurfaceProps::GetInstance().GetSurfaceIndex( pProp->GetName() );
+		int nPropIdx  = IPhysicsSurfaceProps::GetInstance().GetSurfaceIndex( pProp->GetName() );
 		int nTableIdx = pProp->GetInt();
 
 		if ( nTableIdx < 128 )
@@ -457,20 +429,20 @@ void		JoltPhysicsParseKV::ParseSurfaceTable( int *table, IVPhysicsKeyHandler *un
 	NextBlock();
 }
 
-void		JoltPhysicsParseKV::ParseCustom( void *pCustom, IVPhysicsKeyHandler *unknownKeyHandler )
+void		IVPhysicsKeyParser::ParseCustom( void *pCustom, IVPhysicsKeyHandler unknownKeyHandler )
 {
 	if ( unknownKeyHandler )
-		unknownKeyHandler->SetDefaults( pCustom );
+		unknownKeyHandler.SetDefaults( pCustom );
 
 	ParseJoltKVCustom( m_pCurrentBlock, pCustom, unknownKeyHandler );
 
 	NextBlock();
 }
 
-void		JoltPhysicsParseKV::ParseVehicle( vehicleparams_t *pVehicle, IVPhysicsKeyHandler *unknownKeyHandler )
+void		IVPhysicsKeyParser::ParseVehicle( vehicleparams_t *pVehicle, IVPhysicsKeyHandler unknownKeyHandler )
 {
 	if ( unknownKeyHandler )
-		unknownKeyHandler->SetDefaults( pVehicle );
+		unknownKeyHandler.SetDefaults( pVehicle );
 	else
 		V_memset( pVehicle, 0, sizeof( *pVehicle ) );
 
@@ -479,15 +451,15 @@ void		JoltPhysicsParseKV::ParseVehicle( vehicleparams_t *pVehicle, IVPhysicsKeyH
 	NextBlock();
 }
 
-void		JoltPhysicsParseKV::SkipBlock()
+void		IVPhysicsKeyParser::SkipBlock()
 {
 	NextBlock();
 }
 
-void		JoltPhysicsParseKV::ParseCollisionRules( ragdollcollisionrules_t *pRules, IVPhysicsKeyHandler *unknownKeyHandler )
+void		IVPhysicsKeyParser::ParseCollisionRules( ragdollcollisionrules_t *pRules, IVPhysicsKeyHandler unknownKeyHandler )
 {
 	if ( unknownKeyHandler )
-		unknownKeyHandler->SetDefaults( pRules );
+		unknownKeyHandler.SetDefaults( pRules );
 
 	JoltPhysicsCollisionRulesHelper helper =
 	{
@@ -503,10 +475,10 @@ void		JoltPhysicsParseKV::ParseCollisionRules( ragdollcollisionrules_t *pRules, 
 	NextBlock();
 }
 
-void		JoltPhysicsParseKV::ParseRagdollAnimatedFriction( ragdollanimatedfriction_t *pFriction, IVPhysicsKeyHandler *unknownKeyHandler )
+void		IVPhysicsKeyParser::ParseRagdollAnimatedFriction( ragdollanimatedfriction_t *pFriction, IVPhysicsKeyHandler unknownKeyHandler )
 {
 	if ( unknownKeyHandler )
-		unknownKeyHandler->SetDefaults( pFriction );
+		unknownKeyHandler.SetDefaults( pFriction );
 	else
 		V_memset( pFriction, 0, sizeof( *pFriction ) );
 
@@ -517,7 +489,7 @@ void		JoltPhysicsParseKV::ParseRagdollAnimatedFriction( ragdollanimatedfriction_
 
 //-------------------------------------------------------------------------------------------------
 
-void		JoltPhysicsParseKV::NextBlock()
+void		IVPhysicsKeyParser::NextBlock()
 {
 	if ( m_pCurrentBlock )
 		m_pCurrentBlock = m_pCurrentBlock->GetNextKey();
@@ -575,14 +547,12 @@ IVPhysicsKeyParser *CreateVPhysicsKeyParser( const char *pKeyData, bool bIsPacke
 		pszKV->LoadFromBuffer( "VPhysicsKeyParse_Fallback", DummyParserKeyValues );
 	}
 
-	return new JoltPhysicsParseKV( pszKV );
+	return new IVPhysicsKeyParser( pszKV );
 }
 
 void DestroyVPhysicsKeyParser( IVPhysicsKeyParser *pParser )
 {
-	JoltPhysicsParseKV *pJoltParser = static_cast< JoltPhysicsParseKV * >( pParser );
-	delete pJoltParser;
+	delete pParser;
 }
 
 //-------------------------------------------------------------------------------------------------
-#include "facade/ivphysicskeyparser.inl"

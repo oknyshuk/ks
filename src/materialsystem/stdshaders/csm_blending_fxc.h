@@ -12,7 +12,7 @@ HALF3 BlendDiffuseLightmapWithCSM( HALF3 diffuseLighting, HALF a, float3 worldPo
 
 #if ( ( CSM_BLENDING == 1 ) && ( CASCADED_SHADOW_MAPPING ) && ( CASCADE_SIZE > 0 ) )
 	{
-#if !defined( _X360 ) && !defined( _PS3 )  && !defined( SHADER_MODEL_PS_2_B )
+#if !defined( SHADER_MODEL_PS_2_B )
 		if ( g_bCSMEnabled )
 		{
 #endif						
@@ -32,7 +32,7 @@ HALF3 BlendDiffuseLightmapWithCSM( HALF3 diffuseLighting, HALF a, float3 worldPo
 				// Apply csm shadows
 				blendedDiffuseLighting.rgb = ( direct * flShadow ) + indirect;
 			}
-#if !defined( _X360 ) && !defined( _PS3 ) && !defined( SHADER_MODEL_PS_2_B )
+#if !defined( SHADER_MODEL_PS_2_B )
 		}
 #endif							
 	}
@@ -52,7 +52,7 @@ HALF3 BlendBumpDiffuseLightmapWithCSM( HALF3 diffuseLighting, HALF a1, HALF a2, 
 	// modify/correct diffuse lighting using CSM
 #if ( ( CSM_BLENDING == 1 ) && ( CASCADED_SHADOW_MAPPING ) && ( CASCADE_SIZE > 0 ) )
 	{
-#if !defined( _X360 ) && !defined( _PS3 )  && !defined( SHADER_MODEL_PS_2_B )
+#if !defined( SHADER_MODEL_PS_2_B )
 		if ( g_bCSMEnabled )
 		{
 #endif	
@@ -73,7 +73,7 @@ HALF3 BlendBumpDiffuseLightmapWithCSM( HALF3 diffuseLighting, HALF a1, HALF a2, 
 				blendedDiffuseLighting -= directCSM * ( 1.0f - flShadow );
 			}
 
-#if !defined( _X360 ) && !defined( _PS3 ) && !defined( SHADER_MODEL_PS_2_B )
+#if !defined( SHADER_MODEL_PS_2_B )
 		}
 #endif	
 	}

@@ -6,7 +6,6 @@ import std;
 
 import ks.core.dbg;
 import ks.platform;
-import ks.simd;
 import ks.tier1.intern_pool;
 import ks.tier1.keyvalues;
 
@@ -38,7 +37,7 @@ void CMaterialDict::Shutdown( )
 //-----------------------------------------------------------------------------
 // Adds/removes the material to the list of all materials
 //-----------------------------------------------------------------------------
-void CMaterialDict::AddMaterialToMaterialList( IMaterialInternal *pMaterial )
+void CMaterialDict::AddMaterialToMaterialList( IMaterial *pMaterial )
 {
 	MaterialKey_t lookup;
 	lookup.m_Name = ks::global_symbols().intern( pMaterial->GetName() );
@@ -64,7 +63,7 @@ MaterialHandle_t CMaterialDict::AllocMaterialHandle()
 	return h;
 }
 
-void CMaterialDict::RemoveMaterialFromMaterialList( IMaterialInternal *pMaterial )
+void CMaterialDict::RemoveMaterialFromMaterialList( IMaterial *pMaterial )
 {
 	// Gotta iterate over this manually; name-based lookup is bogus if there are two
 	// materials with the same name, which can happen for procedural materials
@@ -95,33 +94,31 @@ void CMaterialDict::RemoveMaterialFromMaterialList( IMaterialInternal *pMaterial
 //-----------------------------------------------------------------------------
 // Adds, removes materials
 //-----------------------------------------------------------------------------
-IMaterialInternal* CMaterialDict::AddMaterial( char const* pName, const char *pTextureGroupName )
+IMaterial* CMaterialDict::AddMaterial( char const* pName, const char *pTextureGroupName )
 {
-	IMaterialInternal *pMaterial = IMaterialInternal::CreateMaterial( pName, pTextureGroupName );
-	contract_assert( pMaterial && pMaterial->IsRealTimeVersion() );
+	IMaterial *pMaterial = IMaterial::CreateMaterial( pName, pTextureGroupName );
 	AddMaterialToMaterialList( pMaterial );
 	return pMaterial;
 }
 
-void CMaterialDict::RemoveMaterial( IMaterialInternal* pMaterial )
+void CMaterialDict::RemoveMaterial( IMaterial* pMaterial )
 {
-	contract_assert( (pMaterial == nullptr) || pMaterial->IsRealTimeVersion() );
 	RemoveMaterialFromMaterialList( pMaterial );
-	IMaterialInternal::DestroyMaterial( pMaterial );
+	IMaterial::DestroyMaterial( pMaterial );
 }
 
-IMaterialInternal *CMaterialDict::AddMaterialSubRect( const char *pName, const char *pTextureGroupName, KeyValues *pKeyValues, KeyValues *pPatchKeyValues )
+IMaterial *CMaterialDict::AddMaterialSubRect( const char *pName, const char *pTextureGroupName, KeyValues *pKeyValues, KeyValues *pPatchKeyValues )
 {
-	IMaterialInternal *pMaterial = IMaterialInternal::CreateMaterialSubRect( pName, pTextureGroupName, pKeyValues, pPatchKeyValues, true );
+	IMaterial *pMaterial = IMaterial::CreateMaterialSubRect( pName, pTextureGroupName, pKeyValues, pPatchKeyValues, true );
 	contract_assert( pMaterial );
 	AddMaterialToMaterialList( pMaterial );
 	return pMaterial;
 }
 
-void CMaterialDict::RemoveMaterialSubRect( IMaterialInternal *pMaterial )
+void CMaterialDict::RemoveMaterialSubRect( IMaterial *pMaterial )
 {
 	RemoveMaterialFromMaterialList( pMaterial );
-	IMaterialInternal::DestroyMaterialSubRect( pMaterial );
+	IMaterial::DestroyMaterialSubRect( pMaterial );
 }
 
 void CMaterialDict::RemoveMaterialFromMaterialList( MaterialHandle_t h )
@@ -145,10 +142,10 @@ void CMaterialDict::RemoveAllMaterials()
 	for (i = FirstMaterial(); i != InvalidMaterial(); i = iNext )
 	{
 		iNext = NextMaterial(i);
-		IMaterialInternal *pMaterial = GetMaterialInternal( i );
+		IMaterial *pMaterial = GetMaterialInternal( i );
 		if ( pMaterial->InMaterialPage() )
 		{
-			IMaterialInternal::DestroyMaterialSubRect( pMaterial );
+			IMaterial::DestroyMaterialSubRect( pMaterial );
 			RemoveMaterialFromMaterialList( i );
 		}
 	}
@@ -156,7 +153,7 @@ void CMaterialDict::RemoveAllMaterials()
 	// Now get rid of the rest of the materials, including the pages.
 	for (i = FirstMaterial(); i != InvalidMaterial(); i = NextMaterial(i) )
 	{
-		IMaterialInternal::DestroyMaterial( GetMaterialInternal( i ) );
+		IMaterial::DestroyMaterial( GetMaterialInternal( i ) );
 	}
 
 	RemoveAllMaterialsFromMaterialList();

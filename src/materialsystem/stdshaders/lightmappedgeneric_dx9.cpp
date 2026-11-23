@@ -5,11 +5,11 @@
 
 import ks.core.basetypes;
 import ks.platform;
-import ks.simd;
 #include "BaseVSShader.h"
 import std;
 #include "lightmappedgeneric_dx9_helper.h"
 #include "lightmappedpaint_dx9_helper.h"
+#include "shader_classes.h"
 
 static LightmappedGeneric_DX9_Vars_t s_info;
 
@@ -104,7 +104,7 @@ BEGIN_VS_SHADER( LightmappedGeneric,
 				 SHADER_PARAM( LAYEREDGEOFFSET, SHADER_PARAM_TYPE_FLOAT, "0.0", "Layer edge normal blend offset" )
 END_SHADER_PARAMS
 
-	void SetupVars( LightmappedGeneric_DX9_Vars_t& info )
+	void CShader::SetupVars( LightmappedGeneric_DX9_Vars_t& info )
 	{
 		info.m_nBaseTexture = BASETEXTURE;
 		info.m_nBaseTextureFrame = FRAME;
@@ -219,8 +219,7 @@ END_SHADER_PARAMS
 		DrawLightmappedGeneric_DX9( this, params, pShaderAPI, pShaderShadow, s_info, pContextDataPtr );
 	}
 
-	void ExecuteFastPath( int *dynVSIdx, int *dynPSIdx,  IMaterialVar** params, IShaderDynamicAPI * pShaderAPI, 
-		VertexCompressionType_t vertexCompression, CBasePerMaterialContextData **pContextDataPtr, BOOL bCSMEnabled )
+	void CShader::ExecuteFastPath_Impl( int *dynVSIdx, int *dynPSIdx, IMaterialVar** params, IShaderDynamicAPI * pShaderAPI, VertexCompressionType_t vertexCompression, CBasePerMaterialContextData **pContextDataPtr, BOOL bCSMEnabled )
 	{
 		*dynVSIdx = -1;
 		*dynPSIdx = -1;

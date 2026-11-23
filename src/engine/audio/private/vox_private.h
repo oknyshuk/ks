@@ -3,7 +3,6 @@
 // Copyright (c) 1996-2005 Valve Corporation
 
 import ks.platform;
-import ks.simd;
 #include "vox.h"
 
 

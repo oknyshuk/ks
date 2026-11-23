@@ -2,7 +2,6 @@
 // Copyright (c) 1996-2006 Valve Corporation
 
 module;
-#include <math.h>
 #include "materialsystem/imaterial.h"
 #include "materialsystem/imaterialproxy.h"
 #include "imaterialproxydict.h"
@@ -28,29 +27,54 @@ module;
 #include "cmodel.h"
 #include "string_t.h"
 module ks.client;
+import :particle_effect_kinds;
+import :gamesystem_kinds;
+import :dummyproxy;
 
+
+import :entity_kinds;
 import ks.core.dbg;
 import ks.platform;
 import ks.simd;
 import ks.tier1.keyvalues;
-import :iinput;
+import :animating;
+import :brush;
+import :clientmode;
+import :combat_character;
+import :core_types;
+import :cstrike15.gamerules;
+import :cstrike15.hud;
+import :cstrike15.player;
+import :cstrike15.stats;
+import :cstrike15.weapons;
+import :effects;
+import :entity;
+import :entity_core;
+import :entity_handle;
+import :entity_list;
+import :env_lighting;
+import :flex;
+import :game_system;
+import :gamerules;
+import :hud_core;
+import :particles;
+import :player;
+import :reflect_fields;
+import :render;
+import :shared_defs;
+import :vscript_glue;
+import :weapon_info;
 import ks.core.basetypes;
 import ks.math.compressed_vector;
 import ks.math.mathlib;
 import ks.math.vector;
 import ks.tier1.reflect_wirevar;
-import :props;
-import :baseanimatedtextureproxy;
-import :baseentity;
-import :util;
-import :particlemgr;
 import :precache;
-import :noopanimcontroller;
 import :achievements_and_stats_interface;
-import :sharedvar;
 import ks.game.mapentities_shared;
 import ks.game.shareddefs;
 import std;
+import std.compat;
 import ks.core.random;
 import ks.core.time;
 import ks.core.vprof;
@@ -66,7 +90,6 @@ import ks.tier1.interfaces;
 import ks.tier1.intrusive_ptr;
 import ks.tier1.registry;
 import ks.tier1.vector_ops;
-import :cstrike15.cs_player;
 import :cstrike15.cs_player_shared;
 import ks.game.gamemovement;
 import ks.core.types;
@@ -74,39 +97,28 @@ import ks.game.tempentity;
 import :entitydatainstantiator;
 import ks.math.aabb;
 
-class CDummyMaterialProxy : public IMaterialProxy
-{
-public:
-	CDummyMaterialProxy();
-	virtual ~CDummyMaterialProxy();
-	virtual bool Init( IMaterial *pMaterial, KeyValues *pKeyValues );
-	virtual void OnBind( void *pC_BaseEntity );
-	virtual void Release( void ) { delete this; }
-	virtual IMaterial *GetMaterial() { return nullptr; }
-};
 
 CDummyMaterialProxy::CDummyMaterialProxy()
 {
 	DevMsg( 1, "CDummyMaterialProxy::CDummyMaterialProxy()\n" );
 }
 
-CDummyMaterialProxy::~CDummyMaterialProxy()
+CDummyMaterialProxy::~CDummyMaterialProxy() noexcept
 {
 	DevMsg( 1, "CDummyMaterialProxy::~CDummyMaterialProxy()\n" );
 }
 
-bool CDummyMaterialProxy::Init( IMaterial *pMaterial, KeyValues *pKeyValues )
+bool CDummyMaterialProxy::Init_Impl( IMaterial *pMaterial, KeyValues *pKeyValues )
 {
 	DevMsg( 1, "CDummyMaterialProxy::Init( material = \"%s\" )\n", pMaterial->GetName() );
 	return true;
 }
 
-void CDummyMaterialProxy::OnBind( void *pC_BaseEntity )
+void CDummyMaterialProxy::OnBind_Impl( void *pC_BaseEntity )
 {
 	DevMsg( 1, "CDummyMaterialProxy::OnBind( %p )\n", pC_BaseEntity );
 }
 
-EXPOSE_MATERIAL_PROXY( CDummyMaterialProxy, Dummy );
 
 class CBaseEntity;
 
@@ -117,38 +129,6 @@ using namespace ::ks::reflect;
 //-----------------------------------------------------------------------------
 // A dynamic light, with the goofy hack needed for spotlights
 //-----------------------------------------------------------------------------
-class CDynamicLight : public CBaseEntity
-{
-	[[= ks::reflect::NetTable{ .name = "DT_DynamicLight" } ]]
-	static constexpr bool ks_class = true;
-
-public:
-	DECLARE_CLASS( CDynamicLight, CBaseEntity );
-	DECLARE_CLIENTCLASS();
-
-	CDynamicLight();
-
-public:
-	void	OnDataChanged(DataUpdateType_t updateType);
-	bool	ShouldDraw();
-	void	ClientThink( void );
-	void	Release( void );
-
-	[[= ks::reflect::Net{} ]] unsigned char	m_Flags;
-	[[= ks::reflect::Net{} ]] unsigned char	m_LightStyle;
-
-	[[= ks::reflect::Net{} ]] float	m_Radius;
-	[[= ks::reflect::Net{} ]] int		m_Exponent;
-	[[= ks::reflect::Net{} ]] float	m_InnerAngle;
-	[[= ks::reflect::Net{} ]] float	m_OuterAngle;
-	[[= ks::reflect::Net{} ]] float	m_SpotRadius;
-
-private:
-	dlight_t*	m_pDynamicLight;
-	dlight_t*	m_pSpotlightEnd;
-
-	inline bool ShouldBeElight() { return (m_Flags & DLIGHT_NO_WORLD_ILLUMINATION); }
-};
 
 IMPLEMENT_REFLECT_CLIENTCLASS( CDynamicLight, DT_DynamicLight, CDynamicLight )
 
@@ -162,20 +142,20 @@ CDynamicLight::CDynamicLight(void) : m_pSpotlightEnd(0), m_pDynamicLight(0)
 //------------------------------------------------------------------------------
 // Purpose :
 //------------------------------------------------------------------------------
-void CDynamicLight::OnDataChanged(DataUpdateType_t updateType)
+void CDynamicLight::OnDataChanged_Impl(DataUpdateType_t updateType)
 {
 	if ( updateType == DATA_UPDATE_CREATED )
 	{
 		SetNextClientThink(gpGlobals->curtime + 0.05);
 	}
 
-	BaseClass::OnDataChanged( updateType );
+	BaseClass::OnDataChanged_Impl( updateType );
 }
 
 //------------------------------------------------------------------------------
 // Purpose :
 //------------------------------------------------------------------------------
-bool CDynamicLight::ShouldDraw()
+bool CDynamicLight::ShouldDraw_Impl()
 {
 	return false;
 }
@@ -183,7 +163,7 @@ bool CDynamicLight::ShouldDraw()
 //------------------------------------------------------------------------------
 // Purpose : Disable drawing of this light when entity perishes
 //------------------------------------------------------------------------------
-void CDynamicLight::Release()
+void CDynamicLight::Release_Impl()
 {
 	if (m_pDynamicLight)
 	{
@@ -197,13 +177,13 @@ void CDynamicLight::Release()
 		m_pSpotlightEnd = 0;
 	}
 
-	BaseClass::Release();
+	BaseClass::Release_Impl();
 }
 
 //------------------------------------------------------------------------------
 // Purpose :
 //------------------------------------------------------------------------------
-void CDynamicLight::ClientThink(void)
+void CDynamicLight::ClientThink_Impl(void)
 {
 	Vector forward;
 	AngleVectors( GetAbsAngles(), &forward );
@@ -421,7 +401,7 @@ ConVar r_RainProfile( side_registry(), "r_RainProfile", "0", FCVAR_CHEAT, "Enabl
 ConVar r_RainDebugDuration( side_registry(), "r_RainDebugDuration", "0", FCVAR_CHEAT, "Shows rain tracelines for this many seconds (0 disables)" );
 
 //Precahce the effects
-PRECACHE_REGISTER_BEGIN( GLOBAL, PrecachePrecipitation )
+PRECACHE_REGISTER_BEGIN( CLIENTGLOBAL, PrecachePrecipitation )
 	PRECACHE( MATERIAL, "particle/rain" )
 	PRECACHE( MATERIAL, "particle/snow" )
 	PRECACHE( PARTICLE_SYSTEM, "rain_storm" )
@@ -451,7 +431,7 @@ CPrecipitationBlocker::CPrecipitationBlocker()
 	g_PrecipitationBlockers.push_back( this );
 }
 
-CPrecipitationBlocker::~CPrecipitationBlocker()
+CPrecipitationBlocker::~CPrecipitationBlocker() noexcept
 {
 	ks::erase_first( g_PrecipitationBlockers, this );
 }
@@ -480,7 +460,7 @@ static ConVar r_SnowOutsideRadius( side_registry(), "r_SnowOutsideRadius", "1024
 static ConVar r_SnowSpeedScale( side_registry(), "r_SnowSpeedScale", "1", FCVAR_CHEAT, "Snow." );
 static ConVar r_SnowPosScale( side_registry(), "r_SnowPosScale", "1", FCVAR_CHEAT, "Snow." );
 static ConVar r_SnowFallSpeed( side_registry(), "r_SnowFallSpeed", "1.5", FCVAR_CHEAT, "Snow fall speed scale." );
-static ConVar r_SnowWindScale( side_registry(), "r_SnowWindScale", "0.0035", FCVAR_CHEAT, "Snow." );
+ConVar r_SnowWindScale( side_registry(), "r_SnowWindScale", "0.0035", FCVAR_CHEAT, "Snow." );
 static ConVar r_SnowDebugBox( side_registry(), "r_SnowDebugBox", "0", FCVAR_CHEAT, "Snow Debug Boxes." );
 static ConVar r_SnowZoomOffset( side_registry(), "r_SnowZoomOffset", "384.0f", FCVAR_CHEAT, "Snow." );
 static ConVar r_SnowZoomRadius( side_registry(), "r_SnowZoomRadius", "512.0f", FCVAR_CHEAT, "Snow." );
@@ -506,7 +486,7 @@ void DrawPrecipitation()
 //-----------------------------------------------------------------------------
 // determines if a weather particle has hit something other than air
 //-----------------------------------------------------------------------------
-static bool IsInAir( const Vector& position )
+bool IsInAir( const Vector& position )
 {
 	int contents = enginetrace->GetPointContents( position ); 	
 	return (contents & CONTENTS_SOLID) == 0;
@@ -525,7 +505,7 @@ ConVar r_rainalphapow( side_registry(), "r_rainalphapow", "0.8", FCVAR_CHEAT );
 
 Vector CClient_Precipitation::s_WindVector;		// Stores the wind speed vector
 
-void CClient_Precipitation::OnDataChanged( DataUpdateType_t updateType )
+void CClient_Precipitation::OnDataChanged_Impl( DataUpdateType_t updateType )
 {
 	// Simulate every frame.
 	if ( updateType == DATA_UPDATE_CREATED )
@@ -539,10 +519,10 @@ void CClient_Precipitation::OnDataChanged( DataUpdateType_t updateType )
 
 	m_flDensity = RemapVal( GetRenderAlpha(), 0, 100, 0, 1 );
 
-	BaseClass::OnDataChanged( updateType );
+	BaseClass::OnDataChanged_Impl( updateType );
 }
 
-void CClient_Precipitation::ClientThink()
+void CClient_Precipitation::ClientThink_Impl()
 {
 	Simulate( gpGlobals->frametime );
 }
@@ -910,7 +890,7 @@ CClient_Precipitation::CClient_Precipitation() : m_Remainder(0.0f)
 	g_Precipitations.push_back( this );
 }
 
-CClient_Precipitation::~CClient_Precipitation()
+CClient_Precipitation::~CClient_Precipitation() noexcept
 {
 	ks::erase_first( g_Precipitations, this );
 	SnowFallManagerDestroy();
@@ -926,7 +906,7 @@ static constexpr auto RAIN_SPEED = 425.0f;
 static constexpr auto RAIN_TRACER_WIDTH = 0.35f;
 static constexpr auto SNOW_TRACER_WIDTH = 0.7f;
 
-void CClient_Precipitation::Precache( )
+void CClient_Precipitation::Precache_Impl( )
 {
 	if ( !m_MatHandle )
 	{
@@ -1074,7 +1054,7 @@ bool CClient_Precipitation::ComputeEmissionArea( Vector& origin, Vector2D& size,
 //-----------------------------------------------------------------------------
 AshDebrisEffect* AshDebrisEffect::Create( const char *pDebugName )
 {
-	return new AshDebrisEffect( pDebugName );
+	return StampParticleKind( new AshDebrisEffect( pDebugName ) );
 }
 
 //-----------------------------------------------------------------------------
@@ -1083,16 +1063,16 @@ AshDebrisEffect* AshDebrisEffect::Create( const char *pDebugName )
 //			timeDelta - 
 // Output : float
 //-----------------------------------------------------------------------------
-float AshDebrisEffect::UpdateAlpha( const SimpleParticle *pParticle )
+float AshDebrisEffect::UpdateAlpha_Impl( const SimpleParticle *pParticle )
 {
 	return ( ((float)pParticle->m_uchStartAlpha/255.0f) * std::sin( std::numbers::pi * (pParticle->m_flLifetime / pParticle->m_flDieTime) ) );
 }
 
 static constexpr auto ASH_PARTICLE_NOISE = 0x4;
 
-float AshDebrisEffect::UpdateRoll( SimpleParticle *pParticle, float timeDelta )
+float AshDebrisEffect::UpdateRoll_Impl( SimpleParticle *pParticle, float timeDelta )
 {
-	float flRoll = CSimpleEmitter::UpdateRoll(pParticle, timeDelta );
+	float flRoll = CSimpleEmitter::UpdateRoll_Impl(pParticle, timeDelta );
 
 	if ( pParticle->m_iFlags & ASH_PARTICLE_NOISE )
 	{
@@ -1746,74 +1726,11 @@ void CClient_Precipitation::ComputeWindVector( )
 
 CHandle<CClient_Precipitation> g_pPrecipHackEnt;
 
-class CPrecipHack : public CAutoGameSystemPerFrame
-{
-public:
-	explicit CPrecipHack( char const *name ) : CAutoGameSystemPerFrame( name )
-	{
-		m_bLevelInitted = false;
-	}
-
-	virtual void LevelInitPostEntity()
-	{
-		if ( r_RainHack.GetInt() )
-		{
-			CClient_Precipitation *pPrecipHackEnt = new CClient_Precipitation;
-			pPrecipHackEnt->InitializeAsClientEntity( nullptr, false );
-			g_pPrecipHackEnt = pPrecipHackEnt;
-		}
-		m_bLevelInitted = true;
-	}
-	
-	virtual void LevelShutdownPreEntity()
-	{
-		if ( r_RainHack.GetInt() && g_pPrecipHackEnt )
-		{
-			UTIL_Remove( g_pPrecipHackEnt );
-		}
-		m_bLevelInitted = false;
-	}
-
-	virtual void Update( float frametime )
-	{
-		// Handle changes to the cvar at runtime.
-		if ( m_bLevelInitted )
-		{
-			if ( r_RainHack.GetInt() && !g_pPrecipHackEnt )
-				LevelInitPostEntity();
-			else if ( !r_RainHack.GetInt() && g_pPrecipHackEnt )
-				LevelShutdownPreEntity();
-		}
-	}
-
-	bool m_bLevelInitted;
-};
 CPrecipHack g_PrecipHack( "CPrecipHack" );
 
 //-----------------------------------------------------------------------------
 // EnvWind - global wind info
 //-----------------------------------------------------------------------------
-class CEnvWind : public CBaseEntity
-{
-	[[= ks::reflect::NetTable{ .name = "DT_EnvWind" } ]]
-	static constexpr bool ks_class = true;
-
-public:
-	CEnvWind();
-
-	DECLARE_CLIENTCLASS();
-	DECLARE_CLASS( CEnvWind, CBaseEntity );
-
-	virtual void	OnDataChanged( DataUpdateType_t updateType );
-	virtual bool	ShouldDraw( void ) { return false; }
-
-	virtual void	ClientThink( );
-
-private:
-	CEnvWind( const CEnvWind & );
-
-	[[= ks::reflect::Net{} ]] CEnvWindShared m_EnvWindShared;
-};
 
 // Receive datatables
 IMPLEMENT_REFLECT_TABLE( CEnvWindShared, DT_EnvWindShared );
@@ -1827,7 +1744,7 @@ CEnvWind::CEnvWind()
 //-----------------------------------------------------------------------------
 // Post data update!
 //-----------------------------------------------------------------------------
-void CEnvWind::OnDataChanged( DataUpdateType_t updateType )
+void CEnvWind::OnDataChanged_Impl( DataUpdateType_t updateType )
 {
 	// Whenever we get an update, reset the entire state.
 	// Note that the fields have already been stored by the datatables,
@@ -1838,10 +1755,10 @@ void CEnvWind::OnDataChanged( DataUpdateType_t updateType )
 
 	SetNextClientThink(0.0f);
 
-	BaseClass::OnDataChanged( updateType );
+	BaseClass::OnDataChanged_Impl( updateType );
 }
 
-void CEnvWind::ClientThink( )
+void CEnvWind::ClientThink_Impl( )
 {
 	// Update the wind speed
 	float flNextThink = m_EnvWindShared.WindThink( gpGlobals->curtime );
@@ -1852,17 +1769,6 @@ void CEnvWind::ClientThink( )
 // EmberParticle
 //==================================================
 
-class CEmberEmitter : public CSimpleEmitter
-{
-public:
-	explicit 				CEmberEmitter( const char *pDebugName );
-	static ks::intrusive_ptr<CEmberEmitter>	Create( const char *pDebugName );
-	virtual void			UpdateVelocity( SimpleParticle *pParticle, float timeDelta );
-	virtual Vector			UpdateColor( const SimpleParticle *pParticle );
-
-private:
-							CEmberEmitter( const CEmberEmitter & );
-};
 
 //-----------------------------------------------------------------------------
 // Purpose: 
@@ -1875,10 +1781,10 @@ CEmberEmitter::CEmberEmitter( const char *pDebugName ) : CSimpleEmitter( pDebugN
 
 ks::intrusive_ptr<CEmberEmitter> CEmberEmitter::Create( const char *pDebugName )
 {
-	return new CEmberEmitter( pDebugName );
+	return StampParticleKind( new CEmberEmitter( pDebugName ) );
 }
 
-void CEmberEmitter::UpdateVelocity( SimpleParticle *pParticle, float timeDelta )
+void CEmberEmitter::UpdateVelocity_Impl( SimpleParticle *pParticle, float timeDelta )
 {
 	float	speed = VectorNormalize( pParticle->m_vecVelocity );
 	Vector	offset;
@@ -1899,7 +1805,7 @@ void CEmberEmitter::UpdateVelocity( SimpleParticle *pParticle, float timeDelta )
 // Input  : *pParticle - 
 //			timeDelta - 
 //-----------------------------------------------------------------------------
-Vector CEmberEmitter::UpdateColor( const SimpleParticle *pParticle )
+Vector CEmberEmitter::UpdateColor_Impl( const SimpleParticle *pParticle )
 {
 	Vector	color;
 	float	ramp = 1.0f - ( pParticle->m_flLifetime / pParticle->m_flDieTime );
@@ -1915,39 +1821,6 @@ Vector CEmberEmitter::UpdateColor( const SimpleParticle *pParticle )
 // CEmbers
 //==================================================
 
-class CEmbers : public CBaseEntity
-{
-	[[= ks::reflect::NetTable{ .name = "DT_Embers" } ]]
-	static constexpr bool ks_class = true;
-
-public:
-	DECLARE_CLIENTCLASS();
-	DECLARE_CLASS( CEmbers, CBaseEntity );
-
-					CEmbers();
-					~CEmbers();
-
-	void	Start( void );
-
-	virtual void	OnDataChanged( DataUpdateType_t updateType );
-	virtual bool	ShouldDraw( void );
-	virtual bool	Simulate( void );
-
-	//Server-side
-	[[= ks::reflect::Net{} ]] int		m_nDensity;
-	[[= ks::reflect::Net{} ]] int		m_nLifetime;
-	[[= ks::reflect::Net{} ]] int		m_nSpeed;
-	[[= ks::reflect::Net{} ]] bool	m_bEmit;
-
-protected:
-
-	void	SpawnEmber( void );
-
-	PMaterialHandle		m_hMaterial;
-	TimedEvent			m_tParticleSpawn;
-	ks::intrusive_ptr<CEmberEmitter> m_pEmitter;
-
-};
 
 //Receive datatable
 IMPLEMENT_REFLECT_CLIENTCLASS( CEmbers, DT_Embers, CEmbers )
@@ -1962,13 +1835,13 @@ CEmbers::CEmbers()
 	AddToEntityList(ENTITY_LIST_SIMULATE);
 }
 
-CEmbers::~CEmbers()
+CEmbers::~CEmbers() noexcept
 {
 }
 
-void CEmbers::OnDataChanged( DataUpdateType_t updateType )
+void CEmbers::OnDataChanged_Impl( DataUpdateType_t updateType )
 {
-	BaseClass::OnDataChanged( updateType );
+	BaseClass::OnDataChanged_Impl( updateType );
 
 	if ( updateType == DATA_UPDATE_CREATED )
 	{
@@ -1986,7 +1859,7 @@ void CEmbers::OnDataChanged( DataUpdateType_t updateType )
 // Purpose: 
 // Output : Returns true on success, false on failure.
 //-----------------------------------------------------------------------------
-bool CEmbers::ShouldDraw()
+bool CEmbers::ShouldDraw_Impl()
 {
 	return true;
 }
@@ -2005,7 +1878,7 @@ void CEmbers::Start( void )
 //-----------------------------------------------------------------------------
 // Purpose: 
 //-----------------------------------------------------------------------------
-bool CEmbers::Simulate( void ) 
+bool CEmbers::Simulate_Impl( void ) 
 {
 	if ( m_bEmit == false )
 		return false;
@@ -2073,36 +1946,6 @@ void CEmbers::SpawnEmber( void )
 // Quadratic spline beam effect 
 //-----------------------------------------------------------------------------
 
-class CQuadraticBeam : public CBaseEntity
-{
-	[[= ks::reflect::NetTable{ .name = "DT_QuadraticBeam" } ]]
-	static constexpr bool ks_class = true;
-
-public:
-	DECLARE_CLIENTCLASS();
-	DECLARE_CLASS( CQuadraticBeam, CBaseEntity );
-
-	//virtual void	OnDataChanged( DataUpdateType_t updateType );
-	virtual bool	ShouldDraw( void ) { return true; }
-	virtual int		DrawModel( int, const RenderableInstance_t &instance );
-
-	virtual void	GetRenderBounds( Vector& mins, Vector& maxs )
-	{
-		ClearBounds( mins, maxs );
-		AddPointToBounds( vec3_origin, mins, maxs );
-		AddPointToBounds( m_targetPosition, mins, maxs );
-		AddPointToBounds( m_controlPosition, mins, maxs );
-		mins -= GetRenderOrigin();
-		maxs -= GetRenderOrigin();
-	}
-
-protected:
-
-	[[= ks::reflect::Net{} ]] Vector		m_targetPosition;
-	[[= ks::reflect::Net{} ]] Vector		m_controlPosition;
-	[[= ks::reflect::Net{} ]] float		m_scrollRate;
-	[[= ks::reflect::Net{} ]] float		m_flWidth;
-};
 
 //Receive datatable
 IMPLEMENT_REFLECT_CLIENTCLASS( CQuadraticBeam, DT_QuadraticBeam, CEnvQuadraticBeam )
@@ -2112,7 +1955,7 @@ Vector Color24ToVector( const color24 &color )
 	return Vector( color.r * (1.0/255.0f), color.g * (1.0/255.0f), color.b * (1.0/255.0f) );
 }
 
-int	CQuadraticBeam::DrawModel( int, const RenderableInstance_t &instance )
+int	CQuadraticBeam::DrawModel_Impl( int, const RenderableInstance_t &instance )
 {
 	Draw_SetSpriteTexture( GetModel(), 0, GetRenderMode() );
 	Vector color = Color24ToVector( GetRenderColor() );
@@ -2122,157 +1965,9 @@ int	CQuadraticBeam::DrawModel( int, const RenderableInstance_t &instance )
 
 //-----------------------------------------------------------------------------
 //-----------------------------------------------------------------------------
-class SnowFallEffect : public CSimpleEmitter
-{
-public:
-
-	explicit SnowFallEffect( const char *pDebugName ) : CSimpleEmitter( pDebugName ) {}
-	static SnowFallEffect* Create( const char *pDebugName )
-	{
-		return new SnowFallEffect( pDebugName );
-	}
-
-	void UpdateVelocity( SimpleParticle *pParticle, float timeDelta )
-	{
-		float flSpeed = VectorNormalize( pParticle->m_vecVelocity );
-		flSpeed -= timeDelta;
-
-		int randomVelocityValue = RandomInt( 0, 65536 );
-		float velX = ((128 - (randomVelocityValue / 256)) / 128.0f) * 0.025f;
-		float velY = ((128 - (randomVelocityValue % 256)) / 128.0f) * 0.025f;
-		VectorNormalize( pParticle->m_vecVelocity );
-
-		pParticle->m_vecVelocity.x += velX;
-		pParticle->m_vecVelocity.y += velY;
-
-		VectorNormalize( pParticle->m_vecVelocity );
-
-		pParticle->m_vecVelocity *= flSpeed;
-
-		Vector vecWindVelocity;
-		GetWindspeedAtTime( gpGlobals->curtime, vecWindVelocity );
-		pParticle->m_vecVelocity += ( vecWindVelocity * r_SnowWindScale.GetFloat() );
-	}
-
-	void SimulateParticles( CParticleSimulateIterator *pIterator )
-	{
-		float timeDelta = pIterator->GetTimeDelta();
-	
-		SimpleParticle *pParticle = (SimpleParticle*)pIterator->GetFirst();
-		while ( pParticle )
-		{
-			//Update velocity
-			UpdateVelocity( pParticle, timeDelta );
-			pParticle->m_Pos += pParticle->m_vecVelocity * timeDelta;
-
-			//Should this particle die?
-			pParticle->m_flLifetime += timeDelta;
-			UpdateRoll( pParticle, timeDelta );
-
-			if ( pParticle->m_flLifetime >= pParticle->m_flDieTime )
-			{
-				pIterator->RemoveParticle( pParticle );
-			}
-			else if ( !IsInAir( pParticle->m_Pos ) )
-			{
-				pIterator->RemoveParticle( pParticle );
-			}
-
-			pParticle = (SimpleParticle*)pIterator->GetNext();
-		}
-	}
-
-	int	GetParticleCount( void )
-	{	
-		return GetBinding().GetNumActiveParticles(); 
-	}
-
-	void SetBounds( const Vector &vecMin, const Vector &vecMax )
-	{
-		GetBinding().SetBBox( vecMin, vecMax, true );
-	}
-
-	RenderableTranslucencyType_t ComputeTranslucencyType( void ) { return RENDERABLE_IS_OPAQUE; }
-
-private:
-	SnowFallEffect( const SnowFallEffect & );
-};
 
 //-----------------------------------------------------------------------------
 //-----------------------------------------------------------------------------
-class CSnowFallManager : public CBaseEntity
-{
-public:
-
-	CSnowFallManager();
-	~CSnowFallManager();
-
-	bool CreateEmitter( void );
-
-	void SpawnClientEntity( void );
-	void ClientThink();
-
-	void AddSnowFallEntity( CClient_Precipitation *pSnowEntity );
-
-	// Snow Effect
-	enum
-	{
-		SNOWFALL_NONE = 0,
-		SNOWFALL_AROUND_PLAYER,
-		SNOWFALL_IN_ENTITY,
-	};
-
-	RenderableTranslucencyType_t ComputeTranslucencyType( void ) { return RENDERABLE_IS_OPAQUE; }
-	void	SetSplitScreenPlayerSlot( int nSlot );
-
-private:
-	bool CreateSnowFallEmitter( void );
-	void CreateSnowFall( void );
-	void CreateSnowFallParticles( float flCurrentTime, float flRadius, const Vector &vecEyePos, const Vector &vecForward, float flZoomScale, CBasePlayer *pLocalPlayer );
-	void CreateOutsideVolumeSnowParticles( float flCurrentTime, float flRadius, float flZoomScale, CBasePlayer *pLocalPlayer );
-	void CreateInsideVolumeSnowParticles( float flCurrentTime, float flRadius, const Vector &vecEyePos, const Vector &vecForward, float flZoomScale, CBasePlayer *pLocalPlayer );
-	void CreateSnowParticlesSphere( float flRadius, CBasePlayer *pLocalPlayer );
-	void CreateSnowParticlesRay( float flRadius, const Vector &vecEyePos, const Vector &vecForward, CBasePlayer *pLocalPlayer );
-	void CreateSnowFallParticle( const Vector &vecParticleSpawn, int iBBox, CBasePlayer *pLocalPlayer );
-
-	int StandingInSnowVolume( Vector &vecPoint );
-	void FindSnowVolumes( Vector const &vecCenter, float flRadius, Vector const &vecEyePos, Vector const &vecForward );
-
-	void UpdateBounds( const Vector &vecSnowMin, const Vector &vecSnowMax );
-
-private:
-
-	enum { MAX_SNOW_PARTICLES = 500 };
-	enum { MAX_SNOW_LIST = 32 };
-
-	TimedEvent						m_tSnowFallParticleTimer;
-	TimedEvent						m_tSnowFallParticleTraceTimer;
-
-	int								m_iSnowFallArea;
-	ks::intrusive_ptr<SnowFallEffect>		m_pSnowFallEmitter;
-	Vector							m_vecSnowFallEmitOrigin;
-	float							m_flSnowRadius;
-
-	Vector							m_vecMin;
-	Vector							m_vecMax;
-
-	int								m_nActiveSnowCount;
-	int								m_aActiveSnow[MAX_SNOW_LIST];
-
-	bool							m_bRayParticles;
-
-	struct SnowFall_t
-	{
-		PMaterialHandle				m_hMaterial;
-		CClient_Precipitation		*m_pEntity;
-		ks::intrusive_ptr<SnowFallEffect>	m_pEffect;
-		Vector						m_vecMin;
-		Vector						m_vecMax;
-	};
-
-	std::vector< SnowFall_t >		m_aSnow;
-	int								m_nSplitScreenPlayerSlot;
-};
 
 //-----------------------------------------------------------------------------
 // Purpose: 
@@ -2293,7 +1988,7 @@ CSnowFallManager::CSnowFallManager( void )
 //-----------------------------------------------------------------------------
 // Purpose: 
 //-----------------------------------------------------------------------------
-CSnowFallManager::~CSnowFallManager( void )
+CSnowFallManager::~CSnowFallManager() noexcept
 {
 	m_aSnow.clear(); m_aSnow.shrink_to_fit();
 }
@@ -2310,7 +2005,7 @@ bool CSnowFallManager::CreateEmitter( void )
 //-----------------------------------------------------------------------------
 // Purpose: 
 //-----------------------------------------------------------------------------
-void CSnowFallManager::SpawnClientEntity( void )
+void CSnowFallManager::SpawnClientEntity_Impl( void )
 {
 	m_tSnowFallParticleTimer.Init( 500 );
 	m_tSnowFallParticleTraceTimer.Init( 6 );
@@ -2341,7 +2036,7 @@ void CSnowFallManager::SetSplitScreenPlayerSlot( int nSlot )
 //-----------------------------------------------------------------------------
 // Purpose: 
 //-----------------------------------------------------------------------------
-void CSnowFallManager::ClientThink( void )
+void CSnowFallManager::ClientThink_Impl( void )
 {
 	if ( !IsValidSplitScreenSlot( m_nSplitScreenPlayerSlot ) )
 		return;
@@ -2829,7 +2524,7 @@ bool SnowFallManagerCreate( CClient_Precipitation *pSnowEntity )
 		{
 			ACTIVE_SPLITSCREEN_PLAYER_GUARD( i );
 
-			s_pSnowFallMgr[ i ] = new CSnowFallManager();
+			s_pSnowFallMgr[ i ] = NewEntity< CSnowFallManager >(  );
 			if ( !s_pSnowFallMgr[ i ] )
 			{
 				bret = false;
@@ -2870,63 +2565,27 @@ using namespace ::ks::reflect;
 //-----------------------------------------------------------------------------
 // Client-server neutral effects interface
 //-----------------------------------------------------------------------------
-class CEffectsClient : public IEffects
+
+bool CEffectsClient::SuppressTE( CRecipientFilter& filter )
 {
-public:
-	CEffectsClient();
-	virtual ~CEffectsClient();
+	if ( !CanPredict() )
+		return true;
 
-	// Members of the IEffect interface
-	virtual void Beam( const Vector &Start, const Vector &End, int nModelIndex, 
-		int nHaloIndex, unsigned char frameStart, unsigned char frameRate,
-		float flLife, unsigned char width, unsigned char endWidth, unsigned char fadeLength, 
-		unsigned char noise, unsigned char red, unsigned char green,
-		unsigned char blue, unsigned char brightness, unsigned char speed);
-	virtual void Smoke( const Vector &origin, int modelIndex, float scale, float framerate );
-	virtual void Sparks( const Vector &position, int nMagnitude = 1, int nTrailLength = 1, const Vector *pvecDir = nullptr );
-	virtual void Dust( const Vector &pos, const Vector &dir, float size, float speed );
-	virtual void MuzzleFlash( const Vector &origin, const QAngle &angles, float fScale, int type );
-	virtual void MetalSparks( const Vector &position, const Vector &direction ); 
-	virtual void EnergySplash( const Vector &position, const Vector &direction, bool bExplosive = false );
-	virtual void Ricochet( const Vector &position, const Vector &direction );
-
-	// FIXME: Should these methods remain in this interface? Or go in some 
-	// other client-server neutral interface?
-	virtual float Time();
-	virtual bool IsServer();
-	virtual void SuppressEffectsSounds( bool bSuppress );
-
-private:
-	//-----------------------------------------------------------------------------
-	// Purpose: Returning true means don't even call TE func
-	// Input  : filter - 
-	//			*suppress_host - 
-	// Output : static bool
-	//-----------------------------------------------------------------------------
-	bool SuppressTE( CRecipientFilter& filter )
+	if ( !filter.GetRecipientCount() )
 	{
-		if ( !CanPredict() )
-			return true;
-
-		if ( !filter.GetRecipientCount() )
-		{
-			// Suppress it
-			return true;
-		}
-
-		// There's at least one recipient
-		return false;
+		// Suppress it
+		return true;
 	}
 
-	bool m_bSuppressSound;
-};
+	// There's at least one recipient
+	return false;
+}
 
 //-----------------------------------------------------------------------------
 // Client-server neutral effects interface accessor
 //-----------------------------------------------------------------------------
 static CEffectsClient s_EffectClient;
-static InterfaceReg s_Reg_CEffectsClient_IEffects( side_registry(), []() -> void * { return static_cast<IEffects *>( &s_EffectClient ); }, IEFFECTS_INTERFACE_VERSION );;
-IEffects *g_pEffects = &s_EffectClient;
+CEffectsClient *g_pEffects = &s_EffectClient;
 
 ConVar r_decals( side_registry(), "r_decals", "2048" );
 
@@ -2938,7 +2597,7 @@ CEffectsClient::CEffectsClient()
 	m_bSuppressSound = false;
 }
 
-CEffectsClient::~CEffectsClient()
+CEffectsClient::~CEffectsClient() noexcept
 {
 }
 
@@ -3089,7 +2748,7 @@ using namespace ::ks::reflect;
 
 ConVar cl_portal_use_new_dissolve( side_registry(), "cl_portal_use_new_dissolve", "1", FCVAR_CHEAT, "Use new dissolve effect" );
 
-PRECACHE_REGISTER_BEGIN( GLOBAL, PrecacheEffectBuild )
+PRECACHE_REGISTER_BEGIN( CLIENTGLOBAL, PrecacheEffectBuild )
 PRECACHE( MATERIAL,"effects/tesla_glow_noz" )
 PRECACHE( MATERIAL,"effects/spark" )
 PRECACHE( MATERIAL,"effects/combinemuzzle2" )
@@ -3114,10 +2773,12 @@ CEntityDissolve::CEntityDissolve( void )
 	m_bCoreExplode = false;
 }
 
+CEntityDissolve::~CEntityDissolve() noexcept = default;
+
 //-----------------------------------------------------------------------------
 // Purpose: 
 //-----------------------------------------------------------------------------
-void CEntityDissolve::GetRenderBounds( Vector& theMins, Vector& theMaxs )
+void CEntityDissolve::GetRenderBounds_Impl( Vector& theMins, Vector& theMaxs )
 {
 	if ( GetMoveParent() )
 	{
@@ -3133,9 +2794,9 @@ void CEntityDissolve::GetRenderBounds( Vector& theMins, Vector& theMaxs )
 //-----------------------------------------------------------------------------
 // On data changed
 //-----------------------------------------------------------------------------
-void CEntityDissolve::OnDataChanged( DataUpdateType_t updateType )
+void CEntityDissolve::OnDataChanged_Impl( DataUpdateType_t updateType )
 {
-	BaseClass::OnDataChanged( updateType );
+	BaseClass::OnDataChanged_Impl( updateType );
 	if ( updateType == DATA_UPDATE_CREATED )
 	{
 		m_flNextSparkTime = m_flStartTime;
@@ -3148,7 +2809,7 @@ void CEntityDissolve::OnDataChanged( DataUpdateType_t updateType )
 //-----------------------------------------------------------------------------
 // Cleanup
 //-----------------------------------------------------------------------------
-void CEntityDissolve::UpdateOnRemove( void )
+void CEntityDissolve::UpdateOnRemove_Impl( void )
 {
 	if ( m_pController )
 	{
@@ -3156,7 +2817,7 @@ void CEntityDissolve::UpdateOnRemove( void )
 		m_pController = nullptr;
 	}
 
-	BaseClass::UpdateOnRemove();
+	BaseClass::UpdateOnRemove_Impl();
 }
 
 //------------------------------------------------------------------------------
@@ -3557,7 +3218,7 @@ float CEntityDissolve::GetModelFadeOutPercentage( void )
 //-----------------------------------------------------------------------------
 // Purpose: 
 //-----------------------------------------------------------------------------
-void CEntityDissolve::ClientThink( void )
+void CEntityDissolve::ClientThink_Impl( void )
 {
 	CBaseAnimating *pAnimating = GetMoveParent() ? GetMoveParent()->GetBaseAnimating() : nullptr;
 	if (!pAnimating)
@@ -3611,7 +3272,7 @@ void CEntityDissolve::ClientThink( void )
 		{
 			Release();
 
-			CClientRagdoll *pRagdoll = dynamic_cast <CClientRagdoll *> ( pAnimating );
+			CClientRagdoll *pRagdoll = entity_cast<CClientRagdoll>( pAnimating );
 
 			if ( pRagdoll )
 			{
@@ -3626,7 +3287,7 @@ void CEntityDissolve::ClientThink( void )
 // Input  : flags - 
 // Output : int
 //-----------------------------------------------------------------------------
-int CEntityDissolve::DrawModel( int flags, const RenderableInstance_t &instance )
+int CEntityDissolve::DrawModel_Impl( int flags, const RenderableInstance_t &instance )
 {
 	if ( !cl_portal_use_new_dissolve.GetBool() )
 	{
@@ -3854,7 +3515,7 @@ CEntityFlame::CEntityFlame( void ) : m_hEffect( nullptr )
 //-----------------------------------------------------------------------------
 // Purpose: 
 //-----------------------------------------------------------------------------
-CEntityFlame::~CEntityFlame( void )
+CEntityFlame::~CEntityFlame() noexcept
 {
 	StopEffect();
 }
@@ -3883,10 +3544,10 @@ void CEntityFlame::StopEffect( void )
 //-----------------------------------------------------------------------------
 // Purpose: 
 //-----------------------------------------------------------------------------
-void CEntityFlame::UpdateOnRemove( void )
+void CEntityFlame::UpdateOnRemove_Impl( void )
 {
 	StopEffect();
-	BaseClass::UpdateOnRemove();
+	BaseClass::UpdateOnRemove_Impl();
 }
 
 void CEntityFlame::CreateEffect( void )
@@ -3918,7 +3579,7 @@ void CEntityFlame::CreateEffect( void )
 //-----------------------------------------------------------------------------
 // Purpose: 
 //-----------------------------------------------------------------------------
-void CEntityFlame::OnDataChanged( DataUpdateType_t updateType )
+void CEntityFlame::OnDataChanged_Impl( DataUpdateType_t updateType )
 {
 	if ( updateType == DATA_UPDATE_CREATED )
 	{
@@ -3935,13 +3596,13 @@ void CEntityFlame::OnDataChanged( DataUpdateType_t updateType )
 		}
 	}
 
-	BaseClass::OnDataChanged( updateType );
+	BaseClass::OnDataChanged_Impl( updateType );
 }
 
 //-----------------------------------------------------------------------------
 // Purpose: 
 //-----------------------------------------------------------------------------
-bool CEntityFlame::Simulate( void )
+bool CEntityFlame::Simulate_Impl( void )
 {
 	if ( gpGlobals->frametime <= 0.0f )
 		return true;
@@ -3952,7 +3613,7 @@ bool CEntityFlame::Simulate( void )
 //-----------------------------------------------------------------------------
 // Purpose: 
 //-----------------------------------------------------------------------------
-void CEntityFlame::ClientThink( void )
+void CEntityFlame::ClientThink_Impl( void )
 {
 	StopEffect();
 	Release();
@@ -3966,7 +3627,7 @@ ConVar cl_blobulator_freezing_max_metaball_radius( side_registry(), "cl_blobulat
 												  "12.0", 
 												  FCVAR_NONE, "Setting this can create more complex surfaces on large hitboxes at the cost of performance.", true, 12.0f, true, 100.0f );
 
-//PRECACHE_REGISTER_BEGIN( GLOBAL, PrecacheEffectFreezing )
+//PRECACHE_REGISTER_BEGIN( CLIENTGLOBAL, PrecacheEffectFreezing )
 //	PRECACHE( MATERIAL,"effects/tesla_glow_noz" )
 //	PRECACHE( MATERIAL,"effects/spark" )
 //	PRECACHE( MATERIAL,"effects/combinemuzzle2" )
@@ -3980,7 +3641,7 @@ IMPLEMENT_REFLECT_CLIENTCLASS( CEntityFreezing, DT_EntityFreezing, CEntityFreezi
 //-----------------------------------------------------------------------------
 // Purpose: 
 //-----------------------------------------------------------------------------
-void CEntityFreezing::GetRenderBounds( Vector& theMins, Vector& theMaxs )
+void CEntityFreezing::GetRenderBounds_Impl( Vector& theMins, Vector& theMaxs )
 {
 	if ( GetMoveParent() )
 	{
@@ -3996,7 +3657,7 @@ void CEntityFreezing::GetRenderBounds( Vector& theMins, Vector& theMaxs )
 //-----------------------------------------------------------------------------
 // Yes we bloody are
 //-----------------------------------------------------------------------------
-RenderableTranslucencyType_t CEntityFreezing::ComputeTranslucencyType( )
+RenderableTranslucencyType_t CEntityFreezing::ComputeTranslucencyType_Impl( )
 {
 	return RENDERABLE_IS_TRANSLUCENT;
 }
@@ -4004,9 +3665,9 @@ RenderableTranslucencyType_t CEntityFreezing::ComputeTranslucencyType( )
 //-----------------------------------------------------------------------------
 // On data changed
 //-----------------------------------------------------------------------------
-void CEntityFreezing::OnDataChanged( DataUpdateType_t updateType )
+void CEntityFreezing::OnDataChanged_Impl( DataUpdateType_t updateType )
 {
-	BaseClass::OnDataChanged( updateType );
+	BaseClass::OnDataChanged_Impl( updateType );
 	if ( updateType == DATA_UPDATE_CREATED )
 	{
 		SetNextClientThink( CLIENT_THINK_ALWAYS );
@@ -4016,7 +3677,7 @@ void CEntityFreezing::OnDataChanged( DataUpdateType_t updateType )
 //-----------------------------------------------------------------------------
 // Purpose: 
 //-----------------------------------------------------------------------------
-void CEntityFreezing::ClientThink( void )
+void CEntityFreezing::ClientThink_Impl( void )
 {
 	//CBaseAnimating *pAnimating = GetMoveParent() ? GetMoveParent()->GetBaseAnimating() : NULL;
 	//if (!pAnimating)
@@ -4036,7 +3697,7 @@ void CEntityFreezing::ClientThink( void )
 // Input  : flags - 
 // Output : int
 //-----------------------------------------------------------------------------
-int CEntityFreezing::DrawModel( int flags, const RenderableInstance_t &instance )
+int CEntityFreezing::DrawModel_Impl( int flags, const RenderableInstance_t &instance )
 {
 #ifdef USE_BLOBULATOR
 
@@ -4218,14 +3879,14 @@ void CEntInfo::ClearLinks()
 	m_pPrev = m_pNext = this;
 }
 
-CBaseEntityList::CEntInfoList::CEntInfoList()
+CClientEntityList::CEntInfoList::CEntInfoList()
 {
 	m_pHead = nullptr;
 	m_pTail = nullptr;
 }
 
 // NOTE: Cut from UtlFixedLinkedList<>, UNDONE: Find a way to share this code
-void CBaseEntityList::CEntInfoList::LinkBefore( CEntInfo *pBefore, CEntInfo *pElement )
+void CClientEntityList::CEntInfoList::LinkBefore( CEntInfo *pBefore, CEntInfo *pElement )
 {
 	contract_assert( pElement );
 	
@@ -4260,7 +3921,7 @@ void CBaseEntityList::CEntInfoList::LinkBefore( CEntInfo *pBefore, CEntInfo *pEl
 	}
 }
 
-void CBaseEntityList::CEntInfoList::LinkAfter( CEntInfo *pAfter, CEntInfo *pElement )
+void CClientEntityList::CEntInfoList::LinkAfter( CEntInfo *pAfter, CEntInfo *pElement )
 {
 	contract_assert( pElement );
 	
@@ -4295,7 +3956,7 @@ void CBaseEntityList::CEntInfoList::LinkAfter( CEntInfo *pAfter, CEntInfo *pElem
 	}
 }
 
-void CBaseEntityList::CEntInfoList::Unlink( CEntInfo *pElement )
+void CClientEntityList::CEntInfoList::Unlink( CEntInfo *pElement )
 {
 	if (IsInList(pElement))
 	{
@@ -4327,12 +3988,12 @@ void CBaseEntityList::CEntInfoList::Unlink( CEntInfo *pElement )
 	}
 }
 
-bool CBaseEntityList::CEntInfoList::IsInList( CEntInfo *pElement )
+bool CClientEntityList::CEntInfoList::IsInList( CEntInfo *pElement )
 {
 	return pElement->m_pPrev != pElement;
 }
 
-CBaseEntityList::CBaseEntityList()
+void CClientEntityList::InitEntInfos()
 {
 	// These are not in any list (yet)
 	int i;
@@ -4352,7 +4013,7 @@ CBaseEntityList::CBaseEntityList()
 	}
 }
 
-CBaseEntityList::~CBaseEntityList()
+void CClientEntityList::RemoveAllEntInfos()
 {
 	CEntInfo *pList = m_activeList.Head();
 
@@ -4364,19 +4025,19 @@ CBaseEntityList::~CBaseEntityList()
 	}
 }
 
-CBaseHandle CBaseEntityList::AddNetworkableEntity( IHandleEntity *pEnt, int index, int iForcedSerialNum )
+CBaseHandle CClientEntityList::AddNetworkableEntity( IHandleEntity *pEnt, int index, int iForcedSerialNum )
 {
 	contract_assert( index >= 0 && index < MAX_EDICTS );
 	return AddEntityAtSlot( pEnt, index, iForcedSerialNum );
 }
 
-CBaseHandle CBaseEntityList::AddNonNetworkableEntity( IHandleEntity *pEnt )
+CBaseHandle CClientEntityList::AddNonNetworkableEntity( IHandleEntity *pEnt )
 {
 	// Find a slot for it.
 	CEntInfo *pSlot = m_freeNonNetworkableList.Head();
 	if ( !pSlot )
 	{
-		Warning( "CBaseEntityList::AddNonNetworkableEntity: no free slots!\n" );
+		Warning( "CClientEntityList::AddNonNetworkableEntity: no free slots!\n" );
 		contract_assert( 0 );
 		return CBaseHandle();
 	}
@@ -4388,12 +4049,12 @@ CBaseHandle CBaseEntityList::AddNonNetworkableEntity( IHandleEntity *pEnt )
 	return AddEntityAtSlot( pEnt, iSlot, -1 );
 }
 
-void CBaseEntityList::RemoveEntity( CBaseHandle handle )
+void CClientEntityList::RemoveEntity( CBaseHandle handle )
 {
 	RemoveEntityAtSlot( handle.GetEntryIndex() );
 }
 
-CBaseHandle CBaseEntityList::AddEntityAtSlot( IHandleEntity *pEnt, int iSlot, int iForcedSerialNum )
+CBaseHandle CClientEntityList::AddEntityAtSlot( IHandleEntity *pEnt, int iSlot, int iForcedSerialNum )
 {
 	// Init the CSerialEntity.
 	CEntInfo *pSlot = &m_EntPtrArray[iSlot];
@@ -4414,12 +4075,12 @@ CBaseHandle CBaseEntityList::AddEntityAtSlot( IHandleEntity *pEnt, int iSlot, in
 	// Tell the entity to store its handle.
 	pEnt->SetRefEHandle( retVal );
 
-	// Notify any derived class.
+	// Notify the list.
 	OnAddEntity( pEnt, retVal );
 	return retVal;
 }
 
-void CBaseEntityList::RemoveEntityAtSlot( int iSlot )
+void CClientEntityList::RemoveEntityAtSlot( int iSlot )
 {
 	contract_assert( iSlot >= 0 && iSlot < NUM_ENT_ENTRIES );
 
@@ -4429,7 +4090,7 @@ void CBaseEntityList::RemoveEntityAtSlot( int iSlot )
 	{
 		pInfo->m_pEntity->SetRefEHandle( INVALID_EHANDLE );
 
-		// Notify the derived class that we're about to remove this entity.
+		// Notify the list that we're about to remove this entity.
 		OnRemoveEntity( pInfo->m_pEntity, CBaseHandle( iSlot, pInfo->m_SerialNumber ) );
 
 		// Increment the serial # so ehandles go invalid.
@@ -4446,15 +4107,7 @@ void CBaseEntityList::RemoveEntityAtSlot( int iSlot )
 	}
 }
 
-void CBaseEntityList::OnAddEntity( IHandleEntity *pEnt, CBaseHandle handle )
-{
-}
-
-void CBaseEntityList::OnRemoveEntity( IHandleEntity *pEnt, CBaseHandle handle )
-{
-}
-
-int CBaseEntityList::GetEntInfoIndex( const CEntInfo *pEntInfo ) const
+int CClientEntityList::GetEntInfoIndex( const CEntInfo *pEntInfo ) const
 {
 	contract_assert( pEntInfo );
 	int index = (int)(pEntInfo - m_EntPtrArray);
@@ -4462,7 +4115,7 @@ int CBaseEntityList::GetEntInfoIndex( const CEntInfo *pEntInfo ) const
 	return index;
 }
 
-CBaseHandle CBaseEntityList::GetNetworkableHandle( int iEntity ) const
+CBaseHandle CClientEntityList::GetNetworkableHandle( int iEntity ) const
 {
 	contract_assert( iEntity >= 0 && iEntity < MAX_EDICTS );
 	if ( m_EntPtrArray[iEntity].m_pEntity )
@@ -4471,7 +4124,7 @@ CBaseHandle CBaseEntityList::GetNetworkableHandle( int iEntity ) const
 		return CBaseHandle();
 }
 
-IHandleEntity* CBaseEntityList::LookupEntity( const CBaseHandle &handle ) const
+IHandleEntity* CClientEntityList::LookupEntity( const CBaseHandle &handle ) const
 {
 	if ( !handle.IsValid() )
 		return nullptr;
@@ -4492,7 +4145,7 @@ IHandleEntity* CBaseEntityList::LookupEntity( const CBaseHandle &handle ) const
 		return nullptr;
 }
 
-IHandleEntity* CBaseEntityList::LookupEntityByNetworkIndex( int edictIndex ) const
+IHandleEntity* CClientEntityList::LookupEntityByNetworkIndex( int edictIndex ) const
 {
 	// (Legacy support).
 	if ( edictIndex < 0 )
@@ -4502,7 +4155,7 @@ IHandleEntity* CBaseEntityList::LookupEntityByNetworkIndex( int edictIndex ) con
 	return m_EntPtrArray[edictIndex].m_pEntity;
 }
 
-CBaseHandle CBaseEntityList::FirstHandle() const
+CBaseHandle CClientEntityList::FirstHandle() const
 {
 	if ( !m_activeList.Head() )
 		return INVALID_EHANDLE;
@@ -4511,7 +4164,7 @@ CBaseHandle CBaseEntityList::FirstHandle() const
 	return CBaseHandle( index, m_EntPtrArray[index].m_SerialNumber );
 }
 
-CBaseHandle CBaseEntityList::NextHandle( CBaseHandle hEnt ) const
+CBaseHandle CClientEntityList::NextHandle( CBaseHandle hEnt ) const
 {
 	int iSlot = hEnt.GetEntryIndex();
 	CEntInfo *pNext = m_EntPtrArray[iSlot].m_pNext;
@@ -4523,33 +4176,33 @@ CBaseHandle CBaseEntityList::NextHandle( CBaseHandle hEnt ) const
 	return CBaseHandle( index, m_EntPtrArray[index].m_SerialNumber );
 }
 
-CBaseHandle CBaseEntityList::InvalidHandle()
+CBaseHandle CClientEntityList::InvalidHandle()
 {
 	return INVALID_EHANDLE;
 }
 
-const CEntInfo *CBaseEntityList::FirstEntInfo() const
+const CEntInfo *CClientEntityList::FirstEntInfo() const
 {
 	return m_activeList.Head();
 }
 
-const CEntInfo *CBaseEntityList::NextEntInfo( const CEntInfo *pInfo ) const
+const CEntInfo *CClientEntityList::NextEntInfo( const CEntInfo *pInfo ) const
 {
 	return pInfo->m_pNext;
 }
 
-const CEntInfo *CBaseEntityList::GetEntInfoPtr( const CBaseHandle &hEnt ) const
+const CEntInfo *CClientEntityList::GetEntInfoPtr( const CBaseHandle &hEnt ) const
 {
 	int iSlot = hEnt.GetEntryIndex();
 	return &m_EntPtrArray[iSlot];
 }
 
-const CEntInfo *CBaseEntityList::GetEntInfoPtrByIndex( int index ) const
+const CEntInfo *CClientEntityList::GetEntInfoPtrByIndex( int index ) const
 {
 	return &m_EntPtrArray[index];
 }
 
-void CBaseEntityList::ForceEntSerialNumber( int iEntIndex, int iSerialNumber )
+void CClientEntityList::ForceEntSerialNumber( int iEntIndex, int iSerialNumber )
 {
 	m_EntPtrArray[iEntIndex].m_SerialNumber = iSerialNumber;
 }
@@ -4562,246 +4215,19 @@ using namespace ::ks::reflect;
 
 // identifier was truncated to '255' characters in the debug information
 
-class CEntityOriginMaterialProxy : public CEntityMaterialProxy
-{
-public:
-	CEntityOriginMaterialProxy()
-	{
-		m_pMaterial = nullptr;
-		m_pOriginVar = nullptr;
-	}
-	virtual ~CEntityOriginMaterialProxy()
-	{
-	}
-	virtual bool Init( IMaterial *pMaterial, KeyValues *pKeyValues )
-	{
-		m_pMaterial = pMaterial;
-		bool found;
-		m_pOriginVar = m_pMaterial->FindVar( "$entityorigin", &found );
-		if( !found )
-		{
-			m_pOriginVar = nullptr;
-			return false;
-		}
-		return true;
-	}
-	virtual void OnBind( CBaseEntity *pC_BaseEntity )
-	{
-		const Vector &origin = pC_BaseEntity->GetAbsOrigin();
-		m_pOriginVar->SetVecValue( origin.x, origin.y, origin.z );
-	}
 
-	virtual IMaterial *GetMaterial()
-	{
-		return m_pMaterial;
-	}
 
-protected:
-	IMaterial *m_pMaterial;
-	IMaterialVar *m_pOriginVar;
-};
-
-EXPOSE_MATERIAL_PROXY( CEntityOriginMaterialProxy, EntityOrigin );
-
-/*
-extern std::vector< EHANDLE > g_SmokeGrenadeHandles;
-
-static constexpr auto SMOKE_PROXY_RADIUS_SQUARED = 30000; //approx smoke radius ^2
 ConVar cl_debug_smoke_proxy( side_registry(), "cl_debug_smoke_proxy", "0", FCVAR_CHEAT );
-class CSmokeOriginMaterialProxy : public CEntityMaterialProxy
-{
-public:
-	CSmokeOriginMaterialProxy()
-	{
-		m_pMaterial = NULL;
-		m_pOriginVar = NULL;
-
-	}
-	virtual ~CSmokeOriginMaterialProxy()
-	{
-	}
-	virtual bool Init( IMaterial *pMaterial, KeyValues *pKeyValues )
-	{
-		m_pMaterial = pMaterial;
-		bool found;
-		m_pOriginVar = m_pMaterial->FindVar( "$BlendWithSmokeGrenadePosEntity", &found );
-		if( !found )
-		{
-			m_pOriginVar = NULL;
-			return false;
-		}
-		m_pSmokeOriginVar = m_pMaterial->FindVar( "$BlendWithSmokeGrenadePosSmoke", &found );
-		if( !found )
-		{
-			m_pSmokeOriginVar = NULL;
-			return false;
-		}
-		return true;
-	}
-	virtual void OnBind( CBaseEntity *pC_BaseEntity )
-	{
-		if ( !g_SmokeGrenadeHandles.Count() )
-		{
-			m_pSmokeOriginVar->SetVecValue( 0, 0, 0 );
-			return;
-		}
-
-		CBaseAnimating *pBaseAnimating = pC_BaseEntity ? pC_BaseEntity->GetBaseAnimating() : NULL;
-		if ( pBaseAnimating )
-		{
-			CStudioHdr *pHdr = pBaseAnimating->GetModelPtr();
-			if ( pHdr )
-			{
-				matrix3x4_t matTemp;
-				AngleMatrix( pC_BaseEntity->GetAbsAngles(), matTemp );
-
-				Vector vecWorldRelativeIllumPos;
-				VectorRotate( pHdr->illumposition(), matTemp, vecWorldRelativeIllumPos );
-
-				Vector origin = pC_BaseEntity->GetAbsOrigin() + vecWorldRelativeIllumPos;
-				m_pOriginVar->SetVecValue( origin.x, origin.y, origin.z );
-
-				Vector vecClosestGrenadePos;
-				vecClosestGrenadePos.Init();
-
-				//find closest smoke grenade
-				float flClosestDist = SMOKE_PROXY_RADIUS_SQUARED;
-				for ( int i = 0; i < g_SmokeGrenadeHandles.Count(); i++ )
-				{
-					CBaseCSGrenadeProjectile *pGrenade = static_cast< CBaseCSGrenadeProjectile* >( g_SmokeGrenadeHandles[i].Get() );
-
-					if ( !pGrenade )
-						continue;
-
-					float flTemp = pGrenade->GetAbsOrigin().DistToSqr( origin - Vector(0,0,69) );
-					if ( flTemp < flClosestDist )
-					{
-						flClosestDist = flTemp;
-						vecClosestGrenadePos = pGrenade->GetAbsOrigin() + Vector(0,0,69);
-					}
-				}
-
-				m_pSmokeOriginVar->SetVecValue( vecClosestGrenadePos.x, vecClosestGrenadePos.y, vecClosestGrenadePos.z );
-
-				if ( cl_debug_smoke_proxy.GetBool() )
-				{
-					debugoverlay->AddBoxOverlay( origin, Vector(-1,-1,-1), Vector(1,1,1), QAngle(0,0,0), 255,0,0,0, 0 );
-					if ( flClosestDist < SMOKE_PROXY_RADIUS_SQUARED )
-					{
-						debugoverlay->AddLineOverlay( origin, vecClosestGrenadePos, 255,0,0, true, 0 );
-					}
-				}
-			}
-		}
-	}
-
-	virtual IMaterial *GetMaterial()
-	{
-		return m_pMaterial;
-	}
-
-protected:
-	IMaterial *m_pMaterial;
-	IMaterialVar *m_pOriginVar;
-	IMaterialVar *m_pSmokeOriginVar;
-};
-
-EXPOSE_MATERIAL_PROXY( CSmokeOriginMaterialProxy, SmokeOrigin );
-*/
 
 //=================================================================================================================
 // This is a last-minute hack to ship Orange Box on the 360!
 //=================================================================================================================
-class CEntityOriginAlyxMaterialProxy : public CEntityMaterialProxy
-{
-public:
-	CEntityOriginAlyxMaterialProxy()
-	{
-		m_pMaterial = nullptr;
-		m_pOriginVar = nullptr;
-	}
-	virtual ~CEntityOriginAlyxMaterialProxy()
-	{
-	}
-	virtual bool Init( IMaterial *pMaterial, KeyValues *pKeyValues )
-	{
-		m_pMaterial = pMaterial;
-		bool found;
-		m_pOriginVar = m_pMaterial->FindVar( "$entityorigin", &found );
-		if( !found )
-		{
-			m_pOriginVar = nullptr;
-			return false;
-		}
-		return true;
-	}
-	virtual void OnBind( CBaseEntity *pC_BaseEntity )
-	{
-		const Vector &origin = pC_BaseEntity->GetAbsOrigin();
-		m_pOriginVar->SetVecValue( origin.x - 15.0f, origin.y, origin.z );
-	}
 
-	virtual IMaterial *GetMaterial()
-	{
-		return m_pMaterial;
-	}
-
-protected:
-	IMaterial *m_pMaterial;
-	IMaterialVar *m_pOriginVar;
-};
-
-EXPOSE_MATERIAL_PROXY( CEntityOriginAlyxMaterialProxy, EntityOriginAlyx );
 
 //=================================================================================================================
 // This is a last-minute hack to ship Orange Box on the 360!
 //=================================================================================================================
-class CEp1IntroVortRefractMaterialProxy : public CEntityMaterialProxy
-{
-public:
-	CEp1IntroVortRefractMaterialProxy()
-	{
-		m_pMaterial = nullptr;
-		m_pOriginVar = nullptr;
-	}
-	virtual ~CEp1IntroVortRefractMaterialProxy()
-	{
-	}
-	virtual bool Init( IMaterial *pMaterial, KeyValues *pKeyValues )
-	{
-		m_pMaterial = pMaterial;
-		bool found;
-		m_pOriginVar = m_pMaterial->FindVar( "$refractamount", &found );
-		if( !found )
-		{
-			m_pOriginVar = nullptr;
-			return false;
-		}
-		return true;
-	}
-	virtual void OnBind( CBaseEntity *pC_BaseEntity )
-	{
-		if ( m_pOriginVar != nullptr)
-		{
-			float flTmp = ( 1.0f - m_pOriginVar->GetFloatValue() );
-			flTmp *= flTmp;
-			flTmp *= flTmp;
-			flTmp = ( 1.0f - flTmp ) * 0.25f;
-			m_pOriginVar->SetFloatValue( flTmp );
-		}
-	}
 
-	virtual IMaterial *GetMaterial()
-	{
-		return m_pMaterial;
-	}
-
-protected:
-	IMaterial *m_pMaterial;
-	IMaterialVar *m_pOriginVar;
-};
-
-EXPOSE_MATERIAL_PROXY( CEp1IntroVortRefractMaterialProxy, Ep1IntroVortRefract );
 
 class CParticleRenderIterator;
 class CParticleSimulateIterator;
@@ -4815,40 +4241,6 @@ using namespace ::ks::reflect;
 //-----------------------------------------------------------------------------
 // Entity particle trail, client-side implementation
 //-----------------------------------------------------------------------------
-class CEntityParticleTrail : public CBaseParticleEntity
-{
-	[[= ks::reflect::NetTable{ .name = "DT_EntityParticleTrail" } ]]
-	static constexpr bool ks_class = true;
-
-public:
-	DECLARE_CLIENTCLASS();
-	DECLARE_CLASS( CEntityParticleTrail, CBaseParticleEntity );
-
-	CEntityParticleTrail( );
-	~CEntityParticleTrail( );
-
-// CBaseEntity
-	virtual void OnDataChanged( DataUpdateType_t updateType );
-
-// IParticleEffect
-	void Update( float fTimeDelta );
-	virtual void RenderParticles( CParticleRenderIterator *pIterator );
-	virtual void SimulateParticles( CParticleSimulateIterator *pIterator );
-
-private:
-
-	CEntityParticleTrail( const CEntityParticleTrail & ); // not defined, not accessible
-
-	void Start( );
-	void AddParticle( float flInitialDeltaTime, const Vector &vecMins, const Vector &vecMaxs, const matrix3x4_t &boxToWorld );
-
-	[[= ks::reflect::Net{} ]] int		m_iMaterialName;
-	[[= ks::reflect::Net{} ]] EntityParticleTrailInfo_t	m_Info;
-	[[= ks::reflect::Net{} ]] EHANDLE m_hConstraintEntity;
-
-	PMaterialHandle		m_hMaterial;
-	TimedEvent			m_teParticleSpawn;
-};
 
 //-----------------------------------------------------------------------------
 // Networking
@@ -4862,7 +4254,7 @@ CEntityParticleTrail::CEntityParticleTrail( void )
 {
 }
 
-CEntityParticleTrail::~CEntityParticleTrail()
+CEntityParticleTrail::~CEntityParticleTrail() noexcept
 {
 	ParticleMgr()->RemoveEffect( &m_ParticleEffect );
 }
@@ -4870,9 +4262,9 @@ CEntityParticleTrail::~CEntityParticleTrail()
 //-----------------------------------------------------------------------------
 // On data changed
 //-----------------------------------------------------------------------------
-void CEntityParticleTrail::OnDataChanged( DataUpdateType_t updateType )
+void CEntityParticleTrail::OnDataChanged_Impl( DataUpdateType_t updateType )
 {
-	BaseClass::OnDataChanged( updateType );
+	BaseClass::OnDataChanged_Impl( updateType );
 	if ( updateType == DATA_UPDATE_CREATED )
 	{
 		Start( );
@@ -4950,7 +4342,7 @@ void CEntityParticleTrail::AddParticle( float flInitialDeltaTime, const Vector &
 // Purpose: 
 // Input  : fTimeDelta - 
 //-----------------------------------------------------------------------------
-void CEntityParticleTrail::Update( float fTimeDelta )
+void CEntityParticleTrail::Update_Impl( float fTimeDelta )
 {
 	float tempDelta = fTimeDelta;
 	studiohdr_t *pStudioHdr;
@@ -4993,7 +4385,7 @@ trailNoHitboxes:
 	}
 }
 
-void CEntityParticleTrail::RenderParticles( CParticleRenderIterator *pIterator )
+void CEntityParticleTrail::RenderParticles_Impl( CParticleRenderIterator *pIterator )
 {
 	const SimpleParticle *pParticle = (const SimpleParticle*)pIterator->GetFirst();
 	while ( pParticle )
@@ -5016,7 +4408,7 @@ void CEntityParticleTrail::RenderParticles( CParticleRenderIterator *pIterator )
 	}
 }
 
-void CEntityParticleTrail::SimulateParticles( CParticleSimulateIterator *pIterator )
+void CEntityParticleTrail::SimulateParticles_Impl( CParticleSimulateIterator *pIterator )
 {
 	SimpleParticle *pParticle = (SimpleParticle*)pIterator->GetFirst();
 	while ( pParticle )
@@ -5058,3 +4450,20 @@ EntityParticleTrailInfo_t::EntityParticleTrailInfo_t()
 // Networking
 //-----------------------------------------------------------------------------
 IMPLEMENT_REFLECT_TABLE( EntityParticleTrailInfo_t, DT_EntityParticleTrailInfo );
+
+void CPrecipHack::LevelInitPostEntity_Impl()
+{
+	if ( r_RainHack.GetInt() )
+	{
+		CClient_Precipitation *pPrecipHackEnt = NewEntity< CClient_Precipitation >(  );
+		pPrecipHackEnt->InitializeAsClientEntity( nullptr, false );
+		g_pPrecipHackEnt = pPrecipHackEnt;
+	}
+	m_bLevelInitted = true;
+}
+
+CPrecipHack::CPrecipHack( char const *name ) : CAutoGameSystemPerFrame( name )
+{
+	m_kind = GameSystemKindIds::kind_of< CPrecipHack >;
+	m_bLevelInitted = false;
+}

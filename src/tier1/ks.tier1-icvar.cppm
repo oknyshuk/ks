@@ -7,7 +7,6 @@ export module ks.tier1.icvar;
 import std;
 import ks.core.color;
 import ks.platform;
-import ks.simd;
 export import ks.tier1.iappsystem;
 export import ks.tier1.iconvar;
 export import ks.tier1.utlvector;

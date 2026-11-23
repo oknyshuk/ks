@@ -3,7 +3,6 @@
 // Copyright (c) 1996-2005 Valve Corporation
 import ks.core.types;
 import ks.platform;
-import ks.simd;
 
 // Purpose: Shader system:
 //	The shader system makes a few fundamental assumptions about when
@@ -26,7 +25,7 @@ import ks.simd;
 //-----------------------------------------------------------------------------
 class IMaterialVar;
 class TextureManager_t;
-class ITextureInternal;
+class ITexture;
 class ShaderSystem_t;
 class IMesh;
 class IVertexBuffer;
@@ -79,16 +78,6 @@ struct RenderPassList_t
 	CBasePerInstanceContextData *m_pInstanceData[MAX_RENDER_PASSES];
 };
 
-struct ShaderRenderState_t
-{
-	// These are the same, regardless of whether alpha or color mod is used
-	int				m_Flags;	// Can't shrink this to a short
-	VertexFormat_t	m_VertexFormat;
-	VertexFormat_t	m_VertexUsage;
-
-	// List of all snapshots
-	RenderPassList_t *m_pSnapshots;
-};
 
 
 //-----------------------------------------------------------------------------
@@ -151,55 +140,3 @@ inline bool	IsAlphaTested( ShaderRenderState_t* pRenderState )
 }
 
 
-//-----------------------------------------------------------------------------
-// The shader system (a singleton)
-//-----------------------------------------------------------------------------
-class IShaderSystemInternal : public IShaderInit, public IShaderSystem
-{
-public:
-	// Initialization, shutdown
-	void		Init();
-	void		Shutdown();
-	void		ModInit();
-	void		ModShutdown();
-
-	// Methods related to reading in shader DLLs
-	bool		LoadShaderDLL( const char *pFullPath );
-	void		UnloadShaderDLL( const char *pFullPath );
-
-	// Find me a shader!
-	IShader*	FindShader( char const* pShaderName );
-
-	// returns strings associated with the shader state flags...
-	char const* ShaderStateString( int i ) const;
-	int ShaderStateCount( ) const;
-
-	// Rendering related methods
-
-	// Create debugging materials
-	void CreateDebugMaterials();
-
-	// Cleans up the debugging materials
-	void CleanUpDebugMaterials();
-
-	// Call the SHADER_PARAM_INIT block of the shaders
-	void InitShaderParameters( IShader *pShader, IMaterialVar **params, const char *pMaterialName );
-
-	// Call the SHADER_INIT block of the shaders
-	void InitShaderInstance( IShader *pShader, IMaterialVar **params, const char *pMaterialName, const char *pTextureGroupName );
-
-	// go through each param and make sure it is the right type, load textures, 
-	// compute state snapshots and vertex types, etc.
-	bool InitRenderState( IShader *pShader, int numParams, IMaterialVar **params, ShaderRenderState_t* pRenderState, char const* pMaterialName );
-
-	// When you're done with the shader, be sure to call this to clean up
-	void CleanupRenderState( ShaderRenderState_t* pRenderState );
-
-	// Draws the shader
-	void DrawElements( IShader *pShader, IMaterialVar **params, ShaderRenderState_t* pShaderState, VertexCompressionType_t vertexCompression,
-							   uint32 nMaterialVarTimeStamp, uint32 nModulationFlags, bool bRenderingPreTessPatchMesh );
-
-	// Used to iterate over all shaders for editing purposes
-	int	 ShaderCount() const;
-	int  GetShaders( int nFirstShader, int nCount, IShader **ppShaderList ) const;
-};

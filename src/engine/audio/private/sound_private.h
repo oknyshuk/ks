@@ -10,7 +10,6 @@ import ks.core.wchartypes;
 import ks.math.compressed_vector;
 import ks.math.vector;
 import ks.platform;
-import ks.simd;
 #include "snd_fixedint.h"
 #include "snd_audio_source.h"
 #include "sound.h"

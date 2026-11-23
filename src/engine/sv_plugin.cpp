@@ -11,7 +11,6 @@ import ks.core.types;
 import ks.core.vprof;
 import ks.core.wchartypes;
 import ks.platform;
-import ks.simd;
 import ks.tier1.byte_reader;
 import ks.tier1.byte_writer;
 import ks.tier1.convar;
@@ -53,17 +52,24 @@ import ks.tier1.vector_ops;
 
 extern IMatchFramework *g_pMatchFramework;
 extern CreateInterfaceFn g_AppSystemFactory;
-extern CreateInterfaceFn g_ServerFactory;
+
+// The game server factory of the third-party plugin ABI. The game server exposes nothing by name (the
+// engine calls it directly), so every lookup fails.
+static void *GameServerFactory( const char *, int *pReturnCode )
+{
+	if ( pReturnCode )
+		*pReturnCode = IFACE_FAILED;
+	return nullptr;
+}
 
 CServerPlugin s_ServerPlugin;
 CServerPlugin *g_pServerPluginHandler = &s_ServerPlugin;
-static InterfaceReg s_Reg_CServerPlugin_IServerPluginHelpers( []() -> void * { return static_cast<IServerPluginHelpers *>( &s_ServerPlugin ); }, INTERFACEVERSION_ISERVERPLUGINHELPERS );;
 
 // Ascending value so they have a unique cookie to relate queries to the responses.
 static int g_iQueryCvarCookie = 1;
 
 
-QueryCvarCookie_t SendCvarValueQueryToClient( IClient *client, const char *pCvarName, bool bPluginQuery )
+QueryCvarCookie_t SendCvarValueQueryToClient( CBaseClient *client, const char *pCvarName, bool bPluginQuery )
 {
 	// Send a message to the client asking for the value.
 	CSVCMsg_GetCvarValue_t msg;
@@ -145,7 +151,7 @@ bool CPlugin::Load( const char *fileName )
 				}
 			}
 
-			CreateInterfaceFn gameServerFactory = g_ServerFactory;
+			CreateInterfaceFn gameServerFactory = &GameServerFactory;
 
 			if ( !m_pPlugin->Load( g_AppSystemFactory,  gameServerFactory ) )
 			{
@@ -276,8 +282,7 @@ void CServerPlugin::LoadPlugins()
 
 	Sys_FindClose();
 
-	CreateInterfaceFn gameServerFactory = g_ServerFactory;
-	m_PluginHelperCheck = (IPluginHelpersCheck *)gameServerFactory( INTERFACEVERSION_PLUGINHELPERSCHECK, nullptr );
+	m_PluginHelperCheck = &PluginHelpersCheckEntry;
 }
 
 //---------------------------------------------------------------------------------
@@ -382,7 +387,7 @@ void CServerPlugin::PrintDetails()
 #define FORALL_PLUGINS	for( int i = 0; i < std::ssize( m_Plugins ); i++ ) 
 
 
-extern CNetworkStringTableContainer *networkStringTableContainerServer;
+extern INetworkStringTableContainer *networkStringTableContainerServer;
 //---------------------------------------------------------------------------------
 // Purpose: pass through functions for the 3rd party API
 //---------------------------------------------------------------------------------
@@ -577,7 +582,7 @@ QueryCvarCookie_t CServerPlugin::StartQueryCvarValue( edict_t *pEntity, const ch
 		return InvalidQueryCvarCookie;
 	}
 	
-	IClient *client = sv.Client( clientnum-1 );
+	CBaseClient *client = sv.Client( clientnum-1 );
 	return SendCvarValueQueryToClient( client, pCvarName, true );
 }
 
@@ -642,59 +647,6 @@ void CServerPlugin::OnEdictFreed( const edict_t *edict )
 		}
 	}
 }
-bool CServerPlugin::BNetworkCryptKeyCheckRequired( uint32 unFromIP, uint16 usFromPort, uint32 unAccountIdProvidedByClient,
-	bool bClientWantsToUseCryptKey )
-{
-	FORALL_PLUGINS
-	{
-		CPlugin *p = m_Plugins[i].get();
-		if ( !p->IsDisabled() )
-		{
-			// BNetworkCryptKeyCheckRequired was added in version 4 of this interface.
-			if ( p->GetPluginInterfaceVersion() >= 4 )
-			{
-				if ( p->GetCallback()->BNetworkCryptKeyCheckRequired( unFromIP, usFromPort, unAccountIdProvidedByClient,
-					bClientWantsToUseCryptKey ) )
-					return true;
-			}
-		}
-	}
-
-	// Default implementation will require a certificate only if client insists on using one
-	return bClientWantsToUseCryptKey;
-}
-bool CServerPlugin::BNetworkCryptKeyValidate( uint32 unFromIP, uint16 usFromPort, uint32 unAccountIdProvidedByClient,
-	int nEncryptionKeyIndexFromClient, int numEncryptedBytesFromClient, byte *pbEncryptedBufferFromClient,
-	byte *pbPlainTextKeyForNetchan )
-{
-	FORALL_PLUGINS
-	{
-		CPlugin *p = m_Plugins[i].get();
-		if ( !p->IsDisabled() )
-		{
-			// BNetworkCryptKeyValidate was added in version 4 of this interface.
-			if ( p->GetPluginInterfaceVersion() >= 4 )
-			{
-				if ( p->GetCallback()->BNetworkCryptKeyValidate( unFromIP, usFromPort, unAccountIdProvidedByClient,
-					nEncryptionKeyIndexFromClient, numEncryptedBytesFromClient, pbEncryptedBufferFromClient,
-					pbPlainTextKeyForNetchan ) )
-					return true;
-			}
-		}
-	}
-
-	//
-	// Example plugin implementation:
-	//
-//	byte arrPlainTextClientEncryptionKey[ 16 ] = {
-//		0x01, 0x02, 0x03, 0x04, 0x15, 0x16, 0x17, 0x00,
-//		0x10, 0x20, 0x30, 0x40, 0xA8, 0xB8, 0xC8, 0x00
-//	};
-//	V_memcpy( pbPlainTextKeyForNetchan, arrPlainTextClientEncryptionKey, 16 );
-//	return true;
-
-	return false;
-}
 //---------------------------------------------------------------------------------
 // Purpose: creates a VGUI menu on a clients screen
 //---------------------------------------------------------------------------------
@@ -731,7 +683,7 @@ void  CServerPlugin::CreateMessage( edict_t *pEntity, DIALOG_TYPE type, KeyValue
 		return;
 	}
 	
-	IClient *client = sv.Client(clientnum-1);
+	CBaseClient *client = sv.Client(clientnum-1);
 
 	ks::byte_writer buf;
 	CSVCMsg_Menu_t menu;

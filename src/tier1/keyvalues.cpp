@@ -16,7 +16,6 @@ import ks.core.vprof;
 import ks.math.compressed_vector;
 import ks.math.vector;
 import ks.platform;
-import ks.simd;
 import ks.tier1.byte_reader;
 import ks.tier1.byte_writer;
 import ks.tier1.commandbuffer;
@@ -629,7 +628,7 @@ void KeyValues::UsesEscapeSequences(bool state)
 //-----------------------------------------------------------------------------
 // Purpose: Load keyValues from disk
 //-----------------------------------------------------------------------------
-bool KeyValues::LoadFromFile( IBaseFileSystem *filesystem, const char *resourceName, const char *pathID, GetSymbolProc_t pfnEvaluateSymbolProc )
+bool KeyValues::LoadFromFile( IFileSystem *filesystem, const char *resourceName, const char *pathID, GetSymbolProc_t pfnEvaluateSymbolProc )
 {
 
 	FileHandle_t f = filesystem->Open(resourceName, "rb", pathID);
@@ -666,7 +665,7 @@ bool KeyValues::LoadFromFile( IBaseFileSystem *filesystem, const char *resourceN
 // Purpose: Save the keyvalues to disk
 //			Creates the path to the file if it doesn't exist 
 //-----------------------------------------------------------------------------
-bool KeyValues::SaveToFile( IBaseFileSystem *filesystem, const char *resourceName, const char *pathID, bool bWriteEmptySubkeys )
+bool KeyValues::SaveToFile( IFileSystem *filesystem, const char *resourceName, const char *pathID, bool bWriteEmptySubkeys )
 {
 	// create a write file
 	FileHandle_t f = filesystem->Open(resourceName, "wb", pathID);
@@ -687,7 +686,7 @@ bool KeyValues::SaveToFile( IBaseFileSystem *filesystem, const char *resourceNam
 //-----------------------------------------------------------------------------
 // Purpose: Write out a set of indenting
 //-----------------------------------------------------------------------------
-void KeyValues::WriteIndents( IBaseFileSystem *filesystem, FileHandle_t f, ks::text_writer *pBuf, int indentLevel )
+void KeyValues::WriteIndents( IFileSystem *filesystem, FileHandle_t f, ks::text_writer *pBuf, int indentLevel )
 {
 	for ( int i = 0; i < indentLevel; i++ )
 	{
@@ -698,7 +697,7 @@ void KeyValues::WriteIndents( IBaseFileSystem *filesystem, FileHandle_t f, ks::t
 //-----------------------------------------------------------------------------
 // Purpose: Write out a string where we convert the double quotes to backslash double quote
 //-----------------------------------------------------------------------------
-void KeyValues::WriteConvertedString( IBaseFileSystem *filesystem, FileHandle_t f, ks::text_writer *pBuf, const char *pszString )
+void KeyValues::WriteConvertedString( IFileSystem *filesystem, FileHandle_t f, ks::text_writer *pBuf, const char *pszString )
 {
 	// handle double quote chars within the string
 	// the worst possible case is that the whole string is quotes
@@ -725,7 +724,7 @@ void KeyValues::WriteConvertedString( IBaseFileSystem *filesystem, FileHandle_t 
 }
 
 
-void KeyValues::InternalWrite( IBaseFileSystem *filesystem, FileHandle_t f, ks::text_writer *pBuf, const void *pData, int len )
+void KeyValues::InternalWrite( IFileSystem *filesystem, FileHandle_t f, ks::text_writer *pBuf, const void *pData, int len )
 {
 	if ( filesystem )
 	{
@@ -743,7 +742,7 @@ void KeyValues::InternalWrite( IBaseFileSystem *filesystem, FileHandle_t f, ks::
 // Purpose: Save keyvalues from disk, if subkey values are detected, calls
 //			itself to save those
 //-----------------------------------------------------------------------------
-void KeyValues::RecursiveSaveToFile( IBaseFileSystem *filesystem, FileHandle_t f, ks::text_writer *pBuf, int indentLevel, bool bWriteEmptySubkeys )
+void KeyValues::RecursiveSaveToFile( IFileSystem *filesystem, FileHandle_t f, ks::text_writer *pBuf, int indentLevel, bool bWriteEmptySubkeys )
 {
 	// write header
 	WriteIndents( filesystem, f, pBuf, indentLevel );
@@ -2042,7 +2041,7 @@ void KeyValues::AppendIncludedKeys( std::vector< KeyValues * >& includedKeys )
 }
 
 void KeyValues::ParseIncludedKeys( char const *resourceName, const char *filetoinclude, 
-	IBaseFileSystem* pFileSystem, const char *pPathID, std::vector< KeyValues * >& includedKeys, GetSymbolProc_t pfnEvaluateSymbolProc )
+	IFileSystem* pFileSystem, const char *pPathID, std::vector< KeyValues * >& includedKeys, GetSymbolProc_t pfnEvaluateSymbolProc )
 {
 	contract_assert( resourceName );
 	contract_assert( filetoinclude );
@@ -2174,7 +2173,7 @@ static std::recursive_mutex g_KVMutex;
 //-----------------------------------------------------------------------------
 // Read from a buffer...
 //-----------------------------------------------------------------------------
-bool KeyValues::LoadFromBuffer( char const *resourceName, ks::text_reader &buf, IBaseFileSystem* pFileSystem, const char *pPathID, GetSymbolProc_t pfnEvaluateSymbolProc )
+bool KeyValues::LoadFromBuffer( char const *resourceName, ks::text_reader &buf, IFileSystem* pFileSystem, const char *pPathID, GetSymbolProc_t pfnEvaluateSymbolProc )
 {
 	std::scoped_lock lock( g_KVMutex );
 
@@ -2327,7 +2326,7 @@ static bool IsUTF16Buffer( std::string_view text )
 	return text.size() > 2 && (uint8)text[0] == 0xFF && (uint8)text[1] == 0xFE;
 }
 
-bool KeyValues::LoadFromBuffer( char const *resourceName, const char *pBuffer, IBaseFileSystem* pFileSystem, const char *pPathID, GetSymbolProc_t pfnEvaluateSymbolProc )
+bool KeyValues::LoadFromBuffer( char const *resourceName, const char *pBuffer, IFileSystem* pFileSystem, const char *pPathID, GetSymbolProc_t pfnEvaluateSymbolProc )
 {
 	if ( !pBuffer )
 		return true;
@@ -2347,7 +2346,7 @@ bool KeyValues::LoadFromBuffer( char const *resourceName, const char *pBuffer, I
 	return LoadFromBuffer( resourceName, reader, pFileSystem, pPathID, pfnEvaluateSymbolProc );
 }
 
-bool KeyValues::LoadFromBuffer( char const *resourceName, std::string_view text, IBaseFileSystem* pFileSystem, const char *pPathID, GetSymbolProc_t pfnEvaluateSymbolProc )
+bool KeyValues::LoadFromBuffer( char const *resourceName, std::string_view text, IFileSystem* pFileSystem, const char *pPathID, GetSymbolProc_t pfnEvaluateSymbolProc )
 {
 	if ( IsUTF16Buffer( text ) )
 	{
@@ -3029,7 +3028,7 @@ bool KeyValues::ReadAsBinaryFiltered( ks::byte_reader &buffer, int nStackDepth )
 //-----------------------------------------------------------------------------
 // Purpose: memory allocator
 //-----------------------------------------------------------------------------
-bool KeyValues::ReadAsBinaryPooledFormat( ks::byte_reader &buffer, IBaseFileSystem *pFileSystem, unsigned int poolKey, GetSymbolProc_t pfnEvaluateSymbolProc )
+bool KeyValues::ReadAsBinaryPooledFormat( ks::byte_reader &buffer, IFileSystem *pFileSystem, unsigned int poolKey, GetSymbolProc_t pfnEvaluateSymbolProc )
 {
 	// xbox only support
 	contract_assert( 0 );

@@ -2,10 +2,10 @@
 // Copyright (c) 1996-2005 Valve Corporation
 
 import ks.platform;
-import ks.simd;
 #include "BaseVSShader.h"
 import std;
 #include "refract_dx9_helper.h"
+#include "shader_classes.h"
 
 DEFINE_FALLBACK_SHADER( Refract, Refract_DX90 )
 
@@ -46,7 +46,7 @@ BEGIN_VS_SHADER( Refract_DX90, "Help for Refract" )
 	END_SHADER_PARAMS
 // FIXME: doesn't support Fresnel!
 
-	void SetupVars( Refract_DX9_Vars_t& info )
+	void CShader::SetupVars( Refract_DX9_Vars_t& info )
 	{
 		info.m_nBaseTexture = BASETEXTURE;
 		info.m_nFrame = FRAME;

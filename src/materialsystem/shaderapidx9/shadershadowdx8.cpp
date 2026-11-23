@@ -17,83 +17,52 @@
 //-----------------------------------------------------------------------------
 // The DX8 implementation of the shader setup interface
 //-----------------------------------------------------------------------------
-class CShaderShadowDX8
+class CShaderShadowDX8 final : public IShaderShadowDX8
 {
+	friend IShaderShadow;
+	friend IShaderShadowDX8;
+
 public:
 	// constructor, destructor
 	CShaderShadowDX8( );
 	~CShaderShadowDX8();
 
 	// Initialize render state
-	void Init( );
 
 	// Sets the default state
-	void SetDefaultState();
 
 	// Methods related to depth buffering
-	void DepthFunc( ShaderDepthFunc_t depthFunc );
-	void EnableDepthWrites( bool bEnable );
-	void EnableDepthTest( bool bEnable );
-	void EnablePolyOffset( PolygonOffsetMode_t nOffsetMode );
 
 	// Suppresses/activates color writing 
-	void EnableColorWrites( bool bEnable );
-	void EnableAlphaWrites( bool bEnable );
 
 	// Methods related to alpha blending
-	void EnableBlending( bool bEnable );
-	void EnableBlendingForceOpaque( bool bEnable );
-	void BlendFunc( ShaderBlendFactor_t srcFactor, ShaderBlendFactor_t dstFactor );
-	void BlendOp( ShaderBlendOp_t blendOp );
-	void EnableBlendingSeparateAlpha( bool bEnable );
-	void BlendFuncSeparateAlpha( ShaderBlendFactor_t srcFactor, ShaderBlendFactor_t dstFactor );
-	void BlendOpSeparateAlpha( ShaderBlendOp_t blendOp );
 
 	// Alpha testing
-	void EnableAlphaTest( bool bEnable );
-	void AlphaFunc( ShaderAlphaFunc_t alphaFunc, float alphaRef /* [0-1] */ );
 
 	// Wireframe/filled polygons
-	void PolyMode( ShaderPolyModeFace_t face, ShaderPolyMode_t polyMode );
 
 	// Back face culling
-	void EnableCulling( bool bEnable );
 	
 	// Convert from linear to gamma color space on writes to frame buffer.
-	void EnableSRGBWrite( bool bEnable );
 
 	// Convert from gamma to linear on texture fetch.
-	void EnableSRGBRead( Sampler_t stage, bool bEnable );
 
 	// Set up appropriate shadow filtering state (such as Fetch4 on ATI)
 	//void SetShadowDepthFiltering( Sampler_t stage );
 
 	// Computes the vertex format
-	void VertexShaderVertexFormat( unsigned int nFlags, 
-		int nTexCoordCount, int* pTexCoordDimensions, int nUserDataSize );
 
 	// Pixel and vertex shader methods
-	void SetVertexShader( const char* pFileName, int nStaticVshIndex );
-	void SetPixelShader( const char* pFileName, int nStaticPshIndex );
 
 	// Per texture unit stuff
-	void EnableTexture( Sampler_t stage, bool bEnable );
-	void EnableVertexTexture( VertexTextureSampler_t sampler, bool bEnable );
 
 	// Last call to be make before snapshotting
-	void ComputeAggregateShadowState( );
 
 	// Gets at the shadow state
-	const ShadowState_t & GetShadowState();
-	const ShadowShaderState_t & GetShadowShaderState();
 
-	void FogMode( ShaderFogMode_t fogMode, bool bVertexFog );
-	void DisableFogGammaCorrection( bool bDisable );
 
 	// Alpha to coverage
-	void EnableAlphaToCoverage( bool bEnable );
 
-	float GetLightMapScaleFactor( void ) const;
 
 private:
 	struct SamplerState_t
@@ -143,44 +112,24 @@ private:
 //-----------------------------------------------------------------------------
 // Class factory
 //-----------------------------------------------------------------------------
-static CShaderShadowDX8 g_ShaderShadow;
+static CShaderShadowDX8 s_ShaderShadow;
+IShaderShadowDX8 *g_pShaderShadowDx8 = &s_ShaderShadow;
 
-// The shader shadow interfaces are stateless facades that forward to the one implementation.
-static IShaderShadowDX8 s_ShaderShadowFacade;
-IShaderShadowDX8 *g_pShaderShadowDx8 = &s_ShaderShadowFacade;
-static CShaderShadowDX8 &ShaderShadowImpl() { return g_ShaderShadow; }
-#include "../shaderapi_facade/ishadershadow.inl"
+// Every IShaderShadow in this program is the base of s_ShaderShadow, so the downcast is valid.
+static CShaderShadowDX8 &Self( IShaderShadow *p ) { return static_cast<CShaderShadowDX8 &>( *p ); }
+static const CShaderShadowDX8 &Self( const IShaderShadow *p ) { return static_cast<const CShaderShadowDX8 &>( *p ); }
+
 import ks.core.dbg;
 import ks.tier1.createinterface;
 
-void IShaderShadowDX8::Init()
-{
-	ShaderShadowImpl().Init();
-}
-
-const ShadowState_t &IShaderShadowDX8::GetShadowState()
-{
-	return ShaderShadowImpl().GetShadowState();
-}
-
-const ShadowShaderState_t &IShaderShadowDX8::GetShadowShaderState()
-{
-	return ShaderShadowImpl().GetShadowShaderState();
-}
-
-void IShaderShadowDX8::ComputeAggregateShadowState()
-{
-	ShaderShadowImpl().ComputeAggregateShadowState();
-}
-
-static InterfaceReg s_Reg_CShaderShadowDX8_IShaderShadow( []() -> void * { return static_cast<IShaderShadow *>( &s_ShaderShadowFacade ); }, SHADERSHADOW_INTERFACE_VERSION );;
+IShaderShadow *g_pShaderShadow = &s_ShaderShadow;
 
 //-----------------------------------------------------------------------------
 // Global instance
 //-----------------------------------------------------------------------------
 IShaderShadowDX8* ShaderShadow()
 {
-	return &s_ShaderShadowFacade;
+	return &s_ShaderShadow;
 }
 
 
@@ -200,29 +149,30 @@ CShaderShadowDX8::~CShaderShadowDX8()
 //-----------------------------------------------------------------------------
 // Initialize render state
 //-----------------------------------------------------------------------------
-void CShaderShadowDX8::Init( )
+void IShaderShadowDX8::Init( )
 {
-	m_pHardwareConfig = g_pHardwareConfigDx8;
+	auto &self = Self( this );
+	self.m_pHardwareConfig = g_pHardwareConfigDx8;
 	
 	// Clear out the shadow state
-	std::memset( &m_ShadowState, 0, sizeof(m_ShadowState) );
+	std::memset( &self.m_ShadowState, 0, sizeof(self.m_ShadowState) );
 
-	m_ShadowState.m_FogAndMiscState.m_bDisableFogGammaCorrection = false;
+	self.m_ShadowState.m_FogAndMiscState.m_bDisableFogGammaCorrection = false;
 
 	// Pixel + vertex shaders
-	m_ShadowShaderState.m_VertexShader = INVALID_SHADER;
-	m_ShadowShaderState.m_PixelShader = INVALID_SHADER;
-	m_ShadowShaderState.m_nStaticPshIndex = 0;
-	m_ShadowShaderState.m_nStaticVshIndex = 0;
-	m_ShadowShaderState.m_VertexUsage = 0;
+	self.m_ShadowShaderState.m_VertexShader = INVALID_SHADER;
+	self.m_ShadowShaderState.m_PixelShader = INVALID_SHADER;
+	self.m_ShadowShaderState.m_nStaticPshIndex = 0;
+	self.m_ShadowShaderState.m_nStaticVshIndex = 0;
+	self.m_ShadowShaderState.m_VertexUsage = 0;
 
-	m_ShadowState.m_nFetch4Enable = 0;
+	self.m_ShadowState.m_nFetch4Enable = 0;
 
 	for (int i = 0; i < MAX_SAMPLERS; ++i)
 	{
 		// A *real* measure if the texture stage is being used.
 		// we sometimes have to set the shadow state to not mirror this.
-		m_SamplerState[i].m_TextureEnable = false;
+		self.m_SamplerState[i].m_TextureEnable = false;
 	}
 }
 
@@ -230,8 +180,9 @@ void CShaderShadowDX8::Init( )
 //-----------------------------------------------------------------------------
 // Sets the default state
 //-----------------------------------------------------------------------------
-void CShaderShadowDX8::SetDefaultState()
+void IShaderShadow::SetDefaultState()
 {
+	auto &self = Self( this );
 	DepthFunc( SHADER_DEPTHFUNC_NEAREROREQUAL );
 	EnableDepthWrites( true );
 	EnableDepthTest( true );
@@ -254,7 +205,7 @@ void CShaderShadowDX8::SetDefaultState()
 	SetPixelShader( nullptr, 0 );
 	FogMode( SHADER_FOGMODE_DISABLED, false );
 	DisableFogGammaCorrection( false );
-	m_ShadowShaderState.m_VertexUsage = 0;
+	self.m_ShadowShaderState.m_VertexUsage = 0;
 
 	int i;
 	int nSamplerCount = HardwareConfig()->GetSamplerCount();
@@ -269,22 +220,25 @@ void CShaderShadowDX8::SetDefaultState()
 //-----------------------------------------------------------------------------
 // Gets at the shadow state
 //-----------------------------------------------------------------------------
-const ShadowState_t &CShaderShadowDX8::GetShadowState()
+const ShadowState_t &IShaderShadowDX8::GetShadowState()
 {
-	return m_ShadowState;
+	auto &self = Self( this );
+	return self.m_ShadowState;
 }
 
-const ShadowShaderState_t &CShaderShadowDX8::GetShadowShaderState()
+const ShadowShaderState_t &IShaderShadowDX8::GetShadowShaderState()
 {
-	return m_ShadowShaderState;
+	auto &self = Self( this );
+	return self.m_ShadowShaderState;
 }
 
 
 //-----------------------------------------------------------------------------
 // Depth functions...
 //-----------------------------------------------------------------------------
-void CShaderShadowDX8::DepthFunc( ShaderDepthFunc_t depthFunc )
+void IShaderShadow::DepthFunc( ShaderDepthFunc_t depthFunc )
 {
+	auto &self = Self( this );
 	D3DCMPFUNC zFunc;
 
 	switch( depthFunc )
@@ -319,50 +273,55 @@ void CShaderShadowDX8::DepthFunc( ShaderDepthFunc_t depthFunc )
 		break;
 	}
 
-	m_ShadowState.m_DepthTestState.m_ZFunc = zFunc;
+	self.m_ShadowState.m_DepthTestState.m_ZFunc = zFunc;
 }
 
-void CShaderShadowDX8::EnableDepthWrites( bool bEnable )
+void IShaderShadow::EnableDepthWrites( bool bEnable )
 {
-	m_ShadowState.m_DepthTestState.m_ZWriteEnable = bEnable;
+	auto &self = Self( this );
+	self.m_ShadowState.m_DepthTestState.m_ZWriteEnable = bEnable;
 }
 
-void CShaderShadowDX8::EnableDepthTest( bool bEnable )
+void IShaderShadow::EnableDepthTest( bool bEnable )
 {
-	m_ShadowState.m_DepthTestState.m_ZEnable = bEnable ? D3DZB_TRUE : D3DZB_FALSE;
+	auto &self = Self( this );
+	self.m_ShadowState.m_DepthTestState.m_ZEnable = bEnable ? D3DZB_TRUE : D3DZB_FALSE;
 }
 
-void CShaderShadowDX8::EnablePolyOffset( PolygonOffsetMode_t nOffsetMode )
+void IShaderShadow::EnablePolyOffset( PolygonOffsetMode_t nOffsetMode )
 {
-	m_ShadowState.m_DepthTestState.m_ZBias = nOffsetMode;
+	auto &self = Self( this );
+	self.m_ShadowState.m_DepthTestState.m_ZBias = nOffsetMode;
 }
 
 //-----------------------------------------------------------------------------
 // Color write state
 //-----------------------------------------------------------------------------
-void CShaderShadowDX8::EnableColorWrites( bool bEnable )
+void IShaderShadow::EnableColorWrites( bool bEnable )
 {
+	auto &self = Self( this );
 	if (bEnable)
 	{
-		m_ShadowState.m_DepthTestState.m_ColorWriteEnable |= D3DCOLORWRITEENABLE_BLUE |
+		self.m_ShadowState.m_DepthTestState.m_ColorWriteEnable |= D3DCOLORWRITEENABLE_BLUE |
 							D3DCOLORWRITEENABLE_GREEN | D3DCOLORWRITEENABLE_RED;
 	}
 	else
 	{
-		m_ShadowState.m_DepthTestState.m_ColorWriteEnable &= ~( D3DCOLORWRITEENABLE_BLUE |
+		self.m_ShadowState.m_DepthTestState.m_ColorWriteEnable &= ~( D3DCOLORWRITEENABLE_BLUE |
 							D3DCOLORWRITEENABLE_GREEN | D3DCOLORWRITEENABLE_RED );
 	}
 }
 
-void CShaderShadowDX8::EnableAlphaWrites( bool bEnable )
+void IShaderShadow::EnableAlphaWrites( bool bEnable )
 {
+	auto &self = Self( this );
 	if (bEnable)
 	{
-		m_ShadowState.m_DepthTestState.m_ColorWriteEnable |= D3DCOLORWRITEENABLE_ALPHA;
+		self.m_ShadowState.m_DepthTestState.m_ColorWriteEnable |= D3DCOLORWRITEENABLE_ALPHA;
 	}
 	else
 	{
-		m_ShadowState.m_DepthTestState.m_ColorWriteEnable &= ~D3DCOLORWRITEENABLE_ALPHA;
+		self.m_ShadowState.m_DepthTestState.m_ColorWriteEnable &= ~D3DCOLORWRITEENABLE_ALPHA;
 	}
 }
 
@@ -370,31 +329,36 @@ void CShaderShadowDX8::EnableAlphaWrites( bool bEnable )
 //-----------------------------------------------------------------------------
 // Alpha blending states
 //-----------------------------------------------------------------------------
-void CShaderShadowDX8::EnableBlending( bool bEnable )
+void IShaderShadow::EnableBlending( bool bEnable )
 {
-	m_ShadowState.m_AlphaBlendState.m_AlphaBlendEnable = bEnable;
-	m_ShadowState.m_AlphaBlendState.m_AlphaBlendEnabledForceOpaque = false;
+	auto &self = Self( this );
+	self.m_ShadowState.m_AlphaBlendState.m_AlphaBlendEnable = bEnable;
+	self.m_ShadowState.m_AlphaBlendState.m_AlphaBlendEnabledForceOpaque = false;
 }
 
-void CShaderShadowDX8::EnableBlendingForceOpaque( bool bEnable )
+void IShaderShadow::EnableBlendingForceOpaque( bool bEnable )
 {
-	m_ShadowState.m_AlphaBlendState.m_AlphaBlendEnable = bEnable;
-	m_ShadowState.m_AlphaBlendState.m_AlphaBlendEnabledForceOpaque = true;
+	auto &self = Self( this );
+	self.m_ShadowState.m_AlphaBlendState.m_AlphaBlendEnable = bEnable;
+	self.m_ShadowState.m_AlphaBlendState.m_AlphaBlendEnabledForceOpaque = true;
 }
 
 // Separate alpha blending
-void CShaderShadowDX8::EnableBlendingSeparateAlpha( bool bEnable )
+void IShaderShadow::EnableBlendingSeparateAlpha( bool bEnable )
 {
-	m_ShadowState.m_AlphaBlendState.m_SeparateAlphaBlendEnable = bEnable;
+	auto &self = Self( this );
+	self.m_ShadowState.m_AlphaBlendState.m_SeparateAlphaBlendEnable = bEnable;
 }
 
-void CShaderShadowDX8::EnableAlphaTest( bool bEnable )
+void IShaderShadow::EnableAlphaTest( bool bEnable )
 {
-	m_ShadowState.m_AlphaTestAndMiscState.m_AlphaTestEnable = bEnable;
+	auto &self = Self( this );
+	self.m_ShadowState.m_AlphaTestAndMiscState.m_AlphaTestEnable = bEnable;
 }
 
-void CShaderShadowDX8::AlphaFunc( ShaderAlphaFunc_t alphaFunc, float alphaRef /* [0-1] */ )
+void IShaderShadow::AlphaFunc( ShaderAlphaFunc_t alphaFunc, float alphaRef /* [0-1] */ )
 {
+	auto &self = Self( this );
 	D3DCMPFUNC d3dCmpFunc;
 
 	switch( alphaFunc )
@@ -428,8 +392,8 @@ void CShaderShadowDX8::AlphaFunc( ShaderAlphaFunc_t alphaFunc, float alphaRef /*
 		return;
 	}
 
-	m_AlphaFunc = d3dCmpFunc;
-	m_AlphaRef = (int)(alphaRef * 255);
+	self.m_AlphaFunc = d3dCmpFunc;
+	self.m_AlphaRef = (int)(alphaRef * 255);
 }
 
 D3DBLEND CShaderShadowDX8::BlendFuncValue( ShaderBlendFactor_t factor ) const
@@ -498,38 +462,43 @@ D3DBLENDOP CShaderShadowDX8::BlendOpValue( ShaderBlendOp_t blendOp ) const
 	return D3DBLENDOP_ADD;
 }
 
-void CShaderShadowDX8::BlendFunc( ShaderBlendFactor_t srcFactor, ShaderBlendFactor_t dstFactor )
+void IShaderShadow::BlendFunc( ShaderBlendFactor_t srcFactor, ShaderBlendFactor_t dstFactor )
 {
-	D3DBLEND d3dSrcFactor = BlendFuncValue( srcFactor );
-	D3DBLEND d3dDstFactor = BlendFuncValue( dstFactor );
-	m_SrcBlend = d3dSrcFactor;
-	m_DestBlend = d3dDstFactor;
+	auto &self = Self( this );
+	D3DBLEND d3dSrcFactor = self.BlendFuncValue( srcFactor );
+	D3DBLEND d3dDstFactor = self.BlendFuncValue( dstFactor );
+	self.m_SrcBlend = d3dSrcFactor;
+	self.m_DestBlend = d3dDstFactor;
 }
 
 // Separate alpha blending
-void CShaderShadowDX8::BlendFuncSeparateAlpha( ShaderBlendFactor_t srcFactor, ShaderBlendFactor_t dstFactor )
+void IShaderShadow::BlendFuncSeparateAlpha( ShaderBlendFactor_t srcFactor, ShaderBlendFactor_t dstFactor )
 {
-	D3DBLEND d3dSrcFactor = BlendFuncValue( srcFactor );
-	D3DBLEND d3dDstFactor = BlendFuncValue( dstFactor );
-	m_SrcBlendAlpha = d3dSrcFactor;
-	m_DestBlendAlpha = d3dDstFactor;
+	auto &self = Self( this );
+	D3DBLEND d3dSrcFactor = self.BlendFuncValue( srcFactor );
+	D3DBLEND d3dDstFactor = self.BlendFuncValue( dstFactor );
+	self.m_SrcBlendAlpha = d3dSrcFactor;
+	self.m_DestBlendAlpha = d3dDstFactor;
 }
 
-void CShaderShadowDX8::BlendOp( ShaderBlendOp_t blendOp )
+void IShaderShadow::BlendOp( ShaderBlendOp_t blendOp )
 {
-	m_BlendOp = BlendOpValue( blendOp );
+	auto &self = Self( this );
+	self.m_BlendOp = self.BlendOpValue( blendOp );
 }
 
-void CShaderShadowDX8::BlendOpSeparateAlpha( ShaderBlendOp_t blendOp )
+void IShaderShadow::BlendOpSeparateAlpha( ShaderBlendOp_t blendOp )
 {
-	m_BlendOpAlpha = BlendOpValue( blendOp );
+	auto &self = Self( this );
+	self.m_BlendOpAlpha = self.BlendOpValue( blendOp );
 }
 
 //-----------------------------------------------------------------------------
 // Polygon fill mode states
 //-----------------------------------------------------------------------------
-void CShaderShadowDX8::PolyMode( ShaderPolyModeFace_t face, ShaderPolyMode_t polyMode )
+void IShaderShadow::PolyMode( ShaderPolyModeFace_t face, ShaderPolyMode_t polyMode )
 {
+	auto &self = Self( this );
 	// DX8 can't handle different modes on front and back faces
 // FIXME:	Assert( face == SHADER_POLYMODEFACE_FRONT_AND_BACK );
 	if (face == SHADER_POLYMODEFACE_BACK)
@@ -552,47 +521,51 @@ void CShaderShadowDX8::PolyMode( ShaderPolyModeFace_t face, ShaderPolyMode_t pol
 		return;
 	}
 
-	m_ShadowState.m_AlphaTestAndMiscState.m_FillMode = fillMode;
+	self.m_ShadowState.m_AlphaTestAndMiscState.m_FillMode = fillMode;
 }
 
 
 //-----------------------------------------------------------------------------
 // Backface cull states
 //-----------------------------------------------------------------------------
-void CShaderShadowDX8::EnableCulling( bool bEnable )
+void IShaderShadow::EnableCulling( bool bEnable )
 {
-	m_ShadowState.m_AlphaTestAndMiscState.m_CullEnable = bEnable;
+	auto &self = Self( this );
+	self.m_ShadowState.m_AlphaTestAndMiscState.m_CullEnable = bEnable;
 }
 
 
 //-----------------------------------------------------------------------------
 // Alpha to coverage
 //-----------------------------------------------------------------------------
-void CShaderShadowDX8::EnableAlphaToCoverage( bool bEnable )
+void IShaderShadow::EnableAlphaToCoverage( bool bEnable )
 {
-	m_ShadowState.m_AlphaTestAndMiscState.m_EnableAlphaToCoverage = bEnable;
+	auto &self = Self( this );
+	self.m_ShadowState.m_AlphaTestAndMiscState.m_EnableAlphaToCoverage = bEnable;
 }
 
 //-----------------------------------------------------------------------------
 // Enables auto-conversion from linear to gamma space on write to framebuffer.
 //-----------------------------------------------------------------------------
-void CShaderShadowDX8::EnableSRGBWrite( bool bEnable )
+void IShaderShadow::EnableSRGBWrite( bool bEnable )
 {
-	if ( m_pHardwareConfig->SupportsSRGB() )
+	auto &self = Self( this );
+	if ( self.m_pHardwareConfig->SupportsSRGB() )
 	{
-		m_ShadowState.m_FogAndMiscState.m_SRGBWriteEnable = bEnable;
+		self.m_ShadowState.m_FogAndMiscState.m_SRGBWriteEnable = bEnable;
 	}
 	else
 	{
-		m_ShadowState.m_FogAndMiscState.m_SRGBWriteEnable = false;
+		self.m_ShadowState.m_FogAndMiscState.m_SRGBWriteEnable = false;
 	}
 }
 
-void CShaderShadowDX8::EnableTexture( Sampler_t sampler, bool bEnable )
+void IShaderShadow::EnableTexture( Sampler_t sampler, bool bEnable )
 {
-	if ( sampler < m_pHardwareConfig->GetSamplerCount() )
+	auto &self = Self( this );
+	if ( sampler < self.m_pHardwareConfig->GetSamplerCount() )
 	{
-		m_SamplerState[sampler].m_TextureEnable = bEnable;
+		self.m_SamplerState[sampler].m_TextureEnable = bEnable;
 	}
 	else
 	{
@@ -600,11 +573,12 @@ void CShaderShadowDX8::EnableTexture( Sampler_t sampler, bool bEnable )
 	}
 }
 
-void CShaderShadowDX8::EnableVertexTexture( VertexTextureSampler_t vtSampler, bool bEnable )
+void IShaderShadow::EnableVertexTexture( VertexTextureSampler_t vtSampler, bool bEnable )
 {
-	if ( vtSampler < m_pHardwareConfig->GetVertexSamplerCount() )
+	auto &self = Self( this );
+	if ( vtSampler < self.m_pHardwareConfig->GetVertexSamplerCount() )
 	{
-		m_VertexSamplerState[vtSampler].m_TextureEnable = bEnable;
+		self.m_VertexSamplerState[vtSampler].m_TextureEnable = bEnable;
 	}
 	else
 	{
@@ -613,7 +587,7 @@ void CShaderShadowDX8::EnableVertexTexture( VertexTextureSampler_t vtSampler, bo
 }
 
 
-void CShaderShadowDX8::EnableSRGBRead( Sampler_t sampler, bool bEnable )
+void IShaderShadow::EnableSRGBRead( Sampler_t sampler, bool bEnable )
 {
 }
 
@@ -621,19 +595,20 @@ void CShaderShadowDX8::EnableSRGBRead( Sampler_t sampler, bool bEnable )
 //-----------------------------------------------------------------------------
 // Compute the vertex format from vertex descriptor flags
 //-----------------------------------------------------------------------------
-void CShaderShadowDX8::VertexShaderVertexFormat( unsigned int nFlags, 
+void IShaderShadow::VertexShaderVertexFormat( unsigned int nFlags, 
 	int nTexCoordCount, int* pTexCoordDimensions, int nUserDataSize )
 {
+	auto &self = Self( this );
 	// Code that creates a Mesh should specify whether it contains bone weights+indices, *not* the shader.
 	contract_assert( ( nFlags & VERTEX_BONE_INDEX ) == 0 );
 	nFlags &= ~VERTEX_BONE_INDEX;
 
 	// This indicates we're using a vertex shader
-	m_ShadowShaderState.m_VertexUsage = MeshMgr()->ComputeVertexFormat( nFlags, nTexCoordCount, 
+	self.m_ShadowShaderState.m_VertexUsage = MeshMgr()->ComputeVertexFormat( nFlags, nTexCoordCount, 
 		pTexCoordDimensions, 0, nUserDataSize );
 
 	// Avoid an error if vertex stream 0 is too narrow
-	if ( CVertexBufferBase::VertexFormatSize( m_ShadowShaderState.m_VertexUsage ) <= 16 )
+	if ( CVertexBufferBase::VertexFormatSize( self.m_ShadowShaderState.m_VertexUsage ) <= 16 )
 	{
 		// FIXME: this is only necessary because we
 		//          (a) put the flex normal/position stream in ALL vertex decls
@@ -652,7 +627,7 @@ void CShaderShadowDX8::VertexShaderVertexFormat( unsigned int nFlags,
 		contract_assert( ( nTexCoordCount == 0 ) ||
 			    ( ( nTexCoordCount == 1 ) && pTexCoordDimensions && ( pTexCoordDimensions[0] == 1 ) ) );
 		nTexCoordCount = 1;
-		m_ShadowShaderState.m_VertexUsage = MeshMgr()->ComputeVertexFormat( nFlags, nTexCoordCount, nullptr, 0, nUserDataSize );
+		self.m_ShadowShaderState.m_VertexUsage = MeshMgr()->ComputeVertexFormat( nFlags, nTexCoordCount, nullptr, 0, nUserDataSize );
 	}
 }
 
@@ -660,27 +635,29 @@ void CShaderShadowDX8::VertexShaderVertexFormat( unsigned int nFlags,
 //-----------------------------------------------------------------------------
 // Pixel and vertex shader methods
 //-----------------------------------------------------------------------------
-void CShaderShadowDX8::SetVertexShader( const char* pFileName, int nStaticVshIndex )
+void IShaderShadow::SetVertexShader( const char* pFileName, int nStaticVshIndex )
 {
+	auto &self = Self( this );
 	char	debugLabel[500] = "";
 
-	m_ShadowShaderState.m_VertexShader = ShaderManager()->CreateVertexShader( pFileName, nStaticVshIndex, debugLabel );
-	m_ShadowShaderState.m_nStaticVshIndex = nStaticVshIndex;
+	self.m_ShadowShaderState.m_VertexShader = ShaderManager()->CreateVertexShader( pFileName, nStaticVshIndex, debugLabel );
+	self.m_ShadowShaderState.m_nStaticVshIndex = nStaticVshIndex;
 }
 
-void CShaderShadowDX8::SetPixelShader( const char* pFileName, int nStaticPshIndex )
+void IShaderShadow::SetPixelShader( const char* pFileName, int nStaticPshIndex )
 {
+	auto &self = Self( this );
 	char	debugLabel[500] = "";
 
-	m_ShadowShaderState.m_PixelShader = ShaderManager()->CreatePixelShader( pFileName, nStaticPshIndex, debugLabel );
-	m_ShadowShaderState.m_nStaticPshIndex = nStaticPshIndex;
+	self.m_ShadowShaderState.m_PixelShader = ShaderManager()->CreatePixelShader( pFileName, nStaticPshIndex, debugLabel );
+	self.m_ShadowShaderState.m_nStaticPshIndex = nStaticPshIndex;
 }
 
 
 //-----------------------------------------------------------------------------
 // Returns the lightmap scale factor
 //-----------------------------------------------------------------------------
-float CShaderShadowDX8::GetLightMapScaleFactor( void ) const
+float IShaderShadow::GetLightMapScaleFactor( void ) const
 {
 	return g_pHardwareConfigDx8->GetLightMapScaleFactor();
 }
@@ -689,16 +666,18 @@ float CShaderShadowDX8::GetLightMapScaleFactor( void ) const
 //-----------------------------------------------------------------------------
 // Fog
 //-----------------------------------------------------------------------------
-void CShaderShadowDX8::FogMode( ShaderFogMode_t fogMode, bool bVertexFog )
+void IShaderShadow::FogMode( ShaderFogMode_t fogMode, bool bVertexFog )
 {
+	auto &self = Self( this );
 	contract_assert( fogMode >= 0 && fogMode < SHADER_FOGMODE_NUMFOGMODES );
-	m_ShadowState.m_FogAndMiscState.m_FogMode = fogMode;
-	m_ShadowState.m_FogAndMiscState.m_bVertexFogEnable = bVertexFog;
+	self.m_ShadowState.m_FogAndMiscState.m_FogMode = fogMode;
+	self.m_ShadowState.m_FogAndMiscState.m_bVertexFogEnable = bVertexFog;
 }
 
-void CShaderShadowDX8::DisableFogGammaCorrection( bool bDisable )
+void IShaderShadow::DisableFogGammaCorrection( bool bDisable )
 {
-	m_ShadowState.m_FogAndMiscState.m_bDisableFogGammaCorrection = bDisable;
+	auto &self = Self( this );
+	self.m_ShadowState.m_FogAndMiscState.m_bDisableFogGammaCorrection = bDisable;
 }
 
 
@@ -714,77 +693,78 @@ inline bool CShaderShadowDX8::IsUsingTextureCoordinates( Sampler_t sampler ) con
 //-----------------------------------------------------------------------------
 // Computes shadow state based on bunches of other parameters
 //-----------------------------------------------------------------------------
-void CShaderShadowDX8::ComputeAggregateShadowState( )
+void IShaderShadowDX8::ComputeAggregateShadowState( )
 {
+	auto &self = Self( this );
 	// Initialize the texture stage usage; this may get changed later
 	int nEnableMask = 0;
-	for (int i = 0; i < m_pHardwareConfig->GetSamplerCount(); ++i)
+	for (int i = 0; i < self.m_pHardwareConfig->GetSamplerCount(); ++i)
 	{
-		if ( IsUsingTextureCoordinates( (Sampler_t)i ) )
+		if ( self.IsUsingTextureCoordinates( (Sampler_t)i ) )
 		{
 			nEnableMask |= ( 1 << i );
 		}
 	}
 	// Always use the same alpha src + dest if it's disabled
 	// NOTE: This is essential for stateblocks to work
-	if ( m_ShadowState.m_AlphaBlendState.m_AlphaBlendEnable )
+	if ( self.m_ShadowState.m_AlphaBlendState.m_AlphaBlendEnable )
 	{
-		m_ShadowState.m_AlphaBlendState.m_SrcBlend = m_SrcBlend;
-		m_ShadowState.m_AlphaBlendState.m_DestBlend = m_DestBlend;
-		m_ShadowState.m_AlphaBlendState.m_BlendOp = m_BlendOp;
+		self.m_ShadowState.m_AlphaBlendState.m_SrcBlend = self.m_SrcBlend;
+		self.m_ShadowState.m_AlphaBlendState.m_DestBlend = self.m_DestBlend;
+		self.m_ShadowState.m_AlphaBlendState.m_BlendOp = self.m_BlendOp;
 	}
 	else
 	{
-		m_ShadowState.m_AlphaBlendState.m_SrcBlend = D3DBLEND_ONE;
-		m_ShadowState.m_AlphaBlendState.m_DestBlend = D3DBLEND_ZERO;
-		m_ShadowState.m_AlphaBlendState.m_BlendOp = D3DBLENDOP_ADD;
+		self.m_ShadowState.m_AlphaBlendState.m_SrcBlend = D3DBLEND_ONE;
+		self.m_ShadowState.m_AlphaBlendState.m_DestBlend = D3DBLEND_ZERO;
+		self.m_ShadowState.m_AlphaBlendState.m_BlendOp = D3DBLENDOP_ADD;
 	}
 
 	// GR
-	if (m_ShadowState.m_AlphaBlendState.m_SeparateAlphaBlendEnable)
+	if (self.m_ShadowState.m_AlphaBlendState.m_SeparateAlphaBlendEnable)
 	{
-		m_ShadowState.m_AlphaBlendState.m_SrcBlendAlpha = m_SrcBlendAlpha;
-		m_ShadowState.m_AlphaBlendState.m_DestBlendAlpha = m_DestBlendAlpha;
-		m_ShadowState.m_AlphaBlendState.m_BlendOpAlpha = m_BlendOpAlpha;
+		self.m_ShadowState.m_AlphaBlendState.m_SrcBlendAlpha = self.m_SrcBlendAlpha;
+		self.m_ShadowState.m_AlphaBlendState.m_DestBlendAlpha = self.m_DestBlendAlpha;
+		self.m_ShadowState.m_AlphaBlendState.m_BlendOpAlpha = self.m_BlendOpAlpha;
 	}
 	else
 	{
-		m_ShadowState.m_AlphaBlendState.m_SrcBlendAlpha = D3DBLEND_ONE;
-		m_ShadowState.m_AlphaBlendState.m_DestBlendAlpha = D3DBLEND_ZERO;
-		m_ShadowState.m_AlphaBlendState.m_BlendOpAlpha = D3DBLENDOP_ADD;
+		self.m_ShadowState.m_AlphaBlendState.m_SrcBlendAlpha = D3DBLEND_ONE;
+		self.m_ShadowState.m_AlphaBlendState.m_DestBlendAlpha = D3DBLEND_ZERO;
+		self.m_ShadowState.m_AlphaBlendState.m_BlendOpAlpha = D3DBLENDOP_ADD;
 	}
 
 	// Use the same func if it's disabled
-	if (m_ShadowState.m_AlphaTestAndMiscState.m_AlphaTestEnable)
+	if (self.m_ShadowState.m_AlphaTestAndMiscState.m_AlphaTestEnable)
 	{
 		// If alpha test is enabled, just use the values set
-		m_ShadowState.m_AlphaTestAndMiscState.m_AlphaFunc = m_AlphaFunc;
-		m_ShadowState.m_AlphaTestAndMiscState.m_AlphaRef = m_AlphaRef;
+		self.m_ShadowState.m_AlphaTestAndMiscState.m_AlphaFunc = self.m_AlphaFunc;
+		self.m_ShadowState.m_AlphaTestAndMiscState.m_AlphaRef = self.m_AlphaRef;
 	}
 	else
 	{
 		// A default value
-		m_ShadowState.m_AlphaTestAndMiscState.m_AlphaFunc = D3DCMP_GREATEREQUAL;
-		m_ShadowState.m_AlphaTestAndMiscState.m_AlphaRef = 0;
+		self.m_ShadowState.m_AlphaTestAndMiscState.m_AlphaFunc = D3DCMP_GREATEREQUAL;
+		self.m_ShadowState.m_AlphaTestAndMiscState.m_AlphaRef = 0;
 
 		// If not alpha testing and doing a standard alpha blend, force on alpha testing
-		if ( m_ShadowState.m_AlphaBlendState.m_AlphaBlendEnable )
+		if ( self.m_ShadowState.m_AlphaBlendState.m_AlphaBlendEnable )
 		{
-			if ( ( m_ShadowState.m_AlphaBlendState.m_SrcBlend == D3DBLEND_SRCALPHA ) && ( m_ShadowState.m_AlphaBlendState.m_DestBlend == D3DBLEND_INVSRCALPHA ) )
+			if ( ( self.m_ShadowState.m_AlphaBlendState.m_SrcBlend == D3DBLEND_SRCALPHA ) && ( self.m_ShadowState.m_AlphaBlendState.m_DestBlend == D3DBLEND_INVSRCALPHA ) )
 			{
-				m_ShadowState.m_AlphaTestAndMiscState.m_AlphaFunc = D3DCMP_GREATEREQUAL;
-				m_ShadowState.m_AlphaTestAndMiscState.m_AlphaRef = 1;
+				self.m_ShadowState.m_AlphaTestAndMiscState.m_AlphaFunc = D3DCMP_GREATEREQUAL;
+				self.m_ShadowState.m_AlphaTestAndMiscState.m_AlphaRef = 1;
 			}
 		}
 	}
 
 	// Alpha to coverage
-	if ( m_ShadowState.m_AlphaTestAndMiscState.m_EnableAlphaToCoverage )
+	if ( self.m_ShadowState.m_AlphaTestAndMiscState.m_EnableAlphaToCoverage )
 	{
 		// Only allow this to be enabled if blending is disabled and testing is enabled
-		if ( ( m_ShadowState.m_AlphaBlendState.m_AlphaBlendEnable == true ) || ( m_ShadowState.m_AlphaTestAndMiscState.m_AlphaTestEnable == false ) )
+		if ( ( self.m_ShadowState.m_AlphaBlendState.m_AlphaBlendEnable == true ) || ( self.m_ShadowState.m_AlphaTestAndMiscState.m_AlphaTestEnable == false ) )
 		{
-			m_ShadowState.m_AlphaTestAndMiscState.m_EnableAlphaToCoverage = false;
+			self.m_ShadowState.m_AlphaTestAndMiscState.m_EnableAlphaToCoverage = false;
 		}
 	}
 }

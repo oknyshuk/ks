@@ -11,7 +11,6 @@ import std;
 import ks.core.memalloc;
 import ks.core.vprof;
 import ks.platform;
-import ks.simd;
 import ks.tier1.lzmadecoder;
 
 #ifndef _7ZIP_BYTE_DEFINED

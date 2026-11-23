@@ -32,7 +32,7 @@ struct VS_INPUT
 struct VS_OUTPUT
 {
     float4 vProjPos					: POSITION;			// Projection-space position	
-#if !defined( _X360 ) && !defined( _PS3 ) && !defined( SHADER_MODEL_VS_3_0 )
+#if !defined( SHADER_MODEL_VS_3_0 )
 	float  fog						: FOG;
 #endif
 

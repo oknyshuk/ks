@@ -11,7 +11,6 @@ import ks.core.threadtools;
 import ks.core.types;
 import ks.core.vprof;
 import ks.platform;
-import ks.simd;
 import ks.tier1.functors;
 import ks.tier1.small_vector;
 
@@ -290,30 +289,11 @@ public:
 	template <typename F>
 		requires ( !std::is_same_v< std::remove_cvref_t<F>, CJob > )
 	explicit CJob( F &&fn, JobPriority_t priority = JP_NORMAL, const char *pszDescription = nullptr )
-	  : m_iRefs( 1 ),
-		m_status( JOB_STATUS_UNSERVICED ),
-		m_ThreadPoolData( JOB_NO_DATA ),
-		m_priority( priority ),
-		m_flags( 0 ),
-		m_pThreadPool( nullptr ),
-		m_CompleteEvent( true ),
-		m_iServicingThread( -1 ),
-		m_pUserData( nullptr )
+	  : CJob( Body{}, MakeBody( std::forward<F>( fn ) ), priority, pszDescription )
 	{
-		if constexpr ( std::is_void_v< std::invoke_result_t< std::remove_cvref_t<F> & > > )
-		{
-			m_fnExecute = [fnWork = std::forward<F>( fn )]() mutable -> JobStatus_t { fnWork(); return JOB_OK; };
-		}
-		else
-		{
-			m_fnExecute = std::forward<F>( fn );
-		}
-
-		if ( pszDescription )
-		{
-			m_strDescription = pszDescription;
-		}
 	}
+
+	~CJob();
 
 	//-----------------------------------------------------
 	// Reference counting
@@ -398,6 +378,20 @@ public:
 private:
 	//-----------------------------------------------------
 	friend class IThreadPool;
+
+	// gcc ice: every member is constructed and destroyed in jobthread.cpp, so importers never synthesize the members'
+	// special functions (mutex, event, ...) into their interfaces; GCC 17 trips over the duplicate definitions.
+	struct Body {};
+	CJob( Body, std::move_only_function<JobStatus_t()> fnExecute, JobPriority_t priority, const char *pszDescription );
+
+	template <typename F>
+	static std::move_only_function<JobStatus_t()> MakeBody( F &&fn )
+	{
+		if constexpr ( std::is_void_v< std::invoke_result_t< std::remove_cvref_t<F> & > > )
+			return [fnWork = std::forward<F>( fn )]() mutable -> JobStatus_t { fnWork(); return JOB_OK; };
+		else
+			return std::forward<F>( fn );
+	}
 
 	std::atomic<int>	m_iRefs;
 

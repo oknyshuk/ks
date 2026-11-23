@@ -25,8 +25,8 @@ import ks.math.vector;
 import ks.math.vector2d;
 import ks.math.vmatrix;
 import ks.platform;
-import ks.simd;
 #include "gametrace.h"
+#include "vphysics_interface.h"
 
 inline constexpr float InchesToMetres = 0.0254f;
 inline constexpr float MetresToInches = 1.0f / 0.0254f;
@@ -333,4 +333,33 @@ constexpr void Erase( T &c, const Value &value )
 {
 	auto it = std::remove( c.begin(), c.end(), value );
 	c.erase( it, c.end() );
+}
+
+// JoltRef members (declared in vphysics_interface.h): JPH::Ref semantics.
+template < typename T >
+JoltRef< T >::JoltRef( T *p ) : m_p( p )
+{
+	if ( m_p )
+		m_p->AddRef();
+}
+
+template < typename T >
+JoltRef< T >::~JoltRef()
+{
+	if ( m_p )
+		m_p->Release();
+}
+
+template < typename T >
+JoltRef< T > &JoltRef< T >::operator=( T *p )
+{
+	if ( m_p != p )
+	{
+		if ( m_p )
+			m_p->Release();
+		m_p = p;
+		if ( m_p )
+			m_p->AddRef();
+	}
+	return *this;
 }

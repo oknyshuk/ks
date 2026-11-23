@@ -42,6 +42,7 @@ import ks.tier1.uniqueid;
 #include "mathlib/femodeldesc.h"
 #include "mathlib/softbodyenvironment.h"
 import std;
+import std.compat;
 #include "filesystem.h"
 #include "mathlib/dynamictree.h"
 #include "engine/ivdebugoverlay.h"

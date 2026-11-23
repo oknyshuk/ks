@@ -7,6 +7,7 @@
 //
 //=================================================================================================
 
+#include "vjolt_jolt.h"
 #include <Jolt/Jolt.h>
 #include <Jolt/RegisterTypes.h>
 #include <Jolt/Core/JobSystemWithBarrier.h>
@@ -44,7 +45,6 @@ import ks.math.transform;
 import ks.math.vector;
 import ks.math.vector2d;
 import ks.platform;
-import ks.simd;
 import ks.tier1.convar;
 import ks.tier1.iconvar;
 #include "bspfile.h"
@@ -68,11 +68,11 @@ static ConVar vjolt_ragdoll_hinge_optimization( "vjolt_ragdoll_hinge_optimizatio
 
 //-------------------------------------------------------------------------------------------------
 
-JoltPhysicsConstraintGroup::JoltPhysicsConstraintGroup()
+IPhysicsConstraintGroup::IPhysicsConstraintGroup()
 {
 }
 
-JoltPhysicsConstraintGroup::~JoltPhysicsConstraintGroup()
+IPhysicsConstraintGroup::~IPhysicsConstraintGroup()
 {
 	// [CS_PATCH] Detach constraints so they don't dereference a freed group
 	// during destruction when entity deletion order is non-deterministic.
@@ -80,9 +80,9 @@ JoltPhysicsConstraintGroup::~JoltPhysicsConstraintGroup()
 }
 
 // [CS_PATCH]
-void JoltPhysicsConstraintGroup::DetachAllConstraints()
+void IPhysicsConstraintGroup::DetachAllConstraints()
 {
-	for ( JoltPhysicsConstraint *pConstraint : m_pConstraints )
+	for ( IPhysicsConstraint *pConstraint : m_pConstraints )
 		pConstraint->m_pGroup = nullptr;
 
 	m_pConstraints.clear();
@@ -90,55 +90,55 @@ void JoltPhysicsConstraintGroup::DetachAllConstraints()
 
 //-------------------------------------------------------------------------------------------------
 
-void JoltPhysicsConstraintGroup::Activate()
+void IPhysicsConstraintGroup::Activate()
 {
-	for ( JoltPhysicsConstraint *pConstraint : m_pConstraints )
+	for ( IPhysicsConstraint *pConstraint : m_pConstraints )
 		pConstraint->Activate();
 }
 
-bool JoltPhysicsConstraintGroup::IsInErrorState()
+bool IPhysicsConstraintGroup::IsInErrorState()
 {
 	return false;
 }
 
-void JoltPhysicsConstraintGroup::ClearErrorState()
+void IPhysicsConstraintGroup::ClearErrorState()
 {
 }
 
-void JoltPhysicsConstraintGroup::GetErrorParams( constraint_groupparams_t *pParams )
+void IPhysicsConstraintGroup::GetErrorParams( constraint_groupparams_t *pParams )
 {
 	if ( pParams )
 		*pParams = m_ErrorParams;
 }
 
-void JoltPhysicsConstraintGroup::SetErrorParams( const constraint_groupparams_t &params )
+void IPhysicsConstraintGroup::SetErrorParams( const constraint_groupparams_t &params )
 {
 	m_ErrorParams = params;
 }
 
-void JoltPhysicsConstraintGroup::SolvePenetration( IPhysicsObject *pObj0, IPhysicsObject *pObj1 )
+void IPhysicsConstraintGroup::SolvePenetration( IPhysicsObject *pObj0, IPhysicsObject *pObj1 )
 {
 }
 
 //-------------------------------------------------------------------------------------------------
 
-void JoltPhysicsConstraintGroup::AddConstraint( JoltPhysicsConstraint *pConstraint )
+void IPhysicsConstraintGroup::AddConstraint( IPhysicsConstraint *pConstraint )
 {
 	m_pConstraints.push_back( pConstraint );
 }
 
-void JoltPhysicsConstraintGroup::RemoveConstraint( JoltPhysicsConstraint *pConstraint )
+void IPhysicsConstraintGroup::RemoveConstraint( IPhysicsConstraint *pConstraint )
 {
 	Erase( m_pConstraints, pConstraint );
 }
 
 //-------------------------------------------------------------------------------------------------
 
-JoltPhysicsConstraint::JoltPhysicsConstraint( JoltPhysicsEnvironment *pPhysicsEnvironment, IPhysicsObject *pReferenceObject, IPhysicsObject *pAttachedObject, constraintType_t Type, JPH::Constraint* pConstraint, void *pGameData )
+IPhysicsConstraint::IPhysicsConstraint( IPhysicsEnvironment *pPhysicsEnvironment, IPhysicsObject *pReferenceObject, IPhysicsObject *pAttachedObject, constraintType_t Type, JPH::Constraint* pConstraint, void *pGameData )
 	: m_pPhysicsEnvironment( pPhysicsEnvironment )
 	, m_pPhysicsSystem( pPhysicsEnvironment->GetPhysicsSystem() )
-	, m_pObjReference( static_cast<JoltPhysicsObject*>( pReferenceObject ) )
-	, m_pObjAttached( static_cast<JoltPhysicsObject*>( pAttachedObject ) )
+	, m_pObjReference( pReferenceObject )
+	, m_pObjAttached( pAttachedObject )
 	, m_ConstraintType( Type )
 	, m_pConstraint( pConstraint )
 	, m_pGameData( pGameData )
@@ -147,7 +147,7 @@ JoltPhysicsConstraint::JoltPhysicsConstraint( JoltPhysicsEnvironment *pPhysicsEn
 	m_pObjAttached->AddListener( this );
 }
 
-JoltPhysicsConstraint::~JoltPhysicsConstraint()
+IPhysicsConstraint::~IPhysicsConstraint()
 {
 	if ( m_pGroup )
 	{
@@ -160,13 +160,13 @@ JoltPhysicsConstraint::~JoltPhysicsConstraint()
 
 //-------------------------------------------------------------------------------------------------
 
-void JoltPhysicsConstraint::Activate()
+void IPhysicsConstraint::Activate()
 {
 	if ( m_pConstraint )
 		m_pConstraint->SetEnabled( true );
 }
 
-void JoltPhysicsConstraint::Deactivate()
+void IPhysicsConstraint::Deactivate()
 {
 	if ( m_pConstraint )
 		m_pConstraint->SetEnabled( false );
@@ -174,31 +174,31 @@ void JoltPhysicsConstraint::Deactivate()
 
 //-------------------------------------------------------------------------------------------------
 
-void JoltPhysicsConstraint::SetGameData( void *gameData )
+void IPhysicsConstraint::SetGameData( void *gameData )
 {
 	m_pGameData = gameData;
 }
 
-void *JoltPhysicsConstraint::GetGameData() const
+void *IPhysicsConstraint::GetGameData() const
 {
 	return m_pGameData;
 }
 
 //-------------------------------------------------------------------------------------------------
 
-IPhysicsObject *JoltPhysicsConstraint::GetReferenceObject() const
+IPhysicsObject *IPhysicsConstraint::GetReferenceObject() const
 {
 	return m_pObjReference;
 }
 
-IPhysicsObject *JoltPhysicsConstraint::GetAttachedObject() const
+IPhysicsObject *IPhysicsConstraint::GetAttachedObject() const
 {
 	return m_pObjAttached;
 }
 
 //-------------------------------------------------------------------------------------------------
 
-void JoltPhysicsConstraint::SetLinearMotor( float speed, float maxLinearImpulse )
+void IPhysicsConstraint::SetLinearMotor( float speed, float maxLinearImpulse )
 {
 	if ( !m_pConstraint )
 		return;
@@ -222,7 +222,7 @@ void JoltPhysicsConstraint::SetLinearMotor( float speed, float maxLinearImpulse 
 	}
 }
 
-void JoltPhysicsConstraint::SetAngularMotor( float rotSpeed, float maxAngularImpulse )
+void IPhysicsConstraint::SetAngularMotor( float rotSpeed, float maxAngularImpulse )
 {
 	if ( !m_pConstraint )
 		return;
@@ -268,12 +268,12 @@ void JoltPhysicsConstraint::SetAngularMotor( float rotSpeed, float maxAngularImp
 //-------------------------------------------------------------------------------------------------
 
 // Slart: This is never called anywhere in our codebase
-void JoltPhysicsConstraint::UpdateRagdollTransforms( const matrix3x4_t &constraintToReference, const matrix3x4_t &constraintToAttached )
+void IPhysicsConstraint::UpdateRagdollTransforms( const matrix3x4_t &constraintToReference, const matrix3x4_t &constraintToAttached )
 {
 }
 
 // Slart: This is only used for visual debugging, which we don't *really* need since we have Jolt's debugger
-bool JoltPhysicsConstraint::GetConstraintTransform( matrix3x4_t *pConstraintToReference, matrix3x4_t *pConstraintToAttached ) const
+bool IPhysicsConstraint::GetConstraintTransform( matrix3x4_t *pConstraintToReference, matrix3x4_t *pConstraintToAttached ) const
 {
 	if ( m_pObjReference && pConstraintToReference )
 		m_pObjReference->GetPositionMatrix( pConstraintToReference );
@@ -283,21 +283,21 @@ bool JoltPhysicsConstraint::GetConstraintTransform( matrix3x4_t *pConstraintToRe
 }
 
 // Slart: Yet another debugging thing
-bool JoltPhysicsConstraint::GetConstraintParams( constraint_breakableparams_t *pParams ) const
+bool IPhysicsConstraint::GetConstraintParams( constraint_breakableparams_t *pParams ) const
 {
 	return false;
 }
 
 //-------------------------------------------------------------------------------------------------
 
-void JoltPhysicsConstraint::OutputDebugInfo()
+void IPhysicsConstraint::OutputDebugInfo()
 {
 
 }
 
 //-------------------------------------------------------------------------------------------------
 
-void JoltPhysicsConstraint::OnJoltPhysicsObjectDestroyed( JoltPhysicsObject *pObject )
+void IPhysicsConstraint::OnJoltPhysicsObjectDestroyed( IPhysicsObject *pObject )
 {
 	DestroyConstraint();
 
@@ -305,7 +305,7 @@ void JoltPhysicsConstraint::OnJoltPhysicsObjectDestroyed( JoltPhysicsObject *pOb
 	m_pPhysicsEnvironment->NotifyConstraintDisabled( this );
 }
 
-void JoltPhysicsConstraint::OnJoltPhysicsObjectTeleported( JoltPhysicsObject *pObject )
+void IPhysicsConstraint::OnJoltPhysicsObjectTeleported( IPhysicsObject *pObject )
 {
 	// One of our bodies moved somewhere the last frame's impulses say nothing useful about, so
 	// warm starting from them would just fight the new configuration. A ragdoll hits this every
@@ -350,7 +350,7 @@ static uint32 GetDegreesOfFreedom( const constraint_ragdollparams_t &ragdoll )
 	return uDOFMask;
 }
 
-bool JoltPhysicsConstraint::InitialiseHingeFromRagdoll( IPhysicsConstraintGroup* pGroup, const constraint_ragdollparams_t& ragdoll )
+bool IPhysicsConstraint::InitialiseHingeFromRagdoll( IPhysicsConstraintGroup* pGroup, const constraint_ragdollparams_t& ragdoll )
 {
 	const uint32 uDOFMask = GetDegreesOfFreedom( ragdoll );
 	const uint32 uDOFCount = JPH::CountBits( uDOFMask );
@@ -393,7 +393,7 @@ bool JoltPhysicsConstraint::InitialiseHingeFromRagdoll( IPhysicsConstraintGroup*
 	return true;
 }
 
-void JoltPhysicsConstraint::InitialiseRagdoll( IPhysicsConstraintGroup *pGroup, const constraint_ragdollparams_t &ragdoll )
+void IPhysicsConstraint::InitialiseRagdoll( IPhysicsConstraintGroup *pGroup, const constraint_ragdollparams_t &ragdoll )
 {
 	// Josh:
 	// Optimize to a hinge constraint if we can -- avoids a bunch of useless computation
@@ -498,7 +498,7 @@ static JPH::Vec3 HingePerpendicularVector( JPH::Vec3Arg dir )
 		: JPH::Vec3::sAxisY().Cross( dir ).Normalized();
 }
 
-void JoltPhysicsConstraint::InitialiseHinge( IPhysicsConstraintGroup *pGroup, const constraint_hingeparams_t &hinge )
+void IPhysicsConstraint::InitialiseHinge( IPhysicsConstraintGroup *pGroup, const constraint_hingeparams_t &hinge )
 {
 	SetGroup( pGroup );
 	m_ConstraintType = CONSTRAINT_HINGE;
@@ -536,7 +536,7 @@ void JoltPhysicsConstraint::InitialiseHinge( IPhysicsConstraintGroup *pGroup, co
 // Sliding
 //-------------------------------------------------------------------------------------------------
 
-void JoltPhysicsConstraint::InitialiseSliding( IPhysicsConstraintGroup *pGroup, const constraint_slidingparams_t &sliding )
+void IPhysicsConstraint::InitialiseSliding( IPhysicsConstraintGroup *pGroup, const constraint_slidingparams_t &sliding )
 {
 	SetGroup( pGroup );
 	m_ConstraintType = CONSTRAINT_SLIDING;
@@ -574,7 +574,7 @@ void JoltPhysicsConstraint::InitialiseSliding( IPhysicsConstraintGroup *pGroup, 
 // Ballsocket
 //-------------------------------------------------------------------------------------------------
 
-void JoltPhysicsConstraint::InitialiseBallsocket( IPhysicsConstraintGroup *pGroup, const constraint_ballsocketparams_t &ballsocket )
+void IPhysicsConstraint::InitialiseBallsocket( IPhysicsConstraintGroup *pGroup, const constraint_ballsocketparams_t &ballsocket )
 {
 	SetGroup( pGroup );
 	m_ConstraintType = CONSTRAINT_BALLSOCKET;
@@ -598,7 +598,7 @@ void JoltPhysicsConstraint::InitialiseBallsocket( IPhysicsConstraintGroup *pGrou
 // Fixed
 //-------------------------------------------------------------------------------------------------
 
-void JoltPhysicsConstraint::InitialiseFixed( IPhysicsConstraintGroup *pGroup, const constraint_fixedparams_t &fixed )
+void IPhysicsConstraint::InitialiseFixed( IPhysicsConstraintGroup *pGroup, const constraint_fixedparams_t &fixed )
 {
 	SetGroup( pGroup );
 	m_ConstraintType = CONSTRAINT_FIXED;
@@ -619,7 +619,7 @@ void JoltPhysicsConstraint::InitialiseFixed( IPhysicsConstraintGroup *pGroup, co
 // Length
 //-------------------------------------------------------------------------------------------------
 
-void JoltPhysicsConstraint::InitialiseLength( IPhysicsConstraintGroup *pGroup, const constraint_lengthparams_t &length )
+void IPhysicsConstraint::InitialiseLength( IPhysicsConstraintGroup *pGroup, const constraint_lengthparams_t &length )
 {
 	SetGroup( pGroup );
 	m_ConstraintType = CONSTRAINT_LENGTH;
@@ -651,16 +651,16 @@ void JoltPhysicsConstraint::InitialiseLength( IPhysicsConstraintGroup *pGroup, c
 
 //-------------------------------------------------------------------------------------------------
 
-void JoltPhysicsConstraint::SetGroup( IPhysicsConstraintGroup *pGroup )
+void IPhysicsConstraint::SetGroup( IPhysicsConstraintGroup *pGroup )
 {
 	if ( m_pGroup )
 		m_pGroup->RemoveConstraint( this );
-	m_pGroup = static_cast< JoltPhysicsConstraintGroup * >( pGroup );
+	m_pGroup = pGroup;
 	if ( m_pGroup )
 		m_pGroup->AddConstraint( this );
 }
 
-void JoltPhysicsConstraint::DestroyConstraint()
+void IPhysicsConstraint::DestroyConstraint()
 {
 	if ( m_pObjAttached )
 	{
@@ -681,5 +681,3 @@ void JoltPhysicsConstraint::DestroyConstraint()
 }
 
 //-------------------------------------------------------------------------------------------------
-#include "facade/iphysicsconstraint.inl"
-#include "facade/iphysicsconstraintgroup.inl"

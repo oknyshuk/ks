@@ -5,7 +5,6 @@
 import ks.core.basetypes;
 import ks.core.types;
 import ks.platform;
-import ks.simd;
 import ks.tier1.byte_writer;
 import ks.tier1.keyvalues;
 import ks.tier1.kvpacker;
@@ -23,34 +22,26 @@ import std;
 #include "igameserverdata.h"
 #include "ivprofexport.h"
 
-class IVProfData
-{
-public:
-	virtual void OnRemoteGroupData( const void *data, int len ) = 0;
-	virtual void OnRemoteData( const void *data, int len ) = 0;
-};
-
-
 //-----------------------------------------------------------------------------
 // Used to display client perf data in showbudget
 //-----------------------------------------------------------------------------
-class CRConVProfExport : public IVProfExport, public IVProfData
+class CRConVProfExport : public IVProfExport
 {
 	// Inherited from IVProfExport
 public:
-	virtual void AddListener();
-	virtual void RemoveListener();
-	virtual void PauseProfile();
-	virtual void ResumeProfile();
-	virtual void SetBudgetFlagsFilter( int filter );
-	virtual int GetNumBudgetGroups();
-	virtual void GetBudgetGroupInfos( CExportedBudgetGroupInfo *pInfos );
-	virtual void GetBudgetGroupTimes( float times[MAX_BUDGETGROUP_TIMES] );
+	void AddListener();
+	void RemoveListener();
+	void PauseProfile();
+	void ResumeProfile();
+	void SetBudgetFlagsFilter( int filter );
+	int GetNumBudgetGroups();
+	void GetBudgetGroupInfos( CExportedBudgetGroupInfo *pInfos );
+	void GetBudgetGroupTimes( float times[MAX_BUDGETGROUP_TIMES] );
 
 	// Inherited from IVProfData
 public:
-	virtual void OnRemoteGroupData( const void *data, int len );
-	virtual void OnRemoteData( const void *data, int len );
+	void OnRemoteGroupData( const void *data, int len );
+	void OnRemoteData( const void *data, int len );
 
 	// Other public methods
 public:
@@ -85,7 +76,6 @@ public:
 	bool IsConnected() const;
 	bool IsAuthenticated() const { return m_bAuthenticated; }
 
-	void RegisterVProfDataCallback( IVProfData *callback );
 	void StopVProfData();
 	void StartVProfData();
 

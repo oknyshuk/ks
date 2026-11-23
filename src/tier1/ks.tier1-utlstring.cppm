@@ -7,7 +7,6 @@ export module ks.tier1.utlstring;
 import std;
 import ks.core.basetypes;
 import ks.platform;
-import ks.simd;
 export import ks.tier1.string_ops;
 export import ks.tier1.strtools;
 

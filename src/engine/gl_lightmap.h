@@ -6,7 +6,6 @@ import ks.math.bumpvects;
 import ks.math.mathlib;
 import ks.math.vector4d;
 import ks.platform;
-import ks.simd;
 import ks.vstdlib.callqueue;
 #include "surfacehandle.h"
 import std;

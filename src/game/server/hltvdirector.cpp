@@ -14,9 +14,6 @@ module;
 #include "studio.h"
 #include "vphysics_interface.h"
 #include "baseentity.h"
-#include "entity_dispatch.h"
-#include "entity_dispatch_list.h"
-#include "entity_kinds_dump.h"
 #include "reflect_datamap.h"
 #include "util.h"
 #include "server_class.h"
@@ -33,7 +30,6 @@ import ks.math.mathlib;
 import ks.math.ssemath;
 import ks.math.vector;
 import ks.platform;
-import ks.simd;
 import ks.tier1.convar;
 import ks.tier1.iconvar;
 import ks.tier1.createinterface;
@@ -42,26 +38,47 @@ import ks.tier1.reflect_wirevar;
 import ks.tier1.registry;
 import ks.tier1.strtools;
 import ks.tier1.vector_ops;
-import :vscript;
-import :fish;
-import :sharedvar;
-import :baseentity;
+import :shared_defs;
+import :vscript_glue;
+import :game_system;
+import :weapon_info;
+import :entity_list;
+import :physics;
+import :animating;
+import :combat_character;
+import :breakable;
+import :props;
+import :triggers;
+import :env;
+import :effects;
+import :logic;
 import :player;
+import :gamerules;
+import :entity_handle;
+import :entity_io;
+import :flex;
+import :brush;
+import :tempent;
+import :nav;
+import :entity;
+import :sharedvar;
+import :sound;
+import :reflect_fields;
 import ks.game.shareddefs;
 import :cstrike15.bot.bot;
-import :entityutil;
+import :functors;
 import ks.game.gamemovement;
 import ks.game.mapentities_shared;
-import :nav_4;
-import :entity_2;
+import :phys_objects;
 import ks.math.ssequaternion;
-import :entity_dispatch;
-import :entity_kind;
 import ks.core.basetypes;
 import ks.math.transform;
 import ks.math.vmatrix;
 import ks.core.color;
 import ks.core.platform;
+import :hltvdirector_ents;
+import :entity_kinds;
+import :gamesystem_kinds;
 
 class CBaseEntity;
 class CBasePlayer;
@@ -134,12 +151,12 @@ CHLTVDirector::~CHLTVDirector()
 
 }
 
-bool CHLTVDirector::Init()
+bool CHLTVDirector::Init_Impl()
 {
 	return gameeventmanager->LoadEventsFromFile( "resource/hltvevents.res" ) > 0;
 }
 
-void CHLTVDirector::Shutdown()
+void CHLTVDirector::Shutdown_Impl()
 {
 	RemoveEventsFromHistory(-1); // all
 }
@@ -158,7 +175,7 @@ void CHLTVDirector::FireGameEvent( IGameEvent * event )
 	m_EventHistory.insert( gameevent );
 }
 
-void CHLTVDirector::AddHLTVServer( IHLTVServer *hltv )
+void CHLTVDirector::AddHLTVServer_Impl( IHLTVServer *hltv )
 {
 	RemoveEventsFromHistory(-1); // all
 
@@ -269,7 +286,7 @@ void CHLTVDirector::UpdateSettings()
    	m_nBroadcastTick = std::max( 0, newBroadcastTick );
 }
 
-const char** CHLTVDirector::GetModEvents()
+const char** CHLTVDirector::GetModEvents_Impl()
 {
 	static const char *s_modevents[] =
 	{
@@ -328,7 +345,7 @@ void CHLTVDirector::BuildCameraList( void )
 }
 
 // this is called with every new map 
-void CHLTVDirector::LevelInitPostEntity( void )
+void CHLTVDirector::LevelInitPostEntity_Impl( void )
 {
 	BuildCameraList();
 
@@ -343,7 +360,7 @@ void CHLTVDirector::LevelInitPostEntity( void )
 	// DevMsg("HLTV Director: found %i fixed cameras.\n", m_nNumFixedCameras );
 }
 
-void CHLTVDirector::FrameUpdatePostEntityThink( void )
+void CHLTVDirector::FrameUpdatePostEntityThink_Impl( void )
 {
 	if ( m_HltvServers.empty() )
 		return;	// don't do anything
@@ -571,7 +588,7 @@ void CHLTVDirector::StartRandomShot()
 	StartBestPlayerCameraShot();
 }
 
-void CHLTVDirector::CreateShotFromEvent( const CHLTVGameEvent *event )
+void CHLTVDirector::CreateShotFromEvent_Impl( const CHLTVGameEvent *event )
 {
 	const char *name = event->m_Event->GetName();
 	
@@ -1027,10 +1044,12 @@ static void InvokePerFrameMethod( PerFrameGameSystemFunc_t f, char const *timed 
 
 static bool s_bSystemsInitted = false; 
 
+// List of all installed Game systems.
+// Intentionally never destroyed: game systems are statics in other TUs, and their destructors
+// call Remove(), which would otherwise touch a vector already destroyed at exit.
+static std::vector< IGameSystem* > &s_GameSystems = *new std::vector< IGameSystem* >;
 // List of all installed Game systems
-static std::vector< IGameSystem* > s_GameSystems;
-// List of all installed Game systems
-static std::vector< IGameSystemPerFrame* > s_GameSystemsPerFrame;
+static std::vector< IGameSystemPerFrame* > &s_GameSystemsPerFrame = *new std::vector< IGameSystemPerFrame* >;
 
 // The map name
 static char* s_pMapName = 0;
@@ -1046,6 +1065,8 @@ static	CAutoGameSystem *s_pSystemList = nullptr;
 CAutoGameSystem::CAutoGameSystem( char const *name ) :
 	m_pszName( name )
 {
+	// Set the kind first (as a vptr was), so Add below and any dispatch from a base constructor see this class.
+	m_kind = GameSystemKinds::kind_of< CAutoGameSystem >;
 	// If s_GameSystems hasn't been initted yet, then add ourselves to the global list
 	// because we don't know if the constructor for s_GameSystems has happened yet.
 	// Otherwise, we can add ourselves right into that list.
@@ -1068,6 +1089,8 @@ static	CAutoGameSystemPerFrame *s_pPerFrameSystemList = nullptr;
 CAutoGameSystemPerFrame::CAutoGameSystemPerFrame( char const *name ) :
 	m_pszName( name )
 {
+	// This class' own kind while its constructor runs (see CAutoGameSystem's constructor).
+	m_kind = GameSystemKinds::kind_of< CAutoGameSystemPerFrame >;
 	// If s_GameSystems hasn't been initted yet, then add ourselves to the global list
 	// because we don't know if the constructor for s_GameSystems has happened yet.
 	// Otherwise, we can add ourselves right into that list.
@@ -1084,6 +1107,23 @@ CAutoGameSystemPerFrame::CAutoGameSystemPerFrame( char const *name ) :
 
 //-----------------------------------------------------------------------------
 // destructor, cleans up automagically....
+// The dispatchers of the game system methods: each runs the M_Impl of the system's class.
+char const * IGameSystem::Name() { return GameSystemKinds::dispatch< ^^IGameSystem::Name_Impl >( this, m_kind ); }
+bool IGameSystem::Init() { return GameSystemKinds::dispatch< ^^IGameSystem::Init_Impl >( this, m_kind ); }
+void IGameSystem::PostInit() { return GameSystemKinds::dispatch< ^^IGameSystem::PostInit_Impl >( this, m_kind ); }
+void IGameSystem::Shutdown() { return GameSystemKinds::dispatch< ^^IGameSystem::Shutdown_Impl >( this, m_kind ); }
+void IGameSystem::LevelInitPreEntity() { return GameSystemKinds::dispatch< ^^IGameSystem::LevelInitPreEntity_Impl >( this, m_kind ); }
+void IGameSystem::LevelInitPostEntity() { return GameSystemKinds::dispatch< ^^IGameSystem::LevelInitPostEntity_Impl >( this, m_kind ); }
+void IGameSystem::LevelShutdownPreEntity() { return GameSystemKinds::dispatch< ^^IGameSystem::LevelShutdownPreEntity_Impl >( this, m_kind ); }
+void IGameSystem::LevelShutdownPostEntity() { return GameSystemKinds::dispatch< ^^IGameSystem::LevelShutdownPostEntity_Impl >( this, m_kind ); }
+void IGameSystem::OnSave() { return GameSystemKinds::dispatch< ^^IGameSystem::OnSave_Impl >( this, m_kind ); }
+void IGameSystem::OnRestore() { return GameSystemKinds::dispatch< ^^IGameSystem::OnRestore_Impl >( this, m_kind ); }
+void IGameSystem::SafeRemoveIfDesired() { return GameSystemKinds::dispatch< ^^IGameSystem::SafeRemoveIfDesired_Impl >( this, m_kind ); }
+bool IGameSystem::IsPerFrame() { return GameSystemKinds::dispatch< ^^IGameSystem::IsPerFrame_Impl >( this, m_kind ); }
+void IGameSystemPerFrame::FrameUpdatePreEntityThink() { return GameSystemKinds::dispatch< ^^IGameSystemPerFrame::FrameUpdatePreEntityThink_Impl >( this, m_kind ); }
+void IGameSystemPerFrame::FrameUpdatePostEntityThink() { return GameSystemKinds::dispatch< ^^IGameSystemPerFrame::FrameUpdatePostEntityThink_Impl >( this, m_kind ); }
+void IGameSystemPerFrame::PreClientUpdate() { return GameSystemKinds::dispatch< ^^IGameSystemPerFrame::PreClientUpdate_Impl >( this, m_kind ); }
+
 //-----------------------------------------------------------------------------
 IGameSystem::~IGameSystem()
 {
@@ -1093,6 +1133,12 @@ IGameSystem::~IGameSystem()
 //-----------------------------------------------------------------------------
 // destructor, cleans up automagically....
 //-----------------------------------------------------------------------------
+// the kind of a per-frame system until the constructor of its class sets the class' kind, so Add sees it
+IGameSystemPerFrame::IGameSystemPerFrame()
+{
+	m_kind = GameSystemKinds::kind_of< IGameSystemPerFrame >;
+}
+
 IGameSystemPerFrame::~IGameSystemPerFrame()
 {
 	Remove( this );
@@ -1104,7 +1150,7 @@ IGameSystemPerFrame::~IGameSystemPerFrame()
 void IGameSystem::Add( IGameSystem* pSys )
 {
 	s_GameSystems.push_back( pSys );
-	if ( dynamic_cast< IGameSystemPerFrame * >( pSys ) != nullptr )
+	if ( GameSystemKinds::is_a< IGameSystemPerFrame >( pSys->m_kind ) )
 	{
 		s_GameSystemsPerFrame.push_back( static_cast< IGameSystemPerFrame * >( pSys ) );
 	}
@@ -1116,7 +1162,7 @@ void IGameSystem::Add( IGameSystem* pSys )
 void IGameSystem::Remove( IGameSystem* pSys )
 {
 	ks::erase_first( s_GameSystems, pSys );
-	if ( dynamic_cast< IGameSystemPerFrame * >( pSys ) != nullptr )
+	if ( GameSystemKinds::is_a< IGameSystemPerFrame >( pSys->m_kind ) )
 	{
 		ks::erase_first( s_GameSystemsPerFrame, static_cast< IGameSystemPerFrame * >( pSys ) );
 	}
@@ -1369,29 +1415,6 @@ using namespace ::ks::reflect;
 //-----------------------------------------------------------------------------
 // Link between entities and cameras
 //-----------------------------------------------------------------------------
-class CInfoCameraLink : public CLogicalEntity
-{
-	DECLARE_CLASS( CInfoCameraLink, CLogicalEntity );
- 	DECLARE_DATADESC();
-
-public:
-	CInfoCameraLink();
-	~CInfoCameraLink();
-
-	void Activate_Impl();
-
-private:
-	[[= ks::reflect::Input{ .name = "SetCamera", .type = FIELD_STRING } ]] void InputSetCamera(inputdata_t &inputdata);
-	void InputSetTargetEntity(inputdata_t &inputdata);
-	void SetCameraByName(const char *szName);
-
-	CHandle<CPointCamera> m_hCamera;
-	EHANDLE m_hTargetEntity;
-	[[= ks::reflect::Key{ .name = "PointCamera" } ]] string_t m_strPointCamera;
-
-	friend CBaseEntity *CreateInfoCameraLink( CBaseEntity *pTarget, CPointCamera *pCamera );
-	friend void PointCameraSetupVisibility( CBaseEntity *pPlayer, int area, unsigned char *pvs, int pvssize );
-};
 
 //-----------------------------------------------------------------------------
 // List of all info camera links
@@ -1442,7 +1465,7 @@ void CInfoCameraLink::SetCameraByName(const char *szName)
 	CBaseEntity *pBaseEnt = gEntList.FindEntityByName( nullptr, szName );
 	if( pBaseEnt )
 	{
-		m_hCamera = dynamic_cast<CPointCamera *>( pBaseEnt );
+		m_hCamera = entity_cast<CPointCamera>( pBaseEnt );
 		if ( m_hCamera )
 		{
 			// Keep the camera name consistent for save/load
@@ -1521,25 +1544,6 @@ using namespace ::ks::reflect;
 // An entity used to access overlays (and change their texture)
 // -------------------------------------------------------------------------------- //
 
-class CInfoOverlayAccessor : public CPointEntity
-{
-	[[= ks::reflect::NetTable{ .name = "DT_InfoOverlayAccessor", .base = false } ]]
-	[[= ks::reflect::From<"m_iTextureFrameIndex", ks::reflect::Net{ .bits = 8, .flags = SPROP_UNSIGNED }>{} ]]
-	static constexpr bool ks_class = true;
-
-public:
-
-	DECLARE_CLASS( CInfoOverlayAccessor, CPointEntity );
-
-	int  	UpdateTransmitState_Impl();
-
-	DECLARE_SERVERCLASS();
-	DECLARE_DATADESC();
-
-private:
-
-	CNetworkVar( int, m_iOverlayID, [[= ks::reflect::Net{ .bits = 32, .flags = SPROP_UNSIGNED } ]] [[= ks::reflect::Key{ .name = "OverlayID" } ]] );
-};
 							  
 // This table encodes the CBaseEntity data.
 IMPLEMENT_REFLECT_SERVERCLASS( CInfoOverlayAccessor, DT_InfoOverlayAccessor )
@@ -1567,28 +1571,6 @@ using namespace ::ks::reflect;
 
 /// A global list of entities that can be remarked upon.
 /// @todo This is an awful, brute force solution. Fix it.
-class CRemarkableEntityList : public CAutoGameSystem
-{
-public:
-	CRemarkableEntityList( char const *name ) : CAutoGameSystem( name )
-	{}
-
-	virtual void LevelShutdownPostEntity()  
-	{ 
-		m_list = {};
-	}
-
-	void AddEntity( CInfoRemarkable *pItem )
-	{
-		m_list.push_back( pItem );
-	}
-
-	void RemoveEntity( CInfoRemarkable *pItem )
-	{
-		ks::erase_first( m_list, pItem );
-	}
-	CInfoRemarkable::tRemarkableList m_list;
-};
 
 CRemarkableEntityList g_RemarkableList( "CRemarkableEntityList" );
 
@@ -1635,14 +1617,6 @@ using namespace ::ks::reflect;
 //=========================================================
 // Multiplayer intermission spots.
 //=========================================================
-class CInfoIntermission:public CPointEntity
-{
-public:
-	DECLARE_CLASS( CInfoIntermission, CPointEntity );
-
-	void Spawn_Impl( void );
-	void Think_Impl( void );
-};
 
 void CInfoIntermission::Spawn_Impl( void )
 {
@@ -1682,17 +1656,6 @@ using namespace ::ks::reflect;
 
 static constexpr auto ITEM_PICKUP_BOX_BLOAT = 24;
 
-class CWorldItem : public CBaseAnimating
-{
-public:
-	DECLARE_CLASS( CWorldItem, CBaseAnimating );
-
-	using BaseClass::KeyValue_Impl;
-	bool	KeyValue_Impl( const char *szKeyName, const char *szValue ); 
-	void	Spawn_Impl( void );
-
-	int		m_iType;
-};
 
 LINK_ENTITY_TO_CLASS(world_items, CWorldItem);
 
@@ -2050,7 +2013,7 @@ CBaseEntity* CItem::Respawn_Impl( void )
 	return this;
 }
 
-void CItem::Materialize( void )
+void CItem::Materialize_Impl( void )
 {
 	CreateItemVPhysicsObject();
 
@@ -2083,7 +2046,7 @@ void CItem::Precache_Impl()
 // Input  : *pPhysGunUser - 
 //			PICKED_UP_BY_CANNON - 
 //-----------------------------------------------------------------------------
-void CItem::OnPhysGunPickup( CBasePlayer *pPhysGunUser, PhysGunPickup_t reason )
+void CItem::OnPhysGunPickup_Impl( CBasePlayer *pPhysGunUser, PhysGunPickup_t reason )
 {
 	m_OnCacheInteraction.FireOutput(pPhysGunUser, this);
 
@@ -2105,7 +2068,7 @@ void CItem::OnPhysGunPickup( CBasePlayer *pPhysGunUser, PhysGunPickup_t reason )
 // Input  : *pPhysGunUser - 
 //			reason - 
 //-----------------------------------------------------------------------------
-void CItem::OnPhysGunDrop( CBasePlayer *pPhysGunUser, PhysGunDrop_t reason )
+void CItem::OnPhysGunDrop_Impl( CBasePlayer *pPhysGunUser, PhysGunDrop_t reason )
 {
 	// Restore the pickup box to the original
 	CollisionProp()->UseTriggerBounds( true, ITEM_PICKUP_BOX_BLOAT );
@@ -2116,48 +2079,11 @@ struct inputdata_t;
 
 using namespace ::ks::reflect;
 
-static constexpr auto LIGHTGLOW_MAXDIST_BITS = 16;
-static constexpr auto LIGHTGLOW_MAXDIST_MAX_VALUE = ((1 << LIGHTGLOW_MAXDIST_BITS)-1);
 
-static constexpr auto LIGHTGLOW_OUTERMAXDIST_BITS = 16;
-static constexpr auto LIGHTGLOW_OUTERMAXDIST_MAX_VALUE = ((1 << LIGHTGLOW_OUTERMAXDIST_BITS)-1);
 
 void SendProxy_Angles( const SendProp *pProp, const void *pStruct,
     const void *pData, DVariant *pOut, int iElement, int objectID );
 
-class CLightGlow : public CBaseEntity
-{
-	[[= ks::reflect::NetTable{ .name = "DT_LightGlow", .base = false } ]]
-	[[= ks::reflect::From<"m_clrRender", ks::reflect::Net{ .bits = 32, .flags = SPROP_UNSIGNED }, SendProxy_Color32ToInt32>{} ]]
-	[[= ks::reflect::From<"m_spawnflags", ks::reflect::Net{ .bits = 8, .flags = SPROP_UNSIGNED }>{} ]]
-	[[= ks::reflect::From<"m_vecOrigin", ks::reflect::Net{ .bits = -1, .flags = SPROP_COORD, .enc = ks::reflect::WireEnc::Vector }>{} ]]
-	[[= ks::reflect::From<"m_angRotation", ks::reflect::Net{ .bits = 13, .enc = ks::reflect::WireEnc::QAngles }, SendProxy_Angles>{} ]]
-	[[= ks::reflect::From<"m_hMoveParent", ks::reflect::Net{ .wire = "moveparent" }>{} ]]
-	static constexpr bool ks_class = true;
-
-public:
-	DECLARE_CLASS( CLightGlow, CBaseEntity );
-	DECLARE_SERVERCLASS();
-	DECLARE_DATADESC();
-
-					CLightGlow();
-					
-	void	Spawn_Impl( void );
-	void	Activate_Impl( void );
-	int		UpdateTransmitState_Impl( void );
-
-	[[= ks::reflect::Input{ .name = "Color", .type = FIELD_COLOR32 } ]] void InputColor(inputdata_t &data);
-
-public:
-	CNetworkVar( int, m_nHorizontalSize, [[= ks::reflect::Net{ .bits = 16, .flags = SPROP_UNSIGNED } ]] [[= ks::reflect::Key{ .name = "HorizontalGlowSize" } ]] );
-	CNetworkVar( int, m_nVerticalSize, [[= ks::reflect::Net{ .bits = 16, .flags = SPROP_UNSIGNED } ]] [[= ks::reflect::Key{ .name = "VerticalGlowSize" } ]] );
-	CNetworkVar( int, m_nMinDist, [[= ks::reflect::Net{ .bits = 16, .flags = SPROP_UNSIGNED } ]] [[= ks::reflect::Key{ .name = "MinDist" } ]] );
-	CNetworkVar( int, m_nMaxDist, [[= ks::reflect::Net{ .bits = LIGHTGLOW_MAXDIST_BITS, .flags = SPROP_UNSIGNED } ]] [[= ks::reflect::Key{ .name = "MaxDist" } ]] );
-	CNetworkVar( int, m_nOuterMaxDist, [[= ks::reflect::Net{ .bits = LIGHTGLOW_OUTERMAXDIST_BITS, .flags = SPROP_UNSIGNED } ]] [[= ks::reflect::Key{ .name = "OuterMaxDist" } ]] );
-
-	CNetworkVar( float, m_flGlowProxySize, [[= ks::reflect::Net{ .bits = 6, .low = 0.0f, .high = 64.0f, .flags = SPROP_ROUNDUP } ]] [[= ks::reflect::Key{ .name = "GlowProxySize" } ]] );
-	CNetworkVar( float, m_flHDRColorScale, [[= ks::reflect::Net{ .bits = 0, .low = 0.0f, .high = 100.0f, .flags = SPROP_NOSCALE, .wire = "HDRColorScale" } ]] [[= ks::reflect::Key{ .name = "HDRColorScale" } ]] );
-};
 
 extern void SendProxy_Angles( const SendProp *pProp, const void *pStruct, const void *pData, DVariant *pOut, int iElement, int objectID );
 
@@ -2429,15 +2355,6 @@ LINK_ENTITY_TO_CLASS_ALIAS( light_spot, CLight );
 LINK_ENTITY_TO_CLASS_ALIAS( light_glspot, CLight );
 LINK_ENTITY_TO_CLASS_ALIAS( light_directional, CLight );
 
-class CEnvLight : public CLight
-{
-public:
-	DECLARE_CLASS( CEnvLight, CLight );
-
-	using BaseClass::KeyValue_Impl;
-	bool	KeyValue_Impl( const char *szKeyName, const char *szValue ); 
-	void	Spawn_Impl( void );
-};
 
 LINK_ENTITY_TO_CLASS( light_environment, CEnvLight );
 
@@ -2475,8 +2392,6 @@ void CEnvLight::Spawn_Impl( void )
 		
 	CCascadeLight::SetEnvLightShadowAngles( GetAbsAngles() );
 }
-
-KS_ENTITY_ABSTRACT_KIND( CItem )
 
 class CBasePlayer;
 struct inputdata_t;
@@ -2696,49 +2611,6 @@ using namespace ::ks::reflect;
 // This will measure the movement of a target entity and move
 // another entity to match the movement of the first.
 //-----------------------------------------------------------------------------
-class CLogicMeasureMovement : public CLogicalEntity
-{
-	DECLARE_DATADESC();
-	DECLARE_CLASS( CLogicMeasureMovement, CLogicalEntity );
-
-public:
-	void Activate_Impl();
-
-private:
-	void SetMeasureTarget( const char *pName );
-	void SetMeasureReference( const char *pName );
-	void SetTarget( const char *pName );
-	void SetTargetReference( const char *pName );
-
-	[[= ks::reflect::Input{ .name = "SetMeasureTarget", .type = FIELD_STRING } ]] void InputSetMeasureTarget( inputdata_t &inputdata );
-	[[= ks::reflect::Input{ .name = "SetMeasureReference", .type = FIELD_STRING } ]] void InputSetMeasureReference( inputdata_t &inputdata );
-	[[= ks::reflect::Input{ .name = "SetTarget", .type = FIELD_STRING } ]] void InputSetTarget( inputdata_t &inputdata );
-	[[= ks::reflect::Input{ .name = "SetTargetReference", .type = FIELD_STRING } ]] void InputSetTargetReference( inputdata_t &inputdata );
-	[[= ks::reflect::Input{ .name = "SetTargetScale", .type = FIELD_FLOAT } ]] void InputSetTargetScale( inputdata_t &inputdata );
-	[[= ks::reflect::Input{ .name = "Enable", .type = FIELD_VOID } ]] void InputEnable( inputdata_t &inputdata );
-	[[= ks::reflect::Input{ .name = "Disable", .type = FIELD_VOID } ]] void InputDisable( inputdata_t &inputdata );
-
-	void MeasureThink();
-
-private:
-	enum
-	{
-		MEASURE_POSITION = 0,
-		MEASURE_EYE_POSITION,
-	};
-
-	[[= ks::reflect::Key{ .name = "MeasureTarget" } ]] string_t m_strMeasureTarget;
-	[[= ks::reflect::Key{ .name = "MeasureReference" } ]] string_t m_strMeasureReference;
-	[[= ks::reflect::Key{ .name = "TargetReference" } ]] string_t m_strTargetReference;
-
-	EHANDLE m_hMeasureTarget;
-	EHANDLE m_hMeasureReference;
-	EHANDLE m_hTarget;
-	EHANDLE m_hTargetReference;
-
-	[[= ks::reflect::Key{ .name = "TargetScale" } ]] float m_flScale;
-	[[= ks::reflect::Key{ .name = "MeasureType" } ]] int m_nMeasureType;
-};
 
 LINK_ENTITY_TO_CLASS( logic_measure_movement, CLogicMeasureMovement );
 
@@ -2907,58 +2779,16 @@ void CLogicMeasureMovement::InputSetTargetScale( inputdata_t &inputdata )
 }
 
 class CBaseEntity;
-class IEntityListener;
 struct inputdata_t;
 
 using namespace ::ks::reflect;
 
 static constexpr auto SF_NAV_START_ON = 0x0001;
 
-enum navproperties_t
-{
-	NAV_IGNORE = 1<<0,
-};
 
 //-----------------------------------------------------------------------------
 // Purpose: 
 //-----------------------------------------------------------------------------
-class CLogicNavigation : public CLogicalEntity,
-						 public IEntityListener
-{
-	DECLARE_CLASS( CLogicNavigation, CLogicalEntity );
-
-	public: using BaseClass::KeyValue_Impl;
-	bool KeyValue_Impl( const char *szKeyName, const char *szValue );
-	private:
-	public: void Activate_Impl( void );
-	private:
-
-private:
-	public: void UpdateOnRemove_Impl();
-	private:
-
-	void OnEntitySpawned( CBaseEntity *pEntity );
-
-	// Inputs
-	[[= ks::reflect::Input{ .name = "TurnOn", .type = FIELD_VOID } ]] void InputTurnOn( inputdata_t &inputdata ) { TurnOn(); }
-	[[= ks::reflect::Input{ .name = "TurnOff", .type = FIELD_VOID } ]] void InputTurnOff( inputdata_t &inputdata ) { TurnOff(); }
-	[[= ks::reflect::Input{ .name = "Toggle", .type = FIELD_VOID } ]] void InputToggle( inputdata_t &inputdata ) 
-	{ 
-		if ( m_isOn )
-			TurnOff();
-		else
-			TurnOn();
-	}
-
-	void TurnOn();
-	void TurnOff();
-	void UpdateProperty();
-
-	DECLARE_DATADESC();
-
-	bool				m_isOn;
-	navproperties_t		m_navProperty;
-};
 
 LINK_ENTITY_TO_CLASS(logic_navigation, CLogicNavigation);
 
@@ -3134,33 +2964,6 @@ using namespace ::ks::reflect;
 //-----------------------------------------------------------------------------
 // Purpose: 
 //-----------------------------------------------------------------------------
-class CLogicPlayMovie : public CLogicalEntity
-{
-public:
-	DECLARE_CLASS( CLogicPlayMovie, CLogicalEntity );
-	DECLARE_DATADESC();
-
-	CLogicPlayMovie( void ) { }
-	~CLogicPlayMovie( void ) { }
-
-	void Precache_Impl( void );
-	void Spawn_Impl( void );
-	
-private:
-
-	[[= ks::reflect::Input{ .name = "PlayMovie", .type = FIELD_VOID } ]] void		InputPlayMovie( inputdata_t &data );
-	[[= ks::reflect::Input{ .name = "PlayMovieForAllPlayers", .type = FIELD_VOID } ]] void		InputPlayMovieForAllPlayers( inputdata_t &data );
-	[[= ks::reflect::Input{ .name = "PlayLevelTransitionMovie", .type = FIELD_VOID } ]] void		InputPlayLevelTransitionMovie( inputdata_t &data );
-	[[= ks::reflect::Input{ .name = "FadeAllMovies", .type = FIELD_VOID } ]] void		InputFadeAllMovies( inputdata_t &data );
-	[[= ks::reflect::Input{ .name = "__MovieFinished", .type = FIELD_VOID } ]] void		InputMovieFinished( inputdata_t &data );
-
-	[[= ks::reflect::Key{ .name = "MovieFilename" } ]] string_t	m_strMovieFilename;
-	[[= ks::reflect::Key{ .name = "allowskip" } ]] bool		m_bAllowUserSkip;
-	[[= ks::reflect::Key{ .name = "loopvideo" } ]] bool		m_bLoopVideo;
-	[[= ks::reflect::Key{ .name = "fadeintime" } ]] float		m_bFadeInTime;
-
-	[[= ks::reflect::Key{ .name = "OnPlaybackFinished" } ]] COutputEvent	m_OnPlaybackFinished;
-};
 
 LINK_ENTITY_TO_CLASS( logic_playmovie, CLogicPlayMovie );
 
@@ -3502,35 +3305,6 @@ using namespace ::ks::reflect;
 static const int SF_AUTO_FIREONCE		= 0x01;
 static const int SF_AUTO_FIREONRELOAD	= 0x02;
 
-class CLogicAuto : public CBaseEntity, public CGameEventListener
-{
-public:
-	DECLARE_CLASS( CLogicAuto, CBaseEntity );
-
-	void Activate_Impl(void);
-	void Think_Impl(void);
-
-	int ObjectCaps_Impl(void) { return BaseClass::ObjectCaps_Impl() & ~FCAP_ACROSS_TRANSITION; }
-
-	void FireGameEvent( IGameEvent *event );					// incoming event processing
-
-	DECLARE_DATADESC();
-
-private:
-
-	// fired no matter why the map loaded
-	[[= ks::reflect::Key{ .name = "OnMapSpawn" } ]] COutputEvent m_OnMapSpawn;
-
-	// fired for specified types of map loads
-	[[= ks::reflect::Key{ .name = "OnNewGame" } ]] COutputEvent m_OnNewGame;
-	[[= ks::reflect::Key{ .name = "OnLoadGame" } ]] COutputEvent m_OnLoadGame;
-	[[= ks::reflect::Key{ .name = "OnMapTransition" } ]] COutputEvent m_OnMapTransition;
-	[[= ks::reflect::Key{ .name = "OnBackgroundMap" } ]] COutputEvent m_OnBackgroundMap;
-	[[= ks::reflect::Key{ .name = "OnMultiNewMap" } ]] COutputEvent m_OnMultiNewMap;
-	[[= ks::reflect::Key{ .name = "OnMultiNewRound" } ]] COutputEvent m_OnMultiNewRound;
-
-	[[= ks::reflect::Key{ .name = "globalstate" } ]] string_t m_globalstate;
-};
 
 LINK_ENTITY_TO_CLASS(logic_auto, CLogicAuto);
 
@@ -3613,95 +3387,7 @@ extern CServerGameDLL g_ServerGameDLL;
 // Purpose: An entity that acts as a container for game scripts.
 //-----------------------------------------------------------------------------
 
-static constexpr auto MAX_SCRIPT_GROUP = 16;
 
-class CLogicScript : public CPointEntity
-{
-public:
-	DECLARE_CLASS( CLogicScript, CPointEntity );
-	DECLARE_DATADESC();
-
-	void RunVScripts_Impl()
-	{
-		/*
-			EntityGroup <- [];
-			function __AppendToScriptGroup( name ) 
-			{
-				if ( name.len() == 0 ) 
-				{ 
-					EntityGroup.append( null ); 
-				} 
-				else
-				{ 
-					local ent = Entities.FindByName( null, name );
-					EntityGroup.append( ent );
-					if ( ent != 0 )
-					{
-						ent.ValidateScriptScope();
-						ent.GetScriptScope().EntityGroup <- EntityGroup;
-					}
-				}
-			}
-		*/
-
- 		static const char szAddCode[] =
-		{
-			0x45,0x6e,0x74,0x69,0x74,0x79,0x47,0x72,0x6f,0x75,0x70,0x20,0x3c,0x2d,0x20,0x5b,0x5d,0x3b,0x0d,0x0a,
-			0x66,0x75,0x6e,0x63,0x74,0x69,0x6f,0x6e,0x20,0x5f,0x5f,0x41,0x70,0x70,0x65,0x6e,0x64,0x54,0x6f,0x53,
-			0x63,0x72,0x69,0x70,0x74,0x47,0x72,0x6f,0x75,0x70,0x28,0x20,0x6e,0x61,0x6d,0x65,0x20,0x29,0x20,0x0d,
-			0x0a,0x7b,0x0d,0x0a,0x09,0x69,0x66,0x20,0x28,0x20,0x6e,0x61,0x6d,0x65,0x2e,0x6c,0x65,0x6e,0x28,0x29,
-			0x20,0x3d,0x3d,0x20,0x30,0x20,0x29,0x20,0x0d,0x0a,0x09,0x7b,0x20,0x0d,0x0a,0x09,0x09,0x45,0x6e,0x74,
-			0x69,0x74,0x79,0x47,0x72,0x6f,0x75,0x70,0x2e,0x61,0x70,0x70,0x65,0x6e,0x64,0x28,0x20,0x6e,0x75,0x6c,
-			0x6c,0x20,0x29,0x3b,0x20,0x0d,0x0a,0x09,0x7d,0x20,0x0d,0x0a,0x09,0x65,0x6c,0x73,0x65,0x0d,0x0a,0x09,
-			0x7b,0x20,0x0d,0x0a,0x09,0x09,0x6c,0x6f,0x63,0x61,0x6c,0x20,0x65,0x6e,0x74,0x20,0x3d,0x20,0x45,0x6e,
-			0x74,0x69,0x74,0x69,0x65,0x73,0x2e,0x46,0x69,0x6e,0x64,0x42,0x79,0x4e,0x61,0x6d,0x65,0x28,0x20,0x6e,
-			0x75,0x6c,0x6c,0x2c,0x20,0x6e,0x61,0x6d,0x65,0x20,0x29,0x3b,0x0d,0x0a,0x09,0x09,0x45,0x6e,0x74,0x69,
-			0x74,0x79,0x47,0x72,0x6f,0x75,0x70,0x2e,0x61,0x70,0x70,0x65,0x6e,0x64,0x28,0x20,0x65,0x6e,0x74,0x20,
-			0x29,0x3b,0x0d,0x0a,0x09,0x09,0x69,0x66,0x20,0x28,0x20,0x65,0x6e,0x74,0x20,0x21,0x3d,0x20,0x6e,0x75,
-			0x6c,0x6c,0x20,0x29,0x0d,0x0a,0x09,0x09,0x7b,0x0d,0x0a,0x09,0x09,0x09,0x65,0x6e,0x74,0x2e,0x56,0x61,
-			0x6c,0x69,0x64,0x61,0x74,0x65,0x53,0x63,0x72,0x69,0x70,0x74,0x53,0x63,0x6f,0x70,0x65,0x28,0x29,0x3b,
-			0x0d,0x0a,0x09,0x09,0x09,0x65,0x6e,0x74,0x2e,0x47,0x65,0x74,0x53,0x63,0x72,0x69,0x70,0x74,0x53,0x63,
-			0x6f,0x70,0x65,0x28,0x29,0x2e,0x45,0x6e,0x74,0x69,0x74,0x79,0x47,0x72,0x6f,0x75,0x70,0x20,0x3c,0x2d,
-			0x20,0x45,0x6e,0x74,0x69,0x74,0x79,0x47,0x72,0x6f,0x75,0x70,0x3b,0x0d,0x0a,0x09,0x09,0x7d,0x0d,0x0a,
-			0x09,0x7d,0x0d,0x0a,0x7d,0x0d,0x0a,0x00
-		};
-
-		int iLastMember;
-		for ( iLastMember = MAX_SCRIPT_GROUP - 1; iLastMember >= 0; iLastMember-- )
-		{
-			if ( m_iszGroupMembers[iLastMember] != NULL_STRING )
-			{
-				break;
-			}
-		}
-
-		if ( iLastMember >= 0 )
-		{
-			HSCRIPT hAddScript = g_pScriptVM->CompileScript( szAddCode );
-			if ( hAddScript )
-			{
-				ValidateScriptScope();
-				m_ScriptScope.Run( hAddScript );
-				HSCRIPT hAddFunc = m_ScriptScope.LookupFunction( "__AppendToScriptGroup" );
-				if ( hAddFunc )
-				{
-					for ( int i = 0; i <= iLastMember; i++ )
-					{
-						m_ScriptScope.Call( hAddFunc, nullptr, STRING(m_iszGroupMembers[i]) );
-					}
-					g_pScriptVM->ReleaseFunction( hAddFunc );
-					m_ScriptScope.ClearValue( "__AppendToScriptGroup" );
-				}
-
-				g_pScriptVM->ReleaseScript( hAddScript );
-			}
-		}
-		BaseClass::RunVScripts_Impl();
-	}
-
-	[[= ks::reflect::Key{ .name = "Group16", .index = 15 } ]] [[= ks::reflect::Key{ .name = "Group14", .index = 14 } ]] [[= ks::reflect::Key{ .name = "Group13", .index = 13 } ]] [[= ks::reflect::Key{ .name = "Group12", .index = 12 } ]] [[= ks::reflect::Key{ .name = "Group11", .index = 11 } ]] [[= ks::reflect::Key{ .name = "Group10", .index = 10 } ]] [[= ks::reflect::Key{ .name = "Group09", .index = 9 } ]] [[= ks::reflect::Key{ .name = "Group08", .index = 8 } ]] [[= ks::reflect::Key{ .name = "Group07", .index = 7 } ]] [[= ks::reflect::Key{ .name = "Group06", .index = 6 } ]] [[= ks::reflect::Key{ .name = "Group05", .index = 5 } ]] [[= ks::reflect::Key{ .name = "Group04", .index = 4 } ]] [[= ks::reflect::Key{ .name = "Group03", .index = 3 } ]] [[= ks::reflect::Key{ .name = "Group02", .index = 2 } ]] [[= ks::reflect::Key{ .name = "Group01", .index = 1 } ]] [[= ks::reflect::Key{ .name = "Group00", .index = 0 } ]] string_t m_iszGroupMembers[MAX_SCRIPT_GROUP];
-
-};
 
 LINK_ENTITY_TO_CLASS( logic_script, CLogicScript );
 
@@ -3711,27 +3397,6 @@ IMPLEMENT_REFLECT_DATAMAP( CLogicScript )
 // Purpose: Compares a set of integer inputs to the one main input
 //			Outputs true if they are all equivalant, false otherwise
 //-----------------------------------------------------------------------------
-class CLogicCompareInteger : public CLogicalEntity
-{
-public:
-	DECLARE_CLASS( CLogicCompareInteger, CLogicalEntity );
-
-	// outputs
-	[[= ks::reflect::Key{ .name = "OnEqual" } ]] COutputEvent m_OnEqual;
-	[[= ks::reflect::Key{ .name = "OnNotEqual" } ]] COutputEvent m_OnNotEqual;
-
-	// data
-	[[= ks::reflect::Key{ .name = "IntegerValue" } ]] int m_iIntegerValue;
-	[[= ks::reflect::Key{ .name = "ShouldComparetoValue" } ]] int m_iShouldCompareToValue;
-
-	DECLARE_DATADESC();
-
-	CMultiInputVar m_AllIntCompares;
-
-	// Input handlers
-	[[= ks::reflect::Input{ .name = "InputValue", .type = FIELD_INPUT } ]] void InputValue( inputdata_t &inputdata );
-	[[= ks::reflect::Input{ .name = "CompareValues", .type = FIELD_INPUT } ]] void InputCompareValues( inputdata_t &inputdata );
-};
 
 LINK_ENTITY_TO_CLASS( logic_multicompare, CLogicCompareInteger );
 
@@ -3790,38 +3455,6 @@ void CLogicCompareInteger::InputCompareValues( inputdata_t &inputdata )
 	m_OnEqual.FireOutput( inputdata.pActivator, this );
 }
 
-class CLogicRegisterActivator : public CLogicalEntity
-{
-public:
-	DECLARE_CLASS( CLogicRegisterActivator, CLogicalEntity );
-
-	CLogicRegisterActivator();
-
-	// Input handlers
-	[[= ks::reflect::Input{ .name = "Enable", .type = FIELD_VOID } ]] void InputEnable( inputdata_t &inputdata );
-	[[= ks::reflect::Input{ .name = "Disable", .type = FIELD_VOID } ]] void InputDisable( inputdata_t &inputdata );
-	[[= ks::reflect::Input{ .name = "Toggle", .type = FIELD_VOID } ]] void InputToggle( inputdata_t &inputdata );
-
-	[[= ks::reflect::Input{ .name = "RegisterEntity", .type = FIELD_STRING } ]] void InputRegisterEntity( inputdata_t &inputdata );
-
-	[[= ks::reflect::Input{ .name = "FireRegisteredAsActivator1", .type = FIELD_VOID } ]] void InputFireRegisteredAsActivator1( inputdata_t &inputdata );
-	[[= ks::reflect::Input{ .name = "FireRegisteredAsActivator2", .type = FIELD_VOID } ]] void InputFireRegisteredAsActivator2( inputdata_t &inputdata );
-	[[= ks::reflect::Input{ .name = "FireRegisteredAsActivator3", .type = FIELD_VOID } ]] void InputFireRegisteredAsActivator3( inputdata_t &inputdata );
-	[[= ks::reflect::Input{ .name = "FireRegisteredAsActivator4", .type = FIELD_VOID } ]] void InputFireRegisteredAsActivator4( inputdata_t &inputdata );
-
-	DECLARE_DATADESC();
-
-	// Outputs
-	[[= ks::reflect::Key{ .name = "OnRegisteredActivate1" } ]] COutputEvent m_OnRegisteredActivate1;
-	[[= ks::reflect::Key{ .name = "OnRegisteredActivate2" } ]] COutputEvent m_OnRegisteredActivate2;
-	[[= ks::reflect::Key{ .name = "OnRegisteredActivate3" } ]] COutputEvent m_OnRegisteredActivate3;
-	[[= ks::reflect::Key{ .name = "OnRegisteredActivate4" } ]] COutputEvent m_OnRegisteredActivate4;
-	
-private:
-
-	[[= ks::reflect::Key{ .name = "StartDisabled" } ]] bool m_bDisabled;
-	EHANDLE	m_hRegisteredEntity;
-};
 
 //-----------------------------------------------------------------------------
 // Purpose: Stores an entity and uses it later for certain actions
@@ -3923,48 +3556,6 @@ void CLogicRegisterActivator::InputFireRegisteredAsActivator4( inputdata_t &inpu
 static const int SF_TIMER_UPDOWN = 1;
 static const float LOGIC_TIMER_MIN_INTERVAL = 0.01;
 
-class CTimerEntity : public CLogicalEntity
-{
-public:
-	DECLARE_CLASS( CTimerEntity, CLogicalEntity );
-
-	void Spawn_Impl( void );
-	void Think_Impl( void );
-
-	void Toggle( void );
-	void Enable( void );
-	void Disable( void );
-	void FireTimer( void );
-
-	int DrawDebugTextOverlays_Impl(void);
-
-	// outputs
-	[[= ks::reflect::Key{ .name = "OnTimer" } ]] COutputEvent m_OnTimer;
-	[[= ks::reflect::Key{ .name = "OnTimerHigh" } ]] COutputEvent m_OnTimerHigh;
-	[[= ks::reflect::Key{ .name = "OnTimerLow" } ]] COutputEvent m_OnTimerLow;
-
-	// inputs
-	[[= ks::reflect::Input{ .name = "Toggle", .type = FIELD_VOID } ]] void InputToggle( inputdata_t &inputdata );
-	[[= ks::reflect::Input{ .name = "Enable", .type = FIELD_VOID } ]] void InputEnable( inputdata_t &inputdata );
-	[[= ks::reflect::Input{ .name = "Disable", .type = FIELD_VOID } ]] void InputDisable( inputdata_t &inputdata );
-	[[= ks::reflect::Input{ .name = "FireTimer", .type = FIELD_VOID } ]] void InputFireTimer( inputdata_t &inputdata );
-	[[= ks::reflect::Input{ .name = "RefireTime", .type = FIELD_FLOAT } ]] void InputRefireTime( inputdata_t &inputdata );
-	[[= ks::reflect::Input{ .name = "ResetTimer", .type = FIELD_VOID } ]] void InputResetTimer( inputdata_t &inputdata );
-	[[= ks::reflect::Input{ .name = "AddToTimer", .type = FIELD_FLOAT } ]] void InputAddToTimer( inputdata_t &inputdata );
-	[[= ks::reflect::Input{ .name = "SubtractFromTimer", .type = FIELD_FLOAT } ]] void InputSubtractFromTimer( inputdata_t &inputdata );
-
-	[[= ks::reflect::Key{ .name = "StartDisabled" } ]] int m_iDisabled;
-	[[= ks::reflect::Key{ .name = "RefireTime" } ]] float m_flRefireTime;
-	bool m_bUpDownState;
-	[[= ks::reflect::Key{ .name = "UseRandomTime", .input = true } ]] int m_iUseRandomTime;
-	[[= ks::reflect::Key{ .name = "LowerRandomBound", .input = true } ]] float m_flLowerRandomBound;
-	[[= ks::reflect::Key{ .name = "UpperRandomBound", .input = true } ]] float m_flUpperRandomBound;
-
-	// methods
-	void ResetTimer( void );
-	
-	DECLARE_DATADESC();
-};
 
 LINK_ENTITY_TO_CLASS( logic_timer, CTimerEntity );
 
@@ -4215,25 +3806,6 @@ int CTimerEntity::DrawDebugTextOverlays_Impl( void )
 //-----------------------------------------------------------------------------
 // Purpose: Computes a line between two entities
 //-----------------------------------------------------------------------------
-class CLogicLineToEntity : public CLogicalEntity
-{
-public:
-	DECLARE_CLASS( CLogicLineToEntity, CLogicalEntity );
-
-	void Activate_Impl(void);
-	void Spawn_Impl( void );
-	void Think_Impl( void );
-
-	// outputs
-	[[= ks::reflect::Key{ .name = "Line" } ]] COutputVector m_Line;
-
-	DECLARE_DATADESC();
-
-private:
-	[[= ks::reflect::Key{ .name = "source" } ]] string_t m_SourceName;
-	EHANDLE	m_StartEntity;
-	EHANDLE m_EndEntity;
-};
 
 LINK_ENTITY_TO_CLASS( logic_lineto, CLogicLineToEntity );
 
@@ -4319,32 +3891,6 @@ void CLogicLineToEntity::Think_Impl(void)
 static const int SF_MATH_REMAP_IGNORE_OUT_OF_RANGE = 1;
 static const int SF_MATH_REMAP_CLAMP_OUTPUT_TO_RANGE = 2;
 
-class CMathRemap : public CLogicalEntity
-{
-public:
-
-	DECLARE_CLASS( CMathRemap, CLogicalEntity );
-
-	void Spawn_Impl(void);
-
-	// Keys
-	[[= ks::reflect::Key{ .name = "in1" } ]] float m_flInMin;
-	[[= ks::reflect::Key{ .name = "in2" } ]] float m_flInMax;
-	[[= ks::reflect::Key{ .name = "out1" } ]] float m_flOut1;		// Output value when input is m_fInMin
-	[[= ks::reflect::Key{ .name = "out2" } ]] float m_flOut2;		// Output value when input is m_fInMax
-
-	bool  m_bEnabled;
-
-	// Inputs
-	[[= ks::reflect::Input{ .name = "InValue", .type = FIELD_FLOAT } ]] void InputValue( inputdata_t &inputdata );
-	[[= ks::reflect::Input{ .name = "Enable", .type = FIELD_VOID } ]] void InputEnable( inputdata_t &inputdata );
-	[[= ks::reflect::Input{ .name = "Disable", .type = FIELD_VOID } ]] void InputDisable( inputdata_t &inputdata );
-
-	// Outputs
-	[[= ks::reflect::Key{ .name = "OutValue" } ]] COutputFloat m_OutValue;
-
-	DECLARE_DATADESC();
-};
 
 LINK_ENTITY_TO_CLASS(math_remap, CMathRemap);
 
@@ -4429,28 +3975,6 @@ void CMathRemap::InputValue( inputdata_t &inputdata )
 //-----------------------------------------------------------------------------
 static const int SF_COLOR_BLEND_IGNORE_OUT_OF_RANGE = 1;
 
-class CMathColorBlend : public CLogicalEntity
-{
-public:
-
-	DECLARE_CLASS( CMathColorBlend, CLogicalEntity );
-
-	void Spawn_Impl(void);
-
-	// Keys
-	[[= ks::reflect::Key{ .name = "inmin" } ]] float m_flInMin;
-	[[= ks::reflect::Key{ .name = "inmax" } ]] float m_flInMax;
-	[[= ks::reflect::Key{ .name = "colormin" } ]] color32 m_OutColor1;		// Output color when input is m_fInMin
-	[[= ks::reflect::Key{ .name = "colormax" } ]] color32 m_OutColor2;		// Output color when input is m_fInMax
-
-	// Inputs
-	[[= ks::reflect::Input{ .name = "InValue", .type = FIELD_FLOAT } ]] void InputValue( inputdata_t &inputdata );
-
-	// Outputs
-	[[= ks::reflect::Key{ .name = "OutColor" } ]] COutputColor32 m_OutValue;
-
-	DECLARE_DATADESC();
-};
 
 LINK_ENTITY_TO_CLASS(math_colorblend, CMathColorBlend);
 
@@ -4543,33 +4067,6 @@ static ConCommand global_set( side_registry(), "global_set", CC_Global_Set, "glo
 //-----------------------------------------------------------------------------
 static const int SF_GLOBAL_SET = 1;	// Set global state to initial state on spawn
 
-class CEnvGlobal : public CLogicalEntity
-{
-public:
-	DECLARE_CLASS( CEnvGlobal, CLogicalEntity );
-
-	void Spawn_Impl( void );
-
-	// Input handlers
-	[[= ks::reflect::Input{ .name = "TurnOn", .type = FIELD_VOID } ]] void InputTurnOn( inputdata_t &inputdata );
-	[[= ks::reflect::Input{ .name = "TurnOff", .type = FIELD_VOID } ]] void InputTurnOff( inputdata_t &inputdata );
-	[[= ks::reflect::Input{ .name = "Remove", .type = FIELD_VOID } ]] void InputRemove( inputdata_t &inputdata );
-	[[= ks::reflect::Input{ .name = "Toggle", .type = FIELD_VOID } ]] void InputToggle( inputdata_t &inputdata );
-	[[= ks::reflect::Input{ .name = "SetCounter", .type = FIELD_INTEGER } ]] void InputSetCounter( inputdata_t &inputdata );
-	[[= ks::reflect::Input{ .name = "AddToCounter", .type = FIELD_INTEGER } ]] void InputAddToCounter( inputdata_t &inputdata );
-	[[= ks::reflect::Input{ .name = "GetCounter", .type = FIELD_VOID } ]] void InputGetCounter( inputdata_t &inputdata );
-
-	int DrawDebugTextOverlays_Impl(void);
-
-	DECLARE_DATADESC();
-
-	[[= ks::reflect::Key{ .name = "Counter" } ]] COutputInt m_outCounter;
-		
-	[[= ks::reflect::Key{ .name = "globalstate" } ]] string_t	m_globalstate;
-	int			m_triggermode;
-	[[= ks::reflect::Key{ .name = "initialstate" } ]] int			m_initialstate;
-	[[= ks::reflect::Key{ .name = "counter" } ]] int			m_counter;			// A counter value associated with this global.
-};
 
 IMPLEMENT_REFLECT_DATAMAP( CEnvGlobal )
 
@@ -4754,33 +4251,9 @@ int CEnvGlobal::DrawDebugTextOverlays_Impl(void)
 //-----------------------------------------------------------------------------
 // Purpose: 
 //-----------------------------------------------------------------------------
-static constexpr auto MS_MAX_TARGETS = 32;
 
 static const int SF_MULTI_INIT	= 1;
 
-class CMultiSource : public CLogicalEntity
-{
-public:
-	DECLARE_CLASS( CMultiSource, CLogicalEntity );
-
-	void Spawn_Impl( );
-	using BaseClass::KeyValue_Impl;
-	bool KeyValue_Impl( const char *szKeyName, const char *szValue );
-	void Use_Impl( ::CBaseEntity *pActivator, ::CBaseEntity *pCaller, USE_TYPE useType, float value );
-	int	ObjectCaps_Impl( void ) { return(BaseClass::ObjectCaps_Impl() | FCAP_MASTER); }
-	bool IsTriggered_Impl( ::CBaseEntity *pActivator );
-	void Register( void );
-
-	DECLARE_DATADESC();
-
-	EHANDLE		m_rgEntities[MS_MAX_TARGETS];
-	int			m_rgTriggered[MS_MAX_TARGETS];
-
-	[[= ks::reflect::Key{ .name = "OnTrigger" } ]] COutputEvent m_OnTrigger;		// Fired when all connections are triggered.
-
-	int			m_iTotal;
-	[[= ks::reflect::Key{ .name = "globalstate" } ]] string_t	m_globalstate;
-};
 
 IMPLEMENT_REFLECT_DATAMAP( CMultiSource )
 
@@ -4928,53 +4401,6 @@ void CMultiSource::Register(void)
 //-----------------------------------------------------------------------------
 // Purpose: Holds a value that can be added to and subtracted from.
 //-----------------------------------------------------------------------------
-class CMathCounter : public CLogicalEntity
-{
-	DECLARE_CLASS( CMathCounter, CLogicalEntity );
-private:
-	[[= ks::reflect::Key{ .name = "min" } ]] float m_flMin;		// Minimum clamp value. If min and max are BOTH zero, no clamping is done.
-	[[= ks::reflect::Key{ .name = "max" } ]] float m_flMax;		// Maximum clamp value.
-	bool m_bHitMin;		// Set when we reach or go below our minimum value, cleared if we go above it again.
-	bool m_bHitMax;		// Set when we reach or exceed our maximum value, cleared if we fall below it again.
-
-	[[= ks::reflect::Key{ .name = "StartDisabled" } ]] bool m_bDisabled;
-
-	public: using BaseClass::KeyValue_Impl;
-	bool KeyValue_Impl(const char *szKeyName, const char *szValue);
-	private:
-	public: void Spawn_Impl(void);
-	private:
-
-	public: int DrawDebugTextOverlays_Impl(void);
-	private:
-
-	void UpdateOutValue(CBaseEntity *pActivator, float fNewValue);
-
-	// Inputs
-	[[= ks::reflect::Input{ .name = "Add", .type = FIELD_FLOAT } ]] void InputAdd( inputdata_t &inputdata );
-	[[= ks::reflect::Input{ .name = "Divide", .type = FIELD_FLOAT } ]] void InputDivide( inputdata_t &inputdata );
-	[[= ks::reflect::Input{ .name = "Multiply", .type = FIELD_FLOAT } ]] void InputMultiply( inputdata_t &inputdata );
-	[[= ks::reflect::Input{ .name = "SetValue", .type = FIELD_FLOAT } ]] void InputSetValue( inputdata_t &inputdata );
-	[[= ks::reflect::Input{ .name = "SetValueNoFire", .type = FIELD_FLOAT } ]] void InputSetValueNoFire( inputdata_t &inputdata );
-	[[= ks::reflect::Input{ .name = "SetMaxValueNoFire", .type = FIELD_FLOAT } ]] void InputSetMaxValueNoFire( inputdata_t &inputdata );
-	[[= ks::reflect::Input{ .name = "SetMinValueNoFire", .type = FIELD_FLOAT } ]] void InputSetMinValueNoFire( inputdata_t &inputdata );
-	[[= ks::reflect::Input{ .name = "Subtract", .type = FIELD_FLOAT } ]] void InputSubtract( inputdata_t &inputdata );
-	[[= ks::reflect::Input{ .name = "SetHitMax", .type = FIELD_FLOAT } ]] void InputSetHitMax( inputdata_t &inputdata );
-	[[= ks::reflect::Input{ .name = "SetHitMin", .type = FIELD_FLOAT } ]] void InputSetHitMin( inputdata_t &inputdata );
-	[[= ks::reflect::Input{ .name = "GetValue", .type = FIELD_VOID } ]] void InputGetValue( inputdata_t &inputdata );
-	[[= ks::reflect::Input{ .name = "Enable", .type = FIELD_VOID } ]] void InputEnable( inputdata_t &inputdata );
-	[[= ks::reflect::Input{ .name = "Disable", .type = FIELD_VOID } ]] void InputDisable( inputdata_t &inputdata );
-
-	// Outputs
-	[[= ks::reflect::Key{ .name = "OutValue" } ]] COutputFloat m_OutValue;
-	[[= ks::reflect::Key{ .name = "OnGetValue" } ]] COutputFloat m_OnGetValue;	// Used for polling the counter value.
-	[[= ks::reflect::Key{ .name = "OnHitMin" } ]] COutputEvent m_OnHitMin;
-	[[= ks::reflect::Key{ .name = "OnHitMax" } ]] COutputEvent m_OnHitMax;
-	[[= ks::reflect::Key{ .name = "OnChangedFromMin" } ]] COutputEvent m_OnChangedFromMin;
-	[[= ks::reflect::Key{ .name = "OnChangedFromMax" } ]] COutputEvent m_OnChangedFromMax;
-
-	DECLARE_DATADESC();
-};
 
 LINK_ENTITY_TO_CLASS(math_counter, CMathCounter);
 
@@ -5340,34 +4766,7 @@ void CMathCounter::UpdateOutValue(CBaseEntity *pActivator, float fNewValue)
 //
 //			This can also be used to fire a random output from a set of outputs.
 //-----------------------------------------------------------------------------
-static constexpr auto MAX_LOGIC_CASES = 16;
 
-class CLogicCase : public CLogicalEntity
-{
-	DECLARE_CLASS( CLogicCase, CLogicalEntity );
-private:
-	[[= ks::reflect::Key{ .name = "Case16", .index = 15 } ]] [[= ks::reflect::Key{ .name = "Case15", .index = 14 } ]] [[= ks::reflect::Key{ .name = "Case14", .index = 13 } ]] [[= ks::reflect::Key{ .name = "Case13", .index = 12 } ]] [[= ks::reflect::Key{ .name = "Case12", .index = 11 } ]] [[= ks::reflect::Key{ .name = "Case11", .index = 10 } ]] [[= ks::reflect::Key{ .name = "Case10", .index = 9 } ]] [[= ks::reflect::Key{ .name = "Case09", .index = 8 } ]] [[= ks::reflect::Key{ .name = "Case08", .index = 7 } ]] [[= ks::reflect::Key{ .name = "Case07", .index = 6 } ]] [[= ks::reflect::Key{ .name = "Case06", .index = 5 } ]] [[= ks::reflect::Key{ .name = "Case05", .index = 4 } ]] [[= ks::reflect::Key{ .name = "Case04", .index = 3 } ]] [[= ks::reflect::Key{ .name = "Case03", .index = 2 } ]] [[= ks::reflect::Key{ .name = "Case02", .index = 1 } ]] [[= ks::reflect::Key{ .name = "Case01", .index = 0 } ]] string_t m_nCase[MAX_LOGIC_CASES];
-
-	int m_nShuffleCases;
-	int m_nLastShuffleCase;
-	unsigned char m_uchShuffleCaseMap[MAX_LOGIC_CASES];
-
-	public: void Spawn_Impl(void);
-	private:
-
-	int BuildCaseMap(unsigned char *puchMap);
-
-	// Inputs
-	[[= ks::reflect::Input{ .name = "InValue", .type = FIELD_INPUT } ]] void InputValue( inputdata_t &inputdata );
-	[[= ks::reflect::Input{ .name = "PickRandom", .type = FIELD_VOID } ]] void InputPickRandom( inputdata_t &inputdata );
-	[[= ks::reflect::Input{ .name = "PickRandomShuffle", .type = FIELD_VOID } ]] void InputPickRandomShuffle( inputdata_t &inputdata );
-
-	// Outputs
-	[[= ks::reflect::Key{ .name = "OnCase01", .index = 0 } ]] [[= ks::reflect::Key{ .name = "OnCase02", .index = 1 } ]] [[= ks::reflect::Key{ .name = "OnCase03", .index = 2 } ]] [[= ks::reflect::Key{ .name = "OnCase04", .index = 3 } ]] [[= ks::reflect::Key{ .name = "OnCase05", .index = 4 } ]] [[= ks::reflect::Key{ .name = "OnCase06", .index = 5 } ]] [[= ks::reflect::Key{ .name = "OnCase07", .index = 6 } ]] [[= ks::reflect::Key{ .name = "OnCase08", .index = 7 } ]] [[= ks::reflect::Key{ .name = "OnCase09", .index = 8 } ]] [[= ks::reflect::Key{ .name = "OnCase10", .index = 9 } ]] [[= ks::reflect::Key{ .name = "OnCase11", .index = 10 } ]] [[= ks::reflect::Key{ .name = "OnCase12", .index = 11 } ]] [[= ks::reflect::Key{ .name = "OnCase13", .index = 12 } ]] [[= ks::reflect::Key{ .name = "OnCase14", .index = 13 } ]] [[= ks::reflect::Key{ .name = "OnCase15", .index = 14 } ]] [[= ks::reflect::Key{ .name = "OnCase16", .index = 15 } ]] COutputEvent m_OnCase[MAX_LOGIC_CASES];		// Fired when the input value matches one of the case values.
-	[[= ks::reflect::Key{ .name = "OnDefault" } ]] COutputVariant m_OnDefault;					// Fired when no match was found.
-
-	DECLARE_DATADESC();
-};
 
 LINK_ENTITY_TO_CLASS(logic_case, CLogicCase);
 
@@ -5519,33 +4918,6 @@ void CLogicCase::InputPickRandomShuffle( inputdata_t &inputdata )
 // Purpose: Compares a floating point input to a predefined value, firing an
 //			output to indicate the result of the comparison.
 //-----------------------------------------------------------------------------
-class CLogicCompare : public CLogicalEntity
-{
-	DECLARE_CLASS( CLogicCompare, CLogicalEntity );
-
-public:
-	int DrawDebugTextOverlays_Impl(void);
-
-private:
-	// Inputs
-	[[= ks::reflect::Input{ .name = "SetValue", .type = FIELD_FLOAT } ]] void InputSetValue( inputdata_t &inputdata );
-	[[= ks::reflect::Input{ .name = "SetValueCompare", .type = FIELD_FLOAT } ]] void InputSetValueCompare( inputdata_t &inputdata );
-	[[= ks::reflect::Input{ .name = "SetCompareValue", .type = FIELD_FLOAT } ]] void InputSetCompareValue( inputdata_t &inputdata );
-	[[= ks::reflect::Input{ .name = "Compare", .type = FIELD_VOID } ]] void InputCompare( inputdata_t &inputdata );
-
-	void DoCompare(CBaseEntity *pActivator, float flInValue);
-
-	[[= ks::reflect::Key{ .name = "InitialValue" } ]] float m_flInValue;					// Place to hold the last input value for a recomparison.
-	[[= ks::reflect::Key{ .name = "CompareValue" } ]] float m_flCompareValue;				// The value to compare the input value against.
-
-	// Outputs
-	[[= ks::reflect::Key{ .name = "OnLessThan" } ]] COutputFloat m_OnLessThan;			// Fired when the input value is less than the compare value.
-	[[= ks::reflect::Key{ .name = "OnEqualTo" } ]] COutputFloat m_OnEqualTo;			// Fired when the input value is equal to the compare value.
-	[[= ks::reflect::Key{ .name = "OnNotEqualTo" } ]] COutputFloat m_OnNotEqualTo;		// Fired when the input value is not equal to the compare value.
-	[[= ks::reflect::Key{ .name = "OnGreaterThan" } ]] COutputFloat m_OnGreaterThan;		// Fired when the input value is greater than the compare value.
-
-	DECLARE_DATADESC();
-};
 
 LINK_ENTITY_TO_CLASS(logic_compare, CLogicCompare);
 
@@ -5639,45 +5011,6 @@ int CLogicCompare::DrawDebugTextOverlays_Impl( void )
 // Purpose: Tests a boolean value, firing an output to indicate whether the
 //			value was true or false.
 //-----------------------------------------------------------------------------
-class CLogicBranch : public CLogicalEntity
-{
-	DECLARE_CLASS( CLogicBranch, CLogicalEntity );
-	
-public:
-
-	void UpdateOnRemove_Impl();
-
-	void AddLogicBranchListener( CBaseEntity *pEntity );
-	inline bool GetLogicBranchState();
-	int DrawDebugTextOverlays_Impl( void );
-
-private:
-
-	enum LogicBranchFire_t
-	{
-		LOGIC_BRANCH_FIRE,
-		LOGIC_BRANCH_NO_FIRE,
-	};
-
-	// Inputs
-	[[= ks::reflect::Input{ .name = "SetValue", .type = FIELD_BOOLEAN } ]] void InputSetValue( inputdata_t &inputdata );
-	[[= ks::reflect::Input{ .name = "SetValueTest", .type = FIELD_BOOLEAN } ]] void InputSetValueTest( inputdata_t &inputdata );
-	[[= ks::reflect::Input{ .name = "Toggle", .type = FIELD_VOID } ]] void InputToggle( inputdata_t &inputdata );
-	[[= ks::reflect::Input{ .name = "ToggleTest", .type = FIELD_VOID } ]] void InputToggleTest( inputdata_t &inputdata );
-	[[= ks::reflect::Input{ .name = "Test", .type = FIELD_VOID } ]] void InputTest( inputdata_t &inputdata );
-
-	void UpdateValue(bool bNewValue, CBaseEntity *pActivator, LogicBranchFire_t eFire);
-
-	[[= ks::reflect::Key{ .name = "InitialValue" } ]] bool m_bInValue;					// Place to hold the last input value for a future test.
-	
-	std::vector< EHANDLE > m_Listeners;	// A list of logic_branch_listeners that are monitoring us.
-
-	// Outputs
-	[[= ks::reflect::Key{ .name = "OnTrue" } ]] COutputEvent m_OnTrue;				// Fired when the value is true.
-	[[= ks::reflect::Key{ .name = "OnFalse" } ]] COutputEvent m_OnFalse;				// Fired when the value is false.
-
-	DECLARE_DATADESC();
-};
 
 LINK_ENTITY_TO_CLASS(logic_branch, CLogicBranch);
 
@@ -5817,21 +5150,6 @@ int CLogicBranch::DrawDebugTextOverlays_Impl( void )
 //-----------------------------------------------------------------------------
 // Purpose: Autosaves when triggered
 //-----------------------------------------------------------------------------
-class CLogicAutosave : public CLogicalEntity
-{
-	DECLARE_CLASS( CLogicAutosave, CLogicalEntity );
-
-protected:
-	// Inputs
-	[[= ks::reflect::Input{ .name = "Save", .type = FIELD_VOID } ]] void InputSave( inputdata_t &inputdata );
-	[[= ks::reflect::Input{ .name = "SaveDangerous", .type = FIELD_FLOAT } ]] void InputSaveDangerous( inputdata_t &inputdata );
-	[[= ks::reflect::Input{ .name = "SetMinHitpointsThreshold", .type = FIELD_INTEGER } ]] void InputSetMinHitpointsThreshold( inputdata_t &inputdata );
-
-	DECLARE_DATADESC();
-	[[= ks::reflect::Key{ .name = "NewLevelUnit" } ]] bool m_bForceNewLevelUnit;
-	[[= ks::reflect::Key{ .name = "MinimumHitPoints" } ]] int m_minHitPoints;
-	[[= ks::reflect::Key{ .name = "MinHitPointsToCommit" } ]] int m_minHitPointsToCommit;
-};
 
 LINK_ENTITY_TO_CLASS(logic_autosave, CLogicAutosave);
 
@@ -5889,71 +5207,6 @@ void CLogicAutosave::InputSaveDangerous( inputdata_t &inputdata )
 //-----------------------------------------------------------------------------
 // Purpose: Autosaves when triggered
 //-----------------------------------------------------------------------------
-class CLogicActiveAutosave : public CLogicAutosave
-{
-	DECLARE_CLASS( CLogicActiveAutosave, CLogicAutosave );
-
-	[[= ks::reflect::Input{ .name = "Enable", .type = FIELD_VOID } ]]
-	void InputEnable( inputdata_t &inputdata )
-	{
-		m_flStartTime = -1;
-		SetThink( &CLogicActiveAutosave::SaveThink );
-		SetNextThink( gpGlobals->curtime );
-	}
-
-	[[= ks::reflect::Input{ .name = "Disable", .type = FIELD_VOID } ]]
-	void InputDisable( inputdata_t &inputdata )
-	{
-		SetThink( nullptr );
-	}
-
-	void SaveThink()
-	{
-		CBasePlayer *pPlayer = UTIL_GetLocalPlayer();
-		if ( pPlayer )
-		{
-			if ( m_flStartTime < 0 )
-			{
-				if ( pPlayer->GetHealth() <= m_minHitPoints )
-				{
-					m_flStartTime = gpGlobals->curtime;
-				}
-			}
-			else
-			{
-				if ( pPlayer->GetHealth() >= m_TriggerHitPoints )
-				{
-					inputdata_t inputdata;
-					DevMsg( 2, "logic_active_autosave (%s, %d) triggered\n", STRING( GetEntityName() ), entindex() );
-					if ( !m_flDangerousTime )
-					{
-						InputSave( inputdata );
-					}
-					else
-					{
-						inputdata.value.SetFloat( m_flDangerousTime );
-						InputSaveDangerous( inputdata );
-					}
-					m_flStartTime = -1;
-				}
-				else if ( m_flTimeToTrigger > 0 && gpGlobals->curtime - m_flStartTime > m_flTimeToTrigger )
-				{
-					m_flStartTime = -1;
-				}
-			}
-		}
-
-		float thinkInterval = ( m_flStartTime < 0 ) ? 1.0 : 0.5;
-		SetNextThink( gpGlobals->curtime + thinkInterval );
-	}
-
-	DECLARE_DATADESC();
-
-	[[= ks::reflect::Key{ .name = "TriggerHitPoints" } ]] int m_TriggerHitPoints;
-	[[= ks::reflect::Key{ .name = "TimeToTrigger" } ]] float m_flTimeToTrigger;
-	float m_flStartTime;
-	[[= ks::reflect::Key{ .name = "DangerousTime" } ]] float m_flDangerousTime;
-};
 
 LINK_ENTITY_TO_CLASS(logic_active_autosave, CLogicActiveAutosave);
 
@@ -5984,71 +5237,6 @@ IPhysicsObject *FindPhysicsObjectByNameOrWorld( string_t name, CBaseEntity *pErr
 	return pPhysics;
 }
 
-class CLogicCollisionPair : public CLogicalEntity
-{
-	DECLARE_CLASS( CLogicCollisionPair, CLogicalEntity );
-public:
-
-	void EnableCollisions( bool bEnable )
-	{
-		IPhysicsObject *pPhysics0 = FindPhysicsObjectByNameOrWorld( m_nameAttach1, this );
-		IPhysicsObject *pPhysics1 = FindPhysicsObjectByNameOrWorld( m_nameAttach2, this );
-
-		// need two different objects to do anything
-		if ( pPhysics0 && pPhysics1 && pPhysics0 != pPhysics1 )
-		{
-			m_disabled = !bEnable;
-			m_succeeded = true;
-			if ( bEnable )
-			{
-				PhysEnableEntityCollisions( pPhysics0, pPhysics1 );
-			}
-			else
-			{
-				PhysDisableEntityCollisions( pPhysics0, pPhysics1 );
-			}
-		}
-		else
-		{
-			m_succeeded = false;
-		}
-	}
-
-	void Activate_Impl( void )
-	{
-		if ( m_disabled )
-		{
-			EnableCollisions( false );
-		}
-		BaseClass::Activate_Impl();
-	}
-
-	[[= ks::reflect::Input{ .name = "DisableCollisions", .type = FIELD_VOID } ]]
-	void InputDisableCollisions( inputdata_t &inputdata )
-	{
-		if ( m_succeeded && m_disabled )
-			return;
-		EnableCollisions( false );
-	}
-
-	[[= ks::reflect::Input{ .name = "EnableCollisions", .type = FIELD_VOID } ]]
-	void InputEnableCollisions( inputdata_t &inputdata )
-	{
-		if ( m_succeeded && !m_disabled )
-			return;
-		EnableCollisions( true );
-	}
-	// If Activate() becomes PostSpawn()
-	//void OnRestore() { Activate(); }
-
-	DECLARE_DATADESC();
-
-private:
-	[[= ks::reflect::Key{ .name = "attach1" } ]] string_t		m_nameAttach1;
-	[[= ks::reflect::Key{ .name = "attach2" } ]] string_t		m_nameAttach2;
-	[[= ks::reflect::Key{ .name = "startdisabled" } ]] bool			m_disabled;
-	bool			m_succeeded;
-};
 
 IMPLEMENT_REFLECT_DATAMAP( CLogicCollisionPair )
 
@@ -6056,47 +5244,7 @@ LINK_ENTITY_TO_CLASS( logic_collision_pair, CLogicCollisionPair );
 
 //-----------------------------------------------------------------------------
 //-----------------------------------------------------------------------------
-static constexpr auto MAX_LOGIC_BRANCH_NAMES = 16;
 
-class CLogicBranchList : public CLogicalEntity
-{
-	DECLARE_CLASS( CLogicBranchList, CLogicalEntity );
-
-	public: void Spawn_Impl();
-	private:
-	public: void Activate_Impl();
-	private:
-	public: int DrawDebugTextOverlays_Impl( void );
-	private:
-
-private:
-
-	enum LogicBranchListenerLastState_t
-	{
-		LOGIC_BRANCH_LISTENER_NOT_INIT = 0,
-		LOGIC_BRANCH_LISTENER_ALL_TRUE,
-		LOGIC_BRANCH_LISTENER_ALL_FALSE,
-		LOGIC_BRANCH_LISTENER_MIXED,
-	};
-
-	void DoTest( CBaseEntity *pActivator );
-
-	[[= ks::reflect::Key{ .name = "Branch16", .index = 15 } ]] [[= ks::reflect::Key{ .name = "Branch15", .index = 14 } ]] [[= ks::reflect::Key{ .name = "Branch14", .index = 13 } ]] [[= ks::reflect::Key{ .name = "Branch13", .index = 12 } ]] [[= ks::reflect::Key{ .name = "Branch12", .index = 11 } ]] [[= ks::reflect::Key{ .name = "Branch11", .index = 10 } ]] [[= ks::reflect::Key{ .name = "Branch10", .index = 9 } ]] [[= ks::reflect::Key{ .name = "Branch09", .index = 8 } ]] [[= ks::reflect::Key{ .name = "Branch08", .index = 7 } ]] [[= ks::reflect::Key{ .name = "Branch07", .index = 6 } ]] [[= ks::reflect::Key{ .name = "Branch06", .index = 5 } ]] [[= ks::reflect::Key{ .name = "Branch05", .index = 4 } ]] [[= ks::reflect::Key{ .name = "Branch04", .index = 3 } ]] [[= ks::reflect::Key{ .name = "Branch03", .index = 2 } ]] [[= ks::reflect::Key{ .name = "Branch02", .index = 1 } ]] [[= ks::reflect::Key{ .name = "Branch01", .index = 0 } ]] string_t m_nLogicBranchNames[MAX_LOGIC_BRANCH_NAMES];
-	std::vector< EHANDLE > m_LogicBranchList;
-	LogicBranchListenerLastState_t m_eLastState;
-
-	// Inputs
-	[[= ks::reflect::Input{ .name = "_OnLogicBranchRemoved", .type = FIELD_INPUT } ]] void Input_OnLogicBranchRemoved( inputdata_t &inputdata );
-	[[= ks::reflect::Input{ .name = "_OnLogicBranchChanged", .type = FIELD_INPUT } ]] void Input_OnLogicBranchChanged( inputdata_t &inputdata );
-	[[= ks::reflect::Input{ .name = "Test", .type = FIELD_INPUT } ]] void InputTest( inputdata_t &inputdata );
-
-	// Outputs
-	[[= ks::reflect::Key{ .name = "OnAllTrue" } ]] COutputEvent m_OnAllTrue;			// Fired when all the registered logic_branches become true.
-	[[= ks::reflect::Key{ .name = "OnAllFalse" } ]] COutputEvent m_OnAllFalse;			// Fired when all the registered logic_branches become false.
-	[[= ks::reflect::Key{ .name = "OnMixed" } ]] COutputEvent m_OnMixed;				// Fired when one of the registered logic branches changes, but not all are true or false.
-
-	DECLARE_DATADESC();
-};
 
 LINK_ENTITY_TO_CLASS(logic_branch_listener, CLogicBranchList);
 
@@ -6242,4 +5390,54 @@ int CLogicBranchList::DrawDebugTextOverlays_Impl( void )
 	}
 
 	return text_offset;
+}
+
+
+CInfoOverlayAccessor::~CInfoOverlayAccessor() = default;
+CInfoIntermission::~CInfoIntermission() = default;
+CWorldItem::~CWorldItem() = default;
+CLightGlow::~CLightGlow() = default;
+CEnvLight::~CEnvLight() = default;
+CLogicMeasureMovement::~CLogicMeasureMovement() = default;
+CLogicNavigation::~CLogicNavigation() = default;
+CLogicAuto::~CLogicAuto() = default;
+CLogicScript::~CLogicScript() = default;
+CLogicCompareInteger::~CLogicCompareInteger() = default;
+CLogicRegisterActivator::~CLogicRegisterActivator() = default;
+CTimerEntity::~CTimerEntity() = default;
+CLogicLineToEntity::~CLogicLineToEntity() = default;
+CMathRemap::~CMathRemap() = default;
+CMathColorBlend::~CMathColorBlend() = default;
+CEnvGlobal::~CEnvGlobal() = default;
+CMultiSource::~CMultiSource() = default;
+CMathCounter::~CMathCounter() = default;
+CLogicCase::~CLogicCase() = default;
+CLogicCompare::~CLogicCompare() = default;
+CLogicBranch::~CLogicBranch() = default;
+CLogicAutosave::~CLogicAutosave() = default;
+CLogicActiveAutosave::~CLogicActiveAutosave() = default;
+CLogicCollisionPair::~CLogicCollisionPair() = default;
+CLogicBranchList::~CLogicBranchList() = default;
+
+CRemarkableEntityList::~CRemarkableEntityList() = default;
+
+CRemarkableEntityList::CRemarkableEntityList( char const *name) : CAutoGameSystem( name )
+{
+	m_kind = GameSystemKinds::kind_of< CRemarkableEntityList >;
+}
+
+// the former virtuals of CHLTVDirector, dispatched over the entity kinds (entity_kinds.cppm)
+auto CHLTVDirector::AddHLTVServer( IHLTVServer *hltv ) -> void
+{
+	return GameSystemKinds::dispatch< ^^CHLTVDirector::AddHLTVServer_Impl >( this, m_kind, hltv );
+}
+
+auto CHLTVDirector::CreateShotFromEvent( const CHLTVGameEvent *ge ) -> void
+{
+	return GameSystemKinds::dispatch< ^^CHLTVDirector::CreateShotFromEvent_Impl >( this, m_kind, ge );
+}
+
+auto CHLTVDirector::GetModEvents(  ) -> const char**
+{
+	return GameSystemKinds::dispatch< ^^CHLTVDirector::GetModEvents_Impl >( this, m_kind );
 }

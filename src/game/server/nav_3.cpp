@@ -2,9 +2,6 @@
 // Copyright (c) 1996-2005 Valve Corporation
 
 module;
-#include <math.h>
-#include <stdlib.h>
-#include <time.h>
 #include "collisionutils.h"
 #include "eiface.h"
 #include "engine/ivdebugoverlay.h"
@@ -18,6 +15,7 @@ module;
 module ks.server;
 
 import std;
+import std.compat;
 import ks.core.basetypes;
 import ks.core.color;
 import ks.core.dbg;
@@ -33,7 +31,6 @@ import ks.math.ssemath;
 import ks.math.vector;
 import ks.math.vector2d;
 import ks.platform;
-import ks.simd;
 import ks.tier1.convar;
 import ks.tier1.exprevaluator;
 import ks.tier1.iconvar;
@@ -44,20 +41,44 @@ import ks.tier1.reflect_wirevar;
 import ks.tier1.registry;
 import ks.tier1.vector_ops;
 import ks.vstdlib.jobthread;
-import :vscript;
-import :fish;
-import :sharedvar;
-import :baseentity;
+import :shared_defs;
+import :vscript_glue;
+import :game_system;
+import :weapon_info;
+import :entity_list;
+import :physics;
+import :animating;
+import :combat_character;
+import :breakable;
+import :props;
+import :triggers;
+import :env;
+import :effects;
+import :logic;
 import :player;
-import :nav_4;
-import :entityutil;
+import :gamerules;
+import :entity_handle;
+import :entity_io;
+import :flex;
+import :brush;
+import :tempent;
+import :nav;
+import :entity;
+import :sharedvar;
+import :sound;
+import :reflect_fields;
+import :phys_objects;
+import :functors;
 import ks.game.shareddefs;
 import :cstrike15.bot.bot;
 import :cstrike15.bot.cs_bot;
-import :cstrike15.cs_player;
+import :cstrike15.weapons;
+import :cstrike15.gamerules;
+import :cstrike15.nav;
+import :cstrike15.player;
+import :cstrike15.stats;
 import ks.game.gamemovement;
 import ks.game.mapentities_shared;
-import :entity_2;
 import ks.tier1.byte_reader;
 import ks.tier1.byte_writer;
 import ks.tier1.keyvalues;
@@ -66,7 +87,6 @@ import ks.tier1.timeutils;
 import ks.tier1.uniqueid;
 import ks.tier1.small_vector;
 import ks.tier1.strtools;
-import :cstrike15.cs_playeranimstate;
 import :econ.econ_item_schema_minimal;
 
 class CBaseCombatCharacter;

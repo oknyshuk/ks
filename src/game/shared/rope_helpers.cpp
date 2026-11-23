@@ -12,7 +12,6 @@ import ks.core.tslist;
 import ks.math.compressed_vector;
 import ks.math.vector;
 import ks.platform;
-import ks.simd;
 
 class CHangRope : public CRopePhysics<512>
 {
@@ -21,12 +20,12 @@ DECLARE_CLASS( CHangRope, CRopePhysics<512> );
 // CRopePhysics overrides.
 public:
 
-	virtual void	GetNodeForces( CSimplePhysics::CNode *pNodes, int iNode, Vector *pAccel )
+	void	GetNodeForces( CSimplePhysics::CNode *pNodes, int iNode, Vector *pAccel )
 	{
 		pAccel->Init( ROPE_GRAVITY );
 	}
 
-	virtual void ApplyConstraints( CSimplePhysics::CNode *pNodes, int nNodes )
+	void ApplyConstraints( CSimplePhysics::CNode *pNodes, int nNodes )
 	{
 		// Apply spring forces.
 		BaseClass::ApplyConstraints( pNodes, nNodes );

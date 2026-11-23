@@ -10,7 +10,7 @@ import ks.tier1.checksum_crc;
 
 void SV_ComputeClientPacks( 
 	int clientCount, 
-	CGameClient** clients,
+	CBaseClient** clients,
 	CFrameSnapshot *snapshot );
 
 void SV_WriteSendTables( ServerClass *pClasses, bf_write &pBuf );

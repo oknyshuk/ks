@@ -7,6 +7,7 @@
 //
 //=================================================================================================
 
+#include "vjolt_jolt.h"
 #include <Jolt/Jolt.h>
 #include <Jolt/RegisterTypes.h>
 #include <Jolt/Core/JobSystemWithBarrier.h>
@@ -38,7 +39,6 @@
 import std;
 import ks.core.basetypes;
 import ks.platform;
-import ks.simd;
 import ks.tier1.convar;
 import ks.tier1.iconvar;
 import ks.tier1.strtools;
@@ -91,7 +91,7 @@ void JoltPhysicsDebugRenderer::RenderPhysicsSystem( JPH::PhysicsSystem &physicsS
 		.mDrawShape			= false,
 		.mDrawBoundingBox	= true,
 		.mDrawVelocity		= true,
-	}, this );
+	}, &m_Jolt );
 }
 
 //-------------------------------------------------------------------------------------------------
@@ -104,7 +104,7 @@ JoltPhysicsDebugRenderer &JoltPhysicsDebugRenderer::GetInstance()
 
 IVPhysicsDebugOverlay *JoltPhysicsDebugRenderer::GetDebugOverlay()
 {
-	return JoltPhysicsInterface::GetInstance().GetDebugOverlay();
+	return IPhysics::GetInstance().GetDebugOverlay();
 }
 
 //-------------------------------------------------------------------------------------------------

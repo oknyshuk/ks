@@ -2,6 +2,7 @@
 // Copyright (c) Valve Corporation
 
 import std;
+import std.compat;
 
 
 import ks.core.basetypes;
@@ -12,7 +13,6 @@ import ks.core.vprof;
 import ks.math.mathlib;
 import ks.math.vector4d;
 import ks.platform;
-import ks.simd;
 import ks.tier1.convar;
 import ks.tier1.iconvar;
 import ks.tier1.strtools;
@@ -44,27 +44,27 @@ static ConVar mat_lightmap_pfms( "mat_lightmap_pfms", "0", FCVAR_MATERIAL_SYSTEM
 
 //-----------------------------------------------------------------------------
 
-inline IMaterialInternal* CMatLightmaps::GetCurrentMaterialInternal() const
+inline IMaterial* CMatLightmaps::GetCurrentMaterialInternal() const
 {
 	return GetMaterialSystem()->GetRenderContextInternal()->GetCurrentMaterialInternal();
 }
 
-inline void CMatLightmaps::SetCurrentMaterialInternal(IMaterialInternal* pCurrentMaterial)
+inline void CMatLightmaps::SetCurrentMaterialInternal(IMaterial* pCurrentMaterial)
 {
 	return GetMaterialSystem()->GetRenderContextInternal()->SetCurrentMaterialInternal( pCurrentMaterial );
 }
 
-inline IMaterialInternal *CMatLightmaps::GetMaterialInternal( MaterialHandle_t idx ) const
+inline IMaterial *CMatLightmaps::GetMaterialInternal( MaterialHandle_t idx ) const
 {
 	return GetMaterialSystem()->GetMaterialInternal( idx );
 }
 
-inline const IMatRenderContextInternal *CMatLightmaps::GetRenderContextInternal() const
+inline const IMatRenderContext *CMatLightmaps::GetRenderContextInternal() const
 {
 	return GetMaterialSystem()->GetRenderContextInternal();
 }
 
-inline IMatRenderContextInternal *CMatLightmaps::GetRenderContextInternal()
+inline IMatRenderContext *CMatLightmaps::GetRenderContextInternal()
 {
 	return GetMaterialSystem()->GetRenderContextInternal();
 }
@@ -277,7 +277,7 @@ void CMatLightmaps::ResetMaterialLightmapPageInfo( void )
 {
 	for (MaterialHandle_t i = GetMaterialDict()->FirstMaterial(); i != GetMaterialDict()->InvalidMaterial(); i = GetMaterialDict()->NextMaterial(i) )
 	{
-		IMaterialInternal *pMaterial = GetMaterialInternal(i);
+		IMaterial *pMaterial = GetMaterialInternal(i);
 		pMaterial->SetMinLightmapPageID( 9999 );
 		pMaterial->SetMaxLightmapPageID( -9999 );
 		pMaterial->SetNeedsWhiteLightmap( false );
@@ -315,13 +315,13 @@ int CMatLightmaps::AllocateLightmap( int width, int height,
 		                               int offsetIntoLightmapPage[2],
 									   IMaterial *iMaterial )
 {
-	IMaterialInternal *pMaterial = static_cast<IMaterialInternal *>( iMaterial );
+	IMaterial *pMaterial = static_cast<IMaterial *>( iMaterial );
 	if ( !pMaterial )
 	{
-		Warning( "Programming error: CMatRenderContext::AllocateLightmap: NULL material\n" );
+		Warning( "Programming error: IMatRenderContext::AllocateLightmap: NULL material\n" );
 		return m_numSortIDs;
 	}
-	pMaterial = pMaterial->GetRealTimeVersion(); //always work with the real time versions of materials internally
+	pMaterial = pMaterial; //always work with the real time versions of materials internally
 	
 	// material change
 	int i;
@@ -552,13 +552,13 @@ void CMatLightmaps::AllocateLightmapTexture( int lightmap )
 
 int	CMatLightmaps::AllocateWhiteLightmap( IMaterial *iMaterial )
 {
-	IMaterialInternal *pMaterial = static_cast<IMaterialInternal *>( iMaterial );
+	IMaterial *pMaterial = static_cast<IMaterial *>( iMaterial );
 	if( !pMaterial )
 	{
-		Warning( "Programming error: CMatRenderContext::AllocateWhiteLightmap: NULL material\n" );
+		Warning( "Programming error: IMatRenderContext::AllocateWhiteLightmap: NULL material\n" );
 		return m_numSortIDs;
 	}
-	pMaterial = pMaterial->GetRealTimeVersion(); //always work with the real time versions of materials internally
+	pMaterial = pMaterial; //always work with the real time versions of materials internally
 
 	if ( !m_currentWhiteLightmapMaterial || ( m_currentWhiteLightmapMaterial != pMaterial ) )
 	{
@@ -1276,7 +1276,7 @@ void CMatLightmaps::UpdateLightmap( int lightmapPageID, int lightmapSize[2],
 									  float *pFloatImage, float *pFloatImageBump1,
 									  float *pFloatImageBump2, float *pFloatImageBump3 )
 {
-	CVProfScope _( "CMatRenderContext::UpdateLightmap", 1, VPROF_BUDGETGROUP_OTHER_UNACCOUNTED, false, 0 );
+	CVProfScope _( "IMatRenderContext::UpdateLightmap", 1, VPROF_BUDGETGROUP_OTHER_UNACCOUNTED, false, 0 );
 
 	bool hasBump = false;
 	int uSize = 1;
@@ -1410,7 +1410,7 @@ void CMatLightmaps::ComputeSortInfo( MaterialSystem_SortInfo_t* pInfo, int& sort
 
 	for ( MaterialHandle_t i = GetMaterialDict()->FirstMaterial(); i != GetMaterialDict()->InvalidMaterial(); i = GetMaterialDict()->NextMaterial(i) )
 	{
-		IMaterialInternal* pMaterial = GetMaterialInternal(i);
+		IMaterial* pMaterial = GetMaterialInternal(i);
 
 		if ( pMaterial->GetMinLightmapPageID() > pMaterial->GetMaxLightmapPageID() )
 		{
@@ -1431,7 +1431,7 @@ void CMatLightmaps::ComputeSortInfo( MaterialSystem_SortInfo_t* pInfo, int& sort
 		for ( lightmapPageID = pMaterial->GetMinLightmapPageID(); 
 			 lightmapPageID <= pMaterial->GetMaxLightmapPageID(); ++lightmapPageID )
 		{
-			pInfo[sortId].material = pMaterial->GetQueueFriendlyVersion();
+			pInfo[sortId].material = pMaterial;
 			pInfo[sortId].lightmapPageID = lightmapPageID;
 			++sortId;
 		}
@@ -1445,7 +1445,7 @@ void CMatLightmaps::ComputeWhiteLightmappedSortInfo( MaterialSystem_SortInfo_t* 
 {
 	for (MaterialHandle_t i = GetMaterialDict()->FirstMaterial(); i != GetMaterialDict()->InvalidMaterial(); i = GetMaterialDict()->NextMaterial(i) )
 	{
-		IMaterialInternal* pMaterial = GetMaterialInternal(i);
+		IMaterial* pMaterial = GetMaterialInternal(i);
 
 		// fill in the lightmapped materials that are actually used by this level
 		if( pMaterial->GetNeedsWhiteLightmap() && 
@@ -1458,7 +1458,7 @@ void CMatLightmaps::ComputeWhiteLightmappedSortInfo( MaterialSystem_SortInfo_t* 
 			//			return true;
 			//		}
 
-			pInfo[sortId].material = pMaterial->GetQueueFriendlyVersion();
+			pInfo[sortId].material = pMaterial;
 			if( pMaterial->GetPropertyFlag( MATERIAL_PROPERTY_NEEDS_BUMPED_LIGHTMAPS ) )
 			{
 				pInfo[sortId].lightmapPageID = MATERIAL_SYSTEM_LIGHTMAP_PAGE_WHITE_BUMP;

@@ -7,7 +7,6 @@ import std;
 import ks.core.color;
 import ks.core.logging;
 import ks.platform;
-import ks.simd;
 import ks.tier1.keyvalues;
 import ks.tier1.strtools;
 
@@ -23,6 +22,7 @@ import ks.tier1.strtools;
 
 #include "sos_op.h"
 #include "sos_op_opvar.h"
+#include "sos_op_kinds.h"
 
 extern Color OpColor;
 extern Color ConnectColor;
@@ -37,7 +37,7 @@ SOS_BEGIN_OPERATOR_CONSTRUCTOR( CSosOperatorSetOpvarFloat, "set_opvar_float" )
 SOS_REGISTER_INPUT_FLOAT( CSosOperatorSetOpvarFloat, m_flInput, SO_SINGLE, "input" )
 SOS_END_OPERATOR_CONSTRUCTOR( CSosOperatorSetOpvarFloat, "set_opvar_float"  )
 
-void CSosOperatorSetOpvarFloat::SetDefaults( void *pVoidMem ) const
+void CSosOperatorSetOpvarFloat::SetDefaults_Impl( void *pVoidMem ) const
 {
 	CSosOperatorSetOpvarFloat_t *pStructMem = (CSosOperatorSetOpvarFloat_t *)pVoidMem;
 
@@ -45,7 +45,7 @@ void CSosOperatorSetOpvarFloat::SetDefaults( void *pVoidMem ) const
 	pStructMem->m_nOpVarName[ 0 ] = 0;
 }
 
-void CSosOperatorSetOpvarFloat::Execute( void *pVoidMem, channel_t *pChannel, CScratchPad *pScratchPad, CSosOperatorStack *pStack, int nOpIndex ) const
+void CSosOperatorSetOpvarFloat::Execute_Impl( void *pVoidMem, channel_t *pChannel, CScratchPad *pScratchPad, CSosOperatorStack *pStack, int nOpIndex ) const
 {
 	CSosOperatorSetOpvarFloat_t *pStructMem = (CSosOperatorSetOpvarFloat_t *)pVoidMem;
 
@@ -54,17 +54,17 @@ void CSosOperatorSetOpvarFloat::Execute( void *pVoidMem, channel_t *pChannel, CS
 
 }
 
-void CSosOperatorSetOpvarFloat::Print( void *pVoidMem, CSosOperatorStack *pStack, int nOpIndex, int nLevel ) const
+void CSosOperatorSetOpvarFloat::Print_Impl( void *pVoidMem, CSosOperatorStack *pStack, int nOpIndex, int nLevel ) const
 {
 	CSosOperatorSetOpvarFloat_t *pStructMem = (CSosOperatorSetOpvarFloat_t *)pVoidMem;
 	PrintBaseParams( pVoidMem, pStack, nOpIndex, nLevel );
 	Log_Msg( LOG_SND_OPERATORS, OpColor, "%*sopvar: %s\n", nLevel, "    ", pStructMem->m_nOpVarName );
 }
-void CSosOperatorSetOpvarFloat::OpHelp( ) const
+void CSosOperatorSetOpvarFloat::OpHelp_Impl( ) const
 {
 }
 
-void CSosOperatorSetOpvarFloat::ParseKV( CSosOperatorStack *pStack, void *pVoidMem, KeyValues *pOpKeys ) const
+void CSosOperatorSetOpvarFloat::ParseKV_Impl( CSosOperatorStack *pStack, void *pVoidMem, KeyValues *pOpKeys ) const
 {
 	extern IVEngineClient *engineClient;
 	CSosOperatorSetOpvarFloat_t *pStructMem = (CSosOperatorSetOpvarFloat_t *)pVoidMem;
@@ -105,7 +105,7 @@ SOS_REGISTER_OUTPUT_FLOAT( CSosOperatorGetOpvarFloat, m_flOutput, SO_SINGLE, "ou
 SOS_REGISTER_OUTPUT_FLOAT( CSosOperatorGetOpvarFloat, m_flOpVarExists, SO_SINGLE, "output_opvar_exists" )
 SOS_END_OPERATOR_CONSTRUCTOR( CSosOperatorGetOpvarFloat, "get_opvar_float"  )
 
-	void CSosOperatorGetOpvarFloat::SetDefaults( void *pVoidMem ) const
+	void CSosOperatorGetOpvarFloat::SetDefaults_Impl( void *pVoidMem ) const
 {
 	CSosOperatorGetOpvarFloat_t *pStructMem = (CSosOperatorGetOpvarFloat_t *)pVoidMem;
 
@@ -114,7 +114,7 @@ SOS_END_OPERATOR_CONSTRUCTOR( CSosOperatorGetOpvarFloat, "get_opvar_float"  )
 	pStructMem->m_nOpVarName[ 0 ] = 0;
 }
 
-void CSosOperatorGetOpvarFloat::Execute( void *pVoidMem, channel_t *pChannel, CScratchPad *pScratchPad, CSosOperatorStack *pStack, int nOpIndex ) const
+void CSosOperatorGetOpvarFloat::Execute_Impl( void *pVoidMem, channel_t *pChannel, CScratchPad *pScratchPad, CSosOperatorStack *pStack, int nOpIndex ) const
 {
 	CSosOperatorGetOpvarFloat_t *pStructMem = (CSosOperatorGetOpvarFloat_t *)pVoidMem;
 
@@ -133,17 +133,17 @@ void CSosOperatorGetOpvarFloat::Execute( void *pVoidMem, channel_t *pChannel, CS
 
 }
 
-void CSosOperatorGetOpvarFloat::Print( void *pVoidMem, CSosOperatorStack *pStack, int nOpIndex, int nLevel ) const
+void CSosOperatorGetOpvarFloat::Print_Impl( void *pVoidMem, CSosOperatorStack *pStack, int nOpIndex, int nLevel ) const
 {
 	CSosOperatorGetOpvarFloat_t *pStructMem = (CSosOperatorGetOpvarFloat_t *)pVoidMem;
 	PrintBaseParams( pVoidMem, pStack, nOpIndex, nLevel );
 	Log_Msg( LOG_SND_OPERATORS, OpColor, "%*sopvar: %s\n", nLevel, "    ", pStructMem->m_nOpVarName );
 }
-void CSosOperatorGetOpvarFloat::OpHelp( ) const
+void CSosOperatorGetOpvarFloat::OpHelp_Impl( ) const
 {
 }
 
-void CSosOperatorGetOpvarFloat::ParseKV( CSosOperatorStack *pStack, void *pVoidMem, KeyValues *pOpKeys ) const
+void CSosOperatorGetOpvarFloat::ParseKV_Impl( CSosOperatorStack *pStack, void *pVoidMem, KeyValues *pOpKeys ) const
 {
 	extern IVEngineClient *engineClient;
 	CSosOperatorGetOpvarFloat_t *pStructMem = (CSosOperatorGetOpvarFloat_t *)pVoidMem;
@@ -185,7 +185,7 @@ SOS_REGISTER_OUTPUT_FLOAT( CSosOperatorIncrementOpvarFloat, m_flOutput, SO_SINGL
 SOS_REGISTER_OUTPUT_FLOAT( CSosOperatorIncrementOpvarFloat, m_flOpVarExists, SO_SINGLE, "output_opvar_exists" )
 SOS_END_OPERATOR_CONSTRUCTOR( CSosOperatorIncrementOpvarFloat, "increment_opvar_float"  )
 
-	void CSosOperatorIncrementOpvarFloat::SetDefaults( void *pVoidMem ) const
+	void CSosOperatorIncrementOpvarFloat::SetDefaults_Impl( void *pVoidMem ) const
 {
 	CSosOperatorIncrementOpvarFloat_t *pStructMem = (CSosOperatorIncrementOpvarFloat_t *)pVoidMem;
 	
@@ -195,7 +195,7 @@ SOS_END_OPERATOR_CONSTRUCTOR( CSosOperatorIncrementOpvarFloat, "increment_opvar_
 	pStructMem->m_nOpVarName[ 0 ] = 0;
 }
 
-void CSosOperatorIncrementOpvarFloat::Execute( void *pVoidMem, channel_t *pChannel, CScratchPad *pScratchPad, CSosOperatorStack *pStack, int nOpIndex ) const
+void CSosOperatorIncrementOpvarFloat::Execute_Impl( void *pVoidMem, channel_t *pChannel, CScratchPad *pScratchPad, CSosOperatorStack *pStack, int nOpIndex ) const
 {
 	CSosOperatorIncrementOpvarFloat_t *pStructMem = (CSosOperatorIncrementOpvarFloat_t *)pVoidMem;
 
@@ -222,17 +222,17 @@ void CSosOperatorIncrementOpvarFloat::Execute( void *pVoidMem, channel_t *pChann
 
 }
 
-void CSosOperatorIncrementOpvarFloat::Print( void *pVoidMem, CSosOperatorStack *pStack, int nOpIndex, int nLevel ) const
+void CSosOperatorIncrementOpvarFloat::Print_Impl( void *pVoidMem, CSosOperatorStack *pStack, int nOpIndex, int nLevel ) const
 {
 	CSosOperatorIncrementOpvarFloat_t *pStructMem = (CSosOperatorIncrementOpvarFloat_t *)pVoidMem;
 	PrintBaseParams( pVoidMem, pStack, nOpIndex, nLevel );
 	Log_Msg( LOG_SND_OPERATORS, OpColor, "%*sopvar: %s\n", nLevel, "    ", pStructMem->m_nOpVarName );
 }
-void CSosOperatorIncrementOpvarFloat::OpHelp( ) const
+void CSosOperatorIncrementOpvarFloat::OpHelp_Impl( ) const
 {
 }
 
-void CSosOperatorIncrementOpvarFloat::ParseKV( CSosOperatorStack *pStack, void *pVoidMem, KeyValues *pOpKeys ) const
+void CSosOperatorIncrementOpvarFloat::ParseKV_Impl( CSosOperatorStack *pStack, void *pVoidMem, KeyValues *pOpKeys ) const
 {
 	extern IVEngineClient *engineClient;
 	CSosOperatorIncrementOpvarFloat_t *pStructMem = (CSosOperatorIncrementOpvarFloat_t *)pVoidMem;

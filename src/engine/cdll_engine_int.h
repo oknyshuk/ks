@@ -30,7 +30,6 @@ bool ClientDLL_IsPlayerAudible( int iPlayerIndex );
 int  ClientDLL_GetSpectatorTarget( ClientDLLObserverMode_t *pObserverMode );
 void ClientDLL_FrameStageNotify( ClientFrameStage_t frameStage );
 ClientClass *ClientDLL_GetAllClasses( void );
-CreateInterfaceFn ClientDLL_GetFactory( void );
 void ClientDLL_OnActiveSplitscreenPlayerChanged( int slot );
 void ClientDLL_OnSplitScreenStateChanged();
 

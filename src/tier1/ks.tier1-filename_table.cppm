@@ -8,7 +8,6 @@ import ks.core.dbg;
 import ks.core.platform;
 import ks.core.vprof;
 import ks.platform;
-import ks.simd;
 export import ks.tier1.strtools;
 export import ks.tier1.map_ops;
 

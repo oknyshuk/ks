@@ -24,7 +24,6 @@ import ks.math.ssemath;
 import ks.math.vector;
 import ks.math.vector2d;
 import ks.platform;
-import ks.simd;
 import ks.tier1.convar;
 import ks.tier1.exprevaluator;
 import ks.tier1.filename_table;
@@ -87,6 +86,7 @@ import ks.vstdlib.jobthread;
 #include "../../common/blackbox_helper.h"
 #include "snd_op_sys/sos_system.h"
 import std;
+import std.compat;
 #include "snd_dev_common.h"
 
 
@@ -397,26 +397,17 @@ static std::map< FileNameHandle_t, SfxDictEntry > s_Sounds;
 
 std::recursive_mutex g_SoundMapMutex;
 
-class CDummySfx : public CSfxTable
+const char *CDummySfx::getname_Impl( char *pBuf, std::size_t bufLen )
 {
-public:
-	CDummySfx() { m_Kind = SfxKind::Dummy; }
+	V_strncpy( pBuf, name, bufLen );
+	return pBuf;
+}
 
-	const char *getname( char *pBuf, std::size_t bufLen )
-	{
-		V_strncpy( pBuf, name, bufLen );
-		return pBuf;
-	}
-
-	void setname( const char *pName )
-	{
-		V_strncpy( name, pName, sizeof( name ) );
-		OnNameChanged(name);
-	}
-
-private:
-	char name[MAX_PATH];
-};
+void CDummySfx::setname( const char *pName )
+{
+	V_strncpy( name, pName, sizeof( name ) );
+	OnNameChanged(name);
+}
 
 static CDummySfx dummySfx;
 
@@ -436,7 +427,7 @@ bool SND_IsInGame( void )
 
 CSfxTable::CSfxTable()
 {
-	m_Kind = SfxKind::Named;
+	m_Kind = SfxKinds::kind_of< CSfxTable >;
 	m_fnHandle = nullptr;
 	pSource = nullptr;
 	m_bUseErrorFilename = false;
@@ -495,17 +486,11 @@ void CSfxTable::OnNameChanged( const char *pName )
 //-----------------------------------------------------------------------------
 const char *CSfxTable::getname( char *pBuf, std::size_t bufLen )
 {
-	switch ( m_Kind )
-	{
-	case SfxKind::Dummy:
-		return static_cast< CDummySfx * >( this )->getname( pBuf, bufLen );
-	case SfxKind::Voice:
-		V_strncpy( pBuf, "?VoiceSfx", bufLen );
-		return pBuf;
-	case SfxKind::Named:
-		break;
-	}
+	return SfxKinds::dispatch< ^^CSfxTable::getname_Impl >( this, m_Kind, pBuf, bufLen );
+}
 
+const char *CSfxTable::getname_Impl( char *pBuf, std::size_t bufLen )
+{
 	if ( m_fnHandle )
 	{
 		// based on pix capture, prior version using va() causing extra copies, was too costly
@@ -3373,7 +3358,7 @@ int DAS_GetDspPreset( bool foutside )
 // a) never hit player or monsters or entities
 // b) always hit world, or moveables or static props
 
-class CTraceFilterDAS : public ITraceFilter
+class CTraceFilterDAS
 {
 public:
 	bool ShouldHitEntity( IHandleEntity *pHandleEntity, int contentsMask )
@@ -3404,7 +3389,7 @@ public:
 		return true;
 	}
 
-	virtual TraceType_t	GetTraceType() const
+	TraceType_t	GetTraceType() const
 	{
 		return TRACE_EVERYTHING_FILTER_PROPS;
 	}
@@ -4134,7 +4119,7 @@ bool DAS_UpdateRoomSize( das_room_t *proom )
 
 // create entity enumerator for counting ents & summing volume of ents in room
 
-class CDasEntEnum : public IPartitionEnumerator
+class CDasEntEnum
 {
 	public:
 	int m_count;		// # of ents in space

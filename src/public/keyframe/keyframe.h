@@ -10,19 +10,38 @@ import ks.math.compressed_vector;
 import ks.math.mathlib;
 import ks.math.vector;
 import ks.platform;
-import ks.simd;
 
+// Position interpolator. The interpolators are a closed set (Linear, CatmullRom, Rope in
+// keyframe.cpp, PositionInterpolatorKinds): the members dispatch on m_kind, there is no vtable.
 class IPositionInterpolator
 {
 public:
-	virtual void		Release() = 0;
+	IPositionInterpolator( const IPositionInterpolator & ) = delete;
+	IPositionInterpolator &operator=( const IPositionInterpolator & ) = delete;
 
-	virtual void		GetDetails( char **outName, int *outMinKeyReq, int *outMaxKeyReq ) = 0;
-	virtual void		SetKeyPosition( int keyNum, Vector const &vPos ) = 0;
-	virtual void		InterpolatePosition( float time, Vector &vOut ) = 0;
+	// Frees interpolators that own state (Rope); a no-op for the shared Linear/CatmullRom ones.
+	void		Release();
+
+	void		GetDetails( char **outName, int *outMinKeyReq, int *outMaxKeyReq );
+	void		SetKeyPosition( int keyNum, Vector const &vPos );
+	void		InterpolatePosition( float time, Vector &vOut );
 	
 	// Returns true if the key causes a change that changes the interpolated positions.
-	virtual bool		ProcessKey( char const *pName, char const *pValue ) = 0;
+	bool		ProcessKey( char const *pName, char const *pValue );
+
+	// The implementations the members above dispatch to.
+	void		Release_Impl() {}
+	void		GetDetails_Impl( char **outName, int *outMinKeyReq, int *outMaxKeyReq ) = delete;
+	void		SetKeyPosition_Impl( int keyNum, Vector const &vPos ) = delete;
+	void		InterpolatePosition_Impl( float time, Vector &vOut ) = delete;
+	bool		ProcessKey_Impl( char const *pName, char const *pValue ) { return false; }
+
+protected:
+	explicit IPositionInterpolator( std::uint16_t kind ) : m_kind( kind ) {}
+	~IPositionInterpolator() = default;	// destroyed through Release()
+
+private:
+	std::uint16_t	m_kind;
 };
 
 

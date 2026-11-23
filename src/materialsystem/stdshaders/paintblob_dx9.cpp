@@ -5,6 +5,7 @@
 
 #include "BaseVSShader.h"
 #include "paintblob_helper.h"
+#include "shader_classes.h"
 
 DEFINE_FALLBACK_SHADER( paintblob, paintblob_dx9 )
 
@@ -50,7 +51,7 @@ BEGIN_VS_SHADER( paintblob_dx9, "paintblob" )
 
 	END_SHADER_PARAMS
 
-	void SetupVarsIceSurface( PaintBlobVars_t &info )
+	void CShader::SetupVarsIceSurface( PaintBlobVars_t &info )
 	{
 		info.m_nBackSurface = BACKSURFACE;
 		info.m_nBaseTexture = BASETEXTURE;

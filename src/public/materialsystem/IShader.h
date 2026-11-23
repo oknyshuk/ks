@@ -24,7 +24,7 @@ import ks.core.wchartypes;
 class IMaterialVar;
 class IShaderShadow;
 class IShaderDynamicAPI;
-class IShaderInit;
+class IShaderSystem;
 class CBasePerMaterialContextData;
 
 
@@ -63,40 +63,48 @@ struct ShaderParamInfo_t
 //-----------------------------------------------------------------------------
 // shaders can keep per material data in classes descended from this
 //-----------------------------------------------------------------------------
-class CBasePerMaterialContextData								
+// A per-material context is one of the closed set ShaderContextKinds (stdshaders/shader_context_kinds.h);
+// m_Kind is its kind there, 0 for a plain CBasePerMaterialContextData (the root of the set).
+class CBasePerMaterialContextData
 {
 public:
 	uint32 m_nVarChangeID;
 	bool m_bMaterialVarsChanged;							// set by mat system when material vars change. shader should rehtink and then clear the var
+	uint16 m_Kind;
 
-	[[gnu::always_inline]] inline CBasePerMaterialContextData( void )
+	[[gnu::always_inline]] inline explicit CBasePerMaterialContextData( uint16 kind = 0 )
+		: m_Kind( kind )
 	{
 		m_bMaterialVarsChanged = true;
 		m_nVarChangeID = 0xffffffff;
 	}
-
-	// virtual destructor so that derived classes can have their own data to be cleaned up on
-	// delete of material
-	virtual ~CBasePerMaterialContextData( void )
-	{
-	}
 };
+
+// Destroys a per-material context of any kind (deletes the concrete type).
+void DestroyShaderContextData( CBasePerMaterialContextData *pContextData );
 
 
 //-----------------------------------------------------------------------------
-// shaders can keep per instance data in classes descended from this
+// shaders keep per instance data (the instance command buffer) in this
 //-----------------------------------------------------------------------------
 class CBasePerInstanceContextData
 {
 public:
-
-	virtual unsigned char* GetInstanceCommandBuffer() = 0;
-
-	// virtual destructor so that derived classes can have their own data
-	// to be cleaned up on delete of material
-	virtual ~CBasePerInstanceContextData( void )
+	CBasePerInstanceContextData() : m_pCommandBuffer( nullptr ), m_nSize( 0 ) {}
+	CBasePerInstanceContextData( const CBasePerInstanceContextData & ) = delete;
+	CBasePerInstanceContextData &operator=( const CBasePerInstanceContextData & ) = delete;
+	~CBasePerInstanceContextData()
 	{
+		delete[] m_pCommandBuffer;
 	}
+
+	unsigned char* GetInstanceCommandBuffer()
+	{
+		return m_pCommandBuffer;
+	}
+
+	unsigned char *m_pCommandBuffer;
+	int m_nSize;
 };
 
 
@@ -173,46 +181,50 @@ enum
 
 
 //-----------------------------------------------------------------------------
-// The public methods exposed by each shader
+// The public methods exposed by each shader. IShader is the root of the closed set of shaders
+// (ShaderKinds, stdshaders/shader_dispatch.cpp, where these are defined): each method runs the
+// M_Impl of the shader of kind m_Kind nearest to it (CBaseShader has the defaults).
 //-----------------------------------------------------------------------------
 class IShader
 {
 public:
+	IShader() = default;
+	IShader( const IShader & ) = delete;
+	IShader &operator=( const IShader & ) = delete;
+
 	// Returns the shader name
-	virtual char const* GetName( ) const = 0;
+	char const* GetName( ) const;
 
 	// returns the shader fallbacks
-	virtual char const* GetFallbackShader( IMaterialVar** params ) const = 0;
+	char const* GetFallbackShader( IMaterialVar** params ) const;
 
 	// Shader parameters
-	virtual int GetParamCount( ) const = 0;
-	virtual const ShaderParamInfo_t& GetParamInfo( int paramIndex ) const = 0;
+	int GetParamCount( ) const;
+	const ShaderParamInfo_t& GetParamInfo( int paramIndex ) const;
 
-	// These functions must be implemented by the shader
-	virtual void InitShaderParams( IMaterialVar** ppParams, const char *pMaterialName ) = 0;
-	virtual void InitShaderInstance( IMaterialVar** ppParams, IShaderInit *pShaderInit, const char *pMaterialName, const char *pTextureGroupName ) = 0;
-	virtual void DrawElements( IMaterialVar **params, int nModulationFlags,
-		IShaderShadow* pShaderShadow, IShaderDynamicAPI* pShaderAPI, 
-		VertexCompressionType_t vertexCompression, CBasePerMaterialContextData **pContextDataPtr, CBasePerInstanceContextData** pInstanceDataPtr ) = 0;
-	
-	virtual void ExecuteFastPath( int * vsDynIndex, int *psDynIndex, IMaterialVar** params, 
+	void InitShaderParams( IMaterialVar** ppParams, const char *pMaterialName );
+	void InitShaderInstance( IMaterialVar** ppParams, IShaderSystem *pShaderInit, const char *pMaterialName, const char *pTextureGroupName );
+	void DrawElements( IMaterialVar **params, int nModulationFlags,
+		IShaderShadow* pShaderShadow, IShaderDynamicAPI* pShaderAPI,
+		VertexCompressionType_t vertexCompression, CBasePerMaterialContextData **pContextDataPtr, CBasePerInstanceContextData** pInstanceDataPtr );
+
+	void ExecuteFastPath( int * vsDynIndex, int *psDynIndex, IMaterialVar** params,
 		IShaderDynamicAPI * pShaderAPI, VertexCompressionType_t vertexCompression, CBasePerMaterialContextData **pContextDataPtr,
-		BOOL bCSMEnabled )
-	{
-		*vsDynIndex = -1;
-		*psDynIndex = -1;
-	}
+		BOOL bCSMEnabled );
 
 	// FIXME: Figure out a better way to do this?
-	virtual int ComputeModulationFlags( IMaterialVar** params, IShaderDynamicAPI* pShaderAPI ) = 0;
-	virtual bool NeedsPowerOfTwoFrameBufferTexture( IMaterialVar **params, bool bCheckSpecificToThisFrame = true ) const = 0;
-	virtual bool NeedsFullFrameBufferTexture( IMaterialVar **params, bool bCheckSpecificToThisFrame ) const = 0;
-	virtual bool IsTranslucent( IMaterialVar **params ) const = 0;
+	int ComputeModulationFlags( IMaterialVar** params, IShaderDynamicAPI* pShaderAPI );
+	bool NeedsPowerOfTwoFrameBufferTexture( IMaterialVar **params, bool bCheckSpecificToThisFrame = true ) const;
+	bool NeedsFullFrameBufferTexture( IMaterialVar **params, bool bCheckSpecificToThisFrame = true ) const;
+	bool IsTranslucent( IMaterialVar **params ) const;
 
-	virtual int GetFlags() const = 0;
+	int GetFlags() const;
 
-	virtual void SetPPParams( IMaterialVar **params ) = 0;
-	virtual void SetModulationFlags( int modulationFlags ) = 0;
+	void SetPPParams( IMaterialVar **params );
+	void SetModulationFlags( int modulationFlags );
+
+	// The shader's kind in ShaderKinds; set when it is registered.
+	uint16 m_Kind = 0;
 };
 
 

@@ -2,7 +2,6 @@
 // Copyright (c) Valve Corporation
 
 import ks.platform;
-import ks.simd;
 #include "BaseVSShader.h"
 import std;
 
@@ -11,6 +10,7 @@ import std;
 #include "character_ssao_ps20b.inc"
 #include "character_ssao_ps30.inc"
 #include "shaderlib/commandbuilder.h"
+#include "shader_classes.h"
 
 // this shader processes a screen-space normal + depth prepass into screen-space AO for later reference
 
@@ -38,7 +38,7 @@ BEGIN_VS_SHADER( CharacterSSAO, "Help for CharacterSSAO" )
 		}
 	}
 
-	inline void DrawCharacterSSAO( IMaterialVar **params, IShaderShadow* pShaderShadow, IShaderDynamicAPI* pShaderAPI, int vertexCompression )
+	void CShader::DrawCharacterSSAO( IMaterialVar **params, IShaderShadow* pShaderShadow, IShaderDynamicAPI* pShaderAPI, int vertexCompression )
 	{
 		SHADOW_STATE
 		{

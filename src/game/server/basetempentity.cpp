@@ -2,7 +2,6 @@
 // Copyright (c) 1996-2005 Valve Corporation
 
 module;
-#include <math.h>
 #include "irecipientfilter.h"
 #include "networkvar.h"
 #include "server_class.h"
@@ -14,9 +13,6 @@ module;
 #include "studio.h"
 #include "vphysics_interface.h"
 #include "baseentity.h"
-#include "entity_dispatch.h"
-#include "entity_dispatch_list.h"
-#include "entity_kinds_dump.h"
 #include "predictable_entity.h"
 #include "util.h"
 #include "declare_class.h"
@@ -35,30 +31,47 @@ import ks.math.compressed_vector;
 import ks.math.mathlib;
 import ks.math.vector;
 import ks.platform;
-import ks.simd;
 import ks.tier1.convar;
 import ks.tier1.createinterface;
 import ks.tier1.reflect_wirevar;
-import :vscript;
-import :fish;
-import :sharedvar;
+import :shared_defs;
+import :vscript_glue;
+import :game_system;
+import :weapon_info;
+import :entity_list;
+import :physics;
+import :animating;
+import :combat_character;
+import :breakable;
+import :props;
+import :triggers;
+import :env;
+import :effects;
+import :logic;
 import :player;
-import :baseentity;
-import :nav_4;
-import :entity_2;
+import :gamerules;
+import :entity_handle;
+import :entity_io;
+import :flex;
+import :brush;
+import :tempent;
+import :nav;
+import :entity;
+import :sharedvar;
+import :sound;
+import :reflect_fields;
+import :phys_objects;
 import ks.game.shareddefs;
 import std;
+import std.compat;
 import ks.core.basetypes;
 import ks.tier1.interfaces;
 import ks.tier1.small_vector;
 import :cstrike15.bot.bot;
-import :entityutil;
+import :functors;
 import ks.game.gamemovement;
 import ks.game.mapentities_shared;
 import ks.tier1.exprevaluator;
-import :cstrike15.cs_playeranimstate;
-import :entity_dispatch;
-import :entity_kind;
 import :econ.econ_item_schema_minimal;
 import ks.game.beam_flags;
 import ks.tier1.strtools;
@@ -68,6 +81,9 @@ import ks.core.random;
 import ks.math.ssemath;
 import ks.math.transform;
 import ks.math.vmatrix;
+import :basetempentity_ents;
+import :entity_kinds;
+import :tempent_kinds;
 
 class CBaseTempEntity;
 
@@ -134,12 +150,7 @@ void CBaseTempEntity::Precache( void )
 	// Nothing...
 }
 
-//-----------------------------------------------------------------------------
-// Purpose: Default test implementation. Should only be called by derived classes
-// Input  : *current_origin - 
-//			*current_angles - 
-//-----------------------------------------------------------------------------
-void CBaseTempEntity::Test( const Vector& current_origin, const QAngle& current_angles )
+void CBaseTempEntity::TestWith( ServerClass *pClass, const Vector& current_origin, const QAngle& current_angles )
 {
 	Vector origin, forward;
 
@@ -150,7 +161,30 @@ void CBaseTempEntity::Test( const Vector& current_origin, const QAngle& current_
 
 	CBroadcastRecipientFilter filter;
 
-	Create( filter, 0.0 );
+	CreateWith( pClass, filter, 0.0 );
+}
+
+void CBaseTempEntity::CreateWith( ServerClass *pClass, IRecipientFilter& filter, float delay )
+{
+	// temp entities can't be part of the signon message, use real entities instead
+	// temp entities *can* be reliable, necessarily, due to particles.
+	contract_assert( !filter.IsInitMessage() );
+	contract_assert( delay >= -1 && delay <= 1 ); // 1 second max delay
+
+	engine->PlaybackTempEntity( filter, delay, 
+		(void *)this, pClass->m_pTable, pClass->m_ClassID );
+}
+
+void CBaseTempEntity::TestDispatch( const Vector& current_origin, const QAngle& current_angles )
+{
+	if ( m_kind != kNoKind )
+		TempEntKinds::visit( m_kind, [&]< class T >() { static_cast< T * >( this )->Test( current_origin, current_angles ); } );
+}
+
+void CBaseTempEntity::PrecacheDispatch( void )
+{
+	if ( m_kind != kNoKind )
+		TempEntKinds::visit( m_kind, [&]< class T >() { static_cast< T * >( this )->Precache(); } );
 }
 
 //-----------------------------------------------------------------------------
@@ -161,21 +195,11 @@ void CBaseTempEntity::PrecacheTempEnts( void )
 	CBaseTempEntity *te = GetList();
 	while ( te )
 	{
-		te->Precache();
+		te->PrecacheDispatch();
 		te = te->GetNext();
 	}
 }
 
-void CBaseTempEntity::Create( IRecipientFilter& filter, float delay )
-{
-	// temp entities can't be part of the signon message, use real entities instead
-	// temp entities *can* be reliable, necessarily, due to particles.
-	contract_assert( !filter.IsInitMessage() );
-	contract_assert( delay >= -1 && delay <= 1 ); // 1 second max delay
-
-	engine->PlaybackTempEntity( filter, delay, 
-		(void *)this, GetServerClass()->m_pTable, GetServerClass()->m_ClassID );
-}
 
 class CBaseEntity;
 class CBasePlayer;
@@ -463,7 +487,7 @@ void CBaseViewModel::SendViewModelMatchingSequence( int sequence )
 	ResetSequenceInfo();
 }
 
-void CBaseViewModel::CalcViewModelView( CBasePlayer *owner, const Vector& eyePosition, const QAngle& eyeAngles )
+void CBaseViewModel::CalcViewModelView_Impl( CBasePlayer *owner, const Vector& eyePosition, const QAngle& eyeAngles )
 {
 
 	// UNDONE: Calc this on the server?  Disabled for now as it seems unnecessary to have this info on the server
@@ -473,7 +497,7 @@ void CBaseViewModel::CalcViewModelView( CBasePlayer *owner, const Vector& eyePos
 //-----------------------------------------------------------------------------
 // Purpose: 
 //-----------------------------------------------------------------------------
-void CBaseViewModel::CalcViewModelLag( Vector& origin, QAngle& angles, QAngle& original_angles )
+void CBaseViewModel::CalcViewModelLag_Impl( Vector& origin, QAngle& angles, QAngle& original_angles )
 {
 	Vector vOriginalOrigin = origin;
 	QAngle vOriginalAngles = angles;
@@ -549,14 +573,6 @@ static constexpr auto BEAM_DEFAULT_HALO_SCALE = 10;
 //-----------------------------------------------------------------------------
 // info targets are like point entities except you can force them to spawn on the client
 //-----------------------------------------------------------------------------
-class CInfoTarget : public CPointEntity
-{
-public:
-	DECLARE_CLASS( CInfoTarget, CPointEntity );
-
-	void	Spawn_Impl( void );
-	 int UpdateTransmitState_Impl();
-};
 
 //-----------------------------------------------------------------------------
 // Force transmission
@@ -1343,58 +1359,6 @@ enum BeamSpotlightSpawnFlags_t
 	SF_BEAM_SPOTLIGHT_Y_AXIS            = 32,
 };
 
-class CBeamSpotlight : public CBaseEntity
-{
-	[[= ks::reflect::NetTable{ .name = "DT_BeamSpotlight" } ]]
-	static constexpr bool ks_class = true;
-
-	DECLARE_CLASS( CBeamSpotlight, CBaseEntity );
-public:
-	DECLARE_DATADESC();
-	DECLARE_SERVERCLASS();
-
-	CBeamSpotlight();
-
-	void	Spawn_Impl( void );
-	void	Precache_Impl( void );
-
-	[[= ks::reflect::Input{ .name = "LightOn",  .type = FIELD_VOID } ]] void InputTurnOn( inputdata_t &inputdata );
-	[[= ks::reflect::Input{ .name = "LightOff", .type = FIELD_VOID } ]] void InputTurnOff( inputdata_t &inputdata );
-	[[= ks::reflect::Input{ .name = "Start",    .type = FIELD_VOID } ]] void InputStart( inputdata_t &inputdata );
-	[[= ks::reflect::Input{ .name = "Stop",     .type = FIELD_VOID } ]] void InputStop( inputdata_t &inputdata );
-	[[= ks::reflect::Input{ .name = "Reverse",  .type = FIELD_VOID } ]] void InputReverse( inputdata_t &inputdata );
-
-protected:
-	public: using BaseClass::KeyValue_Impl;
-	bool KeyValue_Impl( const char *szKeyName, const char *szValue );
-	protected:
-
-private:
-	public: int  UpdateTransmitState_Impl();
-	private:
-	void RecalcRotation( void );
-
-	CNetworkVar( int, m_nHaloIndex , [[= ks::reflect::Net{ .bits = 16, .flags = SPROP_UNSIGNED } ]]);
-
-	CNetworkVar( bool, m_bSpotlightOn , [[= ks::reflect::Net{} ]]);
-	CNetworkVar( bool, m_bHasDynamicLight , [[= ks::reflect::Net{} ]]);
-
-	CNetworkVar( float, m_flSpotlightMaxLength, [[= ks::reflect::Key{ .name = "SpotlightLength" } ]] [[= ks::reflect::Net{ .bits = 0, .flags = SPROP_NOSCALE } ]]);
-	CNetworkVar( float,	m_flSpotlightGoalWidth, [[= ks::reflect::Key{ .name = "SpotlightWidth" } ]] [[= ks::reflect::Net{ .bits = 0, .flags = SPROP_NOSCALE } ]]);
-	CNetworkVar( float,	m_flHDRColorScale, [[= ks::reflect::Key{ .name = "HDRColorScale" } ]] [[= ks::reflect::Net{ .bits = 0, .flags = SPROP_NOSCALE } ]]);
-	CNetworkVar( int, m_nMinDXLevel );
-	CNetworkVar( int, m_nRotationAxis , [[= ks::reflect::Net{ .bits = 2, .flags = SPROP_UNSIGNED } ]]);
-	CNetworkVar( float, m_flRotationSpeed , [[= ks::reflect::Net{ .bits = 0, .flags = SPROP_NOSCALE } ]]);
-
-	[[= ks::reflect::Key{ .name = "maxspeed" } ]] float m_flmaxSpeed;
-	bool m_isRotating;
-	bool m_isReversed;
-
-public:
-	// Split from one declaration: each output needs its own external name.
-	[[= ks::reflect::Key{ .name = "OnLightOn" } ]]  COutputEvent m_OnOn;
-	[[= ks::reflect::Key{ .name = "OnLightOff" } ]] COutputEvent m_OnOff;
-};
 
 LINK_ENTITY_TO_CLASS( beam_spotlight, CBeamSpotlight );
 
@@ -1406,16 +1370,9 @@ IMPLEMENT_REFLECT_SERVERCLASS( CBeamSpotlight, DT_BeamSpotlight )
 // Purpose: 
 //-----------------------------------------------------------------------------
 CBeamSpotlight::CBeamSpotlight()
-: m_bSpotlightOn( false )
-, m_bHasDynamicLight( true )
-, m_flSpotlightMaxLength( 500.0f )
-, m_flSpotlightGoalWidth( 50.0f )
-, m_flHDRColorScale( 0.7f )
-, m_isRotating( false )
+: m_isRotating( false )
 , m_isReversed( false )
 , m_flmaxSpeed( 100.0f )
-, m_flRotationSpeed(0.0f)
-, m_nRotationAxis(0)
 {
 }
 
@@ -1574,17 +1531,6 @@ static constexpr auto SF_BRUSH_HURT = 32; // rotating brush that inflicts pain b
 static constexpr auto SF_ROTATING_NOT_SOLID = 64; // some special rotating objects are not solid.
 
 // =================== FUNC_WALL ==============================================
-class CFuncWall : public CBaseEntity
-{
-public:
-	DECLARE_DATADESC();
-	DECLARE_CLASS( CFuncWall, CBaseEntity );
-	void	Spawn_Impl( void );
-	bool	CreateVPhysics_Impl( void );
-	void	Use_Impl( CBaseEntity *pActivator, CBaseEntity *pCaller, USE_TYPE useType, float value );
-
-	int		m_nState;
-};
 
 LINK_ENTITY_TO_CLASS( func_wall, CFuncWall );
 
@@ -1634,22 +1580,6 @@ void CFuncWall::Use_Impl( CBaseEntity *pActivator, CBaseEntity *pCaller, USE_TYP
 
 #define SF_WALL_START_OFF		0x0001
 
-class CFuncWallToggle : public CFuncWall
-{
-public:
-	DECLARE_CLASS( CFuncWallToggle, CFuncWall );
-
-	DECLARE_DATADESC();
-
-	void	Spawn_Impl( void );
-	void	Use_Impl( CBaseEntity *pActivator, CBaseEntity *pCaller, USE_TYPE useType, float value );
-
-	[[= ks::reflect::Input{ .name = "Toggle", .type = FIELD_VOID } ]] void	InputToggle( inputdata_t &inputdata );
-
-	void	TurnOff( void );
-	void	TurnOn( void );
-	bool	IsOn( void );
-};
 
 IMPLEMENT_REFLECT_DATAMAP( CFuncWallToggle )
 
@@ -1721,20 +1651,6 @@ void CFuncWallToggle::Use_Impl( CBaseEntity *pActivator, CBaseEntity *pCaller, U
 }
 
 //============================== FUNC_VEHICLECLIP =====================================
-class CFuncVehicleClip : public CBaseEntity
-{
-public:
-	DECLARE_CLASS( CFuncVehicleClip, CBaseEntity );
-	DECLARE_DATADESC();
-
-	void Spawn_Impl();
-	bool CreateVPhysics_Impl( void );
-
-	[[= ks::reflect::Input{ .name = "Enable", .type = FIELD_VOID } ]] void InputEnable( inputdata_t &data );
-	[[= ks::reflect::Input{ .name = "Disable", .type = FIELD_VOID } ]] void InputDisable( inputdata_t &data );
-
-private:
-};
 
 IMPLEMENT_REFLECT_DATAMAP( CFuncVehicleClip )
 
@@ -1790,33 +1706,6 @@ void CFuncVehicleClip::InputDisable( inputdata_t &data )
 static constexpr auto SF_CONVEYOR_VISUAL = 0x0001;
 static constexpr auto SF_CONVEYOR_NOTSOLID = 0x0002;
 
-class CFuncConveyor : public CFuncWall
-{
-	[[= ks::reflect::NetTable{ .name = "DT_FuncConveyor" } ]]
-	static constexpr bool ks_class = true;
-
-public:
-	DECLARE_CLASS( CFuncConveyor, CFuncWall );
-	DECLARE_DATADESC();
-	DECLARE_SERVERCLASS();
-
-	CFuncConveyor();
-
-	void	Spawn_Impl( void );
-	void	Use_Impl( CBaseEntity *pActivator, CBaseEntity *pCaller, USE_TYPE useType, float value );
-	void	UpdateSpeed( float flNewSpeed );
-
-	void	GetGroundVelocityToApply_Impl( Vector &vecGroundVel );
-
-	// Input handlers.
-	[[= ks::reflect::Input{ .name = "ToggleDirection", .type = FIELD_VOID } ]] void	InputToggleDirection( inputdata_t &inputdata );
-	[[= ks::reflect::Input{ .name = "SetSpeed", .type = FIELD_VOID } ]] void	InputSetSpeed( inputdata_t &inputdata );
-
-private:
-
-	[[= ks::reflect::Key{ .name = "movedir" } ]] Vector m_vecMoveDir;
-	CNetworkVar( float, m_flConveyorSpeed, [[= ks::reflect::Net{ .bits = 0, .flags = SPROP_NOSCALE } ]] );
-};
 
 LINK_ENTITY_TO_CLASS( func_conveyor, CFuncConveyor );
 
@@ -1884,12 +1773,6 @@ void CFuncConveyor::GetGroundVelocityToApply_Impl( Vector &vecGroundVel )
 
 // =================== FUNC_ILLUSIONARY ==============================================
 // A simple entity that looks solid but lets you walk through it.
-class CFuncIllusionary : public CBaseEntity 
-{
-	DECLARE_CLASS( CFuncIllusionary, CBaseEntity );
-public:
-	void Spawn_Impl( void );
-};
 
 LINK_ENTITY_TO_CLASS( func_illusionary, CFuncIllusionary );
 
@@ -1921,86 +1804,6 @@ void SendProxy_FuncRotatingOrigin( const SendProp *pProp, const void *pStruct,
 void SendProxy_FuncRotatingSimulationTime( const SendProp *pProp, const void *pStruct,
     const void *pData, DVariant *pOut, int iElement, int objectID );
 
-class CFuncRotating : public CBaseEntity
-{
-	[[= ks::reflect::NetTable{ .name = "DT_FuncRotating" } ]]
-	[[= ks::reflect::From<"m_vecOrigin", ks::reflect::Net{ .bits = -1, .low = 0.0f, .high = kHighDefault, .flags = SPROP_COORD|SPROP_CHANGES_OFTEN, .enc = ks::reflect::WireEnc::Vector }, SendProxy_FuncRotatingOrigin>{} ]]
-	[[= ks::reflect::From<"m_angRotation", ks::reflect::Net{ .bits = 13, .flags = SPROP_CHANGES_OFTEN, .index = 0 }, SendProxy_FuncRotatingAngle>{} ]]
-	[[= ks::reflect::From<"m_angRotation", ks::reflect::Net{ .bits = 13, .flags = SPROP_CHANGES_OFTEN, .index = 1 }, SendProxy_FuncRotatingAngle>{} ]]
-	[[= ks::reflect::From<"m_angRotation", ks::reflect::Net{ .bits = 13, .flags = SPROP_CHANGES_OFTEN, .index = 2 }, SendProxy_FuncRotatingAngle>{} ]]
-	[[= ks::reflect::From<"m_flSimulationTime", ks::reflect::Net{ .bits = SIMULATION_TIME_WINDOW_BITS, .flags = SPROP_UNSIGNED|SPROP_CHANGES_OFTEN|SPROP_ENCODED_AGAINST_TICKCOUNT, .enc = ks::reflect::WireEnc::Int }, SendProxy_FuncRotatingSimulationTime>{} ]]
-	[[= ks::reflect::Exclude{ .table = "DT_BaseEntity", .prop = "m_angRotation" } ]]
-	[[= ks::reflect::Exclude{ .table = "DT_BaseEntity", .prop = "m_vecOrigin" } ]]
-	[[= ks::reflect::Exclude{ .table = "DT_BaseEntity", .prop = "m_flSimulationTime" } ]]
-	static constexpr bool ks_class = true;
-
-	DECLARE_CLASS( CFuncRotating, CBaseEntity );
-public:
-	// basic functions
-	void Spawn_Impl( void  );
-	void Precache_Impl( void  );
-	bool CreateVPhysics_Impl( void );
-	void SpinUpMove( void );
-	void SpinDownMove( void );
-	using BaseClass::KeyValue_Impl;
-	bool KeyValue_Impl( const char *szKeyName, const char *szValue );
-	void HurtTouch ( CBaseEntity *pOther );
-	void RotatingUse( CBaseEntity *pActivator, CBaseEntity *pCaller, USE_TYPE useType, float value );
-	void RotateMove( void );
-	void ReverseMove( void );
-	void RampPitchVol( void );
-	void Blocked_Impl( CBaseEntity *pOther );
-	void SetTargetSpeed( float flSpeed );
-	void UpdateSpeed( float flNewSpeed );
-	
-	int	 DrawDebugTextOverlays_Impl(void);
-
-	DECLARE_DATADESC();
-	DECLARE_SERVERCLASS();
-
-protected:
-	bool SpinDown( float flTargetSpeed );
-	float GetMoveSpeed( float flSpeed );
-
-	float GetNextMoveInterval() const;
-
-	// If our euler angle is starting to get too big, normalize it
-	void NormalizeAngleIfNeeded();
-
-	// Input handlers
-	[[= ks::reflect::Input{ .name = "SetSpeed", .type = FIELD_FLOAT } ]] void InputSetSpeed( inputdata_t &inputdata );
-	[[= ks::reflect::Input{ .name = "GetSpeed", .type = FIELD_VOID } ]] void InputGetSpeed( inputdata_t &inputdata );
-	[[= ks::reflect::Input{ .name = "Start", .type = FIELD_VOID } ]] void InputStart( inputdata_t &inputdata );
-	[[= ks::reflect::Input{ .name = "Stop", .type = FIELD_VOID } ]] void InputStop( inputdata_t &inputdata );
-	[[= ks::reflect::Input{ .name = "StartForward", .type = FIELD_VOID } ]] void InputStartForward( inputdata_t &inputdata );
-	[[= ks::reflect::Input{ .name = "StartBackward", .type = FIELD_VOID } ]] void InputStartBackward( inputdata_t &inputdata );
-	[[= ks::reflect::Input{ .name = "Toggle", .type = FIELD_VOID } ]] void InputToggle( inputdata_t &inputdata );
-	[[= ks::reflect::Input{ .name = "Reverse", .type = FIELD_VOID } ]] void InputReverse( inputdata_t &inputdata );
-	[[= ks::reflect::Input{ .name = "StopAtStartPos", .type = FIELD_VOID } ]] void InputStopAtStartPos( inputdata_t &inputdata );
-
-	QAngle	m_vecMoveAng;
-
-	float m_flFanFriction;
-	float m_flAttenuation;
-	float m_flVolume;
-	float m_flTargetSpeed;			// Target value for m_flSpeed, used for spinning up and down.
-	[[= ks::reflect::Key{ .name = "maxspeed" } ]] float m_flMaxSpeed;				// Maximum value for m_flSpeed, used for ramping sound effects.
-	[[= ks::reflect::Key{ .name = "dmg" } ]] float m_flBlockDamage;			// Damage inflicted when blocked.
-	[[= ks::reflect::As{ FIELD_SOUNDNAME } ]] [[= ks::reflect::Key{ .name = "message" } ]] string_t m_NoiseRunning;
-	bool m_bReversed;
-
-	QAngle	m_angStart;
-	bool m_bStopAtStartPos;
-
-	[[= ks::reflect::Key{ .name = "solidbsp" } ]] bool m_bSolidBsp;				// Brush is SOLID_BSP
-
-	//outputs
-	[[= ks::reflect::Key{ .name = "OnGetSpeed" } ]] COutputFloat m_OnGetSpeed;	// Used for polling the speed value.
-
-public:
-	Vector m_vecClientOrigin;
-	QAngle m_vecClientAngles;
-};
 
 LINK_ENTITY_TO_CLASS( func_rotating, CFuncRotating );
 
@@ -2825,28 +2628,6 @@ int CFuncRotating::DrawDebugTextOverlays_Impl(void)
 
 }
 
-class CFuncVPhysicsClip : public CBaseEntity
-{
-	DECLARE_DATADESC();
-	DECLARE_CLASS( CFuncVPhysicsClip, CBaseEntity );
-
-public:
-	void Spawn_Impl();
-	void Activate_Impl();
-	bool CreateVPhysics_Impl( void );
-
-	bool EntityPassesFilter( CBaseEntity *pOther );
-	bool ForceVPhysicsCollide_Impl( CBaseEntity *pEntity );
-
-	[[= ks::reflect::Input{ .name = "Enable", .type = FIELD_VOID } ]] void InputEnable( inputdata_t &inputdata );
-	[[= ks::reflect::Input{ .name = "Disable", .type = FIELD_VOID } ]] void InputDisable( inputdata_t &inputdata );
-
-private:
-
-	[[= ks::reflect::Key{ .name = "filtername" } ]] string_t						m_iFilterName;
-	CHandle<CBaseFilter>			m_hFilter;
-	bool							m_bDisabled;
-};
 
 // Global Savedata for base trigger
 IMPLEMENT_REFLECT_DATAMAP( CFuncVPhysicsClip )
@@ -2875,7 +2656,7 @@ void CFuncVPhysicsClip::Activate_Impl( void )
 	// Get a handle to my filter entity if there is one
 	if (m_iFilterName != NULL_STRING)
 	{
-		m_hFilter = dynamic_cast<CBaseFilter *>(gEntList.FindEntityByName( nullptr, m_iFilterName ));
+		m_hFilter = entity_cast<CBaseFilter>(gEntList.FindEntityByName( nullptr, m_iFilterName ));
 	}
 	BaseClass::Activate_Impl();
 }
@@ -3294,3 +3075,14 @@ int CBoneMergeCache::IsBoneMerged( int iBone ) const
 	else
 		return 0;
 }
+
+
+CInfoTarget::~CInfoTarget() = default;
+CBeamSpotlight::~CBeamSpotlight() = default;
+CFuncWall::~CFuncWall() = default;
+CFuncWallToggle::~CFuncWallToggle() = default;
+CFuncVehicleClip::~CFuncVehicleClip() = default;
+CFuncConveyor::~CFuncConveyor() = default;
+CFuncIllusionary::~CFuncIllusionary() = default;
+CFuncRotating::~CFuncRotating() = default;
+CFuncVPhysicsClip::~CFuncVPhysicsClip() = default;

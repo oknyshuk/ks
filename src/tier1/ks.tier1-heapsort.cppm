@@ -7,7 +7,6 @@ export module ks.tier1.heapsort;
 import std;
 import ks.core.basetypes;
 import ks.platform;
-import ks.simd;
 
 export extern "C++" {
 

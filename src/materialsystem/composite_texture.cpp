@@ -3,12 +3,12 @@
 
 // Purpose: Provide custom texture generation (compositing)
 
+import ks.tier1.closed_set;
 import ks.core.basetypes;
 import ks.core.dbg;
 import ks.core.threadtools;
 import ks.core.types;
 import ks.platform;
-import ks.simd;
 import ks.tier1.convar;
 import ks.tier1.cvar;
 import ks.tier1.icvar;
@@ -33,13 +33,7 @@ ConVar mat_verbose_texture_gen( "mat_verbose_texture_gen", "0" );
 		Msg( "TextureGeneration: " msg, ##__VA_ARGS__ ); \
 	} \
 	
-int CCompositeTexture::m_nTextureCount = 0;
-
-// ICompositeTexture: non-virtual facade over CCompositeTexture
-bool ICompositeTexture::IsReady() const { return static_cast< const CCompositeTexture * >( this )->IsReady(); }
-bool ICompositeTexture::GenerationComplete() const { return static_cast< const CCompositeTexture * >( this )->GenerationComplete(); }
-IVTFTexture *ICompositeTexture::GetResultVTF() { return static_cast< CCompositeTexture * >( this )->GetResultVTF(); }
-const char *ICompositeTexture::GetName() { return static_cast< CCompositeTexture * >( this )->GetName(); }
+int ICompositeTexture::m_nTextureCount = 0;
 
 int s_nCompositeMaterialIndex = 0;
 
@@ -148,7 +142,7 @@ void CCompositeTextureResult::Release()
 // Composite Texture - used to make a custom texture using a Shader that can be used with custom materials
 //
 
-CCompositeTexture::CCompositeTexture( std::span< const std::byte > compareBlob, KeyValues *pCompositingMaterialKeyValues, CompositeTextureSize_t size, CompositeTextureFormat_t format, int nMaterialParamNameId, bool bSRGB, bool bIgnorePicMip )
+ICompositeTexture::ICompositeTexture( std::span< const std::byte > compareBlob, KeyValues *pCompositingMaterialKeyValues, CompositeTextureSize_t size, CompositeTextureFormat_t format, int nMaterialParamNameId, bool bSRGB, bool bIgnorePicMip )
 	: m_size( size )
 	, m_format( format )
 	, m_nMaterialParamNameId( nMaterialParamNameId )
@@ -180,7 +174,7 @@ CCompositeTexture::CCompositeTexture( std::span< const std::byte > compareBlob, 
 
 }
 
-bool CCompositeTexture::Init()
+bool ICompositeTexture::Init()
 {
 	int nRT = GetRTIndex( m_nActualSize );
 
@@ -218,7 +212,7 @@ bool CCompositeTexture::Init()
 	return true;
 }
 
-CCompositeTexture::~CCompositeTexture()
+ICompositeTexture::~ICompositeTexture()
 {
 	ReleasePreloadedTextures();
 	if ( m_pCompositingMaterial != nullptr )
@@ -257,7 +251,7 @@ CCompositeTexture::~CCompositeTexture()
 	}
 }
 
-void CCompositeTexture::ReleasePreloadedTextures()
+void ICompositeTexture::ReleasePreloadedTextures()
 {
 	for ( int i = 0; i < NUM_PRELOAD_TEXTURES; i++ )
 	{
@@ -271,7 +265,7 @@ void CCompositeTexture::ReleasePreloadedTextures()
 }
 
 // this is called from the GenerationStep which is called from the generate thread
-void CCompositeTexture::GenerateComposite( void )
+void ICompositeTexture::GenerateComposite( void )
 {
 
 	if ( m_nRegenerateStage == COMPOSITE_TEXTURE_STATE_NOT_STARTED )
@@ -314,7 +308,7 @@ void CCompositeTexture::GenerateComposite( void )
 
 
 // This does one generation step. It's called from the generate thread
-void CCompositeTexture::GenerationStep( void )
+void ICompositeTexture::GenerationStep( void )
 {
 	if ( m_nRegenerateStage == COMPOSITE_TEXTURE_STATE_REQUESTED_READ )
 	{
@@ -355,7 +349,7 @@ void CCompositeTexture::GenerationStep( void )
 	GenerateComposite();
 }
 
-void CCompositeTexture::ForceRegenerate( void )
+void ICompositeTexture::ForceRegenerate( void )
 {
 	// we need to recalculate m_nActualSize
 	m_nActualSize = ( 1 << Size() ) >> ( m_bIgnorePicMip ? 0 : GetMatPicMip() );
@@ -369,7 +363,7 @@ struct materialTextureParams
 	const char *m_pDefaultTexture;
 };
 
-void CCompositeTexture::DoAsyncTextureLoad( void )
+void ICompositeTexture::DoAsyncTextureLoad( void )
 {
 
 	materialTextureParams materialParams[ NUM_PRELOAD_TEXTURES ] =
@@ -428,7 +422,7 @@ void CCompositeTexture::DoAsyncTextureLoad( void )
 	m_nRegenerateStage = COMPOSITE_TEXTURE_STATE_WAITING_FOR_ASYNC_TEXTURE_LOAD_FINISH;
 }
 
-void CCompositeTexture::CreateCompositingMaterial( void )
+void ICompositeTexture::CreateCompositingMaterial( void )
 {
 	{
 
@@ -458,7 +452,7 @@ void CCompositeTexture::CreateCompositingMaterial( void )
 	m_nRegenerateStage = COMPOSITE_TEXTURE_STATE_WAITING_FOR_RENDER_TO_RT;
 }
 
-void CCompositeTexture::RenderToRT( void )
+void ICompositeTexture::RenderToRT( void )
 {
 	if ( m_nRegenerateStage == COMPOSITE_TEXTURE_STATE_WAITING_FOR_RENDER_TO_RT )
 	{
@@ -484,7 +478,7 @@ void CCompositeTexture::RenderToRT( void )
 }
 
 // this is just to have two frames between rendering and attempting to read back.
-void CCompositeTexture::AdvanceToReadRT( void )
+void ICompositeTexture::AdvanceToReadRT( void )
 {
 	if ( m_nRegenerateStage == COMPOSITE_TEXTURE_STATE_RENDERED_TO_RT )
 	{
@@ -492,7 +486,7 @@ void CCompositeTexture::AdvanceToReadRT( void )
 	}
 }
 
-void CCompositeTexture::ReadRT( void )
+void ICompositeTexture::ReadRT( void )
 {
 	if ( m_nRegenerateStage == COMPOSITE_TEXTURE_STATE_WAITING_FOR_READ_RT )
 	{
@@ -512,7 +506,7 @@ void CCompositeTexture::ReadRT( void )
 	}
 }
 
-void CCompositeTexture::GetReadRTResult( void )
+void ICompositeTexture::GetReadRTResult( void )
 {
 	if ( m_nRegenerateStage == COMPOSITE_TEXTURE_STATE_WAITING_FOR_GETRESULT )
 	{
@@ -532,7 +526,7 @@ void CCompositeTexture::GetReadRTResult( void )
 	}
 }
 
-void CCompositeTexture::CleanupCompositingMaterial( void )
+void ICompositeTexture::CleanupCompositingMaterial( void )
 {
 	if ( m_nRegenerateStage == COMPOSITE_TEXTURE_STATE_WAITING_FOR_MATERIAL_CLEANUP )
 	{
@@ -548,13 +542,13 @@ void CCompositeTexture::CleanupCompositingMaterial( void )
 	}
 }
 
-void CCompositeTexture::Usage( int &nTextures, int &nBackingTextures )
+void ICompositeTexture::Usage( int &nTextures, int &nBackingTextures )
 {
 	nTextures += ( m_ResultTexture.m_pTexture != nullptr ) ? m_ResultTexture.m_pTexture->GetApproximateVidMemBytes() : 0;
 	nBackingTextures += ( m_pResultVTF != nullptr ) ? m_pResultVTF->ComputeTotalSize() : 0;
 }
 
-void CCompositeTexture::Finalize()
+void ICompositeTexture::Finalize()
 {
 
 	if ( m_ResultTexture.m_pTexture == nullptr )
@@ -569,21 +563,6 @@ void CCompositeTexture::Finalize()
 	m_bNeedsFinalize = false;
 
 }
-
-bool CCompositeTexture::Compare( const SCompositeTextureInfo &textureInfo )
-{
-	if (Size() == textureInfo.m_size &&
-		Format() == textureInfo.m_format &&
-		GetMaterialParamNameId() == textureInfo.m_nMaterialParamID &&
-		IsSRGB() == textureInfo.m_bSRGB &&
-		textureInfo.m_pVisualsDataProcessor->GetCompareObject()->Compare( GetVisualsDataCompareBlob() ) )
-	{
-		return true;
-	}
-
-	return false;
-}
-
 
 //
 // global weapon material generator
@@ -614,14 +593,14 @@ bool ProcessCompositeTextureGenerator( void )
 
 // this handles doing rendering and material refreshes for the regenerators, downloads textures and flags materials ready so they will draw,
 // triggers regenerations as needed, and handles swapping materials that are pending swap and ready, and cleans up materials that are no longer used
-bool CCompositeTextureGenerator::Process( void )
+bool CCompositeTextureGenerator::Process_Impl( void )
 {
 
 	bool bDidWork = false;
 
 	for ( int i = std::ssize( m_pPendingCompositeTextures ) - 1; i >= 0; i-- )
 	{
-		CCompositeTexture *pTexture = m_pPendingCompositeTextures[ i ];
+		ICompositeTexture *pTexture = m_pPendingCompositeTextures[ i ];
 		if ( pTexture && !pTexture->IsReady() )
 		{
 			if ( pTexture->GenerationComplete() && pTexture->NeedsFinalize() )
@@ -675,7 +654,7 @@ bool CCompositeTextureGenerator::Process( void )
 
 	for ( int i = std::ssize( m_pCompositeTextures ) - 1; i >= 0; i-- )
 	{
-		CCompositeTexture *pTexture = m_pCompositeTextures[ i ];
+		ICompositeTexture *pTexture = m_pCompositeTextures[ i ];
 		if ( pTexture )
 		{
 			// see if a material needs regeneration (it must have completed generation)
@@ -794,85 +773,8 @@ void CCompositeTextureGenerator::Shutdown( void )
 #endif
 }
 
-ICompositeTexture *CCompositeTextureGenerator::GetCompositeTexture( const SCompositeTextureInfo &textureInfo, bool bIgnorePicMip, bool bAllowCreate )
+bool CCompositeTextureGenerator::ForceRegenerate_Impl( ICompositeTexture *pTexture )
 {
-	return GetCompositeTexture( textureInfo.m_pVisualsDataProcessor, textureInfo.m_nMaterialParamID, textureInfo.m_size, textureInfo.m_format, textureInfo.m_bSRGB, bIgnorePicMip, bAllowCreate );
-}
-
-ICompositeTexture *CCompositeTextureGenerator::GetCompositeTexture( IVisualsDataProcessor *pVisualsDataProcessor, int nMaterialParamNameId, CompositeTextureSize_t size, CompositeTextureFormat_t format, bool bSRGB, bool bIgnorePicMip, bool bAllowCreate )
-{
-#if defined( DEDICATED ) || defined( DISABLE_CUSTOM_MATERIAL_GENERATION )
-	return nullptr;
-#endif
-
-	if ( !pVisualsDataProcessor->HasCustomMaterial() )
-	{
-		return nullptr;
-	}
-
-	CCompositeTexture *pTexture = nullptr;
-	
-	// Look for an existing material match
-	for ( int i = 0; i < std::ssize( m_pCompositeTextures ); ++i )
-	{
-		CCompositeTexture *pCompareTexture = m_pCompositeTextures[ i ];
-		if ( pCompareTexture->Format() == format && 
-			 pCompareTexture->Size() == size &&
-			 pCompareTexture->GetMaterialParamNameId() == nMaterialParamNameId &&
-			 pCompareTexture->IsSRGB() == bSRGB &&
-			 pVisualsDataProcessor->GetCompareObject()->Compare( pCompareTexture->GetVisualsDataCompareBlob() ) )
-		{
-			pTexture = m_pCompositeTextures[ i ];
-			break;
-		}
-	}
-	for ( int i = 0; i < std::ssize( m_pPendingCompositeTextures ); ++i )
-	{
-		CCompositeTexture *pCompareTexture = m_pPendingCompositeTextures[ i ];
-		if ( pCompareTexture->Format() == format && 
-			 pCompareTexture->Size() == size &&
-			 pCompareTexture->GetMaterialParamNameId() == nMaterialParamNameId &&
-			 pCompareTexture->IsSRGB() == bSRGB &&
-			 pVisualsDataProcessor->GetCompareObject()->Compare( pCompareTexture->GetVisualsDataCompareBlob() ) )
-		{
-			pTexture = m_pPendingCompositeTextures[ i ];
-			break;
-		}
-	}
-
-	if ( !pTexture && bAllowCreate )
-	{
-		KeyValues *pCompositeMaterialKeyValues = pVisualsDataProcessor->GenerateCompositeMaterialKeyValues( nMaterialParamNameId );
-		if ( !pCompositeMaterialKeyValues )
-		{
-			return nullptr;
-		}
-		pTexture = new CCompositeTexture( pVisualsDataProcessor->GetCompareObject()->GetCompareBlob(), pCompositeMaterialKeyValues, size, format, nMaterialParamNameId, bSRGB, bIgnorePicMip );
-		pCompositeMaterialKeyValues->deleteThis(); // copied inside CCompositeTexture(), no longer needed
-
-		if ( pTexture->Init() )
-		{
-			m_pPendingCompositeTextures.push_back( pTexture );
-
-			// add texture to generation queue (handled in the generation thread)
-			m_GenerateQueueMutex.lock();
-			m_pGenerateQueue.push_front( pTexture );
-			m_GenerateQueueMutex.unlock();
-		}
-		else
-		{
-			pTexture->Release();
-			pTexture = nullptr;
-		}
-	}
-
-	// The texture may not be complete yet, but it will be completed over the next few frames via Process()
-	return pTexture;
-}
-
-bool CCompositeTextureGenerator::ForceRegenerate( ICompositeTexture *pTextureInterface )
-{
-	CCompositeTexture *pTexture = static_cast< CCompositeTexture * >( pTextureInterface );
 	if ( !pTexture )
 	{
 		return false;
@@ -905,7 +807,7 @@ void CCompositeTextureGenerator::DestroyTextures( void )
 {
 	for ( int i = 0; i < std::ssize( m_pCompositeTextures ); ++i )
 	{
-		CCompositeTexture *pTexture = m_pCompositeTextures[ i ];
+		ICompositeTexture *pTexture = m_pCompositeTextures[ i ];
 		if ( pTexture )
 		{
 			pTexture->ReleaseResult();
@@ -916,7 +818,7 @@ void CCompositeTextureGenerator::DestroyTextures( void )
 
 	for ( int i = 0; i < std::ssize( m_pPendingCompositeTextures ); ++i )
 	{
-		CCompositeTexture *pTexture = m_pPendingCompositeTextures[ i ];
+		ICompositeTexture *pTexture = m_pPendingCompositeTextures[ i ];
 		if ( pTexture )
 		{
 			pTexture->ReleaseResult();
@@ -953,7 +855,7 @@ void CCompositeTextureGenerator::GenerateThread()
 {
 	while ( !m_bGenerateThreadExit )
 	{
-		CCompositeTexture *pTexture = nullptr;
+		ICompositeTexture *pTexture = nullptr;
 
 		// pull a material that needs generation off the queue (if any exist)
 		m_GenerateQueueMutex.lock();
@@ -989,3 +891,19 @@ void CCompositeTextureGenerator::GenerateThread()
 	m_pGenerateQueue.clear();
 	m_GenerateQueueMutex.unlock();
 }
+
+// ICompositeTextureGenerator has one implementation, CCompositeTextureGenerator: its former virtuals dispatch to it statically.
+static constexpr std::meta::info kCompositeTextureGeneratorKinds[] = { ^^CCompositeTextureGenerator };
+using CompositeTextureGeneratorKinds = ks::closed_set< ^^ICompositeTextureGenerator, kCompositeTextureGeneratorKinds >;
+
+// the former virtuals of ICompositeTextureGenerator, dispatched to CCompositeTextureGenerator
+auto ICompositeTextureGenerator::ForceRegenerate( ICompositeTexture *pTexture ) -> bool
+{
+	return CompositeTextureGeneratorKinds::dispatch< ^^ICompositeTextureGenerator::ForceRegenerate_Impl >( this, CompositeTextureGeneratorKinds::kind_of< CCompositeTextureGenerator >, pTexture );
+}
+
+auto ICompositeTextureGenerator::Process(  ) -> bool
+{
+	return CompositeTextureGeneratorKinds::dispatch< ^^ICompositeTextureGenerator::Process_Impl >( this, CompositeTextureGeneratorKinds::kind_of< CCompositeTextureGenerator > );
+}
+

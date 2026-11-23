@@ -20,13 +20,13 @@ public:
 	CAudioMixerWaveADPCM( IWaveData *data );
 	~CAudioMixerWaveADPCM( void );
 	
-	void Mix( channel_t *pChannel, void *pData, int outputOffset, int inputOffset, fixedint fracRate, int outCount, int timecompress );
-	int	 GetOutputData( void **pData, int sampleCount, char copyBuf[AUDIOSOURCE_COPYBUF_SIZE] );
+	void Mix_Impl( channel_t *pChannel, void *pData, int outputOffset, int inputOffset, fixedint fracRate, int outCount, int timecompress );
+	int	 GetOutputData_Impl( void **pData, int sampleCount, char copyBuf[AUDIOSOURCE_COPYBUF_SIZE] );
 
 	// need to override this to fixup blocks
-	bool IsSetSampleStartSupported() const;
-	void SetSampleStart( int newPosition );
-	int GetMixSampleSize() { return CalcSampleSize( 16, NumChannels() ); }
+	bool IsSetSampleStartSupported_Impl() const;
+	void SetSampleStart_Impl( int newPosition );
+	int GetMixSampleSize_Impl() { return CalcSampleSize( 16, NumChannels() ); }
 
 private:
 	bool					DecodeBlock( void );

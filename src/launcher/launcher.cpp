@@ -20,13 +20,11 @@ import ks.core.tslist;
 import ks.core.types;
 import ks.core.wchartypes;
 import ks.platform;
-import ks.simd;
 import ks.tier1.checksum_crc;
 import ks.tier1.convar;
 import ks.tier1.cvar;
 import ks.tier1.fmtstr;
 import ks.tier1.icvar;
-import ks.tier1.createinterface;
 import ks.tier1.interfaces;
 import ks.tier1.keyvalues;
 import ks.tier1.map_ops;
@@ -40,6 +38,8 @@ import ks.vstdlib.jobthread;
 #include "appframework/ilaunchermgr.h"
 #include "engine_launcher_api.h"
 #include "appframework/AppFramework.h"
+#include "localize/ilocalize.h"
+#include "SoundEmitterSystem/isoundemittersystembase.h"
 #include "datacache/iresourceaccesscontrol.h"
 #include "filesystem.h"
 #include "materialsystem/imaterialsystem.h"
@@ -75,11 +75,6 @@ void Cvar_RemoveEngineHooks();
 
 
 extern bool DoesFileExistIn( const char *pDirectoryName, const char *pFilename );
-
-//-----------------------------------------------------------------------------
-// Modules...
-//-----------------------------------------------------------------------------
-static IEngineAPI *g_pEngineAPI;
 
 static bool g_bTextMode = false;
 
@@ -401,112 +396,139 @@ static bool IsWin98OrOlder()
 
 
 //-----------------------------------------------------------------------------
-// Inner loop: initialize, shutdown main systems, load the file system
-//-----------------------------------------------------------------------------
-class CSourceAppSystemGroup : public CFSAppSystemGroup
-{
-public:
-	// Methods of IApplication
-	bool Create();
-	bool PreInit();
-	int Main();
-	void PostShutdown();
-	void Destroy();
-
-private:
-	const char *DetermineDefaultMod();
-	const char *DetermineDefaultGame();
-};
-
-
-//-----------------------------------------------------------------------------
 // The dirty disk error report function
 //-----------------------------------------------------------------------------
 void ReportDirtyDiskNoMaterialSystem()
 {
 }
 
+
 //-----------------------------------------------------------------------------
-// Instantiate all main libraries
+// Determines the initial mod to use at load time.
 //-----------------------------------------------------------------------------
-bool CSourceAppSystemGroup::Create()
+static const char *DetermineDefaultMod()
 {
-	COM_TimestampedLog( "CSourceAppSystemGroup::Create()" );
+	return CommandLine()->ParmValue( "-game", DEFAULT_HL2_GAMEDIR );
+}
 
-	double start, elapsed;
-	start = Plat_FloatTime();
+static const char *DetermineDefaultGame()
+{
+	return CommandLine()->ParmValue( "-defaultgamedir", DEFAULT_HL2_GAMEDIR );
+}
 
-	IFileSystem *pFileSystem = (IFileSystem*)FindSystem( FILESYSTEM_INTERFACE_VERSION );
-	pFileSystem->InstallDirtyDiskReportFunc( ReportDirtyDiskNoMaterialSystem );
+
+//-----------------------------------------------------------------------------
+// Restores the default logging state. The logging listeners and response policies
+// that the systems installed are not valid after the systems shut down.
+//-----------------------------------------------------------------------------
+static void ResetLoggingState()
+{
+	LoggingSystem_ResetCurrentLoggingState();
+	contract_assert( g_pDefaultLoggingListener != nullptr );
+	LoggingSystem_RegisterLoggingListener( g_pDefaultLoggingListener );
+}
 
 
-	// Install the engine's ConVar linkage rules before any other system is added
-	Cvar_InstallEngineHooks( static_cast<ICvar *>( FindSystem( CVAR_INTERFACE_VERSION ) ) );
-
-	static const char * const pBuiltinSystems[] =
-	{
-		INPUTSYSTEM_INTERFACE_VERSION,
-		INPUTSTACKSYSTEM_INTERFACE_VERSION,
-		LOCALIZE_INTERFACE_VERSION,
-		VPHYSICS_INTERFACE_VERSION,
-		MATERIAL_SYSTEM_INTERFACE_VERSION,
-		DATACACHE_INTERFACE_VERSION,
-		MDLCACHE_INTERFACE_VERSION,
-		STUDIO_DATA_CACHE_INTERFACE_VERSION,
-		STUDIO_RENDER_INTERFACE_VERSION,
-		SOUNDEMITTERSYSTEM_INTERFACE_VERSION,
-		VSCRIPT_INTERFACE_VERSION,
-		VENGINE_LAUNCHER_API_VERSION,
-		ROCKETUI_INTERFACE_VERSION,
-	};
-
-    AddSystem( (ILauncherMgr *)CreateSDLMgr(),	SDLMGR_INTERFACE_VERSION );
-
-	SetAssertDialogHandler( []( const char *pszTitle, const char *pszText, const char *const *pLabels, int nLabels, int nDefault, int nEscape )
-	{
-		return ks::desktop::message_box( ks::desktop::game_window(), pszTitle, pszText, pLabels, nLabels, nDefault, nEscape );
-	} );
-
-	AppModule_t builtinModule = LoadModule( Sys_GetFactoryThis() );
-	for ( const char *pInterfaceName : pBuiltinSystems )
-	{
-		if ( !AddSystem( builtinModule, pInterfaceName ) )
-			return false;
-	}
-
-	if ( CommandLine()->FindParm( "-dev" ) )
-	{
-		// Used to guarantee precache consistency
-		IResourceAccessControl *pResourceAccess = (IResourceAccessControl*)AddSystem( builtinModule, RESOURCE_ACCESS_CONTROL_INTERFACE_VERSION );
-		if ( !pResourceAccess )
-			return false;
-	}
-
-	// Connect to iterfaces loaded in AddSystems that we need locally
-	IMaterialSystem *pMaterialSystem = (IMaterialSystem*)FindSystem( MATERIAL_SYSTEM_INTERFACE_VERSION );
-	if ( !pMaterialSystem )
-		return false;
-
-	g_pEngineAPI = (IEngineAPI*)FindSystem( VENGINE_LAUNCHER_API_VERSION );
-
-	// The shader API is linked into this executable; this only selects it by name.
-	// This has to be done before connection.
-	char const *pDLLName = "shaderapidx9.so";
-	pMaterialSystem->SetShaderAPI( pDLLName );
-
-	elapsed = Plat_FloatTime() - start;
-	COM_TimestampedLog( "CSourceAppSystemGroup::Create() - Took %.4f secs to load libraries and get factories.", (float)elapsed );
-
+//-----------------------------------------------------------------------------
+// The engine systems, in their init order. Connect and Init go forward through the
+// list; Shutdown and Disconnect go backward. The resource access control system is
+// the last entry and is used only with -dev.
+//-----------------------------------------------------------------------------
+static bool ConnectEngineSystems( bool bDev )
+{
+	if ( !g_pLauncherMgr->Connect() ) { Warning( "System (launcher manager) failed to connect\n" ); return false; }
+	if ( !g_pInputSystem->Connect() ) { Warning( "System (input system) failed to connect\n" ); return false; }
+	if ( !g_pInputStackSystem->Connect() ) { Warning( "System (input stack system) failed to connect\n" ); return false; }
+	if ( !g_pLocalize->Connect() ) { Warning( "System (localize) failed to connect\n" ); return false; }
+	if ( !IPhysics::GetInstance().Connect() ) { Warning( "System (physics) failed to connect\n" ); return false; }
+	if ( !g_pMaterialSystem->Connect() ) { Warning( "System (material system) failed to connect\n" ); return false; }
+	if ( !g_pDataCache->Connect() ) { Warning( "System (data cache) failed to connect\n" ); return false; }
+	if ( !g_pMDLCache->Connect() ) { Warning( "System (model cache) failed to connect\n" ); return false; }
+	if ( !g_pStudioRender->Connect() ) { Warning( "System (studio render) failed to connect\n" ); return false; }
+	if ( !g_pSoundEmitterSystem->Connect() ) { Warning( "System (sound emitter) failed to connect\n" ); return false; }
+	if ( !g_ScriptManager.Connect() ) { Warning( "System (script manager) failed to connect\n" ); return false; }
+	if ( !g_EngineAPI.Connect() ) { Warning( "System (engine) failed to connect\n" ); return false; }
+	if ( !g_pRocketUI->Connect() ) { Warning( "System (rocket UI) failed to connect\n" ); return false; }
+	if ( bDev && !g_pResourceAccessControl->Connect() ) { Warning( "System (resource access control) failed to connect\n" ); return false; }
 	return true;
 }
 
-bool CSourceAppSystemGroup::PreInit()
+static void DisconnectEngineSystems( bool bDev )
 {
-	CreateInterfaceFn factory = GetFactory();
-	ConnectTier1Libraries( &factory, 1 );
+	if ( bDev )
+		g_pResourceAccessControl->Disconnect();
+	g_pRocketUI->Disconnect();
+	g_EngineAPI.Disconnect();
+	g_ScriptManager.Disconnect();
+	g_pSoundEmitterSystem->Disconnect();
+	g_pStudioRender->Disconnect();
+	g_pMDLCache->Disconnect();
+	g_pDataCache->Disconnect();
+	g_pMaterialSystem->Disconnect();
+	IPhysics::GetInstance().Disconnect();
+	g_pLocalize->Disconnect();
+	g_pInputStackSystem->Disconnect();
+	g_pInputSystem->Disconnect();
+	g_pLauncherMgr->Disconnect();
+}
+
+// Shuts down the first nInitialized systems, in reverse order.
+static void ShutdownEngineSystems( int nInitialized )
+{
+	if ( nInitialized > 13 ) g_pResourceAccessControl->Shutdown();
+	if ( nInitialized > 12 ) g_pRocketUI->Shutdown();
+	if ( nInitialized > 11 ) g_EngineAPI.Shutdown();
+	if ( nInitialized > 10 ) g_ScriptManager.Shutdown();
+	if ( nInitialized > 9 ) g_pSoundEmitterSystem->Shutdown();
+	if ( nInitialized > 8 ) g_pStudioRender->Shutdown();
+	if ( nInitialized > 7 ) g_pMDLCache->Shutdown();
+	if ( nInitialized > 6 ) g_pDataCache->Shutdown();
+	if ( nInitialized > 5 ) g_pMaterialSystem->Shutdown();
+	if ( nInitialized > 4 ) IPhysics::GetInstance().Shutdown();
+	if ( nInitialized > 3 ) g_pLocalize->Shutdown();
+	if ( nInitialized > 2 ) g_pInputStackSystem->Shutdown();
+	if ( nInitialized > 1 ) g_pInputSystem->Shutdown();
+	if ( nInitialized > 0 ) g_pLauncherMgr->Shutdown();
+}
+
+// Returns the number of systems that initialized. On a failure, the systems that
+// initialized are shut down again and the return value is -1.
+static int InitEngineSystems( bool bDev )
+{
+	int n = 0;
+	const char *pFailed = nullptr;
+	if ( g_pLauncherMgr->Init() != INIT_OK ) pFailed = "launcher manager";
+	else if ( ++n, g_pInputSystem->Init() != INIT_OK ) pFailed = "input system";
+	else if ( ++n, g_pInputStackSystem->Init() != INIT_OK ) pFailed = "input stack system";
+	else if ( ++n, g_pLocalize->Init() != INIT_OK ) pFailed = "localize";
+	else if ( ++n, IPhysics::GetInstance().Init() != INIT_OK ) pFailed = "physics";
+	else if ( ++n, g_pMaterialSystem->Init() != INIT_OK ) pFailed = "material system";
+	else if ( ++n, g_pDataCache->Init() != INIT_OK ) pFailed = "data cache";
+	else if ( ++n, g_pMDLCache->Init() != INIT_OK ) pFailed = "model cache";
+	else if ( ++n, g_pStudioRender->Init() != INIT_OK ) pFailed = "studio render";
+	else if ( ++n, g_pSoundEmitterSystem->Init() != INIT_OK ) pFailed = "sound emitter";
+	else if ( ++n, g_ScriptManager.Init() != INIT_OK ) pFailed = "script manager";
+	else if ( ++n, g_EngineAPI.Init() != INIT_OK ) pFailed = "engine";
+	else if ( ++n, g_pRocketUI->Init() != INIT_OK ) pFailed = "rocket UI";
+	else if ( ++n, bDev && g_pResourceAccessControl->Init() != INIT_OK ) pFailed = "resource access control";
+	else if ( bDev ) ++n;
+
+	if ( pFailed )
+	{
+		ShutdownEngineSystems( n );
+		Warning( "System (%s) failed during stage INITIALIZATION\n", pFailed );
+		return -1;
+	}
+	return n;
+}
+
+
+//-----------------------------------------------------------------------------
+// Work between Connect and Init: tier libraries, file system search paths, engine startup info
+//-----------------------------------------------------------------------------
+static bool PreInitEngine()
+{
 	ConVar_Register( );
-	ConnectTier2Libraries( &factory, 1 );
-	ConnectTier3Libraries( &factory, 1 );
 
 	if ( !g_pFullFileSystem || !g_pMaterialSystem )
 		return false;
@@ -538,10 +560,10 @@ bool CSourceAppSystemGroup::PreInit()
 	g_pFullFileSystem->AddSearchPath( "platform", "PLATFORM" );
 
 	// This will get called multiple times due to being here, but only the first one will do anything
-	reslistgenerator->Init( GetBaseDirectory(), CommandLine()->ParmValue( "-game", "hl2" ) );
+	ResListGenerator_Init( GetBaseDirectory(), CommandLine()->ParmValue( "-game", "hl2" ) );
 
 	// This MUST get called each time, but will actually fix up the command line as needed
-	reslistgenerator->TickAndFixupCommandLine();
+	ResListGenerator_TickAndFixupCommandLine();
 
 	// FIXME: Logfiles is mod-specific, needs to move into the engine.
 	g_LogFiles.Init();
@@ -552,52 +574,109 @@ bool CSourceAppSystemGroup::PreInit()
 	info.m_pBaseDirectory = GetBaseDirectory();
 	info.m_pInitialMod = DetermineDefaultMod();
 	info.m_pInitialGame = DetermineDefaultGame();
-	info.m_pParentAppSystemGroup = this;
 	info.m_bTextMode = g_bTextMode;
 
-	return g_pEngineAPI->SetStartupInfo( info );
+	return g_EngineAPI.SetStartupInfo( info );
 }
 
-int CSourceAppSystemGroup::Main()
-{
-	return g_pEngineAPI->Run();
-}
-
-void CSourceAppSystemGroup::PostShutdown()
+static void PostShutdownEngine()
 {
 	Cvar_RemoveEngineHooks();
 
 	// FIXME: Logfiles is mod-specific, needs to move into the engine.
 	g_LogFiles.Shutdown();
 
-	reslistgenerator->Shutdown();
+	ResListGenerator_Shutdown();
 
-	DisconnectTier3Libraries();
-	DisconnectTier2Libraries();
 	ConVar_Unregister( );
-	DisconnectTier1Libraries();
-}
-
-void CSourceAppSystemGroup::Destroy()
-{
-	g_pEngineAPI = nullptr;
-	g_pMaterialSystem = nullptr;
-
 }
 
 
 //-----------------------------------------------------------------------------
-// Determines the initial mod to use at load time.
+// Runs the engine once: the startup sequence, the main loop, the shutdown sequence.
+// The cvar and file systems come first and go last; the engine systems are in between.
 //-----------------------------------------------------------------------------
-const char *CSourceAppSystemGroup::DetermineDefaultMod()
+static int RunEngine()
 {
-	return CommandLine()->ParmValue( "-game", DEFAULT_HL2_GAMEDIR );
+	// Cvar and file system
+	FileSystem_SetErrorMode( FS_ERRORMODE_NONE );
+
+	if ( !g_pCVar->Connect() || !g_pFullFileSystem->Connect() )
+	{
+		ResetLoggingState();
+		return -1;
+	}
+	Tier2_RegisterPrecachers();
+
+	if ( g_pCVar->Init() != INIT_OK )
+	{
+		g_pFullFileSystem->Disconnect();
+		g_pCVar->Disconnect();
+		ResetLoggingState();
+		return -1;
+	}
+	if ( g_pFullFileSystem->Init() != INIT_OK )
+	{
+		g_pCVar->Shutdown();
+		g_pFullFileSystem->Disconnect();
+		g_pCVar->Disconnect();
+		ResetLoggingState();
+		return -1;
+	}
+
+	// Engine systems
+	COM_TimestampedLog( "RunEngine() - create systems" );
+	double start = Plat_FloatTime();
+
+	g_pFullFileSystem->InstallDirtyDiskReportFunc( ReportDirtyDiskNoMaterialSystem );
+
+	// Install the engine's ConVar linkage rules before any other system connects
+	Cvar_InstallEngineHooks( g_pCVar );
+
+	CreateSDLMgr();
+
+	SetAssertDialogHandler( []( const char *pszTitle, const char *pszText, const char *const *pLabels, int nLabels, int nDefault, int nEscape )
+	{
+		return ks::desktop::message_box( ks::desktop::game_window(), pszTitle, pszText, pLabels, nLabels, nDefault, nEscape );
+	} );
+
+	// Used to guarantee precache consistency
+	const bool bDev = CommandLine()->FindParm( "-dev" ) != 0;
+
+	// The shader API is linked into this executable; this only selects it by name.
+	// This has to be done before connection.
+	g_pMaterialSystem->SetShaderAPI( "shaderapidx9.so" );
+
+	COM_TimestampedLog( "RunEngine() - Took %.4f secs to create systems.", (float)( Plat_FloatTime() - start ) );
+
+	int nRetVal = -1;
+	if ( ConnectEngineSystems( bDev ) )
+	{
+		if ( PreInitEngine() )
+		{
+			const int nInitialized = InitEngineSystems( bDev );
+			if ( nInitialized >= 0 )
+			{
+				nRetVal = g_EngineAPI.Run();
+
+				ShutdownEngineSystems( nInitialized );
+				PostShutdownEngine();
+			}
+		}
+		DisconnectEngineSystems( bDev );
+	}
+	ResetLoggingState();
+
+	// Cvar and file system, in reverse order
+	g_pFullFileSystem->Shutdown();
+	g_pCVar->Shutdown();
+	g_pFullFileSystem->Disconnect();
+	g_pCVar->Disconnect();
+	ResetLoggingState();
+
+	return nRetVal;
 }
 
-const char *CSourceAppSystemGroup::DetermineDefaultGame()
-{
-	return CommandLine()->ParmValue( "-defaultgamedir", DEFAULT_HL2_GAMEDIR );
-}
 
 //-----------------------------------------------------------------------------
 // MessageBox for OSX
@@ -919,15 +998,8 @@ extern "C" int LauncherMain( int argc, char **argv )
 	{
 		bRestart = false;
 
-		CSourceAppSystemGroup sourceSystems;
-		CFSApplication application( &sourceSystems );
-		int nRetval = application.Run();
-
-		if ( application.GetCurrentStage() == CSourceAppSystemGroup::INITIALIZATION )
-		{
-			bRestart = (nRetval == INIT_RESTART);
-		}
-		else if ( nRetval == RUN_RESTART )
+		int nRetval = RunEngine();
+		if ( nRetval == RUN_RESTART )
 		{
 			bRestart = true;
 		}
@@ -935,7 +1007,7 @@ extern "C" int LauncherMain( int argc, char **argv )
 		bool bReslistCycle = false;
 		if ( !bRestart )
 		{
-			bReslistCycle = reslistgenerator->ShouldContinue();
+			bReslistCycle = ResListGenerator_ShouldContinue();
 			bRestart = bReslistCycle;
 		}
 

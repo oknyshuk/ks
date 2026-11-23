@@ -4,17 +4,16 @@
 
 import std;
 import ks.platform;
-import ks.simd;
 import ks.tier1.bitbuf;
 #include "dt_send.h"
 
-class CBaseClientState;
+class CClientState;
 class ServerClass;
 
 // For shortcutting when server and client have the same game .dll
 //  data
 void DataTable_CreateClientTablesFromServerTables();
-void DataTable_CreateClientClassInfosFromServerClasses( CBaseClientState *pState );
+void DataTable_CreateClientClassInfosFromServerClasses( CClientState *pState );
 
 void DataTable_ClearWriteFlags( ServerClass *pClasses );
 bool DataTable_LoadDataTablesFromBuffer( bf_read *pBuf, int nDemoProtocol );

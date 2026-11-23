@@ -3,6 +3,7 @@
 
 // main precompiled header for client rendering code
 
+import std.compat;
 import ks.core.basetypes;
 import ks.core.dbg;
 import ks.core.numeric;
@@ -17,8 +18,8 @@ import ks.math.vector;
 import ks.math.vector2d;
 import ks.math.vmatrix;
 import ks.platform;
-import ks.simd;
 import ks.tier1.bit_ops;
+import ks.tier1.closed_set;
 import ks.tier1.convar;
 import ks.tier1.interfaces;
 import ks.tier1.strtools;
@@ -40,7 +41,7 @@ import ks.tier1.strtools;
 #include "gl_cvars.h"
 #include "gl_model_private.h"
 #include "gl_lightmap.h"
-#include "disp.h"
+#include "idispinfo.h"
 import std;
 #include "gl_rsurf.h"
 #include "gl_matsysiface.h"
@@ -53,7 +54,6 @@ import std;
 #include "disp_tesselate.h"
 #include "shadowmgr.h"
 #include "debugoverlay.h"
-#include "facade/idispinfo.inl"
 
 //-----------------------------------------------------------------------------
 // Globals.
@@ -101,17 +101,17 @@ public:
 
 	// The mesh that we specify indices into while tesselating.
 	CMeshBuilder m_IndexMesh;
-	CDispInfo *m_pDisp;
+	IDispInfo *m_pDisp;
 };
 
 
 
 
 //-----------------------------------------------------------------------------
-// CDispInfo implementation.
+// IDispInfo implementation.
 //-----------------------------------------------------------------------------
 
-inline CVertIndex CDispInfo::IndexToVert( int index ) const
+inline CVertIndex IDispInfo::IndexToVert( int index ) const
 {
 	if( index == -1 )
 		return CVertIndex( -1, -1 );
@@ -120,7 +120,7 @@ inline CVertIndex CDispInfo::IndexToVert( int index ) const
 }
 
 
-void CDispInfo::UpdateBoundingBox()
+void IDispInfo::UpdateBoundingBox()
 {
 	m_BBoxMin.Init( 1e24, 1e24, 1e24 );
 	m_BBoxMax.Init( -1e24, -1e24, -1e24 );
@@ -136,7 +136,7 @@ void CDispInfo::UpdateBoundingBox()
 }
 
 
-void CDispInfo::UpdateNodeBoundingBoxes()
+void IDispInfo::UpdateNodeBoundingBoxes()
 {
 	// init all nodes to an invalid AABB
 	for ( int i = 0; i < m_pPowerInfo->m_NodeCount; i++ )
@@ -149,7 +149,7 @@ void CDispInfo::UpdateNodeBoundingBoxes()
 }
 
 
-void CDispInfo::UpdateNodeBoundingBoxes_R( CVertIndex const &nodeIndex, int iNodeBitIndex, int iLevel )
+void IDispInfo::UpdateNodeBoundingBoxes_R( CVertIndex const &nodeIndex, int iNodeBitIndex, int iLevel )
 {
 	int iNodeIndex = VertIndex( nodeIndex );
 	DispNodeInfo_t& nodeInfo = m_pNodeInfo[iNodeBitIndex];
@@ -199,7 +199,7 @@ void CDispInfo::UpdateNodeBoundingBoxes_R( CVertIndex const &nodeIndex, int iNod
 }
 
 
-inline void CDispInfo::DecalProjectVert( Vector const &vPos, CDispDecalBase *pDecalBase, ShadowInfo_t const* pInfo, Vector &out )
+inline void IDispInfo::DecalProjectVert( Vector const &vPos, CDispDecalBase *pDecalBase, ShadowInfo_t const* pInfo, Vector &out )
 {
 	if (!pInfo)
 	{
@@ -218,7 +218,7 @@ inline void CDispInfo::DecalProjectVert( Vector const &vPos, CDispDecalBase *pDe
 // ----------------------------------------------------------------------------- //
 // This version works for normal decals
 // ----------------------------------------------------------------------------- //
-void CDispInfo::TestAddDecalTri( int iIndexStart, unsigned short decalHandle, CDispDecal *pDispDecal )
+void IDispInfo::TestAddDecalTri( int iIndexStart, unsigned short decalHandle, CDispDecal *pDispDecal )
 {
 	decal_t *pDecal = pDispDecal->m_pDecal;
 
@@ -315,7 +315,7 @@ void CDispInfo::TestAddDecalTri( int iIndexStart, unsigned short decalHandle, CD
 // ----------------------------------------------------------------------------- //
 // This version works for shadow decals
 // ----------------------------------------------------------------------------- //
-void CDispInfo::TestAddDecalTri( int iIndexStart, unsigned short decalHandle, CDispShadowDecal *pDecal )
+void IDispInfo::TestAddDecalTri( int iIndexStart, unsigned short decalHandle, CDispShadowDecal *pDecal )
 {
 	unsigned short tempIndices[3] =
 	{
@@ -367,7 +367,7 @@ void CDispInfo::TestAddDecalTri( int iIndexStart, unsigned short decalHandle, CD
 }
 
 
-void CDispInfo::CullDecals( 
+void IDispInfo::CullDecals( 
 	int iNodeBit,
 	CDispDecal **decals, 
 	int nDecals, 
@@ -390,7 +390,7 @@ void CDispInfo::CullDecals(
 //-----------------------------------------------------------------------------
 // Retesselates a displacement
 //-----------------------------------------------------------------------------
-void CDispInfo::TesselateDisplacement()
+void IDispInfo::TesselateDisplacement()
 {
 	// Clear decals. They get regenerated in TesselateDisplacement_R.
 	ClearAllDecalFragments();
@@ -419,7 +419,7 @@ void CDispInfo::TesselateDisplacement()
 }
 
 
-void CDispInfo::SpecifyDynamicMesh()
+void IDispInfo::SpecifyDynamicMesh()
 {
 	CMatRenderContextPtr pRenderContext( materials );
 
@@ -458,7 +458,7 @@ void CDispInfo::SpecifyDynamicMesh()
 
 //-----------------------------------------------------------------------------
 //-----------------------------------------------------------------------------
-void CDispInfo::SpecifyWalkableDynamicMesh( void )
+void IDispInfo::SpecifyWalkableDynamicMesh( void )
 {
 	// Specify the vertices and indices.
 	CMatRenderContextPtr pRenderContext( materials );
@@ -491,7 +491,7 @@ void CDispInfo::SpecifyWalkableDynamicMesh( void )
 
 //-----------------------------------------------------------------------------
 //-----------------------------------------------------------------------------
-void CDispInfo::SpecifyBuildableDynamicMesh( void )
+void IDispInfo::SpecifyBuildableDynamicMesh( void )
 {
 	// Specify the vertices and indices.
 	CMatRenderContextPtr pRenderContext( materials );
@@ -523,7 +523,7 @@ void CDispInfo::SpecifyBuildableDynamicMesh( void )
 }
 
 
-void CDispInfo::InitializeActiveVerts()
+void IDispInfo::InitializeActiveVerts()
 {
 	// Mark the corners vertices and root node by default..
 	m_ActiveVerts.reset();
@@ -554,7 +554,7 @@ void CDispInfo::InitializeActiveVerts()
 }
 
 
-void CDispInfo::ClearLOD()
+void IDispInfo::ClearLOD()
 {
 	// First, everything as inactive.
 	m_ActiveVerts.reset();
@@ -576,12 +576,12 @@ bool DispInfoRenderDebugModes()
 	return false;
 }
 
-bool CDispInfo::Render( CGroupMesh *pGroup, bool bAllowDebugModes )
+bool IDispInfo::Render( CGroupMesh *pGroup, bool bAllowDebugModes )
 {
 #ifndef DEDICATED
 	if( !m_pMesh )
 	{
-		contract_assert( !"CDispInfo::Render: m_pMesh == NULL" );
+		contract_assert( !"IDispInfo::Render: m_pMesh == NULL" );
 		return false;
 	}
 
@@ -799,7 +799,7 @@ static void	ProcessLightmapSampleAlpha( const ProcessLightmapSampleData_t &data,
 
 // This iterates over all the lightmap samples and for each one, calls:
 // T::ProcessLightmapSample( Vector const &vPos, int t, int s, int tmax, int smax );
-void IterateLightmapSamples( CDispInfo *pDisp, const ProcessLightmapSampleData_t &data )
+void IterateLightmapSamples( IDispInfo *pDisp, const ProcessLightmapSampleData_t &data )
 {
 	ASSERT_SURF_VALID( pDisp->m_ParentSurfID );
 
@@ -865,7 +865,7 @@ void IterateLightmapSamples( CDispInfo *pDisp, const ProcessLightmapSampleData_t
 	}
 }
 
-void CDispInfo::AddSingleDynamicLight( dlight_t& dl )
+void IDispInfo::AddSingleDynamicLight( dlight_t& dl )
 {
 #ifndef DEDICATED
 	ProcessLightmapSampleData_t data;
@@ -889,7 +889,7 @@ void CDispInfo::AddSingleDynamicLight( dlight_t& dl )
 #endif
 }
 
-void CDispInfo::AddSingleDynamicLightBumped( dlight_t& dl )
+void IDispInfo::AddSingleDynamicLightBumped( dlight_t& dl )
 {
 #ifndef DEDICATED
 	ProcessLightmapSampleData_t data;
@@ -914,7 +914,7 @@ void CDispInfo::AddSingleDynamicLightBumped( dlight_t& dl )
 #endif
 }
 
-void CDispInfo::AddSingleDynamicAlphaLight( dlight_t& dl )
+void IDispInfo::AddSingleDynamicAlphaLight( dlight_t& dl )
 {
 #ifndef DEDICATED
 	ProcessLightmapSampleData_t data;
@@ -965,7 +965,7 @@ private:
 //-----------------------------------------------------------------------------
 // Check to see which nodes are hit by a decal
 //-----------------------------------------------------------------------------
-bool CDispInfo::SetupDecalNodeIntersect_R( CVertIndex const &nodeIndex,
+bool IDispInfo::SetupDecalNodeIntersect_R( CVertIndex const &nodeIndex,
 	int iNodeBitIndex, CDispDecalBase *pDispDecal, ShadowInfo_t const* pInfo, 
 	int iLevel, CDecalNodeSetupCache* pCache )
 {	
@@ -1052,7 +1052,7 @@ bool CDispInfo::SetupDecalNodeIntersect_R( CVertIndex const &nodeIndex,
 	return false;
 }
 
-void CDispInfo::SetupDecalNodeIntersect( CVertIndex const &nodeIndex, int iNodeBitIndex,
+void IDispInfo::SetupDecalNodeIntersect( CVertIndex const &nodeIndex, int iNodeBitIndex,
 	CDispDecalBase *pDispDecal,	ShadowInfo_t const* pInfo )
 {
 	pDispDecal->m_NodeIntersect.reset();
@@ -1072,7 +1072,7 @@ void CDispInfo::SetupDecalNodeIntersect( CVertIndex const &nodeIndex, int iNodeB
 }
 
 
-Vector CDispInfo::GetFlatVert( int iVertex )
+Vector IDispInfo::GetFlatVert( int iVertex )
 {
 	int sideLength = m_pPowerInfo->GetSideLength();
 	int x = iVertex % sideLength;
@@ -1102,7 +1102,7 @@ Vector CDispInfo::GetFlatVert( int iVertex )
 // Computes the texture + lightmap coordinate given a displacement uv
 //-----------------------------------------------------------------------------
 
-void CDispInfo::ComputeLightmapAndTextureCoordinate( RayDispOutput_t const& output, 
+void IDispInfo::ComputeLightmapAndTextureCoordinate( RayDispOutput_t const& output, 
 													Vector2D* luv, Vector2D* tuv )
 {	
 #ifndef DEDICATED
@@ -1161,7 +1161,7 @@ void CDispInfo::ComputeLightmapAndTextureCoordinate( RayDispOutput_t const& outp
 // Cast a ray against this surface
 //-----------------------------------------------------------------------------
 
-bool CDispInfo::TestRay( Ray_t const& ray, float start, float end, float& dist, 
+bool IDispInfo::TestRay( Ray_t const& ray, float start, float end, float& dist, 
 						Vector2D* luv, Vector2D* tuv )
 {
 	// Get the index associated with this disp info....
@@ -1199,27 +1199,57 @@ bool CDispInfo::TestRay( Ray_t const& ray, float start, float end, float& dist,
 	return false;
 }
 
-const CPowerInfo* CDispInfo::GetPowerInfo() const
+const CPowerInfo* IDispInfo::GetPowerInfo_Impl() const
 {
 	return m_pPowerInfo;
 }
 
 
-CDispNeighbor* CDispInfo::GetEdgeNeighbor( int index )
+CDispNeighbor* IDispInfo::GetEdgeNeighbor_Impl( int index )
 {
 	contract_assert( index >= 0 && index < std::size( m_EdgeNeighbors ) );
 	return &m_EdgeNeighbors[index];
 }
 
 
-CDispCornerNeighbors* CDispInfo::GetCornerNeighbors( int index )
+CDispCornerNeighbors* IDispInfo::GetCornerNeighbors_Impl( int index )
 {
 	contract_assert( index >= 0 && index < std::size( m_CornerNeighbors ) );
 	return &m_CornerNeighbors[index];
 }
 
 
-CDispUtilsHelper* CDispInfo::GetDispUtilsByIndex( int index )
+CDispUtilsHelper* IDispInfo::GetDispUtilsByIndex_Impl( int index )
 {
 	return GetDispByIndex( index );	
+}
+
+
+//-----------------------------------------------------------------------------
+// CDispUtilsHelper: the closed set of displacement helpers and its dispatchers.
+//-----------------------------------------------------------------------------
+static constexpr std::meta::info kDispUtilsLeaves[] = { ^^CCoreDispInfo, ^^IDispInfo };
+using DispUtilsKinds = ks::closed_set< ^^CDispUtilsHelper, kDispUtilsLeaves >;
+
+std::uint16_t CDispUtilsHelper::KindOf( const CCoreDispInfo * ) { return DispUtilsKinds::kind_of< CCoreDispInfo >; }
+std::uint16_t CDispUtilsHelper::KindOf( const IDispInfo * ) { return DispUtilsKinds::kind_of< IDispInfo >; }
+
+const CPowerInfo* CDispUtilsHelper::GetPowerInfo() const
+{
+	return DispUtilsKinds::dispatch< ^^CDispUtilsHelper::GetPowerInfo_Impl >( this, m_kind );
+}
+
+CDispNeighbor* CDispUtilsHelper::GetEdgeNeighbor( int index )
+{
+	return DispUtilsKinds::dispatch< ^^CDispUtilsHelper::GetEdgeNeighbor_Impl >( this, m_kind, index );
+}
+
+CDispCornerNeighbors* CDispUtilsHelper::GetCornerNeighbors( int index )
+{
+	return DispUtilsKinds::dispatch< ^^CDispUtilsHelper::GetCornerNeighbors_Impl >( this, m_kind, index );
+}
+
+CDispUtilsHelper* CDispUtilsHelper::GetDispUtilsByIndex( int index )
+{
+	return DispUtilsKinds::dispatch< ^^CDispUtilsHelper::GetDispUtilsByIndex_Impl >( this, m_kind, index );
 }

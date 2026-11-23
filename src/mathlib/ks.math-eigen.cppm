@@ -7,7 +7,6 @@ export module ks.math.eigen;
 
 import std;
 import ks.platform;
-import ks.simd;
 export import ks.math.mathlib;
 
 export extern "C++" {

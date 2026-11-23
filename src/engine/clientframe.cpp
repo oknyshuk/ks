@@ -2,11 +2,11 @@
 // Copyright (c) 1996-2005 Valve Corporation
 
 import ks.platform;
-import ks.simd;
 import ks.tier1.createinterface;
 #include "clientframe.h"
 #include "packed_entity.h"
 #include "framesnapshot.h"
+#include "hltvserver.h"
 
 CClientFrame::CClientFrame( CFrameSnapshot *pSnapshot )
 {
@@ -273,4 +273,13 @@ void CClientFrameManager::FreeFrame( CClientFrame* pFrame )
 	{
 		pFrame->DeleteThis();
 	}
+}
+
+void CClientFrame::DeleteThis()
+{
+	// m_bHltvFrame is set only by CHLTVFrame, so the downcast is to the dynamic type
+	if ( m_bHltvFrame )
+		delete static_cast<CHLTVFrame*>( this );
+	else
+		delete this;
 }

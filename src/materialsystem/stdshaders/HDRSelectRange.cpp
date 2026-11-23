@@ -5,6 +5,7 @@
 
 #include "HDRSelectRange_ps20.inc"
 #include "HDRSelectRange_ps20b.inc"
+#include "shader_classes.h"
 
 BEGIN_VS_SHADER_FLAGS( HDRSelectRange, "Help for HDRSelectRange", SHADER_NOT_EDITABLE )
 	

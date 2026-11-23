@@ -14,13 +14,31 @@ import ks.core.tslist;
 import ks.core.types;
 import ks.core.wchartypes;
 import ks.platform;
-import ks.simd;
 import ks.tier1.fmtstr;
 import ks.tier1.generichash;
 import ks.tier1.small_vector;
 import ks.tier1.vector_ops;
 import ks.vstdlib.jobthread;
 
+CJob::CJob( Body, std::move_only_function<JobStatus_t()> fnExecute, JobPriority_t priority, const char *pszDescription )
+  : m_iRefs( 1 ),
+	m_status( JOB_STATUS_UNSERVICED ),
+	m_priority( priority ),
+	m_flags( 0 ),
+	m_iServicingThread( -1 ),
+	m_ThreadPoolData( JOB_NO_DATA ),
+	m_pThreadPool( nullptr ),
+	m_CompleteEvent( true ),
+	m_fnExecute( std::move( fnExecute ) ),
+	m_pUserData( nullptr )
+{
+	if ( pszDescription )
+	{
+		m_strDescription = pszDescription;
+	}
+}
+
+CJob::~CJob() = default;
 
 
 

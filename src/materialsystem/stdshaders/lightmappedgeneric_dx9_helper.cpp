@@ -9,11 +9,11 @@ import ks.core.platform;
 import ks.core.types;
 import ks.math.vmatrix;
 import ks.platform;
-import ks.simd;
 import ks.tier1.convar;
 import ks.tier1.iconvar;
 import ks.tier1.interfaces;
 #include "lightmappedgeneric_dx9_helper.h"
+#include "shader_context_kinds.h"
 #include "BaseVSShader.h"
 #include "shaderlib/commandbuilder.h"
 import std;
@@ -1452,4 +1452,9 @@ void DrawLightmappedGeneric_DX9_FastPath( int *dynVSIdx, int *dynPSIdx, CBaseVSS
 
 	*dynVSIdx = _vshIndex.GetIndex();
 	*dynPSIdx = _pshIndex.GetIndex();
+}
+
+CLightmappedGeneric_DX9_Context::CLightmappedGeneric_DX9_Context() : CBasePerMaterialContextData( ShaderContextKinds::kind_of< CLightmappedGeneric_DX9_Context > )
+{
+	m_pStaticCmds = nullptr;
 }

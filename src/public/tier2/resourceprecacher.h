@@ -31,11 +31,6 @@ enum PrecacheSystem_t
 	PRECACHE_SYSTEM_COUNT,
 };
 
-#if defined( GAME_DLL )
-constexpr PrecacheSystem_t GLOBAL = SERVERGLOBAL;
-#elif defined( CLIENT_DLL ) || defined( GAMEUI_EXPORTS )
-constexpr PrecacheSystem_t GLOBAL = CLIENTGLOBAL;
-#endif
 
 //-----------------------------------------------------------------------------
 // Resource types
@@ -164,13 +159,7 @@ public:
 	CBaseResourcePrecacher	s_ResourcePrecacher( s_nSystem, s_pName, Cache );	\
 }
 
-// FIXME: Remove! Backward compat
-#define PRECACHE_WEAPON_REGISTER( _className )		\
-	PRECACHE_REGISTER_BEGIN( GLOBAL, _className )	\
-	PRECACHE( ENTITY, #_className )				\
-	PRECACHE_REGISTER_END()
-
-#define PRECACHE_REGISTER( _className )				\
-	PRECACHE_REGISTER_BEGIN( GLOBAL, _className )	\
+#define PRECACHE_REGISTER( _system, _className )		\
+	PRECACHE_REGISTER_BEGIN( _system, _className )	\
 	PRECACHE( ENTITY, #_className )				\
 	PRECACHE_REGISTER_END()

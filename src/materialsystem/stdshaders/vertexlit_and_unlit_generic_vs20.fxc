@@ -179,7 +179,7 @@ struct VS_OUTPUT
 {
 	// Stuff that isn't seen by the pixel shader
 	float4 projPos										: POSITION;	
-#if !defined( _X360 ) && !defined( SHADER_MODEL_VS_3_0 )
+#if !defined( SHADER_MODEL_VS_3_0 )
 	float  fog											: FOG;
 #endif
 	
@@ -295,7 +295,7 @@ VS_OUTPUT main( const VS_INPUT v )
 
 		o.color = float4( 0.0f, 0.0f, 0.0f, 0.0f );
 		
-		#if ( !FLASHLIGHT ) && ( defined( _GAMECONSOLE ) || defined ( SHADER_MODEL_VS_3_0 ) || ( CASCADED_SHADOW_MAPPING == 1 ) )
+		#if ( !FLASHLIGHT ) && ( defined ( SHADER_MODEL_VS_3_0 ) || ( CASCADED_SHADOW_MAPPING == 1 ) )
 		{
 			o.directionalLightingColor_flShadowDimScalar = float4( 0.0f, 0.0f, 0.0f, 0.0f );
 		}
@@ -446,7 +446,7 @@ VS_OUTPUT main( const VS_INPUT v )
 			}
 			#endif
 
-			#if ( !FLASHLIGHT ) && ( defined( _GAMECONSOLE ) || defined ( SHADER_MODEL_VS_3_0 ) || ( CASCADED_SHADOW_MAPPING == 1 ) )
+			#if ( !FLASHLIGHT ) && ( defined ( SHADER_MODEL_VS_3_0 ) || ( CASCADED_SHADOW_MAPPING == 1 ) )
 			{
 				#if (DECAL)
 					#if ( CSM_BLENDING == 1 )
@@ -526,7 +526,7 @@ VS_OUTPUT main( const VS_INPUT v )
 	}
 	#endif // TESSELLATION
 
-	#if ( !defined( _GAMECONSOLE ) && FLASHLIGHT )
+	#if ( FLASHLIGHT )
 	{
 		//zero out the vertex color in additive two-pass flashlight mode
 		o.color.rgb *= cSinglePassFlashlight.x;

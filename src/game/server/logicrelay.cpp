@@ -2,17 +2,12 @@
 // Copyright (c) 1996-2008 Valve Corporation
 
 module;
-#include <stdlib.h>
-#include <string.h>
 #include "eiface.h"
 #include "reflect.h"
 #include "responserules/response_types.h"
 #include "studio.h"
 #include "vphysics_interface.h"
 #include "baseentity.h"
-#include "entity_dispatch.h"
-#include "entity_dispatch_list.h"
-#include "entity_kinds_dump.h"
 #include "reflect_datamap.h"
 #include "util.h"
 #include "datacache/imdlcache.h"
@@ -24,7 +19,6 @@ module;
 #include "vscript/ivscript.h"
 #include "ai_criteria.h"
 #include "vscript_game.h"
-#include "vscript_shared.h"
 #include "server_class.h"
 #include "reflect_sendtable.h"
 #include "SoundEmitterSystem/isoundemittersystembase.h"
@@ -34,34 +28,54 @@ module ks.server;
 
 import ks.core.dbg;
 import ks.platform;
-import ks.simd;
 import ks.tier1.interfaces;
 import ks.tier1.reflect_wirevar;
-import :fish;
-import :vscript;
-import :sharedvar;
-import :baseentity;
+import :shared_defs;
+import :game_system;
+import :entity_handle;
+import :entity_io;
+import :physics;
+import :animating;
+import :flex;
+import :combat_character;
+import :breakable;
+import :brush;
+import :env;
+import :effects;
+import :tempent;
+import :logic;
 import :player;
-import :entity_dispatch;
-import :entity_kind;
-import :entity_2;
+import :gamerules;
+import :nav;
+import :vscript_glue;
+import :weapon_info;
+import :entity_list;
+import :props;
+import :triggers;
+import :entity;
+import :sharedvar;
+import :sound;
+import :reflect_fields;
 import ks.game.shareddefs;
 import :cstrike15.bot.bot;
-import :entityutil;
+import :functors;
 import ks.game.gamemovement;
 import ks.game.mapentities_shared;
-import :nav_4;
+import :phys_objects;
 import std;
+import std.compat;
 import ks.core.scratcharena;
 import ks.core.vprof;
 import ks.game.entity_cast;
 import ks.tier1.convar;
 import ks.tier1.keyvalues;
 import ks.tier1.strtools;
-import :cstrike15.cs_player;
+import :cstrike15.weapons;
+import :cstrike15.gamerules;
+import :cstrike15.nav;
+import :cstrike15.player;
+import :cstrike15.stats;
 import :cstrike15.bot.cs_bot;
-import :cstrike15.cs_playeranimstate;
-import :cstrike15.cs_player_2;
 import :cstrike15.hostage.cs_simple_hostage;
 import ks.core.basetypes;
 import ks.tier1.icvar;
@@ -80,6 +94,9 @@ import ks.tier1.timeutils;
 import ks.tier1.uniqueid;
 import ks.core.platform;
 import ks.tier1.iconvar;
+import :logicrelay_ents;
+import :entity_kinds;
+import :gamesystem_kinds;
 
 struct inputdata_t;
 
@@ -531,7 +548,7 @@ void CMapEntitySpawner::AddEntity( CBaseEntity *pEntity, const char *pCurMapData
 	}
 
 	// To 
-	if ( dynamic_cast<CWorld*>( pEntity ) )
+	if ( entity_cast<CWorld>( pEntity ) )
 	{
 		CVProfScope _( "MapEntity_ParseAllEntities_SpawnWorld", 1, VPROF_BUDGETGROUP_OTHER_UNACCOUNTED, false, 0 );
 
@@ -541,7 +558,7 @@ void CMapEntitySpawner::AddEntity( CBaseEntity *pEntity, const char *pCurMapData
 		return;
 	}
 			
-	if ( dynamic_cast<CLight*>(pEntity) )
+	if ( entity_cast<CLight>(pEntity) )
 	{
 		CVProfScope _( "MapEntity_ParseAllEntities_SpawnTransients", 1, VPROF_BUDGETGROUP_OTHER_UNACCOUNTED, false, 0 );
 
@@ -557,7 +574,7 @@ void CMapEntitySpawner::AddEntity( CBaseEntity *pEntity, const char *pCurMapData
 	}
 
 	// Build a list of all point_template's so we can spawn them before everything else
-	CPointTemplate *pTemplate = dynamic_cast< CPointTemplate* >(pEntity);
+	CPointTemplate *pTemplate = entity_cast<CPointTemplate>(pEntity);
 	if ( pTemplate )
 	{
 		m_PointTemplates.push_back( pTemplate );
@@ -670,7 +687,7 @@ void CMapEntitySpawner::PurgeRemovedEntities()
 // Purpose: Only called on BSP load. Parses and spawns all the entities in the BSP.
 // Input  : pMapData - Pointer to the entity data block to parse.
 //-----------------------------------------------------------------------------
-void MapEntity_ParseAllEntities(const char *pMapData, IMapEntityFilter *pFilter, bool bActivateEntities)
+void MapEntity_ParseAllEntities(const char *pMapData, MapEntityFilterRef pFilter, bool bActivateEntities)
 {
 	CVProfScope _( "MapEntity_ParseAllEntities", 1, VPROF_BUDGETGROUP_OTHER_UNACCOUNTED, false, 0 );
 
@@ -772,7 +789,7 @@ void MapEntity_PrecacheEntity( const char *pEntData, int &nStringSize )
 //			pEntData - Data block to parse to extract entity keys.
 // Output : Returns the current position in the entity data block.
 //-----------------------------------------------------------------------------
-const char *MapEntity_ParseEntity(CBaseEntity *&pEntity, const char *pEntData, IMapEntityFilter *pFilter)
+const char *MapEntity_ParseEntity(CBaseEntity *&pEntity, const char *pEntData, MapEntityFilterRef pFilter)
 {
 	CEntityMapData entData( (char*)pEntData );
 	char className[MAPKEY_MAXLENGTH];
@@ -785,14 +802,14 @@ const char *MapEntity_ParseEntity(CBaseEntity *&pEntity, const char *pEntData, I
 	bool skipForGameType = false;
 
 	pEntity = nullptr;
-	if ( !pFilter || ( pFilter->ShouldCreateEntity( className ) && !skipForGameType ) )
+	if ( !pFilter || ( pFilter.ShouldCreateEntity( className ) && !skipForGameType ) )
 	{
 		//
 		// Construct via the LINK_ENTITY_TO_CLASS factory.
 		//
 		if ( pFilter )
 		{
-			pEntity = pFilter->CreateNextEntity( className );
+			pEntity = pFilter.CreateNextEntity( className );
 		}
 		else
 		{
@@ -881,15 +898,6 @@ void CRulePointEntity::Spawn_Impl( void )
 // CRuleBrushEntity -- base class for all rule "brush" entities (not brushes)
 // Default behavior is to set up like a trigger, invisible, but keep the model for volume testing
 //
-class CRuleBrushEntity : public CRuleEntity
-{
-public:
-	DECLARE_CLASS( CRuleBrushEntity, CRuleEntity );
-
-	void		Spawn_Impl( void );
-
-private:
-};
 
 void CRuleBrushEntity::Spawn_Impl( void )
 {
@@ -902,32 +910,7 @@ void CRuleBrushEntity::Spawn_Impl( void )
 //	Flag: Allow negative scores					SF_SCORE_NEGATIVE
 //	Flag: Award points to team in teamplay		SF_SCORE_TEAM
 
-static constexpr auto SF_SCORE_NEGATIVE = 0x0001;
-static constexpr auto SF_SCORE_TEAM = 0x0002;
 
-class CGameScore : public CRulePointEntity
-{
-public:
-	DECLARE_CLASS( CGameScore, CRulePointEntity );
-	DECLARE_DATADESC();
-
-	void	Spawn_Impl( void );
-	void	Use_Impl( CBaseEntity *pActivator, CBaseEntity *pCaller, USE_TYPE useType, float value );
-	using BaseClass::KeyValue_Impl;
-	bool	KeyValue_Impl( const char *szKeyName, const char *szValue );
-
-	inline	int		Points( void ) { return m_Score; }
-	inline	bool	AllowNegativeScore( void ) { return m_spawnflags & SF_SCORE_NEGATIVE; }
-	inline	int		AwardToTeam( void ) { return (m_spawnflags & SF_SCORE_TEAM); }
-
-	inline	void	SetPoints( int points ) { m_Score = points; }
-
-	[[= ks::reflect::Input{ .name = "ApplyScore", .type = FIELD_VOID } ]] void InputApplyScore( inputdata_t &inputdata );
-	[[= ks::reflect::Input{ .name = "AddScoreTerrorist", .type = FIELD_VOID } ]] void InputAddScoreTerrorist( inputdata_t &inputdata );
-	[[= ks::reflect::Input{ .name = "AddScoreCT", .type = FIELD_VOID } ]] void InputAddScoreCT( inputdata_t &inputdata );
-
-private:
-};
 
 LINK_ENTITY_TO_CLASS( game_score, CGameScore );
 
@@ -1013,9 +996,11 @@ void CGameScore::Use_Impl( CBaseEntity *pActivator, CBaseEntity *pCaller, USE_TY
 	}
 }
 
-BEGIN_ENT_SCRIPTDESC( CGameCoopMissionManager, CBaseEntity, "game_coopmission_manager" )
+BEGIN_SCRIPTDESC( CGameCoopMissionManager, CBaseEntity, "game_coopmission_manager" )
 DEFINE_SCRIPTFUNC_NAMED( GetWaveNumber, "GetWaveNumber", "Get the number of waves the players have completed" )
 END_SCRIPTDESC()
+
+ScriptClassDesc_t *CGameCoopMissionManager::GetScriptDesc_Impl() { return ::GetScriptDesc( this ); }
 
 LINK_ENTITY_TO_CLASS( game_coopmission_manager, CGameCoopMissionManager );
 
@@ -1101,29 +1086,6 @@ void CGameCoopMissionManager::SetMissionCompleted( void )
 
 // CGameMoney / game_money	-- award money to player / team 
 
-class CGameMoney : public CRulePointEntity
-{
-public:
-	DECLARE_CLASS( CGameMoney, CRulePointEntity );
-	DECLARE_DATADESC();
-
-	void	Spawn_Impl( void );
-	inline	int		Money( void ) { return m_nMoney; }
-
-	[[= ks::reflect::Input{ .name = "SetMoneyAmount", .type = FIELD_INTEGER } ]] void InputSetMoneyAmount( inputdata_t &inputdata );
-
-	void InputSetTeamMoneyTerrorist( inputdata_t &inputdata );
-	void InputSetTeamMoneyCT( inputdata_t &inputdata );
-
-	[[= ks::reflect::Input{ .name = "AddTeamMoneyTerrorist", .type = FIELD_VOID } ]] void InputAddTeamMoneyTerrorist( inputdata_t &inputdata );
-	[[= ks::reflect::Input{ .name = "AddTeamMoneyCT", .type = FIELD_VOID } ]] void InputAddTeamMoneyCT( inputdata_t &inputdata );
-
-	[[= ks::reflect::Input{ .name = "AddMoneyPlayer", .type = FIELD_VOID } ]] void InputAddMoneyPlayer( inputdata_t &inputdata );
-
-private:
-	[[= ks::reflect::Key{ .name = "Money" } ]] int m_nMoney;
-	[[= ks::reflect::Key{ .name = "AwardText" } ]] string_t		m_strAwardText;
-};
 
 LINK_ENTITY_TO_CLASS( game_money, CGameMoney );
 
@@ -1155,7 +1117,7 @@ void CGameMoney::InputAddMoneyPlayer( inputdata_t &inputdata )
 	if ( pActivator->IsPlayer() )
 	{
 		int nMoney = clamp( m_nMoney, 0, CSGameRules()->GetMaxMoney() );
-		CCSPlayer *pPlayer = dynamic_cast<CCSPlayer*>( inputdata.pActivator );	
+		CCSPlayer *pPlayer = entity_cast<CCSPlayer>( inputdata.pActivator );	
 		pPlayer->AddAccount( nMoney, true, false );
 	}
 }
@@ -1176,17 +1138,6 @@ void CGameMoney::InputAddTeamMoneyCT( inputdata_t &inputdata )
 
 // CGameEnd / game_end	-- Ends the game in MP
 
-class CGameEnd : public CRulePointEntity
-{
-	DECLARE_CLASS( CGameEnd, CRulePointEntity );
-
-public:
-	DECLARE_DATADESC();
-
-	[[= ks::reflect::Input{ .name = "EndGame", .type = FIELD_VOID } ]] void	InputGameEnd( inputdata_t &inputdata );
-	void	Use_Impl( CBaseEntity *pActivator, CBaseEntity *pCaller, USE_TYPE useType, float value );
-private:
-};
 
 IMPLEMENT_REFLECT_DATAMAP( CGameEnd )
 
@@ -1207,23 +1158,6 @@ void CGameEnd::Use_Impl( CBaseEntity *pActivator, CBaseEntity *pCaller, USE_TYPE
 
 // CGameEnd / game_round_end	-- Ends the round in MP
 
-class CGameRoundEnd : public CRulePointEntity , public CGameEventListener
-{
-	DECLARE_CLASS( CGameRoundEnd, CRulePointEntity );
-
-public:
-	DECLARE_DATADESC();
-
-	CGameRoundEnd();
-	void FireGameEvent( IGameEvent *event );
-
-	[[= ks::reflect::Input{ .name = "EndRound_Draw", .type = FIELD_FLOAT } ]] void	InputEndRound_Draw( inputdata_t &inputdata );
-	[[= ks::reflect::Input{ .name = "EndRound_TerroristsWin", .type = FIELD_FLOAT } ]] void	InputEndRound_TerroristsWin( inputdata_t &inputdata );
-	[[= ks::reflect::Input{ .name = "EndRound_CounterTerroristsWin", .type = FIELD_FLOAT } ]] void	InputEndRound_CounterTerroristsWin( inputdata_t &inputdata );
-private:
-	[[= ks::reflect::Key{ .name = "OnRoundEnded" } ]] COutputEvent	m_OnRoundEnded;
-	//m_OnForcedInteractionFinished.FireOutput( this, this );
-};
 
 IMPLEMENT_REFLECT_DATAMAP( CGameRoundEnd )
 
@@ -1266,55 +1200,7 @@ void CGameRoundEnd::InputEndRound_CounterTerroristsWin( inputdata_t &inputdata )
 // CGameText / game_text	-- NON-Localized HUD Message (use env_message to display a titles.txt message)
 //	Flag: All players					SF_ENVTEXT_ALLPLAYERS
 //
-static constexpr auto SF_ENVTEXT_ALLPLAYERS = 0x0001;
 
-class CGameText : public CRulePointEntity
-{
-	[[= ks::reflect::KeyFrom<"m_textParms.channel", ks::reflect::Key{ .name = "channel" } >{} ]]
-	[[= ks::reflect::KeyFrom<"m_textParms.x", ks::reflect::Key{ .name = "x" } >{} ]]
-	[[= ks::reflect::KeyFrom<"m_textParms.y", ks::reflect::Key{ .name = "y" } >{} ]]
-	[[= ks::reflect::KeyFrom<"m_textParms.effect", ks::reflect::Key{ .name = "effect" } >{} ]]
-	[[= ks::reflect::KeyFrom<"m_textParms.fadeinTime", ks::reflect::Key{ .name = "fadein" } >{} ]]
-	[[= ks::reflect::KeyFrom<"m_textParms.fadeoutTime", ks::reflect::Key{ .name = "fadeout" } >{} ]]
-	[[= ks::reflect::KeyFrom<"m_textParms.holdTime", ks::reflect::Key{ .name = "holdtime" } >{} ]]
-	[[= ks::reflect::KeyFrom<"m_textParms.fxTime", ks::reflect::Key{ .name = "fxtime" } >{} ]]
-	static constexpr bool ks_class = true;
-
-public:
-	DECLARE_CLASS( CGameText, CRulePointEntity );
-
-	using BaseClass::KeyValue_Impl;
-	bool	KeyValue_Impl( const char *szKeyName, const char *szValue );
-
-	DECLARE_DATADESC();
-
-	inline	bool	MessageToAll( void ) { return (m_spawnflags & SF_ENVTEXT_ALLPLAYERS); }
-	inline	void	MessageSet( const char *pMessage ) { m_iszMessage = AllocPooledString(pMessage); }
-	inline	const char *MessageGet( void )	{ return STRING( m_iszMessage ); }
-
-	[[= ks::reflect::Input{ .name = "Display", .type = FIELD_VOID } ]] void InputDisplay( inputdata_t &inputdata );
-	void Display( CBaseEntity *pActivator );
-	[[= ks::reflect::Input{ .name = "SetText", .type = FIELD_STRING } ]] void InputSetText ( inputdata_t &inputdata );
-	void SetText( const char* pszStr );
-	[[= ks::reflect::Input{ .name = "SetPosX", .type = FIELD_FLOAT } ]] void InputSetPosX( inputdata_t &inputdata );
-	void SetPosX( float flPosX );
-	[[= ks::reflect::Input{ .name = "SetPosY", .type = FIELD_FLOAT } ]] void InputSetPosY( inputdata_t &inputdata );
-	void SetPosY( float flPosY );
-	[[= ks::reflect::Input{ .name = "SetTextColor", .type = FIELD_COLOR32 } ]] void InputSetTextColor( inputdata_t &inputdata );
-	void SetTextColor( color32 color );
-	[[= ks::reflect::Input{ .name = "SetTextColor2", .type = FIELD_COLOR32 } ]] void InputSetTextColor2( inputdata_t &inputdata );
-	void SetTextColor2( color32 color );
-
-	void Use_Impl( CBaseEntity *pActivator, CBaseEntity *pCaller, USE_TYPE useType, float value )
-	{
-		Display( pActivator );
-	}
-
-private:
-
-	[[= ks::reflect::Key{ .name = "message" } ]] string_t m_iszMessage;
-	hudtextparms_t	m_textParms;
-};
 
 LINK_ENTITY_TO_CLASS( game_text, CGameText );
 
@@ -1485,22 +1371,6 @@ void CGameTeamSet::InputTrigger( inputdata_t &inputdata )
 // CGamePlayerZone / game_player_zone -- players in the zone fire my target when I'm fired
 //
 // Needs master?
-class CGamePlayerZone : public CRuleBrushEntity
-{
-public:
-	DECLARE_CLASS( CGamePlayerZone, CRuleBrushEntity );
-	[[= ks::reflect::Input{ .name = "CountPlayersInZone", .type = FIELD_VOID } ]] void InputCountPlayersInZone( inputdata_t &inputdata );
-
-	DECLARE_DATADESC();
-
-private:
-
-	[[= ks::reflect::Key{ .name = "OnPlayerInZone" } ]] COutputEvent m_OnPlayerInZone;
-	[[= ks::reflect::Key{ .name = "OnPlayerOutZone" } ]] COutputEvent m_OnPlayerOutZone;
-
-	[[= ks::reflect::Key{ .name = "PlayersInCount" } ]] COutputInt m_PlayersInCount;
-	[[= ks::reflect::Key{ .name = "PlayersOutCount" } ]] COutputInt m_PlayersOutCount;
-};
 
 LINK_ENTITY_TO_CLASS( game_zone_player, CGamePlayerZone );
 IMPLEMENT_REFLECT_DATAMAP( CGamePlayerZone )
@@ -1792,25 +1662,7 @@ void CGamePlayerEquip::Use_Impl( CBaseEntity *pActivator, CBaseEntity *pCaller, 
 // Flag: Kill Player
 // Flag: Gib Player
 
-static constexpr auto SF_PTEAM_FIREONCE = 0x0001;
-static constexpr auto SF_PTEAM_KILL = 0x0002;
-static constexpr auto SF_PTEAM_GIB = 0x0004;
 
-class CGamePlayerTeam : public CRulePointEntity
-{
-public:
-	DECLARE_CLASS( CGamePlayerTeam, CRulePointEntity );
-
-	void		Use_Impl( CBaseEntity *pActivator, CBaseEntity *pCaller, USE_TYPE useType, float value );
-
-private:
-
-	inline bool RemoveOnFire( void ) { return (m_spawnflags & SF_PTEAM_FIREONCE) ? true : false; }
-	inline bool ShouldKillPlayer( void ) { return (m_spawnflags & SF_PTEAM_KILL) ? true : false; }
-	inline bool ShouldGibPlayer( void ) { return (m_spawnflags & SF_PTEAM_GIB) ? true : false; }
-	
-	const char *TargetTeamName( const char *pszTargetName, CBaseEntity *pActivator );
-};
 
 LINK_ENTITY_TO_CLASS( game_player_team, CGamePlayerTeam );
 
@@ -1859,7 +1711,6 @@ using namespace ::ks::reflect;
 // FIXME: This really should inherit from something	more lightweight.
 //------------------------------------------------------------------------------
 
-static constexpr auto MATERIAL_MODIFY_STRING_SIZE = 255;
 static constexpr auto MATERIAL_MODIFY_ANIMATION_UNSET = -1;
 
 // Must match C_MaterialModifyControl.cpp
@@ -1873,47 +1724,6 @@ enum MaterialModifyMode_t
 
 ConVar debug_materialmodifycontrol( side_registry(), "debug_materialmodifycontrol", "0" );
 
-class CMaterialModifyControl : public CBaseEntity
-{
-	[[= ks::reflect::NetTable{ .name = "DT_MaterialModifyControl" } ]]
-	static constexpr bool ks_class = true;
-
-public:
-
-	DECLARE_CLASS( CMaterialModifyControl, CBaseEntity );
-
-	CMaterialModifyControl();
-
-	void Spawn_Impl( void );
-	using BaseClass::KeyValue_Impl;
-	bool KeyValue_Impl( const char *szKeyName, const char *szValue );
-	int UpdateTransmitState_Impl();
-	int ShouldTransmit_Impl( const CCheckTransmitInfo *pInfo );
-
-	[[= ks::reflect::Input{ .name = "SetMaterialVar", .type = FIELD_STRING } ]] void SetMaterialVar( inputdata_t &inputdata );
-	[[= ks::reflect::Input{ .name = "SetMaterialVarToCurrentTime", .type = FIELD_VOID } ]] void SetMaterialVarToCurrentTime( inputdata_t &inputdata );
-	[[= ks::reflect::Input{ .name = "StartAnimSequence", .type = FIELD_STRING } ]] void InputStartAnimSequence( inputdata_t &inputdata );
-	[[= ks::reflect::Input{ .name = "StartFloatLerp", .type = FIELD_STRING } ]] void InputStartFloatLerp( inputdata_t &inputdata );
-
-	int	ObjectCaps_Impl( void ) { return BaseClass::ObjectCaps_Impl() & ~FCAP_ACROSS_TRANSITION; }
-
-	DECLARE_SERVERCLASS();
-	DECLARE_DATADESC();
-
-private:
-	CNetworkString( m_szMaterialName, MATERIAL_MODIFY_STRING_SIZE, [[= ks::reflect::Net{} ]] );
-	CNetworkString( m_szMaterialVar, MATERIAL_MODIFY_STRING_SIZE, [[= ks::reflect::Net{} ]] );
-	CNetworkString( m_szMaterialVarValue, MATERIAL_MODIFY_STRING_SIZE, [[= ks::reflect::Net{} ]] );
-	CNetworkVar( int, m_iFrameStart, [[= ks::reflect::Net{ .bits = 8 } ]] );
-	CNetworkVar( int, m_iFrameEnd, [[= ks::reflect::Net{ .bits = 8 } ]] );
-	CNetworkVar( bool, m_bWrap, [[= ks::reflect::Net{} ]] );
-	CNetworkVar( float, m_flFramerate, [[= ks::reflect::Net{ .flags = SPROP_NOSCALE } ]] );
-	CNetworkVar( bool, m_bNewAnimCommandsSemaphore, [[= ks::reflect::Net{} ]] );
-	CNetworkVar( float, m_flFloatLerpStartValue, [[= ks::reflect::Net{ .flags = SPROP_NOSCALE } ]] );
-	CNetworkVar( float, m_flFloatLerpEndValue, [[= ks::reflect::Net{ .flags = SPROP_NOSCALE } ]] );
-	CNetworkVar( float, m_flFloatLerpTransitionTime, [[= ks::reflect::Net{ .flags = SPROP_NOSCALE } ]] );
-	CNetworkVar( int, m_nModifyMode, [[= ks::reflect::Net{ .bits = 2, .flags = SPROP_UNSIGNED } ]] );
-};
 
 LINK_ENTITY_TO_CLASS(material_modify_control, CMaterialModifyControl);
 
@@ -2123,7 +1933,7 @@ const char *GetMapName( void )
 	return mapName;
 }
 
-void CMemoryLog::LevelInitPostEntity( void )
+void CMemoryLog::LevelInitPostEntity_Impl( void )
 {
 //#include "entitylist.h"
 }
@@ -2139,30 +1949,6 @@ static constexpr auto SF_MESSAGE_DISABLED = 1;
 //-----------------------------------------------------------------------------
 // Purpose: 
 //-----------------------------------------------------------------------------
-class CMessageEntity : public CPointEntity
-{
-	DECLARE_CLASS( CMessageEntity, CPointEntity );
-
-public:
-	void	Spawn_Impl( void );
-	void	Activate_Impl( void );
-	void	Think_Impl( void );
-	void	DrawOverlays(void);
-
-	void UpdateOnRemove_Impl();
-
-	[[= ks::reflect::Input{ .name = "Enable", .type = FIELD_VOID } ]] void	InputEnable( inputdata_t &inputdata );
-	[[= ks::reflect::Input{ .name = "Disable", .type = FIELD_VOID } ]] void	InputDisable( inputdata_t &inputdata );
-
-	DECLARE_DATADESC();
-
-protected:
-	[[= ks::reflect::Key{ .name = "radius" } ]] int				m_radius;
-	[[= ks::reflect::Key{ .name = "message" } ]] string_t		m_messageText;
-	bool			m_drawText;
-	[[= ks::reflect::Key{ .name = "developeronly" } ]] bool			m_bDeveloperOnly;
-	bool			m_bEnabled;
-};
 
 LINK_ENTITY_TO_CLASS( point_message, CMessageEntity );
 
@@ -2493,56 +2279,6 @@ bool CFuncBrush::IsOn( void )
 //			All inputs are passed up to the main entity, unless filtered out
 //-----------------------------------------------------------------------------
 // DVS TODO: obsolete, remove
-class CTriggerBrush : public CBaseEntity
-{
-	//
-	// Filters controlling what this trigger responds to.
-	//
-	enum TriggerFilters_e
-	{
-		TRIGGER_IGNOREPLAYERS	= 0x01,
-		TRIGGER_IGNORENPCS		= 0x02,
-		TRIGGER_IGNOREPUSHABLES	= 0x04,
-		TRIGGER_IGNORETOUCH		= 0x08,
-		TRIGGER_IGNOREUSE		= 0x10,
-		TRIGGER_IGNOREALL		= 0x20,
-	};
-
-public:
-	DECLARE_CLASS( CTriggerBrush, CBaseEntity );
-
-	// engine inputs
-	void Spawn_Impl( void );
-	void StartTouch_Impl( CBaseEntity *pOther );
-	void EndTouch_Impl( CBaseEntity *pOther );
-	void Use_Impl( CBaseEntity *pActivator, CBaseEntity *pCaller, USE_TYPE useType, float value );
-
-	// input filtering (use/touch/blocked)
-	bool PassesInputFilter( CBaseEntity *pOther, int filter );
-
-	// input functions
-	[[= ks::reflect::Input{ .name = "Enable", .type = FIELD_VOID } ]] void InputEnable( inputdata_t &inputdata )
-	{
-		RemoveFlag( FL_DONTTOUCH );
-	}
-
-	[[= ks::reflect::Input{ .name = "Disable", .type = FIELD_VOID } ]] void InputDisable( inputdata_t &inputdata )
-	{
-		// this ensures that all the remaining EndTouch() calls still get passed through
-		AddFlag( FL_DONTTOUCH );
-	}
-
-	// outputs
-	[[= ks::reflect::Key{ .name = "OnStartTouch" } ]] COutputEvent m_OnStartTouch;
-	[[= ks::reflect::Key{ .name = "OnEndTouch" } ]] COutputEvent m_OnEndTouch;
-	[[= ks::reflect::Key{ .name = "OnUse" } ]] COutputEvent m_OnUse;
-
-	// data
-	[[= ks::reflect::Key{ .name = "InputFilter" } ]] int m_iInputFilter;
-	[[= ks::reflect::Key{ .name = "DontMessageParent" } ]] int m_iDontMessageParent;
-
-	DECLARE_DATADESC();
-};
 
 LINK_ENTITY_TO_CLASS( trigger_brush, CTriggerBrush );
 
@@ -2856,37 +2592,37 @@ extern IPhysicsCollision *physcollision;
 // Implementation of the movehelper on the server
 //-----------------------------------------------------------------------------
 
-class CMoveHelperServer : public IMoveHelper
+class CMoveHelperServer
 {
 public:
 	CMoveHelperServer( void );
-	virtual ~CMoveHelperServer();
+	~CMoveHelperServer();
 
 	// Methods associated with a particular entity
-	virtual	char const*		GetName( EntityHandle_t handle ) const;
+	char const*		GetName( EntityHandle_t handle ) const;
 
 	// Touch list...
-	virtual void	ResetTouchList( void );
-	virtual bool	AddToTouched( const trace_t &tr, const Vector& impactvelocity );
-	virtual void	SetGroundNormal( const Vector& groundNormal );
- 	virtual void	ProcessImpacts( void );
+	void	ResetTouchList( void );
+	bool	AddToTouched( const trace_t &tr, const Vector& impactvelocity );
+	void	SetGroundNormal( const Vector& groundNormal );
+ 	void	ProcessImpacts( void );
 
-	virtual bool	PlayerFallingDamage( void );
-	virtual void	PlayerSetAnimation( PLAYER_ANIM eAnim );
+	bool	PlayerFallingDamage( void );
+	void	PlayerSetAnimation( PLAYER_ANIM eAnim );
 
 	// Numbered line printf
-	virtual void	Con_NPrintf( int idx, char const* fmt, ... );
+	void	Con_NPrintf( int idx, char const* fmt, ... );
 	
 	// These have separate server vs client impementations
-	virtual void	StartSound( const Vector& origin, int channel, char const* sample, float volume, soundlevel_t soundlevel, int fFlags, int pitch );
-	virtual void	StartSound( const Vector& origin, const char *soundname ); 
+	void	StartSound( const Vector& origin, int channel, char const* sample, float volume, soundlevel_t soundlevel, int fFlags, int pitch );
+	void	StartSound( const Vector& origin, const char *soundname ); 
 
-	virtual void	PlaybackEventFull( int flags, int clientindex, unsigned short eventindex, float delay, Vector& origin, Vector& angles, float fparam1, float fparam2, int iparam1, int iparam2, int bparam1, int bparam2 );
-	virtual IPhysicsSurfaceProps *GetSurfaceProps( void );
+	void	PlaybackEventFull( int flags, int clientindex, unsigned short eventindex, float delay, Vector& origin, Vector& angles, float fparam1, float fparam2, int iparam1, int iparam2, int bparam1, int bparam2 );
+	IPhysicsSurfaceProps *GetSurfaceProps( void );
 
 	void			SetHost( CEntityCore *host );
 
-	virtual bool IsWorldEntity( const CBaseHandle &handle );
+	bool IsWorldEntity( const CBaseHandle &handle );
 
 private:
 	CBaseEntity*	m_pHost;
@@ -2912,6 +2648,25 @@ private:
 
 
 static CMoveHelperServer s_MoveHelperServer;
+static IMoveHelper s_MoveHelperHandle( MoveHelperSide::Server );
+extern "C++" {
+namespace ks_mh_server {
+	char const* GetName( EntityHandle_t handle ) { return s_MoveHelperServer.GetName( handle ); }
+	void SetHost( CEntityCore *host ) { s_MoveHelperServer.SetHost( host ); }
+	void ResetTouchList() { s_MoveHelperServer.ResetTouchList(); }
+	bool AddToTouched( const CGameTrace& tr, const Vector& v ) { return s_MoveHelperServer.AddToTouched( tr, v ); }
+	void ProcessImpacts() { s_MoveHelperServer.ProcessImpacts(); }
+	void Con_NPrintf( int idx, const char *msg ) { s_MoveHelperServer.Con_NPrintf( idx, "%s", msg ); }
+	void StartSound( const Vector& origin, int channel, char const* sample, float volume, soundlevel_t soundlevel, int fFlags, int pitch ) { s_MoveHelperServer.StartSound( origin, channel, sample, volume, soundlevel, fFlags, pitch ); }
+	void StartSound2( const Vector& origin, const char *soundname ) { s_MoveHelperServer.StartSound( origin, soundname ); }
+	void PlaybackEventFull( int flags, int clientindex, unsigned short eventindex, float delay, Vector& origin, Vector& angles, float fparam1, float fparam2, int iparam1, int iparam2, int bparam1, int bparam2 ) { s_MoveHelperServer.PlaybackEventFull( flags, clientindex, eventindex, delay, origin, angles, fparam1, fparam2, iparam1, iparam2, bparam1, bparam2 ); }
+	bool PlayerFallingDamage() { return s_MoveHelperServer.PlayerFallingDamage(); }
+	void PlayerSetAnimation( PLAYER_ANIM a ) { s_MoveHelperServer.PlayerSetAnimation( a ); }
+	IPhysicsSurfaceProps *GetSurfaceProps() { return s_MoveHelperServer.GetSurfaceProps(); }
+	bool IsWorldEntity( const CBaseHandle &h ) { return s_MoveHelperServer.IsWorldEntity( h ); }
+}
+}
+
 
 //-----------------------------------------------------------------------------
 // Converts the entity handle into a edict_t
@@ -2929,7 +2684,7 @@ static inline edict_t* GetEdict( EntityHandle_t handle )
 CMoveHelperServer::CMoveHelperServer( void )
 {
 	m_pHost = 0;
-	g_pMoveHelper = this;
+	g_pMoveHelper = &s_MoveHelperHandle;
 }
 
 CMoveHelperServer::~CMoveHelperServer( void )
@@ -3295,39 +3050,6 @@ void FixupAngles( QAngle &v )
 //			has no networked representation, so has to store origin, etc. itself
 //
 //-----------------------------------------------------------------------------
-class CPathKeyFrame : public CLogicalEntity
-{
-public:
-	DECLARE_CLASS( CPathKeyFrame, CLogicalEntity );
-
-	void Spawn_Impl( void );
-	void Activate_Impl( void );
-	void Link( void );
-
-	Vector m_Origin;
-	QAngle m_Angles;	// euler angles PITCH YAW ROLL (Y Z X)
-	Quaternion m_qAngle;	// quaternion angle (generated from m_Angles)
-
-	[[= ks::reflect::Key{ .name = "NextKey" } ]] string_t m_iNextKey;
-	float m_flNextTime;
-
-	CPathKeyFrame *NextKey( int direction );
-	CPathKeyFrame *PrevKey( int direction );
-
-	float Speed( void ) { return m_flSpeed; }
-	void SetKeyAngles( QAngle angles );
-
-	CPathKeyFrame *InsertNewKey( Vector newPos, QAngle newAngles );
-	void CalculateFrameDuration( void );
-
-protected:
-	CPathKeyFrame *m_pNextKey;
-	CPathKeyFrame *m_pPrevKey;
-
-	[[= ks::reflect::Key{ .name = "MoveSpeed" } ]] float m_flSpeed;
-
-	DECLARE_DATADESC();
-};
 
 LINK_ENTITY_TO_CLASS( keyframe_track, CPathKeyFrame );
 
@@ -3392,7 +3114,7 @@ void CPathKeyFrame::CalculateFrameDuration( void )
 //-----------------------------------------------------------------------------
 void CPathKeyFrame::Link( void )
 {
-	m_pNextKey = dynamic_cast<CPathKeyFrame*>( gEntList.FindEntityByName(nullptr, m_iNextKey ) );
+	m_pNextKey = entity_cast<CPathKeyFrame>( gEntList.FindEntityByName(nullptr, m_iNextKey ) );
 
 	if ( m_pNextKey )
 	{
@@ -3488,47 +3210,6 @@ CPathKeyFrame *CPathKeyFrame::InsertNewKey( Vector newPos, QAngle newAngles )
 // Purpose: Basic keyframed movement behavior
 //
 //-----------------------------------------------------------------------------
-class CBaseMoveBehavior : public CPathKeyFrame
-{
-public:
-	DECLARE_CLASS( CBaseMoveBehavior, CPathKeyFrame );
-
-	void Spawn_Impl( void );
-	void Activate_Impl( void );
-	void MoveDone_Impl( void );
-	float SetObjectPhysicsVelocity( float moveTime );
-
-	// methods
-	virtual bool StartMoving( int direction );
-	virtual void StopMoving( void );
-	bool IsMoving_Impl( void );
-
-	// derived classes should override this to get notification of arriving at new keyframes
-//	virtual void ArrivedAtKeyFrame( CPathKeyFrame * ) {}
-
-	bool IsAtSequenceStart( void );
-	bool IsAtSequenceEnd( void );
-
-	// interpolation functions
-//	int m_iTimeModifier;
-	[[= ks::reflect::Key{ .name = "PositionInterpolator" } ]] int m_iPositionInterpolator;
-	[[= ks::reflect::Key{ .name = "RotationInterpolator" } ]] int m_iRotationInterpolator;
-
-	// animation vars
-	float m_flAnimStartTime;
-	float m_flAnimEndTime;
-	float m_flAverageSpeedAcrossFrame; // for advancing time with speed (not the normal visa-versa)
-	CPathKeyFrame *m_pCurrentKeyFrame;	// keyframe currently moving from
-	CPathKeyFrame *m_pTargetKeyFrame;	// keyframe being moved to
-	CPathKeyFrame *m_pPreKeyFrame, *m_pPostKeyFrame;	// pre- and post-keyframe's for spline interpolation
-	float m_flTimeIntoFrame;
-
-	int m_iDirection;		// 1 for forward, -1 for backward, and 0 for at rest
-
-	float CalculateTimeAdvancementForSpeed( float moveTime, float speed );
-
-	DECLARE_DATADESC();
-};
 
 LINK_ENTITY_TO_CLASS( move_keyframed, CBaseMoveBehavior );
 
@@ -3909,8 +3590,22 @@ ConVar r_AirboatViewDampenFreq( side_registry(), "r_AirboatViewDampenFreq", "7.0
 ConVar r_AirboatViewDampenDamp( side_registry(), "r_AirboatViewDampenDamp", "1.0", FCVAR_CHEAT | FCVAR_NOTIFY | FCVAR_REPLICATED);
 ConVar r_AirboatViewZHeight( side_registry(), "r_AirboatViewZHeight", "0.0", FCVAR_CHEAT | FCVAR_NOTIFY | FCVAR_REPLICATED );
 
-KS_ENTITY_ABSTRACT_KIND( CRuleEntity )
 
-KS_ENTITY_ABSTRACT_KIND( CRuleBrushEntity )
+CRuleBrushEntity::~CRuleBrushEntity() = default;
+CGameScore::~CGameScore() = default;
+CGameMoney::~CGameMoney() = default;
+CGameEnd::~CGameEnd() = default;
+CGameRoundEnd::~CGameRoundEnd() = default;
+CGameText::~CGameText() = default;
+CGamePlayerZone::~CGamePlayerZone() = default;
+CGamePlayerTeam::~CGamePlayerTeam() = default;
+CMaterialModifyControl::~CMaterialModifyControl() = default;
+CMessageEntity::~CMessageEntity() = default;
+CTriggerBrush::~CTriggerBrush() = default;
+CPathKeyFrame::~CPathKeyFrame() = default;
+CBaseMoveBehavior::~CBaseMoveBehavior() = default;
 
-KS_ENTITY_ABSTRACT_KIND( CRulePointEntity )
+CMemoryLog::CMemoryLog()
+{
+	m_kind = GameSystemKindIds::kind_of< CMemoryLog >;
+}

@@ -6,7 +6,6 @@ import ks.core.cmdline;
 import ks.core.random;
 import ks.core.wchartypes;
 import ks.platform;
-import ks.simd;
 import ks.tier1.interfaces;
 import ks.tier1.keyvalues;
 
@@ -28,30 +27,25 @@ namespace ResponseRules
 	public:
 		/// Given an input text buffer data pointer, parses a single token into the variable token and returns the new
 		///  reading position
-		virtual const char			*ParseFile( const char *data, char *token, int maxlen ) = 0;
+		const char			*ParseFile( const char *data, char *token, int maxlen );
 
 		/// Return a pointer to an IFileSystem we can use to read and process scripts.
-		virtual IFileSystem *GetFilesystem() = 0;
+		IFileSystem *GetFilesystem();
 
 		/// Return a pointer to an instance of a CUniformRandomStream
-		virtual CUniformRandomStream *GetRandomStream() = 0 ;
+		CUniformRandomStream *GetRandomStream();
 
 		/// Return a pointer to a tier0 ICommandLine
-		virtual ICommandLine *GetCommandLine() = 0;
+		ICommandLine *GetCommandLine();
 
 		/// Emulates the server's UTIL_LoadFileForMe
-		virtual byte *LoadFileForMe( const char *filename, int *pLength ) = 0;
+		byte *LoadFileForMe( const char *filename, int *pLength );
 
 		/// Emulates the server's UTIL_FreeFile
-		virtual void  FreeFile( byte *buffer ) = 0;
+		void  FreeFile( byte *buffer );
 
 
-		/// Somewhere in the host executable you should define this symbol and 
-		/// point it at a singleton instance.
-		static IEngineEmulator *s_pSingleton;
-
-		// this is just a function that returns the pointer above -- just in
-		// case we need to define it differently. And I get asserts this way.
+		/// The singleton; the host executable defines the member functions above.
 		static IEngineEmulator *Get();
 	};
 };

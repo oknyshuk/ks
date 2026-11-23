@@ -2,8 +2,7 @@
 // Copyright (c) 1996-2006 Valve Corporation
 
 module;
-#include <math.h>
-#include <time.h>
+#include "game_entry.h"
 #include "edict.h"
 #include "filesystem.h"
 #include "igameevents.h"
@@ -21,13 +20,13 @@ module;
 #include "studio.h"
 #include "vphysics_interface.h"
 #include "../ai_criteria.h"
-#include "../entity_dispatch.h"
-#include "../entity_dispatch_list.h"
-#include "../entity_kinds_dump.h"
 #include "reflect.h"
 module ks.server;
 
+import ks.tier1.closed_set;
+
 import std;
+import std.compat;
 import ks.core.basetypes;
 import ks.core.dbg;
 import ks.core.platform;
@@ -40,7 +39,6 @@ import ks.math.mathlib;
 import ks.math.ssemath;
 import ks.math.vector;
 import ks.platform;
-import ks.simd;
 import ks.tier1.checksum_crc;
 import ks.tier1.convar;
 import ks.tier1.iconvar;
@@ -52,25 +50,46 @@ import ks.tier1.playerid;
 import ks.tier1.reflect_wirevar;
 import ks.tier1.registry;
 import ks.tier1.strtools;
-import :vscript;
-import :fish;
-import :sharedvar;
-import :baseentity;
+import :shared_defs;
+import :vscript_glue;
+import :game_system;
+import :weapon_info;
+import :entity_list;
+import :physics;
+import :animating;
+import :combat_character;
+import :breakable;
+import :props;
+import :triggers;
+import :env;
+import :effects;
+import :logic;
 import :player;
+import :gamerules;
+import :entity_handle;
+import :entity_io;
+import :flex;
+import :brush;
+import :tempent;
+import :nav;
+import :entity;
+import :sharedvar;
+import :sound;
+import :reflect_fields;
 import :cstrike15.bot.bot;
 import :cstrike15.bot.cs_bot;
-import :cstrike15.cs_player;
-import :cstrike15.cs_playeranimstate;
-import :entity_kind;
-import :nav_4;
+import :cstrike15.weapons;
+import :cstrike15.gamerules;
+import :cstrike15.nav;
+import :cstrike15.player;
+import :cstrike15.stats;
+import :phys_objects;
 import ks.game.shareddefs;
-import :cstrike15.cs_player_2;
 import :cstrike15.hostage.cs_simple_hostage;
 import :econ.econ_item_schema_minimal;
-import :entityutil;
+import :functors;
 import ks.game.gamemovement;
 import ks.game.mapentities_shared;
-import :entity_2;
 import ks.core.vprof;
 import ks.tier1.byte_reader;
 import ks.tier1.byte_writer;
@@ -78,9 +97,11 @@ import ks.tier1.kvpacker;
 import ks.tier1.timeutils;
 import ks.tier1.uniqueid;
 import ks.core.random;
-import :entity_dispatch;
 import ks.core.time;
 import ks.math.vector2d;
+import :cstrike15.cs_gamestats_ents;
+import :entity_kinds;
+import :gamesystem_kinds;
 
 class CBaseCombatWeapon;
 class CBaseEntity;
@@ -197,6 +218,8 @@ int GetCSLevelIndex( const char *pLevelName )
 }
 
 CCSGameStats CCS_GameStats;
+// CBaseGameStats has one implementation, CCSGameStats: the game stats are always CCS_GameStats.
+CCSGameStats *gamestats = &CCS_GameStats;
 
 //-----------------------------------------------------------------------------
 // Purpose: Constructor
@@ -204,7 +227,7 @@ CCSGameStats CCS_GameStats;
 //-----------------------------------------------------------------------------
 CCSGameStats::CCSGameStats()
 {
-	gamestats = this;
+	m_kind = GameSystemKindIds::kind_of< CCSGameStats >;
 	Clear();
 	m_fDisseminationTimerLow = m_fDisseminationTimerHigh = 0.0f;
 
@@ -240,7 +263,7 @@ void CCSGameStats::Clear( void )
 //-----------------------------------------------------------------------------
 // Purpose: 
 //-----------------------------------------------------------------------------
-bool CCSGameStats::Init( void )
+bool CCSGameStats::Init_Impl( void )
 {
 	ListenForGameEvent( "round_end" );
 	ListenForGameEvent( "round_officially_ended" );
@@ -270,7 +293,7 @@ void CCSGameStats::Event_ShotFired( CBasePlayer *pPlayer, CBaseCombatWeapon* pWe
 
 		IncrementStat( pCSPlayer, CSSTAT_SHOTS_FIRED, 1 );
 
-		CWeaponCSBase* pCSWeapon = dynamic_cast< CWeaponCSBase * >(pWeapon);
+		CWeaponCSBase* pCSWeapon = entity_cast<CWeaponCSBase>(pWeapon);
 
 		// Increment the individual weapon
 	    if( pCSWeapon )
@@ -314,7 +337,7 @@ void CCSGameStats::Event_ShotHit( CBasePlayer *pPlayer, const CTakeDamageInfo &i
 		{			
 			if ( pPlayer->GetActiveWeapon() )
 			{
-				CWeaponCSBase* pCSWeapon = dynamic_cast< CWeaponCSBase * >(pPlayer->GetActiveWeapon());
+				CWeaponCSBase* pCSWeapon = entity_cast<CWeaponCSBase>(pPlayer->GetActiveWeapon());
 				if (pCSWeapon)
 				{
 					CSWeaponID weaponId = pCSWeapon->GetCSWeaponID();
@@ -709,7 +732,7 @@ void CCSGameStats::Event_PlayerKilledOther( CBasePlayer *pAttacker, CBaseEntity 
 	if ( pPlayerAttacker->GetTeam() == pVictim->GetTeam() )
 		return;
 
-	CWeaponCSBase* pCSWeapon = dynamic_cast<CWeaponCSBase*>( info.GetWeapon() );
+	CWeaponCSBase* pCSWeapon = entity_cast<CWeaponCSBase>( info.GetWeapon() );
 
 	// CSN-8452 Gungame modes were counting towards kills with enemy weapons.
 	if ( CSGameRules()->IsPlayingClassic() )
@@ -1224,7 +1247,7 @@ void CCSGameStats::SendStatsToPlayer( CCSPlayer * pPlayer, int iMinStatPriority 
 //-----------------------------------------------------------------------------
 // Purpose: Sends intermittent stats updates for stats that need to be updated during a round and/or life
 //-----------------------------------------------------------------------------
-void CCSGameStats::PreClientUpdate()
+void CCSGameStats::PreClientUpdate_Impl()
 {
 	int iMinStatPriority = -1;
 	m_fDisseminationTimerHigh += gpGlobals->frametime;
@@ -1421,7 +1444,7 @@ float UTIL_GetEffectiveRange( CCSPlayer* pPlayer )
 	if ( !pPlayer )
 		return 0.0f;
 
-	CWeaponCSBase *weapon = dynamic_cast< CWeaponCSBase * >( pPlayer->GetActiveWeapon() );
+	CWeaponCSBase *weapon = entity_cast<CWeaponCSBase>( pPlayer->GetActiveWeapon() );
 
 	if ( !weapon )
 		return 0.0f;
@@ -1978,20 +2001,10 @@ class IGameSystem;
 
 using namespace ::ks::reflect;
 
-class CCSHLTVDirector : public CHLTVDirector
+
+void CCSHLTVDirector::AddHLTVServer_Impl( IHLTVServer *hltv )
 {
-public:
-	DECLARE_CLASS( CCSHLTVDirector, CHLTVDirector );
-
-	const char** GetModEvents();
-	void AddHLTVServer( IHLTVServer *hltv );
-	void CreateShotFromEvent( const CHLTVGameEvent *event );
-
-};
-
-void CCSHLTVDirector::AddHLTVServer( IHLTVServer *hltv )
-{
-	BaseClass::AddHLTVServer( hltv );
+	BaseClass::AddHLTVServer_Impl( hltv );
 
 	// mod specific events the director uses to find interesting shots
 	ListenForGameEvent( "hostage_rescued" );
@@ -2009,7 +2022,7 @@ void CCSHLTVDirector::AddHLTVServer( IHLTVServer *hltv )
 	ListenForGameEvent( "vip_killed" );
 }
 
-void CCSHLTVDirector::CreateShotFromEvent( const CHLTVGameEvent *event )
+void CCSHLTVDirector::CreateShotFromEvent_Impl( const CHLTVGameEvent *event )
 {
 	// show event at least for 2 more seconds after it occured
 	const char *name = event->m_Event->GetName();
@@ -2077,10 +2090,10 @@ void CCSHLTVDirector::CreateShotFromEvent( const CHLTVGameEvent *event )
 	}
 	
 	// let baseclass create a shot
-	BaseClass::CreateShotFromEvent( event );	
+	BaseClass::CreateShotFromEvent_Impl( event );	
 }
 
-const char** CCSHLTVDirector::GetModEvents()
+const char** CCSHLTVDirector::GetModEvents_Impl()
 {
 	// game events relayed to spectator clients
 	static const char *s_modevents[] =
@@ -2175,7 +2188,24 @@ const char** CCSHLTVDirector::GetModEvents()
 
 static CCSHLTVDirector s_HLTVDirector;	// singleton
 
-static InterfaceReg s_Reg_CHLTVDirector_IHLTVDirector( side_registry(), []() -> void * { return static_cast<IHLTVDirector *>( &s_HLTVDirector ); }, INTERFACEVERSION_HLTVDIRECTOR );;
+static IHLTVDirector s_HLTVDirectorHandle;
+
+extern "C++" {
+namespace ks::server { IHLTVDirector &hltv_director() { return s_HLTVDirectorHandle; } }
+}
+
+extern "C++" {
+bool IHLTVDirector::IsActive( void ) { return s_HLTVDirector.IsActive(); }
+void IHLTVDirector::AddHLTVServer( IHLTVServer *hltv ) { s_HLTVDirector.AddHLTVServer( hltv ); }
+void IHLTVDirector::RemoveHLTVServer( IHLTVServer *hltv ) { s_HLTVDirector.RemoveHLTVServer( hltv ); }
+IHLTVServer *IHLTVDirector::GetHLTVServer( int nIndex ) { return s_HLTVDirector.GetHLTVServer( nIndex ); }
+int IHLTVDirector::GetHLTVServerCount() { return s_HLTVDirector.GetHLTVServerCount(); }
+int IHLTVDirector::GetDirectorTick( void ) { return s_HLTVDirector.GetDirectorTick(); }
+int IHLTVDirector::GetPVSEntity( void ) { return s_HLTVDirector.GetPVSEntity(); }
+Vector IHLTVDirector::GetPVSOrigin( void ) { return s_HLTVDirector.GetPVSOrigin(); }
+float IHLTVDirector::GetDelay( void ) { return s_HLTVDirector.GetDelay(); }
+const char **IHLTVDirector::GetModEvents() { return s_HLTVDirector.GetModEvents(); }
+}
 
 CHLTVDirector* HLTVDirector()
 {
@@ -2262,7 +2292,6 @@ CCSPlayerInventory::CCSPlayerInventory()
 //-----------------------------------------------------------------------------
 void CCSPlayerInventory::InventoryReceived( EItemRequestResult eResult, int iItems )
 {
-	BaseClass::InventoryReceived( eResult, iItems );
 }
 
 //-----------------------------------------------------------------------------
@@ -2277,7 +2306,7 @@ void CCSPlayerInventory::DumpInventoryToConsole( bool bRoot )
 //-----------------------------------------------------------------------------
 bool CCSPlayerInventory::ItemShouldBeIncluded( int iItemPosition )
 {
-	return BaseClass::ItemShouldBeIncluded( iItemPosition );
+	return true;
 }
 
 class CNavArea;
@@ -2987,24 +3016,6 @@ using namespace ::ks::reflect;
 // Author: Michael S. Booth, 2003-2004
 
 extern ConVar showtriggers;
-class CFuncBlockDMSpawns : public CFuncBrush
-{
-	DECLARE_CLASS( CFuncBlockDMSpawns, CFuncBrush );
-
-	public: void Spawn_Impl( void )
-	{
-		SetSolid( SOLID_BSP );
-		AddSolidFlags( FSOLID_NOT_SOLID );
-
-		SetModel( STRING( GetModelName() ) );    // set size and link into world
-
-		if ( !showtriggers.GetInt() )
-		{
-			AddEffects( EF_NODRAW );
-		}
-	}
-	private:
-};
 
 LINK_ENTITY_TO_CLASS( func_block_dm_spawns, CFuncBlockDMSpawns );
 
@@ -4517,3 +4528,14 @@ void CStuckMonitor::Update( CImprovLocomotor *improv )
 }
 
 #undef DrawLine
+
+
+CFuncBlockDMSpawns::~CFuncBlockDMSpawns() = default;
+
+CCSHLTVDirector::~CCSHLTVDirector() = default;
+
+CCSHLTVDirector::CCSHLTVDirector()
+{
+	m_kind = GameSystemKindIds::kind_of< CCSHLTVDirector >;
+}
+

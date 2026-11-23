@@ -3,7 +3,6 @@
 // Copyright (c) Valve Corporation
 
 module;
-#include <math.h>
 #include "eiface.h"
 #include "igameevents.h"
 #include "networkvar.h"
@@ -14,9 +13,6 @@ module;
 #include "vphysics_interface.h"
 #include "../ai_criteria.h"
 #include "../baseentity.h"
-#include "../entity_dispatch.h"
-#include "../entity_dispatch_list.h"
-#include "../entity_kinds_dump.h"
 #include "../reflect_sendtable.h"
 #include "../util.h"
 #include "reflect.h"
@@ -29,30 +25,50 @@ module;
 module ks.server;
 
 import std;
+import std.compat;
 import ks.core.random;
 import ks.math.compressed_vector;
 import ks.math.vector;
 import ks.platform;
-import ks.simd;
 import ks.tier1.interfaces;
 import ks.tier1.reflect_wirevar;
-import :fish;
-import :vscript;
-import :sharedvar;
-import :baseentity;
+import :shared_defs;
+import :game_system;
+import :entity_handle;
+import :entity_io;
+import :physics;
+import :animating;
+import :flex;
+import :combat_character;
+import :breakable;
+import :brush;
+import :env;
+import :effects;
+import :tempent;
+import :logic;
 import :player;
+import :gamerules;
+import :nav;
+import :vscript_glue;
+import :weapon_info;
+import :entity_list;
+import :props;
+import :triggers;
+import :entity;
+import :sharedvar;
+import :sound;
+import :reflect_fields;
 import :cstrike15.bot.bot;
-import :cstrike15.cs_player;
-import :cstrike15.cs_playeranimstate;
+import :cstrike15.weapons;
+import :cstrike15.gamerules;
+import :cstrike15.nav;
+import :cstrike15.player;
+import :cstrike15.stats;
 import :econ.econ_item_schema_minimal;
-import :entity_dispatch;
-import :entity_kind;
-import :nav_4;
-import :entity_2;
+import :phys_objects;
 import ks.game.shareddefs;
 import :cstrike15.bot.cs_bot;
-import :cstrike15.cs_player_2;
-import :entityutil;
+import :functors;
 import ks.game.gamemovement;
 import ks.game.mapentities_shared;
 import ks.core.types;
@@ -66,7 +82,6 @@ import :cstrike15.hostage.cs_simple_hostage;
 import ks.core.dbg;
 import ks.core.vprof;
 import ks.tier1.fmtstr;
-import :cstrike15.cs_team;
 import ks.core.basetypes;
 import ks.game.iplayeranimstate;
 import ks.tier1.strtools;
@@ -74,6 +89,8 @@ import :cstrike15.Effects.chicken;
 import ks.game.ai_activity;
 import ks.game.tempentity;
 import ks.math.vector2d;
+import :cstrike15.decoy_ents;
+import :entity_kinds;
 
 class CBaseCombatCharacter;
 class CBaseCombatWeapon;
@@ -90,7 +107,7 @@ using namespace ::ks::reflect;
 #define GRENADE_MODEL "models/Weapons/w_eq_decoy_dropped.mdl"
 
 LINK_ENTITY_TO_CLASS( decoy_projectile, CDecoyProjectile );
-PRECACHE_REGISTER( decoy_projectile );
+PRECACHE_REGISTER( SERVERGLOBAL, decoy_projectile );
 
 IMPLEMENT_REFLECT_SERVERCLASS( CDecoyProjectile, DT_DecoyProjectile )
 
@@ -260,7 +277,7 @@ void CDecoyProjectile::Think_Detonate( void )
 	GunfireThink(); // This will handling the 'Detonate'
 }
 
-void CDecoyProjectile::Detonate( void )
+void CDecoyProjectile::Detonate_Impl( void )
 {
 	// [mlowrance] The Decoy is handling it's own detonate.
 	contract_assert( !"Decoy grenade handles its own detonation" );
@@ -354,7 +371,7 @@ void CDecoyProjectile::GunfireThink( void )
 			}
 		}
 
-		BaseClass::Detonate();
+		BaseClass::Detonate_Impl();
 		UTIL_Remove( this );
 	}
 }
@@ -380,7 +397,7 @@ void CDecoyProjectile::Precache_Impl( void )
 }
 
 //TODO: Let physics handle the sound!
-void CDecoyProjectile::BounceSound( void )
+void CDecoyProjectile::BounceSound_Impl( void )
 {
 	EmitSound( "Flashbang.Bounce" );
 }
@@ -401,45 +418,11 @@ using namespace ::ks::reflect;
 #define GRENADE_MODEL "models/Weapons/w_eq_flashbang_dropped.mdl"
 
 LINK_ENTITY_TO_CLASS( flashbang_projectile, CFlashbangProjectile );
-PRECACHE_REGISTER( flashbang_projectile );
+PRECACHE_REGISTER( SERVERGLOBAL, flashbang_projectile );
 
 IMPLEMENT_REFLECT_DATAMAP( CFlashbangProjectile )
 
 // hack to allow de_nuke vents to occlude flashbangs when closed
-class CTraceFilterNoPlayersAndFlashbangPassableAnims : public CTraceFilterNoPlayers
-{
-public:
-	CTraceFilterNoPlayersAndFlashbangPassableAnims( const IHandleEntity *passentity = nullptr, int collisionGroup = COLLISION_GROUP_NONE )
-		: CTraceFilterNoPlayers( passentity, collisionGroup )
-	{
-	}
-
-	virtual bool ShouldHitEntity( IHandleEntity *pHandleEntity, int contentsMask )
-	{
-
-		CBaseEntity *pEnt = EntityFromEntityHandle(pHandleEntity);
-		if ( pEnt )
-		{
-			CBaseAnimating* pAnimating = dynamic_cast< CBaseAnimating* >( pEnt );
-			if ( pAnimating )
-			{
-				// look for the flashbang passable animtag
-				float flFlashbangPassable = pAnimating->GetAnySequenceAnimTag( pAnimating->GetSequence(), ANIMTAG_FLASHBANG_PASSABLE, -1 );
-
-				if ( flFlashbangPassable != -1 )
-					return false; // model animation is tagged to allow flashbangs through
-			}
-
-			// Weapons don't block flashbangs
-			CWeaponCSBase* pWeapon = dynamic_cast< CWeaponCSBase* >( pEnt );
-			CBaseGrenade* pGrenade = dynamic_cast< CBaseGrenade* > ( pEnt );
-			if ( pWeapon || pGrenade )
-				return false;
-		}
-
-		return CTraceFilterNoPlayers::ShouldHitEntity( pHandleEntity, contentsMask );
-	}
-};
 
 float PercentageOfFlashForPlayer(CBaseEntity *player, Vector flashPos, CBaseEntity *pevInflictor)
 {
@@ -777,7 +760,7 @@ void CFlashbangProjectile::Precache_Impl()
 
 ConVar sv_flashbang_strength( side_registry(), "sv_flashbang_strength", "3.55", FCVAR_REPLICATED, "Flashbang strength", true, 2.0, true, 8.0 );
 
-void CFlashbangProjectile::Detonate()
+void CFlashbangProjectile::Detonate_Impl()
 {
 	// tell the bots a flashbang grenade has exploded (and record log events)
 	CCSPlayer *player = ToCSPlayer( GetThrower() );
@@ -807,7 +790,7 @@ void CFlashbangProjectile::Detonate()
 }
 
 //TODO: Let physics handle the sound!
-void CFlashbangProjectile::BounceSound( void )
+void CFlashbangProjectile::BounceSound_Impl( void )
 {
 	EmitSound( "Flashbang.Bounce" );
 }
@@ -898,7 +881,7 @@ void CBombTarget::ReInitOnRoundStart( void )
 
 void CBombTarget::BombTargetTouch( CBaseEntity* pOther )
 {
-	CCSPlayer *p = dynamic_cast< CCSPlayer* >( pOther );
+	CCSPlayer *p = entity_cast<CCSPlayer>( pOther );
 	if ( p )
 	{
 		p->m_bInBombZoneTrigger = true;
@@ -977,27 +960,6 @@ using namespace ::ks::reflect;
 
 extern ConVar mp_logdetail;
 
-class CBuyZone : public CBaseTrigger
-{
-public:
-	DECLARE_CLASS( CBuyZone, CBaseTrigger );
-	DECLARE_DATADESC();
-
-	CBuyZone();
-	void Spawn_Impl();
-	void BuyZoneTouch( CBaseEntity* pOther );
-
-	[[= ks::reflect::Input{ .name = "SetTeam_TerroristOnly", .type = FIELD_VOID } ]] void InputSetTeam_TerroristOnly( inputdata_t& inputdata );
-	[[= ks::reflect::Input{ .name = "SetTeam_CTOnly", .type = FIELD_VOID } ]] void InputSetTeam_CTOnly( inputdata_t& inputdata );
-	[[= ks::reflect::Input{ .name = "SetTeam_AllTeams", .type = FIELD_VOID } ]] void InputSetTeam_AllTeams( inputdata_t& inputdata );
-	[[= ks::reflect::Input{ .name = "SetTeam_None", .type = FIELD_VOID } ]] void InputSetTeam_None( inputdata_t& inputdata );
-
-	// CBaseTrigger override
-	void EndTouch_Impl( CBaseEntity *pOther ) ;
-
-public:
-	[[= ks::reflect::Key{ .name = "team", .input = true } ]] int m_LegacyTeamNum;
-};
 
 LINK_ENTITY_TO_CLASS( func_buyzone, CBuyZone );
 
@@ -1026,7 +988,7 @@ void CBuyZone::Spawn_Impl()
 
 void CBuyZone::BuyZoneTouch( CBaseEntity* pOther )
 {
-	CCSPlayer *p = dynamic_cast< CCSPlayer* >( pOther );
+	CCSPlayer *p = entity_cast<CCSPlayer>( pOther );
 	if ( p )
 	{
 		int nZoneTeam = GetTeamNumber();
@@ -1212,7 +1174,7 @@ void CNoDefuseArea::Spawn_Impl()
 
 void CNoDefuseArea::NoDefuseAreaTouch( CBaseEntity* pOther )
 {
-	CCSPlayer *player = dynamic_cast< CCSPlayer* >( pOther );
+	CCSPlayer *player = entity_cast<CCSPlayer>( pOther );
 	// CT players are not allowed to defuse a bomb when they are in a no defuse zone.
 	// the is to help prevent bugs with CTs being able to defuse bombs through walls and floors etc.
 	if ( player )
@@ -1518,11 +1480,12 @@ void FX_FireBullets(
 	{
 	public:
 		CFireBulletTakeDamageListener( CCSPlayer *pPlayerShooting ) :
+			CCSPlayer::ITakeDamageListener( Callback( *this ) ),
 			m_pPlayerShooting(pPlayerShooting),
 			m_bEnemyHit( false ),
 			m_bShotFiredAndOnTargetRecorded( false )
 		{}
-		virtual void OnTakeDamageListenerCallback( CCSPlayer *pVictim, CTakeDamageInfo &infoTweakable ) override
+		void operator()( CCSPlayer *pVictim, CTakeDamageInfo &infoTweakable )
 		{
 			if ( m_pPlayerShooting && pVictim->IsOtherEnemy( m_pPlayerShooting ) )
 			{
@@ -1644,7 +1607,7 @@ using namespace ::ks::reflect;
 #define GRENADE_MODEL "models/Weapons/w_eq_fraggrenade_dropped.mdl"
 
 LINK_ENTITY_TO_CLASS( hegrenade_projectile, CHEGrenadeProjectile );
-PRECACHE_REGISTER( hegrenade_projectile );
+PRECACHE_REGISTER( SERVERGLOBAL, hegrenade_projectile );
 
 IMPLEMENT_REFLECT_DATAMAP( CHEGrenadeProjectile )
 
@@ -1703,12 +1666,12 @@ void CHEGrenadeProjectile::Precache_Impl()
 	BaseClass::Precache_Impl();
 }
 
-void CHEGrenadeProjectile::BounceSound( void )
+void CHEGrenadeProjectile::BounceSound_Impl( void )
 {
 	EmitSound( "HEGrenade.Bounce" );
 }
 
-void CHEGrenadeProjectile::Detonate()
+void CHEGrenadeProjectile::Detonate_Impl()
 {
 	// tell the bots an HE grenade has exploded (and record the event in the log)
 	if ( CCSPlayer *player = ToCSPlayer( GetThrower() ) )
@@ -1725,10 +1688,10 @@ void CHEGrenadeProjectile::Detonate()
 		}
 	}
 
-	BaseClass::Detonate();
+	BaseClass::Detonate_Impl();
 }
 
-const char *CHEGrenadeProjectile::GetParticleSystemName( int pointContents, surfacedata_t *pdata )
+const char *CHEGrenadeProjectile::GetParticleSystemName_Impl( int pointContents, surfacedata_t *pdata )
 {
 	if ( pointContents & MASK_WATER )
 		return "explosion_basic_water";
@@ -1787,21 +1750,21 @@ void CHEGrenadeProjectile::InitializeSpawnFromWorld( inputdata_t &inputdata )
 using namespace ::ks::reflect;
 
 //---------------------------------------------------------
-const char *CInferno::GetParticleEffectName()
+const char *CInferno::GetParticleEffectName_Impl()
 {
 	return "molotov_groundfire";
 }
-const char *CInferno::GetImpactParticleEffectName()
+const char *CInferno::GetImpactParticleEffectName_Impl()
 {
 	return "molotov_explosion";
 }
 
 //---------------------------------------------------------
-const char *CFireCrackerBlast::GetParticleEffectName()
+const char *CFireCrackerBlast::GetParticleEffectName_Impl()
 {
 	return "firework_crate_ground_effect";
 }
-const char *CFireCrackerBlast::GetImpactParticleEffectName()
+const char *CFireCrackerBlast::GetImpactParticleEffectName_Impl()
 {
 	return "firework_crate_explosion_01";
 }
@@ -1819,171 +1782,59 @@ class CItem;
 using namespace ::ks::reflect;
 
 //-----------------------------------------------------------------------------
-class CItemAmmo : public CItem
-{
-public:
-	DECLARE_CLASS( CItemAmmo, CItem );
-
-	bool MyTouch( CBasePlayer *pBasePlayer )
-	{
-		CCSPlayer *pPlayer = dynamic_cast< CCSPlayer* >( pBasePlayer );
-		if ( !pPlayer )
-		{
-			contract_assert( false );
-			return false;
-		}
-
-		int ammoIndex = GetCSAmmoDef()->Index( GetAmmoName() );
-		if ( ammoIndex < 0 )
-		{
-			contract_assert( false );
-			return false;
-		}
-
-		pPlayer->GiveAmmo( GetCSAmmoDef()->GetBuySize( ammoIndex ), ammoIndex );
-
-		return true;
-	}
-
-	virtual const char * GetAmmoName( void ) const { return nullptr; }
-};
 
 //-----------------------------------------------------------------------------
-class CItemAmmo50AE : public CItemAmmo
-{
-public:
-	DECLARE_CLASS( CItemAmmo50AE, CItemAmmo );
-	virtual const char * GetAmmoName( void ) const { return BULLET_PLAYER_50AE; }
-};
 
 LINK_ENTITY_TO_CLASS( ammo_50ae, CItemAmmo50AE );
 
 //-----------------------------------------------------------------------------
-class CItemAmmo762MM : public CItemAmmo
-{
-public:
-	DECLARE_CLASS( CItemAmmo762MM, CItemAmmo );
-	virtual const char * GetAmmoName( void ) const { return BULLET_PLAYER_762MM; }
-};
 
 LINK_ENTITY_TO_CLASS( ammo_762mm, CItemAmmo762MM );
 
 //-----------------------------------------------------------------------------
-class CItemAmmo556MM : public CItemAmmo
-{
-public:
-	DECLARE_CLASS( CItemAmmo556MM, CItemAmmo );
-	virtual const char * GetAmmoName( void ) const { return BULLET_PLAYER_556MM; }
-};
 
 LINK_ENTITY_TO_CLASS( ammo_556mm, CItemAmmo556MM );
 
-class CItemAmmo556MM_SMALL : public CItemAmmo
-{
-public:
-	DECLARE_CLASS( CItemAmmo556MM_SMALL, CItemAmmo );
-	virtual const char * GetAmmoName( void ) const { return BULLET_PLAYER_556MM_SMALL; }
-};
 
 LINK_ENTITY_TO_CLASS( ammo_556mm_small, CItemAmmo556MM_SMALL );
 
 //-----------------------------------------------------------------------------
-class CItemAmmo556MM_BOX : public CItemAmmo
-{
-public:
-	DECLARE_CLASS( CItemAmmo556MM_BOX, CItemAmmo );
-	virtual const char * GetAmmoName( void ) const { return BULLET_PLAYER_556MM_BOX; }
-};
 
 LINK_ENTITY_TO_CLASS( ammo_556mm_box, CItemAmmo556MM_BOX );
 
 //-----------------------------------------------------------------------------
-class CItemAmmo338MAG : public CItemAmmo
-{
-public:
-	DECLARE_CLASS( CItemAmmo338MAG, CItemAmmo );
-	virtual const char * GetAmmoName( void ) const { return BULLET_PLAYER_338MAG; }
-};
 
 LINK_ENTITY_TO_CLASS( ammo_338mag, CItemAmmo338MAG );
 
 //-----------------------------------------------------------------------------
-class CItemAmmo9MM : public CItemAmmo
-{
-public:
-	DECLARE_CLASS( CItemAmmo9MM, CItemAmmo );
-	virtual const char * GetAmmoName( void ) const { return BULLET_PLAYER_9MM; }
-};
 
 LINK_ENTITY_TO_CLASS( ammo_9mm, CItemAmmo9MM );
 
 //-----------------------------------------------------------------------------
-class CItemAmmoBuckshot : public CItemAmmo
-{
-public:
-	DECLARE_CLASS( CItemAmmoBuckshot, CItemAmmo );
-	virtual const char * GetAmmoName( void ) const { return BULLET_PLAYER_BUCKSHOT; }
-};
 
 LINK_ENTITY_TO_CLASS( ammo_buckshot, CItemAmmoBuckshot );
 
 //-----------------------------------------------------------------------------
-class CItemAmmo45ACP : public CItemAmmo
-{
-public:
-	DECLARE_CLASS( CItemAmmo45ACP, CItemAmmo );
-	virtual const char * GetAmmoName( void ) const { return BULLET_PLAYER_45ACP; }
-};
 
 LINK_ENTITY_TO_CLASS( ammo_45acp, CItemAmmo45ACP );
 
 //-----------------------------------------------------------------------------
-class CItemAmmo357SIG : public CItemAmmo
-{
-public:
-	DECLARE_CLASS( CItemAmmo357SIG, CItemAmmo );
-	virtual const char * GetAmmoName( void ) const { return BULLET_PLAYER_357SIG; }
-};
 
 LINK_ENTITY_TO_CLASS( ammo_357sig, CItemAmmo357SIG );
 
 //-----------------------------------------------------------------------------
-class CItemAmmo357SIG_P250 : public CItemAmmo
-{
-public:
-	DECLARE_CLASS( CItemAmmo357SIG_P250, CItemAmmo );
-	virtual const char * GetAmmoName( void ) const { return BULLET_PLAYER_357SIG_P250; }
-};
 
 LINK_ENTITY_TO_CLASS( ammo_357sig_p250, CItemAmmo357SIG_P250 );
 
 //-----------------------------------------------------------------------------
-class CItemAmmo357SIG_SMALL : public CItemAmmo
-{
-public:
-	DECLARE_CLASS( CItemAmmo357SIG_SMALL, CItemAmmo );
-	virtual const char * GetAmmoName( void ) const { return BULLET_PLAYER_357SIG_SMALL; }
-};
 
 LINK_ENTITY_TO_CLASS( ammo_357sig_small, CItemAmmo357SIG_SMALL );
 
 //-----------------------------------------------------------------------------
-class CItemAmmo357SIG_MIN : public CItemAmmo
-{
-public:
-	DECLARE_CLASS( CItemAmmo357SIG_MIN, CItemAmmo );
-	virtual const char * GetAmmoName( void ) const { return BULLET_PLAYER_357SIG_MIN; }
-};
 
 LINK_ENTITY_TO_CLASS( ammo_357sig_np_reserve, CItemAmmo357SIG_MIN );
 
 //-----------------------------------------------------------------------------
-class CItemAmmo57MM : public CItemAmmo
-{
-public:
-	DECLARE_CLASS( CItemAmmo57MM, CItemAmmo );
-	virtual const char * GetAmmoName( void ) const { return BULLET_PLAYER_57MM; }
-};
 
 LINK_ENTITY_TO_CLASS( ammo_57mm, CItemAmmo57MM );
 
@@ -1995,107 +1846,9 @@ class CItem;
 
 using namespace ::ks::reflect;
 
-class CItemAssaultSuit : public CItem
-{
-	public: void Spawn_Impl( void )
-	{ 
-		Precache( );
-		CItem::Spawn_Impl( );
-	}
-	private:
-	
-	public: void Precache_Impl( void )
-	{
-		PrecacheScriptSound( "BaseCombatCharacter.ItemPickup2" );
-	}
-	private:
-	
-	bool MyTouch( CBasePlayer *pBasePlayer )
-	{
-		CCSPlayer *pPlayer = dynamic_cast< CCSPlayer* >( pBasePlayer );
-		if ( !pPlayer )
-		{
-			contract_assert( false );
-			return false;
-		}
-
-		pPlayer->m_bHasHelmet = true;
-		pPlayer->SetArmorValue( 100 );
-		pPlayer->RecalculateCurrentEquipmentValue();
-
-		if ( pPlayer->IsAlive() )
-		{
-			CBroadcastRecipientFilter filter;
-
-			if (pPlayer->GetTeamNumber() == TEAM_CT)
-			{
-				// Play the CT Suit sound
-				EmitSound(filter, entindex(), "Player.EquipArmor_CT");
-
-			}
-			else
-			{
-				// Play the T Suit sound
-				EmitSound(filter, entindex(), "Player.EquipArmor_T");
-			}
-
-			//EmitSound( filter, entindex(), "BaseCombatCharacter.ItemPickup2" );
-		}
-
-		return true;		
-	}
-};
 
 LINK_ENTITY_TO_CLASS( item_assaultsuit, CItemAssaultSuit );
 
-class CItemHeavyAssaultSuit : public CItemAssaultSuit
-{
-// 	void Spawn( void )
-// 	{
-// 		Precache();
-// 		CItem::Spawn();
-// 	}
-
-// 	void Precache( void )
-// 	{
-// 		PrecacheScriptSound( "BaseCombatCharacter.ItemPickup2" );
-// 	}
-
-	bool MyTouch( CBasePlayer *pBasePlayer )
-	{
-		CCSPlayer *pPlayer = dynamic_cast< CCSPlayer* >( pBasePlayer );
-		if ( !pPlayer )
-		{
-			contract_assert( false );
-			return false;
-		}
-
-		pPlayer->m_bHasHelmet = true;
-		pPlayer->SetArmorValue( 200 );
-		pPlayer->RecalculateCurrentEquipmentValue();
-		pPlayer->m_bHasHeavyArmor = true;
-
-		if ( pPlayer->IsAlive() )
-		{
-			CBroadcastRecipientFilter filter;
-
-			if (pPlayer->GetTeamNumber() == TEAM_CT)
-			{
-				// Play the CT Suit sound
-				pPlayer->EmitSound("Player.EquipArmor_CT");
-
-			}
-			else
-			{
-				// Play the T Suit sound
-				pPlayer->EmitSound("Player.EquipArmor_T");
-			}
-			//EmitSound( filter, entindex(), "BaseCombatCharacter.ItemPickup2" );
-		}
-
-		return true;
-	}
-};
 
 LINK_ENTITY_TO_CLASS( item_heavyassaultsuit, CItemHeavyAssaultSuit );
 
@@ -2107,24 +1860,10 @@ using namespace ::ks::reflect;
 
 // Purpose: Defuser kit that drops from counter-strike CTS
 
-class CItemDefuser : public CItem
-{
-public:
-	DECLARE_CLASS( CItemDefuser, CItem );
-	
-	CItemDefuser();
-	~CItemDefuser();
-
-	void	Spawn_Impl( void );
-	void	Precache_Impl( void );
-	void	DefuserTouch( CBaseEntity *pOther );
-	void	ActivateThink( void );
-	
-};
 
 LINK_ENTITY_TO_CLASS( item_defuser, CItemDefuser );
 LINK_ENTITY_TO_CLASS_ALIAS( item_cutters, CItemDefuser );
-PRECACHE_REGISTER(item_defuser);
+PRECACHE_REGISTER( SERVERGLOBAL, item_defuser );
 
 Vector g_vecDefuserPosition = vec3_origin;
 CBaseEntity* g_pDefuserEntity = nullptr;
@@ -2245,7 +1984,7 @@ IMPLEMENT_NETWORKCLASS_ALIASED( Item_Healthshot, DT_Item_Healthshot )
 IMPLEMENT_REFLECT_TABLE( CItem_Healthshot, DT_Item_Healthshot );
 
 LINK_ENTITY_TO_CLASS_ALIASED( weapon_healthshot, Item_Healthshot );
-PRECACHE_WEAPON_REGISTER( weapon_healthshot );
+PRECACHE_REGISTER( SERVERGLOBAL, weapon_healthshot );
 
 // #ifndef CLIENT_DLL
 // BEGIN_DATADESC( CItem_Healthshot )
@@ -2254,7 +1993,7 @@ PRECACHE_WEAPON_REGISTER( weapon_healthshot );
 
 ConVar healthshot_health( side_registry(), "healthshot_health", "50", FCVAR_CHEAT | FCVAR_REPLICATED );
 
-void CItem_Healthshot::WeaponIdle()
+void CItem_Healthshot::WeaponIdle_Impl()
 {
 	if (m_flTimeWeaponIdle > gpGlobals->curtime)
 		return;
@@ -2271,7 +2010,7 @@ void CItem_Healthshot::Precache_Impl( void )
 	BaseClass::Precache_Impl();
 }
 
-bool CItem_Healthshot::CanPrimaryAttack( void )
+bool CItem_Healthshot::CanPrimaryAttack_Impl( void )
 {
 	CCSPlayer *pPlayer = ToCSPlayer( GetPlayerOwner() );
 	if ( pPlayer == nullptr )
@@ -2280,7 +2019,7 @@ bool CItem_Healthshot::CanPrimaryAttack( void )
 	return CanUseOnSelf( pPlayer );
 }
 
-bool CItem_Healthshot::CanUseOnSelf( CCSPlayer *pPlayer )	
+bool CItem_Healthshot::CanUseOnSelf_Impl( CCSPlayer *pPlayer )	
 { 
 	if ( !pPlayer )
 		return false;
@@ -2340,14 +2079,14 @@ void CItem_Healthshot::DropHealthshot( void )
 }
 
 //--------------------------------------------------------------------------------------------------------
-void CItem_Healthshot::OnStartUse( CCSPlayer *pPlayer )
+void CItem_Healthshot::OnStartUse_Impl( CCSPlayer *pPlayer )
 {
 	SetWeaponIdleTime( gpGlobals->curtime + 20 ); // don't fidget for a bit
-	BaseClass::OnStartUse( pPlayer );
+	BaseClass::OnStartUse_Impl( pPlayer );
 }
 
 //--------------------------------------------------------------------------------------------------------
-void CItem_Healthshot::CompleteUse( CCSPlayer *pPlayer )
+void CItem_Healthshot::CompleteUse_Impl( CCSPlayer *pPlayer )
 {
 	pPlayer->OnHealthshotUsed();
 
@@ -2364,10 +2103,10 @@ void CItem_Healthshot::CompleteUse( CCSPlayer *pPlayer )
 // 		gameeventmanager->FireEvent( event );
 // 	}
 
-	BaseClass::CompleteUse( pPlayer );
+	BaseClass::CompleteUse_Impl( pPlayer );
 }
 
-float CItem_Healthshot::GetUseTimerDuration( void )
+float CItem_Healthshot::GetUseTimerDuration_Impl( void )
 {
 	return HEALTHSHOT_INJECT_TIME;
 }
@@ -2378,56 +2117,6 @@ class CItem;
 
 using namespace ::ks::reflect;
 
-class CItemKevlar : public CItem
-{
-public:
-
-	DECLARE_CLASS( CItemKevlar, CItem );
-
-	void Spawn_Impl( void )
-	{ 
-		Precache( );
-		BaseClass::Spawn_Impl( );
-	}
-	
-	void Precache_Impl( void )
-	{
-		PrecacheScriptSound( "BaseCombatCharacter.ItemPickup2" );
-	}
-	
-	bool MyTouch( CBasePlayer *pBasePlayer )
-	{
-		CCSPlayer *pPlayer = dynamic_cast< CCSPlayer* >( pBasePlayer );
-		if ( !pPlayer )
-		{
-			contract_assert( false );
-			return false;
-		}
-		
-		pPlayer->SetArmorValue( 100 );
-		pPlayer->RecalculateCurrentEquipmentValue();
-
-		if ( pPlayer->IsAlive() )
-		{
-			CBroadcastRecipientFilter filter;
-			if (pPlayer->GetTeamNumber() == TEAM_CT)
-			{
-				// Play the CT Suit sound
-				EmitSound(filter, entindex(), "Player.EquipArmor_CT");
-
-			}
-			else
-			{
-				// Play the T Suit sound
-				EmitSound(filter, entindex(), "Player.EquipArmor_T");
-			}
-
-			//EmitSound( filter, entindex(), "BaseCombatCharacter.ItemPickup2" );
-		}
-
-		return true;
-	}
-};
 
 LINK_ENTITY_TO_CLASS( item_kevlar, CItemKevlar );
 
@@ -2437,56 +2126,6 @@ class CItem;
 
 using namespace ::ks::reflect;
 
-class CItemNvgs : public CItem
-{
-public:
-
-	DECLARE_CLASS( CItemNvgs, CItem );
-
-	void Spawn_Impl( void )
-	{ 
-		Precache( );
-		BaseClass::Spawn_Impl( );
-	}
-	
-	void Precache_Impl( void )
-	{
-		PrecacheScriptSound( "BaseCombatCharacter.ItemPickup2" );
-	}
-	
-	bool MyTouch( CBasePlayer *pBasePlayer )
-	{
-		CCSPlayer *pPlayer = dynamic_cast< CCSPlayer* >( pBasePlayer );
-		if ( !pPlayer )
-		{
-			contract_assert( false );
-			return false;
-		}
-
-		pPlayer->m_bHasNightVision = true;
-
-		if ( pPlayer->IsAlive() )
-		{
-			CBroadcastRecipientFilter filter;
-
-			if (pPlayer->GetTeamNumber() == TEAM_CT)
-			{
-				// Play the CT Suit sound
-				EmitSound(filter, entindex(), "Player.EquipArmor_CT");
-
-			}
-			else
-			{
-				// Play the T Suit sound
-				EmitSound(filter, entindex(), "Player.EquipArmor_T");
-			}
-
-			//EmitSound( filter, entindex(), "BaseCombatCharacter.ItemPickup2" );
-		}
-
-		return true;
-	}
-};
 
 LINK_ENTITY_TO_CLASS( item_nvgs, CItemNvgs );
 
@@ -2577,7 +2216,7 @@ inline constexpr const char *MOLOTOV_MODEL = "models/Weapons/w_eq_molotov_droppe
 inline constexpr const char *INCGREN_MODEL = "models/Weapons/w_eq_incendiarygrenade_dropped.mdl";
 
 LINK_ENTITY_TO_CLASS( molotov_projectile, CMolotovProjectile );
-PRECACHE_REGISTER( molotov_projectile );
+PRECACHE_REGISTER( SERVERGLOBAL, molotov_projectile );
 
 IMPLEMENT_REFLECT_DATAMAP( CMolotovProjectile )
 
@@ -2749,7 +2388,7 @@ void CMolotovProjectile::BounceTouch( CBaseEntity *other )
 	}
 }
 
-void CMolotovProjectile::BounceSound( void )
+void CMolotovProjectile::BounceSound_Impl( void )
 {
 	if ( m_bIsIncGrenade )
 		EmitSound( "IncGrenade.Bounce" );
@@ -2787,7 +2426,7 @@ void CMolotovProjectile::DetonateThink( void )
 	TheBots->SetGrenadeRadius( this, 0.0f );
 }
 
-void CMolotovProjectile::Detonate( void )
+void CMolotovProjectile::Detonate_Impl( void )
 {
 	//BaseClass::Detonate();
 
@@ -2896,7 +2535,7 @@ void Pickup_ForcePlayerToDropThisObject( CBaseEntity *pTarget )
 
 void Pickup_OnPhysGunDrop( CBaseEntity *pDroppedObject, CBasePlayer *pPlayer, PhysGunDrop_t Reason )
 {
-	IPlayerPickupVPhysics *pPickup = dynamic_cast<IPlayerPickupVPhysics *>(pDroppedObject);
+	IPlayerPickupVPhysics *pPickup = mixin_cast<IPlayerPickupVPhysics>(pDroppedObject);
 	if ( pPickup )
 	{
 		pPickup->OnPhysGunDrop( pPlayer, Reason );
@@ -2905,7 +2544,7 @@ void Pickup_OnPhysGunDrop( CBaseEntity *pDroppedObject, CBasePlayer *pPlayer, Ph
 
 void Pickup_OnPhysGunPickup( CBaseEntity *pPickedUpObject, CBasePlayer *pPlayer, PhysGunPickup_t reason )
 {
-	IPlayerPickupVPhysics *pPickup = dynamic_cast<IPlayerPickupVPhysics *>(pPickedUpObject);
+	IPlayerPickupVPhysics *pPickup = mixin_cast<IPlayerPickupVPhysics>(pPickedUpObject);
 	if ( pPickup )
 	{
 		pPickup->OnPhysGunPickup( pPlayer, reason );
@@ -2925,7 +2564,7 @@ void Pickup_OnPhysGunPickup( CBaseEntity *pPickedUpObject, CBasePlayer *pPlayer,
 
 bool Pickup_OnAttemptPhysGunPickup( CBaseEntity *pPickedUpObject, CBasePlayer *pPlayer, PhysGunPickup_t reason )
 {
-	IPlayerPickupVPhysics *pPickup = dynamic_cast<IPlayerPickupVPhysics *>(pPickedUpObject);
+	IPlayerPickupVPhysics *pPickup = mixin_cast<IPlayerPickupVPhysics>(pPickedUpObject);
 	if ( pPickup )
 	{
 		return pPickup->OnAttemptPhysGunPickup( pPlayer, reason );
@@ -2935,7 +2574,7 @@ bool Pickup_OnAttemptPhysGunPickup( CBaseEntity *pPickedUpObject, CBasePlayer *p
 
 CBaseEntity	*Pickup_OnFailedPhysGunPickup( CBaseEntity *pPickedUpObject, Vector vPhysgunPos )
 {
-	IPlayerPickupVPhysics *pPickup = dynamic_cast<IPlayerPickupVPhysics *>(pPickedUpObject);
+	IPlayerPickupVPhysics *pPickup = mixin_cast<IPlayerPickupVPhysics>(pPickedUpObject);
 	if ( pPickup )
 	{
 		return pPickup->OnFailedPhysGunPickup( vPhysgunPos );
@@ -2946,7 +2585,7 @@ CBaseEntity	*Pickup_OnFailedPhysGunPickup( CBaseEntity *pPickedUpObject, Vector 
 
 bool Pickup_GetPreferredCarryAngles( CBaseEntity *pObject, CBasePlayer *pPlayer, matrix3x4_t &localToWorld, QAngle &outputAnglesWorldSpace )
 {
-	IPlayerPickupVPhysics *pPickup = dynamic_cast<IPlayerPickupVPhysics *>(pObject);
+	IPlayerPickupVPhysics *pPickup = mixin_cast<IPlayerPickupVPhysics>(pObject);
 	if ( pPickup )
 	{
 		if ( pPickup->HasPreferredCarryAnglesForPlayer( pPlayer ) )
@@ -2960,7 +2599,7 @@ bool Pickup_GetPreferredCarryAngles( CBaseEntity *pObject, CBasePlayer *pPlayer,
 
 bool Pickup_ForcePhysGunOpen( CBaseEntity *pObject, CBasePlayer *pPlayer )
 {
-	IPlayerPickupVPhysics *pPickup = dynamic_cast<IPlayerPickupVPhysics *>(pObject);
+	IPlayerPickupVPhysics *pPickup = mixin_cast<IPlayerPickupVPhysics>(pObject);
 	if ( pPickup )
 	{
 		return pPickup->ForcePhysgunOpen( pPlayer );
@@ -2970,7 +2609,7 @@ bool Pickup_ForcePhysGunOpen( CBaseEntity *pObject, CBasePlayer *pPlayer )
 
 AngularImpulse Pickup_PhysGunLaunchAngularImpulse( CBaseEntity *pObject, PhysGunForce_t reason )
 {
-	IPlayerPickupVPhysics *pPickup = dynamic_cast<IPlayerPickupVPhysics *>(pObject);
+	IPlayerPickupVPhysics *pPickup = mixin_cast<IPlayerPickupVPhysics>(pObject);
 	if ( pPickup != nullptr && pPickup->ShouldPuntUseLaunchForces( reason ) )
 	{
 		return pPickup->PhysGunLaunchAngularImpulse();
@@ -3003,7 +2642,7 @@ Vector Pickup_PhysGunLaunchVelocity( CBaseEntity *pObject, const Vector &vecForw
 	}
 
 	// Call the pickup entity's callback
-	IPlayerPickupVPhysics *pPickup = dynamic_cast<IPlayerPickupVPhysics *>(pObject);
+	IPlayerPickupVPhysics *pPickup = mixin_cast<IPlayerPickupVPhysics>(pObject);
 	if ( pPickup != nullptr && pPickup->ShouldPuntUseLaunchForces( reason ) )
 		return pPickup->PhysGunLaunchVelocity( vecForward, pPhysicsObject->GetMass() );
 
@@ -3013,7 +2652,7 @@ Vector Pickup_PhysGunLaunchVelocity( CBaseEntity *pObject, const Vector &vecForw
 
 bool Pickup_ShouldPuntUseLaunchForces( CBaseEntity *pObject, PhysGunForce_t reason )
 {
-	IPlayerPickupVPhysics *pPickup = dynamic_cast<IPlayerPickupVPhysics *>(pObject);
+	IPlayerPickupVPhysics *pPickup = mixin_cast<IPlayerPickupVPhysics>(pObject);
 	if ( pPickup )
 	{
 		return pPickup->ShouldPuntUseLaunchForces( reason );
@@ -3087,4 +2726,54 @@ void CPointHidingSpot::PostActivateSetupThink()
 
 		SetContextThink( nullptr, TICK_NEVER_THINK, g_pszPostActivateSetupThink );
 	}
+}
+
+
+CBuyZone::~CBuyZone() = default;
+CItemAmmo::~CItemAmmo() = default;
+CItemAmmo50AE::~CItemAmmo50AE() = default;
+CItemAmmo762MM::~CItemAmmo762MM() = default;
+CItemAmmo556MM::~CItemAmmo556MM() = default;
+CItemAmmo556MM_SMALL::~CItemAmmo556MM_SMALL() = default;
+CItemAmmo556MM_BOX::~CItemAmmo556MM_BOX() = default;
+CItemAmmo338MAG::~CItemAmmo338MAG() = default;
+CItemAmmo9MM::~CItemAmmo9MM() = default;
+CItemAmmoBuckshot::~CItemAmmoBuckshot() = default;
+CItemAmmo45ACP::~CItemAmmo45ACP() = default;
+CItemAmmo357SIG::~CItemAmmo357SIG() = default;
+CItemAmmo357SIG_P250::~CItemAmmo357SIG_P250() = default;
+CItemAmmo357SIG_SMALL::~CItemAmmo357SIG_SMALL() = default;
+CItemAmmo357SIG_MIN::~CItemAmmo357SIG_MIN() = default;
+CItemAmmo57MM::~CItemAmmo57MM() = default;
+CItemAssaultSuit::~CItemAssaultSuit() = default;
+CItemHeavyAssaultSuit::~CItemHeavyAssaultSuit() = default;
+CItemKevlar::~CItemKevlar() = default;
+CItemNvgs::~CItemNvgs() = default;
+
+CTraceFilterNoPlayersAndFlashbangPassableAnims::~CTraceFilterNoPlayersAndFlashbangPassableAnims() = default;
+
+CTraceFilterNoPlayersAndFlashbangPassableAnims::CTraceFilterNoPlayersAndFlashbangPassableAnims( const IHandleEntity *passentity, int collisionGroup) : CTraceFilterNoPlayers( passentity, collisionGroup )
+{
+}
+
+bool CTraceFilterNoPlayersAndFlashbangPassableAnims::ShouldHitEntity( IHandleEntity *pHandleEntity, int contentsMask )
+{
+	CBaseEntity *pEnt = EntityFromEntityHandle( pHandleEntity );
+	if ( pEnt )
+	{
+		CBaseAnimating *pAnimating = entity_cast< CBaseAnimating >( pEnt );
+		if ( pAnimating )
+		{
+			// look for the flashbang passable animtag
+			float flFlashbangPassable = pAnimating->GetAnySequenceAnimTag( pAnimating->GetSequence(), ANIMTAG_FLASHBANG_PASSABLE, -1 );
+			if ( flFlashbangPassable != -1 )
+				return false; // model animation is tagged to allow flashbangs through
+		}
+
+		// Weapons don't block flashbangs
+		if ( entity_cast< CWeaponCSBase >( pEnt ) || entity_cast< CBaseGrenade >( pEnt ) )
+			return false;
+	}
+
+	return CTraceFilterNoPlayers::ShouldHitEntity( pHandleEntity, contentsMask );
 }

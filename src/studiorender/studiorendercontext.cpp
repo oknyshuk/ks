@@ -2,6 +2,7 @@
 // Copyright (c) 1996-2008 Valve Corporation
 
 import std;
+import std.compat;
 import ks.core.basetypes;
 import ks.core.dbg;
 import ks.core.memalloc;
@@ -20,7 +21,6 @@ import ks.math.vector;
 import ks.math.vector4d;
 import ks.math.vmatrix;
 import ks.platform;
-import ks.simd;
 import ks.tier1.convar;
 import ks.tier1.envelope;
 import ks.tier1.iappsystem;
@@ -36,7 +36,8 @@ import ks.tier1.vector_ops;
 import ks.vstdlib.callqueue;
 import ks.vstdlib.jobthread;
 #include "studiorendercontext.h"
-#include "appframework/apptiers.h"
+#include "datacache/imdlcache.h"
+import ks.tier1.convar;
 #include "optimize.h"
 #include "materialsystem/imaterialvar.h"
 #include "materialsystem/imesh.h"
@@ -132,15 +133,15 @@ static float s_pZeroFlexWeights[MAXSTUDIOFLEXDESC];
 //-----------------------------------------------------------------------------
 // Singleton instance
 //-----------------------------------------------------------------------------
-IStudioDataCache *g_pStudioDataCache = nullptr;
-static CStudioRenderContext s_StudioRenderContext;
-static InterfaceReg s_Reg_CStudioRenderContext_IStudioRender( []() -> void * { return static_cast<IStudioRender *>( &s_StudioRenderContext ); }, STUDIO_RENDER_INTERFACE_VERSION );;
+static IStudioRender s_StudioRenderContext;
+IStudioRender *g_pStudioRender = &s_StudioRenderContext;
+IStudioRender *studiorender = &s_StudioRenderContext;
 
 
 //-----------------------------------------------------------------------------
 // Constructor, destructor
 //-----------------------------------------------------------------------------
-CStudioRenderContext::CStudioRenderContext()
+IStudioRender::IStudioRender()
 {
 	// Initialize render context
 	for ( int i = 0; i < MAX_MAT_OVERRIDES; i++ )
@@ -165,7 +166,7 @@ CStudioRenderContext::CStudioRenderContext()
 	}
 }
 
-CStudioRenderContext::~CStudioRenderContext()
+IStudioRender::~IStudioRender()
 {
 }
 
@@ -173,49 +174,31 @@ CStudioRenderContext::~CStudioRenderContext()
 //-----------------------------------------------------------------------------
 // Connect, disconnect
 //-----------------------------------------------------------------------------
-bool CStudioRenderContext::Connect( CreateInterfaceFn factory )
+bool IStudioRender::Connect()
 {
-	if ( !AppSystemTier3Connect( factory ) )
-		return false;
-
-	g_pStudioDataCache = ( IStudioDataCache * )factory( STUDIO_DATA_CACHE_INTERFACE_VERSION, nullptr );
-	if ( !g_pMaterialSystem || !g_pMaterialSystemHardwareConfig || !g_pStudioDataCache )
+	if ( !g_pMaterialSystem || !g_pMaterialSystemHardwareConfig || !g_pMDLCache )
 	{
 		Msg("StudioRender failed to connect to a required system\n" );
 	}
 
-	return ( g_pMaterialSystem && g_pMaterialSystemHardwareConfig && g_pStudioDataCache );
+	return ( g_pMaterialSystem && g_pMaterialSystemHardwareConfig && g_pMDLCache );
 }
 
-void CStudioRenderContext::Disconnect()
+void IStudioRender::Disconnect()
 {
-	g_pStudioDataCache = nullptr;
-	AppSystemTier3Disconnect();
 }
 
 
-//-----------------------------------------------------------------------------
-// Here's where systems can access other interfaces implemented by this object
-// Returns NULL if it doesn't implement the requested interface
-//-----------------------------------------------------------------------------
-void *CStudioRenderContext::QueryInterface( const char *pInterfaceName )
-{
-	// Loading the studiorender DLL mounts *all* interfaces
-	CreateInterfaceFn factory = Sys_GetFactoryThis();	// This silly construction is necessary
-	return factory( pInterfaceName, nullptr );				// to prevent the LTCG compiler from crashing.
-}
 
 
 //-----------------------------------------------------------------------------
 // Init, shutdown
 //-----------------------------------------------------------------------------
-InitReturnVal_t CStudioRenderContext::Init()
+InitReturnVal_t IStudioRender::Init()
 {
 	MathLib_Init( 2.2f, 2.2f, 0.0f, 2.0f );
 
-	InitReturnVal_t nRetVal = AppSystemTier1Init();
-	if ( nRetVal != INIT_OK )
-		return nRetVal;
+	ConVar_Register();
 
 	if( !g_pMaterialSystem || !g_pMaterialSystemHardwareConfig )
 		return INIT_FAILED;
@@ -223,17 +206,17 @@ InitReturnVal_t CStudioRenderContext::Init()
 	return g_pStudioRenderImp->Init();
 }
 
-void CStudioRenderContext::Shutdown( void )
+void IStudioRender::Shutdown( void )
 {
 	g_pStudioRenderImp->Shutdown();
-	AppSystemTier1Shutdown();
+	ConVar_Unregister();
 }
 
 
 //-----------------------------------------------------------------------------
 // Determines material flags
 //-----------------------------------------------------------------------------
-void CStudioRenderContext::ComputeMaterialFlags( studiohdr_t *phdr, IMaterial *pMaterial )
+void IStudioRender::ComputeMaterialFlags( studiohdr_t *phdr, IMaterial *pMaterial )
 {
 	// requesting info forces the initial material precache (and its build out)
 	if ( pMaterial->UsesEnvCubemap() )
@@ -316,7 +299,7 @@ static const char *GetTextureName( studiohdr_t *phdr, OptimizedModel::FileHeader
 //-----------------------------------------------------------------------------
 // Loads materials associated with a particular LOD of a model
 //-----------------------------------------------------------------------------
-void CStudioRenderContext::LoadMaterials( studiohdr_t *phdr, 
+void IStudioRender::LoadMaterials( studiohdr_t *phdr, 
 	OptimizedModel::FileHeader_t *pVtxHeader, studioloddata_t &lodData, int lodID )
 {
 	typedef IMaterial *IMaterialPtr;
@@ -456,7 +439,7 @@ static int ComputeTotalFlexCount( mstudiomodel_t *pModel )
 //-----------------------------------------------------------------------------
 // Count deltas affecting a particular stripgroup
 //-----------------------------------------------------------------------------
-int CStudioRenderContext::CountDeltaFlexedStripGroups( mstudiomodel_t *pModel, OptimizedModel::ModelLODHeader_t *pVtxLOD )
+int IStudioRender::CountDeltaFlexedStripGroups( mstudiomodel_t *pModel, OptimizedModel::ModelLODHeader_t *pVtxLOD )
 {
 	int nFlexedStripGroupCount = 0;
 	for ( int k = 0; k < pModel->nummeshes; ++k )
@@ -478,7 +461,7 @@ int CStudioRenderContext::CountDeltaFlexedStripGroups( mstudiomodel_t *pModel, O
 //-----------------------------------------------------------------------------
 // Count vertices affected by deltas in a particular strip group
 //-----------------------------------------------------------------------------
-int CStudioRenderContext::CountFlexedVertices( mstudiomesh_t* pMesh, OptimizedModel::StripGroupHeader_t* pStripGroup )
+int IStudioRender::CountFlexedVertices( mstudiomesh_t* pMesh, OptimizedModel::StripGroupHeader_t* pStripGroup )
 {
 	ks::ScratchArena<> scratch;
 	if ( !pMesh->numflexes )
@@ -531,7 +514,7 @@ static int SortVertCount( const void *arg1, const void *arg2 )
 
 constexpr auto MIN_HWMORPH_FLEX_COUNT = 200;
 
-void CStudioRenderContext::DetermineHWMorphing( mstudiomodel_t *pModel, OptimizedModel::ModelLODHeader_t *pVtxLOD )
+void IStudioRender::DetermineHWMorphing( mstudiomodel_t *pModel, OptimizedModel::ModelLODHeader_t *pVtxLOD )
 {
 	ks::ScratchArena<> scratch;
 	if ( !g_pMaterialSystemHardwareConfig->HasFastVertexTextures() )
@@ -632,7 +615,7 @@ static float* GetTexcoord1(const mstudio_meshvertexdata_t * vertData, int idx)
 //-----------------------------------------------------------------------------
 // Adds a vertex to the meshbuilder.  Returns false if boneweights did not sum to 1.0
 //-----------------------------------------------------------------------------
-template <VertexCompressionType_t T> bool CStudioRenderContext::R_AddVertexToMesh( const char *pModelName, bool bNeedsTangentSpace, CMeshBuilder& meshBuilder, 
+template <VertexCompressionType_t T> bool IStudioRender::R_AddVertexToMesh( const char *pModelName, bool bNeedsTangentSpace, CMeshBuilder& meshBuilder, 
 	OptimizedModel::Vertex_t* pVertex, mstudiomesh_t* pMesh, const mstudio_meshvertexdata_t *vertData, bool hwSkin, bool bExtraUV )
 {
 	bool bOK = true;
@@ -843,7 +826,7 @@ inline const mstudio_meshvertexdata_t * GetFatVertexData( mstudiomesh_t * pMesh,
 //-----------------------------------------------------------------------------
 // Builds the group
 //-----------------------------------------------------------------------------
-void CStudioRenderContext::R_StudioBuildMeshGroup(	const char *pModelName, bool bNeedsTangentSpace, studioloddata_t *pStudioLodData,
+void IStudioRender::R_StudioBuildMeshGroup(	const char *pModelName, bool bNeedsTangentSpace, studioloddata_t *pStudioLodData,
 										   studiomeshgroup_t* pMeshGroup, OptimizedModel::StripGroupHeader_t *pStripGroup, mstudiomesh_t* pMesh,
 										   studiohdr_t *pStudioHdr, VertexFormat_t vertexFormat, VertexStreamSpec_t *pStreamSpec )
 {
@@ -946,7 +929,7 @@ void CStudioRenderContext::R_StudioBuildMeshGroup(	const char *pModelName, bool 
 //-----------------------------------------------------------------------------
 // Builds the group
 //-----------------------------------------------------------------------------
-void CStudioRenderContext::R_StudioBuildMorph( studiohdr_t *pStudioHdr, 
+void IStudioRender::R_StudioBuildMorph( studiohdr_t *pStudioHdr, 
 	studiomeshgroup_t* pMeshGroup, mstudiomesh_t* pMesh, 
 	OptimizedModel::StripGroupHeader_t *pStripGroup )
 {
@@ -1028,7 +1011,7 @@ void CStudioRenderContext::R_StudioBuildMorph( studiohdr_t *pStudioHdr,
 //-----------------------------------------------------------------------------
 // Builds the strip data
 //-----------------------------------------------------------------------------
-void CStudioRenderContext::R_StudioBuildMeshStrips( studiomeshgroup_t* pMeshGroup,
+void IStudioRender::R_StudioBuildMeshStrips( studiomeshgroup_t* pMeshGroup,
 											OptimizedModel::StripGroupHeader_t *pStripGroup )
 {
 	// FIXME: This is bogus
@@ -1074,7 +1057,7 @@ void CStudioRenderContext::R_StudioBuildMeshStrips( studiomeshgroup_t* pMeshGrou
 //-----------------------------------------------------------------------------
 // Determine the max. number of bone weights used by a stripgroup
 //-----------------------------------------------------------------------------
-int CStudioRenderContext::GetNumBoneWeights( const OptimizedModel::StripGroupHeader_t *pGroup )
+int IStudioRender::GetNumBoneWeights( const OptimizedModel::StripGroupHeader_t *pGroup )
 {
 	int nBoneWeightsMax = 0;
 
@@ -1092,7 +1075,7 @@ int CStudioRenderContext::GetNumBoneWeights( const OptimizedModel::StripGroupHea
 // Bypasses the homogeneous model vertex format in favor of the actual format.
 // Ideally matches 1:1 the shader's data requirements without any bloat.
 //-----------------------------------------------------------------------------
-VertexFormat_t CStudioRenderContext::CalculateVertexFormat( const studiohdr_t *pStudioHdr, const studioloddata_t *pStudioLodData,
+VertexFormat_t IStudioRender::CalculateVertexFormat( const studiohdr_t *pStudioHdr, const studioloddata_t *pStudioLodData,
 															const mstudiomesh_t* pMesh, OptimizedModel::StripGroupHeader_t *pGroup, bool bIsHwSkinned )
 {
 	bool bSkinnedMesh = ( pStudioHdr->numbones > 1 );
@@ -1150,7 +1133,7 @@ VertexFormat_t CStudioRenderContext::CalculateVertexFormat( const studiohdr_t *p
 			}
 		}
 
-		// FIXME: re-enable this test, fix it to work and see how much memory we save (Q: why is this different to CStudioRenderContext::MeshNeedsTangentSpace ?)
+		// FIXME: re-enable this test, fix it to work and see how much memory we save (Q: why is this different to IStudioRender::MeshNeedsTangentSpace ?)
 		/*if ( !bBumpmapping && pMaterial->NeedsTangentSpace() )
 		{
 			bool bFound = false;
@@ -1207,7 +1190,7 @@ VertexFormat_t CStudioRenderContext::CalculateVertexFormat( const studiohdr_t *p
 //-----------------------------------------------------------------------------
 // Determine whether a mesh needs additional non-standard streams
 //-----------------------------------------------------------------------------
-VertexStreamSpec_t *CStudioRenderContext::CalculateStreamSpec(	const studiohdr_t *pStudioHdr, const studioloddata_t *pStudioLodData,
+VertexStreamSpec_t *IStudioRender::CalculateStreamSpec(	const studiohdr_t *pStudioHdr, const studioloddata_t *pStudioLodData,
 															  const mstudiomesh_t* pMesh, OptimizedModel::StripGroupHeader_t *pGroup, bool bIsHwSkinned, VertexFormat_t *pVertexFormat )
 {
 	// TODO: this code needs to test whether (a) this mesh requires an extra UV coord (e.g. this is a static prop with a lightmap)
@@ -1228,7 +1211,7 @@ VertexStreamSpec_t *CStudioRenderContext::CalculateStreamSpec(	const studiohdr_t
 	return nullptr;
 }
 
-bool CStudioRenderContext::MeshNeedsTangentSpace( studiohdr_t *pStudioHdr, studioloddata_t *pStudioLodData, mstudiomesh_t* pMesh )
+bool IStudioRender::MeshNeedsTangentSpace( studiohdr_t *pStudioHdr, studioloddata_t *pStudioLodData, mstudiomesh_t* pMesh )
 {
 	// iterate each skin table
 	if( !pStudioHdr || !pStudioHdr->pSkinref( 0 ) || !pStudioHdr->numskinfamilies )
@@ -1257,7 +1240,7 @@ bool CStudioRenderContext::MeshNeedsTangentSpace( studiohdr_t *pStudioHdr, studi
 //-----------------------------------------------------------------------------
 // Creates a single mesh
 //-----------------------------------------------------------------------------
-void CStudioRenderContext::R_StudioCreateSingleMesh( studiohdr_t *pStudioHdr, studioloddata_t *pStudioLodData,
+void IStudioRender::R_StudioCreateSingleMesh( studiohdr_t *pStudioHdr, studioloddata_t *pStudioLodData,
 											 mstudiomesh_t* pMesh, OptimizedModel::MeshHeader_t* pVtxMesh, int numBones, 
 											 studiomeshdata_t* pMeshData, int *pColorMeshID )
 {
@@ -1332,7 +1315,7 @@ void CStudioRenderContext::R_StudioCreateSingleMesh( studiohdr_t *pStudioHdr, st
 //-----------------------------------------------------------------------------
 // Creates static meshes
 //-----------------------------------------------------------------------------
-void CStudioRenderContext::R_StudioCreateStaticMeshes( studiohdr_t *pStudioHdr, 
+void IStudioRender::R_StudioCreateStaticMeshes( studiohdr_t *pStudioHdr, 
 	OptimizedModel::FileHeader_t *pVtxHdr, studiohwdata_t *pStudioHWData, int nLodID, int *pColorMeshID )
 {
 	int i, j, k;
@@ -1403,7 +1386,7 @@ void CStudioRenderContext::R_StudioCreateStaticMeshes( studiohdr_t *pStudioHdr,
 //-----------------------------------------------------------------------------
 // Destroys static meshes
 //-----------------------------------------------------------------------------
-void CStudioRenderContext::R_StudioDestroyStaticMeshes( int numStudioMeshes, studiomeshdata_t **ppStudioMeshes )
+void IStudioRender::R_StudioDestroyStaticMeshes( int numStudioMeshes, studiomeshdata_t **ppStudioMeshes )
 {
 	if( !*ppStudioMeshes)
 		return;
@@ -1479,7 +1462,7 @@ void CStudioRenderContext::R_StudioDestroyStaticMeshes( int numStudioMeshes, stu
 //-----------------------------------------------------------------------------
 // Builds the decal bone remap for a particular mesh
 //-----------------------------------------------------------------------------
-void CStudioRenderContext::BuildDecalBoneMap( studiohdr_t *pStudioHdr, int *pUsedBones, int *pBoneRemap, int *pMaxBoneCount, mstudiomesh_t* pMesh, OptimizedModel::StripGroupHeader_t* pStripGroup )
+void IStudioRender::BuildDecalBoneMap( studiohdr_t *pStudioHdr, int *pUsedBones, int *pBoneRemap, int *pMaxBoneCount, mstudiomesh_t* pMesh, OptimizedModel::StripGroupHeader_t* pStripGroup )
 {
 	const mstudio_meshvertexdata_t *pVertData = GetFatVertexData( pMesh, pStudioHdr );
 	contract_assert( pVertData );
@@ -1517,7 +1500,7 @@ void CStudioRenderContext::BuildDecalBoneMap( studiohdr_t *pStudioHdr, int *pUse
 // For this to work, we have to hope that the total # of bones used by
 // hw flexed verts is < than the max possible for the dx level we're running under
 //-----------------------------------------------------------------------------
-void CStudioRenderContext::ComputeHWMorphDecalBoneRemap( studiohdr_t *pStudioHdr, OptimizedModel::FileHeader_t *pVtxHdr, studiohwdata_t *pStudioHWData, int nLOD )
+void IStudioRender::ComputeHWMorphDecalBoneRemap( studiohdr_t *pStudioHdr, OptimizedModel::FileHeader_t *pVtxHdr, studiohwdata_t *pStudioHWData, int nLOD )
 {
 	ks::ScratchArena<> scratch;
 	if ( pStudioHdr->numbones == 0 )
@@ -1588,14 +1571,14 @@ void CStudioRenderContext::ComputeHWMorphDecalBoneRemap( studiohdr_t *pStudioHdr
 const vertexFileHeader_t * mstudiomodel_t::CacheVertexData( void *pModelData )
 {
 	// make requested data resident
-	return g_pStudioDataCache->CacheVertexData( (studiohdr_t *)pModelData );
+	return g_pMDLCache->CacheVertexData( (studiohdr_t *)pModelData );
 }
 
 
 //-----------------------------------------------------------------------------
 // Loads, unloads models
 //-----------------------------------------------------------------------------
-bool CStudioRenderContext::LoadModel( studiohdr_t *pStudioHdr, void *pVtxBuffer, studiohwdata_t *pStudioHWData )
+bool IStudioRender::LoadModel( studiohdr_t *pStudioHdr, void *pVtxBuffer, studiohwdata_t *pStudioHWData )
 {
 	int	i;
 	int	j;
@@ -1675,7 +1658,7 @@ bool CStudioRenderContext::LoadModel( studiohdr_t *pStudioHdr, void *pVtxBuffer,
 }
 
 
-void CStudioRenderContext::UnloadModel( studiohwdata_t *pHardwareData )
+void IStudioRender::UnloadModel( studiohwdata_t *pHardwareData )
 {
 	int i;
 	for ( i = pHardwareData->m_RootLOD; i < pHardwareData->m_NumLODs; i++ )
@@ -1713,14 +1696,14 @@ void CStudioRenderContext::UnloadModel( studiohwdata_t *pHardwareData )
 //-----------------------------------------------------------------------------
 // Refresh the studiohdr since it was lost...
 //-----------------------------------------------------------------------------
-void CStudioRenderContext::RefreshStudioHdr( studiohdr_t* pStudioHdr, studiohwdata_t* pHardwareData )
+void IStudioRender::RefreshStudioHdr( studiohdr_t* pStudioHdr, studiohwdata_t* pHardwareData )
 {
 }
 
 //-----------------------------------------------------------------------------
 // Set the eye view target
 //-----------------------------------------------------------------------------
-void CStudioRenderContext::SetEyeViewTarget( const studiohdr_t *pStudioHdr, int nBodyIndex, const Vector& viewtarget )
+void IStudioRender::SetEyeViewTarget( const studiohdr_t *pStudioHdr, int nBodyIndex, const Vector& viewtarget )
 {
 	VectorCopy( viewtarget, m_RC.m_ViewTarget );
 }
@@ -1739,12 +1722,12 @@ static TableVector s_pAmbientLightDir[6] =
 	{  0,  0, -1 }, 
 };
 
-int CStudioRenderContext::GetNumAmbientLightSamples()
+int IStudioRender::GetNumAmbientLightSamples()
 {
 	return 6;
 }
 
-const Vector *CStudioRenderContext::GetAmbientLightDirections()
+const Vector *IStudioRender::GetAmbientLightDirections()
 {
 	return (const Vector*)s_pAmbientLightDir;
 }
@@ -1753,17 +1736,17 @@ const Vector *CStudioRenderContext::GetAmbientLightDirections()
 //-----------------------------------------------------------------------------
 // Methods related to LOD
 //-----------------------------------------------------------------------------
-int CStudioRenderContext::GetNumLODs( const studiohwdata_t &hardwareData ) const
+int IStudioRender::GetNumLODs( const studiohwdata_t &hardwareData ) const
 {
 	return hardwareData.m_NumLODs;
 }
 
-float CStudioRenderContext::GetLODSwitchValue( const studiohwdata_t &hardwareData, int nLOD ) const
+float IStudioRender::GetLODSwitchValue( const studiohwdata_t &hardwareData, int nLOD ) const
 {
 	return hardwareData.m_pLODs[nLOD].m_SwitchPoint;
 }
 
-void CStudioRenderContext::SetLODSwitchValue( studiohwdata_t &hardwareData, int nLOD, float flSwitchValue )
+void IStudioRender::SetLODSwitchValue( studiohwdata_t &hardwareData, int nLOD, float flSwitchValue )
 {
 	// NOTE: This must block the hardware thread since it reads this data.
 	// This method is only used in tools, though.
@@ -1777,7 +1760,7 @@ void CStudioRenderContext::SetLODSwitchValue( studiohwdata_t &hardwareData, int 
 // Returns the first n materials. The studiohdr material list is the superset
 // for all lods.
 //-----------------------------------------------------------------------------
-int CStudioRenderContext::GetMaterialList( studiohdr_t *pStudioHdr, int count, IMaterial** ppMaterials )
+int IStudioRender::GetMaterialList( studiohdr_t *pStudioHdr, int count, IMaterial** ppMaterials )
 {
 	contract_assert( pStudioHdr );
 
@@ -1847,7 +1830,7 @@ int CStudioRenderContext::GetMaterialList( studiohdr_t *pStudioHdr, int count, I
 }
 
 
-int CStudioRenderContext::GetMaterialListFromBodyAndSkin( MDLHandle_t studio, int nSkin, int nBody, int nCountOutputMaterials, IMaterial** ppOutputMaterials )
+int IStudioRender::GetMaterialListFromBodyAndSkin( MDLHandle_t studio, int nSkin, int nBody, int nCountOutputMaterials, IMaterial** ppOutputMaterials )
 {
 	int found = 0;
 
@@ -1905,7 +1888,7 @@ int CStudioRenderContext::GetMaterialListFromBodyAndSkin( MDLHandle_t studio, in
 //-----------------------------------------------------------------------------
 // Returns perf stats about a particular model
 //-----------------------------------------------------------------------------
-void CStudioRenderContext::GetPerfStats( DrawModelResults_t *pResults, const DrawModelInfo_t &info, ks::text_writer *pSpewBuf ) const
+void IStudioRender::GetPerfStats( DrawModelResults_t *pResults, const DrawModelInfo_t &info, ks::text_writer *pSpewBuf ) const
 {
 	pResults->m_ActualTriCount = pResults->m_TextureMemoryBytes = 0;
 	pResults->m_Materials.clear();
@@ -2057,7 +2040,7 @@ void CStudioRenderContext::GetPerfStats( DrawModelResults_t *pResults, const Dra
 // HW morphing is now disabled on all platforms, because we've slammed the MORPH dynamic combo to [0..0] in CS:GO to save memory and get GL SM3 mode working (and it doesn't seem to get enabled with mat_queue_mode disabled, which is what we care about anyway).
 static ConVar r_hwmorph( "r_hwmorph", "0", FCVAR_CHEAT, "", true, 0, true, 0, nullptr );
 
-void CStudioRenderContext::BeginFrame( void )
+void IStudioRender::BeginFrame( void )
 {
 	// Cache a few values here so I don't have to in software inner loops:
 	contract_assert( g_pMaterialSystemHardwareConfig );
@@ -2082,7 +2065,7 @@ void CStudioRenderContext::BeginFrame( void )
 	}
 }
 
-void CStudioRenderContext::EndFrame( void )
+void IStudioRender::EndFrame( void )
 {
 	// Tell CStudioRender the frame is done:
 	CMatRenderContextPtr pRenderContext( g_pMaterialSystem );
@@ -2099,12 +2082,12 @@ void CStudioRenderContext::EndFrame( void )
 //-----------------------------------------------------------------------------
 // Methods related to config
 //-----------------------------------------------------------------------------
-void CStudioRenderContext::UpdateConfig( const StudioRenderConfig_t& config )
+void IStudioRender::UpdateConfig( const StudioRenderConfig_t& config )
 {
 	std::memcpy( &m_RC.m_Config, &config, sizeof( StudioRenderConfig_t ) );
 }
 
-void CStudioRenderContext::GetCurrentConfig( StudioRenderConfig_t& config )
+void IStudioRender::GetCurrentConfig( StudioRenderConfig_t& config )
 {
 	std::memcpy( &config, &m_RC.m_Config, sizeof( StudioRenderConfig_t ) );
 }
@@ -2113,7 +2096,7 @@ void CStudioRenderContext::GetCurrentConfig( StudioRenderConfig_t& config )
 //-----------------------------------------------------------------------------
 // Material overrides
 //-----------------------------------------------------------------------------
-void CStudioRenderContext::ForcedMaterialOverride( IMaterial *newMaterial, OverrideType_t nOverrideType, int nMaterialIndex )
+void IStudioRender::ForcedMaterialOverride( IMaterial *newMaterial, OverrideType_t nOverrideType, int nMaterialIndex )
 {
 	if ( nOverrideType == OVERRIDE_SELECTIVE )
 	{
@@ -2138,7 +2121,7 @@ void CStudioRenderContext::ForcedMaterialOverride( IMaterial *newMaterial, Overr
 	}
 }
 
-bool CStudioRenderContext::IsForcedMaterialOverride()
+bool IStudioRender::IsForcedMaterialOverride()
 {
 	return ( m_RC.m_pForcedMaterial[ 0 ] || ( m_RC.m_nForcedMaterialType == OVERRIDE_DEPTH_WRITE ) || ( m_RC.m_nForcedMaterialType == OVERRIDE_SSAO_DEPTH_WRITE ) );
 }
@@ -2147,7 +2130,7 @@ bool CStudioRenderContext::IsForcedMaterialOverride()
 //-----------------------------------------------------------------------------
 // Sets the view state
 //-----------------------------------------------------------------------------
-void CStudioRenderContext::SetViewState( const Vector& viewOrigin, 
+void IStudioRender::SetViewState( const Vector& viewOrigin, 
 	const Vector& viewRight, const Vector& viewUp, const Vector& viewPlaneNormal )
 {
 	VectorCopy( viewOrigin, m_RC.m_ViewOrigin );
@@ -2160,7 +2143,7 @@ void CStudioRenderContext::SetViewState( const Vector& viewOrigin,
 //-----------------------------------------------------------------------------
 // Sets lighting state
 //-----------------------------------------------------------------------------
-void CStudioRenderContext::SetAmbientLightColors( const Vector *pColors )
+void IStudioRender::SetAmbientLightColors( const Vector *pColors )
 {
 	for( int i = 0; i < 6; i++ )
 	{
@@ -2174,7 +2157,7 @@ void CStudioRenderContext::SetAmbientLightColors( const Vector *pColors )
 	pRenderContext->SetAmbientLightCube( m_RC.m_LightBoxColors );
 }
 
-void CStudioRenderContext::SetAmbientLightColors( const Vector4D *pColors )
+void IStudioRender::SetAmbientLightColors( const Vector4D *pColors )
 {
 	std::memcpy( m_RC.m_LightBoxColors, pColors, 6 * sizeof(Vector4D) );
 
@@ -2184,7 +2167,7 @@ void CStudioRenderContext::SetAmbientLightColors( const Vector4D *pColors )
 	pRenderContext->SetAmbientLightCube( m_RC.m_LightBoxColors );
 }
 
-void CStudioRenderContext::SetLocalLights( int nLightCount, const LightDesc_t *pLights )
+void IStudioRender::SetLocalLights( int nLightCount, const LightDesc_t *pLights )
 {
 	m_RC.m_NumLocalLights = CopyLocalLightingState( MAXLOCALLIGHTS, m_RC.m_LocalLights, nLightCount, pLights );
 
@@ -2205,12 +2188,12 @@ void CStudioRenderContext::SetLocalLights( int nLightCount, const LightDesc_t *p
 //-----------------------------------------------------------------------------
 // Sets the color modulation
 //-----------------------------------------------------------------------------
-void CStudioRenderContext::SetColorModulation( const float* pColor )
+void IStudioRender::SetColorModulation( const float* pColor )
 {
 	VectorCopy( pColor, m_RC.m_ColorMod );
 }
 
-void CStudioRenderContext::SetAlphaModulation( float alpha )
+void IStudioRender::SetAlphaModulation( float alpha )
 {
 	m_RC.m_AlphaMod = alpha;
 }
@@ -2225,7 +2208,7 @@ static ConVar r_randomflex( "r_randomflex", "0", FCVAR_CHEAT );
 //-----------------------------------------------------------------------------
 // This will generate random flex data that has a specified # of non-zero values
 //-----------------------------------------------------------------------------
-void CStudioRenderContext::GenerateRandomFlexWeights( int nWeightCount, float* pWeights, float *pDelayedWeights )
+void IStudioRender::GenerateRandomFlexWeights( int nWeightCount, float* pWeights, float *pDelayedWeights )
 {
 	ks::ScratchArena<> scratch;
 	int nRandomFlex = r_randomflex.GetInt();
@@ -2271,7 +2254,7 @@ void CStudioRenderContext::GenerateRandomFlexWeights( int nWeightCount, float* p
 //-----------------------------------------------------------------------------
 // Computes LOD
 //-----------------------------------------------------------------------------
-int CStudioRenderContext::ComputeRenderLOD( IMatRenderContext *pRenderContext, 
+int IStudioRender::ComputeRenderLOD( IMatRenderContext *pRenderContext, 
 	const DrawModelInfo_t& info, const Vector &origin, float *pMetric )
 {
 	int lod = info.m_Lod;
@@ -2307,7 +2290,7 @@ int CStudioRenderContext::ComputeRenderLOD( IMatRenderContext *pRenderContext,
 // It has the effect of ensuring the material vars are in the correct state
 // since material var sets generated by the proxy bind are queued.
 //-----------------------------------------------------------------------------
-void CStudioRenderContext::InvokeBindProxies( IMatRenderContext *pRenderContext, ICallQueue *pCallQueue, const DrawModelInfo_t &info )
+void IStudioRender::InvokeBindProxies( IMatRenderContext *pRenderContext, ICallQueue *pCallQueue, const DrawModelInfo_t &info )
 {
 	ks::ScratchArena<> scratch;
 	bool bSelectiveOverride = ( m_RC.m_nForcedMaterialType == OVERRIDE_SELECTIVE );
@@ -2379,7 +2362,7 @@ void CStudioRenderContext::InvokeBindProxies( IMatRenderContext *pRenderContext,
 //-----------------------------------------------------------------------------
 // Draws a model
 //-----------------------------------------------------------------------------
-void CStudioRenderContext::DrawModel( DrawModelResults_t *pResults, const DrawModelInfo_t& info, 
+void IStudioRender::DrawModel( DrawModelResults_t *pResults, const DrawModelInfo_t& info, 
 	matrix3x4_t *pBoneToWorld, float *pFlexWeights, float *pFlexDelayedWeights, const Vector &origin, int flags )
 {
 	// Set to zero in case we don't render anything.
@@ -2479,7 +2462,7 @@ void CStudioRenderContext::DrawModel( DrawModelResults_t *pResults, const DrawMo
 //-----------------------------------------------------------------------------
 // Draws a model array
 //-----------------------------------------------------------------------------
-void CStudioRenderContext::DrawModelArray( const StudioModelArrayInfo_t &drawInfo,
+void IStudioRender::DrawModelArray( const StudioModelArrayInfo_t &drawInfo,
 	int nCount, StudioArrayInstanceData_t *pInstanceData, int nInstanceStride, int nFlags )
 {
 	CMatRenderContextPtr pRenderContext( g_pMaterialSystem );
@@ -2532,7 +2515,7 @@ void CStudioRenderContext::DrawModelArray( const StudioModelArrayInfo_t &drawInf
 	}
 }
 
-void CStudioRenderContext::DrawModelArray( const StudioModelArrayInfo2_t &drawInfo, int nCount, StudioArrayData_t *pArrayData, int nInstanceStride, int nFlags )
+void IStudioRender::DrawModelArray( const StudioModelArrayInfo2_t &drawInfo, int nCount, StudioArrayData_t *pArrayData, int nInstanceStride, int nFlags )
 {
 	CMatRenderContextPtr pRenderContext( g_pMaterialSystem );
 
@@ -2575,7 +2558,7 @@ void CStudioRenderContext::DrawModelArray( const StudioModelArrayInfo2_t &drawIn
 	}
 }
 
-void CStudioRenderContext::DrawModelShadowArray( int nCount, StudioArrayData_t *pShadowData, int nInstanceStride, int nFlags )
+void IStudioRender::DrawModelShadowArray( int nCount, StudioArrayData_t *pShadowData, int nInstanceStride, int nFlags )
 {
 	CMatRenderContextPtr pRenderContext( g_pMaterialSystem );
 
@@ -2622,7 +2605,7 @@ void CStudioRenderContext::DrawModelShadowArray( int nCount, StudioArrayData_t *
 //-----------------------------------------------------------------------------
 // Methods related to rendering static props
 //-----------------------------------------------------------------------------
-void CStudioRenderContext::DrawModelStaticProp( const DrawModelInfo_t& info, const matrix3x4_t &modelToWorld, int flags )
+void IStudioRender::DrawModelStaticProp( const DrawModelInfo_t& info, const matrix3x4_t &modelToWorld, int flags )
 {
 	if ( info.m_Lod < info.m_pHardwareData->m_RootLOD )
 	{
@@ -2642,7 +2625,7 @@ void CStudioRenderContext::DrawModelStaticProp( const DrawModelInfo_t& info, con
 	}
 }
 
-void CStudioRenderContext::DrawModelArrayStaticProp( const DrawModelInfo_t& info, int nInstanceCount, const MeshInstanceData_t *pInstanceData, ColorMeshInfo_t **pColorMeshes )
+void IStudioRender::DrawModelArrayStaticProp( const DrawModelInfo_t& info, int nInstanceCount, const MeshInstanceData_t *pInstanceData, ColorMeshInfo_t **pColorMeshes )
 {
 	if ( info.m_Lod < info.m_pHardwareData->m_RootLOD )
 	{
@@ -2675,17 +2658,17 @@ void CStudioRenderContext::DrawModelArrayStaticProp( const DrawModelInfo_t& info
 	}
 }
 
-void CStudioRenderContext::DrawStaticPropDecals( const DrawModelInfo_t &info, const matrix3x4_t &modelToWorld )
+void IStudioRender::DrawStaticPropDecals( const DrawModelInfo_t &info, const matrix3x4_t &modelToWorld )
 {
 	QUEUE_STUDIORENDER_CALL( DrawStaticPropDecals, CStudioRender, g_pStudioRenderImp, info, m_RC, modelToWorld );
 }
 
-void CStudioRenderContext::DrawStaticPropShadows( const DrawModelInfo_t &info, const matrix3x4_t &modelToWorld, int flags )
+void IStudioRender::DrawStaticPropShadows( const DrawModelInfo_t &info, const matrix3x4_t &modelToWorld, int flags )
 {
 	QUEUE_STUDIORENDER_CALL( DrawStaticPropShadows, CStudioRender, g_pStudioRenderImp, info, m_RC, modelToWorld, flags );
 }
 
-void CStudioRenderContext::GatherRenderedFaceInfo( IStudioRender::FaceInfoCallbackFunc_t pFunc )
+void IStudioRender::GatherRenderedFaceInfo( IStudioRender::FaceInfoCallbackFunc_t pFunc )
 {
 	QUEUE_STUDIORENDER_CALL( GatherRenderedFaceInfo, CStudioRender, g_pStudioRenderImp, pFunc );
 }
@@ -2693,7 +2676,7 @@ void CStudioRenderContext::GatherRenderedFaceInfo( IStudioRender::FaceInfoCallba
 //-----------------------------------------------------------------------------
 // Methods related to shadows
 //-----------------------------------------------------------------------------
-void CStudioRenderContext::AddShadow( IMaterial* pMaterial, void* pProxyData, 
+void IStudioRender::AddShadow( IMaterial* pMaterial, void* pProxyData, 
 	FlashlightState_t *pFlashlightState, VMatrix *pWorldToTexture, ITexture *pFlashlightDepthTexture )
 {
 	CMatRenderContextPtr pRenderContext( g_pMaterialSystem );
@@ -2710,7 +2693,7 @@ void CStudioRenderContext::AddShadow( IMaterial* pMaterial, void* pProxyData,
 		contract_assert( pProxyData == nullptr );
 		if ( pProxyData != nullptr )
 		{
-			Warning( "Cannot call CStudioRenderContext::AddShadows w/ proxies in queued mode!\n" );
+			Warning( "Cannot call IStudioRender::AddShadows w/ proxies in queued mode!\n" );
 			return;
 		}
 
@@ -2721,7 +2704,7 @@ void CStudioRenderContext::AddShadow( IMaterial* pMaterial, void* pProxyData,
 	}
 }
 
-void CStudioRenderContext::ClearAllShadows()
+void IStudioRender::ClearAllShadows()
 {
 	QUEUE_STUDIORENDER_CALL( ClearAllShadows, CStudioRender, g_pStudioRenderImp );
 }
@@ -2730,12 +2713,12 @@ void CStudioRenderContext::ClearAllShadows()
 //-----------------------------------------------------------------------------
 // Methods related to decals
 //-----------------------------------------------------------------------------
-void CStudioRenderContext::DestroyDecalList( StudioDecalHandle_t handle )
+void IStudioRender::DestroyDecalList( StudioDecalHandle_t handle )
 {
 	QUEUE_STUDIORENDER_CALL( DestroyDecalList, CStudioRender, g_pStudioRenderImp, handle );
 }
 
-void CStudioRenderContext::AddDecal( StudioDecalHandle_t handle, studiohdr_t *pStudioHdr, 
+void IStudioRender::AddDecal( StudioDecalHandle_t handle, studiohdr_t *pStudioHdr, 
 	matrix3x4_t *pBoneToWorld, const Ray_t& ray, const Vector& decalUp, 
 	IMaterial* pDecalMaterial, float radius, int body, bool noPokethru, int maxLODToDecal, void *pvProxyUserData, int nAdditionalDecalFlags )
 {
@@ -2747,7 +2730,12 @@ void CStudioRenderContext::AddDecal( StudioDecalHandle_t handle, studiohdr_t *pS
 }
 
 
-//-----------------------------------------------------------------------------
-// The IStudioRender members forward to CStudioRenderContext
-//-----------------------------------------------------------------------------
-#include "facade/istudiorender.inl"
+StudioDecalHandle_t IStudioRender::CreateDecalList( studiohwdata_t *pHardwareData )
+{
+	return g_pStudioRenderImp->CreateDecalList( pHardwareData );
+}
+
+int IStudioRender::ComputeModelLod( studiohwdata_t *pHardwareData, float flUnitSphereSize, float *pMetric )
+{
+	return ComputeModelLODAndMetric( pHardwareData, flUnitSphereSize, pMetric );
+}

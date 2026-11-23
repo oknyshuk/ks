@@ -3,11 +3,8 @@
 
 module;
 #include <stdarg.h>
-#include <string.h>
 #include <wchar.h>
 #include <stddef.h>
-#include <stdlib.h>
-#include <math.h>
 #include "usermessages_schema.h"
 #include "cdll_client_int.h"
 #include "cdll_int.h"
@@ -27,14 +24,20 @@ module;
 #include "te_effect_dispatch.h"
 #include "reflect_recvtable.h"
 module ks.client;
+import :gamesystem_kinds;
+import :tempent_kinds;
+import :hud;
 
+
+import :entity_kinds;
+import :hud_kinds;
 import std;
+import std.compat;
 import ks.core.color;
 import ks.core.dbg;
 import ks.core.platform;
 import ks.game.in_buttons;
 import ks.platform;
-import ks.simd;
 import ks.tier1.convar;
 import ks.tier1.fixed_pool;
 import ks.tier1.iconvar;
@@ -44,22 +47,40 @@ import ks.tier1.reflect_wirevar;
 import ks.tier1.registry;
 import ks.tier1.strtools;
 import ks.tier1.vector_ops;
-import :props;
-import :baseanimatedtextureproxy;
-import :iinput;
-import :sharedvar;
-import :util;
-import :particlemgr;
-import :cstrike15.cs_player;
+import :animating;
+import :brush;
+import :clientmode;
+import :combat_character;
+import :core_types;
+import :cstrike15.gamerules;
+import :cstrike15.hud;
+import :cstrike15.player;
+import :cstrike15.stats;
+import :cstrike15.weapons;
+import :effects;
+import :entity;
+import :entity_core;
+import :entity_handle;
+import :entity_list;
+import :env_lighting;
+import :flex;
+import :game_system;
+import :gamerules;
+import :hud_core;
+import :particles;
+import :player;
+import :reflect_fields;
+import :render;
+import :shared_defs;
+import :vscript_glue;
+import :weapon_info;
+import :cstrike15.RocketUI.rkconsole;
 import :precache;
-import :baseentity;
 import ks.game.shareddefs;
 import :achievements_and_stats_interface;
 import :cstrike15.cs_player_shared;
-import :cstrike15.cs_shareddefs;
 import :econ.econ_item_schema_minimal;
 import ks.game.gamemovement;
-import :noopanimcontroller;
 import ks.tier1.exprevaluator;
 import ks.tier1.map_ops;
 import ks.core.vprof;
@@ -185,7 +206,7 @@ void CHudElement::InitCHudElementAfterConstruction( const char* pElementName )
 //-----------------------------------------------------------------------------
 // Purpose: Remove this hud element from the global list in CHUD
 //-----------------------------------------------------------------------------
-CHudElement::~CHudElement()
+CHudElement::~CHudElement() noexcept
 {
 	if ( m_bNeedsRemove )
 	{
@@ -201,7 +222,7 @@ void CHudElement::SetHud( CHud *pHud )
 //-----------------------------------------------------------------------------
 // Purpose: 
 //-----------------------------------------------------------------------------
-void CHudElement::SetActive( bool bActive )
+void CHudElement::SetActive_Impl( bool bActive )
 {
 	m_bActive = bActive;
 }
@@ -242,7 +263,7 @@ bool CHudElement::GetIgnoreGlobalHudDisable( void )
 //-----------------------------------------------------------------------------
 // Purpose: 
 //-----------------------------------------------------------------------------
-bool CHudElement::ShouldDraw( void )
+bool CHudElement::ShouldDraw_Impl( void )
 {
 	bool bShouldDraw = m_pHud && !m_pHud->IsHidden( m_iHiddenBits );
 	if ( bShouldDraw )
@@ -433,7 +454,9 @@ void CHud::Shutdown( void )
 	int iMax = std::ssize( GetHudList() );
 	for ( int i = iMax-1; i >= 0; i-- )
 	{
-		delete GetHudList()[i];
+		// as the class of its kind: ~CHudElement is not virtual
+		CHudElement *pElement = GetHudList()[i];
+		HudKinds::destroy( pElement, pElement->m_HudKind );
 	}
 	GetHudList().clear();
 
@@ -478,7 +501,7 @@ void CHud::LevelShutdown( void )
 //-----------------------------------------------------------------------------
 // Purpose: cleans up memory allocated for m_rg* arrays
 //-----------------------------------------------------------------------------
-CHud::~CHud()
+CHud::~CHud() noexcept
 {
 }
 
@@ -892,7 +915,7 @@ CHudIcons::CHudIcons() :
 {
 }
 
-CHudIcons::~CHudIcons()
+CHudIcons::~CHudIcons() noexcept
 {
 	for ( auto &[name, tex] : m_Icons )
 	{
@@ -1242,16 +1265,16 @@ CBaseHudChat::CBaseHudChat( const char *pElementName )
 	m_iFilterFlags = cl_chatfilters.GetInt();
 }
 
-CBaseHudChat::~CBaseHudChat()
+CBaseHudChat::~CBaseHudChat() noexcept
 {
 	g_pHudChat = nullptr;
 }
 
-void CBaseHudChat::CreateChatInputLine( void )
+void CBaseHudChat::CreateChatInputLine_Impl( void )
 {
 }
 
-void CBaseHudChat::CreateChatLines( void )
+void CBaseHudChat::CreateChatLines_Impl( void )
 {
 }
 
@@ -1260,7 +1283,7 @@ CHudChatFilterPanel *CBaseHudChat::GetChatFilterPanel( void )
 	return m_pFilterPanel;
 }
 
-void CBaseHudChat::Reset( void )
+void CBaseHudChat::Reset_Impl( void )
 {
 	Clear();
 }
@@ -1270,7 +1293,7 @@ CHudChatHistory *CBaseHudChat::GetChatHistory( void )
 	return m_pChatHistory;
 }
 
-void CBaseHudChat::Init( void )
+void CBaseHudChat::Init_Impl( void )
 {
 	ListenForGameEvent( "hltv_chat" );
 }
@@ -1304,7 +1327,7 @@ bool CBaseHudChat::MsgFunc_SayText( const ks::net::CCSUsrMsg_SayText &msg )
 	return true;
 }
 
-int CBaseHudChat::GetFilterForString( const char *pString )
+int CBaseHudChat::GetFilterForString_Impl( const char *pString )
 {
 	if ( !V_stricmp( pString, "#HL_Name_Change" ) ) 
 	{
@@ -1317,7 +1340,7 @@ int CBaseHudChat::GetFilterForString( const char *pString )
 //-----------------------------------------------------------------------------
 // Purpose: Reads in a player's Chat text from the server
 //-----------------------------------------------------------------------------
-bool CBaseHudChat::MsgFunc_SayText2( const ks::net::CCSUsrMsg_SayText2 &msg )
+bool CBaseHudChat::MsgFunc_SayText2_Impl( const ks::net::CCSUsrMsg_SayText2 &msg )
 {
 	// Got message during connection
 	if ( !g_PR )
@@ -1379,7 +1402,7 @@ bool CBaseHudChat::MsgFunc_SayText2( const ks::net::CCSUsrMsg_SayText2 &msg )
 // any string that starts with the character '#' is a message name, and is used to look up the real message in titles.txt
 // the next ( optional) one to four strings are parameters for that string ( which can also be message names if they begin with '#')
 //-----------------------------------------------------------------------------
-bool CBaseHudChat::MsgFunc_TextMsg( const ks::net::CCSUsrMsg_TextMsg &msg )
+bool CBaseHudChat::MsgFunc_TextMsg_Impl( const ks::net::CCSUsrMsg_TextMsg &msg )
 {
 	char szString[2048] = {};
 	int msg_dest = msg.msg_dst;
@@ -1515,7 +1538,7 @@ void CBaseHudChat::MsgFunc_VoiceSubtitle( bf_read &msg )
 
 	CGameRules *pGameRules = GameRules();
 
-	CMultiplayRules *pMultiRules = dynamic_cast< CMultiplayRules * >( pGameRules );
+	CMultiplayRules *pMultiRules = ( pGameRules && GameSystemKinds::is_a< CMultiplayRules >( pGameRules->m_kind ) ) ? static_cast< CMultiplayRules * >( pGameRules ) : nullptr;
 
 	contract_assert( pMultiRules );
 
@@ -1563,7 +1586,7 @@ const char *CBaseHudChat::GetDisplayedSubtitlePlayerName( int clientIndex )
 //-----------------------------------------------------------------------------
 // Purpose: Allow inheriting classes to change this spacing behavior
 //-----------------------------------------------------------------------------
-int CBaseHudChat::GetChatInputOffset( void )
+int CBaseHudChat::GetChatInputOffset_Impl( void )
 {
 	return m_iFontHeight;
 }
@@ -1639,7 +1662,7 @@ void CBaseHudChat::SetFilterFlag( int iFilter )
 //-----------------------------------------------------------------------------
 // Purpose: 
 //-----------------------------------------------------------------------------
-Color CBaseHudChat::GetTextColorForClient( TextColor colorNum, int clientIndex )
+Color CBaseHudChat::GetTextColorForClient_Impl( TextColor colorNum, int clientIndex )
 {
 	Color c;
 	switch ( colorNum )
@@ -1670,7 +1693,7 @@ Color CBaseHudChat::GetDefaultTextColor( void )
 }
 
 //-----------------------------------------------------------------------------
-Color CBaseHudChat::GetClientColor( int clientIndex )
+Color CBaseHudChat::GetClientColor_Impl( int clientIndex )
 {
 	if ( clientIndex == 0 ) // console msg
 	{
@@ -1712,7 +1735,7 @@ void CBaseHudChat::Clear( void )
 // Purpose: 
 // Input  : *newmap - 
 //-----------------------------------------------------------------------------
-void CBaseHudChat::LevelInit( const char *newmap )
+void CBaseHudChat::LevelInitMap( const char *newmap )
 {
 	Clear();
 
@@ -1740,7 +1763,7 @@ void CBaseHudChat::LevelInit( const char *newmap )
 	}
 }
 
-void CBaseHudChat::LevelShutdown( void )
+void CBaseHudChat::LevelShutdown_Impl( void )
 {
 	Clear();
 }
@@ -1766,6 +1789,14 @@ void	CBaseHudChat::ChatPrintfW( int iPlayerIndex, int iFilter, const wchar_t *ws
 //-----------------------------------------------------------------------------
 void CBaseHudChat::ChatPrintf( int iPlayerIndex, int iFilter, const char *fmt, ... )
 {
+	va_list marker;
+	__builtin_va_start( marker, fmt );
+	ChatPrintfV( iPlayerIndex, iFilter, fmt, marker );
+	__builtin_va_end( marker );
+}
+
+void CBaseHudChat::ChatPrintfV_Impl( int iPlayerIndex, int iFilter, const char *fmt, va_list marker )
+{
 
 	if ( CDemoPlaybackParameters_t const *pParameters = engine->GetDemoPlaybackParameters() )
 	{
@@ -1773,12 +1804,9 @@ void CBaseHudChat::ChatPrintf( int iPlayerIndex, int iFilter, const char *fmt, .
 			return; // cannot print potentially personal details
 	}
 
-	va_list marker;
 	char msg[4096];
 
-	__builtin_va_start( marker, fmt);
 	V_vsnprintf( msg, sizeof( msg), fmt, marker);
-	__builtin_va_end( marker);
 
 	// Strip any trailing '\n'
 	if ( strlen( msg ) > 0 && msg[ strlen( msg )-1 ] == '\n' )
@@ -1933,7 +1961,7 @@ ConVar locator_target_offset_y( side_registry(), "locator_target_offset_y", "-64
 
 //Precahce the effects
 
-PRECACHE_REGISTER_BEGIN( GLOBAL, PrecacheLocatorTarget )
+PRECACHE_REGISTER_BEGIN( CLIENTGLOBAL, PrecacheLocatorTarget )
 	PRECACHE( MATERIAL, "vgui/hud/icon_arrow_left" )
 	PRECACHE( MATERIAL, "vgui/hud/icon_arrow_right" )
 	PRECACHE( MATERIAL, "vgui/hud/icon_arrow_up" )
@@ -2818,10 +2846,12 @@ static void InvokePerFrameMethod( PerFrameGameSystemFunc_t f, char const *timed 
 
 static bool s_bSystemsInitted = false; 
 
+// List of all installed Game systems.
+// Intentionally never destroyed: game systems are statics in other TUs, and their destructors
+// call Remove(), which would otherwise touch a vector already destroyed at exit.
+static std::vector< IGameSystem* > &s_GameSystems = *new std::vector< IGameSystem* >;
 // List of all installed Game systems
-static std::vector< IGameSystem* > s_GameSystems;
-// List of all installed Game systems
-static std::vector< IGameSystemPerFrame* > s_GameSystemsPerFrame;
+static std::vector< IGameSystemPerFrame* > &s_GameSystemsPerFrame = *new std::vector< IGameSystemPerFrame* >;
 
 // The map name
 static char* s_pMapName = 0;
@@ -2837,6 +2867,7 @@ static	CAutoGameSystem *s_pSystemList = nullptr;
 CAutoGameSystem::CAutoGameSystem( char const *name ) :
 	m_pszName( name )
 {
+	m_kind = GameSystemKindIds::kind_of< CAutoGameSystem >;
 	// If s_GameSystems hasn't been initted yet, then add ourselves to the global list
 	// because we don't know if the constructor for s_GameSystems has happened yet.
 	// Otherwise, we can add ourselves right into that list.
@@ -2859,6 +2890,7 @@ static	CAutoGameSystemPerFrame *s_pPerFrameSystemList = nullptr;
 CAutoGameSystemPerFrame::CAutoGameSystemPerFrame( char const *name ) :
 	m_pszName( name )
 {
+	m_kind = GameSystemKindIds::kind_of< CAutoGameSystemPerFrame >;
 	// If s_GameSystems hasn't been initted yet, then add ourselves to the global list
 	// because we don't know if the constructor for s_GameSystems has happened yet.
 	// Otherwise, we can add ourselves right into that list.
@@ -2876,7 +2908,7 @@ CAutoGameSystemPerFrame::CAutoGameSystemPerFrame( char const *name ) :
 //-----------------------------------------------------------------------------
 // destructor, cleans up automagically....
 //-----------------------------------------------------------------------------
-IGameSystem::~IGameSystem()
+IGameSystem::~IGameSystem() noexcept
 {
 	Remove( this );
 }
@@ -2884,9 +2916,106 @@ IGameSystem::~IGameSystem()
 //-----------------------------------------------------------------------------
 // destructor, cleans up automagically....
 //-----------------------------------------------------------------------------
-IGameSystemPerFrame::~IGameSystemPerFrame()
+IGameSystemPerFrame::~IGameSystemPerFrame() noexcept
 {
 	Remove( this );
+}
+
+// the former virtual methods of the game systems, dispatched over GameSystemKinds (gamesystem_kinds.cppm)
+char const * IGameSystem::Name()
+{
+	return GameSystemKinds::dispatch< ^^IGameSystem::Name_Impl >( this, m_kind );
+}
+
+bool IGameSystem::Init()
+{
+	return GameSystemKinds::dispatch< ^^IGameSystem::Init_Impl >( this, m_kind );
+}
+
+void IGameSystem::PostInit()
+{
+	return GameSystemKinds::dispatch< ^^IGameSystem::PostInit_Impl >( this, m_kind );
+}
+
+void IGameSystem::Shutdown()
+{
+	return GameSystemKinds::dispatch< ^^IGameSystem::Shutdown_Impl >( this, m_kind );
+}
+
+void IGameSystem::LevelInitPreEntity()
+{
+	return GameSystemKinds::dispatch< ^^IGameSystem::LevelInitPreEntity_Impl >( this, m_kind );
+}
+
+void IGameSystem::LevelInitPostEntity()
+{
+	return GameSystemKinds::dispatch< ^^IGameSystem::LevelInitPostEntity_Impl >( this, m_kind );
+}
+
+void IGameSystem::LevelShutdownPreEntity()
+{
+	return GameSystemKinds::dispatch< ^^IGameSystem::LevelShutdownPreEntity_Impl >( this, m_kind );
+}
+
+void IGameSystem::LevelShutdownPostEntity()
+{
+	return GameSystemKinds::dispatch< ^^IGameSystem::LevelShutdownPostEntity_Impl >( this, m_kind );
+}
+
+void IGameSystem::OnSave()
+{
+	return GameSystemKinds::dispatch< ^^IGameSystem::OnSave_Impl >( this, m_kind );
+}
+
+void IGameSystem::OnRestore()
+{
+	return GameSystemKinds::dispatch< ^^IGameSystem::OnRestore_Impl >( this, m_kind );
+}
+
+void IGameSystem::SafeRemoveIfDesired()
+{
+	return GameSystemKinds::dispatch< ^^IGameSystem::SafeRemoveIfDesired_Impl >( this, m_kind );
+}
+
+bool IGameSystem::IsPerFrame()
+{
+	return GameSystemKinds::dispatch< ^^IGameSystem::IsPerFrame_Impl >( this, m_kind );
+}
+
+void IGameSystemPerFrame::PreRender()
+{
+	GameSystemKinds::dispatch< ^^IGameSystemPerFrame::PreRender_Impl >( this, m_kind );
+}
+
+void IGameSystemPerFrame::Update( float frametime )
+{
+	GameSystemKinds::dispatch< ^^IGameSystemPerFrame::Update_Impl >( this, m_kind, frametime );
+}
+
+void IGameSystemPerFrame::PostRender()
+{
+	GameSystemKinds::dispatch< ^^IGameSystemPerFrame::PostRender_Impl >( this, m_kind );
+}
+
+IGameSystemPerFrame::IGameSystemPerFrame()
+{
+	m_kind = GameSystemKindIds::kind_of< IGameSystemPerFrame >;
+}
+
+// declared in :particlemgr and defaulted here, so importers never synthesize them (GCC 17 module bug)
+CBaseGameSystem::~CBaseGameSystem() noexcept = default;
+CBaseGameSystemPerFrame::~CBaseGameSystemPerFrame() noexcept = default;
+CAutoGameSystem::~CAutoGameSystem() noexcept = default;
+CAutoGameSystemPerFrame::~CAutoGameSystemPerFrame() noexcept = default;
+
+CBaseGameSystem::CBaseGameSystem()
+{
+	m_kind = GameSystemKindIds::kind_of< CBaseGameSystem >;
+}
+
+CBaseGameSystemPerFrame::CBaseGameSystemPerFrame()
+{
+	m_kind = GameSystemKindIds::kind_of< CBaseGameSystemPerFrame >;
 }
 
 //-----------------------------------------------------------------------------
@@ -2895,7 +3024,7 @@ IGameSystemPerFrame::~IGameSystemPerFrame()
 void IGameSystem::Add( IGameSystem* pSys )
 {
 	s_GameSystems.push_back( pSys );
-	if ( dynamic_cast< IGameSystemPerFrame * >( pSys ) != nullptr )
+	if ( GameSystemKinds::is_a< IGameSystemPerFrame >( pSys->m_kind ) )
 	{
 		s_GameSystemsPerFrame.push_back( static_cast< IGameSystemPerFrame * >( pSys ) );
 	}
@@ -2907,7 +3036,7 @@ void IGameSystem::Add( IGameSystem* pSys )
 void IGameSystem::Remove( IGameSystem* pSys )
 {
 	ks::erase_first( s_GameSystems, pSys );
-	if ( dynamic_cast< IGameSystemPerFrame * >( pSys ) != nullptr )
+	if ( GameSystemKinds::is_a< IGameSystemPerFrame >( pSys->m_kind ) )
 	{
 		ks::erase_first( s_GameSystemsPerFrame, static_cast< IGameSystemPerFrame * >( pSys ) );
 	}
@@ -3157,7 +3286,7 @@ class SimpleParticle;
 using namespace ::ks::reflect;
 
 //Precahce the effects
-PRECACHE_REGISTER_BEGIN( GLOBAL, PrecacheEffectImpacts )
+PRECACHE_REGISTER_BEGIN( CLIENTGLOBAL, PrecacheEffectImpacts )
 PRECACHE( MATERIAL, "effects/fleck_cement1" )
 PRECACHE( MATERIAL, "effects/fleck_cement2" )
 PRECACHE( MATERIAL, "effects/fleck_antlion1" )
@@ -3183,7 +3312,7 @@ PMaterialHandle g_Mat_Combine_Muzzleflash[3] = { nullptr, nullptr, nullptr };
 
 static ConVar fx_drawimpactdebris( side_registry(), "fx_drawimpactdebris", "1", FCVAR_DEVELOPMENTONLY, "Draw impact debris effects." );
 
-PRECACHE_REGISTER_BEGIN( GLOBAL, FX_CacheMaterialHandles )
+PRECACHE_REGISTER_BEGIN( CLIENTGLOBAL, FX_CacheMaterialHandles )
 
 	PRECACHE_INDEX( PARTICLE_MATERIAL, "effects/fleck_wood1", g_Mat_Fleck_Wood[0] )
 	PRECACHE_INDEX( PARTICLE_MATERIAL, "effects/fleck_wood2", g_Mat_Fleck_Wood[1] )
@@ -4022,27 +4151,6 @@ void FX_GaussExplosion( const Vector &pos, const Vector &dir, int type )
 	FX_ElectricSpark( pos, 1, 1, &vDir );
 }
 
-class CTEGaussExplosion : public CTEParticleSystem
-{
-	[[= ks::reflect::NetTable{ .name = "DT_TEGaussExplosion" } ]]
-	static constexpr bool ks_class = true;
-
-public:
-	DECLARE_CLASS( CTEGaussExplosion, CTEParticleSystem );
-	DECLARE_CLIENTCLASS();
-
-				CTEGaussExplosion();
-	virtual		~CTEGaussExplosion();
-
-public:
-	virtual void	PostDataUpdate( DataUpdateType_t updateType );
-	virtual	bool	ShouldDraw() { return true; }
-
-public:
-
-	[[= ks::reflect::Net{} ]] int			m_nType;
-	[[= ks::reflect::Net{} ]] Vector		m_vecDirection;
-};
 
 IMPLEMENT_REFLECT_CLIENTCLASS_EVENT( CTEGaussExplosion, DT_TEGaussExplosion, CTEGaussExplosion )
 
@@ -4054,7 +4162,7 @@ CTEGaussExplosion::CTEGaussExplosion()
 {
 }
 
-CTEGaussExplosion::~CTEGaussExplosion()
+CTEGaussExplosion::~CTEGaussExplosion() noexcept
 {
 }
 
@@ -4062,7 +4170,7 @@ CTEGaussExplosion::~CTEGaussExplosion()
 // Purpose: 
 // Input  : bNewEntity - whether or not to start a new entity
 //-----------------------------------------------------------------------------
-void CTEGaussExplosion::PostDataUpdate( DataUpdateType_t updateType )
+void CTEGaussExplosion::PostDataUpdate_Impl( DataUpdateType_t updateType )
 {
 	FX_GaussExplosion( m_vecOrigin, m_vecDirection, m_nType );
 }
@@ -4079,3 +4187,283 @@ void TE_GaussExplosion( IRecipientFilter& filter, float delay, const Vector &pos
 {
 	FX_GaussExplosion( pos, dir, type );
 }
+
+
+//-----------------------------------------------------------------------------
+// Dispatch of the former virtual methods of CHudElement, CBaseHudChat and CBaseHudWeaponSelection over
+// the closed set of HUD elements (HudKinds, hud_kinds.cppm): each M is a plain member that runs the M_Impl
+// nearest to the object's class (ks::closed_set::dispatch).
+//-----------------------------------------------------------------------------
+void CHudElement::Init(  )
+{
+	HudKinds::dispatch< ^^CHudElement::Init_Impl >( this, m_HudKind );
+}
+
+void CHudElement::VidInit(  )
+{
+	HudKinds::dispatch< ^^CHudElement::VidInit_Impl >( this, m_HudKind );
+}
+
+void CHudElement::LevelInit(  )
+{
+	HudKinds::dispatch< ^^CHudElement::LevelInit_Impl >( this, m_HudKind );
+}
+
+void CHudElement::LevelShutdown(  )
+{
+	HudKinds::dispatch< ^^CHudElement::LevelShutdown_Impl >( this, m_HudKind );
+}
+
+void CHudElement::Reset(  )
+{
+	HudKinds::dispatch< ^^CHudElement::Reset_Impl >( this, m_HudKind );
+}
+
+void CHudElement::ProcessInput(  )
+{
+	HudKinds::dispatch< ^^CHudElement::ProcessInput_Impl >( this, m_HudKind );
+}
+
+const char			* CHudElement::GetName(  ) const
+{
+	return HudKinds::dispatch< ^^CHudElement::GetName_Impl >( this, m_HudKind );
+}
+
+bool CHudElement::ShouldDraw(  )
+{
+	return HudKinds::dispatch< ^^CHudElement::ShouldDraw_Impl >( this, m_HudKind );
+}
+
+void CHudElement::SetActive( bool bActive )
+{
+	HudKinds::dispatch< ^^CHudElement::SetActive_Impl >( this, m_HudKind, bActive );
+}
+
+void CBaseHudChat::CreateChatInputLine(  )
+{
+	HudKinds::dispatch< ^^CBaseHudChat::CreateChatInputLine_Impl >( this, m_HudKind );
+}
+
+void CBaseHudChat::CreateChatLines(  )
+{
+	HudKinds::dispatch< ^^CBaseHudChat::CreateChatLines_Impl >( this, m_HudKind );
+}
+
+
+
+int CBaseHudChat::GetChatInputOffset(  )
+{
+	return HudKinds::dispatch< ^^CBaseHudChat::GetChatInputOffset_Impl >( this, m_HudKind );
+}
+
+bool CBaseHudChat::MsgFunc_SayText2( const ks::net::CCSUsrMsg_SayText2 &msg )
+{
+	return HudKinds::dispatch< ^^CBaseHudChat::MsgFunc_SayText2_Impl >( this, m_HudKind, msg );
+}
+
+bool CBaseHudChat::MsgFunc_TextMsg( const ks::net::CCSUsrMsg_TextMsg &msg )
+{
+	return HudKinds::dispatch< ^^CBaseHudChat::MsgFunc_TextMsg_Impl >( this, m_HudKind, msg );
+}
+
+Color CBaseHudChat::GetTextColorForClient( TextColor colorNum, int clientIndex )
+{
+	return HudKinds::dispatch< ^^CBaseHudChat::GetTextColorForClient_Impl >( this, m_HudKind, colorNum, clientIndex );
+}
+
+Color CBaseHudChat::GetClientColor( int clientIndex )
+{
+	return HudKinds::dispatch< ^^CBaseHudChat::GetClientColor_Impl >( this, m_HudKind, clientIndex );
+}
+
+int CBaseHudChat::GetFilterForString( const char *pString )
+{
+	return HudKinds::dispatch< ^^CBaseHudChat::GetFilterForString_Impl >( this, m_HudKind, pString );
+}
+
+
+
+
+
+void CBaseHudWeaponSelection::OpenSelection(  )
+{
+	HudKinds::dispatch< ^^CBaseHudWeaponSelection::OpenSelection_Impl >( this, m_HudKind );
+}
+
+void CBaseHudWeaponSelection::HideSelection(  )
+{
+	HudKinds::dispatch< ^^CBaseHudWeaponSelection::HideSelection_Impl >( this, m_HudKind );
+}
+
+void CBaseHudWeaponSelection::CancelWeaponSelection(  )
+{
+	HudKinds::dispatch< ^^CBaseHudWeaponSelection::CancelWeaponSelection_Impl >( this, m_HudKind );
+}
+
+void CBaseHudWeaponSelection::CycleToNextWeapon(  )
+{
+	static_cast< CHudWeaponSelection * >( this )->CycleToNextWeapon(  );
+}
+
+void CBaseHudWeaponSelection::CycleToPrevWeapon(  )
+{
+	static_cast< CHudWeaponSelection * >( this )->CycleToPrevWeapon(  );
+}
+
+void CBaseHudWeaponSelection::SwitchToLastWeapon(  )
+{
+	HudKinds::dispatch< ^^CBaseHudWeaponSelection::SwitchToLastWeapon_Impl >( this, m_HudKind );
+}
+
+void CBaseHudWeaponSelection::CycleToNextGrenadeOrBomb(  )
+{
+	static_cast< CHudWeaponSelection * >( this )->CycleToNextGrenadeOrBomb(  );
+}
+
+void CBaseHudWeaponSelection::CycleToNextGrenadeBombOrMelee(  )
+{
+	static_cast< CHudWeaponSelection * >( this )->CycleToNextGrenadeBombOrMelee(  );
+}
+
+void CBaseHudWeaponSelection::CycleToNextNonGrenadeOrBomb(  )
+{
+	static_cast< CHudWeaponSelection * >( this )->CycleToNextNonGrenadeOrBomb(  );
+}
+
+CBaseCombatWeapon * CBaseHudWeaponSelection::GetWeaponInSlot( int iSlot, int iSlotPos )
+{
+	return static_cast< CHudWeaponSelection * >( this )->GetWeaponInSlot( iSlot, iSlotPos );
+}
+
+void CBaseHudWeaponSelection::SelectWeaponSlot( int iSlot )
+{
+	static_cast< CHudWeaponSelection * >( this )->SelectWeaponSlot( iSlot );
+}
+
+void CBaseHudWeaponSelection::SelectWeapon(  )
+{
+	HudKinds::dispatch< ^^CBaseHudWeaponSelection::SelectWeapon_Impl >( this, m_HudKind );
+}
+
+CBaseCombatWeapon	* CBaseHudWeaponSelection::GetSelectedWeapon(  )
+{
+	return static_cast< CHudWeaponSelection * >( this )->GetSelectedWeapon(  );
+}
+
+void CBaseHudWeaponSelection::OnWeaponPickup( CBaseCombatWeapon *pWeapon )
+{
+	HudKinds::dispatch< ^^CBaseHudWeaponSelection::OnWeaponPickup_Impl >( this, m_HudKind, pWeapon );
+}
+
+void CBaseHudWeaponSelection::OnWeaponDrop( CBaseCombatWeapon *pWeapon )
+{
+	HudKinds::dispatch< ^^CBaseHudWeaponSelection::OnWeaponDrop_Impl >( this, m_HudKind, pWeapon );
+}
+
+void CBaseHudWeaponSelection::OnWeaponSwitch( CBaseCombatWeapon *pWeapon )
+{
+	HudKinds::dispatch< ^^CBaseHudWeaponSelection::OnWeaponSwitch_Impl >( this, m_HudKind, pWeapon );
+}
+
+void CBaseHudWeaponSelection::UserCmd_Slot3(  )
+{
+	HudKinds::dispatch< ^^CBaseHudWeaponSelection::UserCmd_Slot3_Impl >( this, m_HudKind );
+}
+
+void CBaseHudWeaponSelection::UserCmd_Slot4(  )
+{
+	HudKinds::dispatch< ^^CBaseHudWeaponSelection::UserCmd_Slot4_Impl >( this, m_HudKind );
+}
+
+void CBaseHudWeaponSelection::UserCmd_Slot5(  )
+{
+	HudKinds::dispatch< ^^CBaseHudWeaponSelection::UserCmd_Slot5_Impl >( this, m_HudKind );
+}
+
+void CBaseHudWeaponSelection::UserCmd_Slot6(  )
+{
+	HudKinds::dispatch< ^^CBaseHudWeaponSelection::UserCmd_Slot6_Impl >( this, m_HudKind );
+}
+
+void CBaseHudWeaponSelection::UserCmd_Slot7(  )
+{
+	HudKinds::dispatch< ^^CBaseHudWeaponSelection::UserCmd_Slot7_Impl >( this, m_HudKind );
+}
+
+void CBaseHudWeaponSelection::UserCmd_Slot8(  )
+{
+	HudKinds::dispatch< ^^CBaseHudWeaponSelection::UserCmd_Slot8_Impl >( this, m_HudKind );
+}
+
+void CBaseHudWeaponSelection::UserCmd_Slot9(  )
+{
+	HudKinds::dispatch< ^^CBaseHudWeaponSelection::UserCmd_Slot9_Impl >( this, m_HudKind );
+}
+
+void CBaseHudWeaponSelection::UserCmd_Slot10(  )
+{
+	HudKinds::dispatch< ^^CBaseHudWeaponSelection::UserCmd_Slot10_Impl >( this, m_HudKind );
+}
+
+void CBaseHudWeaponSelection::UserCmd_Slot11(  )
+{
+	HudKinds::dispatch< ^^CBaseHudWeaponSelection::UserCmd_Slot11_Impl >( this, m_HudKind );
+}
+
+void CBaseHudWeaponSelection::UserCmd_GamePadSlot1(  )
+{
+	static_cast< CHudWeaponSelection * >( this )->UserCmd_GamePadSlot1(  );
+}
+
+void CBaseHudWeaponSelection::UserCmd_GamePadSlot2(  )
+{
+	static_cast< CHudWeaponSelection * >( this )->UserCmd_GamePadSlot2(  );
+}
+
+void CBaseHudWeaponSelection::UserCmd_GamePadSlot3(  )
+{
+	static_cast< CHudWeaponSelection * >( this )->UserCmd_GamePadSlot3(  );
+}
+
+void CBaseHudWeaponSelection::UserCmd_GamePadSlot4(  )
+{
+	static_cast< CHudWeaponSelection * >( this )->UserCmd_GamePadSlot4(  );
+}
+
+void CBaseHudWeaponSelection::UserCmd_GamePadSlot5(  )
+{
+	static_cast< CHudWeaponSelection * >( this )->UserCmd_GamePadSlot5(  );
+}
+
+void CBaseHudWeaponSelection::UserCmd_GamePadSlot6(  )
+{
+	static_cast< CHudWeaponSelection * >( this )->UserCmd_GamePadSlot6(  );
+}
+
+bool CBaseHudWeaponSelection::IsHudMenuTakingInput(  )
+{
+	return HudKinds::dispatch< ^^CBaseHudWeaponSelection::IsHudMenuTakingInput_Impl >( this, m_HudKind );
+}
+
+bool CBaseHudWeaponSelection::IsHudMenuPreventingWeaponSelection(  )
+{
+	return HudKinds::dispatch< ^^CBaseHudWeaponSelection::IsHudMenuPreventingWeaponSelection_Impl >( this, m_HudKind );
+}
+
+void CBaseHudWeaponSelection::DrawWList( CBasePlayer *pPlayer, CBaseCombatWeapon *pSelectedWeapon, bool drawOutline, int ora, int og, int ob, int oa )
+{
+	HudKinds::dispatch< ^^CBaseHudWeaponSelection::DrawWList_Impl >( this, m_HudKind, pPlayer, pSelectedWeapon, drawOutline, ora, og, ob, oa );
+}
+
+bool CBaseHudWeaponSelection::IsWeaponSelectable(  )
+{
+	return HudKinds::dispatch< ^^CBaseHudWeaponSelection::IsWeaponSelectable_Impl >( this, m_HudKind );
+}
+
+
+void CBaseHudChat::ChatPrintfV( int iPlayerIndex, int iFilter, const char *fmt, va_list marker )
+{
+	HudKinds::dispatch< ^^CBaseHudChat::ChatPrintfV_Impl >( this, m_HudKind, iPlayerIndex, iFilter, fmt, marker );
+}
+
+// the former virtuals of CTEGaussExplosion, dispatched over the entity kinds (entity_kinds.cppm)

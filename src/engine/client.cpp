@@ -5,6 +5,7 @@
 
 
 #include "common.h"
+#include "modelloader.h"
 #include "qlimits.h"
 
 #include "protocol.h"
@@ -33,6 +34,7 @@
 #include "networkstringtabledefs.h"
 #include <iregistry.h>
 import std;
+import std.compat;
 import ks.core.cmdline;
 import ks.core.color;
 import ks.core.dbg;
@@ -41,7 +43,6 @@ import ks.core.sysinfo;
 import ks.core.threadtools;
 import ks.core.vprof;
 import ks.platform;
-import ks.simd;
 import ks.tier1.checksum_crc;
 import ks.tier1.checksum_md5;
 import ks.tier1.convar;
@@ -107,8 +108,7 @@ extern bool g_bServerGameDLLGreaterThanV5;
 // Construction/Destruction
 //////////////////////////////////////////////////////////////////////
 
-CClientState::CClientState()
-	: CBaseClientState( state_kind_t::game )
+void CClientState::game_Init()
 {
 	m_bMarkedCRCsUnverified = false;
 	demonum = -1;
@@ -167,7 +167,7 @@ void CClientState::ResetHltvReplayState()
 	m_flHltvReplaySlowdownRate = 1.0f;
 }
 
-CClientState::~CClientState()
+void CClientState::game_Destroy()
 {
 	if ( m_pPureServerWhitelist )
 		m_pPureServerWhitelist->Release();
@@ -184,7 +184,7 @@ Connections will now use a hashed cd key value
 A LAN server will know not to allows more then xxx users with the same CD Key
 =======================
 */
-const char *CClientState::GetCDKeyHash( void )
+const char *CClientState::game_GetCDKeyHash( void )
 {
 	char szKeyBuffer[256]; // Keys are about 13 chars long.	
 	static char szHashedKeyBuffer[64];
@@ -233,7 +233,7 @@ const char *CClientState::GetCDKeyHash( void )
 	return "12345678901234567890123456789012";
 }
 
-void CClientState::SendClientInfo( void )
+void CClientState::game_SendClientInfo( void )
 {
 	CCLCMsg_ClientInfo_t info;
 
@@ -300,13 +300,13 @@ extern IVEngineClient *engineClient;
 // Purpose: A svc_signonnum has been received, perform a client side setup
 // Output : void CL_SignonReply
 //-----------------------------------------------------------------------------
-bool CClientState::SetSignonState ( int state, int count, const ks::net::CNETMsg_SignonState *msg )
+bool CClientState::game_SetSignonState ( int state, int count, const ks::net::CNETMsg_SignonState *msg )
 {
 	int nOldSignonState = m_nSignonState;
 
 	ResetHltvReplayState();
 
-	if ( !CBaseClientState::SetSignonStateBase( state, count, msg ) )
+	if ( !CClientState::SetSignonStateBase( state, count, msg ) )
 	{
 		CL_Retry();
 		return false;
@@ -416,7 +416,7 @@ bool CClientState::SetSignonState ( int state, int count, const ks::net::CNETMsg
 				//  signon state to be SIGNONSTATE_FULL, too
 				FOR_EACH_VALID_SPLITSCREEN_PLAYER( hh )
 				{
-					CBaseClientState &cl = GetLocalClient( hh );
+					CClientState &cl = GetLocalClient( hh );
 					if ( &cl == this )
 						continue;
 					cl.m_nSignonState = SIGNONSTATE_FULL;
@@ -461,7 +461,7 @@ bool CClientState::SetSignonState ( int state, int count, const ks::net::CNETMsg
 	return true;
 }
 
-bool CClientState::HookClientStringTable( char const *tableName )
+bool CClientState::game_HookClientStringTable( char const *tableName )
 {
 	INetworkStringTable *table = GetStringTable( tableName );
 	if ( !table )
@@ -622,7 +622,7 @@ bool CClientState::InstallEngineStringTableCallback( char const *tableName )
 	return false;
 }
 
-void CClientState::InstallStringTableCallback( char const *tableName )
+void CClientState::game_InstallStringTableCallback( char const *tableName )
 {
 	// Let engine hook callbacks before we read in any data values at all
 	if ( !InstallEngineStringTableCallback( tableName ) )
@@ -721,9 +721,9 @@ float CClientState::GetClientInterpAmount()
 //-----------------------------------------------------------------------------
 // Purpose: // Clear all the variables in the CClientState.
 //-----------------------------------------------------------------------------
-void CClientState::Clear( void )
+void CClientState::game_Clear( void )
 {
-	CBaseClientState::ClearBase();
+	CClientState::ClearBase();
 
 	m_pModelPrecacheTable = nullptr;
 	m_pDynamicModelTable = nullptr;
@@ -784,22 +784,22 @@ void CClientState::ClearSounds()
 	}
 }
 
-bool CClientState::ProcessConnectionlessPacket( netpacket_t *packet )
+bool CClientState::game_ProcessConnectionlessPacket( netpacket_t *packet )
 {
 	contract_assert( packet );
 
-	return CBaseClientState::ProcessConnectionlessPacketBase( packet );
+	return CClientState::ProcessConnectionlessPacketBase( packet );
 }
 
-void CClientState::ConnectionStart( INetChannel *chan )
+void CClientState::game_ConnectionStart( INetChannel *chan )
 {
-	CBaseClientState::ConnectionStartBase( chan );
+	CClientState::ConnectionStartBase( chan );
 	m_SVCMsgHltvReplay.Bind< CSVCMsg_HltvReplay_t >( chan, std::bind_front( &CClientState::SVCMsg_HltvReplay, this ) );
 }
 
-void CClientState::ConnectionStop(  )
+void CClientState::game_ConnectionStop(  )
 {
-	CBaseClientState::ConnectionStopBase( );
+	CClientState::ConnectionStopBase( );
 	m_SVCMsgHltvReplay.Unbind();
 }
 
@@ -840,9 +840,9 @@ void CClientState::StopHltvReplay()
 
 
 
-void CClientState::FullConnect( const ns_address &adr, int nEncryptionKey )
+void CClientState::game_FullConnect( const ns_address &adr )
 {
-	CBaseClientState::FullConnectBase( adr, nEncryptionKey );
+	CClientState::FullConnectBase( adr );
 	m_NetChannel->SetDemoRecorder( g_pClientDemoRecorder );
 	m_NetChannel->SetDataRate( cl_rate->GetFloat() );
 
@@ -1400,17 +1400,25 @@ void CClientState::DumpPrecacheStats( const char * name )
 	ConMsg( "\n" );
 }
 
-void CClientState::ReadDeletions( CEntityReadInfo &u )
+void CClientState::game_ReadDeletions( CEntityReadInfo &u )
 {
 	CVProfScope _( "ReadDeletions", 1, VPROF_BUDGETGROUP_OTHER_UNACCOUNTED, false, 0 );
 	int nBase = -1;
 	int nCount = u.m_pBuf->ReadUBitVar();
 	for ( int i = 0; i < nCount; ++i )
 	{
-		int nDelta = u.m_pBuf->ReadUBitVar();
-		int nSlot = nBase + nDelta;
-
-		contract_assert( !u.m_pTo->transmit_entity[nSlot] );
+		const unsigned int nDelta = u.m_pBuf->ReadUBitVar();
+		if ( u.m_pBuf->IsOverflowed() || nDelta < 1 || nDelta > unsigned( MAX_EDICTS ) )
+		{
+			Host_Error( "ReadDeletions: bad slot delta %u\n", nDelta );
+			return;
+		}
+		const int nSlot = nBase + int( nDelta );
+		if ( nSlot >= MAX_EDICTS || u.m_pTo->transmit_entity[nSlot] )
+		{
+			Host_Error( "ReadDeletions: bad slot %d\n", nSlot );
+			return;
+		}
 
 		CL_DeleteDLLEntity( nSlot, "ReadDeletions" );
 
@@ -1453,7 +1461,16 @@ static inline void CL_ParseDeltaHeader( CEntityReadInfo &u )
 	u.m_UpdateFlags = FHDR_ZERO;
 
 	u.m_nNewEntity = u.m_nHeaderBase + 1 + u.m_pBuf->ReadUBitVar();
-
+	if ( u.m_nNewEntity < 0 || u.m_nNewEntity >= MAX_EDICTS )
+	{
+		Host_Error( "CL_ParseDeltaHeader: bad entity index %d\n", u.m_nNewEntity );
+		// Host_Error can return: stop reading headers and fail the overflow check at the end.
+		u.m_pBuf->SetOverflowFlag();
+		u.m_nHeaderCount = 0;
+		u.m_bIsEntity = false;
+		u.m_nNewEntity = ENTITY_SENTINEL;
+		return;
+	}
 
 	u.m_nHeaderBase = u.m_nNewEntity;
 
@@ -1479,7 +1496,7 @@ static inline void CL_ParseDeltaHeader( CEntityReadInfo &u )
 	// Output the bitstream...
 }
 
-void CClientState::ReadPacketEntities( CEntityReadInfo &u )
+void CClientState::game_ReadPacketEntities( CEntityReadInfo &u )
 {
 	// Loop until there are no more entities to read
 
@@ -1561,12 +1578,6 @@ void CClientState::ReadPacketEntities( CEntityReadInfo &u )
 					{
 						contract_assert( u.m_pFrom->transmit_entity[oldEntity] );
 
-						// copy one of the old entities over to the new packet unchanged
-						if ( u.m_nNewEntity < 0 || u.m_nNewEntity >= MAX_EDICTS )
-						{
-							Host_Error ("CL_ReadPreserveEnt: u.m_nNewEntity == MAX_EDICTS");
-						}
-
 						u.m_pTo->last_entity = oldEntity;
 						u.m_pTo->transmit_entity.set( oldEntity );
 
@@ -1591,7 +1602,7 @@ void CClientState::ReadPacketEntities( CEntityReadInfo &u )
 	// Now process explicit deletes 
 	if ( u.m_bAsDelta && u.m_UpdateType == Finished )
 	{
-		ReadDeletions( u );
+		game_ReadDeletions( u );
 	}
 
 	// Something didn't parse...
@@ -2011,7 +2022,7 @@ void CClientState::FinishSignonState_New()
 	if ( !m_NetChannel )
 		return;
 	
-	SendClientInfo();
+	game_SendClientInfo();
 
 	CL_SetCrashComment();
 
@@ -2175,9 +2186,9 @@ unsigned char** CClientState::GetAreaBits_BackwardCompatibility()
 }
 
 
-void CClientState::RunFrame()
+void CClientState::game_RunFrame()
 {
-	CBaseClientState::RunFrameBase();
+	CClientState::RunFrameBase();
 
 	// Since cl_rate is a server-bounded cvar, make sure to pickup changes in it.
 	if ( m_NetChannel )

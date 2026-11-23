@@ -13,19 +13,19 @@ import std;
 import ks.core.platform;
 import ks.core.types;
 import ks.platform;
-import ks.simd;
-import ks.tier1.createinterface;
-import ks.tier1.interfaces;
 #include "game_entry.h"
 import ks.server;
 
 extern "C" int DedicatedMain( int argc, char *argv[] );
 
 
-// The game server is linked into this executable, there is no game client.
-static void *ServerFactory( const char *pName, int *pReturnCode ) { return ks::server::create_interface( pName, pReturnCode ); }
-CreateInterfaceFn ServerGameFactory() { return &ServerFactory; }
-CreateInterfaceFn ClientGameFactory() { return nullptr; }
+// The game server is linked into this executable (it defines ks::server::*); there is no game client,
+// so the engine sees ks::client::linked() == false and calls no other client entry point.
+bool ks::client::linked() { return false; }
+IClientEntityList &ks::client::entity_list() { std::abort(); }
+IClientLeafSystemEngine &ks::client::leaf_system() { std::abort(); }
+IClientRenderTargets &ks::client::render_targets() { std::abort(); }
+GameUIHooks &ks::client::game_ui_hooks() { std::abort(); }
 
 //-----------------------------------------------------------------------------
 // Purpose: Return the directory where this .exe is running from

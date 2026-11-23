@@ -6,7 +6,6 @@ import ks.core.platform;
 import ks.core.threadtools;
 import ks.core.types;
 import ks.platform;
-import ks.simd;
 import ks.tier1.fmtstr;
 import ks.tier1.interfaces;
 import ks.tier1.keyvalues;
@@ -17,7 +16,7 @@ import std;
 #include "netmessages_signon.h"
 
 //
-// CMatchSessionOfflineCustom
+// IMatchSession
 //
 // Implementation of an offline session
 // that allows customization before the actual
@@ -25,7 +24,7 @@ import std;
 // or playing single-player)
 //
 
-CMatchSessionOfflineCustom::CMatchSessionOfflineCustom( KeyValues *pSettings ) :
+IMatchSession::IMatchSession( KeyValues *pSettings ) :
 	m_pSettings( pSettings->MakeCopy() ),
 	m_autodelete_pSettings( m_pSettings ),
 	m_eState( STATE_INIT ),
@@ -37,18 +36,18 @@ CMatchSessionOfflineCustom::CMatchSessionOfflineCustom( KeyValues *pSettings ) :
 	InitializeGameSettings();
 }
 
-CMatchSessionOfflineCustom::~CMatchSessionOfflineCustom()
+IMatchSession::~IMatchSession()
 {
 	DevMsg( "Destroying CMatchSessionOfflineCustom:\n" );
 	KeyValuesDumpAsDevMsg( m_pSettings, 1 );
 }
 
-KeyValues * CMatchSessionOfflineCustom::GetSessionSettings()
+KeyValues * IMatchSession::GetSessionSettings()
 {
 	return m_pSettings;
 }
 
-void CMatchSessionOfflineCustom::UpdateSessionSettings( KeyValues *pSettings )
+void IMatchSession::UpdateSessionSettings( KeyValues *pSettings )
 {
 	// Extend the update keys
 	g_pMMF->GetMatchTitleGameSettingsMgr()->ExtendGameSettingsUpdateKeys( m_pSettings, pSettings );
@@ -58,11 +57,11 @@ void CMatchSessionOfflineCustom::UpdateSessionSettings( KeyValues *pSettings )
 	MatchSession_BroadcastSessionSettingsUpdate( pSettings );
 }
 
-void CMatchSessionOfflineCustom::UpdateTeamProperties( KeyValues *pTeamProperties )
+void IMatchSession::UpdateTeamProperties( KeyValues *pTeamProperties )
 {
 }
 
-void CMatchSessionOfflineCustom::Command( KeyValues *pCommand )
+void IMatchSession::Command( KeyValues *pCommand )
 {
 	char const *szCommand = pCommand->GetName();
 
@@ -152,12 +151,12 @@ void CMatchSessionOfflineCustom::Command( KeyValues *pCommand )
 	g_pMatchEventsSubscription->BroadcastEvent( pEvent );
 }
 
-uint64 CMatchSessionOfflineCustom::GetSessionID()
+uint64 IMatchSession::GetSessionID()
 {
 	return 0;
 }
 
-void CMatchSessionOfflineCustom::Update()
+void IMatchSession::Update()
 {
 	switch ( m_eState )
 	{
@@ -170,7 +169,7 @@ void CMatchSessionOfflineCustom::Update()
 	}
 }
 
-void CMatchSessionOfflineCustom::Destroy()
+void IMatchSession::Destroy()
 {
 	if ( m_eState == STATE_RUNNING )
 	{
@@ -184,13 +183,13 @@ void CMatchSessionOfflineCustom::Destroy()
 	delete this;
 }
 
-void CMatchSessionOfflineCustom::DebugPrint()
+void IMatchSession::DebugPrint()
 {
 	DevMsg( "CMatchSessionOfflineCustom [ state=%d ]\n", m_eState );
 	KeyValuesDumpAsDevMsg( m_pSettings, 1 );
 }
 
-void CMatchSessionOfflineCustom::OnEvent( KeyValues *pEvent )
+void IMatchSession::OnEvent( KeyValues *pEvent )
 {
 	char const *szEvent = pEvent->GetName();
 
@@ -246,7 +245,7 @@ void CMatchSessionOfflineCustom::OnEvent( KeyValues *pEvent )
 	}
 }
 
-void CMatchSessionOfflineCustom::InitializeGameSettings()
+void IMatchSession::InitializeGameSettings()
 {
 	// Since the session can be created with a minimal amount of data available
 	// the session object is responsible for initializing the missing data to defaults
@@ -300,11 +299,11 @@ void CMatchSessionOfflineCustom::InitializeGameSettings()
 	// Let the title extend the game settings
 	g_pMMF->GetMatchTitleGameSettingsMgr()->InitializeGameSettings( m_pSettings, "host" );
 
-	DevMsg( "CMatchSessionOfflineCustom::InitializeGameSettings adjusted settings:\n" );
+	DevMsg( "IMatchSession::InitializeGameSettings adjusted settings:\n" );
 	KeyValuesDumpAsDevMsg( m_pSettings, 1 );
 }
 
-void CMatchSessionOfflineCustom::OnGamePrepareLobbyForGame()
+void IMatchSession::OnGamePrepareLobbyForGame()
 {
 	// Remember which players will get updated
 	std::vector< KeyValues * > arrPlayersUpdated;
@@ -330,5 +329,3 @@ void CMatchSessionOfflineCustom::OnGamePrepareLobbyForGame()
 }
 
 //-----------------------------------------------------------------------------
-#include "facade/imatchsession.inl"
-#include "facade/imatchsessioninternal.inl"

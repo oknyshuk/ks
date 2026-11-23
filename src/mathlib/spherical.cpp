@@ -9,7 +9,6 @@ import ks.math.mathlib;
 import ks.math.spherical_geometry;
 import ks.math.vector;
 import ks.platform;
-import ks.simd;
 
 float s_flFactorials[]={
 	1.,

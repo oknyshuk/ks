@@ -7,13 +7,11 @@ import ks.core.platform;
 import ks.core.threadtools;
 import ks.core.vprof;
 import ks.platform;
-import ks.simd;
 import ks.tier1.convar;
 import ks.tier1.datamanager;
 import ks.tier1.fixed_pool;
 import ks.tier1.fmtstr;
 import ks.tier1.iappsystem;
-import ks.tier1.createinterface;
 import ks.tier1.interfaces;
 import ks.tier1.strtools;
 import ks.tier1.vector_ops;
@@ -21,14 +19,14 @@ import ks.tier1.vector_ops;
 
 #include "filesystem.h"
 #include "datacache.h"
-#include "appframework/apptiers.h"
+import ks.tier1.convar;
 
 //-----------------------------------------------------------------------------
 // Singleton
 //-----------------------------------------------------------------------------
-CDataCache g_DataCache;
+IDataCache g_DataCache;
 
-static InterfaceReg s_Reg_CDataCache_IDataCache( []() -> void * { return static_cast<IDataCache *>( &g_DataCache ); }, DATACACHE_INTERFACE_VERSION );;
+IDataCache *g_pDataCache = &g_DataCache;
 
 
 //-----------------------------------------------------------------------------
@@ -62,10 +60,10 @@ void DataCacheItem_t::DestroyResource()
 
 
 //-----------------------------------------------------------------------------
-// CDataCacheSection
+// IDataCacheSection
 //-----------------------------------------------------------------------------
 
-CDataCacheSection::CDataCacheSection( CDataCache *pSharedCache, IDataCacheClient *pClient, const char *pszName, bool bSupportFastFind )
+IDataCacheSection::IDataCacheSection( IDataCache *pSharedCache, IDataCacheClient *pClient, const char *pszName, bool bSupportFastFind )
   :	m_pClient( pClient ),
 	m_bFastFind( bSupportFastFind ),
 	m_LRU( pSharedCache->m_LRU ),
@@ -92,7 +90,7 @@ CDataCacheSection::CDataCacheSection( CDataCache *pSharedCache, IDataCacheClient
 	}
 }
 
-CDataCacheSection::~CDataCacheSection()
+IDataCacheSection::~IDataCacheSection()
 {
 	FrameLock_t *pFrameLock;
 	while ( ( pFrameLock = m_FreeFrameLocks.Pop() ) != nullptr )
@@ -105,7 +103,7 @@ CDataCacheSection::~CDataCacheSection()
 //-----------------------------------------------------------------------------
 // Purpose: Controls cache size.
 //-----------------------------------------------------------------------------
-void CDataCacheSection::SetLimits( const DataCacheLimits_t &limits )
+void IDataCacheSection::SetLimits( const DataCacheLimits_t &limits )
 {
 	m_limits = limits;
 	contract_assert( ( m_limits.nMinBytes == 0 && m_limits.nMinItems == 0 ) && "Cache minimums not yet implemented" );
@@ -114,7 +112,7 @@ void CDataCacheSection::SetLimits( const DataCacheLimits_t &limits )
 //-----------------------------------------------------------------------------
 //
 //-----------------------------------------------------------------------------
-const DataCacheLimits_t &CDataCacheSection::GetLimits()
+const DataCacheLimits_t &IDataCacheSection::GetLimits()
 {
 	return m_limits;
 }
@@ -123,12 +121,12 @@ const DataCacheLimits_t &CDataCacheSection::GetLimits()
 //-----------------------------------------------------------------------------
 // Purpose: Controls cache options.
 //-----------------------------------------------------------------------------
-void CDataCacheSection::SetOptions( unsigned options )
+void IDataCacheSection::SetOptions( unsigned options )
 {
 	m_options = options;
 }
 
-unsigned int CDataCacheSection::GetOptions()
+unsigned int IDataCacheSection::GetOptions()
 {
 	return m_options;
 }
@@ -136,7 +134,7 @@ unsigned int CDataCacheSection::GetOptions()
 //-----------------------------------------------------------------------------
 // Purpose: Get the current state of the section
 //-----------------------------------------------------------------------------
-void CDataCacheSection::GetStatus( DataCacheStatus_t *pStatus, DataCacheLimits_t *pLimits )
+void IDataCacheSection::GetStatus( DataCacheStatus_t *pStatus, DataCacheLimits_t *pLimits )
 {
 	if ( pStatus )
 	{
@@ -153,9 +151,9 @@ void CDataCacheSection::GetStatus( DataCacheStatus_t *pStatus, DataCacheLimits_t
 //-----------------------------------------------------------------------------
 // 
 //-----------------------------------------------------------------------------
-void CDataCacheSection::EnsureCapacity( unsigned nBytes, unsigned nItems )
+void IDataCacheSection::EnsureCapacity( unsigned nBytes, unsigned nItems )
 {
-	CVProfScope _( "CDataCacheSection::EnsureCapacity", 1, VPROF_BUDGETGROUP_OTHER_UNACCOUNTED, false, 0 );
+	CVProfScope _( "IDataCacheSection::EnsureCapacity", 1, VPROF_BUDGETGROUP_OTHER_UNACCOUNTED, false, 0 );
 
 	if ( m_limits.nMaxItems != (unsigned)-1 || m_limits.nMaxBytes != (unsigned)-1 )
 	{
@@ -178,7 +176,7 @@ void CDataCacheSection::EnsureCapacity( unsigned nBytes, unsigned nItems )
 //-----------------------------------------------------------------------------
 // Purpose: Add an item to the cache.  Purges old items if over budget, returns false if item was already in cache.
 //-----------------------------------------------------------------------------
-bool CDataCacheSection::Add( DataCacheClientID_t clientId, const void *pItemData, unsigned size, DataCacheHandle_t *pHandle )
+bool IDataCacheSection::Add( DataCacheClientID_t clientId, const void *pItemData, unsigned size, DataCacheHandle_t *pHandle )
 {
 	return AddEx( clientId, pItemData, size, DCAF_DEFAULT, pHandle );
 }
@@ -186,9 +184,9 @@ bool CDataCacheSection::Add( DataCacheClientID_t clientId, const void *pItemData
 //-----------------------------------------------------------------------------
 // Purpose: Add an item to the cache.  Purges old items if over budget, returns false if item was already in cache.
 //-----------------------------------------------------------------------------
-bool CDataCacheSection::AddEx( DataCacheClientID_t clientId, const void *pItemData, unsigned size, unsigned flags, DataCacheHandle_t *pHandle )
+bool IDataCacheSection::AddEx( DataCacheClientID_t clientId, const void *pItemData, unsigned size, unsigned flags, DataCacheHandle_t *pHandle )
 {
-	CVProfScope _( "CDataCacheSection::Add", 1, VPROF_BUDGETGROUP_OTHER_UNACCOUNTED, false, 0 );
+	CVProfScope _( "IDataCacheSection::Add", 1, VPROF_BUDGETGROUP_OTHER_UNACCOUNTED, false, 0 );
 
 	ForceFlushDebug( true );
 
@@ -243,9 +241,9 @@ bool CDataCacheSection::AddEx( DataCacheClientID_t clientId, const void *pItemDa
 //-----------------------------------------------------------------------------
 // Purpose: Finds an item in the cache, returns NULL if item is not in cache.
 //-----------------------------------------------------------------------------
-DataCacheHandle_t CDataCacheSection::Find( DataCacheClientID_t clientId )
+DataCacheHandle_t IDataCacheSection::Find( DataCacheClientID_t clientId )
 {
-	CVProfScope _( "CDataCacheSection::Find", 1, VPROF_BUDGETGROUP_OTHER_UNACCOUNTED, false, 0 );
+	CVProfScope _( "IDataCacheSection::Find", 1, VPROF_BUDGETGROUP_OTHER_UNACCOUNTED, false, 0 );
 
 	m_status.nFindRequests++;
 
@@ -260,7 +258,7 @@ DataCacheHandle_t CDataCacheSection::Find( DataCacheClientID_t clientId )
 }
 
 //---------------------------------------------------------
-DataCacheHandle_t CDataCacheSection::DoFind( DataCacheClientID_t clientId )
+DataCacheHandle_t IDataCacheSection::DoFind( DataCacheClientID_t clientId )
 {
 	if ( m_bFastFind )
 	{
@@ -273,7 +271,7 @@ DataCacheHandle_t CDataCacheSection::DoFind( DataCacheClientID_t clientId )
 	return DoFindScan( clientId );
 }
 
-DataCacheHandle_t CDataCacheSection::DoFindScan( DataCacheClientID_t clientId )
+DataCacheHandle_t IDataCacheSection::DoFindScan( DataCacheClientID_t clientId )
 {
 	std::scoped_lock lock( m_mutex );
 	memhandle_t hCurrent;
@@ -309,9 +307,9 @@ DataCacheHandle_t CDataCacheSection::DoFindScan( DataCacheClientID_t clientId )
 //-----------------------------------------------------------------------------
 // Purpose: Get an item out of the cache and remove it. No callbacks are executed.
 //-----------------------------------------------------------------------------
-DataCacheRemoveResult_t CDataCacheSection::Remove( DataCacheHandle_t handle, const void **ppItemData, unsigned *pItemSize, bool bNotify )
+DataCacheRemoveResult_t IDataCacheSection::Remove( DataCacheHandle_t handle, const void **ppItemData, unsigned *pItemSize, bool bNotify )
 {
-	CVProfScope _( "CDataCacheSection::Remove", 1, VPROF_BUDGETGROUP_OTHER_UNACCOUNTED, false, 0 );
+	CVProfScope _( "IDataCacheSection::Remove", 1, VPROF_BUDGETGROUP_OTHER_UNACCOUNTED, false, 0 );
 
 	if ( handle != DC_INVALID_HANDLE )
 	{
@@ -349,7 +347,7 @@ DataCacheRemoveResult_t CDataCacheSection::Remove( DataCacheHandle_t handle, con
 //-----------------------------------------------------------------------------
 // 
 //-----------------------------------------------------------------------------
-bool CDataCacheSection::IsPresent( DataCacheHandle_t handle )
+bool IDataCacheSection::IsPresent( DataCacheHandle_t handle )
 {
 	return ( m_LRU.GetResource_NoLockNoLRUTouch( (memhandle_t)handle ) != nullptr );
 }
@@ -358,9 +356,9 @@ bool CDataCacheSection::IsPresent( DataCacheHandle_t handle )
 //-----------------------------------------------------------------------------
 // Purpose: Get without locking
 //-----------------------------------------------------------------------------
-void CDataCacheSection::GetAndLockMultiple( void **ppData, int nCount, DataCacheHandle_t *pHandles )
+void IDataCacheSection::GetAndLockMultiple( void **ppData, int nCount, DataCacheHandle_t *pHandles )
 {
-	CVProfScope _( "CDataCacheSection::GetAndLockMultiple", 1, VPROF_BUDGETGROUP_OTHER_UNACCOUNTED, false, 0 );
+	CVProfScope _( "IDataCacheSection::GetAndLockMultiple", 1, VPROF_BUDGETGROUP_OTHER_UNACCOUNTED, false, 0 );
 
 	ForceFlushDebug( !g_iDontForceFlush );
 
@@ -393,9 +391,9 @@ void CDataCacheSection::GetAndLockMultiple( void **ppData, int nCount, DataCache
 //-----------------------------------------------------------------------------
 // Purpose: Lock an item in the cache, returns NULL if item is not in the cache.
 //-----------------------------------------------------------------------------
-void *CDataCacheSection::Lock( DataCacheHandle_t handle )
+void *IDataCacheSection::Lock( DataCacheHandle_t handle )
 {
-	CVProfScope _( "CDataCacheSection::Lock", 1, VPROF_BUDGETGROUP_OTHER_UNACCOUNTED, false, 0 );
+	CVProfScope _( "IDataCacheSection::Lock", 1, VPROF_BUDGETGROUP_OTHER_UNACCOUNTED, false, 0 );
 
 	ForceFlushDebug( !g_iDontForceFlush );
 
@@ -420,9 +418,9 @@ void *CDataCacheSection::Lock( DataCacheHandle_t handle )
 //-----------------------------------------------------------------------------
 // Purpose: Unlock a previous lock.
 //-----------------------------------------------------------------------------
-int CDataCacheSection::Unlock( DataCacheHandle_t handle )
+int IDataCacheSection::Unlock( DataCacheHandle_t handle )
 {
-	CVProfScope _( "CDataCacheSection::Unlock", 1, VPROF_BUDGETGROUP_OTHER_UNACCOUNTED, false, 0 );
+	CVProfScope _( "IDataCacheSection::Unlock", 1, VPROF_BUDGETGROUP_OTHER_UNACCOUNTED, false, 0 );
 
 	int iNewLockCount = 0;
 	if ( handle != DC_INVALID_HANDLE )
@@ -448,7 +446,7 @@ int CDataCacheSection::Unlock( DataCacheHandle_t handle )
 //-----------------------------------------------------------------------------
 // Purpose: Lock the mutex
 //-----------------------------------------------------------------------------
-void CDataCacheSection::LockMutex()
+void IDataCacheSection::LockMutex()
 {
 	g_iDontForceFlush++;
 	m_mutex.lock();
@@ -458,7 +456,7 @@ void CDataCacheSection::LockMutex()
 //-----------------------------------------------------------------------------
 // Purpose: Unlock the mutex
 //-----------------------------------------------------------------------------
-void CDataCacheSection::UnlockMutex()
+void IDataCacheSection::UnlockMutex()
 {
 	g_iDontForceFlush--;
 	m_mutex.unlock();
@@ -467,9 +465,9 @@ void CDataCacheSection::UnlockMutex()
 //-----------------------------------------------------------------------------
 // Purpose: Get without locking
 //-----------------------------------------------------------------------------
-void *CDataCacheSection::Get( DataCacheHandle_t handle, bool bFrameLock )
+void *IDataCacheSection::Get( DataCacheHandle_t handle, bool bFrameLock )
 {
-	CVProfScope _( "CDataCacheSection::Get", 1, VPROF_BUDGETGROUP_OTHER_UNACCOUNTED, false, 0 );
+	CVProfScope _( "IDataCacheSection::Get", 1, VPROF_BUDGETGROUP_OTHER_UNACCOUNTED, false, 0 );
 
 	ForceFlushDebug( !g_iDontForceFlush );
 
@@ -493,9 +491,9 @@ void *CDataCacheSection::Get( DataCacheHandle_t handle, bool bFrameLock )
 //-----------------------------------------------------------------------------
 // Purpose: Get without locking
 //-----------------------------------------------------------------------------
-void *CDataCacheSection::GetNoTouch( DataCacheHandle_t handle, bool bFrameLock )
+void *IDataCacheSection::GetNoTouch( DataCacheHandle_t handle, bool bFrameLock )
 {
-	CVProfScope _( "CDataCacheSection::GetNoTouch", 1, VPROF_BUDGETGROUP_OTHER_UNACCOUNTED, false, 0 );
+	CVProfScope _( "IDataCacheSection::GetNoTouch", 1, VPROF_BUDGETGROUP_OTHER_UNACCOUNTED, false, 0 );
 
 	if ( handle != DC_INVALID_HANDLE )
 	{
@@ -518,7 +516,7 @@ void *CDataCacheSection::GetNoTouch( DataCacheHandle_t handle, bool bFrameLock )
 // Purpose: "Frame locking" (not game frame). A crude way to manage locks over relatively 
 //			short periods. Does not affect normal locks/unlocks
 //-----------------------------------------------------------------------------
-int CDataCacheSection::BeginFrameLocking()
+int IDataCacheSection::BeginFrameLocking()
 {
 	int nThreadID = g_nThreadID;
 	FrameLock_t *pFrameLock = m_FrameLocks[nThreadID];
@@ -545,7 +543,7 @@ int CDataCacheSection::BeginFrameLocking()
 //-----------------------------------------------------------------------------
 // 
 //-----------------------------------------------------------------------------
-bool CDataCacheSection::IsFrameLocking()
+bool IDataCacheSection::IsFrameLocking()
 {
 	FrameLock_t *pFrameLock = m_FrameLocks[g_nThreadID];
 	return ( pFrameLock != nullptr );
@@ -555,9 +553,9 @@ bool CDataCacheSection::IsFrameLocking()
 //-----------------------------------------------------------------------------
 // 
 //-----------------------------------------------------------------------------
-void *CDataCacheSection::FrameLock( DataCacheHandle_t handle )
+void *IDataCacheSection::FrameLock( DataCacheHandle_t handle )
 {
-	CVProfScope _( "CDataCacheSection::FrameLock", 1, VPROF_BUDGETGROUP_OTHER_UNACCOUNTED, false, 0 );
+	CVProfScope _( "IDataCacheSection::FrameLock", 1, VPROF_BUDGETGROUP_OTHER_UNACCOUNTED, false, 0 );
 
 	ForceFlushDebug( !g_iDontForceFlush );
 
@@ -589,7 +587,7 @@ void *CDataCacheSection::FrameLock( DataCacheHandle_t handle )
 //-----------------------------------------------------------------------------
 // 
 //-----------------------------------------------------------------------------
-int CDataCacheSection::EndFrameLocking()
+int IDataCacheSection::EndFrameLocking()
 {
 	int nThread = g_nThreadID;
 	FrameLock_t *pFrameLock = m_FrameLocks[nThread];
@@ -597,7 +595,7 @@ int CDataCacheSection::EndFrameLocking()
 
 	if ( pFrameLock->m_iLock == 1 )
 	{
-		CVProfScope _( "CDataCacheSection::EndFrameLocking", 1, VPROF_BUDGETGROUP_OTHER_UNACCOUNTED, false, 0 );
+		CVProfScope _( "IDataCacheSection::EndFrameLocking", 1, VPROF_BUDGETGROUP_OTHER_UNACCOUNTED, false, 0 );
 
 		if ( pFrameLock->m_pFirst )
 		{
@@ -629,7 +627,7 @@ int CDataCacheSection::EndFrameLocking()
 //-----------------------------------------------------------------------------
 // 
 //-----------------------------------------------------------------------------
-int *CDataCacheSection::GetFrameUnlockCounterPtr()
+int *IDataCacheSection::GetFrameUnlockCounterPtr()
 {
 	return &m_nFrameUnlockCounter;
 }
@@ -638,7 +636,7 @@ int *CDataCacheSection::GetFrameUnlockCounterPtr()
 //-----------------------------------------------------------------------------
 // Purpose: Lock management, not for the feint of heart
 //-----------------------------------------------------------------------------
-int CDataCacheSection::GetLockCount( DataCacheHandle_t handle )
+int IDataCacheSection::GetLockCount( DataCacheHandle_t handle )
 {
 	return m_LRU.LockCount( (memhandle_t)handle );
 }
@@ -647,7 +645,7 @@ int CDataCacheSection::GetLockCount( DataCacheHandle_t handle )
 //-----------------------------------------------------------------------------
 // 
 //-----------------------------------------------------------------------------
-int CDataCacheSection::BreakLock( DataCacheHandle_t handle )
+int IDataCacheSection::BreakLock( DataCacheHandle_t handle )
 {
 	return m_LRU.BreakLock( (memhandle_t)handle );
 }
@@ -656,7 +654,7 @@ int CDataCacheSection::BreakLock( DataCacheHandle_t handle )
 //-----------------------------------------------------------------------------
 // Purpose: Explicitly mark an item as "recently used"
 //-----------------------------------------------------------------------------
-bool CDataCacheSection::Touch( DataCacheHandle_t handle )
+bool IDataCacheSection::Touch( DataCacheHandle_t handle )
 {
 	m_LRU.TouchResource( (memhandle_t)handle );
 	return true;
@@ -666,7 +664,7 @@ bool CDataCacheSection::Touch( DataCacheHandle_t handle )
 //-----------------------------------------------------------------------------
 // Purpose: Explicitly mark an item as "least recently used". 
 //-----------------------------------------------------------------------------
-bool CDataCacheSection::Age( DataCacheHandle_t handle )
+bool IDataCacheSection::Age( DataCacheHandle_t handle )
 {
 	m_LRU.MarkAsStale( (memhandle_t)handle );
 	return true;
@@ -676,9 +674,9 @@ bool CDataCacheSection::Age( DataCacheHandle_t handle )
 //-----------------------------------------------------------------------------
 // Purpose: Empty the cache. Returns bytes released, will remove locked items if force specified
 //-----------------------------------------------------------------------------
-unsigned CDataCacheSection::Flush( bool bUnlockedOnly, bool bNotify )
+unsigned IDataCacheSection::Flush( bool bUnlockedOnly, bool bNotify )
 {
-	CVProfScope _( "CDataCacheSection::Flush", 1, VPROF_BUDGETGROUP_OTHER_UNACCOUNTED, false, 0 );
+	CVProfScope _( "IDataCacheSection::Flush", 1, VPROF_BUDGETGROUP_OTHER_UNACCOUNTED, false, 0 );
 
 	std::scoped_lock lock( m_mutex );
 
@@ -728,9 +726,9 @@ unsigned CDataCacheSection::Flush( bool bUnlockedOnly, bool bNotify )
 //-----------------------------------------------------------------------------
 // Purpose: Dump the oldest items to free the specified amount of memory. Returns amount actually freed
 //-----------------------------------------------------------------------------
-unsigned CDataCacheSection::Purge( unsigned nBytes )
+unsigned IDataCacheSection::Purge( unsigned nBytes )
 {
-	CVProfScope _( "CDataCacheSection::Purge", 1, VPROF_BUDGETGROUP_OTHER_UNACCOUNTED, false, 0 );
+	CVProfScope _( "IDataCacheSection::Purge", 1, VPROF_BUDGETGROUP_OTHER_UNACCOUNTED, false, 0 );
 
 	std::scoped_lock lock( m_mutex );
 
@@ -763,7 +761,7 @@ unsigned CDataCacheSection::Purge( unsigned nBytes )
 //-----------------------------------------------------------------------------
 // Purpose: Dump the oldest items to free the specified number of items. Returns number actually freed
 //-----------------------------------------------------------------------------
-unsigned CDataCacheSection::PurgeItems( unsigned nItems )
+unsigned IDataCacheSection::PurgeItems( unsigned nItems )
 {
 	std::scoped_lock lock( m_mutex );
 
@@ -791,7 +789,7 @@ unsigned CDataCacheSection::PurgeItems( unsigned nItems )
 //-----------------------------------------------------------------------------
 // Purpose: Output the state of the section
 //-----------------------------------------------------------------------------
-void CDataCacheSection::OutputReport( DataCacheReportType_t reportType )
+void IDataCacheSection::OutputReport( DataCacheReportType_t reportType )
 {
 	m_pSharedCache->OutputReport( reportType, GetName() );
 }
@@ -801,7 +799,7 @@ void CDataCacheSection::OutputReport( DataCacheReportType_t reportType )
 // Input  : handle - 
 //			newSize - 
 //-----------------------------------------------------------------------------
-void CDataCacheSection::UpdateSize( DataCacheHandle_t handle, unsigned int nNewSize )
+void IDataCacheSection::UpdateSize( DataCacheHandle_t handle, unsigned int nNewSize )
 {
 	DataCacheItem_t *pItem = m_LRU.LockResource( (memhandle_t)handle );
 	if ( !pItem )
@@ -834,7 +832,7 @@ void CDataCacheSection::UpdateSize( DataCacheHandle_t handle, unsigned int nNewS
 //-----------------------------------------------------------------------------
 // 
 //-----------------------------------------------------------------------------
-memhandle_t CDataCacheSection::GetFirstUnlockedItem()
+memhandle_t IDataCacheSection::GetFirstUnlockedItem()
 {
 	memhandle_t hCurrent;
 
@@ -852,7 +850,7 @@ memhandle_t CDataCacheSection::GetFirstUnlockedItem()
 }
 
 
-memhandle_t CDataCacheSection::GetFirstLockedItem()
+memhandle_t IDataCacheSection::GetFirstLockedItem()
 {
 	memhandle_t hCurrent;
 
@@ -870,7 +868,7 @@ memhandle_t CDataCacheSection::GetFirstLockedItem()
 }
 
 
-memhandle_t CDataCacheSection::GetNextItem( memhandle_t hCurrent )
+memhandle_t IDataCacheSection::GetNextItem( memhandle_t hCurrent )
 {
 	hCurrent = m_LRU.GetNext( hCurrent );
 
@@ -885,7 +883,7 @@ memhandle_t CDataCacheSection::GetNextItem( memhandle_t hCurrent )
 	return INVALID_MEMHANDLE;
 }
 
-bool CDataCacheSection::DiscardItem( memhandle_t hItem, DataCacheNotificationType_t type )
+bool IDataCacheSection::DiscardItem( memhandle_t hItem, DataCacheNotificationType_t type )
 {
 	DataCacheItem_t *pItem = AccessItem( hItem );
 	if ( DiscardItemData( pItem, type ) )
@@ -941,7 +939,7 @@ bool CDataCacheSection::DiscardItem( memhandle_t hItem, DataCacheNotificationTyp
 	return false;
 }
 
-bool CDataCacheSection::DiscardItemData( DataCacheItem_t *pItem, DataCacheNotificationType_t type )
+bool IDataCacheSection::DiscardItemData( DataCacheItem_t *pItem, DataCacheNotificationType_t type )
 {
 	if ( pItem )
 	{
@@ -985,7 +983,7 @@ bool CDataCacheSection::DiscardItemData( DataCacheItem_t *pItem, DataCacheNotifi
 	return false;
 }
 
-void CDataCacheSection::ForceFlushDebug( bool bFlush )
+void IDataCacheSection::ForceFlushDebug( bool bFlush )
 {
 	if ( bFlush && mem_force_flush.GetBool() )
 	{
@@ -1006,7 +1004,7 @@ void CDataCacheSection::ForceFlushDebug( bool bFlush )
 //-----------------------------------------------------------------------------
 // Fast find sections track their items by client id
 //-----------------------------------------------------------------------------
-void CDataCacheSection::OnAdd( DataCacheClientID_t clientId, DataCacheHandle_t hCacheItem ) 
+void IDataCacheSection::OnAdd( DataCacheClientID_t clientId, DataCacheHandle_t hCacheItem ) 
 {
 	if ( !m_bFastFind )
 		return;
@@ -1016,7 +1014,7 @@ void CDataCacheSection::OnAdd( DataCacheClientID_t clientId, DataCacheHandle_t h
 }
 
 
-void CDataCacheSection::OnRemove( DataCacheClientID_t clientId ) 
+void IDataCacheSection::OnRemove( DataCacheClientID_t clientId ) 
 {
 	if ( !m_bFastFind )
 		return;
@@ -1027,7 +1025,7 @@ void CDataCacheSection::OnRemove( DataCacheClientID_t clientId )
 
 
 //-----------------------------------------------------------------------------
-// CDataCache
+// IDataCache
 //-----------------------------------------------------------------------------
 
 //-----------------------------------------------------------------------------
@@ -1047,66 +1045,50 @@ ConVar datacachesize( "datacachesize", "32", 0, "Size in MB.", true, 0, true, 12
 //-----------------------------------------------------------------------------
 // Connect, disconnect
 //-----------------------------------------------------------------------------
-bool CDataCache::Connect( CreateInterfaceFn factory )
+bool IDataCache::Connect()
 {
-	if ( !AppSystemTier3Connect( factory ) )
-		return false;
-
 	g_DataCache.SetSize( datacachesize.GetInt() * 1024 * 1024 );
-	g_pDataCache = this;
-
 	return true;
 }
 
-void CDataCache::Disconnect()
+void IDataCache::Disconnect()
 {
-	g_pDataCache = nullptr;
-	AppSystemTier3Disconnect();
 }
 
 
 //-----------------------------------------------------------------------------
 // Init, Shutdown
 //-----------------------------------------------------------------------------
-InitReturnVal_t CDataCache::Init( void )
+InitReturnVal_t IDataCache::Init( void )
 {
-	return AppSystemTier1Init();
+	ConVar_Register();
+	return INIT_OK;
 }
 
-void CDataCache::Shutdown( void )
+void IDataCache::Shutdown( void )
 {
 	Flush( false, false );
-	AppSystemTier1Shutdown();
+	ConVar_Unregister();
 }
 
 
-//-----------------------------------------------------------------------------
-// Query interface
-//-----------------------------------------------------------------------------
-void *CDataCache::QueryInterface( const char *pInterfaceName )
-{
-	// Loading the datacache DLL mounts *all* interfaces
-	// This includes the backward-compatible interfaces + IStudioDataCache
-	CreateInterfaceFn factory = Sys_GetFactoryThis();	// This silly construction is necessary
-	return factory( pInterfaceName, nullptr );				// to prevent the LTCG compiler from crashing.
-}
 
 
 //-----------------------------------------------------------------------------
 // 
 //-----------------------------------------------------------------------------
-CDataCache::CDataCache()
+IDataCache::IDataCache()
 	: m_mutex( m_LRU.AccessMutex() )
 {
 	std::memset( &m_status, 0, sizeof(m_status) );
 	m_bInFlush = false;
-	m_LRU.SetFreeOnDestruct( false ); // Causes problems in error shut down scenarios as CDataCache::Shutdown() isn't called, so the LRU is pointing to things owned by unloaded DLLs
+	m_LRU.SetFreeOnDestruct( false ); // Causes problems in error shut down scenarios as IDataCache::Shutdown() isn't called, so the LRU is pointing to things owned by unloaded DLLs
 }
 
 //-----------------------------------------------------------------------------
 // Purpose: Controls cache size.
 //-----------------------------------------------------------------------------
-void CDataCache::SetSize( int nMaxBytes )
+void IDataCache::SetSize( int nMaxBytes )
 {
 	m_LRU.SetTargetSize( nMaxBytes );
 	m_LRU.FlushToTargetSize();
@@ -1116,7 +1098,7 @@ void CDataCache::SetSize( int nMaxBytes )
 //-----------------------------------------------------------------------------
 // Purpose: Controls cache options.
 //-----------------------------------------------------------------------------
-void CDataCache::SetOptions( unsigned options )
+void IDataCache::SetOptions( unsigned options )
 {
 	for ( int i = 0; std::ssize( m_Sections ); i++ )
 	{
@@ -1128,7 +1110,7 @@ void CDataCache::SetOptions( unsigned options )
 //-----------------------------------------------------------------------------
 // Purpose: Controls cache section size.
 //-----------------------------------------------------------------------------
-void CDataCache::SetSectionLimits( const char *pszSectionName, const DataCacheLimits_t &limits )
+void IDataCache::SetSectionLimits( const char *pszSectionName, const DataCacheLimits_t &limits )
 {
 	IDataCacheSection *pSection = FindSection( pszSectionName );
 
@@ -1145,7 +1127,7 @@ void CDataCache::SetSectionLimits( const char *pszSectionName, const DataCacheLi
 //-----------------------------------------------------------------------------
 // Purpose: Get the current state of the cache
 //-----------------------------------------------------------------------------
-void CDataCache::GetStatus( DataCacheStatus_t *pStatus, DataCacheLimits_t *pLimits )
+void IDataCache::GetStatus( DataCacheStatus_t *pStatus, DataCacheLimits_t *pLimits )
 {
 	if ( pStatus )
 	{
@@ -1163,18 +1145,18 @@ void CDataCache::GetStatus( DataCacheStatus_t *pStatus, DataCacheLimits_t *pLimi
 //-----------------------------------------------------------------------------
 // Purpose: Add a section to the cache
 //-----------------------------------------------------------------------------
-IDataCacheSection *CDataCache::AddSection( IDataCacheClient *pClient, const char *pszSectionName, const DataCacheLimits_t &limits, bool bSupportFastFind )
+IDataCacheSection *IDataCache::AddSection( IDataCacheClient *pClient, const char *pszSectionName, const DataCacheLimits_t &limits, bool bSupportFastFind )
 {
-	CDataCacheSection *pSection;
+	IDataCacheSection *pSection;
 
-	pSection = (CDataCacheSection *)FindSection( pszSectionName );
+	pSection = (IDataCacheSection *)FindSection( pszSectionName );
 	if ( pSection )
 	{
 		contract_assert( ( pSection->GetClient() == pClient ) && "Duplicate cache section name \"%s\"" );
 		return pSection;
 	}
 
-	pSection = new CDataCacheSection( this, pClient, pszSectionName, bSupportFastFind );
+	pSection = new IDataCacheSection( this, pClient, pszSectionName, bSupportFastFind );
 		
 	pSection->SetLimits( limits );
 
@@ -1186,7 +1168,7 @@ IDataCacheSection *CDataCache::AddSection( IDataCacheClient *pClient, const char
 //-----------------------------------------------------------------------------
 // Purpose: Remove a section from the cache
 //-----------------------------------------------------------------------------
-void CDataCache::RemoveSection( const char *pszClientName, bool bCallFlush )
+void IDataCache::RemoveSection( const char *pszClientName, bool bCallFlush )
 {
     {
 		int iSection = FindSectionIndex( pszClientName );
@@ -1208,7 +1190,7 @@ void CDataCache::RemoveSection( const char *pszClientName, bool bCallFlush )
 //-----------------------------------------------------------------------------
 // Purpose: Find a section of the cache
 //-----------------------------------------------------------------------------
-IDataCacheSection *CDataCache::FindSection( const char *pszClientName )
+IDataCacheSection *IDataCache::FindSection( const char *pszClientName )
 {
 	int iSection = FindSectionIndex( pszClientName );
 
@@ -1223,9 +1205,9 @@ IDataCacheSection *CDataCache::FindSection( const char *pszClientName )
 //-----------------------------------------------------------------------------
 // 
 //-----------------------------------------------------------------------------
-void CDataCache::EnsureCapacity( unsigned nBytes )
+void IDataCache::EnsureCapacity( unsigned nBytes )
 {
-	CVProfScope _( "CDataCache::EnsureCapacity", 1, VPROF_BUDGETGROUP_OTHER_UNACCOUNTED, false, 0 );
+	CVProfScope _( "IDataCache::EnsureCapacity", 1, VPROF_BUDGETGROUP_OTHER_UNACCOUNTED, false, 0 );
 
 	m_LRU.EnsureCapacity( nBytes );
 }
@@ -1234,9 +1216,9 @@ void CDataCache::EnsureCapacity( unsigned nBytes )
 //-----------------------------------------------------------------------------
 // Purpose: Dump the oldest items to free the specified amount of memory. Returns amount actually freed
 //-----------------------------------------------------------------------------
-unsigned CDataCache::Purge( unsigned nBytes )
+unsigned IDataCache::Purge( unsigned nBytes )
 {
-	CVProfScope _( "CDataCache::Purge", 1, VPROF_BUDGETGROUP_OTHER_UNACCOUNTED, false, 0 );
+	CVProfScope _( "IDataCache::Purge", 1, VPROF_BUDGETGROUP_OTHER_UNACCOUNTED, false, 0 );
 
 	return m_LRU.Purge( nBytes );
 }
@@ -1245,9 +1227,9 @@ unsigned CDataCache::Purge( unsigned nBytes )
 //-----------------------------------------------------------------------------
 // Purpose: Empty the cache. Returns bytes released, will remove locked items if force specified
 //-----------------------------------------------------------------------------
-unsigned CDataCache::Flush( bool bUnlockedOnly, bool bNotify )
+unsigned IDataCache::Flush( bool bUnlockedOnly, bool bNotify )
 {
-	CVProfScope _( "CDataCache::Flush", 1, VPROF_BUDGETGROUP_OTHER_UNACCOUNTED, false, 0 );
+	CVProfScope _( "IDataCache::Flush", 1, VPROF_BUDGETGROUP_OTHER_UNACCOUNTED, false, 0 );
 
 	unsigned result;
 
@@ -1275,7 +1257,7 @@ unsigned CDataCache::Flush( bool bUnlockedOnly, bool bNotify )
 //-----------------------------------------------------------------------------
 // Purpose: Output the state of the cache
 //-----------------------------------------------------------------------------
-void CDataCache::OutputReport( DataCacheReportType_t reportType, const char *pszSection )
+void IDataCache::OutputReport( DataCacheReportType_t reportType, const char *pszSection )
 {
 	float percent;
 	int i;
@@ -1290,10 +1272,10 @@ void CDataCache::OutputReport( DataCacheReportType_t reportType, const char *psz
 	m_LRU.GetLockHandleList( lockedlist );
 	m_LRU.GetLRUHandleList( lruList );
 
-	CDataCacheSection *pSection = nullptr;
+	IDataCacheSection *pSection = nullptr;
 	if ( pszSection )
 	{
-		pSection = (CDataCacheSection *)FindSection( pszSection );
+		pSection = (IDataCacheSection *)FindSection( pszSection );
 		if ( !pSection )
 		{
 			Msg( "Unknown cache section %s\n", pszSection );
@@ -1396,14 +1378,14 @@ void CDataCache::OutputReport( DataCacheReportType_t reportType, const char *psz
 
 //-------------------------------------
 
-void CDataCache::OutputItemReport( memhandle_t hItem, void *pXboxData )
+void IDataCache::OutputItemReport( memhandle_t hItem, void *pXboxData )
 {
 	std::scoped_lock lock( m_mutex );
 	DataCacheItem_t *pItem = m_LRU.GetResource_NoLockNoLRUTouch( hItem );
 	if ( !pItem )
 		return;
 
-	CDataCacheSection *pSection = pItem->pSection;
+	IDataCacheSection *pSection = pItem->pSection;
 
 	char name[DC_MAX_ITEM_NAME+1];
 
@@ -1423,7 +1405,7 @@ void CDataCache::OutputItemReport( memhandle_t hItem, void *pXboxData )
 //-----------------------------------------------------------------------------
 // 
 //-----------------------------------------------------------------------------
-int CDataCache::FindSectionIndex( const char *pszSection )
+int IDataCache::FindSectionIndex( const char *pszSection )
 {
 	for ( int i = 0; i < std::ssize( m_Sections ); i++ )
 	{
@@ -1437,7 +1419,7 @@ int CDataCache::FindSectionIndex( const char *pszSection )
 //-----------------------------------------------------------------------------
 // Sorting utility used by the data cache report
 //-----------------------------------------------------------------------------
-bool CDataCache::SortMemhandlesBySizeLessFunc( const memhandle_t& lhs, const memhandle_t& rhs )
+bool IDataCache::SortMemhandlesBySizeLessFunc( const memhandle_t& lhs, const memhandle_t& rhs )
 {
 	DataCacheItem_t *pItem1 = g_DataCache.m_LRU.GetResource_NoLockNoLRUTouch( lhs );
 	DataCacheItem_t *pItem2 = g_DataCache.m_LRU.GetResource_NoLockNoLRUTouch( rhs );
@@ -1448,12 +1430,12 @@ bool CDataCache::SortMemhandlesBySizeLessFunc( const memhandle_t& lhs, const mem
 	return pItem1->size < pItem2->size;
 }
 
-int CDataCache::GetSectionCount( void )
+int IDataCache::GetSectionCount( void )
 {
 	return std::ssize( m_Sections );
 }
 
-const char *CDataCache::GetSectionName( int iIndex )
+const char *IDataCache::GetSectionName( int iIndex )
 {
 	if ( iIndex >= 0 && iIndex < std::ssize( m_Sections ) )
 	{
@@ -1464,7 +1446,12 @@ const char *CDataCache::GetSectionName( int iIndex )
 }
 
 
-//-----------------------------------------------------------------------------
-// The IDataCacheSection and IDataCache members forward to CDataCacheSection and CDataCache
-//-----------------------------------------------------------------------------
-#include "facade/idatacache.inl"
+IDataCache *IDataCacheSection::GetSharedCache()
+{
+	return m_pSharedCache;
+}
+
+const char *IDataCacheSection::GetName()
+{
+	return szName;
+}

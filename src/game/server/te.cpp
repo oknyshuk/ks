@@ -2,7 +2,6 @@
 // Copyright (c) 1996-2005 Valve Corporation
 
 module;
-#include <time.h>
 #include "irecipientfilter.h"
 #include "networkvar.h"
 #include "shattersurfacetypes.h"
@@ -17,47 +16,70 @@ module;
 #include "studio.h"
 #include "vphysics_interface.h"
 #include "baseentity.h"
-#include "entity_dispatch.h"
-#include "entity_dispatch_list.h"
-#include "entity_kinds_dump.h"
 #include "util.h"
 module ks.server;
+
+import ks.tier1.closed_set;
 
 import ks.core.basetypes;
 import ks.core.types;
 import ks.math.compressed_vector;
 import ks.math.vector;
 import ks.platform;
-import ks.simd;
 import ks.tier1.exprevaluator;
 import ks.tier1.interfaces;
 import ks.tier1.keyvalues;
 import ks.tier1.reflect_wirevar;
-import :vscript;
-import :sharedvar;
-import :baseentity;
+import :shared_defs;
+import :vscript_glue;
+import :game_system;
+import :weapon_info;
+import :entity_list;
+import :physics;
+import :animating;
+import :combat_character;
+import :breakable;
+import :props;
+import :triggers;
+import :env;
+import :effects;
+import :logic;
 import :player;
-import :fish;
-import :nav_4;
+import :gamerules;
+import :entity_io;
+import :entity;
+import :sharedvar;
+import :sound;
+import :tempent;
+import :reflect_fields;
+import :entity_handle;
+import :nav;
+import :flex;
+import :brush;
+import :phys_objects;
 import ks.game.shareddefs;
 import :cstrike15.bot.bot;
-import :entityutil;
+import :functors;
 import ks.game.gamemovement;
 import ks.game.mapentities_shared;
 import ks.math.mathlib;
-import :entity_2;
 import std;
+import std.compat;
 import ks.game.tempentity;
 import ks.core.wchartypes;
 import ks.game.cstrike15.playerdecals_signature;
 import ks.tier1.vector_ops;
-import :cstrike15.cs_player;
-import :entity_dispatch;
-import :entity_kind;
+import :cstrike15.weapons;
+import :cstrike15.gamerules;
+import :cstrike15.nav;
+import :cstrike15.player;
+import :cstrike15.stats;
 import :cstrike15.bot.cs_bot;
-import :cstrike15.cs_playeranimstate;
-import :cstrike15.cs_player_2;
 import :cstrike15.hostage.cs_simple_hostage;
+import :te_ents;
+import :entity_kinds;
+import :tempent_kinds;
+import :gamesystem_kinds;
 
 class CBaseEntity;
 class CBasePlayer;
@@ -156,405 +178,434 @@ void TE_PhysicsProp( IRecipientFilter& filter, float delay,
 void TE_ClientProjectile( IRecipientFilter& filter, float delay,
 	 const Vector* vecOrigin, const Vector* vecVelocity, int modelindex, int lifetime, CBaseEntity *pOwner );
 
-class CTempEntsSystem : public ITempEntsSystem
+//-----------------------------------------------------------------------------
+// Purpose: Returning true means don't even call TE func
+// Input  : filter - 
+//			*suppress_host - 
+// Output : static bool
+//-----------------------------------------------------------------------------
+bool CTempEntsSystem::SuppressTE( IRecipientFilter& filter )
 {
-	//-----------------------------------------------------------------------------
-	// Purpose: Returning true means don't even call TE func
-	// Input  : filter - 
-	//			*suppress_host - 
-	// Output : static bool
-	//-----------------------------------------------------------------------------
-	bool SuppressTE( IRecipientFilter& filter )
+	if ( GetSuppressHost() )
 	{
-		if ( GetSuppressHost() )
+		CRecipientFilter& _filter = (( CRecipientFilter & )filter);
+
+		if ( !_filter.IgnorePredictionCull() )
 		{
-			CRecipientFilter& _filter = (( CRecipientFilter & )filter);
-
-			if ( !_filter.IgnorePredictionCull() )
-			{
-				_filter.RemoveRecipient( (CBasePlayer *)GetSuppressHost()  );
-			}
-
-			if ( !_filter.GetRecipientCount() )
-			{
-				// Suppress it
-				return true;
-			}
+			_filter.RemoveRecipient( (CBasePlayer *)GetSuppressHost()  );
 		}
 
-		// There's at least one recipient
-		return false;
+		if ( !_filter.GetRecipientCount() )
+		{
+			// Suppress it
+			return true;
+		}
 	}
-public:
 
-	virtual void ArmorRicochet( IRecipientFilter& filter, float delay,
+	// There's at least one recipient
+	return false;
+}
+
+void CTempEntsSystem::ArmorRicochet( IRecipientFilter& filter, float delay,
 		const Vector* pos, const Vector* dir )
+{
+	if ( !SuppressTE( filter ) )
 	{
-		if ( !SuppressTE( filter ) )
-		{
-			TE_ArmorRicochet( filter, delay, pos, dir );
-		}
+		TE_ArmorRicochet( filter, delay, pos, dir );
 	}
+}
 
-	virtual void BeamEntPoint( IRecipientFilter& filter, float delay,
+void CTempEntsSystem::BeamEntPoint( IRecipientFilter& filter, float delay,
 		int	nStartEntity, const Vector *pStart, int nEndEntity, const Vector* pEnd, 
 		int modelindex, int haloindex, int startframe, int framerate,
 		float life, float width, float endWidth, int fadeLength, float amplitude, 
 		int r, int g, int b, int a, int speed )
+{
+	if ( !SuppressTE( filter ) )
 	{
-		if ( !SuppressTE( filter ) )
-		{
-			TE_BeamEntPoint( filter, delay, nStartEntity, pStart, nEndEntity, pEnd, modelindex, haloindex, startframe, framerate,
-				life, width, endWidth, fadeLength, amplitude, r, g, b, a, speed );
-		}
+		TE_BeamEntPoint( filter, delay, nStartEntity, pStart, nEndEntity, pEnd, modelindex, haloindex, startframe, framerate,
+			life, width, endWidth, fadeLength, amplitude, r, g, b, a, speed );
 	}
+}
 
-	virtual void BeamEnts( IRecipientFilter& filter, float delay,
+void CTempEntsSystem::BeamEnts( IRecipientFilter& filter, float delay,
 		int	start, int end, int modelindex, int haloindex, int startframe, int framerate,
 		float life, float width, float endWidth, int fadeLength, float amplitude, 
 		int r, int g, int b, int a, int speed )
+{
+	if ( !SuppressTE( filter ) )
 	{
-		if ( !SuppressTE( filter ) )
-		{
-			TE_BeamEnts( filter, delay,
-				start, end, modelindex, haloindex, startframe, framerate,
-				life, width, endWidth, fadeLength, amplitude, 
-				r, g, b, a, speed );
-		}
+		TE_BeamEnts( filter, delay,
+			start, end, modelindex, haloindex, startframe, framerate,
+			life, width, endWidth, fadeLength, amplitude, 
+			r, g, b, a, speed );
 	}
-	virtual void BeamFollow( IRecipientFilter& filter, float delay,
+}
+
+void CTempEntsSystem::BeamFollow( IRecipientFilter& filter, float delay,
 		int iEntIndex, int modelIndex, int haloIndex, float life, float width, float endWidth, 
 		float fadeLength, float r, float g, float b, float a )
+{
+	if ( !SuppressTE( filter ) )
 	{
-		if ( !SuppressTE( filter ) )
-		{
-			TE_BeamFollow( filter, delay,
-				iEntIndex, modelIndex, haloIndex, life, width, endWidth, fadeLength, 
-				r, g, b, a );
-		}
+		TE_BeamFollow( filter, delay,
+			iEntIndex, modelIndex, haloIndex, life, width, endWidth, fadeLength, 
+			r, g, b, a );
 	}
-	virtual void BeamPoints( IRecipientFilter& filter, float delay,
+}
+
+void CTempEntsSystem::BeamPoints( IRecipientFilter& filter, float delay,
 		const Vector* start, const Vector* end, int modelindex, int haloindex, int startframe, int framerate,
 		float life, float width, float endWidth, int fadeLength, float amplitude, 
 		int r, int g, int b, int a, int speed )
+{
+	if ( !SuppressTE( filter ) )
 	{
-		if ( !SuppressTE( filter ) )
-		{
-			TE_BeamPoints( filter, delay,
-				start, end, modelindex, haloindex, startframe, framerate,
-				life, width, endWidth, fadeLength, amplitude, 
-				r, g, b, a, speed );
-		}
+		TE_BeamPoints( filter, delay,
+			start, end, modelindex, haloindex, startframe, framerate,
+			life, width, endWidth, fadeLength, amplitude, 
+			r, g, b, a, speed );
 	}
-	virtual void BeamLaser( IRecipientFilter& filter, float delay,
+}
+
+void CTempEntsSystem::BeamLaser( IRecipientFilter& filter, float delay,
 		int	start, int end, int modelindex, int haloindex, int startframe, int framerate,
 		float life, float width, float endWidth, int fadeLength, float amplitude, int r, int g, int b, int a, int speed )
+{
+	if ( !SuppressTE( filter ) )
 	{
-		if ( !SuppressTE( filter ) )
-		{
-			TE_BeamLaser( filter, delay,
-				start, end, modelindex, haloindex, startframe, framerate,
-				life, width, endWidth, fadeLength, amplitude, r, g, b, a, speed );
-		}
+		TE_BeamLaser( filter, delay,
+			start, end, modelindex, haloindex, startframe, framerate,
+			life, width, endWidth, fadeLength, amplitude, r, g, b, a, speed );
 	}
-	virtual void BeamRing( IRecipientFilter& filter, float delay,
+}
+
+void CTempEntsSystem::BeamRing( IRecipientFilter& filter, float delay,
 		int	start, int end, int modelindex, int haloindex, int startframe, int framerate,
 		float life, float width, int spread, float amplitude, int r, int g, int b, int a, int speed, int flags )
-	{
-		if ( !SuppressTE( filter ) )
-		{	
-			TE_BeamRing( filter, delay,
-				start, end, modelindex, haloindex, startframe, framerate,
-				life, width, spread, amplitude, r, g, b, a, speed, flags );
-		}
+{
+	if ( !SuppressTE( filter ) )
+	{	
+		TE_BeamRing( filter, delay,
+			start, end, modelindex, haloindex, startframe, framerate,
+			life, width, spread, amplitude, r, g, b, a, speed, flags );
 	}
-	virtual void BeamRingPoint( IRecipientFilter& filter, float delay,
+}
+
+void CTempEntsSystem::BeamRingPoint( IRecipientFilter& filter, float delay,
 		const Vector& center, float start_radius, float end_radius, int modelindex, int haloindex, int startframe, int framerate,
 		float life, float width, int spread, float amplitude, int r, int g, int b, int a, int speed, int flags )
+{
+	if ( !SuppressTE( filter ) )
 	{
-		if ( !SuppressTE( filter ) )
-		{
-			TE_BeamRingPoint( filter, delay,
-				center, start_radius, end_radius, modelindex, haloindex, startframe, framerate,
-				life, width, spread, amplitude, r, g, b, a, speed, flags );
-		}
+		TE_BeamRingPoint( filter, delay,
+			center, start_radius, end_radius, modelindex, haloindex, startframe, framerate,
+			life, width, spread, amplitude, r, g, b, a, speed, flags );
 	}
-	virtual void BeamSpline( IRecipientFilter& filter, float delay,
+}
+
+void CTempEntsSystem::BeamSpline( IRecipientFilter& filter, float delay,
 		int points, Vector* rgPoints )
+{
+	if ( !SuppressTE( filter ) )
 	{
-		if ( !SuppressTE( filter ) )
-		{
-			TE_BeamSpline( filter, delay, points, rgPoints );
-		}
+		TE_BeamSpline( filter, delay, points, rgPoints );
 	}
-	virtual void BloodStream( IRecipientFilter& filter, float delay,
+}
+
+void CTempEntsSystem::BloodStream( IRecipientFilter& filter, float delay,
 		const Vector* org, const Vector* dir, int r, int g, int b, int a, int amount )
+{
+	if ( !SuppressTE( filter ) )
 	{
-		if ( !SuppressTE( filter ) )
-		{
-			TE_BloodStream( filter, delay, org, dir, r, g, b, a, amount );
-		}
+		TE_BloodStream( filter, delay, org, dir, r, g, b, a, amount );
 	}
-	virtual void BloodSprite( IRecipientFilter& filter, float delay,
+}
+
+void CTempEntsSystem::BloodSprite( IRecipientFilter& filter, float delay,
 		const Vector* org, const Vector *dir, int r, int g, int b, int a, int size )
+{
+	if ( !SuppressTE( filter ) )
 	{
-		if ( !SuppressTE( filter ) )
-		{
-			TE_BloodSprite( filter, delay, org, dir, r, g, b, a, size );
-		}
+		TE_BloodSprite( filter, delay, org, dir, r, g, b, a, size );
 	}
-	virtual void BreakModel( IRecipientFilter& filter, float delay,
+}
+
+void CTempEntsSystem::BreakModel( IRecipientFilter& filter, float delay,
 		const Vector& pos, const QAngle &angle, const Vector& size, const Vector& vel, 
 		int modelindex, int randomization, int count, float time, int flags )
+{
+	if ( !SuppressTE( filter ) )
 	{
-		if ( !SuppressTE( filter ) )
-		{
-			TE_BreakModel( filter, delay, pos, angle, size, vel, modelindex, randomization, count, time, flags );
-		}
+		TE_BreakModel( filter, delay, pos, angle, size, vel, modelindex, randomization, count, time, flags );
 	}
-	virtual void BSPDecal( IRecipientFilter& filter, float delay,
+}
+
+void CTempEntsSystem::BSPDecal( IRecipientFilter& filter, float delay,
 		const Vector* pos, int entity, int index )
+{
+	if ( !SuppressTE( filter ) )
 	{
-		if ( !SuppressTE( filter ) )
-		{
-			TE_BSPDecal( filter, delay, pos, entity, index );
-		}
+		TE_BSPDecal( filter, delay, pos, entity, index );
 	}
+}
 
-	virtual void ProjectDecal( IRecipientFilter& filter, float delay,
+void CTempEntsSystem::ProjectDecal( IRecipientFilter& filter, float delay,
 		const Vector* pos, const QAngle *angles, float distance, int index )
+{
+	if ( !SuppressTE( filter ) )
 	{
-		if ( !SuppressTE( filter ) )
-		{
-			TE_ProjectDecal( filter, delay, pos, angles, distance, index );
-		}
+		TE_ProjectDecal( filter, delay, pos, angles, distance, index );
 	}
+}
 
-	virtual void Bubbles( IRecipientFilter& filter, float delay,
+void CTempEntsSystem::Bubbles( IRecipientFilter& filter, float delay,
 		const Vector* mins, const Vector* maxs, float height, int modelindex, int count, float speed )
+{
+	if ( !SuppressTE( filter ) )
 	{
-		if ( !SuppressTE( filter ) )
-		{
-			TE_Bubbles( filter, delay, mins, maxs, height, modelindex, count, speed );
-		}
+		TE_Bubbles( filter, delay, mins, maxs, height, modelindex, count, speed );
 	}
-	virtual void BubbleTrail( IRecipientFilter& filter, float delay,
+}
+
+void CTempEntsSystem::BubbleTrail( IRecipientFilter& filter, float delay,
 		const Vector* mins, const Vector* maxs, float flWaterZ, int modelindex, int count, float speed )
+{
+	if ( !SuppressTE( filter ) )
 	{
-		if ( !SuppressTE( filter ) )
-		{
-			TE_BubbleTrail( filter, delay, mins, maxs, flWaterZ, modelindex, count, speed );
-		}
+		TE_BubbleTrail( filter, delay, mins, maxs, flWaterZ, modelindex, count, speed );
 	}
-	virtual void Decal( IRecipientFilter& filter, float delay,
+}
+
+void CTempEntsSystem::Decal( IRecipientFilter& filter, float delay,
 		const Vector* pos, const Vector* start, int entity, int hitbox, int index )
+{
+	if ( !SuppressTE( filter ) )
 	{
-		if ( !SuppressTE( filter ) )
-		{
-			TE_Decal( filter, delay, pos, start, entity, hitbox, index );
-		}
+		TE_Decal( filter, delay, pos, start, entity, hitbox, index );
 	}
-	virtual void DynamicLight( IRecipientFilter& filter, float delay,
+}
+
+void CTempEntsSystem::DynamicLight( IRecipientFilter& filter, float delay,
 		const Vector* org, int r, int g, int b, int exponent, float radius, float time, float decay )
+{
+	if ( !SuppressTE( filter ) )
 	{
-		if ( !SuppressTE( filter ) )
-		{
-			TE_DynamicLight( filter, delay, org, r, g, b, exponent, radius, time, decay );
-		}
+		TE_DynamicLight( filter, delay, org, r, g, b, exponent, radius, time, decay );
 	}
-	virtual void Explosion( IRecipientFilter& filter, float delay,
-		const Vector& pos, int modelindex, float scale, int framerate, int flags, int radius, int magnitude, const Vector* pNormal = nullptr, unsigned char materialType = 'C' )
+}
+
+void CTempEntsSystem::Explosion( IRecipientFilter& filter, float delay,
+		const Vector& pos, int modelindex, float scale, int framerate, int flags, int radius, int magnitude, const Vector* pNormal, unsigned char materialType )
+{
+	if ( !SuppressTE( filter ) )
 	{
-		if ( !SuppressTE( filter ) )
-		{
-			Vector normal = pNormal ? *pNormal : Vector( 0, 0, 1 );
-			TE_Explosion( filter, delay, pos, modelindex, scale, framerate, flags, radius, magnitude, normal, materialType );
-		}
+		Vector normal = pNormal ? *pNormal : Vector( 0, 0, 1 );
+		TE_Explosion( filter, delay, pos, modelindex, scale, framerate, flags, radius, magnitude, normal, materialType );
 	}
-	virtual void ShatterSurface( IRecipientFilter& filter, float delay,
+}
+
+void CTempEntsSystem::ShatterSurface( IRecipientFilter& filter, float delay,
 		const Vector* pos, const QAngle* angle, const Vector* vForce, const Vector* vForcePos, 
 		float width, float height, float shardsize, ShatterSurface_t surfacetype,
 		int front_r, int front_g, int front_b, int back_r, int back_g, int back_b)
+{
+	if ( !SuppressTE( filter ) )
 	{
-		if ( !SuppressTE( filter ) )
-		{
-			TE_ShatterSurface( filter, delay, pos, angle, vForce, vForcePos, width, height, shardsize, surfacetype,
-				 front_r, front_g, front_b, back_r, back_g, back_b );
-		}
+		TE_ShatterSurface( filter, delay, pos, angle, vForce, vForcePos, width, height, shardsize, surfacetype,
+			 front_r, front_g, front_b, back_r, back_g, back_b );
 	}
-	virtual void GlowSprite( IRecipientFilter& filter, float delay,
+}
+
+void CTempEntsSystem::GlowSprite( IRecipientFilter& filter, float delay,
 		const Vector* pos, int modelindex, float life, float size, int brightness )
+{
+	if ( !SuppressTE( filter ) )
 	{
-		if ( !SuppressTE( filter ) )
-		{
-			TE_GlowSprite( filter, delay, pos, modelindex, life, size, brightness );
-		}
+		TE_GlowSprite( filter, delay, pos, modelindex, life, size, brightness );
 	}
-	virtual void FootprintDecal( IRecipientFilter& filter, float delay, const Vector *origin, const Vector* right, 
+}
+
+void CTempEntsSystem::FootprintDecal( IRecipientFilter& filter, float delay, const Vector *origin, const Vector* right, 
 		int entity, int index, unsigned char materialType )
+{
+	if ( !SuppressTE( filter ) )
 	{
-		if ( !SuppressTE( filter ) )
-		{
-			TE_FootprintDecal( filter, delay, origin, right, 
-				entity, index, materialType );
-		}
+		TE_FootprintDecal( filter, delay, origin, right, 
+			entity, index, materialType );
 	}
-	virtual void Fizz( IRecipientFilter& filter, float delay,
+}
+
+void CTempEntsSystem::Fizz( IRecipientFilter& filter, float delay,
 		const CBaseEntity *ed, int modelindex, int density, int current )
+{
+	if ( !SuppressTE( filter ) )
 	{
-		if ( !SuppressTE( filter ) )
-		{
-			TE_Fizz( filter, delay,
-				ed, modelindex, density, current );
-		}
+		TE_Fizz( filter, delay,
+			ed, modelindex, density, current );
 	}
-	virtual void KillPlayerAttachments( IRecipientFilter& filter, float delay,
+}
+
+void CTempEntsSystem::KillPlayerAttachments( IRecipientFilter& filter, float delay,
 		int player )
+{
+	if ( !SuppressTE( filter ) )
 	{
-		if ( !SuppressTE( filter ) )
-		{
-			TE_KillPlayerAttachments( filter, delay, player );
-		}
+		TE_KillPlayerAttachments( filter, delay, player );
 	}
-	virtual void LargeFunnel( IRecipientFilter& filter, float delay,
+}
+
+void CTempEntsSystem::LargeFunnel( IRecipientFilter& filter, float delay,
 		const Vector* pos, int modelindex, int reversed )
+{
+	if ( !SuppressTE( filter ) )
 	{
-		if ( !SuppressTE( filter ) )
-		{
-			TE_LargeFunnel( filter, delay, pos, modelindex, reversed );
-		}
+		TE_LargeFunnel( filter, delay, pos, modelindex, reversed );
 	}
-	virtual void MetalSparks( IRecipientFilter& filter, float delay,
+}
+
+void CTempEntsSystem::MetalSparks( IRecipientFilter& filter, float delay,
 		const Vector* pos, const Vector* dir )
+{
+	if ( !SuppressTE( filter ) )
 	{
-		if ( !SuppressTE( filter ) )
-		{
-			TE_MetalSparks( filter, delay, pos, dir );
-		}
+		TE_MetalSparks( filter, delay, pos, dir );
 	}
-	virtual void EnergySplash( IRecipientFilter& filter, float delay,
+}
+
+void CTempEntsSystem::EnergySplash( IRecipientFilter& filter, float delay,
 		const Vector* pos, const Vector* dir, bool bExplosive )
+{
+	if ( !SuppressTE( filter ) )
 	{
-		if ( !SuppressTE( filter ) )
-		{
-			TE_EnergySplash( filter, delay,
-				pos, dir, bExplosive );
-		}
+		TE_EnergySplash( filter, delay,
+			pos, dir, bExplosive );
 	}
-	virtual void PlayerDecal( IRecipientFilter& filter, float delay,
+}
+
+void CTempEntsSystem::PlayerDecal( IRecipientFilter& filter, float delay,
 		const Vector* pos, const Vector *start, const Vector* right, int player, int entity, int hitbox )
+{
+	if ( !SuppressTE( filter ) )
 	{
-		if ( !SuppressTE( filter ) )
-		{
-			TE_PlayerDecal( filter, delay,
-				pos, start, right, player, entity, hitbox );
-		}
+		TE_PlayerDecal( filter, delay,
+			pos, start, right, player, entity, hitbox );
 	}
-	virtual void ShowLine( IRecipientFilter& filter, float delay,
+}
+
+void CTempEntsSystem::ShowLine( IRecipientFilter& filter, float delay,
 		const Vector* start, const Vector* end )
+{
+	if ( !SuppressTE( filter ) )
 	{
-		if ( !SuppressTE( filter ) )
-		{
-			TE_ShowLine( filter, delay,
-				start, end );
-		}
+		TE_ShowLine( filter, delay,
+			start, end );
 	}
-	virtual void Smoke( IRecipientFilter& filter, float delay,
+}
+
+void CTempEntsSystem::Smoke( IRecipientFilter& filter, float delay,
 		const Vector* pos, int modelindex, float scale, int framerate )
+{
+	if ( !SuppressTE( filter ) )
 	{
-		if ( !SuppressTE( filter ) )
-		{
-			TE_Smoke( filter, delay,
-				pos, modelindex, scale, framerate );
-		}
+		TE_Smoke( filter, delay,
+			pos, modelindex, scale, framerate );
 	}
-	virtual void Sparks( IRecipientFilter& filter, float delay,
+}
+
+void CTempEntsSystem::Sparks( IRecipientFilter& filter, float delay,
 		const Vector* pos, int nMagnitude, int nTrailLength, const Vector *pDir )
-	{
-		if ( !SuppressTE( filter ) )
-		{	
-			TE_Sparks( filter, delay,
-				pos, nMagnitude, nTrailLength, pDir );
-		}
+{
+	if ( !SuppressTE( filter ) )
+	{	
+		TE_Sparks( filter, delay,
+			pos, nMagnitude, nTrailLength, pDir );
 	}
-	virtual void Sprite( IRecipientFilter& filter, float delay,
+}
+
+void CTempEntsSystem::Sprite( IRecipientFilter& filter, float delay,
 		const Vector* pos, int modelindex, float size, int brightness )
+{
+	if ( !SuppressTE( filter ) )
 	{
-		if ( !SuppressTE( filter ) )
-		{
-			TE_Sprite( filter, delay,
-				pos, modelindex, size, brightness );
-		}
+		TE_Sprite( filter, delay,
+			pos, modelindex, size, brightness );
 	}
-	virtual void SpriteSpray( IRecipientFilter& filter, float delay,
+}
+
+void CTempEntsSystem::SpriteSpray( IRecipientFilter& filter, float delay,
 		const Vector* pos, const Vector* dir, int modelindex, int speed, float noise, int count )
+{
+	if ( !SuppressTE( filter ) )
 	{
-		if ( !SuppressTE( filter ) )
-		{
-			TE_SpriteSpray( filter, delay,
-				pos, dir, modelindex, speed, noise, count );
-		}
+		TE_SpriteSpray( filter, delay,
+			pos, dir, modelindex, speed, noise, count );
 	}
-	virtual void WorldDecal( IRecipientFilter& filter, float delay,
+}
+
+void CTempEntsSystem::WorldDecal( IRecipientFilter& filter, float delay,
 		const Vector* pos, int index )
+{
+	if ( !SuppressTE( filter ) )
 	{
-		if ( !SuppressTE( filter ) )
-		{
-			TE_WorldDecal( filter, delay,
-				pos, index );
-		}
+		TE_WorldDecal( filter, delay,
+			pos, index );
 	}
-	virtual void MuzzleFlash( IRecipientFilter& filter, float delay,
+}
+
+void CTempEntsSystem::MuzzleFlash( IRecipientFilter& filter, float delay,
 		const Vector &start, const QAngle &angles, float scale, int type )
+{
+	if ( !SuppressTE( filter ) )
 	{
-		if ( !SuppressTE( filter ) )
-		{
-			TE_MuzzleFlash( filter, delay,
-				start, angles, scale, type );
-		}
+		TE_MuzzleFlash( filter, delay,
+			start, angles, scale, type );
 	}
-	virtual void Dust( IRecipientFilter& filter, float delay,
+}
+
+void CTempEntsSystem::Dust( IRecipientFilter& filter, float delay,
 				 const Vector &pos, const Vector &dir, float size, float speed )
+{
+	if ( !SuppressTE( filter ) )
 	{
-		if ( !SuppressTE( filter ) )
-		{
-			TE_Dust( filter, delay,
-				pos, dir, size, speed );
-		}
+		TE_Dust( filter, delay,
+			pos, dir, size, speed );
 	}
-	virtual void GaussExplosion( IRecipientFilter& filter, float delay,
+}
+
+void CTempEntsSystem::GaussExplosion( IRecipientFilter& filter, float delay,
 				const Vector &pos, const Vector &dir, int type )
-	{
-	}
+{
+}
 
-	virtual void PhysicsProp( IRecipientFilter& filter, float delay, int modelindex, int skin,
+void CTempEntsSystem::PhysicsProp( IRecipientFilter& filter, float delay, int modelindex, int skin,
 		const Vector& pos, const QAngle &angles, const Vector& vel, int flags, int effects, color24 renderColor )
+{
+	if ( !SuppressTE( filter ) )
 	{
-		if ( !SuppressTE( filter ) )
-		{
-			TE_PhysicsProp( filter, delay, modelindex, skin, pos, angles, vel, flags, effects, renderColor );
-		}
+		TE_PhysicsProp( filter, delay, modelindex, skin, pos, angles, vel, flags, effects, renderColor );
 	}
+}
 
-	// For playback from external tools
-	virtual void TriggerTempEntity( KeyValues *pKeyValues )
-	{
-		contract_assert( 0 );
-	}
+// For playback from external tools
+void CTempEntsSystem::TriggerTempEntity( KeyValues *pKeyValues )
+{
+	contract_assert( 0 );
+}
 
-	virtual void ClientProjectile( IRecipientFilter& filter, float delay,
+void CTempEntsSystem::ClientProjectile( IRecipientFilter& filter, float delay,
 		const Vector* vecOrigin, const Vector* vecVelocity, int modelindex, int lifetime, CBaseEntity *pOwner )
+{
+	if ( !SuppressTE( filter ) )
 	{
-		if ( !SuppressTE( filter ) )
-		{
-			TE_ClientProjectile( filter, delay, vecOrigin, vecVelocity, modelindex, lifetime, pOwner );
-		}
+		TE_ClientProjectile( filter, delay, vecOrigin, vecVelocity, modelindex, lifetime, pOwner );
 	}
-};
+}
+
 
 static CTempEntsSystem g_TESystem;
 // Expose to rest of engine
-ITempEntsSystem *te = &g_TESystem;
+CTempEntsSystem *te = &g_TESystem;
 
 class CBaseTempEntity;
 
@@ -563,25 +614,6 @@ using namespace ::ks::reflect;
 //-----------------------------------------------------------------------------
 // Purpose: Dispatches sparks
 //-----------------------------------------------------------------------------
-class CTEMetalSparks : public CBaseTempEntity
-{
-	[[= ks::reflect::NetTable{ .name = "DT_TEMetalSparks", .base = false } ]]
-	static constexpr bool ks_class = true;
-
-DECLARE_CLASS( CTEMetalSparks, CBaseTempEntity );
-
-public:
-					CTEMetalSparks( const char *name );
-	virtual			~CTEMetalSparks( void );
-
-	virtual void	Test( const Vector& current_origin, const QAngle& current_angles );
-
-	DECLARE_SERVERCLASS();
-
-public:
-	CNetworkVector( m_vecPos, [[= ks::reflect::Net{ .bits = -1, .flags = SPROP_COORD, .enc = ks::reflect::WireEnc::Vector } ]] );
-	CNetworkVector( m_vecDir, [[= ks::reflect::Net{ .bits = -1, .flags = SPROP_COORD, .enc = ks::reflect::WireEnc::Vector } ]] );
-};
 
 //-----------------------------------------------------------------------------
 // Purpose: 
@@ -590,6 +622,7 @@ public:
 CTEMetalSparks::CTEMetalSparks( const char *name ) :
 	CBaseTempEntity( name )
 {
+	m_kind = TempEntKinds::kind_of< CTEMetalSparks >;
 	m_vecPos.Init();
 	m_vecDir.Init();
 }
@@ -653,21 +686,16 @@ void TE_MetalSparks( IRecipientFilter& filter, float delay,
 	g_TEMetalSparks.Create( filter, delay );
 }
 
-class CTEArmorRicochet : public CTEMetalSparks
+
+CTEArmorRicochet::CTEArmorRicochet( const char *name ) : CTEMetalSparks(name)
 {
-	[[= ks::reflect::NetTable{ .name = "DT_TEArmorRicochet" } ]]
-	static constexpr bool ks_class = true;
-
-DECLARE_CLASS( CTEArmorRicochet, CTEMetalSparks );
-
-public:
-	CTEArmorRicochet( const char *name ) : CTEMetalSparks(name) {}
-	DECLARE_SERVERCLASS();
-};
+	m_kind = TempEntKinds::kind_of< CTEArmorRicochet >;
+}
 
 IMPLEMENT_REFLECT_SERVERCLASS( CTEArmorRicochet, DT_TEArmorRicochet )
 
 static CTEArmorRicochet g_TEArmorRicochet( "Armor Ricochet" );
+
 //-----------------------------------------------------------------------------
 // Purpose: 
 // Input  : msg_dest - 
@@ -728,26 +756,6 @@ extern int	g_sModelIndexSmoke;			// (in combatweapon.cpp) holds the index for th
 //-----------------------------------------------------------------------------
 // Purpose: Dispatches a beam ring between two entities
 //-----------------------------------------------------------------------------
-class CTEBeamEntPoint : public CTEBaseBeam
-{
-	[[= ks::reflect::NetTable{ .name = "DT_TEBeamEntPoint" } ]]
-	static constexpr bool ks_class = true;
-
-public:
-	DECLARE_CLASS( CTEBeamEntPoint, CTEBaseBeam );
-	DECLARE_SERVERCLASS();
-
-					CTEBeamEntPoint( const char *name );
-	virtual			~CTEBeamEntPoint( void );
-
-	virtual void	Test( const Vector& current_origin, const QAngle& current_angles );
-	
-public:
-	CNetworkVar( int, m_nStartEntity, [[= ks::reflect::Net{ .bits = 24, .flags = SPROP_UNSIGNED } ]] );
-	CNetworkVector( m_vecStartPoint, [[= ks::reflect::Net{ .bits = -1, .flags = SPROP_COORD, .enc = ks::reflect::WireEnc::Vector } ]] );
-	CNetworkVar( int, m_nEndEntity, [[= ks::reflect::Net{ .bits = 24, .flags = SPROP_UNSIGNED } ]] );
-	CNetworkVector( m_vecEndPoint, [[= ks::reflect::Net{ .bits = -1, .flags = SPROP_COORD, .enc = ks::reflect::WireEnc::Vector } ]] );
-};
 
 //-----------------------------------------------------------------------------
 // Purpose: 
@@ -756,6 +764,7 @@ public:
 CTEBeamEntPoint::CTEBeamEntPoint( const char *name ) :
 	CTEBaseBeam( name )
 {
+	m_kind = TempEntKinds::kind_of< CTEBeamEntPoint >;
 	m_nStartEntity	= 0;
 	m_nEndEntity	= 0;
 	m_vecStartPoint.Init();
@@ -862,24 +871,6 @@ extern int	g_sModelIndexSmoke;			// (in combatweapon.cpp) holds the index for th
 //-----------------------------------------------------------------------------
 // Purpose: Dispatches a beam between two entities
 //-----------------------------------------------------------------------------
-class CTEBeamEnts : public CTEBaseBeam
-{
-	[[= ks::reflect::NetTable{ .name = "DT_TEBeamEnts" } ]]
-	static constexpr bool ks_class = true;
-
-public:
-	DECLARE_CLASS( CTEBeamEnts, CTEBaseBeam );
-	DECLARE_SERVERCLASS();
-
-					CTEBeamEnts( const char *name );
-	virtual			~CTEBeamEnts( void );
-
-	virtual void	Test( const Vector& current_origin, const QAngle& current_angles );
-
-public:
-	CNetworkVar( int, m_nStartEntity, [[= ks::reflect::Net{ .bits = 24, .flags = SPROP_UNSIGNED } ]] );
-	CNetworkVar( int, m_nEndEntity, [[= ks::reflect::Net{ .bits = 24, .flags = SPROP_UNSIGNED } ]] );
-};
 
 //-----------------------------------------------------------------------------
 // Purpose: 
@@ -888,6 +879,7 @@ public:
 CTEBeamEnts::CTEBeamEnts( const char *name ) :
 	CTEBaseBeam( name )
 {
+	m_kind = TempEntKinds::kind_of< CTEBeamEnts >;
 	m_nStartEntity	= 0;
 	m_nEndEntity	= 0;
 }
@@ -976,25 +968,6 @@ using namespace ::ks::reflect;
 //-----------------------------------------------------------------------------
 // Purpose: Dispatches a beam ring between two entities
 //-----------------------------------------------------------------------------
-class CTEBeamFollow : public CTEBaseBeam
-{
-	[[= ks::reflect::NetTable{ .name = "DT_TEBeamFollow" } ]]
-	static constexpr bool ks_class = true;
-
-	DECLARE_CLASS( CTEBeamFollow, CTEBaseBeam );
-public:
-
-	DECLARE_SERVERCLASS();
-
-					CTEBeamFollow( const char *name );
-	virtual			~CTEBeamFollow( void );
-
-	virtual void	Test( const Vector& current_origin, const QAngle& current_angles );
-
-public:
-
-	CNetworkVar( int, m_iEntIndex, [[= ks::reflect::Net{ .bits = 24, .flags = SPROP_UNSIGNED } ]] );
-};
 
 //-----------------------------------------------------------------------------
 // Purpose: 
@@ -1003,6 +976,7 @@ public:
 CTEBeamFollow::CTEBeamFollow( const char *name ) :
 	CTEBaseBeam( name )
 {
+	m_kind = TempEntKinds::kind_of< CTEBeamFollow >;
 	m_iEntIndex = -1;
 }
 
@@ -1076,24 +1050,6 @@ extern int	g_sModelIndexSmoke;			// (in combatweapon.cpp) holds the index for th
 //-----------------------------------------------------------------------------
 // Purpose: Beam used for Laser sights. Fades out when it's perpendicular to the viewpoint.
 //-----------------------------------------------------------------------------
-class CTEBeamLaser : public CTEBaseBeam
-{
-	[[= ks::reflect::NetTable{ .name = "DT_TEBeamLaser" } ]]
-	static constexpr bool ks_class = true;
-
-	DECLARE_CLASS( CTEBeamLaser, CTEBaseBeam );
-public:
-	DECLARE_SERVERCLASS();
-
-					CTEBeamLaser( const char *name );
-	virtual			~CTEBeamLaser( void );
-
-	virtual void	Test( const Vector& current_origin, const QAngle& current_angles );
-	
-public:
-	CNetworkVar( int, m_nStartEntity, [[= ks::reflect::Net{ .bits = 24, .flags = SPROP_UNSIGNED } ]] );
-	CNetworkVar( int, m_nEndEntity, [[= ks::reflect::Net{ .bits = 24, .flags = SPROP_UNSIGNED } ]] );
-};
 
 //-----------------------------------------------------------------------------
 // Purpose: 
@@ -1102,6 +1058,7 @@ public:
 CTEBeamLaser::CTEBeamLaser( const char *name ) :
 	CTEBaseBeam( name )
 {
+	m_kind = TempEntKinds::kind_of< CTEBeamLaser >;
 	m_nStartEntity	= 0;
 	m_nEndEntity	= 0;
 }
@@ -1192,24 +1149,6 @@ extern int	g_sModelIndexSmoke;			// (in combatweapon.cpp) holds the index for th
 //-----------------------------------------------------------------------------
 // Purpose: Dispatches a beam ring between two entities
 //-----------------------------------------------------------------------------
-class CTEBeamPoints : public CTEBaseBeam
-{
-	[[= ks::reflect::NetTable{ .name = "DT_TEBeamPoints" } ]]
-	static constexpr bool ks_class = true;
-
-public:
-	DECLARE_CLASS( CTEBeamPoints, CTEBaseBeam );
-	DECLARE_SERVERCLASS();
-
-					CTEBeamPoints( const char *name );
-	virtual			~CTEBeamPoints( void );
-
-	virtual void	Test( const Vector& current_origin, const QAngle& current_angles );
-	
-public:
-	CNetworkVector( m_vecStartPoint, [[= ks::reflect::Net{ .bits = -1, .flags = SPROP_COORD, .enc = ks::reflect::WireEnc::Vector } ]] );
-	CNetworkVector( m_vecEndPoint, [[= ks::reflect::Net{ .bits = -1, .flags = SPROP_COORD, .enc = ks::reflect::WireEnc::Vector } ]] );
-};
 
 //-----------------------------------------------------------------------------
 // Purpose: 
@@ -1218,6 +1157,7 @@ public:
 CTEBeamPoints::CTEBeamPoints( const char *name ) :
 	CTEBaseBeam( name )
 {
+	m_kind = TempEntKinds::kind_of< CTEBeamPoints >;
 	m_vecStartPoint.Init();
 	m_vecEndPoint.Init();
 }
@@ -1319,24 +1259,6 @@ extern int	g_sModelIndexSmoke;			// (in combatweapon.cpp) holds the index for th
 //-----------------------------------------------------------------------------
 // Purpose: Dispatches a beam ring between two entities
 //-----------------------------------------------------------------------------
-class CTEBeamRing : public CTEBaseBeam
-{
-	[[= ks::reflect::NetTable{ .name = "DT_TEBeamRing" } ]]
-	static constexpr bool ks_class = true;
-
-public:
-	DECLARE_CLASS( CTEBeamRing, CTEBaseBeam );
-	DECLARE_SERVERCLASS();
-
-					CTEBeamRing( const char *name );
-	virtual			~CTEBeamRing( void );
-
-	virtual void	Test( const Vector& current_origin, const QAngle& current_angles );
-	
-public:
-	CNetworkVar( int, m_nStartEntity, [[= ks::reflect::Net{ .bits = MAX_EDICT_BITS, .flags = SPROP_UNSIGNED } ]] );
-	CNetworkVar( int, m_nEndEntity, [[= ks::reflect::Net{ .bits = MAX_EDICT_BITS, .flags = SPROP_UNSIGNED } ]] );
-};
 
 //-----------------------------------------------------------------------------
 // Purpose: 
@@ -1345,6 +1267,7 @@ public:
 CTEBeamRing::CTEBeamRing( const char *name ) :
 	CTEBaseBeam( name )
 {
+	m_kind = TempEntKinds::kind_of< CTEBeamRing >;
 	m_nStartEntity	= 0;
 	m_nEndEntity	= 0;
 }
@@ -1436,25 +1359,6 @@ extern int	g_sModelIndexSmoke;			// (in combatweapon.cpp) holds the index for th
 //-----------------------------------------------------------------------------
 // Purpose: Dispatches a beam ring between two entities
 //-----------------------------------------------------------------------------
-class CTEBeamRingPoint : public CTEBaseBeam
-{
-	[[= ks::reflect::NetTable{ .name = "DT_TEBeamRingPoint" } ]]
-	static constexpr bool ks_class = true;
-
-public:
-	DECLARE_CLASS( CTEBeamRingPoint, CTEBaseBeam );
-	DECLARE_SERVERCLASS();
-
-					CTEBeamRingPoint( const char *name );
-	virtual			~CTEBeamRingPoint( void );
-
-	virtual void	Test( const Vector& current_origin, const QAngle& current_angles );
-
-public:
-	CNetworkVector( m_vecCenter, [[= ks::reflect::Net{ .bits = -1, .flags = SPROP_COORD, .enc = ks::reflect::WireEnc::Vector } ]] );
-	CNetworkVar( float, m_flStartRadius, [[= ks::reflect::Net{ .bits = 16, .low = 0.0f, .high = 4096.0f, .flags = SPROP_ROUNDUP } ]] );
-	CNetworkVar( float, m_flEndRadius, [[= ks::reflect::Net{ .bits = 16, .low = 0.0f, .high = 4096.0f, .flags = SPROP_ROUNDUP } ]] );
-};
 
 //-----------------------------------------------------------------------------
 // Purpose: 
@@ -1463,6 +1367,7 @@ public:
 CTEBeamRingPoint::CTEBeamRingPoint( const char *name ) :
 	CTEBaseBeam( name )
 {
+	m_kind = TempEntKinds::kind_of< CTEBeamRingPoint >;
 	m_vecCenter.Init();
 	m_flStartRadius = 0.0f;
 	m_flEndRadius = 0.0f;
@@ -1538,30 +1443,9 @@ class CBaseTempEntity;
 
 using namespace ::ks::reflect;
 
-static constexpr auto MAX_SPLINE_POINTS = 16;
 //-----------------------------------------------------------------------------
 // Purpose: Dispatches beam spline tempentity
 //-----------------------------------------------------------------------------
-class CTEBeamSpline : public CBaseTempEntity
-{
-	[[= ks::reflect::NetTable{ .name = "DT_TEBeamSpline", .base = false } ]]
-	static constexpr bool ks_class = true;
-
-public:
-	DECLARE_CLASS( CTEBeamSpline, CBaseTempEntity );
-
-					CTEBeamSpline( const char *name );
-	virtual			~CTEBeamSpline( void );
-
-	virtual void	Test( const Vector& current_origin, const QAngle& current_angles );
-	
-	DECLARE_SERVERCLASS();
-
-public:
-	CNetworkArray( Vector, m_vecPoints, MAX_SPLINE_POINTS,
-	               [[= ks::reflect::Net{ .bits = -1, .flags = SPROP_COORD, .varlen = true } ]] );
-	CNetworkVar( int, m_nPoints, [[= ks::reflect::Net{ .bits = 5, .flags = SPROP_UNSIGNED } ]] );
-};
 
 //-----------------------------------------------------------------------------
 // Purpose: 
@@ -1570,6 +1454,7 @@ public:
 CTEBeamSpline::CTEBeamSpline( const char *name ) :
 	CBaseTempEntity( name )
 {
+	m_kind = TempEntKinds::kind_of< CTEBeamSpline >;
 	int i;
 	for ( i = 0; i < MAX_SPLINE_POINTS; i++ )
 	{
@@ -1662,32 +1547,6 @@ extern int		g_sModelIndexBloodSpray;	// (in combatweapon.cpp) holds the sprite i
 //-----------------------------------------------------------------------------
 // Purpose: Display's a blood sprite
 //-----------------------------------------------------------------------------
-class CTEBloodSprite : public CBaseTempEntity
-{
-	[[= ks::reflect::NetTable{ .name = "DT_TEBloodSprite", .base = false } ]]
-	static constexpr bool ks_class = true;
-
-public:
-	DECLARE_CLASS( CTEBloodSprite, CBaseTempEntity );
-
-					CTEBloodSprite( const char *name );
-	virtual			~CTEBloodSprite( void );
-
-	virtual void	Test( const Vector& current_origin, const QAngle& current_angles );
-
-	DECLARE_SERVERCLASS();
-
-public:
-	CNetworkVector( m_vecOrigin, [[= ks::reflect::Net{ .bits = -1, .flags = SPROP_COORD, .enc = ks::reflect::WireEnc::Vector } ]] );
-	CNetworkVector( m_vecDirection, [[= ks::reflect::Net{ .bits = -1, .flags = SPROP_COORD, .enc = ks::reflect::WireEnc::Vector } ]] );
-	CNetworkVar( int, m_nSprayModel, [[= ks::reflect::Net{ .enc = ks::reflect::WireEnc::ModelIndex } ]] );
-	CNetworkVar( int, m_nDropModel, [[= ks::reflect::Net{ .enc = ks::reflect::WireEnc::ModelIndex } ]] );
-	CNetworkVar( int, r, [[= ks::reflect::Net{ .bits = 8, .flags = SPROP_UNSIGNED } ]] );
-	CNetworkVar( int, g, [[= ks::reflect::Net{ .bits = 8, .flags = SPROP_UNSIGNED } ]] );
-	CNetworkVar( int, b, [[= ks::reflect::Net{ .bits = 8, .flags = SPROP_UNSIGNED } ]] );
-	CNetworkVar( int, a, [[= ks::reflect::Net{ .bits = 8, .flags = SPROP_UNSIGNED } ]] );
-	CNetworkVar( int, m_nSize, [[= ks::reflect::Net{ .bits = 8, .flags = SPROP_UNSIGNED } ]] );
-};
 
 //-----------------------------------------------------------------------------
 // Purpose: 
@@ -1696,6 +1555,7 @@ public:
 CTEBloodSprite::CTEBloodSprite( const char *name ) :
 	CBaseTempEntity( name )
 {
+	m_kind = TempEntKinds::kind_of< CTEBloodSprite >;
 	m_vecOrigin.Init();
 	m_nSprayModel = 0;
 	m_nDropModel = 0;
@@ -1788,29 +1648,6 @@ using namespace ::ks::reflect;
 //-----------------------------------------------------------------------------
 // Purpose: Dispatches blood stream tempentity
 //-----------------------------------------------------------------------------
-class CTEBloodStream : public CTEParticleSystem
-{
-	[[= ks::reflect::NetTable{ .name = "DT_TEBloodStream" } ]]
-	static constexpr bool ks_class = true;
-
-public:
-	DECLARE_CLASS( CTEBloodStream, CTEParticleSystem );
-
-					CTEBloodStream( const char *name );
-	virtual			~CTEBloodStream( void );
-
-	virtual void	Test( const Vector& current_origin, const QAngle& current_angles );
-	
-	DECLARE_SERVERCLASS();
-
-public:
-	CNetworkVector( m_vecDirection, [[= ks::reflect::Net{ .bits = 11, .low = -10.0, .high = 10.0, .enc = ks::reflect::WireEnc::Vector } ]] );
-	CNetworkVar( int, r, [[= ks::reflect::Net{ .bits = 8, .flags = SPROP_UNSIGNED } ]] );
-	CNetworkVar( int, g, [[= ks::reflect::Net{ .bits = 8, .flags = SPROP_UNSIGNED } ]] );
-	CNetworkVar( int, b, [[= ks::reflect::Net{ .bits = 8, .flags = SPROP_UNSIGNED } ]] );
-	CNetworkVar( int, a, [[= ks::reflect::Net{ .bits = 8, .flags = SPROP_UNSIGNED } ]] );
-	CNetworkVar( int, m_nAmount, [[= ks::reflect::Net{ .bits = 8, .flags = SPROP_UNSIGNED } ]] );
-};
 
 //-----------------------------------------------------------------------------
 // Purpose: 
@@ -1819,6 +1656,7 @@ public:
 CTEBloodStream::CTEBloodStream( const char *name ) :
 	BaseClass( name )
 {
+	m_kind = TempEntKinds::kind_of< CTEBloodStream >;
 	m_vecDirection.Init();
 	r = 0;
 	g = 0;
@@ -1906,30 +1744,6 @@ using namespace ::ks::reflect;
 //-----------------------------------------------------------------------------
 // Purpose: Dispatches model smash pieces
 //-----------------------------------------------------------------------------
-class CTEBreakModel : public CBaseTempEntity
-{
-	[[= ks::reflect::NetTable{ .name = "DT_TEBreakModel" } ]]
-	static constexpr bool ks_class = true;
-
-public:
-	DECLARE_CLASS( CTEBreakModel, CBaseTempEntity );
-
-					CTEBreakModel( const char *name );
-	virtual			~CTEBreakModel( void );
-
-	DECLARE_SERVERCLASS();
-
-public:
-	CNetworkVector( m_vecOrigin, [[= ks::reflect::Net{ .bits = -1, .flags = SPROP_COORD, .enc = ks::reflect::WireEnc::Vector } ]] );
-	CNetworkVector( m_vecSize, [[= ks::reflect::Net{ .bits = -1, .flags = SPROP_COORD, .enc = ks::reflect::WireEnc::Vector } ]] );
-	CNetworkVector( m_vecVelocity, [[= ks::reflect::Net{ .bits = -1, .flags = SPROP_COORD, .enc = ks::reflect::WireEnc::Vector } ]] );
-	CNetworkQAngle( m_angRotation, [[= ks::reflect::Net{ .bits = 13, .index = 2 } ]]  [[= ks::reflect::Net{ .bits = 13, .index = 1 } ]]  [[= ks::reflect::Net{ .bits = 13, .index = 0 } ]] );
-	CNetworkVar( int, m_nRandomization, [[= ks::reflect::Net{ .bits = 9, .flags = SPROP_UNSIGNED } ]] );
-	CNetworkVar( int, m_nModelIndex, [[= ks::reflect::Net{ .enc = ks::reflect::WireEnc::ModelIndex } ]] );
-	CNetworkVar( int, m_nCount, [[= ks::reflect::Net{ .bits = 8, .flags = SPROP_UNSIGNED } ]] );
-	CNetworkVar( float, m_fTime, [[= ks::reflect::Net{ .bits = 10, .low = 0, .high = 102.4 } ]] );
-	CNetworkVar( int, m_nFlags, [[= ks::reflect::Net{ .bits = 8, .flags = SPROP_UNSIGNED } ]] );
-};
 
 //-----------------------------------------------------------------------------
 // Purpose: 
@@ -1938,6 +1752,7 @@ public:
 CTEBreakModel::CTEBreakModel( const char *name ) :
 	CBaseTempEntity( name )
 {
+	m_kind = TempEntKinds::kind_of< CTEBreakModel >;
 	m_vecOrigin.Init();
 	m_vecSize.Init();
 	m_vecVelocity.Init();
@@ -1986,26 +1801,6 @@ using namespace ::ks::reflect;
 //-----------------------------------------------------------------------------
 // Purpose: Dispatches BSP decal tempentity
 //-----------------------------------------------------------------------------
-class CTEBSPDecal : public CBaseTempEntity
-{
-	[[= ks::reflect::NetTable{ .name = "DT_TEBSPDecal" } ]]
-	static constexpr bool ks_class = true;
-
-public:
-	DECLARE_CLASS( CTEBSPDecal, CBaseTempEntity );
-
-					CTEBSPDecal( const char *name );
-	virtual			~CTEBSPDecal( void );
-
-	virtual void	Test( const Vector& current_origin, const QAngle& current_angles );
-	
-	DECLARE_SERVERCLASS();
-
-public:
-	CNetworkVector( m_vecOrigin, [[= ks::reflect::Net{ .bits = -1, .flags = SPROP_COORD, .enc = ks::reflect::WireEnc::Vector } ]] );
-	CNetworkVar( int, m_nEntity, [[= ks::reflect::Net{ .bits = MAX_EDICT_BITS, .flags = SPROP_UNSIGNED } ]] );
-	CNetworkVar( int, m_nIndex, [[= ks::reflect::Net{ .bits = 9, .flags = SPROP_UNSIGNED } ]] );
-};
 
 //-----------------------------------------------------------------------------
 // Purpose: 
@@ -2014,6 +1809,7 @@ public:
 CTEBSPDecal::CTEBSPDecal( const char *name ) :
 	CBaseTempEntity( name )
 {
+	m_kind = TempEntKinds::kind_of< CTEBSPDecal >;
 	m_vecOrigin.Init();
 	m_nEntity = 0;
 	m_nIndex = 0;
@@ -2097,29 +1893,6 @@ extern int	g_sModelIndexBubbles;// holds the index for the bubbles model
 //-----------------------------------------------------------------------------
 // Purpose: Dispatches bubbles
 //-----------------------------------------------------------------------------
-class CTEBubbles : public CBaseTempEntity
-{
-	[[= ks::reflect::NetTable{ .name = "DT_TEBubbles" } ]]
-	static constexpr bool ks_class = true;
-
-public:
-	DECLARE_CLASS( CTEBubbles, CBaseTempEntity );
-
-					CTEBubbles( const char *name );
-	virtual			~CTEBubbles( void );
-
-	virtual void	Test( const Vector& current_origin, const QAngle& current_angles );
-	
-	DECLARE_SERVERCLASS();
-
-public:
-	CNetworkVector( m_vecMins, [[= ks::reflect::Net{ .bits = -1, .flags = SPROP_COORD, .enc = ks::reflect::WireEnc::Vector } ]] );
-	CNetworkVector( m_vecMaxs, [[= ks::reflect::Net{ .bits = -1, .flags = SPROP_COORD, .enc = ks::reflect::WireEnc::Vector } ]] );
-	CNetworkVar( float, m_fHeight, [[= ks::reflect::Net{ .bits = 17, .low = MIN_COORD_INTEGER, .high = MAX_COORD_INTEGER } ]] );
-	CNetworkVar( int, m_nModelIndex, [[= ks::reflect::Net{ .enc = ks::reflect::WireEnc::ModelIndex } ]] );
-	CNetworkVar( int, m_nCount, [[= ks::reflect::Net{ .bits = 8, .flags = SPROP_UNSIGNED } ]] );
-	CNetworkVar( float, m_fSpeed, [[= ks::reflect::Net{ .bits = 17, .low = MIN_COORD_INTEGER, .high = MAX_COORD_INTEGER } ]] );
-};
 
 //-----------------------------------------------------------------------------
 // Purpose: 
@@ -2128,6 +1901,7 @@ public:
 CTEBubbles::CTEBubbles( const char *name ) :
 	CBaseTempEntity( name )
 {
+	m_kind = TempEntKinds::kind_of< CTEBubbles >;
 	m_vecMins.Init();
 	m_vecMaxs.Init();
 	m_fHeight = 0.0;
@@ -2213,38 +1987,10 @@ using namespace ::ks::reflect;
 
 extern int	g_sModelIndexBubbles;// holds the index for the bubbles model
 
-enum
-{
-	BUBBLE_TRAIL_COUNT_BITS = 8,
-	BUBBLE_TRAIL_MAX_COUNT = ( (1 << BUBBLE_TRAIL_COUNT_BITS) - 1 ),
-};
 
 //-----------------------------------------------------------------------------
 // Purpose: Dispatches bubble trail
 //-----------------------------------------------------------------------------
-class CTEBubbleTrail : public CBaseTempEntity
-{
-	[[= ks::reflect::NetTable{ .name = "DT_TEBubbleTrail" } ]]
-	static constexpr bool ks_class = true;
-
-public:
-	DECLARE_CLASS( CTEBubbleTrail, CBaseTempEntity );
-
-					CTEBubbleTrail( const char *name );
-	virtual			~CTEBubbleTrail( void );
-
-	virtual void	Test( const Vector& current_origin, const QAngle& current_angles );
-	
-	DECLARE_SERVERCLASS();
-
-public:
-	CNetworkVector( m_vecMins, [[= ks::reflect::Net{ .bits = -1, .flags = SPROP_COORD, .enc = ks::reflect::WireEnc::Vector } ]] );
-	CNetworkVector( m_vecMaxs, [[= ks::reflect::Net{ .bits = -1, .flags = SPROP_COORD, .enc = ks::reflect::WireEnc::Vector } ]] );
-	CNetworkVar( float, m_flWaterZ, [[= ks::reflect::Net{ .bits = 17, .low = MIN_COORD_INTEGER, .high = MAX_COORD_INTEGER } ]] );
-	CNetworkVar( int, m_nModelIndex, [[= ks::reflect::Net{ .enc = ks::reflect::WireEnc::ModelIndex } ]] );
-	CNetworkVar( int, m_nCount, [[= ks::reflect::Net{ .bits = BUBBLE_TRAIL_COUNT_BITS, .flags = SPROP_UNSIGNED } ]] );
-	CNetworkVar( float, m_fSpeed, [[= ks::reflect::Net{ .bits = 17, .low = MIN_COORD_INTEGER, .high = MAX_COORD_INTEGER } ]] );
-};
 
 //-----------------------------------------------------------------------------
 // Purpose: 
@@ -2253,6 +1999,7 @@ public:
 CTEBubbleTrail::CTEBubbleTrail( const char *name ) :
 	CBaseTempEntity( name )
 {
+	m_kind = TempEntKinds::kind_of< CTEBubbleTrail >;
 	m_vecMins.Init();
 	m_vecMaxs.Init();
 	m_flWaterZ = 0.0;
@@ -2340,28 +2087,6 @@ using namespace ::ks::reflect;
 //-----------------------------------------------------------------------------
 // Purpose: 
 //-----------------------------------------------------------------------------
-class CTEClientProjectile : public CBaseTempEntity
-{
-	[[= ks::reflect::NetTable{ .name = "DT_TEClientProjectile" } ]]
-	static constexpr bool ks_class = true;
-
-public:
-	DECLARE_CLASS( CTEClientProjectile, CBaseTempEntity );
-
-					CTEClientProjectile( const char *name );
-	virtual			~CTEClientProjectile( void );
-
-	virtual void	Test( const Vector& current_origin, const QAngle& current_angles );
-	
-	DECLARE_SERVERCLASS();
-
-public:
-	CNetworkVector( m_vecOrigin, [[= ks::reflect::Net{ .bits = -1, .flags = SPROP_COORD, .enc = ks::reflect::WireEnc::Vector } ]] );
-	CNetworkVector( m_vecVelocity, [[= ks::reflect::Net{ .bits = -1, .flags = SPROP_COORD, .enc = ks::reflect::WireEnc::Vector } ]] );
-	CNetworkVar( int, m_nModelIndex, [[= ks::reflect::Net{ .enc = ks::reflect::WireEnc::ModelIndex } ]] );
-	CNetworkVar( int, m_nLifeTime, [[= ks::reflect::Net{ .bits = 6, .flags = SPROP_UNSIGNED } ]] );
-	CNetworkHandle( CBaseEntity, m_hOwner, [[= ks::reflect::Net{} ]] );
-};
 
 //-----------------------------------------------------------------------------
 // Purpose: 
@@ -2370,6 +2095,7 @@ public:
 CTEClientProjectile::CTEClientProjectile( const char *name ) :
 	CBaseTempEntity( name )
 {
+	m_kind = TempEntKinds::kind_of< CTEClientProjectile >;
 	m_vecOrigin.Init();
 	m_vecVelocity.Init();
 	m_nModelIndex = 0;
@@ -2446,28 +2172,6 @@ using namespace ::ks::reflect;
 //-----------------------------------------------------------------------------
 // Purpose: Dispatches decal tempentity
 //-----------------------------------------------------------------------------
-class CTEDecal : public CBaseTempEntity
-{
-	[[= ks::reflect::NetTable{ .name = "DT_TEDecal" } ]]
-	static constexpr bool ks_class = true;
-
-public:
-	DECLARE_CLASS( CTEDecal, CBaseTempEntity );
-
-					CTEDecal( const char *name );
-	virtual			~CTEDecal( void );
-
-	virtual void	Test( const Vector& current_origin, const QAngle& current_angles );
-	
-	DECLARE_SERVERCLASS();
-
-public:
-	CNetworkVector( m_vecOrigin, [[= ks::reflect::Net{ .bits = -1, .flags = SPROP_COORD, .enc = ks::reflect::WireEnc::Vector } ]] );
-	CNetworkVector( m_vecStart, [[= ks::reflect::Net{ .bits = -1, .flags = SPROP_COORD, .enc = ks::reflect::WireEnc::Vector } ]] );
-	CNetworkVar( int, m_nEntity, [[= ks::reflect::Net{ .bits = MAX_EDICT_BITS, .flags = SPROP_UNSIGNED } ]] );
-	CNetworkVar( int, m_nHitbox, [[= ks::reflect::Net{ .bits = 16, .flags = SPROP_UNSIGNED } ]] );
-	CNetworkVar( int, m_nIndex, [[= ks::reflect::Net{ .bits = 9, .flags = SPROP_UNSIGNED } ]] );
-};
 
 //-----------------------------------------------------------------------------
 // Purpose: 
@@ -2476,6 +2180,7 @@ public:
 CTEDecal::CTEDecal( const char *name ) :
 	CBaseTempEntity( name )
 {
+	m_kind = TempEntKinds::kind_of< CTEDecal >;
 	m_vecOrigin.Init();
 	m_nEntity = 0;
 	m_nIndex = 0;
@@ -2559,31 +2264,6 @@ using namespace ::ks::reflect;
 //-----------------------------------------------------------------------------
 // Purpose: Displays a dynamic light
 //-----------------------------------------------------------------------------
-class CTEDynamicLight : public CBaseTempEntity
-{
-	[[= ks::reflect::NetTable{ .name = "DT_TEDynamicLight" } ]]
-	static constexpr bool ks_class = true;
-
-public:
-	DECLARE_CLASS( CTEDynamicLight, CBaseTempEntity );
-
-					CTEDynamicLight( const char *name );
-	virtual			~CTEDynamicLight( void );
-
-	virtual void	Test( const Vector& current_origin, const QAngle& current_angles );
-
-	DECLARE_SERVERCLASS();
-
-public:
-	CNetworkVector( m_vecOrigin, [[= ks::reflect::Net{ .bits = -1, .flags = SPROP_COORD, .enc = ks::reflect::WireEnc::Vector } ]] );
-	CNetworkVar( float, m_fRadius, [[= ks::reflect::Net{ .bits = 8, .low = 0, .high = 2560.0, .flags = SPROP_ROUNDUP } ]] );
-	CNetworkVar( int, r, [[= ks::reflect::Net{ .bits = 8, .flags = SPROP_UNSIGNED } ]] );
-	CNetworkVar( int, g, [[= ks::reflect::Net{ .bits = 8, .flags = SPROP_UNSIGNED } ]] );
-	CNetworkVar( int, b, [[= ks::reflect::Net{ .bits = 8, .flags = SPROP_UNSIGNED } ]] );
-	CNetworkVar( int, exponent, [[= ks::reflect::Net{ .bits = 8 } ]] );
-	CNetworkVar( float, m_fTime, [[= ks::reflect::Net{ .bits = 8, .low = 0, .high = 25.6, .flags = SPROP_ROUNDDOWN } ]] );
-	CNetworkVar( float, m_fDecay, [[= ks::reflect::Net{ .bits = 8, .low = 0, .high = 2560.0, .flags = SPROP_ROUNDDOWN } ]] );
-};
 
 //-----------------------------------------------------------------------------
 // Purpose: 
@@ -2592,6 +2272,7 @@ public:
 CTEDynamicLight::CTEDynamicLight( const char *name ) :
 	CBaseTempEntity( name )
 {
+	m_kind = TempEntKinds::kind_of< CTEDynamicLight >;
 	m_vecOrigin.Init();
 	r = 0;
 	g = 0;
@@ -2684,23 +2365,6 @@ using namespace ::ks::reflect;
 //-----------------------------------------------------------------------------
 // Purpose: This TE provides a simple interface to dispatch effects by name using DispatchEffect().
 //-----------------------------------------------------------------------------
-class CTEEffectDispatch : public CBaseTempEntity
-{
-	[[= ks::reflect::NetTable{ .name = "DT_TEEffectDispatch" } ]]
-	[[= ks::reflect::FromTable<"m_EffectData", &REFERENCE_SEND_TABLE( DT_EffectData )>{} ]]
-	static constexpr bool ks_class = true;
-
-public:
-	DECLARE_CLASS( CTEEffectDispatch, CBaseTempEntity );
-
-					CTEEffectDispatch( const char *name );
-	virtual			~CTEEffectDispatch( void );
-
-	DECLARE_SERVERCLASS();
-
-public:
-	CEffectData m_EffectData;
-};
 
 //-----------------------------------------------------------------------------
 // Purpose: 
@@ -2709,6 +2373,7 @@ public:
 CTEEffectDispatch::CTEEffectDispatch( const char *name ) :
 	CBaseTempEntity( name )
 {
+	m_kind = TempEntKinds::kind_of< CTEEffectDispatch >;
 }
 
 //-----------------------------------------------------------------------------
@@ -2779,26 +2444,6 @@ using namespace ::ks::reflect;
 //-----------------------------------------------------------------------------
 // Purpose: Dispatches energy splashes
 //-----------------------------------------------------------------------------
-class CTEEnergySplash : public CBaseTempEntity
-{
-	[[= ks::reflect::NetTable{ .name = "DT_TEEnergySplash", .base = false } ]]
-	static constexpr bool ks_class = true;
-
-DECLARE_CLASS( CTEEnergySplash, CBaseTempEntity );
-
-public:
-					CTEEnergySplash( const char *name );
-	virtual			~CTEEnergySplash( void );
-
-	virtual void	Test( const Vector& current_origin, const QAngle& current_angles );
-	
-	DECLARE_SERVERCLASS();
-
-public:
-	CNetworkVector( m_vecPos, [[= ks::reflect::Net{ .bits = -1, .flags = SPROP_COORD, .enc = ks::reflect::WireEnc::Vector } ]] );
-	CNetworkVector( m_vecDir, [[= ks::reflect::Net{ .bits = -1, .flags = SPROP_COORD, .enc = ks::reflect::WireEnc::Vector } ]] );
-	CNetworkVar( bool, m_bExplosive, [[= ks::reflect::Net{ .bits = 1, .flags = SPROP_UNSIGNED } ]] );
-};
 
 //-----------------------------------------------------------------------------
 // Purpose: 
@@ -2807,6 +2452,7 @@ public:
 CTEEnergySplash::CTEEnergySplash( const char *name ) :
 	CBaseTempEntity( name )
 {
+	m_kind = TempEntKinds::kind_of< CTEEnergySplash >;
 	m_vecPos.Init();
 	m_vecDir.Init();
 	m_bExplosive = false;
@@ -2877,30 +2523,6 @@ extern int	g_sModelIndexFireball;			// (in combatweapon.cpp) holds the index for
 //-----------------------------------------------------------------------------
 // Purpose: Dispatches explosion tempentity
 //-----------------------------------------------------------------------------
-class CTEExplosion : public CTEParticleSystem
-{
-	[[= ks::reflect::NetTable{ .name = "DT_TEExplosion" } ]]
-	static constexpr bool ks_class = true;
-
-public:
-	DECLARE_CLASS( CTEExplosion, CTEParticleSystem );
-	DECLARE_SERVERCLASS();
-
-					CTEExplosion( const char *name );
-	virtual			~CTEExplosion( void );
-
-	virtual void	Test( const Vector& current_origin, const QAngle& current_angles );
-	
-public:
-	CNetworkVar( int, m_nModelIndex, [[= ks::reflect::Net{ .enc = ks::reflect::WireEnc::ModelIndex } ]] );
-	CNetworkVar( float, m_fScale, [[= ks::reflect::Net{ .bits = 9, .low = 0.0, .high = 51.2 } ]] );
-	CNetworkVar( int, m_nFrameRate, [[= ks::reflect::Net{ .bits = 8, .flags = SPROP_UNSIGNED } ]] );
-	CNetworkVar( int, m_nFlags, [[= ks::reflect::Net{ .bits = 10, .flags = SPROP_UNSIGNED } ]] );
-	CNetworkVector( m_vecNormal, [[= ks::reflect::Net{ .bits = -1, .flags = SPROP_COORD, .enc = ks::reflect::WireEnc::Vector } ]] );
-	CNetworkVar( unsigned char, m_chMaterialType, [[= ks::reflect::Net{ .bits = 8, .flags = SPROP_UNSIGNED } ]] );
-	CNetworkVar( int, m_nRadius, [[= ks::reflect::Net{ .bits = 32, .flags = SPROP_UNSIGNED } ]] );
-	CNetworkVar( int, m_nMagnitude, [[= ks::reflect::Net{ .bits = 32, .flags = SPROP_UNSIGNED } ]] );
-};
 
 //-----------------------------------------------------------------------------
 // Purpose: 
@@ -2909,6 +2531,7 @@ public:
 CTEExplosion::CTEExplosion( const char *name ) :
 	BaseClass( name )
 {
+	m_kind = TempEntKinds::kind_of< CTEExplosion >;
 	m_nModelIndex = 0;
 	m_fScale = 0;
 	m_nFrameRate = 0;
@@ -2987,29 +2610,6 @@ using namespace ::ks::reflect;
 //-----------------------------------------------------------------------------
 // Purpose: Dispatches Fizz tempentity
 //-----------------------------------------------------------------------------
-class CTEFizz : public CBaseTempEntity
-{
-	[[= ks::reflect::NetTable{ .name = "DT_TEFizz" } ]]
-	static constexpr bool ks_class = true;
-
-public:
-	DECLARE_CLASS( CTEFizz, CBaseTempEntity );
-
-					CTEFizz( const char *name );
-	virtual			~CTEFizz( void );
-
-	virtual void	Test( const Vector& current_origin, const QAngle& current_angles );
-
-	virtual void	Precache( void );
-
-	DECLARE_SERVERCLASS();
-
-public:
-	CNetworkVar( int, m_nEntity, [[= ks::reflect::Net{ .bits = MAX_EDICT_BITS, .flags = SPROP_UNSIGNED } ]] );
-	CNetworkVar( int, m_nModelIndex, [[= ks::reflect::Net{ .enc = ks::reflect::WireEnc::ModelIndex } ]] );
-	CNetworkVar( int, m_nDensity, [[= ks::reflect::Net{ .bits = 8, .flags = SPROP_UNSIGNED } ]] );
-	CNetworkVar( int, m_nCurrent, [[= ks::reflect::Net{ .bits = 16 } ]] );
-};
 
 //-----------------------------------------------------------------------------
 // Purpose: 
@@ -3018,6 +2618,7 @@ public:
 CTEFizz::CTEFizz( const char *name ) :
 	CBaseTempEntity( name )
 {
+	m_kind = TempEntKinds::kind_of< CTEFizz >;
 	m_nEntity = 0;
 	m_nModelIndex = 0;
 	m_nDensity = 0;
@@ -3085,26 +2686,6 @@ using namespace ::ks::reflect;
 
 static constexpr auto FOOTPRINT_DECAY_TIME = 3.0f;
 
-class CTEFootprintDecal : public CBaseTempEntity
-{
-	[[= ks::reflect::NetTable{ .name = "DT_TEFootprintDecal" } ]]
-	static constexpr bool ks_class = true;
-
-public:
-	DECLARE_CLASS( CTEFootprintDecal, CBaseTempEntity );
-
-					CTEFootprintDecal( const char *name );
-	virtual			~CTEFootprintDecal( void );
-
-	DECLARE_SERVERCLASS();
-
-public:
-	CNetworkVector( m_vecOrigin, [[= ks::reflect::Net{ .bits = -1, .flags = SPROP_COORD, .enc = ks::reflect::WireEnc::Vector } ]] );
-	CNetworkVector( m_vecDirection, [[= ks::reflect::Net{ .bits = -1, .flags = SPROP_COORD, .enc = ks::reflect::WireEnc::Vector } ]] );											
-	CNetworkVar( int, m_nEntity, [[= ks::reflect::Net{ .bits = 11, .flags = SPROP_UNSIGNED } ]] );
-	CNetworkVar( int, m_nIndex, [[= ks::reflect::Net{ .bits = 8, .flags = SPROP_UNSIGNED } ]] );
-	CNetworkVar( unsigned char, m_chMaterialType, [[= ks::reflect::Net{ .bits = 8, .flags = SPROP_UNSIGNED } ]] );
-};
 
 IMPLEMENT_REFLECT_SERVERCLASS( CTEFootprintDecal, DT_TEFootprintDecal )
 
@@ -3118,6 +2699,7 @@ static CTEFootprintDecal g_TEFootprintDecal( "Footprint Decal" );
 CTEFootprintDecal::CTEFootprintDecal( const char *name ) :
 	CBaseTempEntity( name )
 {
+	m_kind = TempEntKinds::kind_of< CTEFootprintDecal >;
 	m_vecOrigin.Init();
 	m_nEntity = 0;
 	m_nIndex = 0;
@@ -3156,38 +2738,6 @@ using namespace ::ks::reflect;
 //-----------------------------------------------------------------------------
 // Purpose: Dispatches Glass Shatter tempentity
 //-----------------------------------------------------------------------------
-class CTEShatterSurface : public CBaseTempEntity
-{
-	[[= ks::reflect::NetTable{ .name = "DT_TEShatterSurface" } ]]
-	[[= ks::reflect::From<"m_uchFrontColor[0]", ks::reflect::Net{ .bits = 8, .flags = SPROP_UNSIGNED, .wire = "m_uchFrontColor[0]" }>{} ]]
-	[[= ks::reflect::From<"m_uchFrontColor[1]", ks::reflect::Net{ .bits = 8, .flags = SPROP_UNSIGNED, .wire = "m_uchFrontColor[1]" }>{} ]]
-	[[= ks::reflect::From<"m_uchFrontColor[2]", ks::reflect::Net{ .bits = 8, .flags = SPROP_UNSIGNED, .wire = "m_uchFrontColor[2]" }>{} ]]
-	[[= ks::reflect::From<"m_uchBackColor[0]", ks::reflect::Net{ .bits = 8, .flags = SPROP_UNSIGNED, .wire = "m_uchBackColor[0]" }>{} ]]
-	[[= ks::reflect::From<"m_uchBackColor[1]", ks::reflect::Net{ .bits = 8, .flags = SPROP_UNSIGNED, .wire = "m_uchBackColor[1]" }>{} ]]
-	[[= ks::reflect::From<"m_uchBackColor[2]", ks::reflect::Net{ .bits = 8, .flags = SPROP_UNSIGNED, .wire = "m_uchBackColor[2]" }>{} ]]
-	static constexpr bool ks_class = true;
-
-public:
-	DECLARE_CLASS( CTEShatterSurface, CBaseTempEntity );
-
-	CTEShatterSurface( const char *name );
-
-	virtual void	Test( const Vector& current_origin, const QAngle& current_angles );
-	
-	DECLARE_SERVERCLASS();
-
-public:
-	CNetworkVector( m_vecOrigin, [[= ks::reflect::Net{ .bits = -1, .flags = SPROP_COORD } ]] );
-	CNetworkQAngle( m_vecAngles, [[= ks::reflect::Net{ .bits = -1, .flags = SPROP_COORD, .enc = ks::reflect::WireEnc::Vector } ]] );
-	CNetworkVector( m_vecForce, [[= ks::reflect::Net{ .bits = -1, .flags = SPROP_COORD } ]] );
-	CNetworkVector( m_vecForcePos, [[= ks::reflect::Net{ .bits = -1, .flags = SPROP_COORD } ]] );
-	CNetworkVar( float, m_flWidth, [[= ks::reflect::Net{ .bits = 0, .flags = SPROP_NOSCALE } ]] );
-	CNetworkVar( float, m_flHeight, [[= ks::reflect::Net{ .bits = 0, .flags = SPROP_NOSCALE } ]] );
-	CNetworkVar( float, m_flShardSize, [[= ks::reflect::Net{ .bits = 0, .flags = SPROP_NOSCALE } ]] );
-	CNetworkVar( int, m_nSurfaceType, [[= ks::reflect::Net{ .bits = 2, .flags = SPROP_UNSIGNED } ]] );
-	CNetworkArray( byte, m_uchFrontColor, 3 );
-	CNetworkArray( byte, m_uchBackColor, 3 );
-};
 
 //-----------------------------------------------------------------------------
 // Purpose: 
@@ -3196,6 +2746,7 @@ public:
 CTEShatterSurface::CTEShatterSurface( const char *name ) :
 	CBaseTempEntity( name )
 {
+	m_kind = TempEntKinds::kind_of< CTEShatterSurface >;
 	m_vecOrigin.Init();
 	m_vecAngles.Init();
 	m_vecForce.Init();
@@ -3292,28 +2843,6 @@ extern int	g_sModelIndexSmoke;			// (in combatweapon.cpp) holds the index for th
 //-----------------------------------------------------------------------------
 // Purpose: Dispatches Sprite tempentity
 //-----------------------------------------------------------------------------
-class CTEGlowSprite : public CBaseTempEntity
-{
-	[[= ks::reflect::NetTable{ .name = "DT_TEGlowSprite" } ]]
-	static constexpr bool ks_class = true;
-
-public:
-	DECLARE_CLASS( CTEGlowSprite, CBaseTempEntity );
-
-					CTEGlowSprite( const char *name );
-	virtual			~CTEGlowSprite( void );
-
-	virtual void	Test( const Vector& current_origin, const QAngle& current_angles );
-	
-	DECLARE_SERVERCLASS();
-
-public:
-	CNetworkVector( m_vecOrigin, [[= ks::reflect::Net{ .bits = -1, .flags = SPROP_COORD, .enc = ks::reflect::WireEnc::Vector } ]] );
-	CNetworkVar( int, m_nModelIndex, [[= ks::reflect::Net{ .enc = ks::reflect::WireEnc::ModelIndex } ]] );
-	CNetworkVar( float, m_fScale, [[= ks::reflect::Net{ .bits = 8, .low = 0.0, .high = 25.6, .flags = SPROP_ROUNDDOWN } ]] );
-	CNetworkVar( float, m_fLife, [[= ks::reflect::Net{ .bits = 8, .low = 0.0, .high = 25.6, .flags = SPROP_ROUNDDOWN } ]] );
-	CNetworkVar( int, m_nBrightness, [[= ks::reflect::Net{ .bits = 8, .flags = SPROP_UNSIGNED } ]] );
-};
 
 //-----------------------------------------------------------------------------
 // Purpose: 
@@ -3322,6 +2851,7 @@ public:
 CTEGlowSprite::CTEGlowSprite( const char *name ) :
 	CBaseTempEntity( name )
 {
+	m_kind = TempEntKinds::kind_of< CTEGlowSprite >;
 	m_vecOrigin.Init();
 	m_nModelIndex = 0;
 	m_fScale = 0;
@@ -3404,28 +2934,6 @@ using namespace ::ks::reflect;
 //-----------------------------------------------------------------------------
 // Purpose: Dispatches Gunshot decal tempentity
 //-----------------------------------------------------------------------------
-class CTEImpact : public CBaseTempEntity
-{
-	[[= ks::reflect::NetTable{ .name = "DT_TEImpact" } ]]
-	static constexpr bool ks_class = true;
-
-public:
-	DECLARE_CLASS( CTEImpact, CBaseTempEntity );
-
-	DECLARE_SERVERCLASS();
-
-	CTEImpact( const char *name );
-	virtual	~CTEImpact();
-
-	void Precache( void );
-	void Test( const Vector& current_origin, const Vector& current_normal );
-
-public:
-
-	CNetworkVector( m_vecOrigin, [[= ks::reflect::Net{ .bits = -1, .flags = SPROP_COORD, .enc = ks::reflect::WireEnc::Vector } ]] );
-	CNetworkVector( m_vecNormal, [[= ks::reflect::Net{ .bits = -1, .flags = SPROP_COORD, .enc = ks::reflect::WireEnc::Vector } ]] );	//NOTENOTE: In a multi-play setup we'll probably want non-oriented effects for bandwidth
-	CNetworkVar( int, m_iType, [[= ks::reflect::Net{ .bits = 32, .flags = SPROP_UNSIGNED } ]] );
-};
 
 //-----------------------------------------------------------------------------
 // Purpose: 
@@ -3434,6 +2942,7 @@ public:
 //-----------------------------------------------------------------------------
 CTEImpact::CTEImpact( const char *name ) : CBaseTempEntity( name )
 {
+	m_kind = TempEntKinds::kind_of< CTEImpact >;
 	m_vecOrigin.Init();
 	m_vecNormal.Init();
 }
@@ -3457,10 +2966,6 @@ void CTEImpact::Precache( void )
 // Input  : *current_origin - 
 //			*current_angles - 
 //-----------------------------------------------------------------------------
-void CTEImpact::Test( const Vector& current_origin, const Vector& current_normal )
-{
-}
-
 //Server class implementation
 IMPLEMENT_REFLECT_SERVERCLASS( CTEImpact, DT_TEImpact )
 
@@ -3486,24 +2991,6 @@ using namespace ::ks::reflect;
 //-----------------------------------------------------------------------------
 // Purpose: Dispatches blood stream tempentity
 //-----------------------------------------------------------------------------
-class CTEKillPlayerAttachments : public CBaseTempEntity
-{
-	[[= ks::reflect::NetTable{ .name = "DT_TEKillPlayerAttachments" } ]]
-	static constexpr bool ks_class = true;
-
-public:
-	DECLARE_CLASS( CTEKillPlayerAttachments, CBaseTempEntity );
-
-					CTEKillPlayerAttachments( const char *name );
-	virtual			~CTEKillPlayerAttachments( void );
-
-	virtual void	Test( const Vector& current_origin, const QAngle& current_angles );
-	
-	DECLARE_SERVERCLASS();
-
-public:
-	CNetworkVar( int, m_nPlayer, [[= ks::reflect::Net{ .bits = 5, .flags = SPROP_UNSIGNED } ]] );
-};
 
 //-----------------------------------------------------------------------------
 // Purpose: 
@@ -3512,6 +2999,7 @@ public:
 CTEKillPlayerAttachments::CTEKillPlayerAttachments( const char *name ) :
 	CBaseTempEntity( name )
 {
+	m_kind = TempEntKinds::kind_of< CTEKillPlayerAttachments >;
 	m_nPlayer = 0;
 }
 
@@ -3564,24 +3052,6 @@ extern int	g_sModelIndexSmoke;			// (in combatweapon.cpp) holds the index for th
 //-----------------------------------------------------------------------------
 // Purpose: Dispatches smoke tempentity
 //-----------------------------------------------------------------------------
-class CTELargeFunnel : public CTEParticleSystem
-{
-	[[= ks::reflect::NetTable{ .name = "DT_TELargeFunnel" } ]]
-	static constexpr bool ks_class = true;
-
-public:
-	DECLARE_CLASS( CTELargeFunnel, CTEParticleSystem );
-	DECLARE_SERVERCLASS();
-
-					CTELargeFunnel( const char *name );
-	virtual			~CTELargeFunnel( void );
-
-	virtual void	Test( const Vector& current_origin, const QAngle& current_angles );
-	
-public:
-	CNetworkVar( int, m_nModelIndex, [[= ks::reflect::Net{ .enc = ks::reflect::WireEnc::ModelIndex } ]] );
-	CNetworkVar( int, m_nReversed, [[= ks::reflect::Net{ .bits = 2, .flags = SPROP_UNSIGNED } ]] );
-};
 
 //-----------------------------------------------------------------------------
 // Purpose: 
@@ -3590,6 +3060,7 @@ public:
 CTELargeFunnel::CTELargeFunnel( const char *name ) :
 	BaseClass( name )
 {
+	m_kind = TempEntKinds::kind_of< CTELargeFunnel >;
 	m_nModelIndex = 0;
 	m_nReversed = 0;
 }
@@ -3653,28 +3124,6 @@ using namespace ::ks::reflect;
 //-----------------------------------------------------------------------------
 // Purpose: Dispatches user tracer stream tempentity
 //-----------------------------------------------------------------------------
-class CTEMuzzleFlash : public CBaseTempEntity
-{
-	[[= ks::reflect::NetTable{ .name = "DT_TEMuzzleFlash" } ]]
-	static constexpr bool ks_class = true;
-
-public:
-	DECLARE_CLASS( CTEMuzzleFlash, CBaseTempEntity );
-
-	DECLARE_SERVERCLASS();
-
-	CTEMuzzleFlash( const char *name );
-	virtual			~CTEMuzzleFlash( void );
-
-	virtual void	Test( const Vector& current_origin, const QAngle& current_angles );
-
-public:
-
-	CNetworkVector( m_vecOrigin, [[= ks::reflect::Net{ .bits = -1, .flags = SPROP_COORD, .enc = ks::reflect::WireEnc::Vector } ]] );
-	CNetworkQAngle( m_vecAngles, [[= ks::reflect::Net{ .bits = -1, .flags = SPROP_COORD, .enc = ks::reflect::WireEnc::Vector } ]] );
-	CNetworkVar( float, m_flScale, [[= ks::reflect::Net{ .bits = -1, .flags = SPROP_NOSCALE } ]] );
-	CNetworkVar( int, m_nType, [[= ks::reflect::Net{ .bits = 32, .flags = SPROP_UNSIGNED } ]] );
-};
 
 //-----------------------------------------------------------------------------
 // Purpose: 
@@ -3683,6 +3132,7 @@ public:
 CTEMuzzleFlash::CTEMuzzleFlash( const char *name ) :
 	CBaseTempEntity( name )
 {
+	m_kind = TempEntKinds::kind_of< CTEMuzzleFlash >;
 	m_vecOrigin.Init();
 	m_vecAngles.Init();
 	
@@ -3745,32 +3195,6 @@ using namespace ::ks::reflect;
 //-----------------------------------------------------------------------------
 // Purpose: create clientside physics prop, as breaks model if needed
 //-----------------------------------------------------------------------------
-class CTEPhysicsProp : public CBaseTempEntity
-{
-	[[= ks::reflect::NetTable{ .name = "DT_TEPhysicsProp" } ]]
-	static constexpr bool ks_class = true;
-
-public:
-	DECLARE_CLASS( CTEPhysicsProp, CBaseTempEntity );
-
-					CTEPhysicsProp( const char *name );
-	virtual			~CTEPhysicsProp( void );
-
-	DECLARE_SERVERCLASS();
-
-public:
-	CNetworkVector( m_vecOrigin, [[= ks::reflect::Net{ .bits = -1, .flags = SPROP_COORD, .enc = ks::reflect::WireEnc::Vector } ]] );
-	CNetworkQAngle( m_angRotation,
-	    [[= ks::reflect::Net{ .bits = 13, .enc = ks::reflect::WireEnc::Angle, .index = 0 } ]]
-	    [[= ks::reflect::Net{ .bits = 13, .enc = ks::reflect::WireEnc::Angle, .index = 1 } ]]
-	    [[= ks::reflect::Net{ .bits = 13, .enc = ks::reflect::WireEnc::Angle, .index = 2 } ]] );
-	CNetworkVector( m_vecVelocity, [[= ks::reflect::Net{ .bits = -1, .flags = SPROP_COORD, .enc = ks::reflect::WireEnc::Vector } ]] );
-	CNetworkVar( int, m_nModelIndex, [[= ks::reflect::Net{ .enc = ks::reflect::WireEnc::ModelIndex } ]] );
-	CNetworkVar( int, m_nSkin, [[= ks::reflect::Net{ .bits = ANIMATION_SKIN_BITS } ]] );
-	CNetworkVar( int, m_nFlags, [[= ks::reflect::Net{ .bits = 2, .flags = SPROP_UNSIGNED } ]] );
-	CNetworkVar( int, m_nEffects, [[= ks::reflect::Net{ .bits = EF_MAX_BITS, .flags = SPROP_UNSIGNED } ]] );
-	CNetworkColor32( m_clrRender, [[= ks::reflect::Net{ .bits = 32, .flags = SPROP_UNSIGNED } ]] [[= ks::reflect::Proxy<SendProxy_Color32ToInt32, ks::reflect::WireSide::Send>{} ]] );
-};
 
 //-----------------------------------------------------------------------------
 // Purpose: 
@@ -3779,6 +3203,7 @@ public:
 CTEPhysicsProp::CTEPhysicsProp( const char *name ) :
 	CBaseTempEntity( name )
 {
+	m_kind = TempEntKinds::kind_of< CTEPhysicsProp >;
 	color32 white = {255, 255, 255, 255};
 
 	m_vecOrigin.Init();
@@ -3833,114 +3258,7 @@ using namespace ::ks::reflect;
 //-----------------------------------------------------------------------------
 // Purpose: Dispatches decal tempentity
 //-----------------------------------------------------------------------------
-class CTEPlayerDecal : public CBaseTempEntity
-{
-	[[= ks::reflect::NetTable{ .name = "DT_TEPlayerDecal" } ]]
-	static constexpr bool ks_class = true;
 
-public:
-	DECLARE_CLASS( CTEPlayerDecal, CBaseTempEntity );
-
-					CTEPlayerDecal( const char *name );
-	virtual			~CTEPlayerDecal( void );
-
-	virtual void	Test( const Vector& current_origin, const QAngle& current_angles );
-	
-	DECLARE_SERVERCLASS();
-
-public:
-	CNetworkVar( int, m_nPlayer, [[= ks::reflect::Net{ .bits = -1, .flags = SPROP_UNSIGNED } ]] );
-	CNetworkVector( m_vecOrigin, [[= ks::reflect::Net{ .bits = -1, .flags = SPROP_COORD, .enc = ks::reflect::WireEnc::Vector } ]] );
-	CNetworkVector( m_vecStart, [[= ks::reflect::Net{ .bits = -1, .flags = SPROP_COORD, .enc = ks::reflect::WireEnc::Vector } ]] );
-	CNetworkVector( m_vecRight, [[= ks::reflect::Net{ .bits = -1, .flags = SPROP_COORD, .enc = ks::reflect::WireEnc::Vector } ]] );
-	CNetworkVar( int, m_nEntity, [[= ks::reflect::Net{ .bits = MAX_EDICT_BITS, .flags = SPROP_UNSIGNED } ]] );
-	CNetworkVar( int, m_nHitbox, [[= ks::reflect::Net{ .bits = 16, .flags = SPROP_UNSIGNED } ]] );
-};
-
-class CFEPlayerDecal : public CBaseEntity
-{
-	[[= ks::reflect::NetTable{ .name = "DT_FEPlayerDecal" } ]]
-	static constexpr bool ks_class = true;
-
-public:
-	DECLARE_CLASS( CFEPlayerDecal, CBaseEntity );
-
-	CFEPlayerDecal() {
-		static int s_nUniqueID = 0;
-		m_nUniqueID = ++ s_nUniqueID;
-		if ( s_nUniqueID >= ( (1<<16) - 1 ) )
-			s_nUniqueID = 1;
-
-		m_unAccountID = 0;
-		m_unTraceID = 0;
-		m_rtGcTime = 0;
-
-		SetEffects( EF_NOINTERP );
-		SetPredictionEligible( false );
-		
-		m_vecEndPos.Init();
-		m_vecStart.Init();
-		m_vecRight.Init();
-		m_vecNormal.Init();
-		m_nPlayer = 0;
-		m_nEntity = 0;
-		m_nHitbox = 0;
-		m_nTintID = 0;
-
-		m_flCreationTime = gpGlobals->curtime;
-
-		m_nVersion = 0;
-		for ( int k = 0; k < PLAYERDECALS_SIGNATURE_BYTELEN; ++ k ) m_ubSignature.Set( k, 0 );
-
-		SetThink( &CBaseEntity::SUB_Remove );
-		SetNextThink( gpGlobals->curtime + PLAYERDECALS_DURATION_SOLID + PLAYERDECALS_DURATION_FADE2 );
-
-		// Add us to the list
-		s_arrFEPlayerDecals.push_back( this );
-
-		// If we have too many then force expire older ones
-		while ( std::ssize( s_arrFEPlayerDecals ) >
-			PLAYERDECALS_LIMIT_COUNT
-			)
-		{
-			CFEPlayerDecal *pOther = s_arrFEPlayerDecals.front();
-			s_arrFEPlayerDecals.erase( s_arrFEPlayerDecals.begin(), s_arrFEPlayerDecals.begin() + 1 );
-			pOther->SetNextThink( gpGlobals->curtime );	// must be SUB_Remove
-		}
-	}
-	virtual			~CFEPlayerDecal( void )
-	{
-		// Remove us from the list
-		// Normally we would be first in the list anyways,
-		// and even if we are not it's a small number of entries to scan
-		( void ) ks::erase_first( s_arrFEPlayerDecals, this );
-	}
-
-	// Make sure clients get all the spray entities in the same order
-	int UpdateTransmitState_Impl() { return SetTransmitState( FL_EDICT_ALWAYS ); }
-
-	DECLARE_SERVERCLASS();
-
-public:
-	CNetworkVar( int, m_nUniqueID, [[= ks::reflect::Net{ .bits = -1, .flags = SPROP_UNSIGNED } ]] );
-	CNetworkVar( uint32, m_unAccountID, [[= ks::reflect::Net{ .bits = -1, .flags = SPROP_UNSIGNED } ]] );
-	CNetworkVar( uint32, m_unTraceID, [[= ks::reflect::Net{ .bits = -1, .flags = SPROP_UNSIGNED } ]] );
-	CNetworkVar( uint32, m_rtGcTime, [[= ks::reflect::Net{ .bits = -1, .flags = SPROP_UNSIGNED } ]] );
-	CNetworkVector( m_vecEndPos, [[= ks::reflect::Net{ .bits = -1, .flags = SPROP_NOSCALE, .enc = ks::reflect::WireEnc::Vector } ]] );
-	CNetworkVector( m_vecStart, [[= ks::reflect::Net{ .bits = -1, .flags = SPROP_NOSCALE, .enc = ks::reflect::WireEnc::Vector } ]] );
-	CNetworkVector( m_vecRight, [[= ks::reflect::Net{ .bits = -1, .flags = SPROP_NOSCALE, .enc = ks::reflect::WireEnc::Vector } ]] );
-	CNetworkVector( m_vecNormal, [[= ks::reflect::Net{ .bits = -1, .flags = SPROP_NOSCALE, .enc = ks::reflect::WireEnc::Vector } ]] );
-	CNetworkVar( int, m_nPlayer, [[= ks::reflect::Net{ .bits = -1, .flags = SPROP_UNSIGNED } ]] );
-	CNetworkVar( int, m_nEntity, [[= ks::reflect::Net{ .bits = MAX_EDICT_BITS, .flags = SPROP_UNSIGNED } ]] );
-	CNetworkVar( int, m_nHitbox, [[= ks::reflect::Net{ .bits = 16, .flags = SPROP_UNSIGNED } ]] );
-	CNetworkVar( float, m_flCreationTime, [[= ks::reflect::Net{ .bits = 0, .flags = SPROP_NOSCALE } ]] );
-	CNetworkVar( int, m_nTintID, [[= ks::reflect::Net{ .bits = -1, .flags = SPROP_UNSIGNED } ]] );
-	CNetworkVar( uint8, m_nVersion, [[= ks::reflect::Net{ .bits = 3, .flags = SPROP_UNSIGNED } ]] );
-	CNetworkArray( uint8, m_ubSignature, PLAYERDECALS_SIGNATURE_BYTELEN, [[= ks::reflect::Net{ .bits = 8, .flags = SPROP_UNSIGNED } ]] );
-
-private:
-	static std::vector< CFEPlayerDecal * > s_arrFEPlayerDecals;
-};
 std::vector< CFEPlayerDecal * > CFEPlayerDecal::s_arrFEPlayerDecals;
 
 //-----------------------------------------------------------------------------
@@ -3950,6 +3268,7 @@ std::vector< CFEPlayerDecal * > CFEPlayerDecal::s_arrFEPlayerDecals;
 CTEPlayerDecal::CTEPlayerDecal( const char *name ) :
 	CBaseTempEntity( name )
 {
+	m_kind = TempEntKinds::kind_of< CTEPlayerDecal >;
 	m_nPlayer = 0;
 	m_vecOrigin.Init();
 	m_vecStart.Init();
@@ -4063,27 +3382,6 @@ using namespace ::ks::reflect;
 //-----------------------------------------------------------------------------
 // Purpose: Dispatches BSP decal tempentity
 //-----------------------------------------------------------------------------
-class CTEProjectedDecal : public CBaseTempEntity
-{
-	[[= ks::reflect::NetTable{ .name = "DT_TEProjectedDecal" } ]]
-	static constexpr bool ks_class = true;
-
-public:
-	DECLARE_CLASS( CTEProjectedDecal, CBaseTempEntity );
-
-					CTEProjectedDecal( const char *name );
-	virtual			~CTEProjectedDecal( void );
-
-	virtual void	Test( const Vector& current_origin, const QAngle& current_angles );
-	
-	DECLARE_SERVERCLASS();
-
-public:
-	CNetworkVector( m_vecOrigin, [[= ks::reflect::Net{ .bits = -1, .flags = SPROP_COORD, .enc = ks::reflect::WireEnc::Vector } ]] );
-	CNetworkVar( int, m_nIndex, [[= ks::reflect::Net{ .bits = 9, .flags = SPROP_UNSIGNED } ]] );
-	CNetworkVar( float, m_flDistance, [[= ks::reflect::Net{ .bits = 10, .low = 0, .high = 1024, .flags = SPROP_ROUNDUP } ]] );
-	CNetworkQAngle( m_angRotation, [[= ks::reflect::Net{ .bits = 10, .enc = ks::reflect::WireEnc::QAngles } ]] );
-};
 
 //-----------------------------------------------------------------------------
 // Purpose: 
@@ -4092,6 +3390,7 @@ public:
 CTEProjectedDecal::CTEProjectedDecal( const char *name ) :
 	CBaseTempEntity( name )
 {
+	m_kind = TempEntKinds::kind_of< CTEProjectedDecal >;
 	m_vecOrigin.Init();
 	m_angRotation.Init();
 	m_flDistance = 64.0f;
@@ -4167,23 +3466,6 @@ using namespace ::ks::reflect;
 //-----------------------------------------------------------------------------
 // Purpose: Dispatches line
 //-----------------------------------------------------------------------------
-class CTEShowLine : public CTEParticleSystem
-{
-	[[= ks::reflect::NetTable{ .name = "DT_TEShowLine" } ]]
-	static constexpr bool ks_class = true;
-
-public:
-	DECLARE_CLASS( CTEShowLine, CTEParticleSystem );
-	DECLARE_SERVERCLASS();
-
-					CTEShowLine( const char *name );
-	virtual			~CTEShowLine( void );
-
-	virtual void	Test( const Vector& current_origin, const QAngle& current_angles );
-
-public:
-	CNetworkVector( m_vecEnd, [[= ks::reflect::Net{ .bits = -1, .flags = SPROP_COORD, .enc = ks::reflect::WireEnc::Vector } ]] );
-};
 
 //-----------------------------------------------------------------------------
 // Purpose: 
@@ -4192,6 +3474,7 @@ public:
 CTEShowLine::CTEShowLine( const char *name ) :
 	BaseClass( name )
 {
+	m_kind = TempEntKinds::kind_of< CTEShowLine >;
 	m_vecEnd.Init();
 }
 
@@ -4262,27 +3545,6 @@ extern int	g_sModelIndexSmoke;			// (in combatweapon.cpp) holds the index for th
 //-----------------------------------------------------------------------------
 // Purpose: Dispatches smoke tempentity
 //-----------------------------------------------------------------------------
-class CTESmoke : public CBaseTempEntity
-{
-	[[= ks::reflect::NetTable{ .name = "DT_TESmoke" } ]]
-	static constexpr bool ks_class = true;
-
-public:
-	DECLARE_CLASS( CTESmoke, CBaseTempEntity );
-
-					CTESmoke( const char *name );
-	virtual			~CTESmoke( void );
-
-	virtual void	Test( const Vector& current_origin, const QAngle& current_angles );
-	
-	DECLARE_SERVERCLASS();
-
-public:
-	CNetworkVector( m_vecOrigin, [[= ks::reflect::Net{ .bits = -1, .flags = SPROP_COORD, .enc = ks::reflect::WireEnc::Vector } ]] );
-	CNetworkVar( int, m_nModelIndex, [[= ks::reflect::Net{ .enc = ks::reflect::WireEnc::ModelIndex } ]] );
-	CNetworkVar( float, m_fScale, [[= ks::reflect::Net{ .bits = 8, .low = 0.0, .high = 25.6, .flags = SPROP_ROUNDDOWN } ]] );
-	CNetworkVar( int, m_nFrameRate, [[= ks::reflect::Net{ .bits = 8, .flags = SPROP_UNSIGNED } ]] );
-};
 
 //-----------------------------------------------------------------------------
 // Purpose: 
@@ -4291,6 +3553,7 @@ public:
 CTESmoke::CTESmoke( const char *name ) :
 	CBaseTempEntity( name )
 {
+	m_kind = TempEntKinds::kind_of< CTESmoke >;
 	m_vecOrigin.Init();
 	m_nModelIndex = 0;
 	m_fScale = 0;
@@ -4354,24 +3617,6 @@ using namespace ::ks::reflect;
 //-----------------------------------------------------------------------------
 // Purpose: Dispatches sparks
 //-----------------------------------------------------------------------------
-class CTESparks : public CTEParticleSystem
-{
-	[[= ks::reflect::NetTable{ .name = "DT_TESparks" } ]]
-	static constexpr bool ks_class = true;
-
-public:
-	DECLARE_CLASS( CTESparks, CTEParticleSystem );
-	DECLARE_SERVERCLASS();
-
-					CTESparks( const char *name );
-	virtual			~CTESparks( void );
-
-	virtual void	Test( const Vector& current_origin, const QAngle& current_angles );
-	
-	CNetworkVar( int, m_nMagnitude, [[= ks::reflect::Net{ .bits = 4, .flags = SPROP_UNSIGNED } ]] );
-	CNetworkVar( int, m_nTrailLength, [[= ks::reflect::Net{ .bits = 4, .flags = SPROP_UNSIGNED } ]] );
-	CNetworkVector( m_vecDir, [[= ks::reflect::Net{ .bits = -1, .flags = SPROP_COORD, .enc = ks::reflect::WireEnc::Vector } ]] );
-};
 
 //-----------------------------------------------------------------------------
 // Purpose: 
@@ -4380,6 +3625,7 @@ public:
 CTESparks::CTESparks( const char *name ) :
 	BaseClass( name )
 {
+	m_kind = TempEntKinds::kind_of< CTESparks >;
 }
 
 //-----------------------------------------------------------------------------
@@ -4446,29 +3692,6 @@ using namespace ::ks::reflect;
 //-----------------------------------------------------------------------------
 // Purpose: Dispatches Sprite tempentity
 //-----------------------------------------------------------------------------
-class CTESprite : public CBaseTempEntity
-{
-	[[= ks::reflect::NetTable{ .name = "DT_TESprite" } ]]
-	static constexpr bool ks_class = true;
-
-public:
-	DECLARE_CLASS( CTESprite, CBaseTempEntity );
-
-					CTESprite( const char *name );
-	virtual			~CTESprite( void );
-
-	virtual void	Test( const Vector& current_origin, const QAngle& current_angles );
-
-	virtual void	Precache( void );
-
-	DECLARE_SERVERCLASS();
-
-public:
-	CNetworkVector( m_vecOrigin, [[= ks::reflect::Net{ .bits = -1, .flags = SPROP_COORD, .enc = ks::reflect::WireEnc::Vector } ]] );
-	CNetworkVar( int, m_nModelIndex, [[= ks::reflect::Net{ .enc = ks::reflect::WireEnc::ModelIndex } ]] );
-	CNetworkVar( float, m_fScale, [[= ks::reflect::Net{ .bits = 8, .low = 0.0, .high = 25.6, .flags = SPROP_ROUNDDOWN } ]] );
-	CNetworkVar( int, m_nBrightness, [[= ks::reflect::Net{ .bits = 8, .flags = SPROP_UNSIGNED } ]] );
-};
 
 //-----------------------------------------------------------------------------
 // Purpose: 
@@ -4477,6 +3700,7 @@ public:
 CTESprite::CTESprite( const char *name ) :
 	CBaseTempEntity( name )
 {
+	m_kind = TempEntKinds::kind_of< CTESprite >;
 	m_vecOrigin.Init();
 	m_nModelIndex = 0;
 	m_fScale = 0;
@@ -4552,29 +3776,6 @@ extern int	g_sModelIndexSmoke;			// (in combatweapon.cpp) holds the index for th
 //-----------------------------------------------------------------------------
 // Purpose: Dispatches Sprite Spray tempentity
 //-----------------------------------------------------------------------------
-class CTESpriteSpray : public CBaseTempEntity
-{
-	[[= ks::reflect::NetTable{ .name = "DT_TESpriteSpray" } ]]
-	static constexpr bool ks_class = true;
-
-public:
-	DECLARE_CLASS( CTESpriteSpray, CBaseTempEntity );
-
-					CTESpriteSpray( const char *name );
-	virtual			~CTESpriteSpray( void );
-
-	virtual void	Test( const Vector& current_origin, const QAngle& current_angles );
-	
-	DECLARE_SERVERCLASS();
-
-public:
-	CNetworkVector( m_vecOrigin, [[= ks::reflect::Net{ .bits = -1, .flags = SPROP_COORD, .enc = ks::reflect::WireEnc::Vector } ]] );
-	CNetworkVector( m_vecDirection, [[= ks::reflect::Net{ .bits = -1, .flags = SPROP_COORD, .enc = ks::reflect::WireEnc::Vector } ]] );
-	CNetworkVar( int, m_nModelIndex, [[= ks::reflect::Net{ .enc = ks::reflect::WireEnc::ModelIndex } ]] );
-	CNetworkVar( int, m_nSpeed, [[= ks::reflect::Net{ .bits = 8, .flags = SPROP_UNSIGNED } ]] );
-	CNetworkVar( float, m_fNoise, [[= ks::reflect::Net{ .bits = 8, .low = 0.0, .high = 2.56, .flags = SPROP_ROUNDDOWN } ]] );
-	CNetworkVar( int, m_nCount, [[= ks::reflect::Net{ .bits = 8, .flags = SPROP_UNSIGNED } ]] );
-};
 
 //-----------------------------------------------------------------------------
 // Purpose: 
@@ -4583,6 +3784,7 @@ public:
 CTESpriteSpray::CTESpriteSpray( const char *name ) :
 	CBaseTempEntity( name )
 {
+	m_kind = TempEntKinds::kind_of< CTESpriteSpray >;
 	m_vecOrigin.Init();
 	m_vecDirection.Init();
 	m_nModelIndex = 0;
@@ -4668,25 +3870,6 @@ using namespace ::ks::reflect;
 //-----------------------------------------------------------------------------
 // Purpose: Dispatches world decal tempentity
 //-----------------------------------------------------------------------------
-class CTEWorldDecal : public CBaseTempEntity
-{
-	[[= ks::reflect::NetTable{ .name = "DT_TEWorldDecal" } ]]
-	static constexpr bool ks_class = true;
-
-public:
-	DECLARE_CLASS( CTEWorldDecal, CBaseTempEntity );
-
-					CTEWorldDecal( const char *name );
-	virtual			~CTEWorldDecal( void );
-
-	virtual void	Test( const Vector& current_origin, const QAngle& current_angles );
-	
-	DECLARE_SERVERCLASS();
-
-public:
-	CNetworkVector( m_vecOrigin, [[= ks::reflect::Net{ .bits = -1, .flags = SPROP_COORD, .enc = ks::reflect::WireEnc::Vector } ]] );
-	CNetworkVar( int, m_nIndex, [[= ks::reflect::Net{ .bits = 9, .flags = SPROP_UNSIGNED } ]] );
-};
 
 //-----------------------------------------------------------------------------
 // Purpose: 
@@ -4695,6 +3878,7 @@ public:
 CTEWorldDecal::CTEWorldDecal( const char *name ) :
 	CBaseTempEntity( name )
 {
+	m_kind = TempEntKinds::kind_of< CTEWorldDecal >;
 	m_vecOrigin.Init();
 	m_nIndex = 0;
 }

@@ -7,7 +7,6 @@ import ks.core.platform;
 import ks.core.vprof;
 import ks.core.wchartypes;
 import ks.platform;
-import ks.simd;
 import ks.tier1.interfaces;
 import ks.tier1.strtools;
 #include "shaderapidx8_global.h"
@@ -17,7 +16,7 @@ import std;
 #include "materialsystem/ivballoctracker.h"
 #include "materialsystem/imesh.h"
 
-static constexpr auto kTextureGroupDynamicVertexBufferGlobal = ks::Concat( "TexGroup_global_", TEXTURE_GROUP_DYNAMIC_VERTEX_BUFFER );
+inline constexpr auto kTextureGroupDynamicVertexBufferGlobal = ks::Concat( "TexGroup_global_", TEXTURE_GROUP_DYNAMIC_VERTEX_BUFFER );
 
 /////////////////////////////
 // D. Sim Dietrich Jr.
@@ -234,7 +233,7 @@ inline CVertexBuffer::CVertexBuffer(D3DDeviceWrapper * pD3D, VertexFormat_t fmt,
 }
 
 
-void CVertexBuffer::Create( D3DDeviceWrapper *pD3D )
+inline void CVertexBuffer::Create( D3DDeviceWrapper *pD3D )
 {
 	D3DVERTEXBUFFER_DESC desc;
 	std::memset( &desc, 0x00, sizeof( desc ) );

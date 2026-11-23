@@ -17,7 +17,6 @@
 import ks.core.basetypes;
 import ks.core.types;
 import ks.platform;
-import ks.simd;
 #include "resourcefile/resourcestream.h"
 
 #include "resourcefile/schema.h"

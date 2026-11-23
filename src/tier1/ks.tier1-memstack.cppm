@@ -9,7 +9,6 @@ import ks.core.basetypes;
 import ks.core.memalloc;
 import ks.core.wchartypes;
 import ks.platform;
-import ks.simd;
 export import ks.tier1.utlvector;
 
 export extern "C++" {

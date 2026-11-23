@@ -11,7 +11,6 @@ import ks.core.wchartypes;
 import ks.math.compressed_vector;
 import ks.math.vector;
 import ks.platform;
-import ks.simd;
 
 //
 // Commands for the screen shake effect.

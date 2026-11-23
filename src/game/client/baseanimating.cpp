@@ -2,10 +2,7 @@
 // Copyright (c) 1996-2005 Valve Corporation
 
 module;
-#include <math.h>
 #include <stdarg.h>
-#include <stdlib.h>
-#include <string.h>
 #include "bone_accessor.h"
 #include "bone_setup.h"
 #include "client_class.h"
@@ -29,12 +26,16 @@ module;
 #include "reflect_predmap.h"
 #include "reflect_recvtable.h"
 #include "vscript_game.h"
-#include "vscript_shared.h"
 #include "networkvar.h"
 #include "vphysics_interface.h"
 module ks.client;
+import :gamesystem_kinds;
+import :baseanimating;
 
+
+import :entity_kinds;
 import std;
+import std.compat;
 import ks.core.basetypes;
 import ks.core.dbg;
 import ks.core.numeric;
@@ -52,7 +53,6 @@ import ks.math.vector;
 import ks.math.vector2d;
 import ks.math.vmatrix;
 import ks.platform;
-import ks.simd;
 import ks.tier1.convar;
 import ks.tier1.iconvar;
 import ks.tier1.createinterface;
@@ -65,20 +65,38 @@ import ks.tier1.strtools;
 import ks.tier1.tracked_ref;
 import ks.tier1.vector_ops;
 import ks.vstdlib.jobthread;
-import :iinput;
-import :particlemgr;
+import :animating;
+import :brush;
+import :clientmode;
+import :combat_character;
+import :core_types;
+import :cstrike15.gamerules;
+import :cstrike15.hud;
+import :cstrike15.player;
+import :cstrike15.stats;
+import :cstrike15.weapons;
+import :effects;
+import :entity;
+import :entity_core;
+import :entity_handle;
+import :entity_list;
+import :env_lighting;
+import :flex;
+import :game_system;
+import :gamerules;
+import :hud_core;
+import :particles;
+import :player;
+import :reflect_fields;
+import :render;
+import :shared_defs;
+import :vscript_glue;
+import :weapon_info;
 import ks.game.ai_activity;
-import :baseentity;
-import :props;
-import :baseanimatedtextureproxy;
-import :sharedvar;
 import :entitydatainstantiator;
-import :util;
 import :precache;
-import :noopanimcontroller;
 import ks.game.shareddefs;
 import :achievements_and_stats_interface;
-import :cstrike15.cs_player;
 import ks.game.gamemovement;
 import ks.game.mapentities_shared;
 import ks.tier1.rangecheckedvar;
@@ -197,10 +215,12 @@ IMPLEMENT_REFLECT_PREDMAP( CBaseAnimating );
 
 LINK_ENTITY_TO_CLASS_CLIENTONLY( client_ragdoll, CClientRagdoll );
 
-BEGIN_ENT_SCRIPTDESC( CBaseAnimating, CBaseEntity, "Animating models client-side" )
+BEGIN_SCRIPTDESC( CBaseAnimating, CBaseEntity, "Animating models client-side" )
 	DEFINE_SCRIPTFUNC_NAMED( ScriptSetPoseParameter, "SetPoseParameter", "Set the specified pose parameter to the specified value"  )
 	DEFINE_SCRIPTFUNC( IsSequenceFinished, "Ask whether the main sequence is done playing" )
 END_SCRIPTDESC();
+
+ScriptClassDesc_t *CBaseAnimating::GetScriptDesc_Impl() { return ::GetScriptDesc( this ); }
 
 CClientRagdoll::CClientRagdoll( bool bRestoring , bool fullInit)
 {
@@ -222,11 +242,11 @@ CClientRagdoll::CClientRagdoll( bool bRestoring , bool fullInit)
 	}
 }
 
-void CClientRagdoll::OnSave( void )
+void CClientRagdoll::OnSave_Impl( void )
 {
 }
 
-void CClientRagdoll::OnRestore( void )
+void CClientRagdoll::OnRestore_Impl( void )
 {
 	CStudioHdr *hdr = GetModelPtr();
 
@@ -260,7 +280,7 @@ void CClientRagdoll::OnRestore( void )
 	}
 	else if ( GetFlags() & FL_ONFIRE )
 	{
-		CEntityFlame *pFireChild = dynamic_cast<CEntityFlame *>( GetEffectEntity() );
+		CEntityFlame *pFireChild = entity_cast<CEntityFlame>( GetEffectEntity() );
 		CEntityFlame *pNewFireChild = FireEffect( this, pFireChild, m_flScaleEnd, m_flScaleTimeStart, m_flScaleTimeEnd );
 
 		//Set the new fire child as the new effect entity.
@@ -297,12 +317,12 @@ void CClientRagdoll::OnRestore( void )
 
 	NoteRagdollCreationTick( this );
 	
-	BaseClass::OnRestore();
+	BaseClass::OnRestore_Impl();
 
 	RagdollMoved();
 }
 
-void CClientRagdoll::ImpactTrace( trace_t *pTrace, int iDamageType, const char *pCustomImpactName )
+void CClientRagdoll::ImpactTrace_Impl( trace_t *pTrace, int iDamageType, const char *pCustomImpactName )
 {
 	CVProfScope _( "CClientRagdoll::ImpactTrace", 1, VPROF_BUDGETGROUP_OTHER_UNACCOUNTED, false, 0 );
 
@@ -442,6 +462,11 @@ void CClientRagdoll::HandleAnimatedFriction( void )
 ConVar g_ragdoll_fadespeed( side_registry(), "g_ragdoll_fadespeed", "600" );
 ConVar g_ragdoll_lvfadespeed( side_registry(), "g_ragdoll_lvfadespeed", "100" );
 
+extern "C++" void ClientRagdollPVSStatusChanged( IPVSNotify *pNotify, bool bInPVS )
+{
+	static_cast<CClientRagdoll *>( pNotify )->OnPVSStatusChanged( bInPVS );
+}
+
 void CClientRagdoll::OnPVSStatusChanged( bool bInPVS )
 {
 	if ( bInPVS )
@@ -475,14 +500,14 @@ void CClientRagdoll::FadeOut( void )
 	}
 }
 
-void CClientRagdoll::SUB_Remove( void )
+void CClientRagdoll::SUB_Remove_Impl( void )
 {
 	m_bFadingOut = true;
 	SetNextClientThink( CLIENT_THINK_ALWAYS );
 }
 
 //--------------------------------------------------------------------------------------------------------
-void CClientRagdoll::ClientThink( void )
+void CClientRagdoll::ClientThink_Impl( void )
 {
 	if ( m_bReleaseRagdoll == true )
 	{
@@ -509,7 +534,7 @@ void CClientRagdoll::ClientThink( void )
 //-----------------------------------------------------------------------------
 // Purpose: clear out any face/eye values stored in the material system
 //-----------------------------------------------------------------------------
-float CClientRagdoll::LastBoneChangedTime()
+float CClientRagdoll::LastBoneChangedTime_Impl()
 {
 	// When did this last change?
 	return m_pRagdoll ? m_pRagdoll->GetLastVPhysicsUpdateTime() : -std::numeric_limits<float>::max();
@@ -518,9 +543,9 @@ float CClientRagdoll::LastBoneChangedTime()
 //----------------------------------------------------------------------------
 // Hooks into the fast path render system
 //----------------------------------------------------------------------------
-IClientModelRenderable*	CClientRagdoll::GetClientModelRenderable()
+IClientModelRenderable*	CClientRagdoll::GetClientModelRenderable_Impl()
 {
-	if ( !BaseClass::GetClientModelRenderable() )
+	if ( !BaseClass::GetClientModelRenderable_Impl() )
 		return nullptr;
 
 	// NOTE: This is because of code in SetupWeights, which calls SetViewTarget.
@@ -535,9 +560,9 @@ IClientModelRenderable*	CClientRagdoll::GetClientModelRenderable()
 //-----------------------------------------------------------------------------
 // Purpose: clear out any face/eye values stored in the material system
 //-----------------------------------------------------------------------------
-void CClientRagdoll::SetupWeights( const matrix3x4_t *pBoneToWorld, int nFlexWeightCount, float *pFlexWeights, float *pFlexDelayedWeights )
+void CClientRagdoll::SetupWeights_Impl( const matrix3x4_t *pBoneToWorld, int nFlexWeightCount, float *pFlexWeights, float *pFlexDelayedWeights )
 {
-	BaseClass::SetupWeights( pBoneToWorld, nFlexWeightCount, pFlexWeights, pFlexDelayedWeights );
+	BaseClass::SetupWeights_Impl( pBoneToWorld, nFlexWeightCount, pFlexWeights, pFlexDelayedWeights );
 
 	CStudioHdr *hdr = GetModelPtr();
 	if ( !hdr )
@@ -566,7 +591,7 @@ void CClientRagdoll::SetupWeights( const matrix3x4_t *pBoneToWorld, int nFlexWei
 	}
 }
 
-void CClientRagdoll::Release( void )
+void CClientRagdoll::Release_Impl( void )
 {
 	CBaseEntity *pChild = GetEffectEntity();
 
@@ -584,7 +609,7 @@ void CClientRagdoll::Release( void )
 	::partition->Remove( PARTITION_CLIENT_SOLID_EDICTS | PARTITION_CLIENT_RESPONSIVE_EDICTS | PARTITION_CLIENT_NON_STATIC_EDICTS, CollisionProp()->GetPartitionHandle() );
 	RemoveFromLeafSystem();
 
-	BaseClass::Release();
+	BaseClass::Release_Impl();
 }
 
 //-----------------------------------------------------------------------------
@@ -592,25 +617,13 @@ void CClientRagdoll::Release( void )
 // was last time they setup their bones to determine if they need to re-setup their bones.
 static unsigned long	g_iModelBoneCounter = 0;
 std::vector< CBaseAnimating * > g_PreviousBoneSetups;
-static unsigned long	g_iPreviousBoneCounter = (unsigned)-1;
+unsigned long	g_iPreviousBoneCounter = (unsigned)-1;
 
 unsigned int g_nNumBonesSetupBlendingRulesOnly;
 unsigned int g_nNumBonesSetupBlendingRulesOnlyTemp;
 unsigned int g_nNumBonesSetupAll;
 unsigned int g_nNumBonesSetupAllTemp;
 
-class CBaseAnimatingGameSystem : public CAutoGameSystem
-{
-	void LevelShutdownPostEntity()
-	{
-		g_iPreviousBoneCounter = (unsigned)-1;
-		if ( !g_PreviousBoneSetups.empty() )
-		{
-			Msg( "%d entities in bone setup array. Should have been cleaned up by now\n", (int)std::ssize( g_PreviousBoneSetups ) );
-			g_PreviousBoneSetups.clear();
-		}
-	}
-} g_BaseAnimatingGameSystem;
 
 //-----------------------------------------------------------------------------
 // Purpose: convert axis rotations to a quaternion
@@ -720,7 +733,7 @@ CBaseAnimating::CBaseAnimating() :
 //-----------------------------------------------------------------------------
 // Purpose: cleanup
 //-----------------------------------------------------------------------------
-CBaseAnimating::~CBaseAnimating()
+CBaseAnimating::~CBaseAnimating() noexcept
 {
 	contract_assert( !g_bInThreadedBoneSetup );
 	if ( m_iMostRecentBoneSetupRequest == g_iPreviousBoneCounter )
@@ -761,7 +774,7 @@ bool CBaseAnimating::UsesPowerOfTwoFrameBufferTexture( void )
 	return modelinfo->IsUsingFBTexture( GetModel(), GetSkin(), GetBody(), GetClientRenderable() );
 }
 
-int CBaseAnimating::GetRenderFlags( void )
+int CBaseAnimating::GetRenderFlags_Impl( void )
 {
 	int nRet = 0;
 	if ( modelinfo->IsUsingFBTexture( GetModel(), GetSkin(), GetBody(), GetClientRenderable() ) )
@@ -773,7 +786,7 @@ int CBaseAnimating::GetRenderFlags( void )
 //-----------------------------------------------------------------------------
 // VPhysics object
 //-----------------------------------------------------------------------------
-int CBaseAnimating::VPhysicsGetObjectList( IPhysicsObject **pList, int listMax )
+int CBaseAnimating::VPhysicsGetObjectList_Impl( IPhysicsObject **pList, int listMax )
 {
 	if ( IsRagdoll() )
 	{
@@ -788,13 +801,13 @@ int CBaseAnimating::VPhysicsGetObjectList( IPhysicsObject **pList, int listMax )
 		return i;
 	}
 
-	return BaseClass::VPhysicsGetObjectList( pList, listMax );
+	return BaseClass::VPhysicsGetObjectList_Impl( pList, listMax );
 }
 
 //-----------------------------------------------------------------------------
 // Should this object cast render-to-texture shadows?
 //-----------------------------------------------------------------------------
-ShadowType_t CBaseAnimating::ShadowCastType()
+ShadowType_t CBaseAnimating::ShadowCastType_Impl()
 {
 	CStudioHdr *pStudioHdr = GetModelPtr();
 	if ( !pStudioHdr || !pStudioHdr->SequencesAvailable() )
@@ -843,9 +856,9 @@ ShadowType_t CBaseAnimating::GetShadowCastTypeForStudio( CStudioHdr *pStudioHdr 
 // Purpose: convert axis rotations to a quaternion
 //-----------------------------------------------------------------------------
 
-void CBaseAnimating::SetPredictable( bool state )
+void CBaseAnimating::SetPredictable_Impl( bool state )
 {
-	BaseClass::SetPredictable( state );
+	BaseClass::SetPredictable_Impl( state );
 
 	UpdateRelevantInterpolatedVars();
 }
@@ -950,9 +963,9 @@ void CBaseAnimating::UnlockStudioHdr()
 	}
 }
 
-CStudioHdr *CBaseAnimating::OnNewModel()
+CStudioHdr *CBaseAnimating::OnNewModel_Impl()
 {
-	BaseClass::OnNewModel();
+	BaseClass::OnNewModel_Impl();
 	m_bCanUseFastPath = false;
 
 	InvalidateMdlCache();
@@ -1357,7 +1370,7 @@ void CBaseAnimating::TermRopes()
 }
 
 // FIXME: redundant?
-void CBaseAnimating::GetBoneControllers(float controllers[MAXSTUDIOBONECTRLS])
+void CBaseAnimating::GetBoneControllers_Impl(float controllers[MAXSTUDIOBONECTRLS])
 {
 	// interpolate two 0..1 encoded controllers to a single 0..1 controller
 	int i;
@@ -1491,7 +1504,7 @@ void CBaseAnimating::CalcBoneMerge( int boneMask )
 //-----------------------------------------------------------------------------
 // Purpose:	move position and rotation transforms into global matrices
 //-----------------------------------------------------------------------------
-void CBaseAnimating::BuildTransformations( CStudioHdr *hdr, BoneVector *pos, BoneQuaternion *q, const matrix3x4_t &cameraTransform, int boneMask, CBoneBitList &boneComputed )
+void CBaseAnimating::BuildTransformations_Impl( CStudioHdr *hdr, BoneVector *pos, BoneQuaternion *q, const matrix3x4_t &cameraTransform, int boneMask, CBoneBitList &boneComputed )
 {
 	CVProfScope _( "CBaseAnimating::BuildTransformations", 0, ( !g_bInThreadedBoneSetup ) ? VPROF_BUDGETGROUP_CLIENT_ANIMATION : "Client_Animation_Threaded", false, BUDGETFLAG_OTHER );
 //	SNPROF_ANIM( "CBaseAnimating::BuildTransformations" );
@@ -1681,7 +1694,7 @@ void CBaseAnimating::BuildTransformations( CStudioHdr *hdr, BoneVector *pos, Bon
 // Purpose: Special effects
 // Input  : transform - 
 //-----------------------------------------------------------------------------
-void CBaseAnimating::ApplyBoneMatrixTransform( matrix3x4_t& transform )
+void CBaseAnimating::ApplyBoneMatrixTransform_Impl( matrix3x4_t& transform )
 {
 	float scale = GetModelHierarchyScale();
 	if ( scale > 1.0f+std::numeric_limits<float>::epsilon() || scale < 1.0f-std::numeric_limits<float>::epsilon() )
@@ -1833,12 +1846,12 @@ bool CBaseAnimating::RetrieveRagdollInfo( BoneVector *pos, BoneQuaternion *q )
 // Should we collide?
 //-----------------------------------------------------------------------------
 
-CollideType_t CBaseAnimating::GetCollideType( void )
+CollideType_t CBaseAnimating::GetCollideType_Impl( void )
 {
 	if ( IsRagdoll() )
 		return ENTITY_SHOULD_RESPOND;
 
-	return BaseClass::GetCollideType();
+	return BaseClass::GetCollideType_Impl();
 }
 
 //-----------------------------------------------------------------------------
@@ -1956,7 +1969,7 @@ void CBaseAnimating::UnragdollBlend( CStudioHdr *hdr, BoneVector pos[], BoneQuat
 	}
 }
 
-void CBaseAnimating::AccumulateLayers( IBoneSetup &boneSetup, BoneVector pos[], BoneQuaternion q[], float currentTime )
+void CBaseAnimating::AccumulateLayers_Impl( IBoneSetup &boneSetup, BoneVector pos[], BoneQuaternion q[], float currentTime )
 {
 	// Nothing here
 }
@@ -1964,7 +1977,7 @@ void CBaseAnimating::AccumulateLayers( IBoneSetup &boneSetup, BoneVector pos[], 
 //-----------------------------------------------------------------------------
 // Purpose: Do the default sequence blending rules as done in HL1
 //-----------------------------------------------------------------------------
-void CBaseAnimating::StandardBlendingRules( CStudioHdr *hdr, BoneVector pos[], BoneQuaternionAligned q[], float currentTime, int boneMask )
+void CBaseAnimating::StandardBlendingRules_Impl( CStudioHdr *hdr, BoneVector pos[], BoneQuaternionAligned q[], float currentTime, int boneMask )
 {
 	CVProfScope _( "CBaseAnimating::StandardBlendingRules", 1, VPROF_BUDGETGROUP_OTHER_UNACCOUNTED, false, 0 );
 //	SNPROF_ANIM( "CBaseAnimating::StandardBlendingRules" );
@@ -2051,7 +2064,7 @@ bool CBaseAnimating::PutAttachment( int number, const matrix3x4_t &attachmentToW
 
 // when hierarchy changes, these are no longer valid for comparison.  munge the frame counter so they
 // get ignored
-void CBaseAnimating::InvalidateAttachments()
+void CBaseAnimating::InvalidateAttachments_Impl()
 {
 	int frameCount = -1;
 	for ( int i = 0; i < std::ssize( m_Attachments ); i++ )
@@ -2115,7 +2128,7 @@ bool CBaseAnimating::GetAttachment( const char *szName, Vector &absOrigin, QAngl
 // Input  : number - which point
 // Output : float * - the attachment point
 //-----------------------------------------------------------------------------
-bool CBaseAnimating::GetAttachment( int number, Vector &origin, QAngle &angles )
+bool CBaseAnimating::GetAttachment_Impl( int number, Vector &origin, QAngle &angles )
 {
 	// Note: this could be more efficient, but we want the matrix3x4_t version of GetAttachment to be the origin of
 	// attachment generation, so a derived class that wants to fudge attachments only 
@@ -2140,7 +2153,7 @@ bool CBaseAnimating::GetAttachment( int number, Vector &origin, QAngle &angles )
 	return true;
 }
 
-bool CBaseAnimating::GetAttachment( int number, matrix3x4_t& matrix )
+bool CBaseAnimating::GetAttachment_Impl( int number, matrix3x4_t& matrix )
 {
 	if ( number < 1 || number > std::ssize( m_Attachments ) )
 		return false;
@@ -2156,7 +2169,7 @@ bool CBaseAnimating::GetAttachment( int number, matrix3x4_t& matrix )
 // Purpose: Get attachment point by index (position only)
 // Input  : number - which point
 //-----------------------------------------------------------------------------
-bool CBaseAnimating::GetAttachment( int number, Vector &origin )
+bool CBaseAnimating::GetAttachment_Impl( int number, Vector &origin )
 {
 	// Note: this could be more efficient, but we want the matrix3x4_t version of GetAttachment to be the origin of
 	// attachment generation, so a derived class that wants to fudge attachments only 
@@ -2178,7 +2191,7 @@ bool CBaseAnimating::GetAttachment( const char *szName, Vector &absOrigin )
 	return GetAttachment( LookupAttachment( szName ), absOrigin );
 }
 
-bool CBaseAnimating::ComputeLightingOrigin( int nAttachmentIndex, Vector modelLightingCenter, const matrix3x4_t &matrix, Vector &transformedLightingCenter )
+bool CBaseAnimating::ComputeLightingOrigin_Impl( int nAttachmentIndex, Vector modelLightingCenter, const matrix3x4_t &matrix, Vector &transformedLightingCenter )
 {
 	if ( m_bUseParentLightingOrigin )
 	{
@@ -2193,10 +2206,10 @@ bool CBaseAnimating::ComputeLightingOrigin( int nAttachmentIndex, Vector modelLi
 		}
 	}
 
-	return BaseClass::ComputeLightingOrigin( nAttachmentIndex, modelLightingCenter, matrix, transformedLightingCenter );
+	return BaseClass::ComputeLightingOrigin_Impl( nAttachmentIndex, modelLightingCenter, matrix, transformedLightingCenter );
 }
 
-bool CBaseAnimating::GetAttachmentVelocity( int number, Vector &originVel, Quaternion &angleVel )
+bool CBaseAnimating::GetAttachmentVelocity_Impl( int number, Vector &originVel, Quaternion &angleVel )
 {
 	if ( number < 1 || number > std::ssize( m_Attachments ) )
 	{
@@ -2255,11 +2268,11 @@ bool CBaseAnimating::GetAttachmentLocal( int iAttachment, Vector &origin )
 //-----------------------------------------------------------------------------
 // Purpose: Move sound location to center of body
 //-----------------------------------------------------------------------------
-bool CBaseAnimating::GetSoundSpatialization( SpatializationInfo_t& info )
+bool CBaseAnimating::GetSoundSpatialization_Impl( SpatializationInfo_t& info )
 {
 	{
 		CBaseAnimating::AutoAllowBoneAccess boneaccess( true, false );
-		if ( !BaseClass::GetSoundSpatialization( info ) )
+		if ( !BaseClass::GetSoundSpatialization_Impl( info ) )
 			return false;
 	}
 
@@ -2279,12 +2292,12 @@ bool CBaseAnimating::GetSoundSpatialization( SpatializationInfo_t& info )
 	return true;
 }
 
-bool CBaseAnimating::IsViewModel() const
+bool CBaseAnimating::IsViewModel_Impl() const
 {
 	return false;
 }
 
-bool CBaseAnimating::IsViewModelOrAttachment() const
+bool CBaseAnimating::IsViewModelOrAttachment_Impl() const
 {
 	return false;
 }
@@ -2294,35 +2307,6 @@ bool CBaseAnimating::IsMenuModel() const
 	return false;
 }
 
-class CTraceFilterSkipNPCsAndPlayers : public CTraceFilterSimple
-{
-public:
-	CTraceFilterSkipNPCsAndPlayers( const IHandleEntity *passentity, int collisionGroup )
-		: CTraceFilterSimple( passentity, collisionGroup )
-	{
-	}
-
-	virtual bool ShouldHitEntity( IHandleEntity *pServerEntity, int contentsMask )
-	{
-		if ( CTraceFilterSimple::ShouldHitEntity(pServerEntity, contentsMask) )
-		{
-			CBaseEntity *pEntity = EntityFromEntityHandle( pServerEntity );
-			if ( !pEntity )
-				return true;
-
-			do
-			{
-				if ( pEntity->IsNPC() || pEntity->IsPlayer() )
-				{
-					return false;
-				}
-			} while ( ( pEntity = pEntity->GetMoveParent() ) != nullptr );
-
-			return true;
-		}
-		return false;
-	}
-};
 
 /*
 void drawLine(const Vector& origin, const Vector& dest, int r, int g, int b, bool noDepthTest, float duration) 
@@ -2535,7 +2519,7 @@ void CBaseAnimating::ControlMouth( CStudioHdr *pstudiohdr )
 	}
 }
 
-CMouthInfo *CBaseAnimating::GetMouth( void )
+CMouthInfo *CBaseAnimating::GetMouth_Impl( void )
 {
 	return &m_mouth;
 }
@@ -2735,7 +2719,7 @@ void DebugDrawLine( const Vector& vecAbsStart, const Vector& vecAbsEnd, int r, i
 	debugoverlay->AddLineOverlay( vecAbsStart + Vector( 0,0,0.1), vecAbsEnd + Vector( 0,0,0.1), r,g,b, test, duration );
 }
 
-bool CBaseAnimating::SetupBones( matrix3x4a_t *pBoneToWorldOut, int nMaxBones, int boneMask, float currentTime )
+bool CBaseAnimating::SetupBones_Impl( matrix3x4a_t *pBoneToWorldOut, int nMaxBones, int boneMask, float currentTime )
 {
 	CVProfScope _( "CBaseAnimating::SetupBones", 0, ( !g_bInThreadedBoneSetup ) ? VPROF_BUDGETGROUP_CLIENT_ANIMATION : "Client_Animation_Threaded", false, BUDGETFLAG_OTHER );
 
@@ -2933,7 +2917,7 @@ bool CBaseAnimating::SetupBones( matrix3x4a_t *pBoneToWorldOut, int nMaxBones, i
 			}
 
 			// Let pose debugger know that we are blending
-			g_pPoseDebugger->StartBlending( this, hdr );
+			g_pPoseDebugger.StartBlending( this, hdr );
 
 			bool bSkipThisFrame = ShouldSkipAnimationFrame( currentTime );
 
@@ -3270,7 +3254,7 @@ bool CBaseAnimating::UpdateBlending( int flags, const RenderableInstance_t &inst
 // Input  : flags - 
 //-----------------------------------------------------------------------------
 ConVar r_drawmodelnames(side_registry(), "r_drawmodelnames", "0", FCVAR_CHEAT|FCVAR_REPLICATED);
-int CBaseAnimating::DrawModel( int flags, const RenderableInstance_t &instance )
+int CBaseAnimating::DrawModel_Impl( int flags, const RenderableInstance_t &instance )
 {
 	CVProfScope _( "CBaseAnimating::DrawModel", 0, VPROF_BUDGETGROUP_MODEL_RENDERING, false, BUDGETFLAG_OTHER );
 	if ( !m_bReadyToDraw )
@@ -3442,7 +3426,7 @@ bool CBaseAnimating::OnPostInternalDrawModel( ClientModelRenderInfo_t *pInfo )
 //----------------------------------------------------------------------------
 static ConVar r_drawmodelstatsoverlay( side_registry(), "r_drawmodelstatsoverlay", "0", FCVAR_CHEAT );
 
-IClientModelRenderable*	CBaseAnimating::GetClientModelRenderable()
+IClientModelRenderable*	CBaseAnimating::GetClientModelRenderable_Impl()
 { 
 	// Cannot participate if it has a render clip plane
 	if ( !m_bCanUseFastPath || m_bIsUsingRelativeLighting )
@@ -3460,7 +3444,7 @@ IClientModelRenderable*	CBaseAnimating::GetClientModelRenderable()
 //----------------------------------------------------------------------------
 // Hooks into the fast path render system
 //----------------------------------------------------------------------------
-bool CBaseAnimating::GetRenderData( void *pData, ModelDataCategory_t nCategory )
+bool CBaseAnimating::GetRenderData_Impl( void *pData, ModelDataCategory_t nCategory )
 {
 	switch ( nCategory )
 	{
@@ -3482,7 +3466,7 @@ bool CBaseAnimating::GetRenderData( void *pData, ModelDataCategory_t nCategory )
 //-----------------------------------------------------------------------------
 // 
 //-----------------------------------------------------------------------------
-bool CBaseAnimating::OnInternalDrawModel( ClientModelRenderInfo_t *pInfo )
+bool CBaseAnimating::OnInternalDrawModel_Impl( ClientModelRenderInfo_t *pInfo )
 {
 	if ( m_hLightingOrigin )
 	{
@@ -3540,7 +3524,7 @@ bool CBaseAnimating::ComputeStencilState( ShaderStencilState_t *pStencilState )
 // Purpose: Draws the object
 // Input  : flags - 
 //-----------------------------------------------------------------------------
-int CBaseAnimating::InternalDrawModel( int flags, const RenderableInstance_t &instance )
+int CBaseAnimating::InternalDrawModel_Impl( int flags, const RenderableInstance_t &instance )
 {
 	CVProfScope _( "CBaseAnimating::InternalDrawModel", 1, VPROF_BUDGETGROUP_OTHER_UNACCOUNTED, false, 0 );
 
@@ -3551,7 +3535,7 @@ int CBaseAnimating::InternalDrawModel( int flags, const RenderableInstance_t &in
 	//  SetModel with the wrong type of model, this could occur.
 	if ( modelinfo->GetModelType( GetModel() ) != mod_studio )
 	{
-		return BaseClass::DrawModel( flags, instance );
+		return BaseClass::DrawModel_Impl( flags, instance );
 	}
 
 	// Make sure hdr is valid for drawing
@@ -3653,7 +3637,7 @@ int CBaseAnimating::InternalDrawModel( int flags, const RenderableInstance_t &in
 
 extern ConVar muzzleflash_light;
 
-void CBaseAnimating::ProcessMuzzleFlashEvent()
+void CBaseAnimating::ProcessMuzzleFlashEvent_Impl()
 {
 	// If we have an attachment, then stick a light on it.
 	if ( muzzleflash_light.GetBool() )
@@ -3685,7 +3669,7 @@ void CBaseAnimating::ProcessMuzzleFlashEvent()
 //-----------------------------------------------------------------------------
 // Internal routine to process animation events for studiomodels
 //-----------------------------------------------------------------------------
-void CBaseAnimating::DoAnimationEvents( CStudioHdr *pStudioHdr )
+void CBaseAnimating::DoAnimationEvents_Impl( CStudioHdr *pStudioHdr )
 {
 	bool watch = false;//IsPlayer(); // V_strstr( hdr->name, "rifle" ) ? true : false;
 
@@ -4007,7 +3991,7 @@ void CBaseAnimating::EjectParticleBrass( const char *pEffectName, const int iAtt
 //			numAttachments - 
 //			attachments[] - 
 //-----------------------------------------------------------------------------
-void CBaseAnimating::FireEvent( const Vector& origin, const QAngle& angles, int event, const char *options )
+void CBaseAnimating::FireEvent_Impl( const Vector& origin, const QAngle& angles, int event, const char *options )
 {
 	Vector attachOrigin;
 	QAngle attachAngles; 
@@ -4387,7 +4371,7 @@ void CBaseAnimating::FireEvent( const Vector& origin, const QAngle& angles, int 
 // 
 // 				if ( pWeapon )
 // 				{
-// 					CBasePlayer *pPlayer = dynamic_cast< CBasePlayer* >( pWeapon->GetOwner() );
+// 					CBasePlayer *pPlayer = entity_cast<CBasePlayer>( pWeapon->GetOwner() );
 // 					if ( pPlayer && pPlayer->IsHoldingTaunt() )
 // 					{
 // 						float flCycle = GetCycle();
@@ -4408,7 +4392,7 @@ void CBaseAnimating::FireEvent( const Vector& origin, const QAngle& angles, int 
 
 				if ( pWeapon )
 				{
-					CBasePlayer *pPlayer = dynamic_cast< CBasePlayer* >( pWeapon->GetOwner() );
+					CBasePlayer *pPlayer = entity_cast<CBasePlayer>( pWeapon->GetOwner() );
 					if ( pPlayer && pPlayer->IsHoldingLookAtWeapon() )
 					{
 						float flCycle = GetCycle();
@@ -4666,7 +4650,7 @@ void CBaseAnimating::FireObsoleteEvent( const Vector& origin, const QAngle& angl
 //-----------------------------------------------------------------------------
 // Purpose: 
 //-----------------------------------------------------------------------------
-bool CBaseAnimating::IsSelfAnimating()
+bool CBaseAnimating::IsSelfAnimating_Impl()
 {
 	if ( m_bClientSideAnimation )
 		return true;
@@ -4692,7 +4676,7 @@ bool CBaseAnimating::IsSelfAnimating()
 // Input  : *ent - 
 //			full_reset - 
 //-----------------------------------------------------------------------------
-void CBaseAnimating::ResetLatched( void )
+void CBaseAnimating::ResetLatched_Impl( void )
 {
 	// Reset the IK
 	if ( m_pIk )
@@ -4701,7 +4685,7 @@ void CBaseAnimating::ResetLatched( void )
 		m_pIk = nullptr;
 	}
 
-	BaseClass::ResetLatched();
+	BaseClass::ResetLatched_Impl();
 }
 
 //-----------------------------------------------------------------------------
@@ -4709,7 +4693,7 @@ void CBaseAnimating::ResetLatched( void )
 // Output : Returns true on success, false on failure.
 //-----------------------------------------------------------------------------
 
-bool CBaseAnimating::Interpolate( float flCurrentTime )
+bool CBaseAnimating::Interpolate_Impl( float flCurrentTime )
 {
 	// ragdolls don't need interpolation
 	if ( m_pRagdoll )
@@ -4753,7 +4737,7 @@ bool CBaseAnimating::IsRagdoll() const
 	return m_pRagdoll && m_bClientSideRagdoll;
 }
 
-Vector CBaseAnimating::GetThirdPersonViewPosition( void )
+Vector CBaseAnimating::GetThirdPersonViewPosition_Impl( void )
 {
 	return GetRenderOrigin() + GetViewOffset();
 }
@@ -4762,7 +4746,7 @@ Vector CBaseAnimating::GetThirdPersonViewPosition( void )
 // implements these so ragdolls can handle frustum culling & leaf visibility
 //-----------------------------------------------------------------------------
 
-void CBaseAnimating::GetRenderBounds( Vector& theMins, Vector& theMaxs )
+void CBaseAnimating::GetRenderBounds_Impl( Vector& theMins, Vector& theMaxs )
 {
 	if ( IsRagdoll() )
 	{
@@ -4814,7 +4798,7 @@ void CBaseAnimating::GetRenderBounds( Vector& theMins, Vector& theMaxs )
 //-----------------------------------------------------------------------------
 // implements these so ragdolls can handle frustum culling & leaf visibility
 //-----------------------------------------------------------------------------
-const Vector& CBaseAnimating::GetRenderOrigin( void )
+const Vector& CBaseAnimating::GetRenderOrigin_Impl( void )
 {
 	if ( IsRagdoll() )
 	{
@@ -4826,17 +4810,17 @@ const Vector& CBaseAnimating::GetRenderOrigin( void )
 		return m_vecRenderOriginOverride;
 	}
 
-	return BaseClass::GetRenderOrigin();	
+	return BaseClass::GetRenderOrigin_Impl();	
 }
 
-const QAngle& CBaseAnimating::GetRenderAngles( void )
+const QAngle& CBaseAnimating::GetRenderAngles_Impl( void )
 {
 	if ( IsRagdoll() )
 	{
 		return vec3_angle;
 	}
 
-	return BaseClass::GetRenderAngles();	
+	return BaseClass::GetRenderAngles_Impl();	
 }
 
 void CBaseAnimating::RagdollMoved( void ) 
@@ -4855,7 +4839,7 @@ void CBaseAnimating::RagdollMoved( void )
 //-----------------------------------------------------------------------------
 // Purpose: My physics object has been updated, react or extract data
 //-----------------------------------------------------------------------------
-void CBaseAnimating::VPhysicsUpdate( IPhysicsObject *pPhysics )
+void CBaseAnimating::VPhysicsUpdate_Impl( IPhysicsObject *pPhysics )
 {
 	// FIXME: Should make sure the physics objects being passed in
 	// is the ragdoll physics object, but I think it's pretty safe not to check
@@ -4867,14 +4851,14 @@ void CBaseAnimating::VPhysicsUpdate( IPhysicsObject *pPhysics )
 		return;
 	}
 
-	BaseClass::VPhysicsUpdate( pPhysics );
+	BaseClass::VPhysicsUpdate_Impl( pPhysics );
 }
 
 //-----------------------------------------------------------------------------
 // Purpose: 
 // Input  : updateType - 
 //-----------------------------------------------------------------------------
-void CBaseAnimating::PreDataUpdate( DataUpdateType_t updateType )
+void CBaseAnimating::PreDataUpdate_Impl( DataUpdateType_t updateType )
 {
 	m_flOldCycle = GetCycle();
 	m_nOldSequence = GetSequence();
@@ -4891,12 +4875,12 @@ void CBaseAnimating::PreDataUpdate( DataUpdateType_t updateType )
 		 m_flOldPoseParameters[i] = m_flPoseParameter[i];
 	}
 
-	BaseClass::PreDataUpdate( updateType );
+	BaseClass::PreDataUpdate_Impl( updateType );
 }
 
-void CBaseAnimating::NotifyShouldTransmit( ShouldTransmitState_t state )
+void CBaseAnimating::NotifyShouldTransmit_Impl( ShouldTransmitState_t state )
 {
-	BaseClass::NotifyShouldTransmit( state );
+	BaseClass::NotifyShouldTransmit_Impl( state );
 
 	if ( state == SHOULDTRANSMIT_START )
 	{
@@ -4913,9 +4897,9 @@ void CBaseAnimating::NotifyShouldTransmit( ShouldTransmitState_t state )
 // Purpose: 
 // Input  : updateType - 
 //-----------------------------------------------------------------------------
-void CBaseAnimating::PostDataUpdate( DataUpdateType_t updateType )
+void CBaseAnimating::PostDataUpdate_Impl( DataUpdateType_t updateType )
 {
-	BaseClass::PostDataUpdate( updateType );
+	BaseClass::PostDataUpdate_Impl( updateType );
 
 	if ( m_bClientSideAnimation )
 	{
@@ -4999,9 +4983,9 @@ void CBaseAnimating::PostDataUpdate( DataUpdateType_t updateType )
 // Purpose: 
 // Input  : bnewentity - 
 //-----------------------------------------------------------------------------
-void CBaseAnimating::OnPreDataChanged( DataUpdateType_t updateType )
+void CBaseAnimating::OnPreDataChanged_Impl( DataUpdateType_t updateType )
 {
-	BaseClass::OnPreDataChanged( updateType );
+	BaseClass::OnPreDataChanged_Impl( updateType );
 
 	m_nPrevBody = GetBody();
 	m_nPrevSkin = GetSkin();
@@ -5038,7 +5022,7 @@ void CBaseAnimating::ForceSetupBonesAtTime( matrix3x4a_t *pBonesOut, float flTim
 	}
 }
 
-void CBaseAnimating::GetRagdollInitBoneArrays( matrix3x4a_t *pDeltaBones0, matrix3x4a_t *pDeltaBones1, matrix3x4a_t *pCurrentBones, float boneDt )
+void CBaseAnimating::GetRagdollInitBoneArrays_Impl( matrix3x4a_t *pDeltaBones0, matrix3x4a_t *pDeltaBones1, matrix3x4a_t *pCurrentBones, float boneDt )
 {
 	ForceSetupBonesAtTime( pDeltaBones0, gpGlobals->curtime - boneDt );
 	ForceSetupBonesAtTime( pDeltaBones1, gpGlobals->curtime );
@@ -5060,7 +5044,7 @@ void CBaseAnimating::GetRagdollInitBoneArrays( matrix3x4a_t *pDeltaBones0, matri
 CClientRagdoll *CBaseAnimating::CreateClientRagdoll( bool bRestoring )
 {
 	DevMsg( "Creating ragdoll at tick %d\n", gpGlobals->tickcount );
-	return new CClientRagdoll( bRestoring );
+	return NewEntity< CClientRagdoll >(  bRestoring  );
 }
 
 CBaseAnimating *CBaseAnimating::CreateRagdollCopy()
@@ -5138,7 +5122,7 @@ void CBaseAnimating::CopySequenceTransitions( CBaseAnimating *pCopyFrom )
 	}
 }
 
-CBaseAnimating *CBaseAnimating::BecomeRagdollOnClient()
+CBaseAnimating *CBaseAnimating::BecomeRagdollOnClient_Impl()
 {
 	MoveToLastReceivedPosition( true );
 	GetAbsOrigin();
@@ -5237,7 +5221,7 @@ void CBaseAnimating::CheckIfEntityShouldForceRTTShadows( void )
 // Purpose: 
 // Input  : bnewentity - 
 //-----------------------------------------------------------------------------
-void CBaseAnimating::OnDataChanged( DataUpdateType_t updateType )
+void CBaseAnimating::OnDataChanged_Impl( DataUpdateType_t updateType )
 {
 
 	if (updateType == DATA_UPDATE_CREATED)
@@ -5260,7 +5244,7 @@ void CBaseAnimating::OnDataChanged( DataUpdateType_t updateType )
 		modelchanged = true;
 	}
 
-	BaseClass::OnDataChanged( updateType );
+	BaseClass::OnDataChanged_Impl( updateType );
 
 	if ( m_nPrevBody != GetBody() || m_nPrevSkin != GetSkin() )
 	{
@@ -5342,7 +5326,7 @@ void CBaseAnimating::OnDataChanged( DataUpdateType_t updateType )
 //-----------------------------------------------------------------------------
 // Purpose: Get the index of the attachment point with the specified name
 //-----------------------------------------------------------------------------
-int CBaseAnimating::LookupAttachment( const char *pAttachmentName )
+int CBaseAnimating::LookupAttachment_Impl( const char *pAttachmentName )
 {
 	CStudioHdr *hdr = GetModelPtr();
 	if ( !hdr )
@@ -5392,12 +5376,12 @@ void CBaseAnimating::ClientSideAnimationChanged()
 		);
 }
 
-unsigned int CBaseAnimating::ComputeClientSideAnimationFlags()
+unsigned int CBaseAnimating::ComputeClientSideAnimationFlags_Impl()
 {
 	return FCLIENTANIM_SEQUENCE_CYCLE;
 }
 
-void CBaseAnimating::UpdateClientSideAnimation()
+void CBaseAnimating::UpdateClientSideAnimation_Impl()
 {
 	// Update client side animation
 	if ( m_bClientSideAnimation )
@@ -5419,7 +5403,7 @@ void CBaseAnimating::UpdateClientSideAnimation()
 	}
 }
 
-bool CBaseAnimating::Simulate()
+bool CBaseAnimating::Simulate_Impl()
 {
 	bool bRet = !m_bIsStaticProp; // static prop defaults to false
 
@@ -5444,7 +5428,7 @@ bool CBaseAnimating::Simulate()
 		}
 	}
 
-	if ( BaseClass::Simulate() )
+	if ( BaseClass::Simulate_Impl() )
 	{
 		bRet = true;
 	}
@@ -5461,7 +5445,7 @@ bool CBaseAnimating::Simulate()
 	return bRet;
 }
 
-bool CBaseAnimating::TestCollision( const Ray_t &ray, unsigned int fContentsMask, trace_t& tr )
+bool CBaseAnimating::TestCollision_Impl( const Ray_t &ray, unsigned int fContentsMask, trace_t& tr )
 {
 	if ( ray.m_IsRay && IsSolidFlagSet( FSOLID_CUSTOMRAYTEST ))
 	{
@@ -5488,7 +5472,7 @@ bool CBaseAnimating::TestCollision( const Ray_t &ray, unsigned int fContentsMask
 // Also they have no ability to expose FSOLID_ flags to the engine to force the accurate
 // collision tests.
 // Add those and the client hitboxes will be robust
-bool CBaseAnimating::TestHitboxes( const Ray_t &ray, unsigned int fContentsMask, trace_t& tr )
+bool CBaseAnimating::TestHitboxes_Impl( const Ray_t &ray, unsigned int fContentsMask, trace_t& tr )
 {
 	CVProfScope _( "CBaseAnimating::TestHitboxes", 1, VPROF_BUDGETGROUP_OTHER_UNACCOUNTED, false, 0 );
 
@@ -5509,8 +5493,9 @@ bool CBaseAnimating::TestHitboxes( const Ray_t &ray, unsigned int fContentsMask,
 	// This *has* to be true for the existing code to function correctly.
 	contract_assert( ray.m_StartOffset == vec3_origin );
 
-	matrix3x4_t *hitboxbones[MAXSTUDIOBONES];
-	HitboxToWorldTransforms( hitboxbones );
+	matrix3x4_t *hitboxbones[MAXSTUDIOBONES] = {};
+	if ( !HitboxToWorldTransforms( hitboxbones ) )
+		return false;
 
 	if ( TraceToStudioCsgoHitgroupsPriority( physprops, ray, pStudioHdr, set, hitboxbones, fContentsMask, GetRenderOrigin(), GetModelHierarchyScale(), tr ) )
 	{
@@ -5600,7 +5585,7 @@ void CBaseAnimating::OnNewSequence( void )
 //-----------------------------------------------------------------------------
 // Sets the sequence, marks the entity as being dirty
 //-----------------------------------------------------------------------------
-void CBaseAnimating::SetSequence( int nSequence )
+void CBaseAnimating::SetSequence_Impl( int nSequence )
 { 
 	if ( m_nSequence != nSequence )
 	{
@@ -6366,16 +6351,16 @@ int CBaseAnimating::LookupSequence( CStudioHdr* pHdr, const char *label )
 	return ::LookupSequence( pHdr, label );
 }
 
-void CBaseAnimating::Release()
+void CBaseAnimating::Release_Impl()
 {
 	ClearRagdoll();
-	BaseClass::Release();
+	BaseClass::Release_Impl();
 }
 
-void CBaseAnimating::Clear( void )
+void CBaseAnimating::Clear_Impl( void )
 {
 	V_memset(&m_mouth, 0, sizeof(m_mouth));
-	BaseClass::Clear();	
+	BaseClass::Clear_Impl();	
 }
 
 //-----------------------------------------------------------------------------
@@ -6458,7 +6443,7 @@ float CBaseAnimating::SetBoneController ( int iController, float flValue )
 	return retVal;
 }
 
-void CBaseAnimating::GetAimEntOrigin( IClientEntity *pAttachedTo, Vector *pAbsOrigin, QAngle *pAbsAngles )
+void CBaseAnimating::GetAimEntOrigin_Impl( IClientEntity *pAttachedTo, Vector *pAbsOrigin, QAngle *pAbsAngles )
 {
 	CBaseEntity *pMoveParent;
 	if ( IsEffectActive( EF_BONEMERGE ) && IsEffectActive( EF_BONEMERGE_FASTCULL ) && (pMoveParent = GetMoveParent()) != nullptr )
@@ -6470,7 +6455,7 @@ void CBaseAnimating::GetAimEntOrigin( IClientEntity *pAttachedTo, Vector *pAbsOr
 	else
 	{
 		if ( !m_pBoneMergeCache || !m_pBoneMergeCache->GetAimEntOrigin( pAbsOrigin, pAbsAngles ) )
-			BaseClass::GetAimEntOrigin( pAttachedTo, pAbsOrigin, pAbsAngles );
+			BaseClass::GetAimEntOrigin_Impl( pAttachedTo, pAbsOrigin, pAbsAngles );
 	}
 }
 
@@ -6525,8 +6510,9 @@ bool CBaseAnimating::ComputeHitboxSurroundingBox( Vector *pVecWorldMins, Vector 
 	if ( !set || !set->numhitboxes )
 		return false;
 
-	matrix3x4_t *hitboxbones[MAXSTUDIOBONES];
-	HitboxToWorldTransforms( hitboxbones );
+	matrix3x4_t *hitboxbones[MAXSTUDIOBONES] = {};
+	if ( !HitboxToWorldTransforms( hitboxbones ) )
+		return false;
 
 	// Compute a box in world space that surrounds this entity
 	pVecWorldMins->Init( std::numeric_limits<float>::max(), std::numeric_limits<float>::max(), std::numeric_limits<float>::max() );
@@ -6537,6 +6523,8 @@ bool CBaseAnimating::ComputeHitboxSurroundingBox( Vector *pVecWorldMins, Vector 
 	{
 		mstudiobbox_t *pbox = set->pHitbox(i);
 
+		if ( !hitboxbones[pbox->bone] )
+			continue;
 		TransformAABB( *hitboxbones[pbox->bone], pbox->bbmin, pbox->bbmax, vecBoxAbsMins, vecBoxAbsMaxs );
 		VectorMin( *pVecWorldMins, vecBoxAbsMins, *pVecWorldMins );
 		VectorMax( *pVecWorldMaxs, vecBoxAbsMaxs, *pVecWorldMaxs );
@@ -6562,8 +6550,9 @@ bool CBaseAnimating::ComputeEntitySpaceHitboxSurroundingBox( Vector *pVecWorldMi
 	if ( !set || !set->numhitboxes )
 		return false;
 
-	matrix3x4_t *hitboxbones[MAXSTUDIOBONES];
-	HitboxToWorldTransforms( hitboxbones );
+	matrix3x4_t *hitboxbones[MAXSTUDIOBONES] = {};
+	if ( !HitboxToWorldTransforms( hitboxbones ) )
+		return false;
 
 	// Compute a box in world space that surrounds this entity
 	pVecWorldMins->Init( std::numeric_limits<float>::max(), std::numeric_limits<float>::max(), std::numeric_limits<float>::max() );
@@ -6577,6 +6566,8 @@ bool CBaseAnimating::ComputeEntitySpaceHitboxSurroundingBox( Vector *pVecWorldMi
 	{
 		mstudiobbox_t *pbox = set->pHitbox(i);
 
+		if ( !hitboxbones[pbox->bone] )
+			continue;
 		ConcatTransforms( worldToEntity, *hitboxbones[pbox->bone], boneToEntity );
 		TransformAABB( boneToEntity, pbox->bbmin, pbox->bbmax, vecBoxAbsMins, vecBoxAbsMaxs );
 		VectorMin( *pVecWorldMins, vecBoxAbsMins, *pVecWorldMins );
@@ -6645,26 +6636,6 @@ void CBaseAnimating::SetCustomMaterial( ICustomMaterial *pCustomMaterial, int nI
 //			Bone followers WON'T be sent to the client if VISUALIZE_FOLLOWERS is
 //			undefined in the server's physics_bone_followers.cpp
 //-----------------------------------------------------------------------------
-class CBoneFollower : public CBaseEntity
-{
-	[[= ks::reflect::NetTable{ .name = "DT_BoneFollower" } ]]
-	static constexpr bool ks_class = true;
-
-	DECLARE_CLASS( CBoneFollower, CBaseEntity );
-	DECLARE_CLIENTCLASS();
-public:
-	CBoneFollower( void )
-	{
-	}
-
-	bool	ShouldDraw( void );
-	int		DrawModel( int flags, const RenderableInstance_t &instance );
-	bool	TestCollision( const Ray_t &ray, unsigned int mask, trace_t& trace );
-
-private:
-	[[= ks::reflect::Net{} ]] int m_modelIndex;
-	[[= ks::reflect::Net{} ]] int m_solidIndex;
-};
 
 IMPLEMENT_REFLECT_CLIENTCLASS( CBoneFollower, DT_BoneFollower, CBoneFollower )
 
@@ -6679,7 +6650,7 @@ void VCollideWireframe_ChangeCallback( ConVar *pConVar, char const *pOldString, 
 //-----------------------------------------------------------------------------
 // Purpose: Returns whether object should render.
 //-----------------------------------------------------------------------------
-bool CBoneFollower::ShouldDraw( void )
+bool CBoneFollower::ShouldDraw_Impl( void )
 {
 	return ( vcollide_wireframe.GetBool() );  //MOTODO
 }
@@ -6687,7 +6658,7 @@ bool CBoneFollower::ShouldDraw( void )
 //-----------------------------------------------------------------------------
 // Purpose: 
 //-----------------------------------------------------------------------------
-int CBoneFollower::DrawModel( int flags, const RenderableInstance_t &instance )
+int CBoneFollower::DrawModel_Impl( int flags, const RenderableInstance_t &instance )
 {
 	vcollide_t *pCollide = modelinfo->GetVCollide( m_modelIndex );
 	if ( pCollide )
@@ -6700,7 +6671,7 @@ int CBoneFollower::DrawModel( int flags, const RenderableInstance_t &instance )
 	return 1;
 }
 
-bool CBoneFollower::TestCollision( const Ray_t &ray, unsigned int mask, trace_t& trace )
+bool CBoneFollower::TestCollision_Impl( const Ray_t &ray, unsigned int mask, trace_t& trace )
 {
 	vcollide_t *pCollide = modelinfo->GetVCollide( m_modelIndex );
 	contract_assert( pCollide && pCollide->solidCount > m_solidIndex );
@@ -6727,7 +6698,7 @@ void CBaseAnimating::DisableMuzzleFlash()
 	m_nOldMuzzleFlashParity = m_nMuzzleFlashParity;
 }
 
-void CBaseAnimating::DoMuzzleFlash()
+void CBaseAnimating::DoMuzzleFlash_Impl()
 {
 	m_nMuzzleFlashParity = (m_nMuzzleFlashParity+1) & ((1 << EF_MUZZLEFLASH_BITS) - 1);
 }
@@ -6872,7 +6843,7 @@ CBoneList *CBaseAnimating::RecordBones( CStudioHdr *hdr, matrix3x4_t *pBoneState
 	return boneList;
 }
 
-void CBaseAnimating::GetToolRecordingState( KeyValues *msg )
+void CBaseAnimating::GetToolRecordingState_Impl( KeyValues *msg )
 {
 	ks::ScratchArena<> scratch;
 	if ( !ToolsEnabled() )
@@ -6892,7 +6863,7 @@ void CBaseAnimating::GetToolRecordingState( KeyValues *msg )
 		SetupBones( nullptr, -1, BONE_USED_BY_ANYTHING, gpGlobals->curtime );
 	}
 
-	BaseClass::GetToolRecordingState( msg );
+	BaseClass::GetToolRecordingState_Impl( msg );
 
 	static BaseAnimatingRecordingState_t state;
 
@@ -6914,7 +6885,7 @@ void CBaseAnimating::GetToolRecordingState( KeyValues *msg )
 	}
 }
 
-void CBaseAnimating::CleanupToolRecordingState( KeyValues *msg )
+void CBaseAnimating::CleanupToolRecordingState_Impl( KeyValues *msg )
 {
 	if ( !ToolsEnabled() )
 		return;
@@ -6933,7 +6904,7 @@ void CBaseAnimating::CleanupToolRecordingState( KeyValues *msg )
 		}
 	}
 
-	BaseClass::CleanupToolRecordingState( msg );
+	BaseClass::CleanupToolRecordingState_Impl( msg );
 }
 
 LocalFlexController_t CBaseAnimating::GetNumFlexControllers( void )
@@ -6989,7 +6960,7 @@ void CBaseAnimating::SetReceivedSequence( void )
 //-----------------------------------------------------------------------------
 // Purpose: See if we should force reset our sequence on a new model
 //-----------------------------------------------------------------------------
-bool CBaseAnimating::ShouldResetSequenceOnNewModel( void )
+bool CBaseAnimating::ShouldResetSequenceOnNewModel_Impl( void )
 {
 	return ( m_bReceivedSequence == false );
 }
@@ -7069,7 +7040,7 @@ void CBaseAnimating::NotifyBoneAttached( CBaseAnimating* attachTarget )
 	m_pAttachedTo = attachTarget;
 
 	// Special case: if we just attached to the local player and he is hidden, hide us as well.
-	CBasePlayer *pPlayer = dynamic_cast< CBasePlayer* >( attachTarget );
+	CBasePlayer *pPlayer = entity_cast<CBasePlayer>( attachTarget );
 	if ( pPlayer && pPlayer->IsLocalPlayer() )
 	{
 		if ( !pPlayer->ShouldDrawLocalPlayer() )
@@ -7232,4 +7203,161 @@ int CBaseAnimating::GetSequence()
 CMouthInfo& CBaseAnimating::MouthInfo()			
 { 
 	return m_mouth; 
+}
+
+
+CBaseAnimatingGameSystem::CBaseAnimatingGameSystem()
+{
+	m_kind = GameSystemKindIds::kind_of< CBaseAnimatingGameSystem >;
+}
+
+// the former virtuals of CBaseAnimating, dispatched over the entity kinds (entity_kinds.cppm)
+auto CBaseAnimating::AccumulateLayers( IBoneSetup &boneSetup, BoneVector pos[], BoneQuaternion q[], float currentTime ) -> void
+{
+	return EntityKinds::dispatch< ^^CBaseAnimating::AccumulateLayers_Impl >( this, m_kind, boneSetup, pos, q, currentTime );
+}
+
+auto CBaseAnimating::ApplyBoneMatrixTransform( matrix3x4_t& transform ) -> void
+{
+	return EntityKinds::dispatch< ^^CBaseAnimating::ApplyBoneMatrixTransform_Impl >( this, m_kind, transform );
+}
+
+auto CBaseAnimating::BecomeRagdollOnClient(  ) -> CBaseAnimating *
+{
+	return EntityKinds::dispatch< ^^CBaseAnimating::BecomeRagdollOnClient_Impl >( this, m_kind );
+}
+
+auto CBaseAnimating::BuildTransformations( CStudioHdr *pStudioHdr, BoneVector *pos, BoneQuaternion q[], const matrix3x4_t& cameraTransform, int boneMask, CBoneBitList &boneComputed ) -> void
+{
+	return EntityKinds::dispatch< ^^CBaseAnimating::BuildTransformations_Impl >( this, m_kind, pStudioHdr, pos, q, cameraTransform, boneMask, boneComputed );
+}
+
+auto CBaseAnimating::ComputeClientSideAnimationFlags(  ) -> unsigned int
+{
+	return EntityKinds::dispatch< ^^CBaseAnimating::ComputeClientSideAnimationFlags_Impl >( this, m_kind );
+}
+
+auto CBaseAnimating::DoExtraBoneProcessing( CStudioHdr *pStudioHdr, BoneVector pos[], BoneQuaternion q[], matrix3x4a_t boneToWorld[], CBoneBitList &boneComputed, CIKContext *pIKContext ) -> void
+{
+	return EntityKinds::dispatch< ^^CBaseAnimating::DoExtraBoneProcessing_Impl >( this, m_kind, pStudioHdr, pos, q, boneToWorld, boneComputed, pIKContext );
+}
+
+auto CBaseAnimating::DoMuzzleFlash(  ) -> void
+{
+	return EntityKinds::dispatch< ^^CBaseAnimating::DoMuzzleFlash_Impl >( this, m_kind );
+}
+
+auto CBaseAnimating::FireEvent( const Vector& origin, const QAngle& angles, int event, const char *options ) -> void
+{
+	return EntityKinds::dispatch< ^^CBaseAnimating::FireEvent_Impl >( this, m_kind, origin, angles, event, options );
+}
+
+auto CBaseAnimating::FormatViewModelAttachment( int nAttachment, matrix3x4_t &attachmentToWorld ) -> void
+{
+	return EntityKinds::dispatch< ^^CBaseAnimating::FormatViewModelAttachment_Impl >( this, m_kind, nAttachment, attachmentToWorld );
+}
+
+auto CBaseAnimating::GetBoneControllers( float controllers[MAXSTUDIOBONECTRLS] ) -> void
+{
+	return EntityKinds::dispatch< ^^CBaseAnimating::GetBoneControllers_Impl >( this, m_kind, controllers );
+}
+
+auto CBaseAnimating::GetLayerSequenceCycleRate( CAnimationLayer *pLayer, int iSequence ) -> float
+{
+	return EntityKinds::dispatch< ^^CBaseAnimating::GetLayerSequenceCycleRate_Impl >( this, m_kind, pLayer, iSequence );
+}
+
+auto CBaseAnimating::GetRagdollInitBoneArrays( matrix3x4a_t *pDeltaBones0, matrix3x4a_t *pDeltaBones1, matrix3x4a_t *pCurrentBones, float boneDt ) -> void
+{
+	return EntityKinds::dispatch< ^^CBaseAnimating::GetRagdollInitBoneArrays_Impl >( this, m_kind, pDeltaBones0, pDeltaBones1, pCurrentBones, boneDt );
+}
+
+auto CBaseAnimating::GetServerIntendedCycle(  ) -> float
+{
+	return EntityKinds::dispatch< ^^CBaseAnimating::GetServerIntendedCycle_Impl >( this, m_kind );
+}
+
+auto CBaseAnimating::GetThirdPersonViewPosition(  ) -> Vector
+{
+	return EntityKinds::dispatch< ^^CBaseAnimating::GetThirdPersonViewPosition_Impl >( this, m_kind );
+}
+
+auto CBaseAnimating::InternalDrawModel( int flags, const RenderableInstance_t &instance ) -> int
+{
+	return EntityKinds::dispatch< ^^CBaseAnimating::InternalDrawModel_Impl >( this, m_kind, flags, instance );
+}
+
+auto CBaseAnimating::IsClientRagdoll(  ) const -> bool
+{
+	return EntityKinds::dispatch< ^^CBaseAnimating::IsClientRagdoll_Impl >( this, m_kind );
+}
+
+auto CBaseAnimating::IsViewModel(  ) const -> bool
+{
+	return EntityKinds::dispatch< ^^CBaseAnimating::IsViewModel_Impl >( this, m_kind );
+}
+
+auto CBaseAnimating::IsViewModelOrAttachment(  ) const -> bool
+{
+	return EntityKinds::dispatch< ^^CBaseAnimating::IsViewModelOrAttachment_Impl >( this, m_kind );
+}
+
+auto CBaseAnimating::LastBoneChangedTime(  ) -> float
+{
+	return EntityKinds::dispatch< ^^CBaseAnimating::LastBoneChangedTime_Impl >( this, m_kind );
+}
+
+auto CBaseAnimating::OnInternalDrawModel( ClientModelRenderInfo_t *pInfo ) -> bool
+{
+	return EntityKinds::dispatch< ^^CBaseAnimating::OnInternalDrawModel_Impl >( this, m_kind, pInfo );
+}
+
+auto CBaseAnimating::PostBuildTransformations( CStudioHdr *pStudioHdr, BoneVector *pos, BoneQuaternion q[] ) -> void
+{
+	return EntityKinds::dispatch< ^^CBaseAnimating::PostBuildTransformations_Impl >( this, m_kind, pStudioHdr, pos, q );
+}
+
+auto CBaseAnimating::ProcessMuzzleFlashEvent(  ) -> void
+{
+	return EntityKinds::dispatch< ^^CBaseAnimating::ProcessMuzzleFlashEvent_Impl >( this, m_kind );
+}
+
+auto CBaseAnimating::SetSequence( int nSequence ) -> void
+{
+	return EntityKinds::dispatch< ^^CBaseAnimating::SetSequence_Impl >( this, m_kind, nSequence );
+}
+
+auto CBaseAnimating::SetServerIntendedCycle( float intended ) -> void
+{
+	return EntityKinds::dispatch< ^^CBaseAnimating::SetServerIntendedCycle_Impl >( this, m_kind, intended );
+}
+
+auto CBaseAnimating::ShouldFlipModel(  ) -> bool
+{
+	return EntityKinds::dispatch< ^^CBaseAnimating::ShouldFlipModel_Impl >( this, m_kind );
+}
+
+auto CBaseAnimating::ShouldResetSequenceOnNewModel(  ) -> bool
+{
+	return EntityKinds::dispatch< ^^CBaseAnimating::ShouldResetSequenceOnNewModel_Impl >( this, m_kind );
+}
+
+auto CBaseAnimating::StandardBlendingRules( CStudioHdr *pStudioHdr, BoneVector pos[], BoneQuaternionAligned q[], float currentTime, int boneMask ) -> void
+{
+	return EntityKinds::dispatch< ^^CBaseAnimating::StandardBlendingRules_Impl >( this, m_kind, pStudioHdr, pos, q, currentTime, boneMask );
+}
+
+auto CBaseAnimating::UncorrectViewModelAttachment( Vector &vOrigin ) -> void
+{
+	return EntityKinds::dispatch< ^^CBaseAnimating::UncorrectViewModelAttachment_Impl >( this, m_kind, vOrigin );
+}
+
+auto CBaseAnimating::UpdateClientSideAnimation(  ) -> void
+{
+	return EntityKinds::dispatch< ^^CBaseAnimating::UpdateClientSideAnimation_Impl >( this, m_kind );
+}
+
+auto CBaseAnimating::DoAnimationEvents( CStudioHdr *pStudio ) -> void
+{
+	return EntityKinds::dispatch< ^^CBaseAnimating::DoAnimationEvents_Impl >( this, m_kind, pStudio );
 }

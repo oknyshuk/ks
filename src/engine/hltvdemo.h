@@ -15,14 +15,12 @@ class CGameInfo;
 class CHLTVServer;
 class CNETMsg_PlayerAvatarData_t;
 
-class CHLTVDemoRecorder : public IDemoRecorder
+class CHLTVDemoRecorder
 {
 public:
 	CHLTVDemoRecorder( CHLTVServer *pHltvServer );
 	~CHLTVDemoRecorder();
 
-	// Convert to demo recorder
-	IDemoRecorder* GetDemoRecorder() { return this; }
 
 public: // For use by HLTVServer
 	void	WriteFrame( CHLTVFrame *pFrame, bf_write *additionaldata = nullptr );
@@ -38,7 +36,7 @@ public: // For use by HLTVServer
 	void	StartAutoRecording();
 	void	StartRecording( const char *filename, bool bContinuously );
 
-public: // IDemoRecorder
+public:
 	void	RecordCommand( const char *cmdstring );
 	void	RecordMessages( bf_read &data, int bits );
 	void	RecordPacket( void );

@@ -494,11 +494,7 @@ float4_color_return_type main( PS_INPUT i ) : COLOR
 	float flTmp = saturate( i.bloombaseCoords.z * 1.2 - 0.1 );
 	if ( ( flTmp <= 0.0f ) || ( flTmp >= 1.0f ) )
 		flTmp = 0.5f;
-	#if defined( _X360 )
-		outColor.rgb = X360LinearToGamma( flTmp );
-	#else
-		outColor.rgb = SrgbLinearToGamma( flTmp );
-	#endif
+	outColor.rgb = SrgbLinearToGamma( flTmp );
 	//*/
 
 	return outColor;

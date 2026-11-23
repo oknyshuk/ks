@@ -7,7 +7,6 @@ import ks.core.basetypes;
 import ks.math.compressed_vector;
 import ks.math.vector;
 import ks.platform;
-import ks.simd;
 struct model_t;
 
 struct dlight_t;

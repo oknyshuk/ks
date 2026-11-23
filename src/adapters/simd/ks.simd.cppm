@@ -27,6 +27,7 @@ using ::_mm_cmplt_ps;
 using ::_mm_comigt_ss;
 using ::_mm_cvtepi32_ps;
 using ::_mm_cvtps_epi32;
+using ::_mm_cvtss_si32;
 using ::_mm_cvttps_pi32;
 using ::_mm_div_ps;
 using ::_mm_empty;
@@ -58,6 +59,7 @@ using ::_mm_store_ps;
 using ::_mm_store_si128;
 using ::_mm_store_ss;
 using ::_mm_stream_ps;
+using ::_mm_stream_si64;
 using ::_mm_sub_ps;
 using ::_mm_unpackhi_epi16;
 using ::_mm_unpackhi_epi32;
@@ -70,9 +72,8 @@ using ::_mm_xor_ps;
 export namespace ks::simd
 {
 
-// The unaligned load/store intrinsics are not re-exported: their bodies depend on the aligned(1)
-// typedefs (__m128_u), and GCC drops that attribute when it streams the module interface, so the
-// imported versions compile to aligned moves.
+// gcc ice: the unaligned load/store intrinsics are not re-exported. GCC drops the aligned(1)
+// attribute of __m128_u when it streams the module interface, so they would compile to aligned moves.
 [[gnu::always_inline]] inline __m128 load_unaligned( const void *address ) noexcept
 {
 	__m128 value;

@@ -3,6 +3,7 @@
 
 #include "BaseVSShader.h"
 #include "vertexlitgeneric_dx9_helper.h"
+#include "shader_classes.h"
 
 DEFINE_FALLBACK_SHADER( Wireframe, Wireframe_DX9 )
 

@@ -4,7 +4,6 @@
 
 import ks.core.time;
 import ks.platform;
-import ks.simd;
 #include "iservernetworkable.h"
 
 

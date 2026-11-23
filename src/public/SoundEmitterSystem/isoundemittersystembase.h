@@ -9,9 +9,10 @@ import ks.core.types;
 import ks.core.wchartypes;
 import ks.math.compressed_vector;
 import ks.platform;
-import ks.simd;
 import ks.tier1.iappsystem;
 import ks.tier1.createinterface;
+import ks.tier1.filename_table;
+import ks.tier1.map_ops;
 import ks.tier1.interfaces;
 import ks.tier1.keyvalues;
 #include "soundflags.h"
@@ -238,19 +239,23 @@ private:
 //-----------------------------------------------------------------------------
 // Purpose: Base class for sound emitter system handling (can be used by tools)
 //-----------------------------------------------------------------------------
+struct CSoundEntry;
+
 class ISoundEmitterSystemBase
 {
 public:
+	ISoundEmitterSystemBase();
+	~ISoundEmitterSystemBase() { }
+	ISoundEmitterSystemBase( const ISoundEmitterSystemBase & ) = delete;
+	ISoundEmitterSystemBase &operator=( const ISoundEmitterSystemBase & ) = delete;
+
 	//--------------------------------------------------------
-	// App system protocol. Not an IAppSystem: CAppSystemGroup drives it by kind (see AppSystemRef).
+	// Lifetime: the startup code calls Connect, Init, Shutdown, Disconnect in a fixed order.
 	//--------------------------------------------------------
-	bool Connect( CreateInterfaceFn factory );
+	bool Connect();
 	void Disconnect();
-	void *QueryInterface( const char *pInterfaceName );
 	InitReturnVal_t Init();
 	void Shutdown();
-	const AppSystemInfo_t *GetDependencies() { return nullptr; }
-	void Reconnect( CreateInterfaceFn factory, const char *pInterfaceName ) { ReconnectInterface( factory, pInterfaceName ); }
 
 	int				GetSoundIndex( const char *pName ) const;
 	bool			IsValidIndex( int index );
@@ -314,4 +319,60 @@ public:
 
 	void			AddSoundsFromFile( const char *filename, bool bPreload, bool bAutoCache, bool bIsOverride = false );
 
+	// Called from both client and server (single player) or just one (server only in dedicated server and client only if connected to a remote server)
+	// Called by LevelInitPreEntity to override sound scripts for the mod with level specific overrides based on custom mapnames, etc.
+	void			AddSoundOverrides( char const *scriptfile );
+
+	// Called by either client or server in LevelShutdown to clear out custom overrides
+	void			ClearSoundOverrides();
+
+private:
+	bool InitSoundInternalParameters( const char *soundname, KeyValues *kv, CSoundParametersInternal& params );
+	bool LoadGameSoundManifest();
+	void ShutdownSounds();
+	void LoadGlobalActors();
+
+	float	TranslateAttenuation( const char *key );
+	soundlevel_t	TranslateSoundLevel( const char *key );
+	int TranslateChannel( const char *name );
+
+	int		FindBestSoundForGender( SoundFile *pSoundnames, int c, gender_t gender, int &nRandomSeed );
+	void	EnsureAvailableSlotsForGender( SoundFile *pSoundnames, int c, gender_t gender );
+	void	AddSoundName( CSoundParametersInternal& params, char const *wavename, gender_t gender );
+
+	void	AddHash( char const *pchSoundName, int nIndex );
+	void	RemoveHash( char const *pchSoundName );
+
+	ks::idict< gender_t >						m_ActorGenders;
+	std::vector< CSoundEntry * >	m_Sounds;
+
+    std::vector< CSoundEntry * >			m_SavedOverrides; 
+	std::vector< FileNameHandle_t >				m_OverrideFiles;
+
+	struct CSoundScriptFile
+	{
+		FileNameHandle_t hFilename;
+		bool		dirty;
+	};
+
+	std::vector< CSoundScriptFile >	m_SoundKeyValues;
+	int					m_nInitCount;
+	unsigned int		m_uManifestPlusScriptChecksum;
+
+	// Wave names by WaveNameId_t (dense, in insertion order; case-sensitive), pointing at the keys of m_WaveIds.
+	struct CWaveNameHash
+	{
+		using is_transparent = void;
+		std::size_t operator()( std::string_view s ) const { return std::hash< std::string_view >()( s ); }
+	};
+	std::vector< const char * >	m_Waves;
+	std::unordered_map< std::string, WaveNameId_t, CWaveNameHash, std::equal_to<> > m_WaveIds;
+	// This is a reverse mapping from crc of the soundname to the sound entry
+	struct soundEntryHash_t
+	{
+		int soundIndex;
+		CSoundEntry *pEntry;
+	};
+
+	std::map< HSOUNDSCRIPTHASH, soundEntryHash_t >	m_HashToSoundEntry;
 };

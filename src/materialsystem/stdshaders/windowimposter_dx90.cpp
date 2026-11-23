@@ -6,6 +6,7 @@
 #include "windowimposter_vs20.inc"
 #include "windowimposter_ps20.inc"
 #include "windowimposter_ps20b.inc"
+#include "shader_classes.h"
 
 DEFINE_FALLBACK_SHADER( WindowImposter, WindowImposter_DX90 )
 

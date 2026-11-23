@@ -2,6 +2,7 @@
 // Copyright 2022 Joshua Ashton and Josh Dowell (Slartibarty)
 
 
+#include "vjolt_jolt.h"
 #include <Jolt/Jolt.h>
 #include <Jolt/RegisterTypes.h>
 #include <Jolt/Core/JobSystemWithBarrier.h>
@@ -37,7 +38,6 @@ import std;
 import ks.core.platform;
 import ks.core.types;
 import ks.platform;
-import ks.simd;
 import ks.tier1.createinterface;
 import ks.tier1.keyvalues;
 import ks.tier1.map_ops;
@@ -50,85 +50,84 @@ import ks.tier1.map_ops;
 
 //-------------------------------------------------------------------------------------------------
 
-JoltPhysicsSurfaceProps JoltPhysicsSurfaceProps::s_PhysicsSurfaceProps;
-static InterfaceReg s_Reg_JoltPhysicsSurfaceProps_IPhysicsSurfaceProps( []() -> void * { return static_cast<IPhysicsSurfaceProps *>( &JoltPhysicsSurfaceProps::GetInstance() ); }, VPHYSICS_SURFACEPROPS_INTERFACE_VERSION );;
+IPhysicsSurfaceProps IPhysicsSurfaceProps::s_PhysicsSurfaceProps;
 
 //-------------------------------------------------------------------------------------------------
 
 static const JoltKVSchemaProp_t kSurfacePropDescs[] =
 {
 	// Base Property
-	{ "Base",								KVSCHEMA_DESC( JoltSurfaceProp, data ),											FillBaseProp },
+	{ "Base",								KVSCHEMA_DESC( IPhysicsSurfaceProps::JoltSurfaceProp, data ),											FillBaseProp },
 
 	// Physics Properties
-	{ "Friction",							KVSCHEMA_DESC( JoltSurfaceProp, data.physics.friction ),						FillFloatProp },
-	{ "Elasticity",							KVSCHEMA_DESC( JoltSurfaceProp, data.physics.elasticity ),						FillFloatProp },
-	{ "Density",							KVSCHEMA_DESC( JoltSurfaceProp, data.physics.density ),							FillFloatProp },
-	{ "Thickness",							KVSCHEMA_DESC( JoltSurfaceProp, data.physics.thickness ),						FillFloatProp },
-	{ "Dampening",							KVSCHEMA_DESC( JoltSurfaceProp, data.physics.dampening ),						FillFloatProp },
+	{ "Friction",							KVSCHEMA_DESC( IPhysicsSurfaceProps::JoltSurfaceProp, data.physics.friction ),						FillFloatProp },
+	{ "Elasticity",							KVSCHEMA_DESC( IPhysicsSurfaceProps::JoltSurfaceProp, data.physics.elasticity ),						FillFloatProp },
+	{ "Density",							KVSCHEMA_DESC( IPhysicsSurfaceProps::JoltSurfaceProp, data.physics.density ),							FillFloatProp },
+	{ "Thickness",							KVSCHEMA_DESC( IPhysicsSurfaceProps::JoltSurfaceProp, data.physics.thickness ),						FillFloatProp },
+	{ "Dampening",							KVSCHEMA_DESC( IPhysicsSurfaceProps::JoltSurfaceProp, data.physics.dampening ),						FillFloatProp },
 
 	// Audio Properties
-	{ "AudioReflectivity",					KVSCHEMA_DESC( JoltSurfaceProp, data.audio.reflectivity ),						FillFloatProp },
-	{ "AudioHardnessFactor",				KVSCHEMA_DESC( JoltSurfaceProp, data.audio.hardnessFactor ),					FillFloatProp },
-	{ "AudioRoughnessFactor",				KVSCHEMA_DESC( JoltSurfaceProp, data.audio.roughnessFactor ),					FillFloatProp },
+	{ "AudioReflectivity",					KVSCHEMA_DESC( IPhysicsSurfaceProps::JoltSurfaceProp, data.audio.reflectivity ),						FillFloatProp },
+	{ "AudioHardnessFactor",				KVSCHEMA_DESC( IPhysicsSurfaceProps::JoltSurfaceProp, data.audio.hardnessFactor ),					FillFloatProp },
+	{ "AudioRoughnessFactor",				KVSCHEMA_DESC( IPhysicsSurfaceProps::JoltSurfaceProp, data.audio.roughnessFactor ),					FillFloatProp },
 
-	{ "ScrapeRoughThreshold",				KVSCHEMA_DESC( JoltSurfaceProp, data.audio.roughThreshold ),					FillFloatProp },
-	{ "ImpactHardThreshold",				KVSCHEMA_DESC( JoltSurfaceProp, data.audio.hardThreshold ),						FillFloatProp },
-	{ "AudioHardMinVelocity",				KVSCHEMA_DESC( JoltSurfaceProp, data.audio.hardVelocityThreshold ),				FillFloatProp },
+	{ "ScrapeRoughThreshold",				KVSCHEMA_DESC( IPhysicsSurfaceProps::JoltSurfaceProp, data.audio.roughThreshold ),					FillFloatProp },
+	{ "ImpactHardThreshold",				KVSCHEMA_DESC( IPhysicsSurfaceProps::JoltSurfaceProp, data.audio.hardThreshold ),						FillFloatProp },
+	{ "AudioHardMinVelocity",				KVSCHEMA_DESC( IPhysicsSurfaceProps::JoltSurfaceProp, data.audio.hardVelocityThreshold ),				FillFloatProp },
 
 #ifdef GAME_CSGO_OR_NEWER
-	{ "HighPitchOcclusion",					KVSCHEMA_DESC( JoltSurfaceProp, data.audio.highPitchOcclusion ),				FillFloatProp },
-	{ "MidPitchOcclusion",					KVSCHEMA_DESC( JoltSurfaceProp, data.audio.midPitchOcclusion ),					FillFloatProp },
-	{ "LowPitchOcclusion",					KVSCHEMA_DESC( JoltSurfaceProp, data.audio.lowPitchOcclusion ),					FillFloatProp },
+	{ "HighPitchOcclusion",					KVSCHEMA_DESC( IPhysicsSurfaceProps::JoltSurfaceProp, data.audio.highPitchOcclusion ),				FillFloatProp },
+	{ "MidPitchOcclusion",					KVSCHEMA_DESC( IPhysicsSurfaceProps::JoltSurfaceProp, data.audio.midPitchOcclusion ),					FillFloatProp },
+	{ "LowPitchOcclusion",					KVSCHEMA_DESC( IPhysicsSurfaceProps::JoltSurfaceProp, data.audio.lowPitchOcclusion ),					FillFloatProp },
 #endif
 
 	// Sound Properties
 #ifdef GAME_ASW_OR_NEWER
-	{ "StepLeft",							KVSCHEMA_DESC( JoltSurfaceProp, data.sounds.walkStepLeft ),						FillSoundProp },
-	{ "StepLeft",							KVSCHEMA_DESC( JoltSurfaceProp, data.sounds.runStepLeft ),						FillSoundProp },
-	{ "StepRight",							KVSCHEMA_DESC( JoltSurfaceProp, data.sounds.walkStepRight ),					FillSoundProp },
-	{ "StepRight",							KVSCHEMA_DESC( JoltSurfaceProp, data.sounds.runStepRight ),						FillSoundProp },
+	{ "StepLeft",							KVSCHEMA_DESC( IPhysicsSurfaceProps::JoltSurfaceProp, data.sounds.walkStepLeft ),						FillSoundProp },
+	{ "StepLeft",							KVSCHEMA_DESC( IPhysicsSurfaceProps::JoltSurfaceProp, data.sounds.runStepLeft ),						FillSoundProp },
+	{ "StepRight",							KVSCHEMA_DESC( IPhysicsSurfaceProps::JoltSurfaceProp, data.sounds.walkStepRight ),					FillSoundProp },
+	{ "StepRight",							KVSCHEMA_DESC( IPhysicsSurfaceProps::JoltSurfaceProp, data.sounds.runStepRight ),						FillSoundProp },
 
-	{ "WalkLeft",							KVSCHEMA_DESC( JoltSurfaceProp, data.sounds.walkStepLeft ),						FillSoundProp },
-	{ "WalkRight",							KVSCHEMA_DESC( JoltSurfaceProp, data.sounds.walkStepRight ),					FillSoundProp },
+	{ "WalkLeft",							KVSCHEMA_DESC( IPhysicsSurfaceProps::JoltSurfaceProp, data.sounds.walkStepLeft ),						FillSoundProp },
+	{ "WalkRight",							KVSCHEMA_DESC( IPhysicsSurfaceProps::JoltSurfaceProp, data.sounds.walkStepRight ),					FillSoundProp },
 
-	{ "RunLeft",							KVSCHEMA_DESC( JoltSurfaceProp, data.sounds.runStepLeft ),						FillSoundProp },
-	{ "RunRight",							KVSCHEMA_DESC( JoltSurfaceProp, data.sounds.runStepRight ),						FillSoundProp },
+	{ "RunLeft",							KVSCHEMA_DESC( IPhysicsSurfaceProps::JoltSurfaceProp, data.sounds.runStepLeft ),						FillSoundProp },
+	{ "RunRight",							KVSCHEMA_DESC( IPhysicsSurfaceProps::JoltSurfaceProp, data.sounds.runStepRight ),						FillSoundProp },
 #else
-	{ "StepLeft",							KVSCHEMA_DESC( JoltSurfaceProp, data.sounds.stepleft ),							FillSoundProp },
-	{ "StepRight",							KVSCHEMA_DESC( JoltSurfaceProp, data.sounds.stepright ),						FillSoundProp },
+	{ "StepLeft",							KVSCHEMA_DESC( IPhysicsSurfaceProps::JoltSurfaceProp, data.sounds.stepleft ),							FillSoundProp },
+	{ "StepRight",							KVSCHEMA_DESC( IPhysicsSurfaceProps::JoltSurfaceProp, data.sounds.stepright ),						FillSoundProp },
 #endif
 
-	{ "ImpactSoft",							KVSCHEMA_DESC( JoltSurfaceProp, data.sounds.impactSoft ),						FillSoundProp },
-	{ "ImpactHard",							KVSCHEMA_DESC( JoltSurfaceProp, data.sounds.impactHard ),						FillSoundProp },
+	{ "ImpactSoft",							KVSCHEMA_DESC( IPhysicsSurfaceProps::JoltSurfaceProp, data.sounds.impactSoft ),						FillSoundProp },
+	{ "ImpactHard",							KVSCHEMA_DESC( IPhysicsSurfaceProps::JoltSurfaceProp, data.sounds.impactHard ),						FillSoundProp },
 
-	{ "ScrapeSmooth",						KVSCHEMA_DESC( JoltSurfaceProp, data.sounds.scrapeSmooth ),						FillSoundProp },
-	{ "ScrapeRough",						KVSCHEMA_DESC( JoltSurfaceProp, data.sounds.scrapeRough ),						FillSoundProp },
+	{ "ScrapeSmooth",						KVSCHEMA_DESC( IPhysicsSurfaceProps::JoltSurfaceProp, data.sounds.scrapeSmooth ),						FillSoundProp },
+	{ "ScrapeRough",						KVSCHEMA_DESC( IPhysicsSurfaceProps::JoltSurfaceProp, data.sounds.scrapeRough ),						FillSoundProp },
 
-	{ "BulletImpact",						KVSCHEMA_DESC( JoltSurfaceProp, data.sounds.bulletImpact ),						FillSoundProp },
-	{ "Rolling",							KVSCHEMA_DESC( JoltSurfaceProp, data.sounds.rolling ),							FillSoundProp },
+	{ "BulletImpact",						KVSCHEMA_DESC( IPhysicsSurfaceProps::JoltSurfaceProp, data.sounds.bulletImpact ),						FillSoundProp },
+	{ "Rolling",							KVSCHEMA_DESC( IPhysicsSurfaceProps::JoltSurfaceProp, data.sounds.rolling ),							FillSoundProp },
 
-	{ "Break",								KVSCHEMA_DESC( JoltSurfaceProp, data.sounds.breakSound ),						FillSoundProp },
-	{ "Strain",								KVSCHEMA_DESC( JoltSurfaceProp, data.sounds.strainSound ),						FillSoundProp },
+	{ "Break",								KVSCHEMA_DESC( IPhysicsSurfaceProps::JoltSurfaceProp, data.sounds.breakSound ),						FillSoundProp },
+	{ "Strain",								KVSCHEMA_DESC( IPhysicsSurfaceProps::JoltSurfaceProp, data.sounds.strainSound ),						FillSoundProp },
 
 	// Game Properties
-	{ "MaxSpeedFactor",						KVSCHEMA_DESC( JoltSurfaceProp, data.game.maxSpeedFactor ),						FillFloatProp },
-	{ "JumpFactor",							KVSCHEMA_DESC( JoltSurfaceProp, data.game.jumpFactor ),							FillFloatProp },
+	{ "MaxSpeedFactor",						KVSCHEMA_DESC( IPhysicsSurfaceProps::JoltSurfaceProp, data.game.maxSpeedFactor ),						FillFloatProp },
+	{ "JumpFactor",							KVSCHEMA_DESC( IPhysicsSurfaceProps::JoltSurfaceProp, data.game.jumpFactor ),							FillFloatProp },
 #ifdef GAME_CSGO_OR_NEWER
-	{ "PenetrationModifier",				KVSCHEMA_DESC( JoltSurfaceProp, data.game.penetrationModifier ),				FillFloatProp },
-	{ "DamageModifier",						KVSCHEMA_DESC( JoltSurfaceProp, data.game.damageModifier ),						FillFloatProp },
+	{ "PenetrationModifier",				KVSCHEMA_DESC( IPhysicsSurfaceProps::JoltSurfaceProp, data.game.penetrationModifier ),				FillFloatProp },
+	{ "DamageModifier",						KVSCHEMA_DESC( IPhysicsSurfaceProps::JoltSurfaceProp, data.game.damageModifier ),						FillFloatProp },
 #endif
-	{ "GameMaterial",						KVSCHEMA_DESC( JoltSurfaceProp, data.game.material ),							FillGameMaterialProp },
-	{ "Climbable",							KVSCHEMA_DESC( JoltSurfaceProp, data.game.climbable ),							FillUnsignedCharProp },
+	{ "GameMaterial",						KVSCHEMA_DESC( IPhysicsSurfaceProps::JoltSurfaceProp, data.game.material ),							FillGameMaterialProp },
+	{ "Climbable",							KVSCHEMA_DESC( IPhysicsSurfaceProps::JoltSurfaceProp, data.game.climbable ),							FillUnsignedCharProp },
 #ifdef GAME_CSGO_OR_NEWER
-	{ "HideTargetID",						KVSCHEMA_DESC( JoltSurfaceProp, data.game.hidetargetid ),						FillBoolProp },
-	{ "DamageLossPercentPerPenetration",	KVSCHEMA_DESC( JoltSurfaceProp, data.game.damageLossPercentPerPenetration ),	FillFloatProp },
+	{ "HideTargetID",						KVSCHEMA_DESC( IPhysicsSurfaceProps::JoltSurfaceProp, data.game.hidetargetid ),						FillBoolProp },
+	{ "DamageLossPercentPerPenetration",	KVSCHEMA_DESC( IPhysicsSurfaceProps::JoltSurfaceProp, data.game.damageLossPercentPerPenetration ),	FillFloatProp },
 #endif
 };
 
 //-------------------------------------------------------------------------------------------------
 
-JoltPhysicsSurfaceProps::JoltPhysicsSurfaceProps()
+IPhysicsSurfaceProps::IPhysicsSurfaceProps()
 {
 	JoltSurfaceProp prop = {};
 	prop.data.physics.friction		= 0.8f;
@@ -143,7 +142,7 @@ JoltPhysicsSurfaceProps::JoltPhysicsSurfaceProps()
 
 //-------------------------------------------------------------------------------------------------
 
-int JoltPhysicsSurfaceProps::ParseSurfaceData( const char *pFilename, const char *pTextfile )
+int IPhysicsSurfaceProps::ParseSurfaceData( const char *pFilename, const char *pTextfile )
 {
 	KeyValues::AutoDelete kv( SurfacePropsToKeyValues( pTextfile ) );
 
@@ -174,14 +173,14 @@ int JoltPhysicsSurfaceProps::ParseSurfaceData( const char *pFilename, const char
 	return int( m_SurfaceProps.size() );
 }
 
-int JoltPhysicsSurfaceProps::SurfacePropCount( void ) const
+int IPhysicsSurfaceProps::SurfacePropCount( void ) const
 {
 	return int ( m_SurfaceProps.size() );
 }
 
 //-------------------------------------------------------------------------------------------------
 
-int JoltPhysicsSurfaceProps::GetSurfaceIndex( const char *pSurfacePropName ) const
+int IPhysicsSurfaceProps::GetSurfaceIndex( const char *pSurfacePropName ) const
 {
 	// TODO(Josh): Something about reserved props for $MATERIAL_INDEX_SHADOW
 
@@ -191,7 +190,7 @@ int JoltPhysicsSurfaceProps::GetSurfaceIndex( const char *pSurfacePropName ) con
 	return -1;
 }
 
-void JoltPhysicsSurfaceProps::GetPhysicsProperties( int surfaceDataIndex, float *density, float *thickness, float *friction, float *elasticity ) const
+void IPhysicsSurfaceProps::GetPhysicsProperties( int surfaceDataIndex, float *density, float *thickness, float *friction, float *elasticity ) const
 {
 	const int id = surfaceDataIndex >= 0 && surfaceDataIndex < int( m_SurfaceProps.size() )
 		? surfaceDataIndex
@@ -206,7 +205,7 @@ void JoltPhysicsSurfaceProps::GetPhysicsProperties( int surfaceDataIndex, float 
 
 //-------------------------------------------------------------------------------------------------
 
-surfacedata_t *JoltPhysicsSurfaceProps::GetSurfaceData( int surfaceDataIndex )
+surfacedata_t *IPhysicsSurfaceProps::GetSurfaceData( int surfaceDataIndex )
 {
 	const int id = surfaceDataIndex >= 0 && surfaceDataIndex < int( m_SurfaceProps.size() )
 		? surfaceDataIndex
@@ -216,14 +215,14 @@ surfacedata_t *JoltPhysicsSurfaceProps::GetSurfaceData( int surfaceDataIndex )
 	return &prop.data;
 }
 
-const char *JoltPhysicsSurfaceProps::GetString( unsigned short stringTableIndex ) const
+const char *IPhysicsSurfaceProps::GetString( unsigned short stringTableIndex ) const
 {
 	return stringTableIndex < m_SoundStrings.size() ? m_SoundStrings[ stringTableIndex ].c_str() : "";
 }
 
 //-------------------------------------------------------------------------------------------------
 
-const char *JoltPhysicsSurfaceProps::GetPropName( int surfaceDataIndex ) const
+const char *IPhysicsSurfaceProps::GetPropName( int surfaceDataIndex ) const
 {
 	if ( surfaceDataIndex < 0 || surfaceDataIndex >= int ( m_SurfaceProps.size() ) )
 		return nullptr;
@@ -232,13 +231,13 @@ const char *JoltPhysicsSurfaceProps::GetPropName( int surfaceDataIndex ) const
 
 //-------------------------------------------------------------------------------------------------
 
-void JoltPhysicsSurfaceProps::SetWorldMaterialIndexTable( int *pMapArray, int mapSize )
+void IPhysicsSurfaceProps::SetWorldMaterialIndexTable( int *pMapArray, int mapSize )
 {
 }
 
 //-------------------------------------------------------------------------------------------------
 
-void JoltPhysicsSurfaceProps::GetPhysicsParameters( int surfaceDataIndex, surfacephysicsparams_t *pParamsOut ) const
+void IPhysicsSurfaceProps::GetPhysicsParameters( int surfaceDataIndex, surfacephysicsparams_t *pParamsOut ) const
 {
 	if ( !pParamsOut )
 		return;
@@ -253,7 +252,7 @@ void JoltPhysicsSurfaceProps::GetPhysicsParameters( int surfaceDataIndex, surfac
 
 //-------------------------------------------------------------------------------------------------
 
-unsigned short JoltPhysicsSurfaceProps::RegisterSound( const char *pName )
+unsigned short IPhysicsSurfaceProps::RegisterSound( const char *pName )
 {
 	if ( !pName )
 		return (unsigned short)~0;
@@ -265,37 +264,36 @@ unsigned short JoltPhysicsSurfaceProps::RegisterSound( const char *pName )
 
 //-------------------------------------------------------------------------------------------------
 
-KeyValues *JoltPhysicsSurfaceProps::SurfacePropsToKeyValues( const char *pszBuffer )
+KeyValues *IPhysicsSurfaceProps::SurfacePropsToKeyValues( const char *pszBuffer )
 {
 	return HeaderlessKVBufferToKeyValues( pszBuffer, "PhysProps" );
 }
 
 //-------------------------------------------------------------------------------------------------
 
-void *JoltPhysicsSurfaceProps::GetIVPMaterial( int nIndex )
+void *IPhysicsSurfaceProps::GetIVPMaterial( int nIndex )
 {
 	return nullptr;
 }
 
-int JoltPhysicsSurfaceProps::GetIVPMaterialIndex( const void *pMaterial ) const
+int IPhysicsSurfaceProps::GetIVPMaterialIndex( const void *pMaterial ) const
 {
 	return (int)(uintp)( pMaterial );
 }
 
-void *JoltPhysicsSurfaceProps::GetIVPManager( void )
+void *IPhysicsSurfaceProps::GetIVPManager( void )
 {
 	return nullptr;
 }
 
-int JoltPhysicsSurfaceProps::RemapIVPMaterialIndex( int nIndex ) const
+int IPhysicsSurfaceProps::RemapIVPMaterialIndex( int nIndex ) const
 {
 	return nIndex;
 }
 
-const char *JoltPhysicsSurfaceProps::GetReservedMaterialName( int nMaterialIndex ) const
+const char *IPhysicsSurfaceProps::GetReservedMaterialName( int nMaterialIndex ) const
 {
 	return "default";
 }
 
 //-------------------------------------------------------------------------------------------------
-#include "facade/iphysicssurfaceprops.inl"

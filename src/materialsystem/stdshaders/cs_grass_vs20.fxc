@@ -30,7 +30,7 @@ struct VS_OUTPUT
 	float2 baseTexCoord				: TEXCOORD0;		// Base texture coordinate
 	float4 color					: TEXCOORD2;		// Vertex color (from lighting or unlit)
 
-#if !defined( _X360 ) && !defined( SHADER_MODEL_VS_3_0 )
+#if !defined( SHADER_MODEL_VS_3_0 )
 	float  fog		: FOG;
 #endif
 
@@ -70,7 +70,7 @@ VS_OUTPUT main( const VS_INPUT v )
 	o.projPos = mul( float4( worldPos, 1 ), cViewProj );
 	o.worldPos_projPosZ = float4( worldPos.xyz, o.projPos.z );
 	
-#if !defined( _X360 ) && !defined( SHADER_MODEL_VS_3_0 )
+#if !defined( SHADER_MODEL_VS_3_0 )
 	o.fog = CalcFixedFunctionFog( worldPos, g_FogType );
 #endif
 	

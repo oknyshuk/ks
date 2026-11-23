@@ -24,7 +24,6 @@ import ks.math.polyhedron;
 import ks.math.ssemath;
 import ks.math.vector;
 import ks.platform;
-import ks.simd;
 import ks.tier1.byte_reader;
 import ks.tier1.commandbuffer;
 import ks.tier1.convar;
@@ -55,6 +54,7 @@ import ks.vstdlib.jobthread;
 #include "r_local.h"
 #include "cmodel_engine.h"
 #include "gl_model_private.h"
+#include "idispinfo.h"
 #include "gl_cvars.h"
 #include "gl_lightmap.h"
 #include "gl_matsysiface.h"
@@ -95,6 +95,7 @@ import ks.vstdlib.jobthread;
 #include "tier2/fileutils.h"
 #include "../utils/common/bsplib.h"
 import std;
+import std.compat;
 #include "eiface.h"
 #include "server.h"
 #include "ifilelist.h"
@@ -233,276 +234,13 @@ void NotifyHunkBeginMapLoad( const char *pszMapName )
 // FIXME/TODO:  Right now Host_FreeToLowMark unloads all models including studio
 //  models that have Cache_Alloc data, too.  This needs to be fixed before shipping
 
-struct ViewWeaponEntry_t
-{
-	ViewWeaponEntry_t( bool bIsViewModel )
-	{
-		m_nAgeTime = 0;
-		m_bStudioHWDataResident = false;
-		m_bViewModel = bIsViewModel;
-
-		m_hAsyncVTXControl = nullptr;
-		m_hAsyncVVDControl = nullptr;
-	}
-
-	std::vector< std::string >	m_Materials;
-	unsigned int				m_nAgeTime;
-	bool						m_bStudioHWDataResident;
-	bool						m_bViewModel;
-
-	FSAsyncControl_t			m_hAsyncVTXControl;
-	FSAsyncControl_t			m_hAsyncVVDControl;
-};
-
-//-----------------------------------------------------------------------------
-// Purpose: Implements IModelLoader
-//-----------------------------------------------------------------------------
-class CModelLoader : public IModelLoader
-{
-	friend class CMDLCacheNotify;
-
-// Implement IModelLoader interface
-public:
-	CModelLoader() :
-		m_ModelPool( sizeof( model_t ), MAX_KNOWN_MODELS, ks::fixed_pool::grow::fast, "CModelLoader::m_ModelPool", alignof( model_t ) )
-	{
-	}
-
-	void			Init( void );
-	void			Shutdown( void );
-
-
-	// Look up name for model
-	const char		*GetName( model_t const *model );
-
-	// Check cache for data, reload model if needed
-	void			*GetExtraData( model_t *model );
-
-	int				GetModelFileSize( char const *name );
-
-	// Finds the model, and loads it if it isn't already present.  Updates reference flags
-	model_t			*GetModelForName( const char *name, REFERENCETYPE referencetype );
-	// Mark as referenced by name
-	model_t			*ReferenceModel( const char *name, REFERENCETYPE referencetype );
-
-	// Unmasks the referencetype field for the model
-	void			UnreferenceModel( model_t *model, REFERENCETYPE referencetype );
-	// Unmasks the specified reference type across all models
-	void			UnreferenceAllModels( REFERENCETYPE referencetype );
-
-	// For any models with referencetype blank, frees all memory associated with the model
-	//  and frees up the models slot
-	void			UnloadUnreferencedModels( void );
-	void			PurgeUnusedModels( void );
-
-	void			UnMountCompatibilityPaths( void );
-	void			AddCompatibilityPath( const char *szNewCompatibilityPath );
-
-	bool			Map_GetRenderInfoAllocated( void );
-	void			Map_SetRenderInfoAllocated( bool allocated );
-
-	void	Map_LoadDisplacements( model_t *pModel, bool bRestoring );
-
-	// Validate version/header of a .bsp file
-	bool			Map_IsValid( char const *mapname, bool bQuiet = false );
-
-	void	RecomputeSurfaceFlags( model_t *mod );
-
-	void	Studio_ReloadModels( ReloadType_t reloadType );
-
-	void			Print( void );
-
-	// Is a model loaded?
-	bool	IsLoaded( const model_t *mod );
-
-	bool	LastLoadedMapHasHDRLighting(void);
-	bool	LastLoadedMapHasLightmapAlphaData( void );
-	
-	void			DumpVCollideStats();
-
-	// Returns the map model, otherwise NULL, no load or create
-	model_t			*FindModelNoCreate( const char *pModelName );
-
-	// Finds the model, builds a model entry if not present
-	model_t			*FindModel( const char *name );
-
-	modtype_t		GetTypeFromName( const char *pModelName );
-
-	void			UnloadModel( model_t *pModel );
-
-	void	ReloadFilesInList( IFileList *pFilesToReload );
-
-
-	// Dynamic model loading
-	void	UpdateDynamicModels() { InternalUpdateDynamicModels(false); }
-	void	FlushDynamicModels() { InternalUpdateDynamicModels(true); }
-	void	ForceUnloadNonClientDynamicModels();
-	model_t *GetDynamicModel( const char *name, bool bClientOnly );
-	model_t	*GetDynamicCombinedModel( const char *name, bool bClientOnly );
-	void	UpdateDynamicCombinedModel( model_t *pModel, MDLHandle_t Handle, bool bClientSide );
-	bool	SetCombineModels( model_t* pModel, const std::vector< SCombinerModelInput_t > &vecModelsToCombine );
-	bool	FinishCombinedModel( model_t *pModel, CombinedModelLoadedCallback pFunc, void *pUserData );
-	bool	IsDynamicModelLoading( model_t *pModel );
-	void	AddRefDynamicModel( model_t *pModel, bool bClientSideRef );
-	void	ReleaseDynamicModel( model_t *pModel, bool bClientSideRef );
-	bool	RegisterModelLoadCallback( model_t *pModel, IModelLoadCallback *pCallback, bool bCallImmediatelyIfLoaded );
-	void	UnregisterModelLoadCallback( model_t *pModel, IModelLoadCallback *pCallback );
-	void	Client_OnServerModelStateChanged( model_t *pModel, bool bServerLoaded );
-	void			DebugPrintDynamicModels();
-	void			DebugCombinerInfo( );
-
-
-	byte			*GetLightstyles( model_t *pModel );
-	void			AllocateLightstyles( model_t *pModel, byte *pStyles, int nStyleCount );
-
-	void	UpdateViewWeaponModelCache( const char **ppWeaponModels, int nWeaponModels );
-	void	TouchWorldWeaponModelCache( const char **ppWeaponModels, int nWeaponModels );
-	void			DumpWeaponModelCache( bool bViewModelsOnly );
-	bool	IsModelInWeaponCache( const model_t *pModel );
-	void	EvictAllWeaponsFromModelCache( bool bLoadingComplete );
-	bool	IsViewWeaponModelResident( const model_t *pModel );
-	bool			ProcessWeaponModelCacheOperations();
-
-// Internal types
-public:
-	// TODO, flag these and allow for UnloadUnreferencedModels to check for allocation type
-	//  so we don't have to flush all of the studio models when we free the hunk
-	enum
-	{
-		FALLOC_USESHUNKALLOC = (1<<31),
-		FALLOC_USESCACHEALLOC = (1<<30),
-	};
-
-// Internal methods
-public:
-	// Set reference flags and load model if it's not present already
-	model_t		*LoadModel( model_t	*model, REFERENCETYPE *referencetype );
-	// Unload models ( won't unload referenced models if checkreferences is true )
-	void		UnloadAllModels( bool checkreference );
-	void		SetupSubModels( model_t	*model, std::vector< mmodel_t > &list );
-
-	// World/map
-	void		Map_LoadModel( model_t *mod );
-	void		Map_LoadModelGuts( model_t *mod );
-	void		Map_UnloadModel( model_t *mod );
-	void		Map_UnloadCubemapSamples( model_t *mod );
-	void		Map_UnloadSimpleWorldModel( model_t *mod );
-
-	// World loading helper
-	void		SetWorldModel( model_t *mod );
-	void		ClearWorldModel( void );
-	bool		IsWorldModelSet( void );
-	int			GetNumWorldSubmodels( void );
-
-	// Sprites
-	void		Sprite_LoadModel( model_t *mod );
-	void		Sprite_UnloadModel( model_t *mod );
-
-	// Studio models
-	void		Studio_LoadModel( model_t *mod, bool bTouchAllData );
-	void		Studio_UnloadModel( model_t *mod );
-
-	// Byteswap
-	int			UpdateOrCreate( const char *pSourceName, char *pTargetName, int maxLen, bool bForce );
-
-	// Dynamic model state
-	void		InternalUpdateDynamicModels( bool bForceFlushUnreferenced );
-
-	// Dynamic load queue
-	class CDynamicModelInfo;
-	void		QueueDynamicModelLoad( CDynamicModelInfo *dyn, model_t *mod );
-	bool		CancelDynamicModelLoad( CDynamicModelInfo *dyn, model_t *mod );
-	void		UpdateDynamicModelLoadQueue();
-	void		FinishDynamicModelLoadIfReady( CDynamicModelInfo *dyn, model_t *mod );
-
-	typedef std::map< model_t *, std::unique_ptr< ViewWeaponEntry_t > > WeaponModelCache_t;
-	void		EvictWeaponModel( WeaponModelCache_t::iterator nCacheIndex, bool bForce );
-	void		RestoreWeaponModel( WeaponModelCache_t::iterator nCacheIndex );
-	
-	// Internal data
-public:
-	enum 
-	{
-		MAX_KNOWN_MODELS = 1024,
-	};
-
-	struct ModelEntry_t
-	{
-		model_t *modelpointer;
-	};
-
-	std::map< FileNameHandle_t, ModelEntry_t >	m_Models;
-
-	ks::fixed_pool		m_ModelPool;
-
-	std::vector< model_t >	m_InlineModels;
-
-	model_t				*m_pWorldModel;
-
-public: // HACKHACK
-	worldbrushdata_t	m_worldBrushData;
-
-public:
-	// local base name of current loading model
-	// generally used for debugging spew where only the name is desired, not the disk path
-	char				m_szBaseName[64];
-
-	bool				m_bMapRenderInfoLoaded;
-	bool				m_bMapHasHDRLighting;
-
-	// Dynamic model support:
-	class CDynamicModelInfo
-	{
-	public:
-		enum 
-		{ 
-			QUEUED			= 0x01, 
-			LOADING			= 0x02, 
-			LOCKED			= 0x04, 
-			SERVERLOADING	= 0x08, 
-			READY			= 0x10, 
-			INVALIDFLAG		= 0x20,
-			COMBINED		= 0x40,
-		}; // flags
-		CDynamicModelInfo() : m_iRefCount(0), m_iClientRefCount(0), m_nLoadFlags(INVALIDFLAG), m_uLastTouchedMS_Div256(0) { }
-		int16 m_iRefCount;
-		int16 m_iClientRefCount; // also doublecounted in m_iRefCount
-		uint32 m_nLoadFlags : 8;
-		uint32 m_uLastTouchedMS_Div256 : 24;
-		std::vector< IModelLoadCallback * > m_Callbacks;
-	};
-	std::unordered_map< model_t *, CDynamicModelInfo > m_DynamicModels;
-	std::unordered_map< IModelLoadCallback *, int > m_RegisteredDynamicCallbacks;
-
-	// Dynamic model load queue
-	std::vector< model_t* > m_DynamicModelLoadQueue;
-	bool m_bDynamicLoadQueueHeadActive;
-
-	std::vector< byte >	m_LightStyleList;
-
-	CMemoryStack		m_WorldLightingDataStack;
-
-	bool										m_bAllowWeaponModelCache;
-	bool										m_bAllowWeaponVertexEviction;
-	bool										m_bAllowWorldWeaponEviction;
-	WeaponModelCache_t							m_WeaponModelCache;
-	int											m_nNumWeaponsPartialResident;
-
-	struct compatibility_path_t
-	{
-		std::string mPath;
-		std::string mPathId;
-	};
-	std::vector< compatibility_path_t >	m_vecSzCompatibilityPaths;
-
-};
-
-#include "facade/imodelloader.inl"
+void IModelLoader::UpdateDynamicModels() { InternalUpdateDynamicModels( false ); }
+void IModelLoader::FlushDynamicModels() { InternalUpdateDynamicModels( true ); }
 
 
 // Expose interface
-static CModelLoader g_ModelLoader;
-IModelLoader *modelloader = ( IModelLoader * )&g_ModelLoader;
+static IModelLoader g_ModelLoader;
+IModelLoader *modelloader = &g_ModelLoader;
 
 //-----------------------------------------------------------------------------
 // Globals used by the CMapLoadHelper
@@ -3434,7 +3172,7 @@ void CMDLCacheNotify::OnCombinerPreCache( MDLHandle_t OldHandle, MDLHandle_t New
 
 void CMDLCacheNotify::OnDataUnloaded( MDLCacheDataType_t type, MDLHandle_t handle )
 {
-#if defined( PLATFORM_WINDOWS_PC ) || defined( DEDICATED )
+#if defined( DEDICATED )
 	// NOTE: This is because CMDLCache::UnloadQueuedHardwareData() FUNDAMENTALLY broke the modelcache due to its
 	// need to break the "flush" dependency. I did not investigate the validity of WHY THAT needed to be done.
 	// Since CMDLCache::ShutdownStudioData() breaks the dependency, the higher code does the m_MDLDict.RemoveAt( handle );
@@ -3526,7 +3264,7 @@ bool ProcessWeaponModelCacheOperations()
 //-----------------------------------------------------------------------------
 // Purpose: 
 //-----------------------------------------------------------------------------
-void CModelLoader::Init( void )
+void IModelLoader::Init( void )
 {
 	m_Models.clear();
 	m_InlineModels.clear(); m_InlineModels.shrink_to_fit();
@@ -3543,7 +3281,7 @@ void CModelLoader::Init( void )
 	// Make sure we have physcollision and physprop interfaces
 	CollisionBSPData_LinkPhysics();
 
-#if defined( PLATFORM_WINDOWS_PC ) || defined( DEDICATED )
+#if defined( DEDICATED )
 	// not compatible for any platform but the game consoles due to at least CMDLCache::UnloadQueuedHardwareData() concepts
 	m_bAllowWeaponModelCache = false;
 	m_bAllowWeaponVertexEviction = false;
@@ -3575,7 +3313,7 @@ void CModelLoader::Init( void )
 //-----------------------------------------------------------------------------
 // Purpose: 
 //-----------------------------------------------------------------------------
-void CModelLoader::Shutdown( void )
+void IModelLoader::Shutdown( void )
 {
 	m_pWorldModel = nullptr;
 
@@ -3593,7 +3331,7 @@ void CModelLoader::Shutdown( void )
 // Input  : *model - 
 // Output : const char
 //-----------------------------------------------------------------------------
-const char *CModelLoader::GetName( const model_t *pModel )
+const char *IModelLoader::GetName( const model_t *pModel )
 {
 	if ( pModel )
 	{
@@ -3608,11 +3346,11 @@ const char *CModelLoader::GetName( const model_t *pModel )
 //			referencetype - 
 // Output : model_t
 //-----------------------------------------------------------------------------
-model_t *CModelLoader::FindModel( const char *pName )
+model_t *IModelLoader::FindModel( const char *pName )
 {
 	if ( !pName || !pName[0] )
 	{
-		Sys_Error( "CModelLoader::FindModel: NULL name" );
+		Sys_Error( "IModelLoader::FindModel: NULL name" );
 	}
 
 	// inline models are grabbed only from worldmodel
@@ -3723,7 +3461,7 @@ model_t *CModelLoader::FindModel( const char *pName )
 				auto nMapIndex = m_WeaponModelCache.find( pModel );
 				if ( nMapIndex == m_WeaponModelCache.end() )
 				{
-					m_WeaponModelCache.emplace( pModel, std::make_unique< ViewWeaponEntry_t >( true ) );
+					m_WeaponModelCache.emplace( pModel, std::make_unique< IModelLoader::ViewWeaponEntry_t >( true ) );
 					pModel->flags |= MODELFLAG_VIEW_WEAPON_MODEL;
 				}
 			}
@@ -3733,7 +3471,7 @@ model_t *CModelLoader::FindModel( const char *pName )
 				auto nMapIndex = m_WeaponModelCache.find( pModel );
 				if ( nMapIndex == m_WeaponModelCache.end() )
 				{
-					m_WeaponModelCache.emplace( pModel, std::make_unique< ViewWeaponEntry_t >( false ) );
+					m_WeaponModelCache.emplace( pModel, std::make_unique< IModelLoader::ViewWeaponEntry_t >( false ) );
 				}
 			}
 		}
@@ -3759,7 +3497,7 @@ model_t *CModelLoader::FindModel( const char *pName )
 //			referencetype - 
 // Output : model_t
 //-----------------------------------------------------------------------------
-model_t *CModelLoader::GetModelForName( const char *name, REFERENCETYPE referencetype )
+model_t *IModelLoader::GetModelForName( const char *name, REFERENCETYPE referencetype )
 {
 	// find or build new entry
 	model_t *model = FindModel( name );
@@ -3778,7 +3516,7 @@ model_t *CModelLoader::GetModelForName( const char *name, REFERENCETYPE referenc
 // Input  : *name - 
 //			referencetype - 
 //-----------------------------------------------------------------------------
-model_t *CModelLoader::ReferenceModel( const char *name, REFERENCETYPE referencetype )
+model_t *IModelLoader::ReferenceModel( const char *name, REFERENCETYPE referencetype )
 {
 	model_t *model = FindModel( name );
 
@@ -3792,7 +3530,7 @@ model_t *CModelLoader::ReferenceModel( const char *name, REFERENCETYPE reference
 // Input  : *entry - 
 //			referencetype - 
 //-----------------------------------------------------------------------------
-model_t	*CModelLoader::LoadModel( model_t *mod, REFERENCETYPE *pReferencetype )
+model_t	*IModelLoader::LoadModel( model_t *mod, REFERENCETYPE *pReferencetype )
 {
 	if ( pReferencetype )
 	{
@@ -4005,7 +3743,7 @@ static void BuildSpriteLoadName( const char *pName, char *pOut, int outLen )
 // Input  : *name - 
 // Output : int
 //-----------------------------------------------------------------------------
-int CModelLoader::GetModelFileSize( char const *name )
+int IModelLoader::GetModelFileSize( char const *name )
 {
 	if ( !name || !name[ 0 ] )
 		return -1;
@@ -4034,7 +3772,7 @@ int CModelLoader::GetModelFileSize( char const *name )
 // Input  : *model - 
 //			referencetype - 
 //-----------------------------------------------------------------------------
-void CModelLoader::UnreferenceModel( model_t *model, REFERENCETYPE referencetype )
+void IModelLoader::UnreferenceModel( model_t *model, REFERENCETYPE referencetype )
 {
 	model->nLoadFlags &= ~referencetype;
 }
@@ -4043,7 +3781,7 @@ void CModelLoader::UnreferenceModel( model_t *model, REFERENCETYPE referencetype
 // Purpose: Unmasks the specified reference type across all models
 // Input  : referencetype - 
 //-----------------------------------------------------------------------------
-void CModelLoader::UnreferenceAllModels( REFERENCETYPE referencetype )
+void IModelLoader::UnreferenceAllModels( REFERENCETYPE referencetype )
 {
 	model_t			*mod;
 
@@ -4057,7 +3795,7 @@ void CModelLoader::UnreferenceAllModels( REFERENCETYPE referencetype )
 	}
 }
 
-void CModelLoader::ReloadFilesInList( IFileList *pFilesToReload )
+void IModelLoader::ReloadFilesInList( IFileList *pFilesToReload )
 {
 	for ( auto &[fnHandle, entry] : m_Models )
 	{
@@ -4117,7 +3855,7 @@ void CModelLoader::ReloadFilesInList( IFileList *pFilesToReload )
 // Purpose: For any models with referencetype blank (if checking), frees all memory associated with the model
 // and frees up the models slot
 //-----------------------------------------------------------------------------
-void CModelLoader::UnloadAllModels( bool bCheckReference )
+void IModelLoader::UnloadAllModels( bool bCheckReference )
 {
 	model_t			*model;
 
@@ -4153,14 +3891,14 @@ void CModelLoader::UnloadAllModels( bool bCheckReference )
 // Purpose: For any models with referencetype blank (if checking), frees all memory associated with the model
 //  and frees up the models slot
 //-----------------------------------------------------------------------------
-void CModelLoader::UnloadUnreferencedModels( void )
+void IModelLoader::UnloadUnreferencedModels( void )
 {
 	// unload all unreferenced models
 	UnloadAllModels( true );
 }
 
 
-void CModelLoader::AddCompatibilityPath( const char* szNewCompatibilityPath )
+void IModelLoader::AddCompatibilityPath( const char* szNewCompatibilityPath )
 {
 	g_pFullFileSystem->AddSearchPath( szNewCompatibilityPath, "COMPAT:GAME", PATH_ADD_TO_HEAD );
 	compatibility_path_t tNewCompatibilityPath;
@@ -4169,7 +3907,7 @@ void CModelLoader::AddCompatibilityPath( const char* szNewCompatibilityPath )
 	m_vecSzCompatibilityPaths.push_back( tNewCompatibilityPath );
 }
 
-void CModelLoader::UnMountCompatibilityPaths( void )
+void IModelLoader::UnMountCompatibilityPaths( void )
 {
 	for ( int i = (int)std::ssize( m_vecSzCompatibilityPaths ) - 1; i >= 0; i-- )
 	{
@@ -4184,7 +3922,7 @@ void CModelLoader::UnMountCompatibilityPaths( void )
 // Frees all memory associated with models (and their materials) that are not
 // marked with the current session.
 //-----------------------------------------------------------------------------
-void CModelLoader::PurgeUnusedModels( void )
+void IModelLoader::PurgeUnusedModels( void )
 {
 	int nServerCount = Host_GetServerCount();
 	for ( auto &[fnHandle, entry] : m_Models )
@@ -4206,7 +3944,7 @@ void CModelLoader::PurgeUnusedModels( void )
 }
 
 
-byte *CModelLoader::GetLightstyles( model_t *pModel )
+byte *IModelLoader::GetLightstyles( model_t *pModel )
 {
 	if ( pModel->brush.nLightstyleCount != 0 )
 	{
@@ -4216,7 +3954,7 @@ byte *CModelLoader::GetLightstyles( model_t *pModel )
 	return nullptr;
 }
 
-void CModelLoader::AllocateLightstyles( model_t *pModel, byte *pStyles, int nStyleCount )
+void IModelLoader::AllocateLightstyles( model_t *pModel, byte *pStyles, int nStyleCount )
 {
 	unsigned short nLast = std::ssize( m_LightStyleList );
 	for ( int i = 0; i < nStyleCount; i++ )
@@ -4602,7 +4340,7 @@ bool Mod_MarkWaterSurfaces( model_t *pModel )
 //-----------------------------------------------------------------------------
 // Marks identity brushes as being in fog volumes or not
 //-----------------------------------------------------------------------------
-class CBrushBSPIterator : public ISpatialLeafEnumerator
+class CBrushBSPIterator
 {
 public:
 	CBrushBSPIterator( model_t *pWorld, model_t *pBrush )
@@ -4612,7 +4350,7 @@ public:
 		m_pShared = pBrush->brush.pShared;
 		m_count = 0;
 	}
-	bool EnumerateLeaf( int leaf, intp )
+	bool EnumerateLeaf( int leaf )
 	{
 		// garymcthack - need to test identity brush models
 		int flags = ( m_pShared->leafs[leaf].leafWaterDataID == -1 ) ? SURFDRAW_ABOVEWATER : SURFDRAW_UNDERWATER;
@@ -4659,7 +4397,7 @@ static void MarkBrushModelWaterSurfaces( model_t* world,
 	model_t* pTemp = host_state.worldmodel;
 	CBrushBSPIterator brushIterator( world, brush );
 	host_state.SetWorldModel( world );
-	g_pToolBSPTree->EnumerateLeavesInBox( mins, maxs, &brushIterator, (intp)brush );
+	g_pToolBSPTree->EnumerateLeavesInBox( mins, maxs, [&]( int leaf ) { return brushIterator.EnumerateLeaf( leaf ); } );
 	brushIterator.CheckSurfaces();
 	host_state.SetWorldModel( pTemp );
 }
@@ -4669,7 +4407,7 @@ static void MarkBrushModelWaterSurfaces( model_t* world,
 // Input  : *mod - 
 //			*buffer - 
 //-----------------------------------------------------------------------------
-void CModelLoader::Map_LoadModel( model_t *mod )
+void IModelLoader::Map_LoadModel( model_t *mod )
 {
 	if ( sv.IsDedicated() )
 		BeginWatchdogTimer( 4 * 60 );							// reset watchdog timer to allow 4 minutes for map load
@@ -4706,7 +4444,7 @@ void CModelLoader::Map_LoadModel( model_t *mod )
 int g_nMapLoadCount = 0;
 
 // do all of the I/O.  This is broken out to bracket the MapLoadHelper::Init/Shutdown
-void CModelLoader::Map_LoadModelGuts( model_t *mod )
+void IModelLoader::Map_LoadModelGuts( model_t *mod )
 {
 	++g_nMapLoadCount;
 	// HDR and features must be established first
@@ -4956,7 +4694,7 @@ void CModelLoader::Map_LoadModelGuts( model_t *mod )
 	}
 }
 
-void CModelLoader::Map_UnloadCubemapSamples( model_t *mod )
+void IModelLoader::Map_UnloadCubemapSamples( model_t *mod )
 {
 	int i;
 	for ( i=0 ; i < mod->brush.pShared->m_nCubemapSamples ; i++ )
@@ -4966,7 +4704,7 @@ void CModelLoader::Map_UnloadCubemapSamples( model_t *mod )
 	}
 }
 
-void CModelLoader::Map_UnloadSimpleWorldModel( model_t *mod )
+void IModelLoader::Map_UnloadSimpleWorldModel( model_t *mod )
 {
 	if ( g_pSimpleWorldModel )
 	{
@@ -4983,7 +4721,7 @@ void CModelLoader::Map_UnloadSimpleWorldModel( model_t *mod )
 //-----------------------------------------------------------------------------
 // Recomputes surface flags
 //-----------------------------------------------------------------------------
-void CModelLoader::RecomputeSurfaceFlags( model_t *mod )
+void IModelLoader::RecomputeSurfaceFlags( model_t *mod )
 {
 	for (int i=0 ; i<mod->brush.pShared->numsubmodels ; i++)
 	{
@@ -5005,7 +4743,7 @@ void CModelLoader::RecomputeSurfaceFlags( model_t *mod )
 //-----------------------------------------------------------------------------
 // Setup sub models
 //-----------------------------------------------------------------------------
-void CModelLoader::SetupSubModels( model_t *mod, std::vector< mmodel_t > &list )
+void IModelLoader::SetupSubModels( model_t *mod, std::vector< mmodel_t > &list )
 {
 	int	i;
 
@@ -5049,7 +4787,7 @@ void CModelLoader::SetupSubModels( model_t *mod, std::vector< mmodel_t > &list )
 // Purpose: 
 // Input  : *mod - 
 //-----------------------------------------------------------------------------
-void CModelLoader::Map_UnloadModel( model_t *mod )
+void IModelLoader::Map_UnloadModel( model_t *mod )
 {
 	contract_assert( !( mod->nLoadFlags & FMODELLOADER_REFERENCEMASK ) );
 	mod->nLoadFlags &= ~FMODELLOADER_LOADED;
@@ -5124,7 +4862,7 @@ static void GetSpriteInfo( const char *pName, int &nWidth, int &nHeight, int &nF
 //-----------------------------------------------------------------------------
 // Purpose: 
 //-----------------------------------------------------------------------------
-void CModelLoader::Sprite_LoadModel( model_t *mod )
+void IModelLoader::Sprite_LoadModel( model_t *mod )
 {
 	contract_assert( !( mod->nLoadFlags & FMODELLOADER_LOADED ) );
 
@@ -5169,7 +4907,7 @@ void CModelLoader::Sprite_LoadModel( model_t *mod )
 //-----------------------------------------------------------------------------
 // Purpose: 
 //-----------------------------------------------------------------------------
-void CModelLoader::Sprite_UnloadModel( model_t *mod )
+void IModelLoader::Sprite_UnloadModel( model_t *mod )
 {
 	contract_assert( !( mod->nLoadFlags & FMODELLOADER_REFERENCEMASK ) );
 	mod->nLoadFlags &= ~FMODELLOADER_LOADED;
@@ -5199,7 +4937,7 @@ void CModelLoader::Sprite_UnloadModel( model_t *mod )
 //-----------------------------------------------------------------------------
 // Purpose: Flush and reload models.  Intended for use when lod changes.
 //-----------------------------------------------------------------------------
-void CModelLoader::Studio_ReloadModels( CModelLoader::ReloadType_t reloadType )
+void IModelLoader::Studio_ReloadModels( IModelLoader::ReloadType_t reloadType )
 {
 #if !defined( DEDICATED )
 	if ( g_ClientDLL )
@@ -5254,7 +4992,7 @@ struct CModelsize_Less
 	}
 };
 
-void CModelLoader::DumpVCollideStats()
+void IModelLoader::DumpVCollideStats()
 {
 	int i;
 	std::flat_multiset< modelsize_t, CModelsize_Less > list;
@@ -5313,17 +5051,17 @@ void CModelLoader::DumpVCollideStats()
 //-----------------------------------------------------------------------------
 // Is the model loaded?
 //-----------------------------------------------------------------------------
-bool CModelLoader::IsLoaded( const model_t *mod )
+bool IModelLoader::IsLoaded( const model_t *mod )
 {
 	return (mod->nLoadFlags & FMODELLOADER_LOADED) != 0;
 }
 
-bool CModelLoader::LastLoadedMapHasHDRLighting(void)
+bool IModelLoader::LastLoadedMapHasHDRLighting(void)
 {
 	return m_bMapHasHDRLighting;
 }
 
-bool CModelLoader::LastLoadedMapHasLightmapAlphaData( void )
+bool IModelLoader::LastLoadedMapHasLightmapAlphaData( void )
 {
 	return g_bHasLightmapAlphaData;
 }
@@ -5331,7 +5069,7 @@ bool CModelLoader::LastLoadedMapHasLightmapAlphaData( void )
 //-----------------------------------------------------------------------------
 // Loads a studio model
 //-----------------------------------------------------------------------------
-void CModelLoader::Studio_LoadModel( model_t *pModel, bool bTouchAllData )
+void IModelLoader::Studio_LoadModel( model_t *pModel, bool bTouchAllData )
 {
 	if ( !mod_touchalldata.GetBool() )
 	{
@@ -5433,7 +5171,7 @@ void CModelLoader::Studio_LoadModel( model_t *pModel, bool bTouchAllData )
 // Purpose: 
 // Input  : *mod - 
 //-----------------------------------------------------------------------------
-void CModelLoader::Studio_UnloadModel( model_t *pModel )
+void IModelLoader::Studio_UnloadModel( model_t *pModel )
 {
 	if ( pModel->nLoadFlags & FMODELLOADER_TOUCHED_MATERIALS )
 	{
@@ -5464,7 +5202,7 @@ void CModelLoader::Studio_UnloadModel( model_t *pModel )
 // Purpose: 
 // Input  : *mod - 
 //-----------------------------------------------------------------------------
-void CModelLoader::SetWorldModel( model_t *mod )
+void IModelLoader::SetWorldModel( model_t *mod )
 {
 	contract_assert( mod );
 	m_pWorldModel = mod;
@@ -5474,7 +5212,7 @@ void CModelLoader::SetWorldModel( model_t *mod )
 //-----------------------------------------------------------------------------
 // Purpose: 
 //-----------------------------------------------------------------------------
-void CModelLoader::ClearWorldModel( void )
+void IModelLoader::ClearWorldModel( void )
 {
 	m_pWorldModel = nullptr;
 
@@ -5489,7 +5227,7 @@ void CModelLoader::ClearWorldModel( void )
 // Purpose: 
 // Output : Returns true on success, false on failure.
 //-----------------------------------------------------------------------------
-bool CModelLoader::IsWorldModelSet( void )
+bool IModelLoader::IsWorldModelSet( void )
 {
 	return m_pWorldModel ? true : false;
 }
@@ -5498,7 +5236,7 @@ bool CModelLoader::IsWorldModelSet( void )
 // Purpose: 
 // Output : int
 //-----------------------------------------------------------------------------
-int CModelLoader::GetNumWorldSubmodels( void )
+int IModelLoader::GetNumWorldSubmodels( void )
 {
 	if ( !IsWorldModelSet() )
 		return 0;
@@ -5510,7 +5248,7 @@ int CModelLoader::GetNumWorldSubmodels( void )
 // Purpose: Check cache or union data for info, reload studio model if needed 
 // Input  : *model - 
 //-----------------------------------------------------------------------------
-void *CModelLoader::GetExtraData( model_t *model )
+void *IModelLoader::GetExtraData( model_t *model )
 {
 	if ( !model )
 	{
@@ -5553,7 +5291,7 @@ void *CModelLoader::GetExtraData( model_t *model )
 // Purpose: 
 // Output : Returns true on success, false on failure.
 //-----------------------------------------------------------------------------
-bool CModelLoader::Map_GetRenderInfoAllocated( void )
+bool IModelLoader::Map_GetRenderInfoAllocated( void )
 {
 	return m_bMapRenderInfoLoaded;
 }
@@ -5562,7 +5300,7 @@ bool CModelLoader::Map_GetRenderInfoAllocated( void )
 //-----------------------------------------------------------------------------
 // Purpose: 
 //-----------------------------------------------------------------------------
-void CModelLoader::Map_SetRenderInfoAllocated( bool allocated )
+void IModelLoader::Map_SetRenderInfoAllocated( bool allocated )
 {
 	m_bMapRenderInfoLoaded = allocated;
 }
@@ -5572,7 +5310,7 @@ void CModelLoader::Map_SetRenderInfoAllocated( bool allocated )
 // Purpose: 
 // Input  : *mod - 
 //-----------------------------------------------------------------------------
-void CModelLoader::Map_LoadDisplacements( model_t *pModel, bool bRestoring )
+void IModelLoader::Map_LoadDisplacements( model_t *pModel, bool bRestoring )
 {
 	if ( !pModel )
 	{
@@ -5592,7 +5330,7 @@ void CModelLoader::Map_LoadDisplacements( model_t *pModel, bool bRestoring )
 //-----------------------------------------------------------------------------
 // Purpose: List the model dictionary
 //-----------------------------------------------------------------------------
-void CModelLoader::Print( void )
+void IModelLoader::Print( void )
 {
 	ConMsg( "Models:\n" );
 	int i = 0;
@@ -5617,7 +5355,7 @@ void CModelLoader::Print( void )
 //-----------------------------------------------------------------------------
 // Calls utility function to create .360 version of a file.
 //-----------------------------------------------------------------------------
-int CModelLoader::UpdateOrCreate( const char *pSourceName, char *pTargetName, int targetLen, bool bForce )
+int IModelLoader::UpdateOrCreate( const char *pSourceName, char *pTargetName, int targetLen, bool bForce )
 {
 	return UOC_NOT_CREATED;
 }
@@ -5627,7 +5365,7 @@ int CModelLoader::UpdateOrCreate( const char *pSourceName, char *pTargetName, in
 // Input  : *mapname - 
 // Output : Returns true on success, false on failure.
 //-----------------------------------------------------------------------------
-bool CModelLoader::Map_IsValid( char const *pBaseMapName, bool bQuiet /* = false */ )
+bool IModelLoader::Map_IsValid( char const *pBaseMapName, bool bQuiet /* = false */ )
 {
 	static char	s_szBaseMapName[MAX_PATH];
 
@@ -5635,7 +5373,7 @@ bool CModelLoader::Map_IsValid( char const *pBaseMapName, bool bQuiet /* = false
 	{
 		if ( !bQuiet )
 		{
-			ConMsg( "CModelLoader::Map_IsValid:  Empty mapname!!!\n" );
+			ConMsg( "IModelLoader::Map_IsValid:  Empty mapname!!!\n" );
 		}
 		return false;
 	}
@@ -5671,7 +5409,7 @@ bool CModelLoader::Map_IsValid( char const *pBaseMapName, bool bQuiet /* = false
 			{
 				if ( !bQuiet )
 				{
-					Warning( "CModelLoader::Map_IsValid:  Map '%s' bsp version %i, expecting %i\n", mapname, header.m_nVersion, BSPVERSION );
+					Warning( "IModelLoader::Map_IsValid:  Map '%s' bsp version %i, expecting %i\n", mapname, header.m_nVersion, BSPVERSION );
 				}
 
 			}
@@ -5680,7 +5418,7 @@ bool CModelLoader::Map_IsValid( char const *pBaseMapName, bool bQuiet /* = false
 		{
 			if ( !bQuiet )
 			{
-				Warning( "CModelLoader::Map_IsValid: '%s' is not a valid BSP file\n", mapname );
+				Warning( "IModelLoader::Map_IsValid: '%s' is not a valid BSP file\n", mapname );
 			}
 		}
 	}
@@ -5688,7 +5426,7 @@ bool CModelLoader::Map_IsValid( char const *pBaseMapName, bool bQuiet /* = false
 	{
 		if ( !bQuiet )
 		{
-			Warning( "CModelLoader::Map_IsValid:  No such map '%s'\n", mapname );
+			Warning( "IModelLoader::Map_IsValid:  No such map '%s'\n", mapname );
 		}
 	}
 
@@ -5701,7 +5439,7 @@ bool CModelLoader::Map_IsValid( char const *pBaseMapName, bool bQuiet /* = false
 	return false;
 }
 
-model_t *CModelLoader::FindModelNoCreate( const char *pModelName )
+model_t *IModelLoader::FindModelNoCreate( const char *pModelName )
 {
 	FileNameHandle_t fnHandle = g_pFileSystem->FindOrAddFileName( pModelName );
 	auto i = m_Models.find( fnHandle );
@@ -5714,7 +5452,7 @@ model_t *CModelLoader::FindModelNoCreate( const char *pModelName )
 	return nullptr;
 }
 
-modtype_t CModelLoader::GetTypeFromName( const char *pModelName )
+modtype_t IModelLoader::GetTypeFromName( const char *pModelName )
 {
 	// HACK HACK, force sprites to correctly
 	const char *pExt = V_GetFileExtension( pModelName );
@@ -5737,7 +5475,7 @@ modtype_t CModelLoader::GetTypeFromName( const char *pModelName )
 	return mod_bad;
 }
 
-void CModelLoader::UnloadModel( model_t *pModel )
+void IModelLoader::UnloadModel( model_t *pModel )
 {
 	switch ( pModel->type )
 	{
@@ -5769,7 +5507,7 @@ void CModelLoader::UnloadModel( model_t *pModel )
 	}
 }
 
-bool CModelLoader::IsModelInWeaponCache( const model_t *pModel )
+bool IModelLoader::IsModelInWeaponCache( const model_t *pModel )
 {
 #if !defined( DEDICATED )
 	if ( m_bAllowWeaponModelCache )
@@ -5781,7 +5519,7 @@ bool CModelLoader::IsModelInWeaponCache( const model_t *pModel )
 	return false;
 }
 
-bool CModelLoader::IsViewWeaponModelResident( const model_t *pModel )
+bool IModelLoader::IsViewWeaponModelResident( const model_t *pModel )
 {
 #if !defined( DEDICATED )
 	if ( m_bAllowWeaponModelCache && ( pModel->flags & MODELFLAG_VIEW_WEAPON_MODEL ) )
@@ -5797,7 +5535,7 @@ bool CModelLoader::IsViewWeaponModelResident( const model_t *pModel )
 	return true;
 }
 
-void CModelLoader::EvictAllWeaponsFromModelCache( bool bLoadingComplete )
+void IModelLoader::EvictAllWeaponsFromModelCache( bool bLoadingComplete )
 {
 #if !defined( DEDICATED )
 	if ( !m_bAllowWeaponModelCache )
@@ -5839,7 +5577,7 @@ void CModelLoader::EvictAllWeaponsFromModelCache( bool bLoadingComplete )
 #endif
 }
 
-void CModelLoader::UpdateViewWeaponModelCache( const char **ppWeaponModels, int nWeaponModels )
+void IModelLoader::UpdateViewWeaponModelCache( const char **ppWeaponModels, int nWeaponModels )
 {
 #if !defined( DEDICATED )
 	if ( !m_bAllowWeaponModelCache )
@@ -5925,7 +5663,7 @@ void CModelLoader::UpdateViewWeaponModelCache( const char **ppWeaponModels, int 
 #endif
 }
 
-void CModelLoader::TouchWorldWeaponModelCache( const char **ppWeaponModels, int nWeaponModels )
+void IModelLoader::TouchWorldWeaponModelCache( const char **ppWeaponModels, int nWeaponModels )
 {
 #if !defined( DEDICATED )
 	if ( !m_bAllowWeaponModelCache || !m_bAllowWorldWeaponEviction )
@@ -5999,7 +5737,7 @@ void CModelLoader::TouchWorldWeaponModelCache( const char **ppWeaponModels, int 
 #endif
 }
 
-void CModelLoader::EvictWeaponModel( WeaponModelCache_t::iterator nCacheIndex, bool bForce )
+void IModelLoader::EvictWeaponModel( WeaponModelCache_t::iterator nCacheIndex, bool bForce )
 {
 #if !defined( DEDICATED )
 	if ( !m_bAllowWeaponModelCache || nCacheIndex == m_WeaponModelCache.end() )
@@ -6049,7 +5787,7 @@ void CModelLoader::EvictWeaponModel( WeaponModelCache_t::iterator nCacheIndex, b
 #endif
 }
 
-void CModelLoader::RestoreWeaponModel( WeaponModelCache_t::iterator nCacheIndex )
+void IModelLoader::RestoreWeaponModel( WeaponModelCache_t::iterator nCacheIndex )
 {
 #if !defined( DEDICATED )
 	if ( !m_bAllowWeaponModelCache || nCacheIndex == m_WeaponModelCache.end() )
@@ -6095,7 +5833,7 @@ void CModelLoader::RestoreWeaponModel( WeaponModelCache_t::iterator nCacheIndex 
 #endif
 }
 
-bool CModelLoader::ProcessWeaponModelCacheOperations()
+bool IModelLoader::ProcessWeaponModelCacheOperations()
 {
 	bool bMeshedRestored = false;
 
@@ -6188,7 +5926,7 @@ bool CModelLoader::ProcessWeaponModelCacheOperations()
 	return bMeshedRestored;
 }
 
-void CModelLoader::DumpWeaponModelCache( bool bViewModelsOnly )
+void IModelLoader::DumpWeaponModelCache( bool bViewModelsOnly )
 {
 #if !defined( DEDICATED )
 	if ( !m_bAllowWeaponModelCache )
@@ -6280,7 +6018,7 @@ void CModelLoader::DumpWeaponModelCache( bool bViewModelsOnly )
 #endif
 }
 
-model_t *CModelLoader::GetDynamicModel( const char *name, bool bClientOnly )
+model_t *IModelLoader::GetDynamicModel( const char *name, bool bClientOnly )
 {
 	model_t *pModel = FindModel( name );
 	contract_assert( pModel );
@@ -6297,7 +6035,7 @@ model_t *CModelLoader::GetDynamicModel( const char *name, bool bClientOnly )
 }
 
 
-model_t *CModelLoader::GetDynamicCombinedModel( const char *name, bool bClientOnly )
+model_t *IModelLoader::GetDynamicCombinedModel( const char *name, bool bClientOnly )
 {
 	model_t *pModel = FindModel( name );
 	contract_assert( pModel );
@@ -6323,7 +6061,7 @@ model_t *CModelLoader::GetDynamicCombinedModel( const char *name, bool bClientOn
 }
 
 
-void CModelLoader::UpdateDynamicCombinedModel( model_t *pModel, MDLHandle_t Handle, bool bClientSide )
+void IModelLoader::UpdateDynamicCombinedModel( model_t *pModel, MDLHandle_t Handle, bool bClientSide )
 {
 	if ( pModel->studio != MDLHANDLE_INVALID && pModel->studio != Handle )
 	{
@@ -6337,7 +6075,7 @@ void CModelLoader::UpdateDynamicCombinedModel( model_t *pModel, MDLHandle_t Hand
 }
 
 
-bool CModelLoader::SetCombineModels( model_t *pModel, const std::vector< SCombinerModelInput_t > &vecModelsToCombine )
+bool IModelLoader::SetCombineModels( model_t *pModel, const std::vector< SCombinerModelInput_t > &vecModelsToCombine )
 {
 	if ( !pModel )
 		return false;
@@ -6345,13 +6083,13 @@ bool CModelLoader::SetCombineModels( model_t *pModel, const std::vector< SCombin
 	return g_pMDLCache->SetCombineModels( pModel->studio, vecModelsToCombine );
 }
 
-bool CModelLoader::FinishCombinedModel( model_t *pModel, CombinedModelLoadedCallback pFunc, void *pUserData )
+bool IModelLoader::FinishCombinedModel( model_t *pModel, CombinedModelLoadedCallback pFunc, void *pUserData )
 {
 	return g_pMDLCache->FinishCombinedModel( pModel->studio, pFunc, pUserData );
 }
 
 
-void CModelLoader::UpdateDynamicModelLoadQueue()
+void IModelLoader::UpdateDynamicModelLoadQueue()
 {
 	if ( mod_dynamicloadpause.GetBool() )
 		return;
@@ -6436,7 +6174,7 @@ void CModelLoader::UpdateDynamicModelLoadQueue()
 	}
 }
 
-void CModelLoader::FinishDynamicModelLoadIfReady( CDynamicModelInfo *pDyn, model_t *pModel )
+void IModelLoader::FinishDynamicModelLoadIfReady( CDynamicModelInfo *pDyn, model_t *pModel )
 {
 	CDynamicModelInfo &dyn = *pDyn;
 	if ( ( dyn.m_nLoadFlags & CDynamicModelInfo::LOCKED ) && !( dyn.m_nLoadFlags & CDynamicModelInfo::SERVERLOADING ) )
@@ -6464,7 +6202,7 @@ void CModelLoader::FinishDynamicModelLoadIfReady( CDynamicModelInfo *pDyn, model
 	}
 }
 
-bool CModelLoader::RegisterModelLoadCallback( model_t *pModel, IModelLoadCallback *pCallback, bool bCallImmediatelyIfLoaded )
+bool IModelLoader::RegisterModelLoadCallback( model_t *pModel, IModelLoadCallback *pCallback, bool bCallImmediatelyIfLoaded )
 {
 	CDynamicModelInfo *pDyn = ks::find_ptr( m_DynamicModels, pModel );
 	contract_assert( pDyn );
@@ -6493,7 +6231,7 @@ bool CModelLoader::RegisterModelLoadCallback( model_t *pModel, IModelLoadCallbac
 	return true;
 }
 
-bool CModelLoader::IsDynamicModelLoading( model_t *pModel )
+bool IModelLoader::IsDynamicModelLoading( model_t *pModel )
 {
 	contract_assert( pModel->nLoadFlags & FMODELLOADER_DYNAMIC );
 	CDynamicModelInfo *pDyn = ks::find_ptr( m_DynamicModels, pModel );
@@ -6510,7 +6248,7 @@ bool CModelLoader::IsDynamicModelLoading( model_t *pModel )
 	return false;
 }
 
-void CModelLoader::AddRefDynamicModel( model_t *pModel, bool bClientSideRef  )
+void IModelLoader::AddRefDynamicModel( model_t *pModel, bool bClientSideRef  )
 {
 	extern IVModelInfo* modelinfo;
 
@@ -6533,7 +6271,7 @@ void CModelLoader::AddRefDynamicModel( model_t *pModel, bool bClientSideRef  )
 	}
 }
 
-void CModelLoader::ReleaseDynamicModel( model_t *pModel, bool bClientSideRef )
+void IModelLoader::ReleaseDynamicModel( model_t *pModel, bool bClientSideRef )
 {
 	contract_assert( pModel->nLoadFlags & FMODELLOADER_DYNAMIC );
 	CDynamicModelInfo *pDyn = ks::find_ptr( m_DynamicModels, pModel );
@@ -6554,7 +6292,7 @@ void CModelLoader::ReleaseDynamicModel( model_t *pModel, bool bClientSideRef )
 	}
 }
 
-void CModelLoader::UnregisterModelLoadCallback( model_t *pModel, IModelLoadCallback *pCallback )
+void IModelLoader::UnregisterModelLoadCallback( model_t *pModel, IModelLoadCallback *pCallback )
 {
 	if ( int *pCallbackRegistrationCount = ks::find_ptr( m_RegisteredDynamicCallbacks, pCallback ) )
 	{
@@ -6598,7 +6336,7 @@ void CModelLoader::UnregisterModelLoadCallback( model_t *pModel, IModelLoadCallb
 	}
 }
 
-void CModelLoader::QueueDynamicModelLoad( CDynamicModelInfo *dyn, model_t *mod )
+void IModelLoader::QueueDynamicModelLoad( CDynamicModelInfo *dyn, model_t *mod )
 {
 	contract_assert( !(dyn->m_nLoadFlags & CDynamicModelInfo::QUEUED) );
 	// Client-side entities have priority over server-side entities
@@ -6615,7 +6353,7 @@ void CModelLoader::QueueDynamicModelLoad( CDynamicModelInfo *dyn, model_t *mod )
 	mod->nLoadFlags |= ( dyn->m_iClientRefCount > 0 ? FMODELLOADER_DYNCLIENT : FMODELLOADER_DYNSERVER );
 }
 
-bool CModelLoader::CancelDynamicModelLoad( CDynamicModelInfo *dyn, model_t *mod )
+bool IModelLoader::CancelDynamicModelLoad( CDynamicModelInfo *dyn, model_t *mod )
 {
 	int i = ks::find_index( m_DynamicModelLoadQueue, mod );
 	contract_assert( (i < 0) == !(dyn->m_nLoadFlags & CDynamicModelInfo::QUEUED) );
@@ -6638,7 +6376,7 @@ bool CModelLoader::CancelDynamicModelLoad( CDynamicModelInfo *dyn, model_t *mod 
 	return false;
 }
 
-void CModelLoader::InternalUpdateDynamicModels( bool bForceFlushUnreferenced )
+void IModelLoader::InternalUpdateDynamicModels( bool bForceFlushUnreferenced )
 {
 	const uint now = Plat_MSTime();
 	const uint delay = bForceFlushUnreferenced ? 0 : (int)( clamp( mod_dynamicunloadtime.GetFloat(), 1.f, 600.f ) * 1000 );
@@ -6646,7 +6384,7 @@ void CModelLoader::InternalUpdateDynamicModels( bool bForceFlushUnreferenced )
 	UpdateDynamicModelLoadQueue();
 
 #ifdef _DEBUG
-	extern CNetworkStringTableContainer *networkStringTableContainerServer;
+	extern INetworkStringTableContainer *networkStringTableContainerServer;
 	bool bPrevStringTableLockState = networkStringTableContainerServer->Lock( false );
 #endif
 
@@ -6731,7 +6469,7 @@ void CModelLoader::InternalUpdateDynamicModels( bool bForceFlushUnreferenced )
 #endif
 }
 
-void CModelLoader::Client_OnServerModelStateChanged( model_t *pModel, bool bServerLoaded )
+void IModelLoader::Client_OnServerModelStateChanged( model_t *pModel, bool bServerLoaded )
 {
 #ifndef DEDICATED
 	// Listen server don't distinguish between server and client ready, never use SERVERLOADING flag
@@ -6764,7 +6502,7 @@ void CModelLoader::Client_OnServerModelStateChanged( model_t *pModel, bool bServ
 #endif
 }
 
-void CModelLoader::ForceUnloadNonClientDynamicModels()
+void IModelLoader::ForceUnloadNonClientDynamicModels()
 {
 	for ( auto &[pModel, dyn] : m_DynamicModels )
 	{
@@ -6830,14 +6568,14 @@ static void mod_dynamicmodeldebug( const CCommand &args );
 static ConCommand mod_dynamicmodeldebug_command( "mod_dynamicmodeldebug", mod_dynamicmodeldebug, "debug spew for dynamic model loading", FCVAR_HIDDEN | FCVAR_DONTRECORD );
 static void mod_dynamicmodeldebug( const CCommand &args )
 {
-	((CModelLoader*)modelloader)->DebugPrintDynamicModels();
+	modelloader->DebugPrintDynamicModels();
 }
 
 #include "server.h"
 #ifndef DEDICATED
 #include "client.h"
 #endif
-void CModelLoader::DebugPrintDynamicModels()
+void IModelLoader::DebugPrintDynamicModels()
 {
 	Msg( "network table (server):\n" );
 	if ( sv.m_pDynamicModelTable )
@@ -6888,11 +6626,11 @@ static void mod_combiner_info( const CCommand &args );
 static ConCommand mod_combiner_info_command( "mod_combiner_info", mod_combiner_info, "debug spew for Combiner Info" );
 static void mod_combiner_info( const CCommand &args )
 {
-	((CModelLoader*)modelloader)->DebugCombinerInfo();
+	modelloader->DebugCombinerInfo();
 }
 
 
-void CModelLoader::DebugCombinerInfo()
+void IModelLoader::DebugCombinerInfo()
 {
 	extern IVModelInfo			*modelinfo;
 	extern IVModelInfoClient	*modelinfoclient;

@@ -12,7 +12,6 @@ import ks.math.transform;
 import ks.math.vector;
 import ks.math.vmatrix;
 import ks.platform;
-import ks.simd;
 import ks.tier1.convar;
 import ks.tier1.interfaces;
 import ks.tier1.strtools;
@@ -141,7 +140,7 @@ void FindSequencePoseParameters( CStudioHdr &hdr, int nSequence, bool *pPosePara
 //-----------------------------------------------------------------------------
 // Constructor
 //-----------------------------------------------------------------------------
-CMDL::CMDL()
+CMDL::CMDL() : IRenderToRTHelperObject( KIND_MDL )
 {
 	m_MDLHandle = MDLHANDLE_INVALID;
 	m_Color.SetColor( 255, 255, 255, 255 );
@@ -706,7 +705,7 @@ MDLData_t::MDLData_t()
 //-----------------------------------------------------------------------------
 // Constructor, destructor
 //-----------------------------------------------------------------------------
-CMergedMDL::CMergedMDL()
+CMergedMDL::CMergedMDL() : IRenderToRTHelperObject( KIND_MERGED_MDL )
 {
 	m_nNumSequenceLayers = 0;
 }
@@ -1093,4 +1092,30 @@ void CMergedMDL::UpdateModelCustomMaterials( MDLHandle_t handle, CCustomMaterial
 			pMDL->ClearCustomMaterials();
 		}
 	}
+}
+
+
+//-----------------------------------------------------------------------------
+// IRenderToRTHelperObject: dispatch on the two concrete kinds
+//-----------------------------------------------------------------------------
+void IRenderToRTHelperObject::Draw( const matrix3x4_t &rootToWorld )
+{
+	if ( m_kind == KIND_MDL )
+		static_cast<CMDL *>( this )->Draw( rootToWorld );
+	else
+		static_cast<CMergedMDL *>( this )->Draw( rootToWorld );
+}
+
+bool IRenderToRTHelperObject::GetBoundingSphere( Vector &vecCenter, float &flRadius )
+{
+	if ( m_kind == KIND_MDL )
+		return static_cast<CMDL *>( this )->GetBoundingSphere( vecCenter, flRadius );
+	return static_cast<CMergedMDL *>( this )->GetBoundingSphere( vecCenter, flRadius );
+}
+
+ITexture *IRenderToRTHelperObject::GetEnvCubeMap()
+{
+	if ( m_kind == KIND_MDL )
+		return static_cast<CMDL *>( this )->GetEnvCubeMap();
+	return static_cast<CMergedMDL *>( this )->GetEnvCubeMap();
 }

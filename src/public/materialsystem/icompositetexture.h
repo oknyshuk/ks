@@ -2,18 +2,172 @@
 // SPDX-License-Identifier: LicenseRef-Valve-Source-1-SDK
 // Copyright (c) 1996-2013 Valve Corporation
 
-// Purpose: Interface to composite texture objects
+// Purpose: Composite texture objects (implemented by the material system)
 
-
-
+import std;
+#include "materialsystem/MaterialSystemUtil.h"
+#include "materialsystem/itexture.h"
+import ks.core.basetypes;
+import ks.core.platform;
+import ks.core.threadtools;
+import ks.tier1.keyvalues;
+import ks.tier1.refcount;
 
 class IVTFTexture;
-// Non-virtual facade: the only implementation is the material system's CCompositeTexture.
-class ICompositeTexture
+class IMaterial;
+
+enum CompositeTextureFormat_t
+{
+	COMPOSITE_TEXTURE_FORMAT_DXT1 = 1,
+	COMPOSITE_TEXTURE_FORMAT_DXT5 = 5
+};
+
+enum CompositeTextureSize_t
+{
+	COMPOSITE_TEXTURE_SIZE_256 = 8,
+	COMPOSITE_TEXTURE_SIZE_512,
+	COMPOSITE_TEXTURE_SIZE_1024,
+	COMPOSITE_TEXTURE_SIZE_2048
+};
+
+//
+// Texture Regenerator for Custom Materials
+//
+// This is where the compositing material is created and used to make the procedural textures
+// used with custom materials.  It also holds the result vtfs that are copied into the
+// actual textures used for rendering.
+//
+
+enum CompositeTextureStages_t
+{
+	COMPOSITE_TEXTURE_STATE_NOT_STARTED = 0,
+	COMPOSITE_TEXTURE_STATE_ASYNC_TEXTURE_LOAD,
+	COMPOSITE_TEXTURE_STATE_WAITING_FOR_ASYNC_TEXTURE_LOAD_FINISH,
+	COMPOSITE_TEXTURE_STATE_NEEDS_INIT,
+	COMPOSITE_TEXTURE_STATE_WAITING_FOR_RENDER_TO_RT,
+	COMPOSITE_TEXTURE_STATE_RENDERED_TO_RT,
+	COMPOSITE_TEXTURE_STATE_WAITING_FOR_READ_RT,
+	COMPOSITE_TEXTURE_STATE_REQUESTED_READ,
+	COMPOSITE_TEXTURE_STATE_WAITING_FOR_GETRESULT,
+	COMPOSITE_TEXTURE_STATE_REQUESTED_GETRESULT,
+	COMPOSITE_TEXTURE_STATE_COPY_TO_VTF_COMPLETE,
+	COMPOSITE_TEXTURE_STATE_WAITING_FOR_MATERIAL_CLEANUP,
+	COMPOSITE_TEXTURE_STATE_COMPLETE
+};
+
+inline constexpr auto NUM_PRELOAD_TEXTURES = 20;
+
+class ICompositeTexture;
+
+class CCompositeTextureResult
 {
 public:
-	bool IsReady() const;
-	bool GenerationComplete() const;
-	IVTFTexture *GetResultVTF();
-	const char *GetName();
+	CCompositeTextureResult( ICompositeTexture *pOwner ) : m_pOwner( pOwner ), m_pTexture( nullptr ) {}
+
+	void RegenerateTextureBits( ITexture *pTexture, IVTFTexture *pVTFTexture, Rect_t *pRect );
+	void Release();
+
+	ICompositeTexture *m_pOwner;
+	ITexture *m_pTexture;
+};
+
+class ICompositeTexture : public CRefCounted<ICompositeTexture>
+{
+public:
+	ICompositeTexture( std::span< const std::byte > compareBlob, KeyValues *pCompositingMaterialKeyValues, CompositeTextureSize_t size, CompositeTextureFormat_t format, int nMaterialParamNameId, bool bSRGB, bool bIgnorePicMip );
+	bool Init();
+
+	void Refresh() 
+	{ 
+		m_nRegenerateStage = COMPOSITE_TEXTURE_STATE_NOT_STARTED; 
+		m_bNeedsRegenerate = false;
+		m_bNeedsFinalize = true;
+	}
+	bool IsReady() const { return ( !NeedsFinalize() && GenerationComplete() ); }
+	bool GenerationComplete() const { return ( m_nRegenerateStage == COMPOSITE_TEXTURE_STATE_COMPLETE ); }
+	void Usage( int &nTextures, int &nBackingTextures );
+
+	bool NeedsAsyncTextureLoad() const { return m_nRegenerateStage == COMPOSITE_TEXTURE_STATE_ASYNC_TEXTURE_LOAD; }
+	void DoAsyncTextureLoad();
+
+	bool NeedsCompositingMaterial() const { return m_nRegenerateStage == COMPOSITE_TEXTURE_STATE_NEEDS_INIT; }
+	void CreateCompositingMaterial();
+
+	bool NeedsRender() const { return m_nRegenerateStage == COMPOSITE_TEXTURE_STATE_WAITING_FOR_RENDER_TO_RT; }
+	void RenderToRT();
+
+	bool HasRendered() const { return ( m_nRegenerateStage == COMPOSITE_TEXTURE_STATE_RENDERED_TO_RT ); }
+	void AdvanceToReadRT();
+
+	bool NeedsReadRT() const { return m_nRegenerateStage == COMPOSITE_TEXTURE_STATE_WAITING_FOR_READ_RT; }
+	void ReadRT();
+
+	bool NeedsGetResult() const { return m_nRegenerateStage == COMPOSITE_TEXTURE_STATE_WAITING_FOR_GETRESULT; }
+	void GetReadRTResult();
+
+	bool NeedsMaterialCleanup() const {	return m_nRegenerateStage == COMPOSITE_TEXTURE_STATE_WAITING_FOR_MATERIAL_CLEANUP; }
+	void CleanupCompositingMaterial();
+
+	void GenerationStep();
+	bool NeedsRegenerate() const { return m_bNeedsRegenerate; }
+	void ForceRegenerate();
+
+	CompositeTextureFormat_t Format() const { return m_format; }
+	CompositeTextureSize_t Size() const { return m_size; }
+	int ActualSize() const { return m_nActualSize; }
+
+	int GetMaterialParamNameId() const { return m_nMaterialParamNameId; }
+
+	const char *GetName() { return m_szTextureName; }
+
+	bool NeedsFinalize() const { return m_bNeedsFinalize; }
+	void Finalize();
+
+	IVTFTexture *GetResultVTF() { return m_pResultVTF; }
+
+	bool ShouldRelease() { return ( ( GetRefCount() == 1 ) && IsReady() ); }
+
+	const std::vector< std::byte > &GetVisualsDataCompareBlob() { return m_compareBlob; }
+
+	void ReleaseResult() { m_ResultTexture.Release(); }
+
+	bool IsSRGB() const { return m_bSRGB; }
+
+
+protected:
+	friend class CRefCounted<ICompositeTexture>;
+	~ICompositeTexture();
+	void GenerateComposite();
+	void ReleasePreloadedTextures();
+
+	char m_szTextureName[ MAX_PATH ];
+	CompositeTextureSize_t m_size;
+	CompositeTextureFormat_t m_format;	// DXT1 or DXT5 only
+	int m_nMaterialParamNameId;	// the material parameter that this texture will fill/replace in the eventual Custom Material, also used to interact with the VisualsDataProcessor
+	bool m_bSRGB;
+	CompositeTextureStages_t m_nRegenerateStage;
+	std::vector< std::byte > m_compareBlob;
+
+	IVTFTexture *m_pResultVTF;
+	CCompositeTextureResult m_ResultTexture;
+	ITextureRegenerator m_ResultRegenerator{ m_ResultTexture };
+	int m_nActualSize;
+
+	bool m_bNeedsRegenerate;
+	bool m_bNeedsFinalize;
+	IVTFTexture *m_pScratchVTF;
+	ITexture *m_pCustomMaterialRT;
+	KeyValues *m_pCompositingMaterialKeyValues;
+	IMaterial *m_pCompositingMaterial;
+	int m_nLastFrameCount;
+	CThreadEvent *m_pPixelsReadEvent;
+
+	bool m_bIgnorePicMip;
+
+	static int m_nTextureCount;
+
+private:
+	ICompositeTexture( ICompositeTexture &);
+
+	ITexture* m_pPreLoadTextures[ NUM_PRELOAD_TEXTURES ];
 };

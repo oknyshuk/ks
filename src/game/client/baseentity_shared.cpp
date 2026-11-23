@@ -2,7 +2,6 @@
 // Copyright (c) 1996-2005 Valve Corporation
 
 module;
-#include <stdlib.h>
 #include "coordsize.h"
 #include "edict.h"
 #include "engine/IEngineTrace.h"
@@ -19,6 +18,7 @@ module;
 module ks.client;
 
 import std;
+import std.compat;
 import ks.core.basetypes;
 import ks.core.dbg;
 import ks.core.platform;
@@ -29,7 +29,6 @@ import ks.math.compressed_vector;
 import ks.math.mathlib;
 import ks.math.vector;
 import ks.platform;
-import ks.simd;
 import ks.tier1.convar;
 import ks.tier1.exprevaluator;
 import ks.tier1.iconvar;
@@ -38,19 +37,38 @@ import ks.tier1.keyvalues;
 import ks.tier1.reflect_wirevar;
 import ks.tier1.registry;
 import ks.tier1.strtools;
-import :particlemgr;
-import :baseentity;
-import :iinput;
-import :props;
-import :baseanimatedtextureproxy;
-import :sharedvar;
-import :util;
+import :animating;
+import :brush;
+import :clientmode;
+import :combat_character;
+import :core_types;
+import :cstrike15.gamerules;
+import :cstrike15.hud;
+import :cstrike15.player;
+import :cstrike15.stats;
+import :cstrike15.weapons;
+import :effects;
+import :entity;
+import :entity_core;
+import :entity_handle;
+import :entity_list;
+import :env_lighting;
+import :flex;
+import :game_system;
+import :gamerules;
+import :hud_core;
+import :particles;
+import :player;
+import :reflect_fields;
+import :render;
+import :shared_defs;
+import :vscript_glue;
+import :weapon_info;
 import ks.game.mapentities_shared;
 import :precache;
 import ks.game.shareddefs;
 import :achievements_and_stats_interface;
 import ks.game.gamemovement;
-import :noopanimcontroller;
 import ks.core.numeric;
 
 class CAmmoDef;
@@ -129,23 +147,23 @@ void CBaseEntity::UnsetPlayerSimulated( void )
 }
 
 // position of eyes
-Vector CBaseEntity::EyePosition( void )
+Vector CBaseEntity::EyePosition_Impl( void )
 { 
 	return GetAbsOrigin() + m_vecViewOffset; 
 }
 
-const QAngle &CBaseEntity::EyeAngles( void )
+const QAngle &CBaseEntity::EyeAngles_Impl( void )
 {
 	return GetAbsAngles();
 }
 
-const QAngle &CBaseEntity::LocalEyeAngles( void )
+const QAngle &CBaseEntity::LocalEyeAngles_Impl( void )
 {
 	return GetLocalAngles();
 }
 
 // position of ears
-Vector CBaseEntity::EarPosition( void )
+Vector CBaseEntity::EarPosition_Impl( void )
 { 
 	return EyePosition( ); 
 }
@@ -163,7 +181,7 @@ const Vector& CBaseEntity::GetViewOffset() const
 //-----------------------------------------------------------------------------
 // center point of entity
 //-----------------------------------------------------------------------------
-const Vector &CBaseEntity::WorldSpaceCenter( ) const 
+const Vector &CBaseEntity::WorldSpaceCenter_Impl( ) const 
 {
 	return CollisionProp()->WorldSpaceCenter();
 }
@@ -275,7 +293,7 @@ void CBaseEntity::ParseMapData( CEntityMapData *mapData )
 //-----------------------------------------------------------------------------
 // Parse data from a map file
 //-----------------------------------------------------------------------------
-bool CBaseEntity::KeyValue( const char *szKeyName, const char *szValue ) 
+bool CBaseEntity::KeyValue_Impl( const char *szKeyName, const char *szValue ) 
 {
 	//!! temp hack, until worldcraft is fixed
 	// strip the # tokens from (duplicate) key names
@@ -462,7 +480,7 @@ bool CBaseEntity::KeyValue( const char *szKeyName, const char *szValue )
 	return false;
 }
 
-bool CBaseEntity::KeyValue( const char *szKeyName, float flValue ) 
+bool CBaseEntity::KeyValue_Impl( const char *szKeyName, float flValue ) 
 {
 	char	string[256];
 
@@ -471,7 +489,7 @@ bool CBaseEntity::KeyValue( const char *szKeyName, float flValue )
 	return KeyValue( szKeyName, string );
 }
 
-bool CBaseEntity::KeyValue( const char *szKeyName, int nValue ) 
+bool CBaseEntity::KeyValue_Impl( const char *szKeyName, int nValue ) 
 {
 	char	string[256];
 
@@ -480,7 +498,7 @@ bool CBaseEntity::KeyValue( const char *szKeyName, int nValue )
 	return KeyValue( szKeyName, string );
 }
 
-bool CBaseEntity::KeyValue( const char *szKeyName, const Vector &vecValue ) 
+bool CBaseEntity::KeyValue_Impl( const char *szKeyName, const Vector &vecValue ) 
 {
 	char	string[256];
 
@@ -624,7 +642,7 @@ void CBaseEntity::DecalTrace( trace_t *pTrace, char const *decalName )
 //-----------------------------------------------------------------------------
 // Purpose: Base handling for impacts against entities
 //-----------------------------------------------------------------------------
-void CBaseEntity::ImpactTrace( trace_t *pTrace, int iDamageType, const char *pCustomImpactName )
+void CBaseEntity::ImpactTrace_Impl( trace_t *pTrace, int iDamageType, const char *pCustomImpactName )
 {
 	CVProfScope _( "CBaseEntity::ImpactTrace", 1, VPROF_BUDGETGROUP_OTHER_UNACCOUNTED, false, 0 );
 	contract_assert( pTrace->Ent<CBaseEntity>() );
@@ -1032,7 +1050,7 @@ int CheckEntityVelocity( Vector &v )
 //-----------------------------------------------------------------------------
 // Purpose: My physics object has been updated, react or extract data
 //-----------------------------------------------------------------------------
-void CBaseEntity::VPhysicsUpdate( IPhysicsObject *pPhysics )
+void CBaseEntity::VPhysicsUpdate_Impl( IPhysicsObject *pPhysics )
 {
 	switch( GetMoveType() )
 	{
@@ -1721,7 +1739,7 @@ bool CBaseEntity::ShouldDrawUnderwaterBulletBubbles()
 // Handle shot entering water
 //-----------------------------------------------------------------------------
 bool CBaseEntity::HandleShotImpactingWater( const FireBulletsInfo_t &info, 
-	const Vector &vecEnd, ITraceFilter *pTraceFilter, Vector *pVecTracerDest )
+	const Vector &vecEnd, TraceFilterView pTraceFilter, Vector *pVecTracerDest )
 {
 	trace_t	waterTrace;
 
@@ -1752,7 +1770,7 @@ bool CBaseEntity::HandleShotImpactingWater( const FireBulletsInfo_t &info,
 	return true;
 }
 
-ITraceFilter* CBaseEntity::GetBeamTraceFilter( void )
+TraceFilterView CBaseEntity::GetBeamTraceFilter( void )
 {
 	return nullptr;
 }
@@ -1845,7 +1863,7 @@ void CBaseEntity::ComputeTracerStartPosition( const Vector &vecShotSrc, Vector *
 //
 // Output :
 //-----------------------------------------------------------------------------
-void CBaseEntity::MakeTracer( const Vector &vecTracerSrc, const trace_t &tr, int iTracerType )
+void CBaseEntity::MakeTracer_Impl( const Vector &vecTracerSrc, const trace_t &tr, int iTracerType )
 {
 	const char *pszTracerName = GetTracerType();
 
@@ -1880,7 +1898,7 @@ int CBaseEntity::GetTracerAttachment( void )
 	return iAttachment;
 }
 
-int CBaseEntity::BloodColor()
+int CBaseEntity::BloodColor_Impl()
 {
 	return DONT_BLEED; 
 }
@@ -1940,7 +1958,7 @@ void CBaseEntity::TraceBleed( float flDamage, const Vector &vecDir, trace_t *ptr
 	}
 }
 
-const char* CBaseEntity::GetTracerType()
+const char* CBaseEntity::GetTracerType_Impl()
 {
 	return nullptr;
 }

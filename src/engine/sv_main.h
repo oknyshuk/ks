@@ -9,7 +9,6 @@ import ks.core.wchartypes;
 import ks.math.compressed_vector;
 import ks.math.vector;
 import ks.platform;
-import ks.simd;
 import ks.tier1.bitbuf;
 import ks.tier1.checksum_crc;
 import ks.tier1.convar;
@@ -21,7 +20,7 @@ import std;
 #include "SoundEmitterSystem/isoundemittersystembase.h"
 #include "netmessages_schema.h"
 
-class CGameClient;
+class CBaseClient;
 
 
 //===========================================================
@@ -67,7 +66,7 @@ void SV_PreClientUpdate( bool bIsSimulating );
 
 class IServerEntity;
 
-void SV_ExecuteClientMessage (CGameClient *cl);
+void SV_ExecuteClientMessage (CBaseClient *cl);
 
 bool SV_ActivateServer();
 
@@ -88,7 +87,7 @@ void SV_RedirectEnd( void );
 
 
 class ServerClass;
-class IClient;
+class CBaseClient;
 class CClientFrame;
 
 
@@ -97,7 +96,7 @@ void SV_InitSendTables( ServerClass *pClasses );
 void SV_TermSendTables( ServerClass *pClasses );
 
 // send voice data from cl to other clients
-void SV_BroadcastVoiceData(IClient * cl, const ks::net::CCLCMsg_VoiceData& msg );
+void SV_BroadcastVoiceData(CBaseClient * cl, const ks::net::CCLCMsg_VoiceData& msg );
 void SV_SendRestoreMsg( bf_write &dest );
 
 // A client has uploaded its logo to us;

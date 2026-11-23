@@ -2,7 +2,6 @@
 // Copyright (c) 1996-2005 Valve Corporation
 
 module;
-#include <stdlib.h>
 #include "engine/ivdebugoverlay.h"
 #include "collisionutils.h"
 #include "eiface.h"
@@ -14,23 +13,41 @@ module;
 #include "studio.h"
 #include "vphysics_interface.h"
 #include "ai_criteria.h"
-#include "entity_dispatch.h"
-#include "entity_dispatch_list.h"
-#include "entity_kinds_dump.h"
 #include "reflect_datamap.h"
 #include "util.h"
 module ks.server;
 
 import std;
+import std.compat;
 import ks.core.color;
 import ks.math.compressed_vector;
 import ks.math.vector;
 import ks.platform;
-import ks.simd;
 import ks.tier1.reflect_wirevar;
-import :nav_4;
+import :shared_defs;
+import :game_system;
+import :entity_list;
+import :physics;
+import :animating;
+import :flex;
+import :phys_objects;
+import :props;
+import :brush;
+import :effects;
+import :gamerules;
+import :nav;
+import :entity_io;
+import :entity;
 import :sharedvar;
-import :baseentity;
+import :combat_character;
+import :triggers;
+import :env;
+import :sound;
+import :tempent;
+import :logic;
+import :vscript_glue;
+import :reflect_fields;
+import :entity_handle;
 import ks.core.basetypes;
 import ks.core.dbg;
 import ks.core.vprof;
@@ -44,20 +61,24 @@ import ks.tier1.interfaces;
 import ks.tier1.registry;
 import ks.tier1.strtools;
 import ks.tier1.vector_ops;
-import :vscript;
-import :fish;
+import :weapon_info;
+import :breakable;
 import :player;
-import :entityutil;
+import :functors;
 import ks.game.shareddefs;
 import :cstrike15.bot.bot;
 import :cstrike15.bot.cs_bot;
-import :cstrike15.cs_player;
+import :cstrike15.weapons;
+import :cstrike15.gamerules;
+import :cstrike15.nav;
+import :cstrike15.player;
+import :cstrike15.stats;
 import ks.game.gamemovement;
 import ks.game.mapentities_shared;
-import :entity_2;
 import ks.tier1.fmtstr;
-import :entity_dispatch;
-import :entity_kind;
+import :nav_ents;
+import :entity_kinds;
+import :nav_obstacle_kinds;
 
 using namespace ::ks::reflect;
 
@@ -260,7 +281,7 @@ extern ConVar nav_show_nodes;
 
 //--------------------------------------------------------------------------------------------------------------
 
-PRECACHE_REGISTER_BEGIN( GLOBAL, EditNav_Precache )
+PRECACHE_REGISTER_BEGIN( SERVERGLOBAL, EditNav_Precache )
 	PRECACHE( GAMESOUND, "Bot.EditSwitchOn" )
 	PRECACHE( GAMESOUND, "EDIT_TOGGLE_PLACE_MODE" )
 	PRECACHE( GAMESOUND, "Bot.EditSwitchOff" )
@@ -4181,97 +4202,17 @@ bool CFuncNavBlocker::CalculateBlocked( bool *pResultByTeam, const Vector &vecMi
   * pathfinding but can be ignored for longer-term queries like computing L4D flow distances and
   * escape routes.
   */
-class CFuncNavObstruction : public CBaseEntity, public INavAvoidanceObstacle
-{
-	DECLARE_DATADESC();
-	DECLARE_CLASS( CFuncNavObstruction, CBaseEntity );
-
-public:
-	CFuncNavObstruction( void ) : INavAvoidanceObstacle( INavAvoidanceObstacle::Kind::FuncNavObstruction ) { }
-
-	void Spawn_Impl();
-	void UpdateOnRemove_Impl( void );
-
-	void InputEnable( inputdata_t &inputdata );
-	void InputDisable( inputdata_t &inputdata );
-
-	bool IsPotentiallyAbleToObstructNavAreas( void ) const { return true; }		// could we at some future time obstruct nav?
-	float GetNavObstructionHeight( void ) const { return JumpCrouchHeight; }	// height at which to obstruct nav areas
-	bool CanObstructNavAreas( void ) const { return !m_bDisabled; }				// can we obstruct nav right this instant?
-	CBaseEntity *GetObstructingEntity( void ) { return this; }
-	void OnNavMeshLoaded( void )
-	{
-		if ( !m_bDisabled )
-		{
-			ObstructNavAreas();
-		}
-	}
-
-	int DrawDebugTextOverlays_Impl( void );
-
-	bool operator()( CNavArea *area );	// functor that obstructs areas in our extent
-
-private:
-
-	void ObstructNavAreas( void );
-	[[= ks::reflect::Key{ .name = "StartDisabled" } ]] bool m_bDisabled;
-};
 
 //--------------------------------------------------------------------------------------------------------
-// INavAvoidanceObstacle methods: forward to the concrete class (CPhysicsProp or CFuncNavObstruction) according to the Kind
+// INavAvoidanceObstacle methods: dispatch over NavObstacleKinds to the concrete class's M_Impl
 //
-bool INavAvoidanceObstacle::IsPotentiallyAbleToObstructNavAreas( void ) const
-{
-	switch ( m_obstacleKind )
-	{
-	case Kind::PhysicsProp:			return static_cast< const CPhysicsProp * >( this )->IsPotentiallyAbleToObstructNavAreas();
-	case Kind::FuncNavObstruction:	return static_cast< const CFuncNavObstruction * >( this )->IsPotentiallyAbleToObstructNavAreas();
-	}
+bool INavAvoidanceObstacle::IsPotentiallyAbleToObstructNavAreas( void ) const { return NavObstacleKinds::dispatch< ^^INavAvoidanceObstacle::IsPotentiallyAbleToObstructNavAreas_Impl >( this, m_obstacleKind ); }
+float INavAvoidanceObstacle::GetNavObstructionHeight( void ) const { return NavObstacleKinds::dispatch< ^^INavAvoidanceObstacle::GetNavObstructionHeight_Impl >( this, m_obstacleKind ); }
+bool INavAvoidanceObstacle::CanObstructNavAreas( void ) const { return NavObstacleKinds::dispatch< ^^INavAvoidanceObstacle::CanObstructNavAreas_Impl >( this, m_obstacleKind ); }
+CBaseEntity *INavAvoidanceObstacle::GetObstructingEntity( void ) { return NavObstacleKinds::dispatch< ^^INavAvoidanceObstacle::GetObstructingEntity_Impl >( this, m_obstacleKind ); }
+void INavAvoidanceObstacle::OnNavMeshLoaded( void ) { NavObstacleKinds::dispatch< ^^INavAvoidanceObstacle::OnNavMeshLoaded_Impl >( this, m_obstacleKind ); }
 
-	std::unreachable();
-}
-
-float INavAvoidanceObstacle::GetNavObstructionHeight( void ) const
-{
-	switch ( m_obstacleKind )
-	{
-	case Kind::PhysicsProp:			return static_cast< const CPhysicsProp * >( this )->GetNavObstructionHeight();
-	case Kind::FuncNavObstruction:	return static_cast< const CFuncNavObstruction * >( this )->GetNavObstructionHeight();
-	}
-
-	std::unreachable();
-}
-
-bool INavAvoidanceObstacle::CanObstructNavAreas( void ) const
-{
-	switch ( m_obstacleKind )
-	{
-	case Kind::PhysicsProp:			return static_cast< const CPhysicsProp * >( this )->CanObstructNavAreas();
-	case Kind::FuncNavObstruction:	return static_cast< const CFuncNavObstruction * >( this )->CanObstructNavAreas();
-	}
-
-	std::unreachable();
-}
-
-CBaseEntity *INavAvoidanceObstacle::GetObstructingEntity( void )
-{
-	switch ( m_obstacleKind )
-	{
-	case Kind::PhysicsProp:			return static_cast< CPhysicsProp * >( this )->GetObstructingEntity();
-	case Kind::FuncNavObstruction:	return static_cast< CFuncNavObstruction * >( this )->GetObstructingEntity();
-	}
-
-	std::unreachable();
-}
-
-void INavAvoidanceObstacle::OnNavMeshLoaded( void )
-{
-	switch ( m_obstacleKind )
-	{
-	case Kind::PhysicsProp:			static_cast< CPhysicsProp * >( this )->OnNavMeshLoaded();			break;
-	case Kind::FuncNavObstruction:	static_cast< CFuncNavObstruction * >( this )->OnNavMeshLoaded();	break;
-	}
-}
+CFuncNavObstruction::CFuncNavObstruction( void ) : INavAvoidanceObstacle( NavObstacleKinds::kind_of< CFuncNavObstruction > ) { }
 
 //--------------------------------------------------------------------------------------------------------
 IMPLEMENT_REFLECT_DATAMAP( CFuncNavObstruction )
@@ -4355,3 +4296,6 @@ bool CFuncNavObstruction::operator()( CNavArea *area )
 }
 
 //--------------------------------------------------------------------------------------------------------------
+
+
+CFuncNavObstruction::~CFuncNavObstruction() = default;

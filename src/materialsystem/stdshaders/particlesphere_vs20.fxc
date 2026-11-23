@@ -21,7 +21,7 @@ struct VS_INPUT
 struct VS_OUTPUT
 {
     float4 projPos					: POSITION;	
-#if !defined( _X360 ) && !defined( SHADER_MODEL_VS_3_0 )
+#if !defined( SHADER_MODEL_VS_3_0 )
 	float  fog						: FOG;
 #endif
 	float2 vBumpTexCoord			: TEXCOORD0;
@@ -48,7 +48,7 @@ VS_OUTPUT main( const VS_INPUT v )
 
 	o.worldPos_projPosZ = float4( v.vPos.xyz, projPos.z );
 
-#if !defined( _X360 ) && !defined( SHADER_MODEL_VS_3_0 )
+#if !defined( SHADER_MODEL_VS_3_0 )
 	o.fog = CalcFixedFunctionFog( mul4x3( v.vPos, cModel[0] ), g_FogType );
 #endif
 

@@ -8,7 +8,6 @@ import ks.core.basetypes;
 import ks.core.time;
 import ks.core.wchartypes;
 import ks.platform;
-import ks.simd;
 import ks.tier1.byte_reader;
 import ks.tier1.byte_writer;
 import ks.tier1.keyvalues;
@@ -148,7 +147,7 @@ public:
 
 						CFlexAnimationTrack( CChoreoEvent *event );
 						CFlexAnimationTrack( const CFlexAnimationTrack* src );
-	virtual 			~CFlexAnimationTrack( void );
+	~CFlexAnimationTrack( void );
 
 	void				SetEvent( CChoreoEvent *event );
 	CChoreoEvent		*GetEvent( void );
@@ -252,7 +251,7 @@ private:
 //-----------------------------------------------------------------------------
 // Purpose: The generic scene event type
 //-----------------------------------------------------------------------------
-class CChoreoEvent : public ICurveDataAccessor
+class CChoreoEvent
 {
 public:
 	// Type of event this object represents
@@ -353,9 +352,9 @@ public:
 
 	~CChoreoEvent( void );
 
-	// ICurveDataAccessor methods
-	virtual bool	CurveHasEndTime();
-	virtual int		GetDefaultCurveType();
+	// CCurveDataAccessor methods
+	bool			CurveHasEndTime();
+	int				GetDefaultCurveType();
 
 	// Binary serialization
 	void			SaveToBuffer( ks::byte_writer& buf, CChoreoScene *pScene, IChoreoStringPool *pStringPool );
@@ -519,10 +518,10 @@ public:
 
 	bool			IsProcessing( void ) const;
 	bool			HasStopped() const;
-	void			StartProcessing( IChoreoEventCallback *cb, CChoreoScene *scene, float t );
-	void			ContinueProcessing( IChoreoEventCallback *cb, CChoreoScene *scene, float t );
-	void			StopProcessing( IChoreoEventCallback *cb, CChoreoScene *scene, float t );
-	bool			CheckProcessing( IChoreoEventCallback *cb, CChoreoScene *scene, float t );
+	void			StartProcessing( IChoreoEventCallback cb, CChoreoScene *scene, float t );
+	void			ContinueProcessing( IChoreoEventCallback cb, CChoreoScene *scene, float t );
+	void			StopProcessing( IChoreoEventCallback cb, CChoreoScene *scene, float t );
+	bool			CheckProcessing( IChoreoEventCallback cb, CChoreoScene *scene, float t );
 	void			ResetProcessing( void );
 
 	void			SetMixer( CAudioMixer *mixer );

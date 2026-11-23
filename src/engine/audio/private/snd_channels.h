@@ -8,7 +8,6 @@ import ks.math.compressed_vector;
 import ks.math.ssequaternion;
 import ks.math.vector;
 import ks.platform;
-import ks.simd;
 import ks.tier1.keyvalues;
 import ks.tier1.strtools;
 import ks.tier1.text_writer;

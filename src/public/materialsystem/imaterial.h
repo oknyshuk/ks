@@ -6,10 +6,13 @@ import ks.core.vprof;
 import ks.math.compressed_vector;
 import ks.math.vector;
 import ks.platform;
-import ks.simd;
 import ks.tier1.convar;
 import ks.tier1.keyvalues;
 import ks.vstdlib.callqueue;
+import ks.tier1.fixed_pool;
+import ks.tier1.filename_table;
+import ks.math.vector2d;
+import std;
 
 #include "bitmap/imageformat.h"
 #include "materialsystem/imaterialsystem.h"
@@ -129,7 +132,7 @@ enum VertexElement_t
 
 	// Deliberately explicitly numbered so it's a pain in the ass to change, so you read this:
 	// #!#!#NOTE#!#!# update GetVertexElementSize, VertexElementToDeclType and
-	//                CVBAllocTracker (elementTable) when you update this!
+	//                IVBAllocTracker (elementTable) when you update this!
 	VERTEX_ELEMENT_POSITION		= 0,
 	VERTEX_ELEMENT_POSITION4D	= 1,
 	VERTEX_ELEMENT_NORMAL		= 2,
@@ -187,7 +190,7 @@ enum VertexElement_t
 inline void Detect_VertexElement_t_Changes( VertexElement_t element ) // GREPs for VertexElement_t will hit this
 {
 	// Make it harder for someone to change VertexElement_t without noticing that dependent code
-	// (GetVertexElementSize, VertexElementToDeclType, CVBAllocTracker) needs updating
+	// (GetVertexElementSize, VertexElementToDeclType, IVBAllocTracker) needs updating
 	contract_assert( VERTEX_ELEMENT_NUMELEMENTS == 50 );
 	switch ( element )
 	{
@@ -379,7 +382,7 @@ enum MaterialVarFlags_t
 
 	// NOTE: Only add flags here that either should be read from
 	// .vmts or can be set directly from client code. Other, internal
-	// flags should to into the flag enum in IMaterialInternal.h
+	// flags should to into the flag enum in IMaterial.h
 };
 
 
@@ -438,7 +441,24 @@ enum PreviewImageRetVal_t
 //-----------------------------------------------------------------------------
 // material interface
 //-----------------------------------------------------------------------------
-class IMaterial
+struct RenderPassList_t;
+class IShader;
+class IFileList;
+class CBasePerMaterialContextData;
+typedef short StateSnapshot_t;
+
+struct ShaderRenderState_t
+{
+	// These are the same, regardless of whether alpha or color mod is used
+	int				m_Flags;	// Can't shrink this to a short
+	VertexFormat_t	m_VertexFormat;
+	VertexFormat_t	m_VertexUsage;
+
+	// List of all snapshots
+	RenderPassList_t *m_pSnapshots;
+};
+
+class IMaterial : public ks::pooled< IMaterial >
 {
 public:
 	// Get the name of the material.  This is a full path to 
@@ -595,6 +615,222 @@ public:
 	bool			SetTempExcluded( bool bSet, int nExcludedDimensionLimit = 0 );
 
 	int				GetReferenceCount() const;
+
+	// ---- materialsystem-internal interface -------------------------------------------------
+	// A material is either a shader material or, with the "Subrect" shader, a view onto a
+	// rectangle of a material page that renders with the page's shader and state.
+	IMaterial( char const *pMaterialName, const char *pTextureGroupName, KeyValues *pVMTKeyValues );
+	IMaterial( const char *pMaterialName, const char *pTextureGroupName, KeyValues *pVMTKeyValues, KeyValues *pPatchKeyValues, bool bAssumeCreateFromFile );
+	~IMaterial();
+	IMaterial( const IMaterial & ) = delete;
+	IMaterial &operator=( const IMaterial & ) = delete;
+
+	static IMaterial *CreateMaterial( char const *pMaterialName, const char *pTextureGroupName, KeyValues *pKeyValues = nullptr );
+	static void DestroyMaterial( IMaterial *pMaterial );
+	static IMaterial *CreateMaterialSubRect( char const *pMaterialName, const char *pTextureGroupName,
+		KeyValues *pKeyValues = nullptr, KeyValues *pPatchKeyValues = nullptr, bool bAssumeCreateFromFile = false );
+	static void DestroyMaterialSubRect( IMaterial *pMaterial );
+
+	bool IsSubRect() const { return m_bSubRect; }
+
+	// The material's own versions of the calls that game code makes queue-friendly
+	void DecrementReferenceCountImmediate();
+	void DeleteIfUnreferencedImmediate();
+	void RecomputeStateSnapshotsImmediate();
+	void SetMaterialVarFlagImmediate( MaterialVarFlags_t flag, bool on );
+	void AlphaModulateImmediate( float alpha );
+	void ColorModulateImmediate( float r, float g, float b );
+	float GetAlphaModulationImmediate();
+	void GetColorModulationImmediate( float *r, float *g, float *b );
+	bool IsTranslucentImmediate();
+
+	IMaterialVar** GetVars();
+	bool IsPrecached_Inline( ) const;
+	bool IsPrecached( ) const;
+	bool IsPrecachedVars_Inline( ) const;
+	bool IsPrecachedVars( ) const;
+	CBasePerMaterialContextData ** GetContextData( int modulationFlags );
+	bool PrecacheVars_Inline( KeyValues *pKeyValues = nullptr, KeyValues *pPatchKeyValues = nullptr, std::vector< FileNameHandle_t > *pIncludes = nullptr );
+	void Precache_Inline();
+	void Precache();
+	bool PrecacheVars( KeyValues *pKeyValues = nullptr, KeyValues *pPatchKeyValues = nullptr, std::vector< FileNameHandle_t > *pIncludes = nullptr );
+	void ReportVarChanged( IMaterialVar *pVar );
+	uint32 GetChangeID() const;
+	uint32 GetChangeTimestamp() const;
+	void ClearContextData( void );
+	ShaderRenderState_t * GetRenderState();
+	void PrecacheMappingDimensions( );
+	VertexFormat_t GetVertexUsage() const;
+	bool PerformDebugTrace() const;
+	bool IsSuppressed() const;
+	void ToggleSuppression();
+	void ToggleDebugTrace();
+	bool NoDebugOverride() const;
+	bool UseFog( void ) const;
+	bool IsUsingDiffuseBumpedLighting() const;
+	bool IsUsingLightmap() const;
+	bool IsManuallyCreated() const;
+	void DecideShouldReloadFromWhitelist( IFileList *pFilesToReload );
+	void ReloadFromWhitelistIfMarked();
+	void Uncache( bool bPreserveVars = false );
+	void ReloadTextures( void );
+	void SetEnumerationID( int id );
+	bool IsTranslucentInternal( float fAlphaModulation ) const;
+	StateSnapshot_t GetSnapshotId( int modulation, int renderPass );
+	unsigned char* GetInstanceCommandBuffer( int modulation );
+	void DrawMesh( VertexCompressionType_t vertexCompression, bool bIsAlphaModulating, bool bRenderingPreTessPatchMesh );
+	IShader * GetShader() const;
+	void AddMaterialVar( IMaterialVar *pMaterialVar );
+	void FindRepresentativeTexture( void );
+	void SetMinLightmapPageID( int pageID );
+	void SetMaxLightmapPageID( int pageID );
+	int GetMinLightmapPageID( ) const;
+	int GetMaxLightmapPageID( ) const;
+	void SetNeedsWhiteLightmap( bool val );
+	bool GetNeedsWhiteLightmap( ) const;
+	void MarkAsPreloaded( bool bSet );
+	bool IsPreloaded() const;
+	void ArtificialAddRef( void );
+	void ArtificialRelease( void );
+	bool NeedsFixedFunctionFlashlight() const;
+	bool IsUsingVertexID( ) const;
+	void CompactMaterialVars();
+	bool HasQueueFriendlyProxies() const;
+
+private:
+
+	RenderPassList_t * CreateRenderPassList();
+	void DestroyRenderPassList( RenderPassList_t *pPassList );
+	IMaterialVar* GetDummyVariable();
+	void CleanUpShaderParams();
+	void InitializeMaterialProxy( KeyValues* pFallbackKeyValues );
+	void CleanUpMaterialProxy();
+	int FindMaterialVarFlag( char const* pFlagName ) const;
+	void PrintMaterialFlags( int flags, int flagsDefined );
+	bool ParseMaterialFlag( KeyValues* pParseValue, IMaterialVar* pFlagVar,
+		IMaterialVar* pFlagDefinedVar, bool parsingOverrides, int& flagMask, int& overrideMask );
+	bool ShouldSkipVar( KeyValues *pMaterialVar, bool * pWasConditional );
+	int ParseMaterialVars( IShader* pShader, KeyValues& keyValues, 
+		KeyValues* pOverride, bool modelDefault, IMaterialVar** ppVars );
+	KeyValues* InitializeShader( KeyValues &keyValues, KeyValues &patchKeyValues );
+	bool InitializeStateSnapshots();
+	void CleanUpStateSnapshots();
+	void SetupErrorShader();
+	bool IsValidRenderState() const;
+	int GetMaterialVarFlags() const;
+	void SetMaterialVarFlags( int flags, bool on );
+	int GetMaterialVarFlags2() const;
+	void SetMaterialVarFlags2( int flags, bool on );
+	bool UsesUNCFileName() const;
+	bool PrecacheVars_Internal( KeyValues *pKeyValues, KeyValues *pPatchKeyValues, std::vector< FileNameHandle_t > *pIncludes );
+	void Precache_Internal();
+	char const* GetPreviewImageName( );
+	char const* GetPreviewImageFileName( void ) const;
+	IMaterialVar* GetShaderParam( int id );
+	void ParseMaterialVars( KeyValues &keyValues );
+	void SetupMaterialVars( void );
+	IMaterialVar		* GetDummyMaterialVar();
+
+	static ks::fixed_pool s_Allocator;
+	friend class ks::pooled< IMaterial >;
+
+	const bool m_bSubRect = false;
+
+	// Modulation as it will be once the queued calls have run
+	float m_flPendingAlphaModulation = 1.0f;
+	Vector m_vecPendingColorModulation{ 1.0f, 1.0f, 1.0f };
+	void SyncPendingModulation();
+
+	// shader material
+	enum
+	{
+		MATERIAL_NEEDS_WHITE_LIGHTMAP = 0x1,
+		MATERIAL_IS_PRECACHED = 0x2,
+		MATERIAL_VARS_IS_PRECACHED = 0x4,
+		MATERIAL_VALID_RENDERSTATE = 0x8,
+		MATERIAL_IS_MANUALLY_CREATED = 0x10,
+		MATERIAL_USES_UNC_FILENAME = 0x20,
+		MATERIAL_IS_PRELOADED = 0x40,
+		MATERIAL_ARTIFICIAL_REFCOUNT = 0x80,
+	};
+
+	int					m_iEnumerationID;
+	
+	int					m_minLightmapPageID;
+	int					m_maxLightmapPageID;
+
+	unsigned short		m_MappingWidth;
+	unsigned short		m_MappingHeight;
+	
+	IShader				*m_pShader;
+
+	std::string_view	m_Name;					// both in ks::global_symbols()
+	// Any textures created for this material go under this texture group.
+	std::string_view	m_TextureGroupName;
+
+	std::atomic<int>		m_RefCount;
+	unsigned short		m_Flags;
+
+	unsigned char		m_VarCount;
+	unsigned char		m_ProxyCount;
+
+	IMaterialVar**		m_pShaderParams;
+	IMaterialProxy**	m_ppProxies;
+	ShaderRenderState_t m_ShaderRenderState;
+
+	// This remembers filenames of VMTs that we included so we can sv_pure/flush ourselves if any of them need to be reloaded.
+	std::vector< FileNameHandle_t > m_VMTIncludes;
+	bool m_bShouldReloadFromWhitelist;	// Tells us if the material decided it should be reloaded due to sv_pure whitelist changes.
+
+	ITexture	*m_representativeTexture;
+	Vector				m_Reflectivity;
+	uint32				m_ChangeID;
+
+	// Used only by procedural materials; it essentially is an in-memory .VMT file
+	KeyValues			*m_pVMTKeyValues;
+
+#ifdef _DEBUG
+	// Makes it easier to see what's going on
+	char				*m_pDebugName;
+#endif
+
+	// material page rectangle
+	enum
+	{
+		MATERIALSUBRECT_IS_PRECACHED = 0x1,
+		MATERIALSUBRECT_VARS_IS_PRECACHED = 0x2,
+		MATERIALSUBRECT_IS_MANUALLY_CREATED = 0x4,	
+		MATERIALSUBRECT_USES_UNC_FILENAME = 0x20,
+		MATERIALSUBRECT_IS_PRELOADED = 0x40,
+		MATERIALSUBRECT_ARTIFICIAL_REFCOUNT = 0x80,
+	};
+
+
+	IMaterial			*m_pMaterialPage;
+	IMaterial			*m_pModelMaterialPage;
+
+	int							m_iEnumID;
+
+	std::string_view			m_symName;					// both in ks::global_symbols()
+	std::string_view			m_symTextureGroupName;
+
+	Vector2D					m_vecOffset;
+	Vector2D					m_vecScale;
+	Vector2D					m_vecSize;
+
+	short						m_nRefCount;
+
+	unsigned int				m_fLocal;					// Local flags - precached etc...
+
+	std::vector< IMaterialVar* >	m_aMaterialVars;
+
+	// Used only by procedural materials; it essentially is an in-memory .VMT file
+	KeyValues					*m_pSubRectVMTKeyValues;
+
+#ifdef _DEBUG
+	// Makes it easier to see what's going on
+	char*						m_pSubRectDebugName;
+#endif
 };
 
 

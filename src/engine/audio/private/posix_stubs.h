@@ -10,7 +10,6 @@ import ks.core.types;
 import ks.core.vprof;
 import ks.core.wchartypes;
 import ks.platform;
-import ks.simd;
 import std;
 
 inline constexpr int DSBCAPS_LOCSOFTWARE = 0;

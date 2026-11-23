@@ -4,9 +4,9 @@
 // main precompiled header for client files
 
 import std;
+import std.compat;
 import ks.core.dbg;
 import ks.platform;
-import ks.simd;
 import ks.tier1.keyvalues;
 import ks.tier1.strtools;
 import ks.tier1.text_writer;

@@ -3,10 +3,6 @@
 // Copyright (c) 1996-2009 Valve Corporation
 
 module;
-#include <math.h>
-#include <stdio.h>
-#include <stdlib.h>
-#include <string.h>
 #include "eiface.h"
 #include "networkvar.h"
 #include "reflect.h"
@@ -15,9 +11,6 @@ module;
 #include "studio.h"
 #include "vphysics_interface.h"
 #include "baseentity.h"
-#include "entity_dispatch.h"
-#include "entity_dispatch_list.h"
-#include "entity_kinds_dump.h"
 #include "reflect_datamap.h"
 #include "reflect_sendtable.h"
 #include "shareddefs.h"
@@ -35,6 +28,7 @@ module;
 module ks.server;
 
 import std;
+import std.compat;
 import ks.core.basetypes;
 import ks.core.dbg;
 import ks.math.compressed_vector;
@@ -42,22 +36,39 @@ import ks.math.mathlib;
 import ks.math.ssemath;
 import ks.math.vector;
 import ks.platform;
-import ks.simd;
 import ks.tier1.interfaces;
 import ks.tier1.reflect_wirevar;
 import ks.tier1.strtools;
-import :fish;
-import :vscript;
-import :sharedvar;
-import :baseentity;
+import :shared_defs;
+import :game_system;
+import :entity_handle;
+import :entity_io;
+import :physics;
+import :animating;
+import :flex;
+import :combat_character;
+import :breakable;
+import :brush;
+import :env;
+import :effects;
+import :tempent;
+import :logic;
 import :player;
-import :nav_4;
-import :entity_dispatch;
-import :entity_kind;
-import :entity_2;
+import :gamerules;
+import :nav;
+import :vscript_glue;
+import :weapon_info;
+import :entity_list;
+import :props;
+import :triggers;
+import :entity;
+import :sharedvar;
+import :sound;
+import :reflect_fields;
+import :phys_objects;
 import ks.game.shareddefs;
 import :cstrike15.bot.bot;
-import :entityutil;
+import :functors;
 import ks.game.gamemovement;
 import ks.game.mapentities_shared;
 import ks.core.platform;
@@ -68,13 +79,16 @@ import ks.tier1.createinterface;
 import ks.tier1.registry;
 import ks.tier1.exprevaluator;
 import ks.tier1.iconvar;
-import :cstrike15.cs_player;
-import :cstrike15.cs_team;
+import :cstrike15.weapons;
+import :cstrike15.gamerules;
+import :cstrike15.nav;
+import :cstrike15.player;
+import :cstrike15.stats;
 import :cstrike15.bot.cs_bot;
-import :cstrike15.cs_player_2;
-import :cstrike15.cs_playeranimstate;
 import :cstrike15.hostage.cs_simple_hostage;
 import :econ.econ_item_schema_minimal;
+import :buttons_ents;
+import :entity_kinds;
 
 class CBaseEntity;
 class CTakeDamageInfo;
@@ -196,7 +210,7 @@ bool CBaseButton::KeyValue_Impl( const char *szKeyName, const char *szValue )
 // Purpose: Locks the button. If locked, the button will play the locked sound
 //			when the player tries to use it.
 //-----------------------------------------------------------------------------
-void CBaseButton::Lock()
+void CBaseButton::Lock_Impl()
 {
 	m_bLocked = true;
 }
@@ -204,7 +218,7 @@ void CBaseButton::Lock()
 //-----------------------------------------------------------------------------
 // Purpose: Unlocks the button, making it able to be pressed again.
 //-----------------------------------------------------------------------------
-void CBaseButton::Unlock()
+void CBaseButton::Unlock_Impl()
 {
 	m_bLocked = false;
 }
@@ -1171,9 +1185,9 @@ void CMomentaryRotButton::InputEnableUpdateTarget( inputdata_t &inputdata )
 // Purpose: Locks the button. If locked, the button will play the locked sound
 //			when the player tries to use it.
 //-----------------------------------------------------------------------------
-void CMomentaryRotButton::Lock()
+void CMomentaryRotButton::Lock_Impl()
 {
-	BaseClass::Lock();
+	BaseClass::Lock_Impl();
 
 	SetLocalAngularVelocity( vec3_angle );
 	SetMoveDoneTime( -1 );
@@ -1186,9 +1200,9 @@ void CMomentaryRotButton::Lock()
 //-----------------------------------------------------------------------------
 // Purpose: Unlocks the button, making it able to be pressed again.
 //-----------------------------------------------------------------------------
-void CMomentaryRotButton::Unlock()
+void CMomentaryRotButton::Unlock_Impl()
 {
-	BaseClass::Unlock();
+	BaseClass::Unlock_Impl();
 
 	SetMoveDone( &CMomentaryRotButton::ReturnMoveDone );
 
@@ -1517,7 +1531,7 @@ void CMomentaryRotButton::InputDisable( inputdata_t &inputdata )
 //-----------------------------------------------------------------------------
 // Purpose: Start the spawner
 //-----------------------------------------------------------------------------
-void CMomentaryRotButton::Enable( void )
+void CMomentaryRotButton::Enable_Impl( void )
 {
 	m_bDisabled = false;
 }
@@ -1525,7 +1539,7 @@ void CMomentaryRotButton::Enable( void )
 //-----------------------------------------------------------------------------
 // Purpose: Stop the spawner
 //-----------------------------------------------------------------------------
-void CMomentaryRotButton::Disable( void )
+void CMomentaryRotButton::Disable_Impl( void )
 {
 	m_bDisabled = true;
 }
@@ -1850,6 +1864,23 @@ void CBaseEntityOutput::FireOutput(variant_t Value, CBaseEntity *pActivator, CBa
 // Input  : pActivator - 
 //			pCaller - 
 //-----------------------------------------------------------------------------
+COutputEvent::COutputEvent() noexcept = default;
+COutputEvent::~COutputEvent() = default;
+
+template< class Type, fieldtype_t fieldType > CEntityOutputTemplate< Type, fieldType >::CEntityOutputTemplate() = default;
+template< class Type, fieldtype_t fieldType > CEntityOutputTemplate< Type, fieldType >::~CEntityOutputTemplate() = default;
+CEntityOutputTemplate< Vector, FIELD_VECTOR >::CEntityOutputTemplate() = default;
+CEntityOutputTemplate< Vector, FIELD_VECTOR >::~CEntityOutputTemplate() = default;
+CEntityOutputTemplate< Vector, FIELD_POSITION_VECTOR >::CEntityOutputTemplate() = default;
+CEntityOutputTemplate< Vector, FIELD_POSITION_VECTOR >::~CEntityOutputTemplate() = default;
+
+template class CEntityOutputTemplate<variant_t,FIELD_INPUT>;
+template class CEntityOutputTemplate<int,FIELD_INTEGER>;
+template class CEntityOutputTemplate<float,FIELD_FLOAT>;
+template class CEntityOutputTemplate<string_t,FIELD_STRING>;
+template class CEntityOutputTemplate<EHANDLE,FIELD_EHANDLE>;
+template class CEntityOutputTemplate<color32,FIELD_COLOR32>;
+
 void COutputEvent::FireOutput(CBaseEntity *pActivator, CBaseEntity *pCaller, float fDelay)
 {
 	variant_t Val;
@@ -1934,17 +1965,14 @@ void CBaseEntityOutput::DeleteAllElements( void )
 
 /// EVENTS save/restore parsing wrapper
 
-class CEventsSaveDataOps : public ISaveRestoreOps
+static bool EventsSaveDataOps_Parse( const SaveRestoreFieldInfo_t &fieldInfo, char const* szValue )
 {
-	virtual bool Parse( const SaveRestoreFieldInfo_t &fieldInfo, char const* szValue )
-	{
-		CBaseEntityOutput *ev = (CBaseEntityOutput*)fieldInfo.pField;
-		ev->ParseEventAction( szValue );
-		return true;
-	}
-};
+	CBaseEntityOutput *ev = (CBaseEntityOutput*)fieldInfo.pField;
+	ev->ParseEventAction( szValue );
+	return true;
+}
 
-CEventsSaveDataOps g_EventsSaveDataOps;
+ISaveRestoreOps g_EventsSaveDataOps{ EventsSaveDataOps_Parse };
 ISaveRestoreOps *eventFuncs = &g_EventsSaveDataOps;
 
 //-----------------------------------------------------------------------------
@@ -2050,11 +2078,6 @@ CEventQueue::~CEventQueue()
 }
 
 // Robin: Left here for backwards compatability.
-class CEventQueueSaveLoadProxy : public CLogicalEntity
-{
-	DECLARE_CLASS( CEventQueueSaveLoadProxy, CLogicalEntity );
-
-};
 
 LINK_ENTITY_TO_CLASS(event_queue_saveload_proxy, CEventQueueSaveLoadProxy);
 
@@ -3253,7 +3276,7 @@ void Host_Say( edict_t *pEdict, const CCommand &args, bool teamonly )
 	}
 }
 
-PRECACHE_REGISTER_BEGIN( GLOBAL, ClientPrecache )
+PRECACHE_REGISTER_BEGIN( SERVERGLOBAL, ClientPrecache )
 	// Precache cable textures.
 	PRECACHE( MODEL, "cable/phonecable.vmt" )
 	PRECACHE( MODEL, "cable/phonecable_red.vmt" )
@@ -3498,14 +3521,6 @@ void ConsoleKillTarget( CBasePlayer *pPlayer, const char *name )
 //-----------------------------------------------------------------------------
 // Purpose: 
 //-----------------------------------------------------------------------------
-class CPointClientCommand : public CPointEntity
-{
-public:
-	DECLARE_CLASS( CPointClientCommand, CPointEntity );
-	DECLARE_DATADESC();
-
-	[[= ks::reflect::Input{ .name = "Command", .type = FIELD_STRING } ]] void InputCommand( inputdata_t& inputdata );
-};
 
 void CPointClientCommand::InputCommand( inputdata_t& inputdata )
 {
@@ -3540,13 +3555,6 @@ LINK_ENTITY_TO_CLASS( point_clientcommand, CPointClientCommand );
 //-----------------------------------------------------------------------------
 // Purpose: 
 //-----------------------------------------------------------------------------
-class CPointServerCommand : public CPointEntity
-{
-public:
-	DECLARE_CLASS( CPointServerCommand, CPointEntity );
-	DECLARE_DATADESC();
-	[[= ks::reflect::Input{ .name = "Command", .type = FIELD_STRING } ]] void InputCommand( inputdata_t& inputdata );
-};
 
 //-----------------------------------------------------------------------------
 // Purpose: 
@@ -3588,13 +3596,6 @@ LINK_ENTITY_TO_CLASS( point_servercommand, CPointServerCommand );
 //-----------------------------------------------------------------------------
 // Purpose: 
 //-----------------------------------------------------------------------------
-class CPointBroadcastClientCommand : public CPointEntity
-{
-public:
-	DECLARE_CLASS( CPointBroadcastClientCommand, CPointEntity );
-	DECLARE_DATADESC();
-	[[= ks::reflect::Input{ .name = "Command", .type = FIELD_STRING } ]] void InputCommand( inputdata_t& inputdata );
-};
 
 //-----------------------------------------------------------------------------
 // Purpose: 
@@ -4000,35 +4001,6 @@ void CC_Player_Use( const CCommand &args )
 	}
 }
 static ConCommand use(side_registry(), "use", CC_Player_Use, "Use a particular weapon\t\nArguments: <weapon_name>", FCVAR_GAMEDLL_FOR_REMOTE_CLIENTS );
-
-class SimplePhysicsTraceFilter : public IPhysicsTraceFilter
-{
-	CBaseEntity *m_pEntity;
-	int m_mask;
-
-public:
-	SimplePhysicsTraceFilter( CBaseEntity *pEntity, int mask )
-	{
-		m_pEntity = pEntity;
-		m_mask = mask;
-	}
-
-	virtual bool ShouldHitObject( IPhysicsObject *pObject, int contentsMask )
-	{
-		if ( m_pEntity->VPhysicsGetObject() == pObject )
-			return false;
-
-		if ( (m_mask & contentsMask) == 0 )
-			return false;
-
-		return true;
-	}
-
-	virtual PhysicsTraceType_t	GetTraceType() const
-	{
-		return VPHYSICS_TRACE_STATIC_AND_MOVING;
-	}
-};
 
 //------------------------------------------------------------------------------
 // A small wrapper around SV_Move that never clips against the supplied entity.
@@ -4712,3 +4684,9 @@ void ClientCommand( CBasePlayer *pPlayer, const CCommand &args )
 		}
 	}
 }
+
+
+CEventQueueSaveLoadProxy::~CEventQueueSaveLoadProxy() = default;
+CPointClientCommand::~CPointClientCommand() = default;
+CPointServerCommand::~CPointServerCommand() = default;
+CPointBroadcastClientCommand::~CPointBroadcastClientCommand() = default;

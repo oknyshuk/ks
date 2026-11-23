@@ -4,10 +4,10 @@
 // Purpose: Cloaking shader for Spy in TF2 (and probably many other things to come)
 
 import ks.platform;
-import ks.simd;
 #include "BaseVSShader.h"
 import std;
 #include "cloak_dx9_helper.h"
+#include "shader_classes.h"
 
 DEFINE_FALLBACK_SHADER( Cloak, Cloak_DX90 )
 
@@ -44,7 +44,7 @@ BEGIN_VS_SHADER( Cloak_DX90, "Help for Cloak" )
 	END_SHADER_PARAMS
 // FIXME: doesn't support Fresnel!
 
-	void SetupVars( Cloak_DX9_Vars_t& info )
+	void CShader::SetupVars( Cloak_DX9_Vars_t& info )
 	{
 		info.m_nBaseTexture = BASETEXTURE;
 		info.m_nRefractAmount = REFRACTAMOUNT;
@@ -72,7 +72,7 @@ BEGIN_VS_SHADER( Cloak_DX90, "Help for Cloak" )
 		info.m_nRimMask = RIMMASK;
 	}
 
-	bool NeedsPowerOfTwoFrameBufferTexture( IMaterialVar **params, bool bCheckSpecificToThisFrame ) const 
+	bool CShader::NeedsPowerOfTwoFrameBufferTexture_Impl( IMaterialVar **params, bool bCheckSpecificToThisFrame ) const 
 	{ 
 		if ( bCheckSpecificToThisFrame == false ) // For setting model flag at load time
 			return true;
@@ -82,7 +82,7 @@ BEGIN_VS_SHADER( Cloak_DX90, "Help for Cloak" )
 			return false;
 	}
 
-	bool IsTranslucent( IMaterialVar **params ) const
+	bool CShader::IsTranslucent_Impl( IMaterialVar **params ) const
 	{
 		if ( ( params[CLOAKFACTOR]->GetFloatValue() > 0.0f ) && ( params[CLOAKFACTOR]->GetFloatValue() < 1.0f ) ) // Per-frame check
 			return true;

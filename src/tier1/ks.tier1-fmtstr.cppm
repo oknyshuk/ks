@@ -10,7 +10,6 @@ import ks.core.dbg;
 import ks.core.types;
 import ks.core.wchartypes;
 import ks.platform;
-import ks.simd;
 export import ks.tier1.strtools;
 
 export extern "C++" {

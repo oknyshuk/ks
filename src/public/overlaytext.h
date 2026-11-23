@@ -7,7 +7,6 @@ import ks.core.types;
 import ks.math.compressed_vector;
 import ks.math.vector;
 import ks.platform;
-import ks.simd;
 
 class  OverlayText_t
 {

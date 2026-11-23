@@ -77,7 +77,7 @@ struct VS_OUTPUT
 {
 	#ifndef PIXELSHADER
 		float4 projPos					: POSITION;	
-		#if !defined( _X360 ) && !defined( SHADER_MODEL_VS_3_0 )
+		#if !defined( SHADER_MODEL_VS_3_0 )
 			float  fog						: FOG;
 		#endif
 	#endif

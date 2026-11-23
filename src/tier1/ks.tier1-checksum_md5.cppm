@@ -7,7 +7,6 @@ export module ks.tier1.checksum_md5;
 import std;
 import ks.core.vprof;
 import ks.platform;
-import ks.simd;
 
 export extern "C++" {
 

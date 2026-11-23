@@ -1,7 +1,9 @@
 // SPDX-License-Identifier: LicenseRef-Valve-Source-1-SDK
 // Copyright (c) 1996-2005 Valve Corporation
 
-#include "basefilesystem.h"
+#include "filesystem_impl.h"
+#include "packfile.h"
+#include "ifilelist.h"
 import std;
 import ks.core.dbg;
 import ks.core.platform;
@@ -17,7 +19,7 @@ import ks.tier1.strtools;
 // CFileTracker.
 //-----------------------------------------------------------------------------
 
-CFileTracker::CFileTracker( CBaseFileSystem *pFileSystem )
+CFileTracker::CFileTracker( IFileSystem *pFileSystem )
 {
 	m_pFileSystem = pFileSystem;
 }
@@ -606,7 +608,7 @@ bool CFileTracker2::BlockUntilMD5RequestComplete( int iRequest, MD5Value_t *pMd5
 
 
 // CFileTracker2 will replace most of CFileTracker soon
-CFileTracker2::CFileTracker2( CBaseFileSystem *pFileSystem )
+CFileTracker2::CFileTracker2( IFileSystem *pFileSystem )
 {
 	m_pFileSystem = pFileSystem;
 	m_cMissedReads = 0;

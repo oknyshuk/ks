@@ -8,7 +8,6 @@ import std;
 import ks.math.mathlib;
 import ks.math.vmatrix;
 import ks.platform;
-import ks.simd;
 export import ks.tier1.utlvector;
 
 export extern "C++" {

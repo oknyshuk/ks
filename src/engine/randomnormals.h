@@ -8,7 +8,6 @@ import std;
 import ks.math.compressed_vector;
 import ks.math.vector;
 import ks.platform;
-import ks.simd;
 
 inline constexpr auto NUMRANDOMNORMALS = 162;
 

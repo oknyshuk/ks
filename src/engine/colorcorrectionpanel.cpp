@@ -6,7 +6,6 @@
 import std;
 import ks.core.dbg;
 import ks.platform;
-import ks.simd;
 import ks.tier1.convar;
 import ks.tier1.iconvar;
 import ks.tier1.interfaces;
@@ -38,48 +37,33 @@ ConVar mat_colcorrection_editor( "mat_colcorrection_editor", "0" );
 // Main interface to the performance tools 
 //-----------------------------------------------------------------------------
 
-class CColorCorrectionTools : public IColorCorrectionTools
-{
-public:
-	void		Init( void );
-	void		Shutdown( void );
-
-	bool		ShouldPause() const;
-
-	void		GrabPreColorCorrectedFrame( int x, int y, int width, int height );
-	void		UpdateColorCorrection( );
-
-	void		SetFinalOperation( IColorOperation *pOp );
-};
-
-#include "facade/icolorcorrectiontools.inl"
 
 
-static CColorCorrectionTools g_ColorCorrectionTools;
+static IColorCorrectionTools g_ColorCorrectionTools;
 IColorCorrectionTools *colorcorrectiontools = &g_ColorCorrectionTools;
 
-void CColorCorrectionTools::Init( void )
+void IColorCorrectionTools::Init( void )
 {
 }
 
-void CColorCorrectionTools::Shutdown( void )
+void IColorCorrectionTools::Shutdown( void )
 {
 }
 
-bool CColorCorrectionTools::ShouldPause() const
+bool IColorCorrectionTools::ShouldPause() const
 {
 	return false;
 }
 
-void CColorCorrectionTools::GrabPreColorCorrectedFrame( int x, int y, int width, int height )
+void IColorCorrectionTools::GrabPreColorCorrectedFrame( int x, int y, int width, int height )
 {
 }
 
-void CColorCorrectionTools::UpdateColorCorrection( )
+void IColorCorrectionTools::UpdateColorCorrection( )
 {
 }
 
-void CColorCorrectionTools::SetFinalOperation( IColorOperation *pOp )
+void IColorCorrectionTools::SetFinalOperation( IColorOperation *pOp )
 {
 }
 

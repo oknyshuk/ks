@@ -9,8 +9,11 @@ import std;
 import ks.core.basetypes;
 import ks.core.types;
 import ks.platform;
-import ks.simd;
+import ks.tier1.byte_writer;
 #include "demofile/demoformat.h"
+#include "filesystem.h"
+
+struct CDemoPlaybackParameters_t;
 
 //-----------------------------------------------------------------------------
 struct DemoBufferInitParams_t
@@ -45,43 +48,86 @@ struct MemoryDemoBufferInitParams_t : public DemoBufferInitParams_t
 class IDemoBuffer
 {
 public:
-	bool				Init( DemoBufferInitParams_t const& params );
+	IDemoBuffer() = default;
+	IDemoBuffer( const IDemoBuffer & ) = delete;
+	IDemoBuffer &operator=( const IDemoBuffer & ) = delete;
+	~IDemoBuffer();
 
-	void				NotifySignonComplete();
+	bool Init( DemoBufferInitParams_t const& params );
 
-	bool				IsInitialized() const;
-	bool				IsValid() const;
+	void NotifySignonComplete();
 
-	void				WriteHeader( const void *pData, int nSize );
+	void WriteHeader( void const *pData, int nSize );
 
 	void				NotifyBeginFrame();
 	void				NotifyEndFrame();
 
+	void				PutChar( char c );
+	void				PutUnsignedChar( unsigned char uc );
+	void				PutInt( int i );
+
+	void				WriteTick( int nTick );
+
+	char				GetChar();
+	unsigned char		GetUnsignedChar();
+	int					GetInt();
+
+	void				Get( void* pMem, int size );
+
+	void				Put( const void* pMem, int size );
+
+	bool				IsValid() const;
+	bool				IsInitialized() const;
+
 	// Change where I'm writing (put)/reading (get)
 	void				SeekPut( bool bAbsolute, int offset );
+
 	void				SeekGet( bool bAbsolute, int offset );
 
 	// Where am I writing (put)/reading (get)?
 	int					TellPut( ) const;
 	int					TellGet( ) const;
 
-	// What's the most I've ever written?
 	int					TellMaxPut( ) const;
-
-	char				GetChar( );
-	unsigned char		GetUnsignedChar( );
-	int					GetInt( );
-	void				Get( void* pMem, int size );
-
-	void				PutChar( char c );
-	void				PutUnsignedChar( unsigned char uc );
-	void				PutInt( int i );
-	void				Put( const void* pMem, int size );
-
-	void				WriteTick( int nTick );
 
 	void				UpdateStartTick( int& nStartTick ) const;
 	void				DumpToFile( char const* pFilename, const demoheader_t &header ) const;
+
+public:
+	static constexpr int		READ_CHUNK_SIZE = 1024 * 1024;
+
+	bool IsWritable() const;
+
+	void Close();
+
+	bool FlushPending( int nBytes );
+
+	bool GetRaw( void *pMem, int size );
+
+#ifndef DEDICATED
+	void GetDecoded( void *pMem, int size );
+#endif
+
+	FileHandle_t m_hFile = FILESYSTEM_INVALID_HANDLE;
+	bool m_bReadOnly = false;
+	bool m_bGetFailed = false;
+	bool m_bPutFailed = false;
+
+	// playback: file window
+	int m_nGet = 0;
+	int m_nMaxPut = 0;
+	int m_nWindowStart = 0;
+	std::vector< std::byte > m_window;
+
+	// recording: bytes not yet committed; m_nOffset is the file position of the first of them
+	ks::byte_writer m_pending;
+	int m_nPut = 0;
+	int m_nOffset = 0;
+	int m_nPendingCapacity = 16 * 1024;
+
+	std::vector< std::byte > m_decoded;
+	int m_nDecodedOffset = -1;
+	CDemoPlaybackParameters_t const *m_pPlaybackParams = nullptr;
 };
 
 IDemoBuffer *CreateDemoBuffer( bool bMemoryBuffer, const DemoBufferInitParams_t &params );

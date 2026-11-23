@@ -23,7 +23,6 @@ export module ks.math.vmatrix;
 import std;
 import ks.core.numeric;
 import ks.platform;
-import ks.simd;
 export import ks.math.vplane;
 export import ks.math.vector4d;
 export import ks.math.mathlib;

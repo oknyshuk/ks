@@ -6,7 +6,6 @@ import ks.math.compressed_vector;
 import ks.math.mathlib;
 import ks.math.vector;
 import ks.platform;
-import ks.simd;
 import ks.tier1.bitbuf;
 import ks.tier1.convar;
 import ks.tier1.iconvar;
@@ -89,8 +88,8 @@ import std;
 
 extern IVEngineClient *engineClient;
 
-extern CNetworkStringTableContainer *networkStringTableContainerClient;
-extern CNetworkStringTableContainer *networkStringTableContainerServer;
+extern INetworkStringTableContainer *networkStringTableContainerClient;
+extern INetworkStringTableContainer *networkStringTableContainerServer;
 
 static ConVar cl_allowupload ( "cl_allowupload", "1", FCVAR_ARCHIVE, "Client uploads customization files" );
 static ConVar cl_voice_filter( "cl_voice_filter", "", 0, "Filter voice by name substring" ); // filter incoming voice data
@@ -98,7 +97,7 @@ ConVar cl_voice_hltv_buffer_time("cl_voice_hltv_buffer_time", "0.3", 0, "Amount 
 ConVar cl_voice_buffer_time("cl_voice_buffer_time", "0.04", 0, "Amount of time between receiving voice data and playing the audio");
 extern ConCommand quit;
 
-void CClientState::ConnectionClosing( const char * reason )
+void CClientState::game_ConnectionClosing( const char * reason )
 {
 	// if connected, shut down host
 	if ( m_nSignonState > SIGNONSTATE_NONE )
@@ -123,7 +122,7 @@ void CClientState::ConnectionClosing( const char * reason )
 }
 
 
-void CClientState::ConnectionCrashed( const char * reason )
+void CClientState::game_ConnectionCrashed( const char * reason )
 {
 	// if connected, shut down host
 	if ( m_nSignonState > SIGNONSTATE_NONE )
@@ -141,7 +140,7 @@ void CClientState::ConnectionCrashed( const char * reason )
 }
 
 
-void CClientState::FileRequested(const char *fileName, unsigned int transferID, bool isReplayDemoFile )
+void CClientState::game_FileRequested(const char *fileName, unsigned int transferID, bool isReplayDemoFile )
 {
 	ConMsg( "File '%s' requested from server %s.\n", fileName, m_NetChannel->GetAddress() );
 
@@ -156,20 +155,20 @@ void CClientState::FileRequested(const char *fileName, unsigned int transferID, 
 	m_NetChannel->SendFile( fileName, transferID, isReplayDemoFile );
 }
 
-void CClientState::FileReceived( const char * fileName, unsigned int transferID, bool isReplayDemoFile )
+void CClientState::game_FileReceived( const char * fileName, unsigned int transferID, bool isReplayDemoFile )
 {
 	// check if the client donwload manager requested this file
 	CL_FileReceived( fileName, transferID, isReplayDemoFile );
 }
 
-void CClientState::FileDenied(const char *fileName, unsigned int transferID, bool isReplayDemoFile )
+void CClientState::game_FileDenied(const char *fileName, unsigned int transferID, bool isReplayDemoFile )
 {
 	// check if the file download manager requested that file
 	CL_FileDenied( fileName, transferID, isReplayDemoFile );
 }
 
 
-void CClientState::PacketStart( int incoming_sequence, int outgoing_acknowledged	)
+void CClientState::game_PacketStart( int incoming_sequence, int outgoing_acknowledged	)
 {
 	// Ack'd incoming messages.
 	m_nCurrentSequence = incoming_sequence;
@@ -177,7 +176,7 @@ void CClientState::PacketStart( int incoming_sequence, int outgoing_acknowledged
 }
 
 
-void CClientState::PacketEnd()
+void CClientState::game_PacketEnd()
 {
 	//
 	// we don't know if it is ok to save a demo message until
@@ -212,9 +211,9 @@ void CClientState::PacketEnd()
 	demoaction->DispatchEvents();
 }
 
-void CClientState::Disconnect( bool bShowMainMenu )
+void CClientState::game_Disconnect( bool bShowMainMenu )
 {
-	CBaseClientState::DisconnectBase( bShowMainMenu );
+	CClientState::DisconnectBase( bShowMainMenu );
 
 	if ( m_bSplitScreenUser )
 		return;
@@ -262,7 +261,7 @@ void CClientState::Disconnect( bool bShowMainMenu )
 
 static bool s_bClientWaitingForHltvReplayTick = false;
 
-bool CClientState::NETMsg_Tick( const ks::net::CNETMsg_Tick& msg )
+bool CClientState::game_NETMsg_Tick( const ks::net::CNETMsg_Tick& msg )
 {
 	if ( g_ClientDLL )
 	{
@@ -323,20 +322,17 @@ bool CClientState::NETMsg_Tick( const ks::net::CNETMsg_Tick& msg )
 	return true;
 }
 
-bool CClientState::NETMsg_StringCmd( const ks::net::CNETMsg_StringCmd& msg )
+bool CClientState::game_NETMsg_StringCmd( const ks::net::CNETMsg_StringCmd& msg )
 {
-	// Even though this is just forwarding to the base class, do not remove this function.
-	// There are multiple implementations of CClientState and the one in cl_null.cpp
-	// stubs this function out as a simple 'return true;'.
-	return BaseClass::NETMsg_StringCmdBase( msg );
+	return CClientState::NETMsg_StringCmdBase( msg );
 }
 
-bool CClientState::SVCMsg_ServerInfo( const ks::net::CSVCMsg_ServerInfo& msg )
+bool CClientState::game_SVCMsg_ServerInfo( const ks::net::CSVCMsg_ServerInfo& msg )
 {
 	// Reset client state
 	CL_ClearState();
 
-	if ( !CBaseClientState::SVCMsg_ServerInfoBase( msg ) )
+	if ( !CClientState::SVCMsg_ServerInfoBase( msg ) )
 	{
 		Disconnect(true);
 		return false;
@@ -399,7 +395,7 @@ bool CClientState::SVCMsg_ServerInfo( const ks::net::CSVCMsg_ServerInfo& msg )
 	return true;
 }
 
-bool CClientState::SVCMsg_ClassInfo( const ks::net::CSVCMsg_ClassInfo& msg )
+bool CClientState::game_SVCMsg_ClassInfo( const ks::net::CSVCMsg_ClassInfo& msg )
 {
 	if ( msg.create_on_client )
 	{
@@ -420,7 +416,7 @@ bool CClientState::SVCMsg_ClassInfo( const ks::net::CSVCMsg_ClassInfo& msg )
 	}
 	else
 	{
-		CBaseClientState::SVCMsg_ClassInfoBase( msg );
+		CClientState::SVCMsg_ClassInfoBase( msg );
 	}
 	
 	bool bAllowMismatches = ( g_pClientDemoPlayer && g_pClientDemoPlayer->IsPlayingBack() );
@@ -438,14 +434,14 @@ bool CClientState::SVCMsg_ClassInfo( const ks::net::CSVCMsg_ClassInfo& msg )
 	return true;
 }
 
-bool CClientState::SVCMsg_SetPause( const ks::net::CSVCMsg_SetPause& msg )
+bool CClientState::game_SVCMsg_SetPause( const ks::net::CSVCMsg_SetPause& msg )
 {
-	CBaseClientState::SVCMsg_SetPauseBase( msg );
+	CClientState::SVCMsg_SetPauseBase( msg );
 
 	return true;
 }
 
-bool CClientState::SVCMsg_VoiceInit( const ks::net::CSVCMsg_VoiceInit& msg )
+bool CClientState::game_SVCMsg_VoiceInit( const ks::net::CSVCMsg_VoiceInit& msg )
 {
 	if( msg.codec->size() == 0 )
 	{
@@ -461,7 +457,7 @@ bool CClientState::SVCMsg_VoiceInit( const ks::net::CSVCMsg_VoiceInit& msg )
 
 ConVar voice_debugfeedback( "voice_debugfeedback", "0" );
 
-bool CClientState::SVCMsg_VoiceData( const ks::net::CSVCMsg_VoiceData &msg )
+bool CClientState::game_SVCMsg_VoiceData( const ks::net::CSVCMsg_VoiceData &msg )
 {
 
 	if ( voice_debugfeedback.GetBool() )
@@ -530,7 +526,7 @@ bool CClientState::SVCMsg_VoiceData( const ks::net::CSVCMsg_VoiceData &msg )
 	return true;
 };
 
-bool CClientState::SVCMsg_Prefetch( const ks::net::CSVCMsg_Prefetch& msg )
+bool CClientState::game_SVCMsg_Prefetch( const ks::net::CSVCMsg_Prefetch& msg )
 {
 	char const *soundname = GetBaseLocalClient().GetSoundName( msg.sound_index );
 	if ( soundname && soundname [ 0 ] )
@@ -540,7 +536,7 @@ bool CClientState::SVCMsg_Prefetch( const ks::net::CSVCMsg_Prefetch& msg )
 	return true;
 }
 
-bool CClientState::SVCMsg_Sounds( const ks::net::CSVCMsg_Sounds& msg )
+bool CClientState::game_SVCMsg_Sounds( const ks::net::CSVCMsg_Sounds& msg )
 {
 	SoundInfo_t defaultSound;
 
@@ -573,7 +569,7 @@ bool CClientState::SVCMsg_Sounds( const ks::net::CSVCMsg_Sounds& msg )
 	return true;
 }
 
-bool CClientState::SVCMsg_FixAngle( const ks::net::CSVCMsg_FixAngle &msg )
+bool CClientState::game_SVCMsg_FixAngle( const ks::net::CSVCMsg_FixAngle &msg )
 {
 	const ks::net::CMsgQAngle& angle = msg.angle;
 	QAngle qangle( angle.x, angle.y, angle.z );
@@ -607,7 +603,7 @@ bool CClientState::SVCMsg_FixAngle( const ks::net::CSVCMsg_FixAngle &msg )
 	return true;
 }
 
-bool CClientState::SVCMsg_CrosshairAngle( const ks::net::CSVCMsg_CrosshairAngle& msg )
+bool CClientState::game_SVCMsg_CrosshairAngle( const ks::net::CSVCMsg_CrosshairAngle& msg )
 {
 	const ks::net::CMsgQAngle& angle = msg.angle;
 	const QAngle qangle( angle.x, angle.y, angle.z );
@@ -617,7 +613,7 @@ bool CClientState::SVCMsg_CrosshairAngle( const ks::net::CSVCMsg_CrosshairAngle&
 	return true;
 }
 
-bool CClientState::SVCMsg_BSPDecal( const ks::net::CSVCMsg_BSPDecal& msg )
+bool CClientState::game_SVCMsg_BSPDecal( const ks::net::CSVCMsg_BSPDecal& msg )
 {
 	model_t	* model;
 
@@ -669,7 +665,7 @@ bool CClientState::SVCMsg_BSPDecal( const ks::net::CSVCMsg_BSPDecal& msg )
 	return true;
 }
 
-bool CClientState::SVCMsg_GameEvent(const ks::net::CSVCMsg_GameEvent& msg)
+bool CClientState::game_SVCMsg_GameEvent(const ks::net::CSVCMsg_GameEvent& msg)
 {
 	IGameEvent *event = g_GameEventManager.UnserializeEvent( msg );
 
@@ -690,7 +686,7 @@ bool CClientState::SVCMsg_GameEvent(const ks::net::CSVCMsg_GameEvent& msg)
 	return true;
 }
 
-bool CClientState::SVCMsg_UserMessage( const ks::net::CSVCMsg_UserMessage &msg)
+bool CClientState::game_SVCMsg_UserMessage( const ks::net::CSVCMsg_UserMessage &msg)
 {
 	if ( !g_ClientDLL->DispatchUserMessage( msg.msg_type, msg.passthrough, msg.msg_data->size(), msg.msg_data->data() ) )
 	{
@@ -702,7 +698,7 @@ bool CClientState::SVCMsg_UserMessage( const ks::net::CSVCMsg_UserMessage &msg)
 }
 
 
-bool CClientState::SVCMsg_EntityMsg( const ks::net::CSVCMsg_EntityMsg& msg )
+bool CClientState::game_SVCMsg_EntityMsg( const ks::net::CSVCMsg_EntityMsg& msg )
 {
 	// Look up entity
 	IClientNetworkable *entity = entitylist->GetClientNetworkable( msg.ent_index );
@@ -727,7 +723,7 @@ bool CClientState::SVCMsg_EntityMsg( const ks::net::CSVCMsg_EntityMsg& msg )
 }
 
 
-bool CClientState::SVCMsg_PacketEntities( const ks::net::CSVCMsg_PacketEntities &msg )
+bool CClientState::game_SVCMsg_PacketEntities( const ks::net::CSVCMsg_PacketEntities &msg )
 {
 	CL_PreprocessEntities(); // setup client prediction
 
@@ -771,11 +767,11 @@ bool CClientState::SVCMsg_PacketEntities( const ks::net::CSVCMsg_PacketEntities 
 	if ( !CL_ProcessPacketEntities( msg ) )
 		return false;
 
-	return CBaseClientState::SVCMsg_PacketEntitiesBase( msg );
+	return CClientState::SVCMsg_PacketEntitiesBase( msg );
 }
 
 
-bool CClientState::SVCMsg_TempEntities( const ks::net::CSVCMsg_TempEntities &msg )
+bool CClientState::game_SVCMsg_TempEntities( const ks::net::CSVCMsg_TempEntities &msg )
 {
 	bool bReliable = msg.reliable;
 
@@ -900,7 +896,7 @@ bool CClientState::SVCMsg_TempEntities( const ks::net::CSVCMsg_TempEntities &msg
 	return true;
 }
 
-bool CClientState::SVCMsg_PaintmapData( const ks::net::CSVCMsg_PaintmapData& msg )
+bool CClientState::game_SVCMsg_PaintmapData( const ks::net::CSVCMsg_PaintmapData& msg )
 {
 	int nDword = ( Bits2Bytes( msg.paintmap->size() ) + 3 ) / 4;
 	std::vector< uint32 > data;

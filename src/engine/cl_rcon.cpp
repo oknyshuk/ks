@@ -10,7 +10,6 @@ import ks.core.platform;
 import ks.core.scratcharena;
 import ks.core.types;
 import ks.platform;
-import ks.simd;
 import ks.tier1.byte_reader;
 import ks.tier1.byte_writer;
 import ks.tier1.convar;
@@ -677,9 +676,6 @@ void CRConClient::StartVProfData()
 			return;
 	}
 
-	// Override the vprof export to point to our local profiling data
-	OverrideVProfExport( &m_VProfExport );
-
 	ks::byte_writer response;
 	BuildResponse( response, SERVERDATA_VPROF, "", "" );
 	SendResponse( response );
@@ -691,9 +687,6 @@ void CRConClient::StartVProfData()
 //-----------------------------------------------------------------------------
 void CRConClient::StopVProfData()
 {
-	// Reset the vprof export to point to the normal profiling data
-	ResetVProfExport( &m_VProfExport );
-
 	// Don't bother restarting a connection to turn this off
 	if ( !IsConnected() )
 		return;
@@ -758,7 +751,7 @@ void CRConClient::SaveRemoteScreenshot( const void* pBuffer, int nBufLen )
 	char pScreenshotPath[MAX_PATH];
 	do 
 	{
-		V_snprintf( pScreenshotPath, sizeof( pScreenshotPath ), "%s/screenshot%04d.jpg", m_RemoteFileDir.data(), m_nScreenShotIndex++ );	
+		V_snprintf( pScreenshotPath, sizeof( pScreenshotPath ), "%s/screenshot%04d.tga", m_RemoteFileDir.data(), m_nScreenShotIndex++ );	
 	} while ( g_pFullFileSystem->FileExists( pScreenshotPath, "MOD" ) );
 
 	char pFullPath[MAX_PATH];
@@ -767,7 +760,7 @@ void CRConClient::SaveRemoteScreenshot( const void* pBuffer, int nBufLen )
 
 	int nIndex;
 	ZIPENTRY zipInfo;
-	FindZipItemA( hZip, "screenshot.jpg", true, &nIndex, &zipInfo );
+	FindZipItemA( hZip, "screenshot.tga", true, &nIndex, &zipInfo );
 	if ( nIndex >= 0 )
 	{
 		UnzipItem( hZip, nIndex, pFullPath, 0, ZIP_FILENAME );

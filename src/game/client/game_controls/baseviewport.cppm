@@ -3,66 +3,48 @@
 
 module;
 #include "IGameUIFuncs.h"
-#include "game/client/iviewport.h"
 #include "igameevents.h"
 module ks.client:game_controls.baseviewport;
 
 import std;
 import ks.platform;
-import ks.simd;
 import ks.tier1.keyvalues;
 import ks.tier1.map_ops;
-import :particlemgr;
-import :noopanimcontroller;
+import :animating;
 
-class CNoopAnimController;
 
 // viewport interface for the rest of the dll
 
-class IGameEventManager;
 
 //==============================================================================
-class CBaseViewport : public IViewPort, public CGameEventListener
+// The VGUI viewport-panel system no longer has any panels (the HUD and menus are RocketUI
+// documents), so the viewport only owns the animation controller and the per-slot singletons.
+class CBaseViewport
 {
-public: 
-	CBaseViewport();
-	virtual ~CBaseViewport();
+public:
+	enum class Kind
+	{
+		Normal,     // the per-splitscreen-slot viewport
+		Fullscreen, // the fullscreen viewport
+	};
 
-	virtual IViewPortPanel* CreatePanelByName(const char *szPanelName);
-	virtual IViewPortPanel* FindPanelByName(const char *szPanelName);
-	virtual IViewPortPanel* GetActivePanel( void );
-	virtual void LevelInit( void );
-	virtual void RemoveAllPanels( void);
-	virtual void RecreatePanel( const char *szPanelName );
+	explicit CBaseViewport( Kind kind );
+	~CBaseViewport() noexcept;
 
-	virtual void ShowPanel( const char *pName, bool state, KeyValues *data, bool autoDeleteData );
-	virtual void ShowPanel( const char *pName, bool state );
-	virtual void ShowPanel( IViewPortPanel* pPanel, bool state );
-	virtual bool AddNewPanel( IViewPortPanel* pPanel, char const *pchDebugName );
-	virtual void CreateDefaultPanels( void );
-	virtual void UpdateAllPanels( void );
-	virtual void PostMessageToPanel( const char *pName, KeyValues *pKeyValues );
+	void LevelInit( void ) {}
 
-	virtual void Start( IGameUIFuncs *pGameUIFuncs, IGameEventManager2 *pGameEventManager );
+	void ShowPanel( const char *pName, bool state, KeyValues *data, bool autoDeleteData );
+	void ShowPanel( const char *pName, bool state );
 
-	virtual void ReloadScheme(const char *fromFile);
-	virtual void ActivateClientUI();
-	virtual void HideClientUI();
-	virtual bool AllowedToPrintText( void );
+	void Start( IGameUIFuncs *pGameUIFuncs, IGameEventManager2 *pGameEventManager );
 
 	void LoadHudLayout( void );
 
-	virtual CNoopAnimController *GetAnimationController() { return &m_AnimController; }
+	CNoopAnimController *GetAnimationController() { return &m_AnimController; }
 
-	virtual void ShowBackGround(bool bShow) {}
-
-	virtual int GetDeathMessageStartHeight( void );	
-
-public: // Game event handler
-	void FireGameEvent( IGameEvent * event);
+	int GetDeathMessageStartHeight( void );
 
 protected:
-
 	void SetAsFullscreenViewportInterface( void );
 	bool IsFullscreenViewport() const;
 
@@ -70,21 +52,16 @@ protected:
 	IGameUIFuncs*		m_GameuiFuncs; // for key binding details
 	IGameEventManager2*	m_GameEventManager;
 
-	ks::idict<IViewPortPanel*>	m_Panels;
-	std::vector< IViewPortPanel* >	m_UnorderedPanels;
-
-	bool				m_bHasParent;
 	bool				m_bInitialized;
 	bool				m_bFullscreenViewport;
-	IViewPortPanel		*m_pActivePanel;
 
 	CNoopAnimController	m_AnimController;
-	int					m_OldSize[2];
 
 private:
-	virtual void InitViewportSingletons( void );
+	void InitViewportSingletons( void );
+	Kind m_kind;
 };
 
-IViewPort *GetViewPortInterface();
+CBaseViewport *GetViewPortInterface();
 
-IViewPort *GetFullscreenViewPortInterface();
+CBaseViewport *GetFullscreenViewPortInterface();

@@ -7,7 +7,6 @@ import std;
 import ks.core.color;
 import ks.core.logging;
 import ks.platform;
-import ks.simd;
 import ks.tier1.convar;
 import ks.tier1.iconvar;
 import ks.tier1.interfaces;
@@ -31,6 +30,7 @@ import ks.tier1.vector_ops;
 #include "sos_op.h"
 #include "sos_entry_match_system.h"
 #include "sos_op_stop_entry.h"
+#include "sos_op_kinds.h"
 
 ConVar snd_sos_show_operator_stop_entry("snd_sos_show_operator_stop_entry", "0", FCVAR_CHEAT );
 
@@ -51,7 +51,7 @@ SOS_BEGIN_OPERATOR_CONSTRUCTOR( CSosOperatorStopEntry, "sys_stop_entries" )
 	SOS_REGISTER_OUTPUT_FLOAT( CSosOperatorStopEntry, m_flOutputIndexOfThis, SO_SINGLE, "output_this_matches_index" )
 SOS_END_OPERATOR_CONSTRUCTOR( CSosOperatorStopEntry, "sys_stop_entries" )
 
-void CSosOperatorStopEntry::SetDefaults( void *pVoidMem ) const
+void CSosOperatorStopEntry::SetDefaults_Impl( void *pVoidMem ) const
 {
 	CSosOperatorStopEntry_t *pStructMem = (CSosOperatorStopEntry_t *)pVoidMem;
 	V_strncpy( pStructMem->m_nMatchEntryName, "", sizeof(pStructMem->m_nMatchEntryName) );
@@ -83,7 +83,7 @@ static int ChannelLongestElapsedTimeSortFunc( const int *nChannelIndexA, const i
 // 	return ( S_GetElapsedTimeByGuid( channels[ *nChannelIndexA ]. ) < S_GetElapsedTimeByGuid( channels[ *nChannelIndexB ].guid ) );
 // }
 
-void CSosOperatorStopEntry::Execute( void *pVoidMem, channel_t *pChannel, CScratchPad *pScratchPad, CSosOperatorStack *pStack, int nOpIndex ) const
+void CSosOperatorStopEntry::Execute_Impl( void *pVoidMem, channel_t *pChannel, CScratchPad *pScratchPad, CSosOperatorStack *pStack, int nOpIndex ) const
 {
 
 	CSosOperatorStopEntry_t *pStructMem = (CSosOperatorStopEntry_t *)pVoidMem;
@@ -235,7 +235,7 @@ void CSosOperatorStopEntry::Execute( void *pVoidMem, channel_t *pChannel, CScrat
 	}
 }
 
-void CSosOperatorStopEntry::Print( void *pVoidMem, CSosOperatorStack *pStack, int nOpIndex, int nLevel ) const
+void CSosOperatorStopEntry::Print_Impl( void *pVoidMem, CSosOperatorStack *pStack, int nOpIndex, int nLevel ) const
 {
 	CSosOperatorStopEntry_t *pStructMem = (CSosOperatorStopEntry_t *)pVoidMem;
 	PrintBaseParams( pVoidMem, pStack, nOpIndex, nLevel );
@@ -251,12 +251,12 @@ void CSosOperatorStopEntry::Print( void *pVoidMem, CSosOperatorStack *pStack, in
 	Log_Msg( LOG_SND_OPERATORS, OpColor, "%*sinvert_match: %s\n", nLevel, "    ", pStructMem->m_bInvertMatch ? "true" : "false" );
 
 }
-void CSosOperatorStopEntry::OpHelp( ) const
+void CSosOperatorStopEntry::OpHelp_Impl( ) const
 {
 
 }
 
-void CSosOperatorStopEntry::ParseKV( CSosOperatorStack *pStack, void *pVoidMem, KeyValues *pOpKeys ) const
+void CSosOperatorStopEntry::ParseKV_Impl( CSosOperatorStack *pStack, void *pVoidMem, KeyValues *pOpKeys ) const
 {
 	CSosOperatorStopEntry_t *pStructMem = (CSosOperatorStopEntry_t *)pVoidMem;
 

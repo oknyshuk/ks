@@ -15,6 +15,7 @@
 //
 //=================================================================================================
 
+#include "vjolt_jolt.h"
 #include <Jolt/Jolt.h>
 #include <Jolt/RegisterTypes.h>
 #include <Jolt/Core/JobSystemWithBarrier.h>
@@ -55,7 +56,6 @@ import ks.math.compressed_vector;
 import ks.math.mathlib;
 import ks.math.vector;
 import ks.platform;
-import ks.simd;
 import ks.tier1.convar;
 import ks.tier1.iconvar;
 import ks.tier1.createinterface;
@@ -77,7 +77,6 @@ import ks.tier1.strtools;
 #include "vjolt_collide.h"
 #include "vjolt_constraints.h"
 #include "vjolt_controller_fluid.h"
-#include "vjolt_controller_motion.h"
 #include "vjolt_controller_player.h"
 #include "vjolt_controller_shadow.h"
 #include "vjolt_controller_vehicle.h"
@@ -139,7 +138,7 @@ static void vjolt_environment_dump_server( const CCommand &args )
 
 //-------------------------------------------------------------------------------------------------
 
-JoltPhysicsEnvironment::JoltPhysicsEnvironment()
+IPhysicsEnvironment::IPhysicsEnvironment()
 	: m_ContactListener( m_PhysicsSystem )
 {
 	m_PerformanceParams.Defaults();
@@ -163,7 +162,7 @@ JoltPhysicsEnvironment::JoltPhysicsEnvironment()
 	// A contact listener gets notified when bodies (are about to) collide, and when they separate again.
 	// Note that this is called from a job so whatever you do here needs to be thread safe.
 	// Registering one is entirely optional.
-	m_PhysicsSystem.SetContactListener( &m_ContactListener );
+	m_PhysicsSystem.SetContactListener( m_ContactListener.Jolt() );
 
 	// Source clamps friction from 0 -> 1, so lets do that.
 	m_PhysicsSystem.SetCombineFriction( []( const JPH::Body &inBody1, const JPH::SubShapeID &inSubShapeID1, const JPH::Body &inBody2, const JPH::SubShapeID &inSubShapeID2 ) -> float
@@ -182,7 +181,7 @@ JoltPhysicsEnvironment::JoltPhysicsEnvironment()
 	m_bUseLinearCast = vjolt_linearcast.GetBool();
 }
 
-JoltPhysicsEnvironment::~JoltPhysicsEnvironment()
+IPhysicsEnvironment::~IPhysicsEnvironment()
 {
 	// Clear any pending dead bodies.
 	DeleteDeadObjects();
@@ -194,25 +193,23 @@ JoltPhysicsEnvironment::~JoltPhysicsEnvironment()
 	for ( int i = 0; i < nCount; i++ )
 	{
 		JPH::Body *pBody = m_PhysicsSystem.GetBodyLockInterfaceNoLock().TryGetBody( m_CachedBodies[ i ] );
-		JoltPhysicsObject *pObject = reinterpret_cast< JoltPhysicsObject * >( pBody->GetUserData() );
+		IPhysicsObject *pObject = reinterpret_cast< IPhysicsObject * >( pBody->GetUserData() );
 		RemoveBodyAndDeleteObject( pObject );
 	}
 }
 
 //-------------------------------------------------------------------------------------------------
 
-void JoltPhysicsEnvironment::SetDebugOverlay( CreateInterfaceFn debugOverlayFactory )
+void IPhysicsEnvironment::SetDebugOverlay( IVPhysicsDebugOverlay *pDebugOverlay )
 {
-	m_pDebugOverlay = nullptr;
-	if ( debugOverlayFactory )
+	m_pDebugOverlay = pDebugOverlay;
+	if ( pDebugOverlay )
 	{
-		m_pDebugOverlay = (IVPhysicsDebugOverlay *)debugOverlayFactory( VPHYSICS_DEBUG_OVERLAY_INTERFACE_VERSION, nullptr );
-
-		JoltPhysicsInterface::GetInstance().SetDebugOverlay( m_pDebugOverlay );
+		IPhysics::GetInstance().SetDebugOverlay( m_pDebugOverlay );
 	}
 }
 
-IVPhysicsDebugOverlay *JoltPhysicsEnvironment::GetDebugOverlay()
+IVPhysicsDebugOverlay *IPhysicsEnvironment::GetDebugOverlay()
 {
 	// Slart: For some reason this is part of the vphysics interface, nothing ever uses it
 	// outside of vphysics and we shouldn't either, we want to be able to pick between the
@@ -222,13 +219,13 @@ IVPhysicsDebugOverlay *JoltPhysicsEnvironment::GetDebugOverlay()
 
 //-------------------------------------------------------------------------------------------------
 
-void JoltPhysicsEnvironment::SetGravity( const Vector &gravityVector )
+void IPhysicsEnvironment::SetGravity( const Vector &gravityVector )
 {
 	JPH::Vec3 gravity = SourceToJolt::Distance( gravityVector );
 	m_PhysicsSystem.SetGravity( gravity );
 }
 
-void JoltPhysicsEnvironment::GetGravity( Vector *pGravityVector ) const
+void IPhysicsEnvironment::GetGravity( Vector *pGravityVector ) const
 {
 	contract_assert( pGravityVector );
 	*pGravityVector = JoltToSource::Distance( m_PhysicsSystem.GetGravity() );
@@ -236,14 +233,14 @@ void JoltPhysicsEnvironment::GetGravity( Vector *pGravityVector ) const
 
 //-------------------------------------------------------------------------------------------------
 
-void JoltPhysicsEnvironment::SetAirDensity( float density )
+void IPhysicsEnvironment::SetAirDensity( float density )
 {
 	// Josh: This is linear damping there is also angular damping...
 	// Slart: Maybe we should set both to this value
 	m_flAirDensity = density;
 }
 
-float JoltPhysicsEnvironment::GetAirDensity() const
+float IPhysicsEnvironment::GetAirDensity() const
 {
 	return m_flAirDensity;
 }
@@ -260,7 +257,7 @@ static objectparams_t NormalizeObjectParams( objectparams_t* pParams )
 
 //-------------------------------------------------------------------------------------------------
 
-IPhysicsObject *JoltPhysicsEnvironment::CreatePolyObject( const CPhysCollide *pCollisionModel, int materialIndex, const Vector &position, const QAngle &angles, objectparams_t *pParams )
+IPhysicsObject *IPhysicsEnvironment::CreatePolyObject( const CPhysCollide *pCollisionModel, int materialIndex, const Vector &position, const QAngle &angles, objectparams_t *pParams )
 {
 	objectparams_t params = NormalizeObjectParams( pParams );
 
@@ -288,10 +285,10 @@ IPhysicsObject *JoltPhysicsEnvironment::CreatePolyObject( const CPhysCollide *pC
 	JPH::Body *pBody = bodyInterface.CreateBody( settings );
 	bodyInterface.AddBody( pBody->GetID(), JPH::EActivation::DontActivate );
 
-	return new JoltPhysicsObject( pBody, this, false, materialIndex, &params );
+	return new IPhysicsObject( pBody, this, false, materialIndex, &params );
 }
 
-IPhysicsObject *JoltPhysicsEnvironment::CreatePolyObjectStatic( const CPhysCollide *pCollisionModel, int materialIndex, const Vector &position, const QAngle &angles, objectparams_t *pParams )
+IPhysicsObject *IPhysicsEnvironment::CreatePolyObjectStatic( const CPhysCollide *pCollisionModel, int materialIndex, const Vector &position, const QAngle &angles, objectparams_t *pParams )
 {
 	objectparams_t params = NormalizeObjectParams( pParams );
 
@@ -301,10 +298,10 @@ IPhysicsObject *JoltPhysicsEnvironment::CreatePolyObjectStatic( const CPhysColli
 	JPH::Body *pBody = bodyInterface.CreateBody( settings );
 	bodyInterface.AddBody( pBody->GetID(), JPH::EActivation::DontActivate );
 
-	return new JoltPhysicsObject( pBody, this, true, materialIndex, &params );
+	return new IPhysicsObject( pBody, this, true, materialIndex, &params );
 }
 
-IPhysicsObject *JoltPhysicsEnvironment::CreateSphereObject( float radius, int materialIndex, const Vector &position, const QAngle &angles, objectparams_t *pParams, bool isStatic )
+IPhysicsObject *IPhysicsEnvironment::CreateSphereObject( float radius, int materialIndex, const Vector &position, const QAngle &angles, objectparams_t *pParams, bool isStatic )
 {
 	objectparams_t params = NormalizeObjectParams( pParams );
 
@@ -336,15 +333,15 @@ IPhysicsObject *JoltPhysicsEnvironment::CreateSphereObject( float radius, int ma
 	JPH::Body *pBody = bodyInterface.CreateBody( settings );
 	bodyInterface.AddBody( pBody->GetID(), JPH::EActivation::DontActivate );
 
-	return new JoltPhysicsObject( pBody, this, isStatic, materialIndex, &params );
+	return new IPhysicsObject( pBody, this, isStatic, materialIndex, &params );
 }
 
-void JoltPhysicsEnvironment::DestroyObject( IPhysicsObject *pObject )
+void IPhysicsEnvironment::DestroyObject( IPhysicsObject *pObject )
 {
 	if ( !pObject )
 		return;
 
-	JoltPhysicsObject *pJoltObject = static_cast<JoltPhysicsObject *>( pObject );
+	IPhysicsObject *pJoltObject = pObject;
 
 	if ( pJoltObject->GetCallbackFlags() & CALLBACK_MARKED_FOR_DELETE )
 	{
@@ -365,17 +362,17 @@ void JoltPhysicsEnvironment::DestroyObject( IPhysicsObject *pObject )
 
 //-------------------------------------------------------------------------------------------------
 
-IPhysicsFluidController *JoltPhysicsEnvironment::CreateFluidController( IPhysicsObject *pFluidObject, fluidparams_t *pParams )
+IPhysicsFluidController *IPhysicsEnvironment::CreateFluidController( IPhysicsObject *pFluidObject, fluidparams_t *pParams )
 {
-	JoltPhysicsObject *pJoltObject = static_cast< JoltPhysicsObject * >( pFluidObject );
-	JoltPhysicsFluidController *pFluidController = new JoltPhysicsFluidController( &m_PhysicsSystem, pJoltObject, pParams );
+	IPhysicsObject *pJoltObject = pFluidObject;
+	IPhysicsFluidController *pFluidController = new IPhysicsFluidController( &m_PhysicsSystem, pJoltObject, pParams );
 	m_pPhysicsControllers.push_back( pFluidController );
 	return pFluidController;
 }
 
-void JoltPhysicsEnvironment::DestroyFluidController( IPhysicsFluidController *pFluidController )
+void IPhysicsEnvironment::DestroyFluidController( IPhysicsFluidController *pFluidController )
 {
-	JoltPhysicsFluidController *pInternalFluidController = static_cast<JoltPhysicsFluidController *>( pFluidController );
+	IPhysicsFluidController *pInternalFluidController = pFluidController;
 	Erase( m_pPhysicsControllers, JoltPhysicsController( pInternalFluidController ) );
 	delete pInternalFluidController;
 }
@@ -385,7 +382,7 @@ void JoltPhysicsEnvironment::DestroyFluidController( IPhysicsFluidController *pF
 
 //-------------------------------------------------------------------------------------------------
 
-JoltPhysicsSpring::JoltPhysicsSpring( JPH::PhysicsSystem *pPhysicsSystem, JoltPhysicsObject *pObjectStart, JoltPhysicsObject *pObjectEnd, springparams_t *pParams )
+IPhysicsSpring::IPhysicsSpring( JPH::PhysicsSystem *pPhysicsSystem, IPhysicsObject *pObjectStart, IPhysicsObject *pObjectEnd, springparams_t *pParams )
 	: m_pPhysicsSystem( pPhysicsSystem )
 	, m_pObjectStart( pObjectStart )
 	, m_pObjectEnd( pObjectEnd )
@@ -414,7 +411,7 @@ JoltPhysicsSpring::JoltPhysicsSpring( JPH::PhysicsSystem *pPhysicsSystem, JoltPh
 	m_pObjectEnd->AddListener( this );
 }
 
-JoltPhysicsSpring::~JoltPhysicsSpring()
+IPhysicsSpring::~IPhysicsSpring()
 {
 	if ( m_pObjectStart )
 		m_pObjectStart->RemoveListener( this );
@@ -427,7 +424,7 @@ JoltPhysicsSpring::~JoltPhysicsSpring()
 
 //-------------------------------------------------------------------------------------------------
 
-void JoltPhysicsSpring::GetEndpoints( Vector *worldPositionStart, Vector *worldPositionEnd )
+void IPhysicsSpring::GetEndpoints( Vector *worldPositionStart, Vector *worldPositionEnd )
 {
 	// TODO(Josh): Implement this.
 
@@ -438,7 +435,7 @@ void JoltPhysicsSpring::GetEndpoints( Vector *worldPositionStart, Vector *worldP
 		*worldPositionEnd = vec3_origin;
 }
 
-void JoltPhysicsSpring::SetSpringConstant( float flSpringConstant )
+void IPhysicsSpring::SetSpringConstant( float flSpringConstant )
 {
 	m_pObjectStart->Wake();
 	m_pObjectEnd->Wake();
@@ -447,7 +444,7 @@ void JoltPhysicsSpring::SetSpringConstant( float flSpringConstant )
 	springSettings.mStiffness = flSpringConstant;
 }
 
-void JoltPhysicsSpring::SetSpringDamping( float flSpringDamping )
+void IPhysicsSpring::SetSpringDamping( float flSpringDamping )
 {
 	m_pObjectStart->Wake();
 	m_pObjectEnd->Wake();
@@ -456,7 +453,7 @@ void JoltPhysicsSpring::SetSpringDamping( float flSpringDamping )
 	springSettings.mDamping = flSpringDamping;
 }
 
-void JoltPhysicsSpring::SetSpringLength( float flSpringLength )
+void IPhysicsSpring::SetSpringLength( float flSpringLength )
 {
 	m_pObjectStart->Wake();
 	m_pObjectEnd->Wake();
@@ -467,19 +464,19 @@ void JoltPhysicsSpring::SetSpringLength( float flSpringLength )
 
 //-------------------------------------------------------------------------------------------------
 
-IPhysicsObject *JoltPhysicsSpring::GetStartObject()
+IPhysicsObject *IPhysicsSpring::GetStartObject()
 {
 	return m_pObjectStart;
 }
 
-IPhysicsObject *JoltPhysicsSpring::GetEndObject()
+IPhysicsObject *IPhysicsSpring::GetEndObject()
 {
 	return m_pObjectEnd;
 }
 
 //-------------------------------------------------------------------------------------------------
 
-void JoltPhysicsSpring::OnJoltPhysicsObjectDestroyed( JoltPhysicsObject *pObject )
+void IPhysicsSpring::OnJoltPhysicsObjectDestroyed( IPhysicsObject *pObject )
 {
 	if ( pObject == m_pObjectStart )
 		m_pObjectStart = nullptr;
@@ -490,75 +487,75 @@ void JoltPhysicsSpring::OnJoltPhysicsObjectDestroyed( JoltPhysicsObject *pObject
 
 //-------------------------------------------------------------------------------------------------
 
-IPhysicsSpring *JoltPhysicsEnvironment::CreateSpring( IPhysicsObject *pObjectStart, IPhysicsObject *pObjectEnd, springparams_t *pParams )
+IPhysicsSpring *IPhysicsEnvironment::CreateSpring( IPhysicsObject *pObjectStart, IPhysicsObject *pObjectEnd, springparams_t *pParams )
 {
-	JoltPhysicsObject *pJoltObjectStart = static_cast< JoltPhysicsObject *>( pObjectStart );
-	JoltPhysicsObject *pJoltObjectEnd = static_cast< JoltPhysicsObject *>( pObjectEnd );
+	IPhysicsObject *pJoltObjectStart = pObjectStart;
+	IPhysicsObject *pJoltObjectEnd = pObjectEnd;
 
-	return new JoltPhysicsSpring( &m_PhysicsSystem, pJoltObjectStart, pJoltObjectEnd, pParams );
+	return new IPhysicsSpring( &m_PhysicsSystem, pJoltObjectStart, pJoltObjectEnd, pParams );
 }
 
-void JoltPhysicsEnvironment::DestroySpring( IPhysicsSpring *pSpring )
+void IPhysicsEnvironment::DestroySpring( IPhysicsSpring *pSpring )
 {
-	JoltPhysicsSpring *pJoltSpring = static_cast< JoltPhysicsSpring * >( pSpring );
+	IPhysicsSpring *pJoltSpring = pSpring;
 	delete pJoltSpring;
 }
 
 //-------------------------------------------------------------------------------------------------
 
-IPhysicsConstraint *JoltPhysicsEnvironment::CreateRagdollConstraint( IPhysicsObject *pReferenceObject, IPhysicsObject *pAttachedObject, IPhysicsConstraintGroup *pGroup, const constraint_ragdollparams_t &ragdoll )
+IPhysicsConstraint *IPhysicsEnvironment::CreateRagdollConstraint( IPhysicsObject *pReferenceObject, IPhysicsObject *pAttachedObject, IPhysicsConstraintGroup *pGroup, const constraint_ragdollparams_t &ragdoll )
 {
-	JoltPhysicsConstraint *pConstraint = new JoltPhysicsConstraint( this, pReferenceObject, pAttachedObject );
+	IPhysicsConstraint *pConstraint = new IPhysicsConstraint( this, pReferenceObject, pAttachedObject );
 	pConstraint->InitialiseRagdoll( pGroup, ragdoll );
 	return pConstraint;
 }
 
-IPhysicsConstraint *JoltPhysicsEnvironment::CreateHingeConstraint( IPhysicsObject *pReferenceObject, IPhysicsObject *pAttachedObject, IPhysicsConstraintGroup *pGroup, const constraint_hingeparams_t &hinge )
+IPhysicsConstraint *IPhysicsEnvironment::CreateHingeConstraint( IPhysicsObject *pReferenceObject, IPhysicsObject *pAttachedObject, IPhysicsConstraintGroup *pGroup, const constraint_hingeparams_t &hinge )
 {
-	JoltPhysicsConstraint *pConstraint = new JoltPhysicsConstraint( this, pReferenceObject, pAttachedObject );
+	IPhysicsConstraint *pConstraint = new IPhysicsConstraint( this, pReferenceObject, pAttachedObject );
 	pConstraint->InitialiseHinge( pGroup, hinge );
 	return pConstraint;
 }
 
-IPhysicsConstraint *JoltPhysicsEnvironment::CreateFixedConstraint( IPhysicsObject *pReferenceObject, IPhysicsObject *pAttachedObject, IPhysicsConstraintGroup *pGroup, const constraint_fixedparams_t &fixed )
+IPhysicsConstraint *IPhysicsEnvironment::CreateFixedConstraint( IPhysicsObject *pReferenceObject, IPhysicsObject *pAttachedObject, IPhysicsConstraintGroup *pGroup, const constraint_fixedparams_t &fixed )
 {
-	JoltPhysicsConstraint *pConstraint = new JoltPhysicsConstraint( this, pReferenceObject, pAttachedObject );
+	IPhysicsConstraint *pConstraint = new IPhysicsConstraint( this, pReferenceObject, pAttachedObject );
 	pConstraint->InitialiseFixed( pGroup, fixed );
 	return pConstraint;
 }
 
-IPhysicsConstraint *JoltPhysicsEnvironment::CreateSlidingConstraint( IPhysicsObject *pReferenceObject, IPhysicsObject *pAttachedObject, IPhysicsConstraintGroup *pGroup, const constraint_slidingparams_t &sliding )
+IPhysicsConstraint *IPhysicsEnvironment::CreateSlidingConstraint( IPhysicsObject *pReferenceObject, IPhysicsObject *pAttachedObject, IPhysicsConstraintGroup *pGroup, const constraint_slidingparams_t &sliding )
 {
-	JoltPhysicsConstraint *pConstraint = new JoltPhysicsConstraint( this, pReferenceObject, pAttachedObject );
+	IPhysicsConstraint *pConstraint = new IPhysicsConstraint( this, pReferenceObject, pAttachedObject );
 	pConstraint->InitialiseSliding( pGroup, sliding );
 	return pConstraint;
 }
 
-IPhysicsConstraint *JoltPhysicsEnvironment::CreateBallsocketConstraint( IPhysicsObject *pReferenceObject, IPhysicsObject *pAttachedObject, IPhysicsConstraintGroup *pGroup, const constraint_ballsocketparams_t &ballsocket )
+IPhysicsConstraint *IPhysicsEnvironment::CreateBallsocketConstraint( IPhysicsObject *pReferenceObject, IPhysicsObject *pAttachedObject, IPhysicsConstraintGroup *pGroup, const constraint_ballsocketparams_t &ballsocket )
 {
-	JoltPhysicsConstraint *pConstraint = new JoltPhysicsConstraint( this, pReferenceObject, pAttachedObject );
+	IPhysicsConstraint *pConstraint = new IPhysicsConstraint( this, pReferenceObject, pAttachedObject );
 	pConstraint->InitialiseBallsocket( pGroup, ballsocket );
 	return pConstraint;
 }
 
-IPhysicsConstraint *JoltPhysicsEnvironment::CreatePulleyConstraint( IPhysicsObject *pReferenceObject, IPhysicsObject *pAttachedObject, IPhysicsConstraintGroup *pGroup, const constraint_pulleyparams_t &pulley )
+IPhysicsConstraint *IPhysicsEnvironment::CreatePulleyConstraint( IPhysicsObject *pReferenceObject, IPhysicsObject *pAttachedObject, IPhysicsConstraintGroup *pGroup, const constraint_pulleyparams_t &pulley )
 {
 	return nullptr;
 }
 
-IPhysicsConstraint *JoltPhysicsEnvironment::CreateLengthConstraint( IPhysicsObject *pReferenceObject, IPhysicsObject *pAttachedObject, IPhysicsConstraintGroup *pGroup, const constraint_lengthparams_t &length )
+IPhysicsConstraint *IPhysicsEnvironment::CreateLengthConstraint( IPhysicsObject *pReferenceObject, IPhysicsObject *pAttachedObject, IPhysicsConstraintGroup *pGroup, const constraint_lengthparams_t &length )
 {
-	JoltPhysicsConstraint *pConstraint = new JoltPhysicsConstraint( this, pReferenceObject, pAttachedObject );
+	IPhysicsConstraint *pConstraint = new IPhysicsConstraint( this, pReferenceObject, pAttachedObject );
 	pConstraint->InitialiseLength( pGroup, length );
 	return pConstraint;
 }
 
-void JoltPhysicsEnvironment::DestroyConstraint( IPhysicsConstraint *pConstraint )
+void IPhysicsEnvironment::DestroyConstraint( IPhysicsConstraint *pConstraint )
 {
 	if ( !pConstraint )
 		return;
 
-	JoltPhysicsConstraint *pJoltConstraint = static_cast< JoltPhysicsConstraint * >( pConstraint );
+	IPhysicsConstraint *pJoltConstraint = pConstraint;
 	if ( m_bWakeObjectsOnConstraintDeletion )
 	{
 		IPhysicsObject *pObjectRef = pJoltConstraint->GetReferenceObject();
@@ -586,111 +583,112 @@ void JoltPhysicsEnvironment::DestroyConstraint( IPhysicsConstraint *pConstraint 
 
 //-------------------------------------------------------------------------------------------------
 
-IPhysicsConstraintGroup *JoltPhysicsEnvironment::CreateConstraintGroup( const constraint_groupparams_t &groupParams )
+IPhysicsConstraintGroup *IPhysicsEnvironment::CreateConstraintGroup( const constraint_groupparams_t &groupParams )
 {
-	return new JoltPhysicsConstraintGroup;
+	return new IPhysicsConstraintGroup;
 }
 
-void JoltPhysicsEnvironment::DestroyConstraintGroup( IPhysicsConstraintGroup *pGroup )
+void IPhysicsEnvironment::DestroyConstraintGroup( IPhysicsConstraintGroup *pGroup )
 {
-	delete static_cast<JoltPhysicsConstraintGroup *>( pGroup );
+	delete pGroup;
 }
 
 //-------------------------------------------------------------------------------------------------
 
-IPhysicsShadowController *JoltPhysicsEnvironment::CreateShadowController( IPhysicsObject *pObject, bool allowTranslation, bool allowRotation )
+IPhysicsShadowController *IPhysicsEnvironment::CreateShadowController( IPhysicsObject *pObject, bool allowTranslation, bool allowRotation )
 {
-	JoltPhysicsShadowController *pController = new JoltPhysicsShadowController( static_cast<JoltPhysicsObject *>( pObject ), allowTranslation, allowRotation );
+	IPhysicsShadowController *pController = new IPhysicsShadowController( pObject, allowTranslation, allowRotation );
 	m_pPhysicsControllers.push_back( pController );
 	return pController;
 }
 
-void JoltPhysicsEnvironment::DestroyShadowController( IPhysicsShadowController *pShadowController )
+void IPhysicsEnvironment::DestroyShadowController( IPhysicsShadowController *pShadowController )
 {
-	JoltPhysicsShadowController *pController = static_cast< JoltPhysicsShadowController * >( pShadowController );
+	IPhysicsShadowController *pController = pShadowController;
 	Erase( m_pPhysicsControllers, JoltPhysicsController( pController ) );
 	delete pController;
 }
 
 //-------------------------------------------------------------------------------------------------
 
-IPhysicsPlayerController *JoltPhysicsEnvironment::CreatePlayerController( IPhysicsObject *pObject )
+IPhysicsPlayerController *IPhysicsEnvironment::CreatePlayerController( IPhysicsObject *pObject )
 {
-	JoltPhysicsPlayerController *pController = new JoltPhysicsPlayerController( static_cast<JoltPhysicsObject *>( pObject ) );
+	IPhysicsPlayerController *pController = new IPhysicsPlayerController( pObject );
 	m_pPhysicsControllers.push_back( pController );
 	return pController;
 }
 
-void JoltPhysicsEnvironment::DestroyPlayerController( IPhysicsPlayerController *pPlayerController )
+void IPhysicsEnvironment::DestroyPlayerController( IPhysicsPlayerController *pPlayerController )
 {
-	JoltPhysicsPlayerController *pController = static_cast< JoltPhysicsPlayerController * >( pPlayerController );
+	IPhysicsPlayerController *pController = pPlayerController;
 	Erase( m_pPhysicsControllers, JoltPhysicsController( pController ) );
 	delete pController;
 }
 
 //-------------------------------------------------------------------------------------------------
 
-IPhysicsMotionController *JoltPhysicsEnvironment::CreateMotionController( IMotionEvent *pHandler )
+IPhysicsMotionController *IPhysicsEnvironment::CreateMotionController( IMotionEvent::Fn pHandler )
 {
-	JoltPhysicsMotionController *pController = new JoltPhysicsMotionController( pHandler );
+	IPhysicsMotionController *pController = new IPhysicsMotionController( pHandler );
 	m_pPhysicsControllers.push_back( pController );
 	return pController;
 }
 
-void JoltPhysicsEnvironment::DestroyMotionController( IPhysicsMotionController *pController )
+void IPhysicsEnvironment::DestroyMotionController( IPhysicsMotionController *pController )
 {
-	JoltPhysicsMotionController *pJoltController = static_cast< JoltPhysicsMotionController * >( pController );
+	IPhysicsMotionController *pJoltController = pController;
 	Erase( m_pPhysicsControllers, JoltPhysicsController( pJoltController ) );
 	delete pJoltController;
 }
 
 //-------------------------------------------------------------------------------------------------
 
-IPhysicsVehicleController *JoltPhysicsEnvironment::CreateVehicleController( IPhysicsObject *pVehicleBodyObject, const vehicleparams_t &params, unsigned int nVehicleType, IPhysicsGameTrace *pGameTrace )
+IPhysicsVehicleController *IPhysicsEnvironment::CreateVehicleController( IPhysicsObject *pVehicleBodyObject, const vehicleparams_t &params, unsigned int nVehicleType )
 {
-	JoltPhysicsObject *pJoltCarBodyObject = static_cast< JoltPhysicsObject * >( pVehicleBodyObject );
+	IPhysicsObject *pJoltCarBodyObject = pVehicleBodyObject;
 
-	JoltPhysicsVehicleController *pController = new JoltPhysicsVehicleController( this, &m_PhysicsSystem, pJoltCarBodyObject, params, nVehicleType, pGameTrace );
+	IPhysicsVehicleController *pController = new IPhysicsVehicleController( this, &m_PhysicsSystem, pJoltCarBodyObject, params, nVehicleType );
 	m_pPhysicsControllers.push_back( pController );
 	return pController;
 }
 
-void JoltPhysicsEnvironment::DestroyVehicleController( IPhysicsVehicleController *pVehicleController )
+void IPhysicsEnvironment::DestroyVehicleController( IPhysicsVehicleController *pVehicleController )
 {
-	JoltPhysicsVehicleController *pJoltController = static_cast<JoltPhysicsVehicleController *>( pVehicleController );
+	IPhysicsVehicleController *pJoltController = pVehicleController;
 	Erase( m_pPhysicsControllers, JoltPhysicsController( pJoltController ) );
 	delete pJoltController;
 }
 
 //-------------------------------------------------------------------------------------------------
 
-void JoltPhysicsEnvironment::SetCollisionSolver( IPhysicsCollisionSolver *pSolver )
+void IPhysicsEnvironment::SetCollisionSolver( IPhysicsCollisionSolver *pSolver )
 {
 	m_ContactListener.SetGameSolver( pSolver );
 }
 
 //-------------------------------------------------------------------------------------------------
 
-void JoltPhysicsEnvironment::Simulate( float deltaTime )
+void IPhysicsEnvironment::Simulate( float deltaTime )
 {
 	// Handle pausing the game...
 	if ( deltaTime == 0.0f )
 		return;
 
 	// Grab our shared assets from the interface
-	JPH::TempAllocator *tempAllocator = JoltPhysicsInterface::GetInstance().GetTempAllocator();
-	JPH::JobSystem *jobSystem = JoltPhysicsInterface::GetInstance().GetJobSystem();
+	JPH::TempAllocator *tempAllocator = IPhysics::GetInstance().GetTempAllocator();
+	JPH::JobSystem *jobSystem = IPhysics::GetInstance().GetJobSystem();
 
 	// Clear any dead objects before running the simulation.
 	DeleteDeadObjects();
 
 	HandleDebugDumpingEnvironment( VJOLT_RETURN_ADDRESS() );
 
-	m_bSimulating = true;
-
 	// Funnily enough, VPhysics calls this BEFORE
-	// doing the simulation...
+	// doing the simulation... but not *inside* it: the game removes entities here
+	// (and asserts it is not in a physics callback), so the simulation flag is not set yet.
 	m_ContactListener.PostSimulationFrame();
+
+	m_bSimulating = true;
 
 	// Run pre-simulation controllers
 	for ( const JoltPhysicsController &controller : m_pPhysicsControllers )
@@ -755,58 +753,58 @@ void JoltPhysicsEnvironment::Simulate( float deltaTime )
 #endif
 }
 
-bool JoltPhysicsEnvironment::IsInSimulation() const
+bool IPhysicsEnvironment::IsInSimulation() const
 {
 	return m_bSimulating;
 }
 
 //-------------------------------------------------------------------------------------------------
 
-float JoltPhysicsEnvironment::GetSimulationTimestep() const
+float IPhysicsEnvironment::GetSimulationTimestep() const
 {
 	return m_flStepTime;
 }
 
-void JoltPhysicsEnvironment::SetSimulationTimestep( float timestep )
+void IPhysicsEnvironment::SetSimulationTimestep( float timestep )
 {
 	m_flStepTime = timestep;
 }
 
 //-------------------------------------------------------------------------------------------------
 
-float JoltPhysicsEnvironment::GetSimulationTime() const
+float IPhysicsEnvironment::GetSimulationTime() const
 {
 	return 0.0f;
 }
 
-void JoltPhysicsEnvironment::ResetSimulationClock()
+void IPhysicsEnvironment::ResetSimulationClock()
 {
 }
 
-float JoltPhysicsEnvironment::GetNextFrameTime() const
+float IPhysicsEnvironment::GetNextFrameTime() const
 {
 	return 0.0f;
 }
 
 //-------------------------------------------------------------------------------------------------
 
-void JoltPhysicsEnvironment::SetCollisionEventHandler( IPhysicsCollisionEvent *pCollisionEvents )
+void IPhysicsEnvironment::SetCollisionEventHandler( IPhysicsCollisionEvent *pCollisionEvents )
 {
 	m_ContactListener.SetGameListener( pCollisionEvents );
 }
 
-void JoltPhysicsEnvironment::SetObjectEventHandler( IPhysicsObjectEvent *pObjectEvents )
+void IPhysicsEnvironment::SetObjectEventHandler( IPhysicsObjectEvent *pObjectEvents )
 {
 }
 
-void JoltPhysicsEnvironment::SetConstraintEventHandler( IPhysicsConstraintEvent *pConstraintEvents )
+void IPhysicsEnvironment::SetConstraintEventHandler( IPhysicsConstraintEvent::Fn pConstraintEvents )
 {
-	m_pConstraintListener = pConstraintEvents;
+	m_ConstraintListener = pConstraintEvents;
 }
 
 //-------------------------------------------------------------------------------------------------
 
-void JoltPhysicsEnvironment::SetQuickDelete( bool bQuick )
+void IPhysicsEnvironment::SetQuickDelete( bool bQuick )
 {
 	// Josh:
 	// What a weird function, all this does is determine whether
@@ -822,7 +820,7 @@ void JoltPhysicsEnvironment::SetQuickDelete( bool bQuick )
 // If there is a weird case where this is different (GMod lua on collision callbacks maybe?).
 // Uncomment the locking code below.
 
-int JoltPhysicsEnvironment::GetActiveObjectCount() const
+int IPhysicsEnvironment::GetActiveObjectCount() const
 {
 	if ( !m_bActiveObjectCountFirst )
 	{
@@ -844,7 +842,7 @@ int JoltPhysicsEnvironment::GetActiveObjectCount() const
 	return int( m_CachedActiveBodies.size() );
 }
 
-void JoltPhysicsEnvironment::GetActiveObjects( IPhysicsObject **pOutputObjectList ) const
+void IPhysicsEnvironment::GetActiveObjects( IPhysicsObject **pOutputObjectList ) const
 {
 	const int nCount = int ( m_CachedActiveBodies.size() );
 	for ( int i = 0; i < nCount; i++ )
@@ -854,7 +852,7 @@ void JoltPhysicsEnvironment::GetActiveObjects( IPhysicsObject **pOutputObjectLis
 	}
 }
 
-const IPhysicsObject **JoltPhysicsEnvironment::GetObjectList( int *pOutputObjectCount ) const
+const IPhysicsObject **IPhysicsEnvironment::GetObjectList( int *pOutputObjectCount ) const
 {
 	m_PhysicsSystem.GetBodies( m_CachedBodies );
 
@@ -873,10 +871,10 @@ const IPhysicsObject **JoltPhysicsEnvironment::GetObjectList( int *pOutputObject
 	return m_CachedObjects.data();
 }
 
-bool JoltPhysicsEnvironment::TransferObject( IPhysicsObject *pObject, IPhysicsEnvironment *pDestinationEnvironment )
+bool IPhysicsEnvironment::TransferObject( IPhysicsObject *pObject, IPhysicsEnvironment *pDestinationEnvironment )
 {
-	JoltPhysicsObject *pJoltObject = static_cast< JoltPhysicsObject * >( pObject );
-	JoltPhysicsEnvironment *pJoltEnv = static_cast< JoltPhysicsEnvironment * >( pDestinationEnvironment );
+	IPhysicsObject *pJoltObject = pObject;
+	IPhysicsEnvironment *pJoltEnv = pDestinationEnvironment;
 
 	JPH::BodyInterface &bodyInterface = m_PhysicsSystem.GetBodyInterfaceNoLock();
 	bodyInterface.RemoveBody( pJoltObject->GetBodyID() );
@@ -889,19 +887,19 @@ bool JoltPhysicsEnvironment::TransferObject( IPhysicsObject *pObject, IPhysicsEn
 
 //-------------------------------------------------------------------------------------------------
 
-void JoltPhysicsEnvironment::CleanupDeleteList()
+void IPhysicsEnvironment::CleanupDeleteList()
 {
 	DeleteDeadObjects();
 }
 
-void JoltPhysicsEnvironment::EnableDeleteQueue( bool enable )
+void IPhysicsEnvironment::EnableDeleteQueue( bool enable )
 {
 	m_bEnableDeleteQueue = enable;
 }
 
 //-------------------------------------------------------------------------------------------------
 
-bool JoltPhysicsEnvironment::IsCollisionModelUsed( CPhysCollide *pCollide ) const
+bool IPhysicsEnvironment::IsCollisionModelUsed( CPhysCollide *pCollide ) const
 {
 	// Josh: This is only used in debug code.
 	return false;
@@ -909,26 +907,15 @@ bool JoltPhysicsEnvironment::IsCollisionModelUsed( CPhysCollide *pCollide ) cons
 
 //-------------------------------------------------------------------------------------------------
 
-void JoltPhysicsEnvironment::TraceRay( const Ray_t &ray, unsigned int fMask, IPhysicsTraceFilter *pTraceFilter, trace_t *pTrace )
-{
-	// Josh: This does nothing in regular vphysics.
-}
-
-void JoltPhysicsEnvironment::SweepCollideable( const CPhysCollide *pCollide, const Vector &vecAbsStart, const Vector &vecAbsEnd,
-	const QAngle &vecAngles, unsigned int fMask, IPhysicsTraceFilter *pTraceFilter, trace_t *pTrace )
-{
-	// Josh: This does nothing in regular vphysics.
-}
-
 //-------------------------------------------------------------------------------------------------
 
-void JoltPhysicsEnvironment::GetPerformanceSettings( physics_performanceparams_t *pOutput ) const
+void IPhysicsEnvironment::GetPerformanceSettings( physics_performanceparams_t *pOutput ) const
 {
 	if ( pOutput )
 		*pOutput = m_PerformanceParams;
 }
 
-void JoltPhysicsEnvironment::SetPerformanceSettings( const physics_performanceparams_t *pSettings )
+void IPhysicsEnvironment::SetPerformanceSettings( const physics_performanceparams_t *pSettings )
 {
 	if ( pSettings )
 	{
@@ -942,23 +929,23 @@ void JoltPhysicsEnvironment::SetPerformanceSettings( const physics_performancepa
 
 //-------------------------------------------------------------------------------------------------
 
-void JoltPhysicsEnvironment::ReadStats( physics_stats_t *pOutput )
+void IPhysicsEnvironment::ReadStats( physics_stats_t *pOutput )
 {
 }
 
-void JoltPhysicsEnvironment::ClearStats()
+void IPhysicsEnvironment::ClearStats()
 {
 }
 
 //-------------------------------------------------------------------------------------------------
 
-// StateRecorder implementation that gathers the size required to save a body's state
-class VJoltStateSizeRecorder final : public JPH::StateRecorder
+// Gathers the size required to save a body's state; Jolt streams to it through ks::jolt::StateRecorder.
+class VJoltStateSizeRecorder final
 {
 public:
 	// StreamIn
-	void ReadBytes( void *outData, size_t inNumBytes ) override {}
-	bool IsEOF() const override { return false; }
+	void ReadBytes( void *outData, size_t inNumBytes ) {}
+	bool IsEOF() const { return false; }
 
 	// StreamOut
 	void WriteBytes( const void *inData, size_t inNumBytes )
@@ -967,33 +954,35 @@ public:
 	}
 
 	// Both
-	bool IsFailed() const override { return false; }
+	bool IsFailed() const { return false; }
 
 public:
 	size_t saveSize = 0;
 };
 
-unsigned int JoltPhysicsEnvironment::GetObjectSerializeSize( IPhysicsObject *pObject ) const
+unsigned int IPhysicsEnvironment::GetObjectSerializeSize( IPhysicsObject *pObject ) const
 {
-	JoltPhysicsObject *pJoltObject = static_cast<JoltPhysicsObject *>( pObject );
+	IPhysicsObject *pJoltObject = pObject;
 	const JPH::Body *pBody = pJoltObject->GetBody();
 
-	VJoltStateSizeRecorder recorder;
+	VJoltStateSizeRecorder size;
+	ks::jolt::StateRecorder recorder( size );
 
 	pBody->SaveState( recorder );
 
 	pJoltObject->SaveObjectState( recorder );
 
 	// Larger than we actually need, but it doesn't matter
-	return static_cast<unsigned int>( sizeof( void * ) + recorder.saveSize + sizeof( JPH::BodyCreationSettings ) );
+	return static_cast<unsigned int>( sizeof( void * ) + size.saveSize + sizeof( JPH::BodyCreationSettings ) );
 }
 
-void JoltPhysicsEnvironment::SerializeObjectToBuffer( IPhysicsObject *pObject, unsigned char *pBuffer, unsigned int bufferSize )
+void IPhysicsEnvironment::SerializeObjectToBuffer( IPhysicsObject *pObject, unsigned char *pBuffer, unsigned int bufferSize )
 {
-	JoltPhysicsObject *pJoltObject = static_cast<JoltPhysicsObject *>( pObject );
+	IPhysicsObject *pJoltObject = pObject;
 	const JPH::Body *pBody = pJoltObject->GetBody();
 
-	VJoltStateRecorder recorder( pBuffer, bufferSize );
+	VJoltStateRecorder buffer( pBuffer, bufferSize );
+	ks::jolt::StateRecorder recorder( buffer );
 
 	// Write shape
 	recorder.Write( const_cast<void *>( reinterpret_cast<const void *>( pBody->GetShape() ) ) );
@@ -1005,9 +994,10 @@ void JoltPhysicsEnvironment::SerializeObjectToBuffer( IPhysicsObject *pObject, u
 	pJoltObject->SaveObjectState( recorder );
 }
 
-IPhysicsObject *JoltPhysicsEnvironment::UnserializeObjectFromBuffer( void *pGameData, unsigned char *pBuffer, unsigned int bufferSize, bool enableCollisions )
+IPhysicsObject *IPhysicsEnvironment::UnserializeObjectFromBuffer( void *pGameData, unsigned char *pBuffer, unsigned int bufferSize, bool enableCollisions )
 {
-	VJoltStateRecorder recorder( pBuffer, bufferSize, VJoltStateRecorder::read_only );
+	VJoltStateRecorder buffer( pBuffer, bufferSize, VJoltStateRecorder::read_only );
+	ks::jolt::StateRecorder recorder( buffer );
 
 	// Read shape
 	JPH::Shape *pShape;
@@ -1023,41 +1013,41 @@ IPhysicsObject *JoltPhysicsEnvironment::UnserializeObjectFromBuffer( void *pGame
 	JPH::Body *pBody = bodyInterface.CreateBody( bodyCreationSettings );
 	bodyInterface.AddBody( pBody->GetID(), JPH::EActivation::Activate );
 
-	JoltPhysicsObject *pJoltObject = new JoltPhysicsObject( pBody, this, pGameData, recorder );
+	IPhysicsObject *pJoltObject = new IPhysicsObject( pBody, this, pGameData, recorder );
 	pJoltObject->EnableCollisions( enableCollisions );
 	return pJoltObject;
 }
 
 //-------------------------------------------------------------------------------------------------
 
-void JoltPhysicsEnvironment::EnableConstraintNotify( bool bEnable )
+void IPhysicsEnvironment::EnableConstraintNotify( bool bEnable )
 {
 	m_EnableConstraintNotify = bEnable;
 }
 
-void JoltPhysicsEnvironment::DebugCheckContacts()
+void IPhysicsEnvironment::DebugCheckContacts()
 {
 }
 
 //-------------------------------------------------------------------------------------------------
 
-void JoltPhysicsEnvironment::SetAlternateGravity( const Vector &gravityVector )
+void IPhysicsEnvironment::SetAlternateGravity( const Vector &gravityVector )
 {
 }
 
-void JoltPhysicsEnvironment::GetAlternateGravity( Vector *pGravityVector ) const
+void IPhysicsEnvironment::GetAlternateGravity( Vector *pGravityVector ) const
 {
 }
 
 //-------------------------------------------------------------------------------------------------
 
-float JoltPhysicsEnvironment::GetDeltaFrameTime( int maxTicks ) const
+float IPhysicsEnvironment::GetDeltaFrameTime( int maxTicks ) const
 {
 	// TODO(Josh): wtf to do here?
 	return m_flStepTime * maxTicks;
 }
 
-void JoltPhysicsEnvironment::ForceObjectsToSleep( IPhysicsObject **pList, int listCount )
+void IPhysicsEnvironment::ForceObjectsToSleep( IPhysicsObject **pList, int listCount )
 {
 	for ( int i = 0; i < listCount; i++ )
 		pList[ i ]->Sleep();
@@ -1065,38 +1055,38 @@ void JoltPhysicsEnvironment::ForceObjectsToSleep( IPhysicsObject **pList, int li
 
 //-------------------------------------------------------------------------------------------------
 
-void JoltPhysicsEnvironment::SetPredicted( bool bPredicted )
+void IPhysicsEnvironment::SetPredicted( bool bPredicted )
 {
 }
 
-bool JoltPhysicsEnvironment::IsPredicted()
+bool IPhysicsEnvironment::IsPredicted()
 {
 	return false;
 }
 
-void JoltPhysicsEnvironment::SetPredictionCommandNum( int iCommandNum )
+void IPhysicsEnvironment::SetPredictionCommandNum( int iCommandNum )
 {
 }
 
-int JoltPhysicsEnvironment::GetPredictionCommandNum()
+int IPhysicsEnvironment::GetPredictionCommandNum()
 {
 	return 0;
 }
 
-void JoltPhysicsEnvironment::DoneReferencingPreviousCommands( int iCommandNum )
+void IPhysicsEnvironment::DoneReferencingPreviousCommands( int iCommandNum )
 {
 }
 
-void JoltPhysicsEnvironment::RestorePredictedSimulation()
+void IPhysicsEnvironment::RestorePredictedSimulation()
 {
 }
 
 //-------------------------------------------------------------------------------------------------
 
-void JoltPhysicsEnvironment::DestroyCollideOnDeadObjectFlush( CPhysCollide *pCollide )
+void IPhysicsEnvironment::DestroyCollideOnDeadObjectFlush( CPhysCollide *pCollide )
 {
 	// If this collide is part of a dead object, add it to a queue to delete.
-	for ( JoltPhysicsObject *pObject : m_pDeadObjects )
+	for ( IPhysicsObject *pObject : m_pDeadObjects )
 	{
 		if ( pObject->GetCollide() == pCollide )
 		{
@@ -1107,62 +1097,62 @@ void JoltPhysicsEnvironment::DestroyCollideOnDeadObjectFlush( CPhysCollide *pCol
 	}
 
 	// Otherwise, just delete it now.
-	JoltPhysicsCollision::GetInstance().DestroyCollide( pCollide );
+	IPhysicsCollision::GetInstance().DestroyCollide( pCollide );
 }
 
 //-------------------------------------------------------------------------------------------------
 
-void JoltPhysicsEnvironment::ObjectTransferHandOver( JoltPhysicsObject *pObject )
+void IPhysicsEnvironment::ObjectTransferHandOver( IPhysicsObject *pObject )
 {
 	JPH::BodyInterface &bodyInterface = m_PhysicsSystem.GetBodyInterfaceNoLock();
 	bodyInterface.AddBody( pObject->GetBodyID(), JPH::EActivation::Activate );
 }
 
-void JoltPhysicsEnvironment::NotifyConstraintDisabled( JoltPhysicsConstraint* pConstraint )
+void IPhysicsEnvironment::NotifyConstraintDisabled( IPhysicsConstraint* pConstraint )
 {
-	if ( m_pConstraintListener && m_EnableConstraintNotify )
-		m_pConstraintListener->ConstraintBroken( pConstraint );
+	if ( m_ConstraintListener && m_EnableConstraintNotify )
+		( *m_ConstraintListener )( pConstraint );
 }
 
 //-------------------------------------------------------------------------------------------------
 
-void JoltPhysicsEnvironment::AddDirtyStaticBody( const JPH::BodyID &id )
+void IPhysicsEnvironment::AddDirtyStaticBody( const JPH::BodyID &id )
 {
 	m_DirtyStaticBodies.push_back( id );
 }
 
-void JoltPhysicsEnvironment::RemoveDirtyStaticBody( const JPH::BodyID &id )
+void IPhysicsEnvironment::RemoveDirtyStaticBody( const JPH::BodyID &id )
 {
 	Erase( m_DirtyStaticBodies, id );
 }
 
 //-------------------------------------------------------------------------------------------------
 
-void JoltPhysicsEnvironment::RemoveBodyAndDeleteObject( JoltPhysicsObject *pObject )
+void IPhysicsEnvironment::RemoveBodyAndDeleteObject( IPhysicsObject *pObject )
 {
 	JPH::BodyInterface &bodyInterface = m_PhysicsSystem.GetBodyInterfaceNoLock();
 	bodyInterface.RemoveBody( pObject->GetBodyID() );
 	delete pObject;
 }
 
-void JoltPhysicsEnvironment::DeleteDeadObjects()
+void IPhysicsEnvironment::DeleteDeadObjects()
 {
-	for ( JoltPhysicsObject *pObject : m_pDeadObjects )
+	for ( IPhysicsObject *pObject : m_pDeadObjects )
 		RemoveBodyAndDeleteObject( pObject );
 	m_pDeadObjects.clear();
 
-	for ( JoltPhysicsConstraint *pConstraint : m_pDeadConstraints )
+	for ( IPhysicsConstraint *pConstraint : m_pDeadConstraints )
 		delete pConstraint;
 	m_pDeadConstraints.clear();
 
 	for ( CPhysCollide *pCollide : m_pDeadObjectCollides )
-		JoltPhysicsCollision::GetInstance().DestroyCollide( pCollide );
+		IPhysicsCollision::GetInstance().DestroyCollide( pCollide );
 	m_pDeadObjectCollides.clear();
 }
 
 //-------------------------------------------------------------------------------------------------
 
-void JoltPhysicsEnvironment::HandleDebugDumpingEnvironment( void *pReturnAddress )
+void IPhysicsEnvironment::HandleDebugDumpingEnvironment( void *pReturnAddress )
 {
 	if ( !s_bShouldDumpEnvironmentClient && !s_bShouldDumpEnvironmentServer )
 		return;
@@ -1183,8 +1173,9 @@ void JoltPhysicsEnvironment::HandleDebugDumpingEnvironment( void *pReturnAddress
 	if ( !bIsServerDumping && !bIsClientDumping )
 		return;
 
-	JoltStateRecorderFile recorder( s_szNextEnvironmentDumpPath, false );
-	if ( recorder.IsValid() )
+	JoltStateRecorderFile file( s_szNextEnvironmentDumpPath, false );
+	ks::jolt::StateRecorder recorder( file );
+	if ( file.IsValid() )
 	{
 		JPH::PhysicsScene scene;
 		scene.FromPhysicsSystem( &m_PhysicsSystem );
@@ -1198,6 +1189,3 @@ void JoltPhysicsEnvironment::HandleDebugDumpingEnvironment( void *pReturnAddress
 }
 
 //-------------------------------------------------------------------------------------------------
-#include "facade/iphysicsenvironment.inl"
-#include "facade/iphysicsspring.inl"
-#include "facade/iphysicscollisiondata.inl"

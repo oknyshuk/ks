@@ -8,6 +8,7 @@
 #include "embroider_ps30.inc"
 
 #include "../materialsystem_global.h"
+#include "shader_classes.h"
 
 BEGIN_VS_SHADER( Embroider, "Help for Embroider" )
 	

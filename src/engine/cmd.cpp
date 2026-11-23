@@ -11,7 +11,6 @@ import ks.core.random;
 import ks.core.threadtools;
 import ks.core.vprof;
 import ks.platform;
-import ks.simd;
 import ks.tier1.commandbuffer;
 import ks.tier1.convar;
 import ks.tier1.cvar;
@@ -39,6 +38,7 @@ import std;
 #include "client.h"
 #include "sv_plugin.h"
 #include "cvar.h"
+#include "cl_demo.h"
 
 
 // This denotes an execution marker in the command stream.

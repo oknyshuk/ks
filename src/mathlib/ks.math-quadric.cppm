@@ -8,7 +8,6 @@ export module ks.math.quadric;
 import std;
 import ks.core.numeric;
 import ks.platform;
-import ks.simd;
 export import ks.math.cholesky;
 
 export extern "C++" {

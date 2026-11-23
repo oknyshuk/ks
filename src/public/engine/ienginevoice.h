@@ -10,7 +10,6 @@ import ks.core.platform;
 import ks.core.types;
 import ks.core.wchartypes;
 import ks.platform;
-import ks.simd;
 
 inline constexpr const char *IENGINEVOICE_INTERFACE_VERSION = "IEngineVoice001";
 
@@ -22,20 +21,30 @@ enum EngineVoiceFlags_t
 class IEngineVoice
 {
 public:
-	bool IsHeadsetPresent( int iController );
-	bool IsLocalPlayerTalking( int iController );
+	bool IsHeadsetPresent( int iController ) { return false; }
+	bool IsLocalPlayerTalking( int iController ) { return false; }
 
-	void AddPlayerToVoiceList( XUID xPlayer, int iController, uint64 uiFlags );
-	void RemovePlayerFromVoiceList( XUID xPlayer, int iController );
+	void AddPlayerToVoiceList( XUID xPlayer, int iController, uint64 uiFlags ) {}
+	void RemovePlayerFromVoiceList( XUID xPlayer, int iController ) {}
 
-	void GetRemoteTalkers( int *pNumTalkers, XUID *pRemoteTalkers );
-	
-	bool VoiceUpdateData( int iController );
-	void GetVoiceData( int iController, const byte **ppvVoiceDataBuffer, unsigned int *pnumVoiceDataBytes );
-	void VoiceResetLocalData( int iController );
+	void GetRemoteTalkers( int *pNumTalkers, XUID *pRemoteTalkers )
+	{
+		if ( pNumTalkers )
+			*pNumTalkers = 0;
+	}
 
-	void SetPlaybackPriority( XUID remoteTalker, int iController, int iAllowPlayback );
-	void PlayIncomingVoiceData( XUID xuid, const byte *pbData, unsigned int dwDataSize, const bool *bAudiblePlayers = nullptr );
+	bool VoiceUpdateData( int iController ) { return false; }
+	void GetVoiceData( int iController, const byte **ppvVoiceDataBuffer, unsigned int *pnumVoiceDataBytes )
+	{
+		if ( ppvVoiceDataBuffer )
+			*ppvVoiceDataBuffer = nullptr;
+		if ( pnumVoiceDataBytes )
+			*pnumVoiceDataBytes = 0;
+	}
+	void VoiceResetLocalData( int iController ) {}
 
-	void RemoveAllTalkers();
+	void SetPlaybackPriority( XUID remoteTalker, int iController, int iAllowPlayback ) {}
+	void PlayIncomingVoiceData( XUID xuid, const byte *pbData, unsigned int dwDataSize, const bool *bAudiblePlayers = nullptr ) {}
+
+	void RemoveAllTalkers() {}
 };

@@ -5,7 +5,6 @@ import ks.core.basetypes;
 import ks.math.compressed_vector;
 import ks.math.vector;
 import ks.platform;
-import ks.simd;
 import ks.tier1.convar;
 import ks.tier1.iconvar;
 #include "BaseVSShader.h"
@@ -17,6 +16,7 @@ import std;
 
 #include "depthwrite_ps30.inc"
 #include "depthwrite_vs30.inc"
+#include "shader_classes.h"
 
 static ConVar mat_displacementmap( "mat_displacementmap", "1", FCVAR_MATERIAL_SYSTEM_THREAD | FCVAR_CHEAT );
 
@@ -296,8 +296,7 @@ BEGIN_VS_SHADER_FLAGS( DepthWrite, "Help for Depth Write", SHADER_NOT_EDITABLE )
 		Draw( );
 	}
 
-	void ExecuteFastPath( int *dynVSIdx, int *dynPSIdx,  IMaterialVar** params, IShaderDynamicAPI * pShaderAPI, 
-						  VertexCompressionType_t vertexCompression, CBasePerMaterialContextData **pContextDataPtr, BOOL bCSMEnabled )
+	void CShader::ExecuteFastPath_Impl( int *dynVSIdx, int *dynPSIdx, IMaterialVar** params, IShaderDynamicAPI * pShaderAPI, VertexCompressionType_t vertexCompression, CBasePerMaterialContextData **pContextDataPtr, BOOL bCSMEnabled )
 	{
 		*dynVSIdx = -1;
 		*dynPSIdx = -1;

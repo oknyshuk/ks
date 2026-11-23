@@ -12,7 +12,6 @@ import ks.core.threadtools;
 import ks.core.types;
 import ks.core.vprof;
 import ks.platform;
-import ks.simd;
 import ks.tier1.convar;
 import ks.tier1.iappsystem;
 import ks.tier1.iconvar;
@@ -56,41 +55,19 @@ extern LoggingChannelID_t LOG_EngineInitialization;;
 static CShaderDeviceMgrDx8 g_ShaderDeviceMgrDx8;
 CShaderDeviceMgrDx8* g_pShaderDeviceMgrDx8 = &g_ShaderDeviceMgrDx8;
 
-// The IShaderDeviceMgr facade forwards to the one device manager.
-static IShaderDeviceMgr s_ShaderDeviceMgrFacade;
-static CShaderDeviceMgrDx8 &ShaderDeviceMgrImpl() { return g_ShaderDeviceMgrDx8; }
-#include "../shaderapi_facade/ishaderdevicemgr.inl"
+IShaderDeviceMgr *g_pShaderDeviceMgr = &g_ShaderDeviceMgrDx8;
 
-static InterfaceReg s_Reg_CShaderDeviceMgrDx8_IShaderDeviceMgr( []() -> void * { return &s_ShaderDeviceMgrFacade; }, SHADER_DEVICE_MGR_INTERFACE_VERSION );;
+// Every IShaderDeviceMgr in this program is the base of g_ShaderDeviceMgrDx8, so the downcast is valid.
+static CShaderDeviceMgrDx8 &Self( IShaderDeviceMgr *p ) { return static_cast<CShaderDeviceMgrDx8 &>( *p ); }
+static const CShaderDeviceMgrDx8 &Self( const IShaderDeviceMgr *p ) { return static_cast<const CShaderDeviceMgrDx8 &>( *p ); }
+
+// Every IShaderDevice in this program is a base of the one CShaderAPIDx8 (derived from CShaderDeviceDx8).
+static CShaderDeviceDx8 &Self( IShaderDevice *p ) { return static_cast<CShaderDeviceDx8 &>( *p ); }
+static const CShaderDeviceDx8 &Self( const IShaderDevice *p ) { return static_cast<const CShaderDeviceDx8 &>( *p ); }
 
 //-----------------------------------------------------------------------------
 // Members of the base classes that are implemented by the Dx8 classes
 //-----------------------------------------------------------------------------
-void CShaderDeviceMgrBase::GetCurrentModeInfo( ShaderDisplayMode_t* pInfo, int nAdapter ) const
-{
-	g_ShaderDeviceMgrDx8.GetCurrentModeInfo( pInfo, nAdapter );
-}
-
-int CShaderDeviceMgrBase::GetAdapterCount() const
-{
-	return g_ShaderDeviceMgrDx8.GetAdapterCount();
-}
-
-void CShaderDeviceMgrBase::GetAdapterInfo( int nAdapter, MaterialAdapterInfo_t& info ) const
-{
-	g_ShaderDeviceMgrDx8.GetAdapterInfo( nAdapter, info );
-}
-
-int CShaderDeviceMgrBase::GetModeCount( int nAdapter ) const
-{
-	return g_ShaderDeviceMgrDx8.GetModeCount( nAdapter );
-}
-
-void CShaderDeviceMgrBase::GetModeInfo( ShaderDisplayMode_t* pInfo, int nAdapter, int nMode ) const
-{
-	g_ShaderDeviceMgrDx8.GetModeInfo( pInfo, nAdapter, nMode );
-}
-
 int CShaderDeviceMgrBase::GetVidMemBytes( int nAdapter ) const
 {
 	return g_ShaderDeviceMgrDx8.GetVidMemBytes( nAdapter );
@@ -99,21 +76,6 @@ int CShaderDeviceMgrBase::GetVidMemBytes( int nAdapter ) const
 void CShaderDeviceMgrBase::GetDesktopResolution( int *pWidth, int *pHeight, int nAdapter ) const
 {
 	g_ShaderDeviceMgrDx8.GetDesktopResolution( pWidth, pHeight, nAdapter );
-}
-
-ImageFormat CShaderDeviceBase::GetBackBufferFormat() const
-{
-	return g_pShaderDeviceDx8->GetBackBufferFormat();
-}
-
-void CShaderDeviceBase::ReleaseResources( bool bReleaseManagedResources )
-{
-	g_pShaderDeviceDx8->ReleaseResources( bReleaseManagedResources );
-}
-
-void CShaderDeviceBase::ReacquireResources()
-{
-	g_pShaderDeviceDx8->ReacquireResources();
 }
 
 bool CShaderDeviceBase::InitDevice( void *hWnd, int nAdapter, const ShaderDeviceInfo_t &mode )
@@ -171,10 +133,11 @@ CShaderDeviceMgrDx8::~CShaderDeviceMgrDx8()
 //-----------------------------------------------------------------------------
 // Connect, disconnect
 //-----------------------------------------------------------------------------
-bool CShaderDeviceMgrDx8::Connect( CreateInterfaceFn factory )
+bool IShaderDeviceMgr::Connect()
 {
+	auto &self = Self( this );
 
-	if ( !BaseClass::Connect( factory ) )
+	if ( !self.BaseConnect() )
 		return false;
 
 	ks::platform::set_environment("DXVK_WSI_DRIVER", "SDL3", false);
@@ -187,10 +150,10 @@ bool CShaderDeviceMgrDx8::Connect( CreateInterfaceFn factory )
 #if defined( DO_DX9_HOOK )
 	m_pD3D = Direct3DCreate9Hook(D3D_SDK_VERSION);
 #else
-	m_pD3D = Direct3DCreate9(D3D_SDK_VERSION);
+	self.m_pD3D = Direct3DCreate9(D3D_SDK_VERSION);
 #endif
 
-	if ( !m_pD3D )
+	if ( !self.m_pD3D )
 	{
 		Warning( "Failed to create D3D9!\n" );
 		return false;
@@ -200,18 +163,19 @@ bool CShaderDeviceMgrDx8::Connect( CreateInterfaceFn factory )
 	return true;
 }
 
-void CShaderDeviceMgrDx8::Disconnect()
+void IShaderDeviceMgr::Disconnect()
 {
+	auto &self = Self( this );
 
 
-	if ( m_pD3D )
+	if ( self.m_pD3D )
 	{
-		m_pD3D->Release();
-		m_pD3D = 0;
+		self.m_pD3D->Release();
+		self.m_pD3D = 0;
 	}
 
 
-	BaseClass::Disconnect();
+	self.BaseDisconnect();
 }
 
 
@@ -219,9 +183,10 @@ void CShaderDeviceMgrDx8::Disconnect()
 //-----------------------------------------------------------------------------
 // Initialization
 //-----------------------------------------------------------------------------
-InitReturnVal_t CShaderDeviceMgrDx8::Init( )
+InitReturnVal_t IShaderDeviceMgr::Init( )
 {
-	InitAdapterInfo();
+	auto &self = Self( this );
+	self.InitAdapterInfo();
 
 	return INIT_OK;
 }
@@ -230,7 +195,7 @@ InitReturnVal_t CShaderDeviceMgrDx8::Init( )
 //-----------------------------------------------------------------------------
 // Shutdown
 //-----------------------------------------------------------------------------
-void CShaderDeviceMgrDx8::Shutdown( )
+void IShaderDeviceMgr::Shutdown( )
 {
 	
 // FIXME: Make PIX work
@@ -582,15 +547,6 @@ bool CShaderDeviceMgrDx8::ComputeCapsFromD3D( HardwareCaps_t *pCaps, int nAdapte
 	if ( FAILED( hr ) )
 		return false;
 
-	if ( IsOpenGL() )
-	{
-		if ( !ident.DeviceId && !ident.VendorId )
-		{
-			ident.DeviceId = 1;
-			ident.VendorId = 1;
-		}
-	}
-
 	// Make sure mac users do not fake their graphic cards and bypass the mandatory
 	// CSMs for high end GPUs
 	// Intended for debugging only
@@ -646,11 +602,6 @@ bool CShaderDeviceMgrDx8::ComputeCapsFromD3D( HardwareCaps_t *pCaps, int nAdapte
 	contract_assert( ( caps.VertexShaderVersion & 0xffff ) >= 0x0200 );
 	pCaps->m_SupportsShaderModel_3_0 = ( caps.PixelShaderVersion & 0xffff ) >= 0x0300;
 	pCaps->m_SupportsMipmappedCubemaps = ( caps.TextureCaps & D3DPTEXTURECAPS_MIPCUBEMAP ) ? true : false;
-
-	if ( IsOpenGL() )
-	{
-        pCaps->m_SupportsShaderModel_3_0 = true;
-	}
 
 
 	pCaps->m_MaxVertexShader30InstructionSlots = 0;
@@ -738,12 +689,6 @@ bool CShaderDeviceMgrDx8::ComputeCapsFromD3D( HardwareCaps_t *pCaps, int nAdapte
 		pCaps->m_MaxNumLights = MAX_NUM_LIGHTS;
 	}
 
-	// Set according to control flow bit on OpenGL
-	if ( IsOpenGL() )
-	{
-		pCaps->m_MaxNumLights = pCaps->m_bSupportsStaticControlFlow ? 4 : 2;
-	}
-
 	if ( pCaps->m_bSoftwareVertexProcessing )
 	{
 		pCaps->m_MaxNumLights = 2;
@@ -805,21 +750,12 @@ bool CShaderDeviceMgrDx8::ComputeCapsFromD3D( HardwareCaps_t *pCaps, int nAdapte
 		pCaps->m_SupportsSRGB = false;
 	}
 		
-	if ( IsOpenGL() )
-	{
-		// HACK HACK: A lot of code in various branches assumes vertex texture support == SM3, so we're going to set that to true in GL mode and just set m_nVertexTextureCount to 0.
-        pCaps->m_bSupportsVertexTextures = true;
-		pCaps->m_NumVertexSamplers = 0;
-	}
-	else
-	{
-		pCaps->m_bSupportsVertexTextures = ( D3D()->CheckDeviceFormat( nAdapter, DX8_DEVTYPE, D3DFMT_X8R8G8B8,
-			D3DUSAGE_QUERY_VERTEXTEXTURE, D3DRTYPE_TEXTURE, D3DFMT_R32F ) == S_OK );
+	pCaps->m_bSupportsVertexTextures = ( D3D()->CheckDeviceFormat( nAdapter, DX8_DEVTYPE, D3DFMT_X8R8G8B8,
+		D3DUSAGE_QUERY_VERTEXTEXTURE, D3DRTYPE_TEXTURE, D3DFMT_R32F ) == S_OK );
 
-		// FIXME: vs30 has a fixed setting here at 4.
-		// Future hardware will need some other way of computing this.
-		pCaps->m_NumVertexSamplers = pCaps->m_bSupportsVertexTextures ? 4 : 0;
-	}
+	// FIXME: vs30 has a fixed setting here at 4.
+	// Future hardware will need some other way of computing this.
+	pCaps->m_NumVertexSamplers = pCaps->m_bSupportsVertexTextures ? 4 : 0;
 	
 	// FIXME: How do I actually compute this?
 	pCaps->m_nMaxVertexTextureDimension = pCaps->m_bSupportsVertexTextures ? 4096 : 0;
@@ -854,17 +790,6 @@ bool CShaderDeviceMgrDx8::ComputeCapsFromD3D( HardwareCaps_t *pCaps, int nAdapte
 	pCaps->m_bDX10Card = false;
 	pCaps->m_bDX10Blending = false;
 		
-	if ( IsOpenGL() )
-	{
-		if ( ( pCaps->m_VendorID <= 1 ) && ( pCaps->m_DeviceID <= 1 ) )
-		{
-			// HACK HACK - need to fix this once we get proper vendor/device ID's
-			pCaps->m_bFogColorAlwaysLinearSpace = true;
-			pCaps->m_bDX10Card = true;
-			pCaps->m_bDX10Blending = true;
-		}
-	}
-
 	if ( pCaps->m_SupportsSRGB )
 	{
 		if ( pCaps->m_VendorID == VENDORID_NVIDIA )
@@ -872,55 +797,28 @@ bool CShaderDeviceMgrDx8::ComputeCapsFromD3D( HardwareCaps_t *pCaps, int nAdapte
 			// NVidia wants fog color to be specified in linear space
 			pCaps->m_bFogColorSpecifiedInLinearSpace = true;
 
-			if ( IsOpenGL() )
+			// On G80 and later, always specify in linear space
+			if ( pCaps->m_bSupportsFloat32RenderTargets )
 			{
-				// If we're not the Quadro 4500 or GeForce 7x000, we're an NVIDIA DX10 part on MacOS
-				if ( !( (pCaps->m_DeviceID == 0x009d) || ( (pCaps->m_DeviceID >= 0x0391) && (pCaps->m_DeviceID <= 0x0395) ) ) )
-				{
-					pCaps->m_bFogColorAlwaysLinearSpace = true;
-					pCaps->m_bDX10Card = true;
-					pCaps->m_bDX10Blending = true;
-				}
-			}
-			else
-			{	
-				// On G80 and later, always specify in linear space
-				if ( pCaps->m_bSupportsFloat32RenderTargets )
-				{
-					pCaps->m_bFogColorAlwaysLinearSpace = true;
-					pCaps->m_bDX10Card = true;
-					pCaps->m_bDX10Blending = true;
-				}
+				pCaps->m_bFogColorAlwaysLinearSpace = true;
+				pCaps->m_bDX10Card = true;
+				pCaps->m_bDX10Blending = true;
 			}
 		}
 		else if ( pCaps->m_VendorID == VENDORID_ATI )
 		{
-			if ( IsOpenGL() )
-			{
-				// If we're not a Radeon X1x00 (device IDs in this range), we're a DX10 chip
-				if ( !( (pCaps->m_DeviceID >= 0x7109) && (pCaps->m_DeviceID <= 0x7291) ) )
-				{
-					pCaps->m_bFogColorSpecifiedInLinearSpace = true;
-					pCaps->m_bFogColorAlwaysLinearSpace = true;
-					pCaps->m_bDX10Card = true;
-					pCaps->m_bDX10Blending = true;
-				}
-			}
-			else
-			{
-				// Check for DX10 part
-				pCaps->m_bDX10Card = pCaps->m_SupportsShaderModel_3_0 &&
-				( pCaps->m_MaxVertexShader30InstructionSlots > 1024 ) &&
-				( pCaps->m_MaxPixelShader30InstructionSlots > 512 ) ;
-				
-				// On ATI, DX10 card means DX10 blending
-				pCaps->m_bDX10Blending = pCaps->m_bDX10Card;
+			// Check for DX10 part
+			pCaps->m_bDX10Card = pCaps->m_SupportsShaderModel_3_0 &&
+			( pCaps->m_MaxVertexShader30InstructionSlots > 1024 ) &&
+			( pCaps->m_MaxPixelShader30InstructionSlots > 512 ) ;
+			
+			// On ATI, DX10 card means DX10 blending
+			pCaps->m_bDX10Blending = pCaps->m_bDX10Card;
 
-				if( pCaps->m_bDX10Blending )
-				{
-					pCaps->m_bFogColorSpecifiedInLinearSpace = true;
-					pCaps->m_bFogColorAlwaysLinearSpace = true;
-				}
+			if( pCaps->m_bDX10Blending )
+			{
+				pCaps->m_bFogColorSpecifiedInLinearSpace = true;
+				pCaps->m_bFogColorAlwaysLinearSpace = true;
 			}
 		}
 		else if ( pCaps->m_VendorID == VENDORID_INTEL )
@@ -1042,13 +940,10 @@ bool CShaderDeviceMgrDx8::ComputeCapsFromD3D( HardwareCaps_t *pCaps, int nAdapte
 	
 
 	// If we're not on a 3.0 part, these values are more appropriate (X800 & X850 parts from ATI do shadow mapping but not 3.0 )
-	if ( !IsOpenGL() )
+	if ( !pCaps->m_SupportsShaderModel_3_0 )
 	{
-		if ( !pCaps->m_SupportsShaderModel_3_0 )
-		{
-			mat_slopescaledepthbias_shadowmap.SetValue( 5.9f );
-			mat_depthbias_shadowmap.SetValue( 0.003f );
-		}
+		mat_slopescaledepthbias_shadowmap.SetValue( 5.9f );
+		mat_depthbias_shadowmap.SetValue( 0.003f );
 	}
 
 
@@ -1115,23 +1010,25 @@ void CShaderDeviceMgrDx8::ComputeDXSupportLevel( HardwareCaps_t &caps )
 //-----------------------------------------------------------------------------
 // Gets the number of adapters...
 //-----------------------------------------------------------------------------
-int CShaderDeviceMgrDx8::GetAdapterCount() const
+int IShaderDeviceMgr::GetAdapterCount() const
 {
-	const_cast<CShaderDeviceMgrDx8*>( this )->InitAdapterInfo();
+	auto &self = Self( this );
+	const_cast<CShaderDeviceMgrDx8 &>( self ).InitAdapterInfo();
 
-	return std::ssize( m_Adapters );
+	return std::ssize( self.m_Adapters );
 }
 
 
 //-----------------------------------------------------------------------------
 // Returns info about each adapter
 //-----------------------------------------------------------------------------
-void CShaderDeviceMgrDx8::GetAdapterInfo( int nAdapter, MaterialAdapterInfo_t& info ) const
+void IShaderDeviceMgr::GetAdapterInfo( int nAdapter, MaterialAdapterInfo_t& info ) const
 {
-	const_cast<CShaderDeviceMgrDx8*>( this )->InitAdapterInfo();
+	auto &self = Self( this );
+	const_cast<CShaderDeviceMgrDx8 &>( self ).InitAdapterInfo();
 
-	contract_assert( ( nAdapter >= 0 ) && ( nAdapter < std::ssize( m_Adapters ) ) );
-	const HardwareCaps_t &caps = m_Adapters[ nAdapter ].m_ActualCaps;
+	contract_assert( ( nAdapter >= 0 ) && ( nAdapter < std::ssize( self.m_Adapters ) ) );
+	const HardwareCaps_t &caps = self.m_Adapters[ nAdapter ].m_ActualCaps;
 	std::memcpy( &info, &caps, sizeof(MaterialAdapterInfo_t) );
 }
 
@@ -1139,7 +1036,7 @@ void CShaderDeviceMgrDx8::GetAdapterInfo( int nAdapter, MaterialAdapterInfo_t& i
 //-----------------------------------------------------------------------------
 // Sets the adapter
 //-----------------------------------------------------------------------------
-bool CShaderDeviceMgrDx8::SetAdapter( int nAdapter, int nAdapterFlags )
+bool IShaderDeviceMgr::SetAdapter( int nAdapter, int nAdapterFlags )
 {
 
 	// FIXME:
@@ -1183,23 +1080,25 @@ void CShaderDeviceMgrDx8::GetDesktopResolution( int *pWidth, int *pHeight, int n
 //-----------------------------------------------------------------------------
 // Returns the number of modes
 //-----------------------------------------------------------------------------
-int CShaderDeviceMgrDx8::GetModeCount( int nAdapter ) const
+int IShaderDeviceMgr::GetModeCount( int nAdapter ) const
 {
-	contract_assert( m_pD3D && (nAdapter < GetAdapterCount() ) );
+	auto &self = Self( this );
+	contract_assert( self.m_pD3D && (nAdapter < GetAdapterCount() ) );
 
 	// fixme - what format should I use here?
-	return m_pD3D->GetAdapterModeCount( nAdapter, D3DFMT_X8R8G8B8 );
+	return self.m_pD3D->GetAdapterModeCount( nAdapter, D3DFMT_X8R8G8B8 );
 }
 
 
 //-----------------------------------------------------------------------------
 // Returns mode information..
 //-----------------------------------------------------------------------------
-void CShaderDeviceMgrDx8::GetModeInfo( ShaderDisplayMode_t* pInfo, int nAdapter, int nMode ) const
+void IShaderDeviceMgr::GetModeInfo( ShaderDisplayMode_t* pInfo, int nAdapter, int nMode ) const
 {
+	auto &self = Self( this );
 	contract_assert( pInfo->m_nVersion == SHADER_DISPLAY_MODE_VERSION );
 
-	contract_assert( m_pD3D && (nAdapter < GetAdapterCount() ) );
+	contract_assert( self.m_pD3D && (nAdapter < GetAdapterCount() ) );
 	contract_assert( nMode < GetModeCount( nAdapter ) );
 
 	HRESULT hr;
@@ -1221,7 +1120,7 @@ void CShaderDeviceMgrDx8::GetModeInfo( ShaderDisplayMode_t* pInfo, int nAdapter,
 //-----------------------------------------------------------------------------
 // Returns the current mode information for an adapter
 //-----------------------------------------------------------------------------
-void CShaderDeviceMgrDx8::GetCurrentModeInfo( ShaderDisplayMode_t* pInfo, int nAdapter ) const
+void IShaderDeviceMgr::GetCurrentModeInfo( ShaderDisplayMode_t* pInfo, int nAdapter ) const
 {
 	contract_assert( pInfo->m_nVersion == SHADER_DISPLAY_MODE_VERSION );
 
@@ -1267,19 +1166,20 @@ void CShaderDeviceMgrDx8::GetCurrentModeInfo( ShaderDisplayMode_t* pInfo, int nA
 //-----------------------------------------------------------------------------
 // Sets the video mode
 //-----------------------------------------------------------------------------
-CreateInterfaceFn CShaderDeviceMgrDx8::SetMode( void *hWnd, int nAdapter, const ShaderDeviceInfo_t& mode )
+bool IShaderDeviceMgr::SetMode( void *hWnd, int nAdapter, const ShaderDeviceInfo_t& mode )
 {
+	auto &self = Self( this );
 
 	contract_assert( nAdapter < GetAdapterCount() );
-	int nDXLevel = mode.m_nDXLevel != 0 ? mode.m_nDXLevel : m_Adapters[nAdapter].m_ActualCaps.m_nDXSupportLevel;
-	if ( nDXLevel > m_Adapters[nAdapter].m_ActualCaps.m_nMaxDXSupportLevel )
+	int nDXLevel = mode.m_nDXLevel != 0 ? mode.m_nDXLevel : self.m_Adapters[nAdapter].m_ActualCaps.m_nDXSupportLevel;
+	if ( nDXLevel > self.m_Adapters[nAdapter].m_ActualCaps.m_nMaxDXSupportLevel )
 	{
-		nDXLevel = m_Adapters[nAdapter].m_ActualCaps.m_nMaxDXSupportLevel;
+		nDXLevel = self.m_Adapters[nAdapter].m_ActualCaps.m_nMaxDXSupportLevel;
 	}
-	nDXLevel = GetClosestActualDXLevel( nDXLevel );
+	nDXLevel = self.GetClosestActualDXLevel( nDXLevel );
 
 	if ( nDXLevel > 100 )
-		return nullptr;
+		return false;
 
 	bool bReacquireResourcesNeeded = false;
 	if ( g_pShaderDeviceBase )
@@ -1305,10 +1205,10 @@ CreateInterfaceFn CShaderDeviceMgrDx8::SetMode( void *hWnd, int nAdapter, const 
 	ShaderDeviceInfo_t adjustedMode = mode;
 	adjustedMode.m_nDXLevel = nDXLevel;
 	if ( !g_pShaderDeviceDx8->InitDevice( hWnd, nAdapter, adjustedMode ) )
-		return nullptr;
+		return false;
 
 	if ( !g_pShaderAPIDX8->OnDeviceInit() )
-		return nullptr;
+		return false;
 
 	g_pShaderDeviceBase = g_pShaderDeviceDx8;
 	g_pShaderAPIBase = g_pShaderAPIDX8;
@@ -1319,7 +1219,7 @@ CreateInterfaceFn CShaderDeviceMgrDx8::SetMode( void *hWnd, int nAdapter, const 
 		g_pShaderDeviceBase->ReacquireResources();
 	}
 
-	return ShaderInterfaceFactory;
+	return true;
 }
 
 
@@ -1606,7 +1506,7 @@ void CShaderDeviceDx8::SetPresentParameters( void* hWnd, int nAdapter, const Sha
 		bool useDefault = ( info.m_DisplayMode.m_nWidth == 0 ) || ( info.m_DisplayMode.m_nHeight == 0 );
 		m_PresentParameters.BackBufferWidth = useDefault ? mode.m_nWidth : info.m_DisplayMode.m_nWidth;
 		m_PresentParameters.BackBufferHeight = useDefault ? mode.m_nHeight : info.m_DisplayMode.m_nHeight;
-		m_PresentParameters.BackBufferFormat = ImageLoader::ImageFormatToD3DFormat( backBufferFormat );
+		m_PresentParameters.BackBufferFormat = static_cast<D3DFORMAT>(ImageLoader::ImageFormatToD3DFormat( backBufferFormat ));
 
 		// Always vsync. See the windowed branch below for the rationale; the only
 		// difference here is that fullscreen may triple buffer.
@@ -1664,7 +1564,7 @@ void CShaderDeviceDx8::SetPresentParameters( void* hWnd, int nAdapter, const Sha
 			m_PresentParameters.BackBufferWidth = info.m_DisplayMode.m_nWidth;
 			m_PresentParameters.BackBufferHeight = info.m_DisplayMode.m_nHeight;
 		}
-		m_PresentParameters.BackBufferFormat = ImageLoader::ImageFormatToD3DFormat( backBufferFormat );
+		m_PresentParameters.BackBufferFormat = static_cast<D3DFORMAT>(ImageLoader::ImageFormatToD3DFormat( backBufferFormat ));
 		m_PresentParameters.BackBufferCount = 1; // Windowed, so only double buffer
 	}
 
@@ -1757,27 +1657,30 @@ void CShaderDeviceDx8::ShutdownDevice()
 //-----------------------------------------------------------------------------
 // Are we using graphics?
 //-----------------------------------------------------------------------------
-bool CShaderDeviceDx8::IsUsingGraphics() const
+bool IShaderDevice::IsUsingGraphics() const
 {
+	auto &self = Self( this );
 	//*****LOCK_SHADERAPI();
-	return IsActive();
+	return self.IsActive();
 }
 
 
 //-----------------------------------------------------------------------------
 // Returns the current adapter in use
 //-----------------------------------------------------------------------------
-int CShaderDeviceDx8::GetCurrentAdapter() const
+int IShaderDevice::GetCurrentAdapter() const
 {
-	return m_DisplayAdapter;
+	auto &self = Self( this );
+	return self.m_DisplayAdapter;
 }
 
 
 //-----------------------------------------------------------------------------
 // Use this to spew information about the 3D layer 
 //-----------------------------------------------------------------------------
-void CShaderDeviceDx8::SpewDriverInfo() const
+void IShaderDevice::SpewDriverInfo() const
 {
+	auto &self = Self( this );
 	HRESULT hr;
 	D3DCAPS caps;
 	D3DADAPTER_IDENTIFIER9 ident;
@@ -1785,7 +1688,7 @@ void CShaderDeviceDx8::SpewDriverInfo() const
 
 
 	Dx9Device()->GetDeviceCaps( &caps );
-	hr = D3D()->GetAdapterIdentifier( m_nAdapter, D3DENUM_WHQL_LEVEL, &ident );
+	hr = D3D()->GetAdapterIdentifier( self.m_nAdapter, D3DENUM_WHQL_LEVEL, &ident );
 
 	Warning("Shader API Driver Info:\n\nDriver : %s Version : %lld\n", 
 		ident.Driver, (long long)ident.DriverVersion.QuadPart );
@@ -1794,7 +1697,7 @@ void CShaderDeviceDx8::SpewDriverInfo() const
 		ident.VendorId, ident.DeviceId, ident.SubSysId, ident.Revision );
 
 	ShaderDisplayMode_t mode;
-	g_pShaderDeviceMgrBase->GetCurrentModeInfo( &mode, m_nAdapter );
+	g_pShaderDeviceMgrBase->GetCurrentModeInfo( &mode, self.m_nAdapter );
 	Warning("Display mode : %d x %d @%dHz (%s)\n", 
 		mode.m_nWidth, mode.m_nHeight, mode.m_nRefreshRateNumerator, ImageLoader::GetName( mode.m_Format ) );
 	Warning("Vertex Shader Version : %d.%d Pixel Shader Version : %d.%d\n",
@@ -1915,25 +1818,28 @@ void CShaderDeviceDx8::SpewDriverInfo() const
 //-----------------------------------------------------------------------------
 // Back buffer information
 //-----------------------------------------------------------------------------
-ImageFormat CShaderDeviceDx8::GetBackBufferFormat() const
+ImageFormat IShaderDevice::GetBackBufferFormat() const
 {
-	return ImageLoader::D3DFormatToImageFormat( m_PresentParameters.BackBufferFormat );
+	auto &self = Self( this );
+	return ImageLoader::D3DFormatToImageFormat( self.m_PresentParameters.BackBufferFormat );
 }
 
-void CShaderDeviceDx8::GetBackBufferDimensions( int& width, int& height ) const
+void IShaderDevice::GetBackBufferDimensions( int& width, int& height ) const
 {
-	width = m_PresentParameters.BackBufferWidth;
-	height = m_PresentParameters.BackBufferHeight;
+	auto &self = Self( this );
+	width = self.m_PresentParameters.BackBufferWidth;
+	height = self.m_PresentParameters.BackBufferHeight;
 }
 
-const AspectRatioInfo_t	&CShaderDeviceDx8::GetAspectRatioInfo() const
+const AspectRatioInfo_t	&IShaderDevice::GetAspectRatioInfo() const
 {
-	if ( !m_AspectRatioInfo.m_bInitialized )
+	auto &self = Self( this );
+	if ( !self.m_AspectRatioInfo.m_bInitialized )
 	{
 		Error( "GetAspectRatioInfo called before aspect ratio is initialized!\n" );
 	}
 	
-	return m_AspectRatioInfo;
+	return self.m_AspectRatioInfo;
 }
 
 //-----------------------------------------------------------------------------
@@ -2000,7 +1906,7 @@ IDirect3DDevice9* CShaderDeviceDx8::InvokeCreateDevice( void* hWnd, int nAdapter
 	{
 		// Otherwise we failed, show a message and shutdown
 		pD3DDevice = nullptr;
-		Log_Warning( LOG_EngineInitialization, "Failed to create %s device!\n", IsOpenGL() ? "OpenGL" : "D3D"  );
+		Log_Warning( LOG_EngineInitialization, "Failed to create %s device!\n", "D3D" );
 	}
 
 	return pD3DDevice;
@@ -2228,27 +2134,28 @@ void CShaderDeviceDx8::OtherAppInitializing( bool initializing )
 }
 
 
-void CShaderDeviceDx8::HandleThreadEvent( uint32 threadEvent )
+void IShaderDevice::HandleThreadEvent( uint32 threadEvent )
 {
+	auto &self = Self( this );
 	switch ( threadEvent )
 	{
 	case SHADER_THREAD_OTHER_APP_START:
-		OtherAppInitializing(true);
+		self.OtherAppInitializing(true);
 		break;
 	case SHADER_THREAD_RELEASE_RESOURCES:
 		ReleaseResources();
 		break;
 	case SHADER_THREAD_EVICT_RESOURCES:
-		EvictManagedResourcesInternal();
+		self.EvictManagedResourcesInternal();
 		break;
 	case SHADER_THREAD_RESET_RENDER_STATE:
-		ResetRenderState();
+		g_pShaderAPIDX8->ResetRenderState();
 		break;
 	case SHADER_THREAD_ACQUIRE_RESOURCES:
 		ReacquireResources();
 		break;
 	case SHADER_THREAD_OTHER_APP_END:
-		OtherAppInitializing(false);
+		self.OtherAppInitializing(false);
 		break;
 
 	}
@@ -2285,9 +2192,10 @@ bool CShaderDeviceDx8::TryDeviceReset()
 //-----------------------------------------------------------------------------
 // Release, reacquire resources
 //-----------------------------------------------------------------------------
-void CShaderDeviceDx8::ReleaseResources( bool bReleaseManagedResources /*= true*/ )
+void IShaderDevice::ReleaseResources( bool bReleaseManagedResources /*= true*/ )
 {
-	if ( !ThreadOwnsDevice() || !ThreadInMainThread() )
+	auto &self = Self( this );
+	if ( !self.ThreadOwnsDevice() || !ThreadInMainThread() )
 	{
 		// We shouldn't be asked to release resources but keep mananged resources around unless 
 		// this thread owns the device.
@@ -2295,15 +2203,15 @@ void CShaderDeviceDx8::ReleaseResources( bool bReleaseManagedResources /*= true*
 
 		// Set our resources as not being released yet.  
 		// We reset this in two places since release resources can be called without a call to TryDeviceReset.
-		m_bResourcesReleased = false;
+		self.m_bResourcesReleased = false;
 		ShaderUtil()->OnThreadEvent( SHADER_THREAD_RELEASE_RESOURCES );
 		return;
 	}
 
 	// Only the initial "ReleaseResources" actually has effect
-	if ( m_numReleaseResourcesRefCount ++ != 0 )
+	if ( self.m_numReleaseResourcesRefCount ++ != 0 )
 	{
-		Warning( "ReleaseResources has no effect, now at level %d.\n", m_numReleaseResourcesRefCount );
+		Warning( "ReleaseResources has no effect, now at level %d.\n", self.m_numReleaseResourcesRefCount );
 		DevWarning( "ReleaseResources called twice is a bug: use IsDeactivated to check for a valid device.\n" );
 		contract_assert( 0 );
 		return;
@@ -2311,8 +2219,8 @@ void CShaderDeviceDx8::ReleaseResources( bool bReleaseManagedResources /*= true*
 
 	CPixEvent( PIX_VALVE_ORANGE, "ReleaseResources" );
 
-	FreeFrameSyncObjects();
-	FreeNonInteractiveRefreshObjects();
+	self.FreeFrameSyncObjects();
+	self.FreeNonInteractiveRefreshObjects();
 	int nRestoreFlags = bReleaseManagedResources ? MATERIAL_RESTORE_RELEASE_MANAGED_RESOURCES : 0;
 	ShaderUtil()->ReleaseShaderObjects( nRestoreFlags );
 	MeshMgr()->ReleaseBuffers();
@@ -2331,13 +2239,14 @@ void CShaderDeviceDx8::ReleaseResources( bool bReleaseManagedResources /*= true*
 	contract_assert( MeshMgr()->BufferCount() == 0 );
 
 	// Signal that our resources have been released so that we can try to reset the device
-	m_bResourcesReleased = true;
+	self.m_bResourcesReleased = true;
 }
 
 
-void CShaderDeviceDx8::ReacquireResources()
+void IShaderDevice::ReacquireResources()
 {
-	ReacquireResourcesInternal();
+	auto &self = Self( this );
+	self.ReacquireResourcesInternal();
 }
 
 void CShaderDeviceDx8::ReacquireResourcesInternal( bool bResetState, bool bForceReacquire, char const *pszForceReason )
@@ -2381,7 +2290,7 @@ void CShaderDeviceDx8::ReacquireResourcesInternal( bool bResetState, bool bForce
 
 	if ( bResetState )
 	{
-		ResetRenderState();
+		g_pShaderAPIDX8->ResetRenderState();
 	}
 
 	CPixEvent event( PIX_VALVE_ORANGE, "ReacquireResources" );
@@ -2392,7 +2301,7 @@ void CShaderDeviceDx8::ReacquireResourcesInternal( bool bResetState, bool bForce
 	AllocFrameSyncObjects();
 	AllocNonInteractiveRefreshObjects();
 	MeshMgr()->RestoreBuffers();
-	ShaderUtil()->RestoreShaderObjects( CShaderDeviceMgrBase::ShaderInterfaceFactory );
+	ShaderUtil()->RestoreShaderObjects();
 }
 
 
@@ -2642,8 +2551,9 @@ bool CShaderDeviceDx8::InNonInteractiveMode() const
 	return m_NonInteractiveRefresh.m_Mode != MATERIAL_NON_INTERACTIVE_MODE_NONE;
 }
 
-void CShaderDeviceDx8::EnableNonInteractiveMode( MaterialNonInteractiveMode_t mode, ShaderNonInteractiveInfo_t *pInfo )
+void IShaderDevice::EnableNonInteractiveMode( MaterialNonInteractiveMode_t mode, ShaderNonInteractiveInfo_t *pInfo )
 {
+	auto &self = Self( this );
 		return;
 	if ( pInfo && ( pInfo->m_hTempFullscreenTexture == INVALID_SHADERAPI_TEXTURE_HANDLE ) )
 	{
@@ -2655,12 +2565,12 @@ void CShaderDeviceDx8::EnableNonInteractiveMode( MaterialNonInteractiveMode_t mo
 		Warning( "Badness! Non interactive startup mode wasn't given a pacifier texture!\n" );
 	}
 
-	m_NonInteractiveRefresh.m_Mode = mode;
+	self.m_NonInteractiveRefresh.m_Mode = mode;
 	if ( pInfo )
 	{
-		m_NonInteractiveRefresh.m_Info = *pInfo;
+		self.m_NonInteractiveRefresh.m_Info = *pInfo;
 	}
-	m_NonInteractiveRefresh.m_nPacifierFrame = 0;
+	self.m_NonInteractiveRefresh.m_nPacifierFrame = 0;
 
 	if ( mode != MATERIAL_NON_INTERACTIVE_MODE_NONE )
 	{
@@ -2677,12 +2587,12 @@ void CShaderDeviceDx8::EnableNonInteractiveMode( MaterialNonInteractiveMode_t mo
 //	Msg( "Time elapsed: %.3f Peak %.3f Ave %.5f Count %d Count Above %d\n", Plat_FloatTime() - m_NonInteractiveRefresh.m_flStartTime,
 //		m_NonInteractiveRefresh.m_flPeakDt, m_NonInteractiveRefresh.m_flTotalDt / m_NonInteractiveRefresh.m_nSamples, m_NonInteractiveRefresh.m_nSamples, m_NonInteractiveRefresh.m_nCountAbove66 );
 
-	m_NonInteractiveRefresh.m_flStartTime = m_NonInteractiveRefresh.m_flLastPresentTime = 
-		m_NonInteractiveRefresh.m_flLastPacifierTime = Plat_FloatTime();
-	m_NonInteractiveRefresh.m_flPeakDt = 0.0f;
-	m_NonInteractiveRefresh.m_flTotalDt = 0.0f;
-	m_NonInteractiveRefresh.m_nSamples = 0;
-	m_NonInteractiveRefresh.m_nCountAbove66 = 0;
+	self.m_NonInteractiveRefresh.m_flStartTime = self.m_NonInteractiveRefresh.m_flLastPresentTime = 
+		self.m_NonInteractiveRefresh.m_flLastPacifierTime = Plat_FloatTime();
+	self.m_NonInteractiveRefresh.m_flPeakDt = 0.0f;
+	self.m_NonInteractiveRefresh.m_flTotalDt = 0.0f;
+	self.m_NonInteractiveRefresh.m_nSamples = 0;
+	self.m_NonInteractiveRefresh.m_nCountAbove66 = 0;
 }
 
 void CShaderDeviceDx8::UpdatePresentStats()
@@ -2719,7 +2629,7 @@ bool g_bInSwap = false;
 double g_time_PresentProfilerReset = 0;
 CMicroProfiler g_mp_Present;
 
-void CShaderDeviceDx8::OnDebugEvent( const char * pEvent )
+void IShaderDevice::OnDebugEvent( const char * pEvent )
 {
 	double timeNow = Plat_FloatTime(), timeDelta = timeNow - g_time_PresentProfilerReset;
 	double flSleepMilliseconds = g_mp_Present.GetTotalMilliseconds();
@@ -2737,8 +2647,9 @@ void CShaderDeviceDx8::OnDebugEvent( const char * pEvent )
 
 
 
-void CShaderDeviceDx8::RefreshFrontBufferNonInteractive()
+void IShaderDevice::RefreshFrontBufferNonInteractive()
 {
+	auto &self = Self( this );
 
 		return;
 		
@@ -2751,7 +2662,7 @@ void CShaderDeviceDx8::RefreshFrontBufferNonInteractive()
     g_bInSwap = true;
 
 	// Other code should not be talking to D3D at the same time as this
-	std::scoped_lock lock( m_nonInteractiveModeMutex );
+	std::scoped_lock lock( self.m_nonInteractiveModeMutex );
 
 
 	g_bInSwap = false;
@@ -2774,13 +2685,14 @@ void CShaderDeviceDx8::RefreshFrontBufferNonInteractive()
 //-----------------------------------------------------------------------------
 // Page flip
 //-----------------------------------------------------------------------------
-void CShaderDeviceDx8::Present()
+void IShaderDevice::Present()
 {
+	auto &self = Self( this );
 
 	// flush the dynamic buffer and execute the per-draw call queuene
 	g_pShaderAPIBase->OnPresent();
 
-	if ( !IsDeactivated() )
+	if ( !self.IsDeactivated() )
 	{
 		Dx9Device()->EndScene();
 	}
@@ -2793,30 +2705,30 @@ void CShaderDeviceDx8::Present()
 	if ( !bInMainThread )
 	{
 		// don't present if the device is in an invalid state and in queued mode
-		if ( m_DeviceState != DEVICE_STATE_OK )
+		if ( self.m_DeviceState != self.DEVICE_STATE_OK )
 		{
 			bValidPresent = false;
 		}
 		// check for lost device early in threaded mode
-		CheckDeviceLost( m_bOtherAppInitializing );
-		if ( m_DeviceState != DEVICE_STATE_OK )
+		self.CheckDeviceLost( self.m_bOtherAppInitializing );
+		if ( self.m_DeviceState != self.DEVICE_STATE_OK )
 		{
 			bValidPresent = false;
 		}
 	}
 	// Copy the back buffer into the non-interactive temp buffer
-	if ( m_NonInteractiveRefresh.m_Mode == MATERIAL_NON_INTERACTIVE_MODE_LEVEL_LOAD )
+	if ( self.m_NonInteractiveRefresh.m_Mode == MATERIAL_NON_INTERACTIVE_MODE_LEVEL_LOAD )
 	{
-		g_pShaderAPIBase->CopyRenderTargetToTextureEx( m_NonInteractiveRefresh.m_Info.m_hTempFullscreenTexture, 0, nullptr, nullptr );
+		g_pShaderAPIBase->CopyRenderTargetToTextureEx( self.m_NonInteractiveRefresh.m_Info.m_hTempFullscreenTexture, 0, nullptr, nullptr );
 	}
 
 	// If we're not iconified, try to present (without this check, we can flicker when Alt-Tabbed away)
-	if ( ( IsIconic( (VD3DHWND)m_hWnd ) == 0 && bValidPresent ) )
+	if ( ( IsIconic( (VD3DHWND)self.m_hWnd ) == 0 && bValidPresent ) )
 	{
-		if ( ( m_IsResizing || ( m_ViewHWnd != (VD3DHWND)m_hWnd ) ) )
+		if ( ( self.m_IsResizing || ( self.m_ViewHWnd != (VD3DHWND)self.m_hWnd ) ) )
 		{
 			RECT destRect;
-			GetClientRect( ( HWND )m_ViewHWnd, &destRect );
+			GetClientRect( ( HWND )self.m_ViewHWnd, &destRect );
 
 			ShaderViewport_t viewport;
 			g_pShaderAPIBase->GetViewports( &viewport, 1 );
@@ -2828,7 +2740,7 @@ void CShaderDeviceDx8::Present()
 			srcRect.bottom = viewport.m_nTopLeftY + viewport.m_nHeight;
 
 			CMicroProfilerGuard _( &( g_mp_Present ) );
-			hr = Dx9Device()->Present( &srcRect, &destRect, (VD3DHWND)m_ViewHWnd, 0 );
+			hr = Dx9Device()->Present( &srcRect, &destRect, (VD3DHWND)self.m_ViewHWnd, 0 );
 		}
 		else
 		{
@@ -2838,20 +2750,20 @@ void CShaderDeviceDx8::Present()
 		}
 	}
 
-	UpdatePresentStats();
+	self.UpdatePresentStats();
 
 
 	MeshMgr()->DiscardVertexBuffers();
 
 	if ( bInMainThread )
 	{
-		CheckDeviceLost( m_bOtherAppInitializing );
+		self.CheckDeviceLost( self.m_bOtherAppInitializing );
 	}
 
 
 	g_pShaderAPIBase->AdvancePIXFrame();
 
-	if ( !IsDeactivated() )
+	if ( !self.IsDeactivated() )
 	{
 		// DXVK: Clear backbuffer at frame start to prevent stale content from
 		// Vulkan swapchain rotation showing through (dirty rectangles bug).
@@ -2886,7 +2798,7 @@ ConVar mat_monitorgamma_pwl2srgb( "mat_monitorgamma_pwl2srgb", "0", FCVAR_MATERI
 ConVar mat_monitorgamma_vganonpwlgamma( "mat_monitorgamma_vganonpwlgamma", "2.2", FCVAR_MATERIAL_SYSTEM_THREAD );
 ConVar mat_monitorgamma_force_480_full_tv_range( "mat_monitorgamma_force_480_full_tv_range", "1", FCVAR_MATERIAL_SYSTEM_THREAD );
 
-void CShaderDeviceDx8::SetHardwareGammaRamp( float fGamma, float fGammaTVRangeMin, float fGammaTVRangeMax, float fGammaTVExponent, bool bTVEnabled )
+void IShaderDevice::SetHardwareGammaRamp( float fGamma, float fGammaTVRangeMin, float fGammaTVRangeMax, float fGammaTVExponent, bool bTVEnabled )
 {
 	DevMsg( 2, "SetHardwareGammaRamp( %f )\n", fGamma );
 
@@ -2943,38 +2855,38 @@ void CShaderDeviceDx8::SetHardwareGammaRamp( float fGamma, float fGammaTVRangeMi
 //-----------------------------------------------------------------------------
 // Shader compilation
 //-----------------------------------------------------------------------------
-IShaderBuffer* CShaderDeviceDx8::CompileShader( const char *pProgram, std::size_t nBufLen, const char *pShaderVersion )
+IShaderBuffer* IShaderDevice::CompileShader( const char *pProgram, std::size_t nBufLen, const char *pShaderVersion )
 {
 	return ShaderManager()->CompileShader( pProgram, nBufLen, pShaderVersion );
 }
 
-VertexShaderHandle_t CShaderDeviceDx8::CreateVertexShader( IShaderBuffer *pBuffer )
+VertexShaderHandle_t IShaderDevice::CreateVertexShader( IShaderBuffer *pBuffer )
 {
 	return ShaderManager()->CreateVertexShader( pBuffer );
 }
 
-void CShaderDeviceDx8::DestroyVertexShader( VertexShaderHandle_t hShader )
+void IShaderDevice::DestroyVertexShader( VertexShaderHandle_t hShader )
 {
 	ShaderManager()->DestroyVertexShader( hShader );
 }
 
-GeometryShaderHandle_t CShaderDeviceDx8::CreateGeometryShader( IShaderBuffer* pShaderBuffer )
+GeometryShaderHandle_t IShaderDevice::CreateGeometryShader( IShaderBuffer* pShaderBuffer )
 {
 	contract_assert( 0 );
 	return GEOMETRY_SHADER_HANDLE_INVALID;
 }
 
-void CShaderDeviceDx8::DestroyGeometryShader( GeometryShaderHandle_t hShader )
+void IShaderDevice::DestroyGeometryShader( GeometryShaderHandle_t hShader )
 {
 	contract_assert( hShader == GEOMETRY_SHADER_HANDLE_INVALID );
 }
 
-PixelShaderHandle_t CShaderDeviceDx8::CreatePixelShader( IShaderBuffer *pBuffer )
+PixelShaderHandle_t IShaderDevice::CreatePixelShader( IShaderBuffer *pBuffer )
 {
 	return ShaderManager()->CreatePixelShader( pBuffer );
 }
 
-void CShaderDeviceDx8::DestroyPixelShader( PixelShaderHandle_t hShader )
+void IShaderDevice::DestroyPixelShader( PixelShaderHandle_t hShader )
 {
 	ShaderManager()->DestroyPixelShader( hShader );
 }
@@ -2985,12 +2897,12 @@ void CShaderDeviceDx8::DestroyPixelShader( PixelShaderHandle_t hShader )
 // Creates/destroys Mesh
 // NOTE: Will be deprecated soon!
 //-----------------------------------------------------------------------------
-IMesh* CShaderDeviceDx8::CreateStaticMesh( VertexFormat_t vertexFormat, const char *pTextureBudgetGroup, IMaterial * pMaterial, VertexStreamSpec_t *pStreamSpec )
+IMesh* IShaderDevice::CreateStaticMesh( VertexFormat_t vertexFormat, const char *pTextureBudgetGroup, IMaterial * pMaterial, VertexStreamSpec_t *pStreamSpec )
 {
 	return MeshMgr()->CreateStaticMesh( vertexFormat, pTextureBudgetGroup, pMaterial, pStreamSpec );
 }
 
-void CShaderDeviceDx8::DestroyStaticMesh( IMesh* pMesh )
+void IShaderDevice::DestroyStaticMesh( IMesh* pMesh )
 {
 	MeshMgr()->DestroyStaticMesh( pMesh );
 }
@@ -2999,32 +2911,32 @@ void CShaderDeviceDx8::DestroyStaticMesh( IMesh* pMesh )
 //-----------------------------------------------------------------------------
 // Creates/destroys vertex buffers + index buffers
 //-----------------------------------------------------------------------------
-IVertexBuffer *CShaderDeviceDx8::CreateVertexBuffer( ShaderBufferType_t type, VertexFormat_t fmt, int nVertexCount, const char *pBudgetGroup )
+IVertexBuffer *IShaderDevice::CreateVertexBuffer( ShaderBufferType_t type, VertexFormat_t fmt, int nVertexCount, const char *pBudgetGroup )
 {
 	return MeshMgr()->CreateVertexBuffer( type, fmt, nVertexCount, pBudgetGroup );
 }
 
-void CShaderDeviceDx8::DestroyVertexBuffer( IVertexBuffer *pVertexBuffer )
+void IShaderDevice::DestroyVertexBuffer( IVertexBuffer *pVertexBuffer )
 {
 	MeshMgr()->DestroyVertexBuffer( pVertexBuffer );
 }
 
-IIndexBuffer *CShaderDeviceDx8::CreateIndexBuffer( ShaderBufferType_t bufferType, MaterialIndexFormat_t fmt, int nIndexCount, const char *pBudgetGroup )
+IIndexBuffer *IShaderDevice::CreateIndexBuffer( ShaderBufferType_t bufferType, MaterialIndexFormat_t fmt, int nIndexCount, const char *pBudgetGroup )
 {
 	return MeshMgr()->CreateIndexBuffer( bufferType, fmt, nIndexCount, pBudgetGroup );
 }
 
-void CShaderDeviceDx8::DestroyIndexBuffer( IIndexBuffer *pIndexBuffer )
+void IShaderDevice::DestroyIndexBuffer( IIndexBuffer *pIndexBuffer )
 {
 	MeshMgr()->DestroyIndexBuffer( pIndexBuffer );
 }
 
-IVertexBuffer *CShaderDeviceDx8::GetDynamicVertexBuffer( int streamID, VertexFormat_t vertexFormat, bool bBuffered )
+IVertexBuffer *IShaderDevice::GetDynamicVertexBuffer( int streamID, VertexFormat_t vertexFormat, bool bBuffered )
 {
 	return MeshMgr()->GetDynamicVertexBuffer( streamID, vertexFormat, bBuffered );
 }
 
-IIndexBuffer *CShaderDeviceDx8::GetDynamicIndexBuffer( )
+IIndexBuffer *IShaderDevice::GetDynamicIndexBuffer( )
 {
 	return MeshMgr()->GetDynamicIndexBuffer( );
 }

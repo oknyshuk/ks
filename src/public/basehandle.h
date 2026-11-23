@@ -4,7 +4,6 @@
 
 import ks.core.types;
 import ks.platform;
-import ks.simd;
 #include "const.h"
 import std;
 
@@ -68,7 +67,21 @@ protected:
 };
 
 
-#include "ihandleentity.h"
+
+// An IHandleEntity-derived class can go into an entity list and use ehandles. The handle lives here.
+//
+class IHandleEntity
+{
+public:
+	// User-provided on purpose: it keeps the entity classes' implicit destructors non-trivial (GCC 17 module
+	// streaming ICEs on trivial ones). It is not virtual: entities are deleted as the class of their kind.
+	~IHandleEntity() {}
+
+	void SetRefEHandle( const CBaseHandle &handle ) { m_RefEHandle = handle; }
+	const CBaseHandle& GetRefEHandle() const { return m_RefEHandle; }
+
+	CBaseHandle m_RefEHandle; // reference ehandle, used to generate ehandles off this entity
+};
 
 
 inline CBaseHandle::CBaseHandle()

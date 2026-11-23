@@ -6,6 +6,7 @@
 #include "debugmrttexture_ps20.inc"
 #include "debugmrttexture_ps20b.inc"
 #include "debugmrttexture_vs20.inc"
+#include "shader_classes.h"
 
 BEGIN_VS_SHADER_FLAGS( DebugMRTTexture, "Help for DebugMRTTexture", SHADER_NOT_EDITABLE )
 

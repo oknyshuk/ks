@@ -8,7 +8,6 @@ import ks.math.vector;
 import ks.math.vmatrix;
 import ks.math.volumeculler;
 import ks.platform;
-import ks.simd;
 import std;
 #include "mathlib/camera.h"
 #include "materialsystem/MaterialSystemUtil.h"

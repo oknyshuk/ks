@@ -10,9 +10,6 @@ module;
 #include "studio.h"
 #include "vphysics_interface.h"
 #include "../baseentity.h"
-#include "../entity_dispatch.h"
-#include "../entity_dispatch_list.h"
-#include "../entity_kinds_dump.h"
 #include "../reflect_datamap.h"
 #include "../util.h"
 #include "igameevents.h"
@@ -25,26 +22,43 @@ module;
 module ks.server;
 
 import ks.platform;
-import ks.simd;
 import ks.tier1.convar;
 import ks.tier1.cvar;
 import ks.tier1.icvar;
 import ks.tier1.interfaces;
 import ks.tier1.reflect_wirevar;
-import :fish;
-import :vscript;
-import :sharedvar;
-import :baseentity;
+import :shared_defs;
+import :game_system;
+import :entity_handle;
+import :entity_io;
+import :physics;
+import :animating;
+import :flex;
+import :combat_character;
+import :breakable;
+import :brush;
+import :env;
+import :effects;
+import :tempent;
+import :logic;
 import :player;
-import :entity_dispatch;
-import :entity_kind;
-import :entity_2;
+import :gamerules;
+import :nav;
+import :vscript_glue;
+import :weapon_info;
+import :entity_list;
+import :props;
+import :triggers;
+import :entity;
+import :sharedvar;
+import :sound;
+import :reflect_fields;
 import ks.game.shareddefs;
 import :cstrike15.bot.bot;
-import :entityutil;
+import :functors;
 import ks.game.gamemovement;
 import ks.game.mapentities_shared;
-import :nav_4;
+import :phys_objects;
 import ks.core.random;
 import ks.math.compressed_vector;
 import ks.math.mathlib;
@@ -53,35 +67,24 @@ import ks.math.ssemath;
 import ks.math.transform;
 import ks.math.vector;
 import :cstrike15.bot.cs_bot;
-import :cstrike15.cs_player;
-import :cstrike15.cs_playeranimstate;
-import :cstrike15.cs_player_2;
+import :cstrike15.weapons;
+import :cstrike15.gamerules;
+import :cstrike15.nav;
+import :cstrike15.player;
+import :cstrike15.stats;
 import ks.core.basetypes;
 import ks.core.wchartypes;
 import :cstrike15.Effects.chicken;
 import :econ.econ_item_schema_minimal;
 import ks.core.types;
+import :cstrike15.point_ents;
+import :entity_kinds;
+import :tempent_kinds;
 
 struct inputdata_t;
 
 using namespace ::ks::reflect;
 
-class CSurroundTest : public CPointEntity
-{
-public:
-	DECLARE_CLASS( CSurroundTest, CPointEntity );
-
-	[[= ks::reflect::Input{ .name = "FireCorrectOutput", .type = FIELD_VOID } ]] void	FireCorrectOutput( inputdata_t &inputdata );
-	void	Spawn_Impl( void );
-
-private:
-	
-	[[= ks::reflect::Key{ .name = "On2Speakers" } ]] COutputEvent m_On2Speakers;
-	[[= ks::reflect::Key{ .name = "On4Speakers" } ]] COutputEvent m_On4Speakers;
-	[[= ks::reflect::Key{ .name = "On51Speakers" } ]] COutputEvent m_On51Speakers;
-
-	DECLARE_DATADESC();
-};
 
 LINK_ENTITY_TO_CLASS( point_surroundtest, CSurroundTest );
 
@@ -134,7 +137,7 @@ using namespace ::ks::reflect;
 #define GRENADE_MODEL "models/Weapons/w_eq_sensorgrenade_thrown.mdl"
 
 LINK_ENTITY_TO_CLASS( tagrenade_projectile, CSensorGrenadeProjectile );
-PRECACHE_REGISTER( tagrenade_projectile );
+PRECACHE_REGISTER( SERVERGLOBAL, tagrenade_projectile );
 
 IMPLEMENT_REFLECT_SERVERCLASS( CSensorGrenadeProjectile, DT_SensorGrenadeProjectile )
 
@@ -210,7 +213,7 @@ void CSensorGrenadeProjectile::Think_Remove( void )
 	UTIL_Remove( this );
 }
 
-void CSensorGrenadeProjectile::Detonate( void )
+void CSensorGrenadeProjectile::Detonate_Impl( void )
 {
 	// [mlowrance] The SensorGrenade is handling it's own detonate.
 	contract_assert( !"SensorGrenade grenade handles its own detonation" );
@@ -437,7 +440,7 @@ void CSensorGrenadeProjectile::BounceTouch( CBaseEntity *other )
 
 			/*
 			m_hDisplayGrenade = ( CBreakableProp * )CBaseEntity::CreateNoSpawn( "prop_physics", GetAbsOrigin(), angle );
-			CBreakableProp *pDisplay = dynamic_cast< CBreakableProp* >( m_hDisplayGrenade.Get() );
+			CBreakableProp *pDisplay = entity_cast<CBreakableProp>( m_hDisplayGrenade.Get() );
 			if ( pDisplay )
 			{
 				pDisplay->KeyValue( "fademindist", "-1" );
@@ -474,7 +477,7 @@ void CSensorGrenadeProjectile::BounceTouch( CBaseEntity *other )
 }
 
 //TODO: Let physics handle the sound!
-void CSensorGrenadeProjectile::BounceSound( void )
+void CSensorGrenadeProjectile::BounceSound_Impl( void )
 {
 	EmitSound( "Flashbang.Bounce" );
 }
@@ -492,7 +495,7 @@ using namespace ::ks::reflect;
 #define GRENADE_MODEL "models/Weapons/w_eq_smokegrenade_thrown.mdl"
 
 LINK_ENTITY_TO_CLASS( smokegrenade_projectile, CSmokeGrenadeProjectile );
-PRECACHE_REGISTER( smokegrenade_projectile );
+PRECACHE_REGISTER( SERVERGLOBAL, smokegrenade_projectile );
 
 IMPLEMENT_REFLECT_SERVERCLASS( CSmokeGrenadeProjectile, DT_SmokeGrenadeProjectile )
 
@@ -652,7 +655,7 @@ void CSmokeGrenadeProjectile::Think_Remove()
 
 //Implement this so we never call the base class,
 //but this should never be called either.
-void CSmokeGrenadeProjectile::Detonate( void )
+void CSmokeGrenadeProjectile::Detonate_Impl( void )
 {
 	contract_assert( !"Smoke grenade handles its own detonation" );
 }
@@ -673,7 +676,7 @@ void CSmokeGrenadeProjectile::Precache_Impl()
 	BaseClass::Precache_Impl();
 }
 
-void CSmokeGrenadeProjectile::OnBounced( void )
+void CSmokeGrenadeProjectile::OnBounced_Impl( void )
 {
 	if ( m_flLastBounce >= ( gpGlobals->curtime - 3*gpGlobals->interval_per_tick ) )
 		return;
@@ -707,7 +710,7 @@ void CSmokeGrenadeProjectile::OnBounced( void )
 		if (list[i] == nullptr || list[i] == this)
 			continue;
 
-		CInferno* pInferno = dynamic_cast<CInferno*>( list[i] );
+		CInferno* pInferno = entity_cast<CInferno>( list[i] );
 
 		if ( pInferno && pInferno->BShouldExtinguishSmokeGrenadeBounce( this, posDropSmoke ) )
 		{
@@ -724,7 +727,7 @@ void CSmokeGrenadeProjectile::OnBounced( void )
 	}
 }
 
-void CSmokeGrenadeProjectile::BounceSound( void )
+void CSmokeGrenadeProjectile::BounceSound_Impl( void )
 {
 	if ( !m_bDidSmokeEffect )
 	{
@@ -742,25 +745,6 @@ using namespace ::ks::reflect;
 //-----------------------------------------------------------------------------
 // Purpose: Dispatches blood stream tempentity
 //-----------------------------------------------------------------------------
-class CTERadioIcon : public CBaseTempEntity
-{
-	[[= ks::reflect::NetTable{ .name = "DT_TERadioIcon" } ]]
-	static constexpr bool ks_class = true;
-
-public:
-	DECLARE_CLASS( CTERadioIcon, CBaseTempEntity );
-
-					CTERadioIcon( const char *name );
-	virtual			~CTERadioIcon( void );
-
-	void Precache( void );
-	
-	DECLARE_SERVERCLASS();
-
-public:
-
-	CNetworkVar( int, m_iAttachToClient, [[= ks::reflect::Net{ .bits = 8, .flags = SPROP_UNSIGNED } ]] );
-};
 
 //-----------------------------------------------------------------------------
 // Purpose: 
@@ -769,6 +753,7 @@ public:
 CTERadioIcon::CTERadioIcon( const char *name ) :
 	CBaseTempEntity( name )
 {
+	m_kind = TempEntKinds::kind_of< CTERadioIcon >;
 }
 
 //-----------------------------------------------------------------------------
@@ -806,36 +791,10 @@ class CBaseTempEntity;
 
 using namespace ::ks::reflect;
 
-static constexpr auto NUM_BULLET_SEED_BITS = 8;
 
 //-----------------------------------------------------------------------------
 // Purpose: Display's a blood sprite
 //-----------------------------------------------------------------------------
-class CTEFireBullets : public CBaseTempEntity
-{
-	[[= ks::reflect::NetTable{ .name = "DT_TEFireBullets", .base = false } ]]
-	static constexpr bool ks_class = true;
-
-public:
-	DECLARE_CLASS( CTEFireBullets, CBaseTempEntity );
-	DECLARE_SERVERCLASS();
-
-					CTEFireBullets( const char *name );
-	virtual			~CTEFireBullets( void );
-
-public:
-	CNetworkVar( int, m_iPlayer, [[= ks::reflect::Net{ .bits = 6, .flags = SPROP_UNSIGNED } ]] );
-	CNetworkVar( uint16, m_nItemDefIndex, [[= ks::reflect::Net{ .bits = 16, .flags = SPROP_UNSIGNED } ]] );
-	CNetworkVector( m_vecOrigin, [[= ks::reflect::Net{ .bits = -1, .flags = SPROP_COORD, .enc = ks::reflect::WireEnc::Vector } ]] );
-	CNetworkQAngle( m_vecAngles, [[= ks::reflect::Net{ .bits = 13, .index = 1 } ]]  [[= ks::reflect::Net{ .bits = 13, .index = 0 } ]] );
-	CNetworkVar( int, m_iWeaponID, [[= ks::reflect::Net{ .bits = 6, .flags = SPROP_UNSIGNED } ]] );
-	CNetworkVar( int, m_iMode, [[= ks::reflect::Net{ .bits = 1, .flags = SPROP_UNSIGNED } ]] );
-	CNetworkVar( int, m_iSeed, [[= ks::reflect::Net{ .bits = NUM_BULLET_SEED_BITS, .flags = SPROP_UNSIGNED } ]] );
-	CNetworkVar( float, m_fInaccuracy, [[= ks::reflect::Net{ .bits = 10, .low = 0, .high = 1 } ]] );
-	CNetworkVar( float, m_flRecoilIndex, [[= ks::reflect::Net{ .bits = 10, .low = 0, .high = 1000 } ]] );
-	CNetworkVar( float, m_fSpread, [[= ks::reflect::Net{ .bits = 8, .low = 0, .high = 0.1f } ]] );
-	CNetworkVar( int, m_iSoundType, [[= ks::reflect::Net{ .bits = 6, .flags = SPROP_UNSIGNED } ]] );
-};
 
 //-----------------------------------------------------------------------------
 // Purpose: 
@@ -844,6 +803,7 @@ public:
 CTEFireBullets::CTEFireBullets( const char *name ) :
 	CBaseTempEntity( name )
 {
+	m_kind = TempEntKinds::kind_of< CTEFireBullets >;
 }
 
 //-----------------------------------------------------------------------------
@@ -897,23 +857,6 @@ void TE_FireBullets(
 //-----------------------------------------------------------------------------
 // Purpose: Displays a bomb plant animation
 //-----------------------------------------------------------------------------
-class CTEPlantBomb : public CBaseTempEntity
-{
-	[[= ks::reflect::NetTable{ .name = "DT_TEPlantBomb", .base = false } ]]
-	static constexpr bool ks_class = true;
-
-public:
-	DECLARE_CLASS( CTEPlantBomb, CBaseTempEntity );
-	DECLARE_SERVERCLASS();
-
-					CTEPlantBomb( const char *name );
-	virtual			~CTEPlantBomb( void );
-
-public:
-	CNetworkVar( int, m_iPlayer, [[= ks::reflect::Net{ .bits = 6, .flags = SPROP_UNSIGNED } ]] );
-	CNetworkVector( m_vecOrigin, [[= ks::reflect::Net{ .bits = -1, .flags = SPROP_COORD, .enc = ks::reflect::WireEnc::Vector } ]] );
-	CNetworkVar( PlantBombOption_t, m_option, [[= ks::reflect::Net{ .bits = 1, .flags = SPROP_UNSIGNED } ]] );
-};
 
 //-----------------------------------------------------------------------------
 // Purpose: 
@@ -922,6 +865,7 @@ public:
 CTEPlantBomb::CTEPlantBomb( const char *name ) :
 	CBaseTempEntity( name )
 {
+	m_kind = TempEntKinds::kind_of< CTEPlantBomb >;
 }
 
 //-----------------------------------------------------------------------------
@@ -945,3 +889,6 @@ void TE_PlantBomb( int iPlayerIndex, const Vector &vOrigin, PlantBombOption_t op
 	g_TEPlantBomb.m_option = option;
 	g_TEPlantBomb.Create( filter, 0 );
 }
+
+
+CSurroundTest::~CSurroundTest() = default;

@@ -6,12 +6,8 @@
 import std;
 import ks.core.random;
 import ks.platform;
-import ks.simd;
 import ks.tier1.createinterface;
 #include "cdll_int.h"
 
-//-----------------------------------------------------------------------------
-// The client and the game draw from the library's global uniform stream, the same one the
-// Random*() functions use.
-//-----------------------------------------------------------------------------
-static InterfaceReg s_Reg_GlobalUniformRandomStream( []() -> void * { return &GlobalUniformRandomStream(); }, VENGINE_CLIENT_RANDOM_INTERFACE_VERSION );
+// The client and the game draw from the library's global uniform stream (GlobalUniformRandomStream()), the same
+// one the Random*() functions use; they call it directly.

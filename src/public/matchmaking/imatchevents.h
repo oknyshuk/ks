@@ -4,7 +4,6 @@
 
 import ks.core.threadtools;
 import ks.platform;
-import ks.simd;
 import ks.tier1.keyvalues;
 
 import std;
@@ -205,7 +204,7 @@ using MatchEventHandler_t = std::move_only_function< void( KeyValues * ) >;
 								actions are confirmed by user, storage devices are mounted, etc.
 */
 
-// Non-virtual facade: the only implementation is the matchmaking framework's CMatchEventsSubscription.
+// Implemented by the matchmaking framework (mm_events.cpp).
 class IMatchEventsSubscription
 {
 public:
@@ -218,4 +217,35 @@ public:
 
 	void RegisterEventData( KeyValues *pEventData );
 	KeyValues * GetEventData( char const *szEventDataKey );
+
+public:
+	int FindSink( const void *pOwner ) const;
+	bool IsBroacasting() const { return m_bBroadcasting; }
+	void Shutdown();
+
+public:
+	IMatchEventsSubscription();
+	~IMatchEventsSubscription();
+
+protected:
+	// The handler is shared so that a subscriber unsubscribing from inside its own handler
+	// does not destroy the handler that is running.
+	struct Sink_t
+	{
+		const void *m_pOwner;
+		std::shared_ptr< MatchEventHandler_t > m_pHandler;
+	};
+	std::vector< Sink_t > m_arrSinks;
+	std::vector< int > m_arrRefCount;
+	std::vector< int > m_arrIteratorsOutstanding;
+
+	bool m_bBroadcasting;
+	bool m_bAllowNestedBroadcasts;
+	std::vector< KeyValues * > m_arrQueuedEvents;
+	std::vector< KeyValues * > m_arrEventData;
+	std::vector< KeyValues * > m_arrSentEvents;
+
+public:
+	IMatchEventsSubscription( const IMatchEventsSubscription & ) = delete;
+	IMatchEventsSubscription &operator=( const IMatchEventsSubscription & ) = delete;
 };

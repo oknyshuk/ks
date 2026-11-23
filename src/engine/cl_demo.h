@@ -5,7 +5,6 @@
 import ks.core.basetypes;
 import ks.core.types;
 import ks.platform;
-import ks.simd;
 import ks.tier1.bitbuf;
 import ks.tier1.keyvalues;
 import ks.tier1.playerid;
@@ -44,10 +43,17 @@ struct DemoHighlightEntry_t
 	uint32 unAccountID;
 };
 
-class CDemoPlayer : public IDemoPlayer
+class CHLTVServer;
+
+class CDemoPlayer
 {
 
-public: // IDemoPlayer interface implementation:
+public:
+	// While set, the playback queries and controls below act on this HLTV server's demo playback
+	void	SetHltvSource( CHLTVServer *pHltv ) { m_pHltvSource = pHltv; }
+	bool	HasHltvSource() const { return m_pHltvSource != nullptr; }
+
+public: // demo player interface:
 	CDemoPlayer();
 	~CDemoPlayer();
 
@@ -74,7 +80,7 @@ public: // IDemoPlayer interface implementation:
 
 	bool	IsSkipping( void ) const; // true, if demo player skipping trough packets
 	// true if demoplayer can skip backwards
-	bool	CanSkipBackwards( void ) const { return false; }
+	bool	CanSkipBackwards( void ) const { return m_pHltvSource != nullptr; }
 	
 	void	SetPlaybackTimeScale( float timescale );
 	void	InterpolateViewpoint(); // override viewpoint
@@ -84,7 +90,7 @@ public: // IDemoPlayer interface implementation:
 	void	SetPacketReadSuspended( bool bSuspendPacketReading );
 
 
-	CDemoFile* GetDemoStream() { return &m_DemoFile; }
+	CDemoFile* GetDemoStream();
 public:	// other public functions
 	void	MarkFrame( float flFPSVariability );
 	void	SetBenchframe( int tick, const char *filename );
@@ -169,9 +175,12 @@ public:
 	bool			m_bLowlightsMode;
 	bool			m_bScanMode;
 	char			m_szScanMode[ 64 ];
+
+private:
+	CHLTVServer	*m_pHltvSource = nullptr;
 };
 
-class CDemoRecorder : public IDemoRecorder 
+class CDemoRecorder
 {
 public:
 	~CDemoRecorder();

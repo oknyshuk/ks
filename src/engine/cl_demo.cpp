@@ -5,8 +5,10 @@
 
 
 #include <sys/unistd.h>
+#include "modelloader.h"
 
 import std;
+import std.compat;
 import ks.core.basetypes;
 import ks.core.cmdline;
 import ks.core.dbg;
@@ -21,7 +23,6 @@ import ks.math.mathlib;
 import ks.math.ssemath;
 import ks.math.vector;
 import ks.platform;
-import ks.simd;
 import ks.tier1.bitbuf;
 import ks.tier1.characterset;
 import ks.tier1.convar;
@@ -65,10 +66,8 @@ import ks.tier1.vector_ops;
 #include "filesystem.h"
 #include "filesystem_engine.h"
 
-#ifndef DEDICATED
 #include "engineui.h"
 #include "localize/ilocalize.h"
-#endif
 #include "enginestats.h"
 #include "iprediction.h"
 #include "cl_demo.h"
@@ -91,15 +90,11 @@ import ks.tier1.vector_ops;
 #include "matchmaking/imatchframework.h"
 #include "GameEventManager.h"
 #include "net_chan.h"
+#include "hltvserver.h"
 
-#if !defined DEDICATED
 #include "sound.h"
-#endif
 
 
-#ifdef DEDICATED
-#include "server.h"
-#endif
 
 
 static ConVar demo_recordcommands( "demo_recordcommands", "1", FCVAR_CHEAT, "Record commands typed at console into .dem files." );
@@ -119,13 +114,18 @@ static bool s_bBenchframe = false;
 
 static CDemoRecorder s_ClientDemoRecorder;
 CDemoRecorder *g_pClientDemoRecorder = &s_ClientDemoRecorder;
-IDemoRecorder *demorecorder = g_pClientDemoRecorder;
+CDemoRecorder *demorecorder = g_pClientDemoRecorder;
 
 static CDemoPlayer s_ClientDemoPlayer;
 CDemoPlayer *g_pClientDemoPlayer = &s_ClientDemoPlayer;
-IDemoPlayer *demoplayer = g_pClientDemoPlayer;
+CDemoPlayer *const demoplayer = g_pClientDemoPlayer;
 
-extern CNetworkStringTableContainer *networkStringTableContainerClient;
+CDemoFile *CDemoPlayer::GetDemoStream()
+{
+	return m_pHltvSource ? m_pHltvSource->GetDemoStream() : &m_DemoFile;
+}
+
+extern INetworkStringTableContainer *networkStringTableContainerClient;
 std::vector< RegisteredDemoCustomDataCallbackPair_t > g_RegisteredDemoCustomDataCallbacks;
 
 // This is the number of units under which we are allowed to interpolate, otherwise pop.
@@ -407,9 +407,7 @@ void CDemoRecorder::GetClientCmdInfo( democmdinfo_t& cmdInfo )
 	}
 
 		g_pClientSidePrediction->GetViewOrigin( info.viewOrigin );
-	#ifndef DEDICATED
 		info.viewAngles = GetLocalClient().viewangles;
-	#endif
 		g_pClientSidePrediction->GetLocalViewAngles( info.localViewAngles );
 
 		// Nothing by default
@@ -791,7 +789,6 @@ void CDemoRecorder::StartupDemoFile( void )
 }
 
 CDemoRecorder::CDemoRecorder()
-	: IDemoRecorder( recorder_kind_t::demo )
 {
 }
 
@@ -860,9 +857,19 @@ void CDemoRecorder::RecordMessages(bf_read &data, int bits)
 {
 	if ( m_MessageData.GetBasePointer() && (bits>0) )
 	{
-		m_MessageData.WriteBitsFromBuffer( &data, bits );
+		// One netchannel packet can carry more than a demo packet holds: split it.
+		if ( bits + 8 > m_MessageData.GetNumBitsLeft() )
+		{
+			WriteMessages( m_MessageData );
+			m_MessageData.Reset();
+		}
+		if ( bits + 8 > m_MessageData.GetNumBitsLeft() )
+		{
+			Warning( "CDemoRecorder::RecordMessages: %d bits don't fit a demo packet, skipped\n", bits );
+			return;
+		}
 
-		contract_assert( !m_MessageData.IsOverflowed() );
+		m_MessageData.WriteBitsFromBuffer( &data, bits );
 	}
 }
 
@@ -1142,6 +1149,9 @@ int GetPlayerIndex( const CPlayerId &playerUID )
 //-----------------------------------------------------------------------------
 void CDemoPlayer::StopPlayback( void )
 {
+	if ( m_pHltvSource )
+		return;
+
 	if ( !IsPlayingBack() )
 		return;
 
@@ -1218,6 +1228,9 @@ void CDemoPlayer::StopPlayback( void )
 
 bool CDemoPlayer::IsSkipping( void )const
 {
+	if ( m_pHltvSource )
+		return false;
+
 	return m_bPlayingBack && ( ( m_nSkipToTick != -1 ) || g_ClientDLL->ShouldSkipEvidencePlayback( m_pPlaybackParameters ) );
 }
 
@@ -1228,6 +1241,9 @@ int CDemoPlayer::GetTotalTicks(void)
 
 void CDemoPlayer::SetPacketReadSuspended( bool bSuspendPacketReading )
 {
+	if ( m_pHltvSource )
+		return;
+
 	if ( m_bPacketReadSuspended == bSuspendPacketReading )
 		return; // same state
 
@@ -1238,6 +1254,9 @@ void CDemoPlayer::SetPacketReadSuspended( bool bSuspendPacketReading )
 
 void CDemoPlayer::SkipToTick( int tick, bool bRelative, bool bPause )
 {
+	if ( m_pHltvSource )
+		return;
+
 	if ( m_bPacketReadSuspended )
 		return; // demo ticks and host ticks aren't resync'd when packet read is suspended
 
@@ -1277,6 +1296,9 @@ void CDemoPlayer::SkipToTick( int tick, bool bRelative, bool bPause )
 
 void CDemoPlayer::SkipToImportantTick( const DemoImportantTick_t *pTick )
 {
+	if ( m_pHltvSource )
+		return;
+
 	if ( m_bPacketReadSuspended )
 		return; // demo ticks and host ticks aren't resync'd when packet read is suspended
 
@@ -1463,6 +1485,9 @@ bool CDemoPlayer::ParseAheadForInterval( int curtick, int intervalticks )
 //-----------------------------------------------------------------------------
 netpacket_t *CDemoPlayer::ReadPacket( void )
 {
+	if ( m_pHltvSource )
+		return nullptr;
+
 	int			tick = 0;
 	byte		cmd = dem_signon;
 	long		curpos = 0;
@@ -1925,6 +1950,9 @@ static ConVar demo_legacy_rollback( "demo_legacy_rollback", "1", 0, "Use legacy 
 //-----------------------------------------------------------------------------
 void CDemoPlayer::InterpolateViewpoint( void )
 {
+	if ( m_pHltvSource )
+		return;
+
 	if ( !IsPlayingBack() )
 		return;
 
@@ -2064,9 +2092,7 @@ void CDemoPlayer::InterpolateViewpoint( void )
 		g_pClientSidePrediction->SetViewOrigin( outinfo.u[ hh ].viewOrigin );
 		g_pClientSidePrediction->SetViewAngles( outinfo.u[ hh ].viewAngles );
 		g_pClientSidePrediction->SetLocalViewAngles( outinfo.u[ hh ].localViewAngles );
-#ifndef DEDICATED
 		VectorCopy( outinfo.u[ hh ].viewAngles, GetLocalClient().viewangles );
-#endif
 	}
 }
 
@@ -2076,6 +2102,9 @@ void CDemoPlayer::InterpolateViewpoint( void )
 //-----------------------------------------------------------------------------
 bool CDemoPlayer::IsPlayingTimeDemo( void )const
 {
+	if ( m_pHltvSource )
+		return false;
+
 	return m_bTimeDemo && m_bPlayingBack;
 }
 
@@ -2085,11 +2114,13 @@ bool CDemoPlayer::IsPlayingTimeDemo( void )const
 //-----------------------------------------------------------------------------
 bool CDemoPlayer::IsPlayingBack( void )const 
 {
+	if ( m_pHltvSource )
+		return m_pHltvSource->IsPlayingBack();
+
 	return m_bPlayingBack;
 }
 
 CDemoPlayer::CDemoPlayer()
-	: IDemoPlayer( player_kind_t::demo )
 {
 	m_flAutoResumeTime = 0.0f;
 	m_flPlaybackRateModifier = 1.0f;
@@ -2132,6 +2163,9 @@ CDemoPlayer::~CDemoPlayer()
 
 CDemoPlaybackParameters_t const * CDemoPlayer::GetDemoPlaybackParameters()
 {
+	if ( m_pHltvSource )
+		return nullptr;
+
 	return m_bPlayingBack ? m_pPlaybackParameters : nullptr;
 }
 
@@ -2201,8 +2235,8 @@ bool CDemoPlayer::StartPlayback( const char *filename, bool bAsTimeDemo, CDemoPl
 
 	ResyncDemoClock(); 
 
-	// create a fake channel with a NULL address (no encryption keys in demos)
-	GetBaseLocalClient().m_NetChannel = NET_CreateNetChannel( NS_CLIENT, nullptr, "DEMO", &GetBaseLocalClient(), nullptr, false );
+	// create a fake channel with a NULL address
+	GetBaseLocalClient().m_NetChannel = NET_CreateNetChannel( NS_CLIENT, nullptr, "DEMO", &GetBaseLocalClient(), 0, false );
 
 	if ( !GetBaseLocalClient().m_NetChannel )
 	{
@@ -2241,7 +2275,7 @@ bool CDemoPlayer::StartPlayback( const char *filename, bool bAsTimeDemo, CDemoPl
 	// m_bFastForwarding = false;
 	m_flAutoResumeTime = 0.0f;
 	m_flPlaybackRateModifier = 1.0f;
-	demoplayer = this;
+	SetHltvSource( nullptr );
 
 	scr_demo_override_fov = 0.0f;
 
@@ -2254,6 +2288,9 @@ bool CDemoPlayer::StartPlayback( const char *filename, bool bAsTimeDemo, CDemoPl
 
 bool CDemoPlayer::ScanDemo( const char *filename, const char* pszMode )
 {
+	if ( m_pHltvSource )
+		return false;
+
 	m_bScanMode = true;
 	V_strcpy_safe( m_szScanMode, pszMode );
 
@@ -2274,10 +2311,8 @@ void CDemoPlayer::RestartPlayback( void )
 		GetBaseLocalClient().m_flNextCmdTime = net_time;
 		GetBaseLocalClient().events.clear();
 
-#ifndef DEDICATED
 		S_StopAllSounds( true );
 		g_ClientDLL->OnDemoPlaybackRestart();
-#endif
 	}
 }
 
@@ -2477,6 +2512,9 @@ void CDemoPlayer::WriteTimeDemoResults( void )
 
 void CDemoPlayer::PausePlayback( float seconds  )
 {
+	if ( m_pHltvSource )
+		return;
+
 	m_bPlaybackPaused = true;
 	
 	if ( seconds > 0.0f )
@@ -2492,6 +2530,9 @@ void CDemoPlayer::PausePlayback( float seconds  )
 
 void CDemoPlayer::ResumePlayback()
 {
+	if ( m_pHltvSource )
+		return;
+
 	m_bPlaybackPaused = false;
 	m_flAutoResumeTime = 0.0f;
 }
@@ -2545,6 +2586,9 @@ bool CDemoPlayer::CheckPausedPlayback()
 
 bool CDemoPlayer::IsPlaybackPaused()const
 {
+	if ( m_pHltvSource )
+		return m_pHltvSource->IsPlaybackPaused();
+
 	if ( !IsPlayingBack() )
 		return false;
 
@@ -2561,11 +2605,17 @@ bool CDemoPlayer::IsPlaybackPaused()const
 
 int CDemoPlayer::GetPlaybackStartTick( void )
 {
+	if ( m_pHltvSource )
+		return m_pHltvSource->GetPlaybackStartTick();
+
 	return m_nStartTick;
 }
 
 int CDemoPlayer::GetPlaybackTick( void )
 {
+	if ( m_pHltvSource )
+		return m_pHltvSource->GetPlaybackTick();
+
 	return host_tickcount - m_nStartTick;
 }
 
@@ -2587,11 +2637,20 @@ void CDemoPlayer::ResyncDemoClock()
 
 float CDemoPlayer::GetPlaybackTimeScale()
 {
+	if ( m_pHltvSource )
+		return m_pHltvSource->GetPlaybackTimeScale();
+
 	return m_flPlaybackRateModifier;
 }
 
 void CDemoPlayer::SetPlaybackTimeScale(float timescale)
 {
+	if ( m_pHltvSource )
+	{
+		m_pHltvSource->SetPlaybackTimeScale( timescale );
+		return;
+	}
+
 	m_flPlaybackRateModifier = timescale;
 }
 
@@ -2607,6 +2666,9 @@ void CDemoPlayer::SetBenchframe( int tick, const char *filename )
 
 void CDemoPlayer::SetImportantEventData( const KeyValues *pData )
 {
+	if ( m_pHltvSource )
+		return;
+
 	m_pImportantEventData = pData->MakeCopy();
 }
 
@@ -2644,6 +2706,9 @@ void CDemoPlayer::GetImportantGameEventIDs()
 
 void CDemoPlayer::SetHighlightXuid( uint64 xuid, bool bLowlights )
 {
+	if ( m_pHltvSource )
+		return;
+
 	m_highlightPlayerID.SetFromUint64( xuid );
 	if ( xuid != 0 )
 	{
@@ -2713,22 +2778,22 @@ void CDemoPlayer::ScanForImportantTicks()
 	s_demoUserInfo.clear();
 
 	// setup a string table for use while scanning
-	CNetworkStringTableContainer demoScanStringTables;
+	INetworkStringTableContainer demoScanStringTables;
 	demoScanStringTables.AllowCreation( true );
 	
 	int numTables = networkStringTableContainerClient->GetNumTables();
 	for ( int i =0; i<numTables; i++)
 	{
 		// iterate through server tables
-		CNetworkStringTable *serverTable = 
-			(CNetworkStringTable*)networkStringTableContainerClient->GetTable( i );
+		INetworkStringTable *serverTable = 
+			networkStringTableContainerClient->GetTable( i );
 
 		if ( !serverTable )
 			continue;
 
 		// get matching client table
-		CNetworkStringTable *demoTable = 
-			(CNetworkStringTable*)demoScanStringTables.CreateStringTable(
+		INetworkStringTable *demoTable = 
+			demoScanStringTables.CreateStringTable(
 				serverTable->GetTableName(),
 				serverTable->GetMaxStrings(),
 				serverTable->GetUserDataSize(),
@@ -2855,7 +2920,7 @@ void CDemoPlayer::ScanForImportantTicks()
 			bf_read message;
 			message.StartReading( buf,  length );
 
-			CNetChan *pNetChannel = ( CNetChan * ) GetBaseLocalClient().m_NetChannel;
+			INetChannel *pNetChannel = GetBaseLocalClient().m_NetChannel;
 
 			while ( true )
 			{
@@ -2930,8 +2995,7 @@ void CDemoPlayer::ScanForImportantTicks()
 					{
 						CSVCMsg_UpdateStringTable_t *msg = static_cast< CSVCMsg_UpdateStringTable_t * >( netmsg );
 
-						CNetworkStringTable *table = (CNetworkStringTable*)
-							demoScanStringTables.GetTable( msg->table_id );
+						INetworkStringTable *table = demoScanStringTables.GetTable( msg->table_id );
 
 						bf_read data( msg->string_data->data(), msg->string_data->size() );
 						table->ParseUpdate( data, msg->num_changed_entries );
@@ -3071,6 +3135,9 @@ void CDemoPlayer::BuildHighlightList()
 
 int CDemoPlayer::FindNextImportantTick( int nCurrentTick, const char *pEventName /* = NULL */ )
 {
+	if ( m_pHltvSource )
+		return -1;
+
 	for ( int i = 0; i < std::ssize( m_ImportantTicks ); i++ )
 	{
 		if ( m_ImportantTicks[ i ].nTick > nCurrentTick )
@@ -3087,6 +3154,9 @@ int CDemoPlayer::FindNextImportantTick( int nCurrentTick, const char *pEventName
 
 int CDemoPlayer::FindPreviousImportantTick( int nCurrentTick, const char *pEventName /* = NULL */ )
 {
+	if ( m_pHltvSource )
+		return -1;
+
 	for ( int i = (int)std::ssize( m_ImportantTicks ) - 1; i >= 0; i-- )
 	{
 		if ( m_ImportantTicks[ i ].nTick < nCurrentTick )
@@ -3164,6 +3234,9 @@ int CDemoPlayer::FindPreviousImportantTickByXuidAndEvent( int nCurrentTick, cons
 
 const DemoImportantTick_t *CDemoPlayer::GetImportantTick( int nIndex )
 {
+	if ( m_pHltvSource )
+		return nullptr;
+
 	if ( ks::is_valid_index( m_ImportantTicks, nIndex ) )
 	{
 		return &m_ImportantTicks[ nIndex ];
@@ -3174,6 +3247,9 @@ const DemoImportantTick_t *CDemoPlayer::GetImportantTick( int nIndex )
 
 const DemoImportantGameEvent_t *CDemoPlayer::GetImportantGameEvent( const char *pszEventName )
 {
+	if ( m_pHltvSource )
+		return nullptr;
+
 	for ( const auto &importantEvent : m_ImportantGameEvents )
 	{
 		if ( V_strcasecmp( importantEvent.pszEventName, pszEventName ) == 0 )
@@ -3187,6 +3263,9 @@ const DemoImportantGameEvent_t *CDemoPlayer::GetImportantGameEvent( const char *
 
 void CDemoPlayer::ListImportantTicks()
 {
+	if ( m_pHltvSource )
+		return;
+
 	Msg( "Important Ticks in demo:\n" );
 	for ( const auto &importantTick : m_ImportantTicks )
 	{
@@ -3212,6 +3291,9 @@ void CDemoPlayer::ListImportantTicks()
 
 void CDemoPlayer::ListHighlightData()
 {
+	if ( m_pHltvSource )
+		return;
+
 	if ( !m_highlights.empty() )
 	{
 		Msg( "Highlights in demo:\n" );
@@ -3553,7 +3635,7 @@ void CL_PlayDemo_f( const CCommand &passed_args )
 	}
 
 	// set current demo player to client demo player
-	demoplayer = g_pClientDemoPlayer;
+	g_pClientDemoPlayer->SetHltvSource( nullptr );
 
 	if ( demoplayer->IsPlayingBack() )
 	{
@@ -3601,10 +3683,10 @@ void CL_PlayDemo_f( const CCommand &passed_args )
 	//
 	V_DefaultExtension( name, ".dem", sizeof( name ) );
 
-	if ( demoplayer != g_pClientDemoPlayer )
+	if ( g_pClientDemoPlayer->HasHltvSource() )
 	{
 		demoplayer->StopPlayback();
-		demoplayer = g_pClientDemoPlayer;
+		g_pClientDemoPlayer->SetHltvSource( nullptr );
 	}
 
 	if ( g_pClientDemoPlayer->StartPlayback( name, false, pParams, nStartingTick ) )
@@ -3629,7 +3711,7 @@ void CL_ScanDemo_f(const CCommand &args)
 	}
 
 	// set current demo player to client demo player
-	demoplayer = g_pClientDemoPlayer;
+	g_pClientDemoPlayer->SetHltvSource( nullptr );
 
 	if (demoplayer->IsPlayingBack())
 	{
@@ -3717,7 +3799,7 @@ void CL_PlayOverwatchEvidence_f( const CCommand &args )
 		return;
 
 	// set current demo player to client demo player
-	demoplayer = g_pClientDemoPlayer;
+	g_pClientDemoPlayer->SetHltvSource( nullptr );
 	//
 	// open the demo file
 	//
@@ -3740,7 +3822,7 @@ void CL_TimeDemo_Helper( const char *pDemoName, const char *pStatsFileName, cons
 	V_strncpy( g_pStatsFile, pStatsFileName ? pStatsFileName : "UNKNOWN", sizeof( g_pStatsFile ) );
 
 	// set current demo player to client demo player
-	demoplayer = g_pClientDemoPlayer;
+	g_pClientDemoPlayer->SetHltvSource( nullptr );
 
 	// open the demo file
 	char name[ MAX_OSPATH ];
@@ -3802,7 +3884,7 @@ void CL_BenchFrame_f( const CCommand &args )
 	mat_norendering.SetValue( 1 );
 	
 	// set current demo player to client demo player
-	demoplayer = g_pClientDemoPlayer;
+	g_pClientDemoPlayer->SetHltvSource( nullptr );
 	
 	// open the demo file
 	char name[ MAX_OSPATH ];
@@ -4065,5 +4147,8 @@ bool CDemoPlayer::OverrideView( democmdinfo_t& info )
 
 void CDemoPlayer::ResetDemoInterpolation( void )
 {
+	if ( m_pHltvSource )
+		return;
+
 	m_bResetInterpolation = true;
 }

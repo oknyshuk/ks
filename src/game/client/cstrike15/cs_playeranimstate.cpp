@@ -2,10 +2,7 @@
 // Copyright (c) 1996-2005 Valve Corporation
 
 module;
-#include <string.h>
 #include <stddef.h>
-#include <math.h>
-#include <stdlib.h>
 #include "datacache/imdlcache.h"
 #include "declare_class.h"
 #include "edict.h"
@@ -28,7 +25,12 @@ module;
 #include "../shareddefs.h"
 module ks.client;
 
+import ks.tier1.closed_set;
+
+
+import :entity_kinds;
 import std;
+import std.compat;
 import ks.core.basetypes;
 import ks.core.dbg;
 import ks.core.types;
@@ -38,7 +40,6 @@ import ks.math.compressed_vector;
 import ks.math.mathlib;
 import ks.math.vector;
 import ks.platform;
-import ks.simd;
 import ks.tier1.convar;
 import ks.tier1.iconvar;
 import ks.tier1.createinterface;
@@ -47,21 +48,38 @@ import ks.tier1.reflect_wirevar;
 import ks.tier1.registry;
 import ks.tier1.strtools;
 import ks.game.ai_activity;
-import :baseentity;
-import :iinput;
-import :props;
-import :baseanimatedtextureproxy;
-import :sharedvar;
-import :util;
-import :cstrike15.cs_player;
-import :cstrike15.cs_shareddefs;
-import :particlemgr;
+import :animating;
+import :brush;
+import :clientmode;
+import :combat_character;
+import :core_types;
+import :cstrike15.gamerules;
+import :cstrike15.hud;
+import :cstrike15.player;
+import :cstrike15.stats;
+import :cstrike15.weapons;
+import :effects;
+import :entity;
+import :entity_core;
+import :entity_handle;
+import :entity_list;
+import :env_lighting;
+import :flex;
+import :game_system;
+import :gamerules;
+import :hud_core;
+import :particles;
+import :player;
+import :reflect_fields;
+import :render;
+import :shared_defs;
+import :vscript_glue;
+import :weapon_info;
 import :precache;
 import ks.game.shareddefs;
 import :achievements_and_stats_interface;
 import :cstrike15.cs_player_shared;
 import ks.game.gamemovement;
-import :noopanimcontroller;
 import ks.tier1.interfaces;
 import ks.vstdlib.vstrtools;
 import :cstrike15.cs_team;
@@ -133,164 +151,8 @@ ConVar hostage_feetyawrate( side_registry(), "hostage_feetyawrate", "720", FCVAR
 // CCSPlayerAnimState declaration.
 // ------------------------------------------------------------------------------------------------ //
 
-class CCSPlayerAnimState : public CBasePlayerAnimState
-{
-public:
-	DECLARE_CLASS( CCSPlayerAnimState, CBasePlayerAnimState );
-	friend IPlayerAnimState* CreatePlayerAnimState( CBaseAnimatingOverlay *pEntity, ICSPlayerAnimStateHelpers *pHelpers, LegAnimType_t legAnimType, bool bUseAimSequences );
 
-	CCSPlayerAnimState();
-
-	virtual void DoAnimationEvent( PlayerAnimEvent_t animEvent, int nData );
-	virtual bool IsThrowingGrenade();
-	virtual bool ShouldHideGrenadeDuringThrow();
-	virtual int CalcAimLayerSequence( float *flCycle, float *flAimSequenceWeight, bool bForceIdle );
-	virtual void ClearAnimationState();
-	virtual bool CanThePlayerMove();
-	virtual float GetCurrentMaxGroundSpeed();
-	virtual Activity CalcMainActivity();
-	virtual void DebugShowAnimState( int iStartLine );
-	virtual void ComputeSequences( CStudioHdr *pStudioHdr );
-	virtual void ClearAnimationLayers();
-	virtual int SelectWeightedSequence( Activity activity );
-	// Calculate the playback rate for movement layer
-	virtual float CalcMovementPlaybackRate( bool *bIsMoving );
-	
-	virtual void Update( float eyeYaw, float eyePitch );
-
-	virtual void ModifyTauntDuration( float flTimingChange );
-
-	void InitCS( CBaseAnimatingOverlay *pPlayer, ICSPlayerAnimStateHelpers *pHelpers, LegAnimType_t legAnimType, bool bUseAimSequences );
-	
-protected:
-
-	int CalcFireLayerSequence(PlayerAnimEvent_t animEvent);
-	void ComputeFireSequence( CStudioHdr *pStudioHdr );
-
-	void ComputeDeploySequence( CStudioHdr *pStudioHdr );
-	int CalcDeployLayerSequence( void );
-
-	void ComputeReloadSequence( CStudioHdr *pStudioHdr );
-	int CalcReloadLayerSequence( PlayerAnimEvent_t animEvent );
-
-	void ComputeSilencerChangeSequence( CStudioHdr *pStudioHdr );
-	int CalcSilencerChangeLayerSequence( PlayerAnimEvent_t animEvent );
-
-	int CalcFlashedLayerSequence( CBaseCombatCharacter *pBaseCombatCharacter );
-	void ComputeFlashedSequence( CStudioHdr *pStudioHdr );
-
-	int CalcFlinchLayerSequence( CBaseCombatCharacter *pBaseCombatCharacter );
-	void ComputeFlinchSequence( CStudioHdr *pStudioHdr );
-
-	int CalcTauntLayerSequence( CBaseCombatCharacter *pBaseCombatCharacter );
-	void ComputeTauntSequence( CStudioHdr *pStudioHdr );
-
-	void ComputeFootPlantSequence(CStudioHdr *pStudioHdr);
-
-	bool IsOuterGrenadePrimed();
-	void ComputeGrenadeSequence( CStudioHdr *pStudioHdr );
-	int CalcGrenadePrimeSequence();
-	int CalcGrenadeThrowSequence( bool bUnderhand = false );
-	int GetOuterGrenadeThrowCounter();
-
-	const char* GetWeaponSuffix();
-	bool HandleJumping();
-
-	void UpdateLayerSequenceGeneric( CStudioHdr *pStudioHdr, int iLayer, bool &bEnabled, float &flCurCycle, int &iSequence, bool bWaitAtEnd, float flWeight = 1.0f );
-
-	virtual int CalcSequenceIndex( const char *pBaseName, ... );
-
-	bool ActiveWeaponIsDeployed();
-
-	float GetTimeSinceLastActChange();
-	void UpdateTimeSinceLastActChange();
-
-private:
-
-	// Current state variables.
-	bool m_bJumping;			// Set on a jump event.
-	float m_flJumpStartTime;
-	bool m_bFirstJumpFrame;
-	
-	float m_flPostLandCrouchEndTime;
-	
-	// Aim sequence plays reload while this is on.
-	bool m_bReloading;
-	float m_flReloadCycle;
-	int m_iReloadSequence;
-	float m_flReloadHoldEndTime;	// Intermediate shotgun reloads get held a fraction of a second
-
-	// Sequence for silencer changing
-	bool m_bSilencerChanging;
-	float m_flSilencerChangeCycle;
-	int m_iSilencerChangeSequence;
-
-	// Sequence for flashbang reaction
-	float m_flFlashedAmountDelayed;
-	float m_flFlashedAmount;
-	float m_flLastFlashDuration;
-	int m_iFlashedSequence;
-
-	// Sequence for flinches
-	float m_flFlinchStartTime;
-	float m_flFlinchLength;
-	int m_nFlinchSequence;
-
-	// Sequence for taunts
-	float m_flTauntStartTime;
-	float m_flTauntLength;
-	int m_nTauntSequence;
-
-	// Deploy sequence
-	bool m_bDeploying;
-	int m_iDeploySequence;
-	float m_flDeployCycle;
-
-	int m_iCurrentAimSequence;
-	float m_flTargetMaxSpeed;
-	float m_flCurrentMaxSpeed;
-
-	int m_iIdleFireSequence;
-
-	// This is set to true if ANY animation is being played in the fire layer.
-	bool m_bFiring;						// If this is on, then it'll continue the fire animation in the fire layer
-										// until it completes.
-	int m_iFireSequence;				// (For any sequences in the fire layer, including grenade throw).
-	float m_flFireCycle;
-	PlayerAnimEvent_t m_delayedFire;	// if we fire while reloading, delay the fire by one frame so we can cancel the reload first
-	PlayerAnimEvent_t m_activeFireEvent;// The current or last set fire event.
-
-	// These control grenade animations.
-	bool m_bThrowingGrenade;
-	bool m_bPrimingGrenade;
-	float m_flGrenadeCycle;
-	int m_iGrenadeSequence;
-	int m_iLastThrowGrenadeCounter;	// used to detect when the guy threw the grenade.
-
-	bool m_bTryingToRunAfterJump;		// State information that allows us to skip the transition animations to running right after a jump.
-	Activity m_CurrentActivity;
-
-	CCSPlayer *m_pPlayer;
-
-	// m_iDeployedWeaponID is the active weapon used for animations.  It does not necessarily line up with what the player has active
-	// since the animation system uses events that have higher latency than networked variables.
-	// Having our own weapon id will make sure we play animations with the correct weapon.
-	CSWeaponID m_iDeployedWeaponID;
-	float m_flWeaponSwitchTime;
-
-	ICSPlayerAnimStateHelpers *m_pHelpers;
-
-	void CheckCachedSequenceValidity( void );
-	void ClearAnimationLayer( int layer );
-
-	int m_sequenceCache[ ACT_CROUCHIDLE+1 ];	// Cache the first N sequences, since we don't have weights.
-	int m_cachedModelIndex;						// Model index for which the sequence cache is valid.
-
-	float m_flLastActChangeTime;
-	Activity m_LastActivity;
-};
-
-IPlayerAnimState* CreatePlayerAnimState( CBaseAnimatingOverlay *pEntity, ICSPlayerAnimStateHelpers *pHelpers, LegAnimType_t legAnimType, bool bUseAimSequences )
+CCSPlayerAnimState* CreatePlayerAnimState( CBaseAnimatingOverlay *pEntity, ICSPlayerAnimStateHelpers *pHelpers, LegAnimType_t legAnimType, bool bUseAimSequences )
 {
 	CCSPlayerAnimState *pRet = new CCSPlayerAnimState;
 	pRet->InitCS( pEntity, pHelpers, legAnimType, bUseAimSequences );
@@ -299,47 +161,29 @@ IPlayerAnimState* CreatePlayerAnimState( CBaseAnimatingOverlay *pEntity, ICSPlay
 
 //----------------------------------------------------------------------------------------------
 /**
- * Hostage animation mechanism
+ * Hostage animation mechanism: a CCSPlayerAnimState with m_bHostage set
  */
-class CCSHostageAnimState : public CCSPlayerAnimState
+CCSPlayerAnimState* CreateHostageAnimState( CBaseAnimatingOverlay *pEntity, ICSPlayerAnimStateHelpers *pHelpers, LegAnimType_t legAnimType, bool bUseAimSequences )
 {
-public:
-	DECLARE_CLASS( CCSHostageAnimState, CCSPlayerAnimState );
-
-	CCSHostageAnimState();
-
-	virtual Activity CalcMainActivity();
-	virtual float GetFeetYawRate( void )
-	{
-		return hostage_feetyawrate.GetFloat();
-	}
-
-private:
-	Activity mCurrentActivity;
-	// No need to cache sequences, and we *do* have multiple sequences per activity
-	//virtual int SelectWeightedSequence( Activity activity ) { return GetOuter()->SelectWeightedSequence( activity ); }
-};
-
-//----------------------------------------------------------------------------------------------
-IPlayerAnimState* CreateHostageAnimState( CBaseAnimatingOverlay *pEntity, ICSPlayerAnimStateHelpers *pHelpers, LegAnimType_t legAnimType, bool bUseAimSequences )
-{
-	CCSHostageAnimState *anim = new CCSHostageAnimState;
+	CCSPlayerAnimState *anim = new CCSPlayerAnimState;
+	anim->m_bHostage = true;
 	anim->InitCS( pEntity, pHelpers, legAnimType, bUseAimSequences );
 	return anim;
 }
 
 //----------------------------------------------------------------------------------------------
-//----------------------------------------------------------------------------------------------
-CCSHostageAnimState::CCSHostageAnimState()
+float CCSPlayerAnimState::GetFeetYawRate( void )
 {
-	mCurrentActivity = ACT_IDLE;
+	if ( m_bHostage )
+		return hostage_feetyawrate.GetFloat();
+	return BaseGetFeetYawRate();
 }
 
 //----------------------------------------------------------------------------------------------
 /**
  * Set hostage animation state
  */
-Activity CCSHostageAnimState::CalcMainActivity()
+Activity CCSPlayerAnimState::CalcHostageMainActivity()
 {
 	float flOuterSpeed = GetOuterXYSpeed();
 
@@ -349,7 +193,7 @@ Activity CCSHostageAnimState::CalcMainActivity()
 	}
 	else
 	{
-		contract_assert( dynamic_cast<CCHostage*>( m_pOuter ) );
+		contract_assert( entity_cast<CCHostage>( m_pOuter ) );
 		CCHostage *me = (CCHostage*)m_pOuter;
 		
 		// If we have no leader, hang out.
@@ -363,30 +207,30 @@ Activity CCSHostageAnimState::CalcMainActivity()
 		{
 			if ( flOuterSpeed > MOVING_MINIMUM_SPEED + SPEED_CHANGE_BUFFER )
 			{
-				mCurrentActivity = ACT_RUN_CROUCH;
+				m_HostageActivity = ACT_RUN_CROUCH;
 			}
 			else if ( flOuterSpeed < MOVING_MINIMUM_SPEED )
 			{
-				mCurrentActivity = ACT_COVER_LOW;
+				m_HostageActivity = ACT_COVER_LOW;
 			}
 		}
 		else
 		{
 			if ( flOuterSpeed > ARBITRARY_RUN_SPEED )
 			{
-				mCurrentActivity = ACT_RUN;
+				m_HostageActivity = ACT_RUN;
 			}
 			else if ( flOuterSpeed < ARBITRARY_RUN_SPEED - SPEED_CHANGE_BUFFER && flOuterSpeed > MOVING_MINIMUM_SPEED + SPEED_CHANGE_BUFFER )
 			{
-				mCurrentActivity = ACT_WALK;
+				m_HostageActivity = ACT_WALK;
 			}
 			else if ( flOuterSpeed < MOVING_MINIMUM_SPEED )
 			{
-				mCurrentActivity = targetIdle;
+				m_HostageActivity = targetIdle;
 			}
 		}
 
-		return mCurrentActivity;
+		return m_HostageActivity;
 	}
 }
 
@@ -396,6 +240,35 @@ Activity CCSHostageAnimState::CalcMainActivity()
 
 CCSPlayerAnimState::CCSPlayerAnimState()
 {
+	m_flEyeYaw = 0.0f;
+	m_flEyePitch = 0.0f;
+	m_bCurrentFeetYawInitialized = false;
+	m_flCurrentTorsoYaw = 0.0f;
+	m_flCurrentTorsoYaw = TURN_NONE;
+	m_flMaxGroundSpeed = 0.0f;
+	m_flStoredCycle = 0.0f;
+
+	m_flGaitYaw = 0.0f;
+	m_flGoalFeetYaw = 0.0f;
+	m_flCurrentFeetYaw = 0.0f;
+	m_bForceAimYaw = false;
+	m_flLastYaw = 0.0f;
+	m_flLastTurnTime = 0.0f;
+	m_angRender.Init();
+	m_vLastMovePose.Init();
+	m_iCurrent8WayIdleSequence = -1;
+	m_iCurrent8WayCrouchIdleSequence = -1;
+
+	m_pOuter = nullptr;
+	m_eCurrentMainSequenceActivity = ACT_IDLE;
+	m_flLastAnimationStateClearTime = 0.0f;
+	
+	m_bInFootPlantIdleTurn = false;
+	m_flFootPlantIdleTurnCycle = 0.0f;
+	m_bFootPlantIdleNeedToLiftFeet = false;
+
+	m_flPoseParamTargetDampenedScaleIdeal = 0.0f;
+
 	m_pOuter = nullptr;
 
 	m_bJumping = false;
@@ -459,6 +332,9 @@ CCSPlayerAnimState::CCSPlayerAnimState()
 
 	m_flLastActChangeTime = gpGlobals->curtime;
 	m_LastActivity = ACT_IDLE;
+
+	m_bHostage = false;
+	m_HostageActivity = ACT_IDLE;
 }
 
 void CCSPlayerAnimState::UpdateTimeSinceLastActChange()
@@ -494,11 +370,12 @@ void CCSPlayerAnimState::InitCS( CBaseAnimatingOverlay *pEntity, ICSPlayerAnimSt
 	config.m_LegAnimType = legAnimType;
 	config.m_bUseAimSequences = bUseAimSequences;
 
-	m_pPlayer = ToCSPlayer( pEntity );
+	// Hostages share this state class but are not players: m_pPlayer stays null for them.
+	m_pPlayer = entity_cast< CCSPlayer >( pEntity );
 
 	m_pHelpers = pHelpers;
 
-	BaseClass::Init( pEntity, config );
+	Init( pEntity, config );
 }
 
 void CCSPlayerAnimState::ModifyTauntDuration( float flTimingChange )
@@ -623,7 +500,7 @@ void CCSPlayerAnimState::ClearAnimationState()
 	
 	m_bTryingToRunAfterJump = false;
 
-	BaseClass::ClearAnimationState();
+	BaseClearAnimationState();
 }
 
 void CCSPlayerAnimState::DoAnimationEvent( PlayerAnimEvent_t animEvent, int nData )
@@ -993,7 +870,7 @@ bool CCSPlayerAnimState::IsOuterGrenadePrimed()
 	CBaseCombatCharacter *pChar = m_pOuter->MyCombatCharacterPointer();
 	if ( pChar )
 	{
-		CBaseCSGrenade *pGren = dynamic_cast<CBaseCSGrenade*>( pChar->GetActiveWeapon() );
+		CBaseCSGrenade *pGren = entity_cast<CBaseCSGrenade>( pChar->GetActiveWeapon() );
 		return pGren && pGren->IsPinPulled();
 	}
 	else
@@ -1018,7 +895,7 @@ void CCSPlayerAnimState::ComputeGrenadeSequence( CStudioHdr *pStudioHdr )
 		if ( m_pPlayer )
 		{
 			CBaseCombatWeapon *pWeapon = m_pPlayer->GetActiveWeapon();
-			CBaseCSGrenade *pGren = dynamic_cast<CBaseCSGrenade*>( pWeapon );
+			CBaseCSGrenade *pGren = entity_cast<CBaseCSGrenade>( pWeapon );
 			if ( !pGren )
 			{
 				// The player no longer has a grenade equipped. Bail.
@@ -1335,7 +1212,7 @@ void CCSPlayerAnimState::ComputeFootPlantSequence( CStudioHdr *pStudioHdr )
 
 	CVProfScope _( "CCSPlayerAnimState::ComputeFootPlantSequence", 1, VPROF_BUDGETGROUP_OTHER_UNACCOUNTED, false, 0 );
 
-	CBaseCombatCharacter *pBaseCombatCharacter = dynamic_cast<CBaseCombatCharacter*>(m_pOuter);
+	CBaseCombatCharacter *pBaseCombatCharacter = entity_cast<CBaseCombatCharacter>(m_pOuter);
 	if (!pBaseCombatCharacter)
 		return;
 
@@ -1347,7 +1224,7 @@ void CCSPlayerAnimState::ComputeFlinchSequence( CStudioHdr *pStudioHdr )
 {
 	CVProfScope _( "CCSPlayerAnimState::ComputeFlinchSequence", 1, VPROF_BUDGETGROUP_OTHER_UNACCOUNTED, false, 0 );
 
-	CBaseCombatCharacter *pBaseCombatCharacter = dynamic_cast< CBaseCombatCharacter* >( m_pOuter );
+	CBaseCombatCharacter *pBaseCombatCharacter = entity_cast<CBaseCombatCharacter>( m_pOuter );
 	if ( !pBaseCombatCharacter )
 		return;
 
@@ -1398,7 +1275,7 @@ void CCSPlayerAnimState::ComputeFlashedSequence( CStudioHdr *pStudioHdr )
 {
 	CVProfScope _( "CCSPlayerAnimState::ComputeFlashedSequence", 1, VPROF_BUDGETGROUP_OTHER_UNACCOUNTED, false, 0 );
 
-	CBaseCombatCharacter *pBaseCombatCharacter = dynamic_cast< CBaseCombatCharacter* >( m_pOuter );
+	CBaseCombatCharacter *pBaseCombatCharacter = entity_cast<CBaseCombatCharacter>( m_pOuter );
 	if ( !pBaseCombatCharacter )
 		return;
 
@@ -1478,7 +1355,7 @@ void CCSPlayerAnimState::ComputeTauntSequence( CStudioHdr *pStudioHdr )
 {
 	CVProfScope _( "CCSPlayerAnimState::ComputeFlinchSequence", 1, VPROF_BUDGETGROUP_OTHER_UNACCOUNTED, false, 0 );
 
-	CBaseCombatCharacter *pBaseCombatCharacter = dynamic_cast< CBaseCombatCharacter* >( m_pOuter );
+	CBaseCombatCharacter *pBaseCombatCharacter = entity_cast<CBaseCombatCharacter>( m_pOuter );
 	if ( !pBaseCombatCharacter )
 		return;
 
@@ -1678,7 +1555,7 @@ float CCSPlayerAnimState::GetCurrentMaxGroundSpeed()
 			CBaseCombatWeapon *activeWeapon = m_pPlayer->GetActiveWeapon();
 			if ( activeWeapon )
 			{
-				CWeaponCSBase *csWeapon = dynamic_cast< CWeaponCSBase * >( activeWeapon );
+				CWeaponCSBase *csWeapon = entity_cast<CWeaponCSBase>( activeWeapon );
 				if ( csWeapon )
 				{
 					m_flTargetMaxSpeed = csWeapon->GetMaxSpeed();
@@ -1733,6 +1610,9 @@ bool CCSPlayerAnimState::HandleJumping()
 
 Activity CCSPlayerAnimState::CalcMainActivity()
 {
+	if ( m_bHostage )
+		return CalcHostageMainActivity();
+
 	float flOuterSpeed = GetOuterXYSpeed();
 
 	if ( HandleJumping() )
@@ -1851,12 +1731,12 @@ void CCSPlayerAnimState::DebugShowAnimState( int iStartLine )
 	engine->Con_NPrintf( iStartLine++, "fire  : %s, cycle: %.2f\n", m_bFiring ? GetSequenceName( m_pOuter->GetModelPtr(), m_iFireSequence ) : "[not firing]", m_flFireCycle );
 	engine->Con_NPrintf( iStartLine++, "deploy  : %s, cycle: %.2f\n", m_bDeploying ? GetSequenceName( m_pOuter->GetModelPtr(), m_iDeploySequence ) : "[not deploying]", m_flDeployCycle );
 	engine->Con_NPrintf( iStartLine++, "reload: %s, cycle: %.2f\n", m_bReloading ? GetSequenceName( m_pOuter->GetModelPtr(), m_iReloadSequence ) : "[not reloading]", m_flReloadCycle );
-	BaseClass::DebugShowAnimState( iStartLine );
+	BaseDebugShowAnimState( iStartLine );
 }
 
 void CCSPlayerAnimState::ComputeSequences( CStudioHdr *pStudioHdr )
 {
-	BaseClass::ComputeSequences( pStudioHdr );
+	BaseComputeSequences( pStudioHdr );
 
 	CVProfScope _( "CCSPlayerAnimState::ComputeSequences", 1, VPROF_BUDGETGROUP_OTHER_UNACCOUNTED, false, 0 );
 	
@@ -2088,7 +1968,7 @@ void CCSPlayerAnimState::Update( float eyeYaw, float eyePitch )
 		}
 	}
 
-	BaseClass::Update(eyeYaw, eyePitch);
+	BaseUpdate(eyeYaw, eyePitch);
 }
 
 bool CCSPlayerAnimState::ActiveWeaponIsDeployed()
@@ -2142,6 +2022,17 @@ extern ConVar sv_spec_use_tournament_content_standards;
 //-----------------------------------------------------------------------------
 // Purpose: 
 //-----------------------------------------------------------------------------
+// dispatched over EntityKinds to the resource class's M_Impl
+const char *CPlayerResource::GetPlayerName( int index )
+{
+	return EntityKinds::dispatch< ^^CPlayerResource::GetPlayerNameByIndex_Impl >( this, m_kind, index );
+}
+
+void CPlayerResource::UpdatePlayerName( int slot )
+{
+	EntityKinds::dispatch< ^^CPlayerResource::UpdatePlayerName_Impl >( this, m_kind, slot );
+}
+
 CCS_PlayerResource::CCS_PlayerResource()
 {
 	m_Colors[TEAM_TERRORIST] = COLOR_RED;
@@ -2170,7 +2061,7 @@ CCS_PlayerResource::CCS_PlayerResource()
 //-----------------------------------------------------------------------------
 // Purpose: 
 //-----------------------------------------------------------------------------
-CCS_PlayerResource::~CCS_PlayerResource()
+CCS_PlayerResource::~CCS_PlayerResource() noexcept
 {
 }
 
@@ -2439,9 +2330,9 @@ int CCS_PlayerResource::GetMusicID( int iIndex )
 	return m_nMusicID[ iIndex ];
 }
 
-void CCS_PlayerResource::OnDataChanged(DataUpdateType_t updateType)
+void CCS_PlayerResource::OnDataChanged_Impl(DataUpdateType_t updateType)
 {
-	BaseClass::OnDataChanged( updateType );
+	BaseClass::OnDataChanged_Impl( updateType );
 
 }
 
@@ -2498,7 +2389,7 @@ CCS_PlayerResource * GetCSResources( void )
 	return ( CCS_PlayerResource* ) g_PR;
 }
 
-const char *CCS_PlayerResource::GetPlayerName( int index )
+const char *CCS_PlayerResource::GetPlayerNameByIndex_Impl( int index )
 {
 	if ( cl_show_playernames_max_chars_console.GetBool() )
 		return "WWWWWWWWWWWWWWWW";
@@ -2515,10 +2406,10 @@ const char *CCS_PlayerResource::GetPlayerName( int index )
 		}
 	}
 
-	return BaseClass::GetPlayerName( index );
+	return BaseClass::GetPlayerNameByIndex_Impl( index );
 }
 
-void CCS_PlayerResource::UpdatePlayerName( int slot )
+void CCS_PlayerResource::UpdatePlayerName_Impl( int slot )
 {
 	if ( slot < 1 || slot > MAX_PLAYERS )
 	{
@@ -2563,7 +2454,7 @@ void CCS_PlayerResource::UpdatePlayerName( int slot )
 	if ( !pchPlayerName )
 		pchPlayerName = PLAYER_UNCONNECTED_NAME;
 
-	if ( !m_szName[ slot ] || V_stricmp( m_szName[ slot ], pchPlayerName ) )
+	if ( !m_szName[ slot ] || V_stricmp( STRING( m_szName[ slot ] ), pchPlayerName ) )
 	{
 		m_szName[ slot ] = AllocPooledString( pchPlayerName );
 	}
@@ -2711,43 +2602,82 @@ using namespace ::ks::reflect;
 static CMoveData g_MoveData;
 CMoveData *g_pMoveData = &g_MoveData;
 
-class CCSPrediction : public CPrediction
-{
-DECLARE_CLASS( CCSPrediction, CPrediction );
-
-public:
-	virtual void	SetupMove( CBasePlayer *player, CUserCmd *ucmd, IMoveHelper *pHelper, CMoveData *move );
-	virtual void	FinishMove( CBasePlayer *player, CUserCmd *ucmd, CMoveData *move );
-};
-
-//-----------------------------------------------------------------------------
-// Purpose: 
-//-----------------------------------------------------------------------------
-void CCSPrediction::SetupMove( CBasePlayer *player, CUserCmd *ucmd, IMoveHelper *pHelper, 
-	CMoveData *move )
-{
-	player->AvoidPhysicsProps( ucmd );
-
-	// Call the default SetupMove code.
-	BaseClass::SetupMove( player, ucmd, pHelper, move );
-}
-
-//-----------------------------------------------------------------------------
-// Purpose: 
-//-----------------------------------------------------------------------------
-void CCSPrediction::FinishMove( CBasePlayer *player, CUserCmd *ucmd, CMoveData *move )
-{
-	// Call the default FinishMove code.
-	BaseClass::FinishMove( player, ucmd, move );
-}
-
 // Expose interface to engine
 // Expose interface to engine
-static CCSPrediction g_Prediction;
+static CPrediction g_Prediction;
 
-static InterfaceReg s_Reg_CCSPrediction_IPrediction( side_registry(), []() -> void * { return static_cast<IPrediction *>( &g_Prediction ); }, VCLIENT_PREDICTION_INTERFACE_VERSION );;
 
 CPrediction *prediction = &g_Prediction;
+
+extern "C++" {
+
+void IPrediction::Init(  )
+{
+	g_Prediction.Init(  );
+}
+
+void IPrediction::Shutdown(  )
+{
+	g_Prediction.Shutdown(  );
+}
+
+void IPrediction::Update( int startframe, bool validframe, int incoming_acknowledged, int outgoing_command )
+{
+	g_Prediction.Update( startframe, validframe, incoming_acknowledged, outgoing_command );
+}
+
+void IPrediction::PreEntityPacketReceived( int commands_acknowledged, int current_world_update_packet, int server_ticks_elapsed )
+{
+	g_Prediction.PreEntityPacketReceived( commands_acknowledged, current_world_update_packet, server_ticks_elapsed );
+}
+
+void IPrediction::PostEntityPacketReceived(  )
+{
+	g_Prediction.PostEntityPacketReceived(  );
+}
+
+void IPrediction::PostNetworkDataReceived( int commands_acknowledged )
+{
+	g_Prediction.PostNetworkDataReceived( commands_acknowledged );
+}
+
+void IPrediction::OnReceivedUncompressedPacket(  )
+{
+	g_Prediction.OnReceivedUncompressedPacket(  );
+}
+
+void IPrediction::GetViewOrigin( Vector& org )
+{
+	g_Prediction.GetViewOrigin( org );
+}
+
+void IPrediction::SetViewOrigin( Vector& org )
+{
+	g_Prediction.SetViewOrigin( org );
+}
+
+void IPrediction::GetViewAngles( QAngle& ang )
+{
+	g_Prediction.GetViewAngles( ang );
+}
+
+void IPrediction::SetViewAngles( QAngle& ang )
+{
+	g_Prediction.SetViewAngles( ang );
+}
+
+void IPrediction::GetLocalViewAngles( QAngle& ang )
+{
+	g_Prediction.GetLocalViewAngles( ang );
+}
+
+void IPrediction::SetLocalViewAngles( QAngle& ang )
+{
+	g_Prediction.SetLocalViewAngles( ang );
+}
+
+}
+
 
 class CEconItemSchema;
 
@@ -2921,7 +2851,7 @@ CCSTeam::CCSTeam()
 //-----------------------------------------------------------------------------
 // Purpose: 
 //-----------------------------------------------------------------------------
-CCSTeam::~CCSTeam()
+CCSTeam::~CCSTeam() noexcept
 {
 }
 
@@ -2953,7 +2883,7 @@ using namespace ::ks::reflect;
 
 // Purpose: Responsible for drawing the scene
 
-PRECACHE_REGISTER_BEGIN( GLOBAL, PrecacheCSViewScene )
+PRECACHE_REGISTER_BEGIN( CLIENTGLOBAL, PrecacheCSViewScene )
 PRECACHE( MATERIAL, "effects/overlaysmoke" )
 PRECACHE( MATERIAL, "effects/flashbang" )
 PRECACHE( MATERIAL, "effects/flashbang_white" )
@@ -2961,7 +2891,7 @@ PRECACHE( MATERIAL, "effects/nightvision" )
 PRECACHE_REGISTER_END()
 
 static CCSViewRender g_ViewRender;
-IViewRender *GetViewRenderInstance()
+CViewRender *GetViewRenderInstance()
 {
 	return &g_ViewRender;
 }
@@ -3431,7 +3361,6 @@ class CCSWeaponInfo;
 class CEconItemDefinition;
 class CEconItemView;
 class CWeaponCSBase;
-class FileWeaponInfo_t;
 
 using namespace ::ks::reflect;
 
@@ -3567,7 +3496,7 @@ void LoadEquipmentData()
 	for ( int i = 0; i < std::size( g_EquipmentInfo ); ++i )
 	{
 		WEAPON_FILE_INFO_HANDLE handle = g_WeaponDatabase.FindOrCreateWeaponInfo(g_EquipmentInfo[i].szClassName);
-		CCSWeaponInfo* pInfo = dynamic_cast<CCSWeaponInfo*>( g_WeaponDatabase.GetFileWeaponInfoFromHandle( handle ) );
+		CCSWeaponInfo* pInfo = static_cast<CCSWeaponInfo *>( g_WeaponDatabase.GetFileWeaponInfoFromHandle( handle ) );
 		if ( pInfo )
 		{
 			pInfo->m_weaponId = WeaponIdFromString( pInfo->szClassName );
@@ -3593,7 +3522,7 @@ const CCSWeaponInfo* GetWeaponInfo( CSWeaponID weaponID )
 		return nullptr;
 	}
 
-	CCSWeaponInfo *pWeaponInfo = dynamic_cast< CCSWeaponInfo* >( g_WeaponDatabase.GetFileWeaponInfoFromHandle( hWpnInfo ) );
+	CCSWeaponInfo *pWeaponInfo = static_cast<CCSWeaponInfo *>( g_WeaponDatabase.GetFileWeaponInfoFromHandle( hWpnInfo ) );
 
 	return pWeaponInfo;
 }
@@ -3633,7 +3562,7 @@ CSWeaponType WeaponClassFromWeaponID( CSWeaponID weaponID )
 	WEAPON_FILE_INFO_HANDLE	hWpnInfo = LookupWeaponInfoSlot(weaponStr  );
 	if ( hWpnInfo != GetInvalidWeaponInfoHandle() )
 	{
-		CCSWeaponInfo *pWeaponInfo = dynamic_cast< CCSWeaponInfo* >( GetFileWeaponInfoFromHandle( hWpnInfo ) );
+		CCSWeaponInfo *pWeaponInfo = static_cast<CCSWeaponInfo *>( GetFileWeaponInfoFromHandle( hWpnInfo ) );
 		if ( pWeaponInfo )
 		{
 			return pWeaponInfo->GetWeaponType();
@@ -3761,7 +3690,7 @@ int ParseEnumeration( KeyValues* pKeyValuesData, const char* szKeyName, const En
 	return iDefaultValue;
 }
 
-FileWeaponInfo_t* CreateWeaponInfo()
+CCSWeaponInfo* CreateWeaponInfo()
 {
 	return new CCSWeaponInfo;
 }
@@ -3774,6 +3703,57 @@ void ZeroObject( T* p )
 
 CCSWeaponInfo::CCSWeaponInfo()
 {
+	bParsedScript = false;
+	bLoadedHudElements = false;
+	szClassName[0] = 0;
+	szPrintName[0] = 0;
+
+	szViewModel[0] = 0;
+	szWorldModel[0] = 0;
+	szAnimationPrefix[0] = 0;
+	iSlot = 0;
+	iPosition = 0;
+	iMaxClip1 = 0;
+	iMaxClip2 = 0;
+	iDefaultClip1 = 0;
+	iDefaultClip2 = 0;
+	iWeight = 0;
+	iRumbleEffect = -1;
+	bAutoSwitchTo = false;
+	bAutoSwitchFrom = false;
+	iFlags = 0;
+	szAmmo1[0] = 0;
+	szAmmo2[0] = 0;
+	szAIAddOn[0] = 0;
+	std::memset( aShootSounds, 0, sizeof( aShootSounds ) );
+	iAmmoType = 0;
+	iAmmo2Type = 0;
+	m_bMeleeWeapon = false;
+	iSpriteCount = 0;
+	iconActive = 0;
+	iconInactive = 0;
+	iconAmmo = 0;
+	iconAmmo2 = 0;
+	iconCrosshair = 0;
+	iconAutoaim = 0;
+	iconZoomedCrosshair = 0;
+	iconZoomedAutoaim = 0;
+	bShowUsageHint = false;
+	m_bAllowFlipping = true;
+	m_bBuiltRightHanded = true;
+
+	if ( !ms_bWeaponInfoLookupInitialized )
+	{
+		ms_vecWeaponInfoLookup.push_back( new WeaponInfoLookup( __builtin_offsetof( CCSWeaponInfo, iMaxClip1 ), FIELD_INTEGER, "primary clip size" ) );
+		ms_vecWeaponInfoLookup.push_back( new WeaponInfoLookup( __builtin_offsetof( CCSWeaponInfo, iMaxClip2 ), FIELD_INTEGER, "secondary clip size" ) );
+		ms_vecWeaponInfoLookup.push_back( new WeaponInfoLookup( __builtin_offsetof( CCSWeaponInfo, iDefaultClip1 ), FIELD_INTEGER, "primary default clip size" ) );
+		ms_vecWeaponInfoLookup.push_back( new WeaponInfoLookup( __builtin_offsetof( CCSWeaponInfo, iDefaultClip2 ), FIELD_INTEGER, "secondary default clip size" ) );
+		ms_vecWeaponInfoLookup.push_back( new WeaponInfoLookup( __builtin_offsetof( CCSWeaponInfo, iSlot ), FIELD_INTEGER, "bucket slot" ) );
+
+		std::ranges::stable_sort( ms_vecWeaponInfoLookup, CWeaponInfoLookupListLess() );
+		ms_bWeaponInfoLookupInitialized = true;
+	}
+
 	m_weaponId = WEAPON_NONE;
 	m_flMaxSpeed[0] = m_flMaxSpeed[1] = 1; // This should always be set in the script.
 	m_iZoomLevels = 0;
@@ -3927,6 +3907,10 @@ CCSWeaponInfo::CCSWeaponInfo()
 
 }
 
+CCSWeaponInfo::~CCSWeaponInfo() noexcept
+{
+}
+
 bool CCSWeaponInfo::m_bCSWeaponInfoLookupInitialized;
 
 CSWeaponType CCSWeaponInfo::GetWeaponType( const CEconItemView* ) const
@@ -3996,7 +3980,7 @@ const std::vector< WeaponPaintableMaterial_t >* CCSWeaponInfo::GetPaintData( con
 
 void CCSWeaponInfo::Parse( KeyValues *pKeyValuesData, const char *szWeaponName )
 {
-	BaseClass::Parse( pKeyValuesData, szWeaponName );
+	BaseParse( pKeyValuesData, szWeaponName );
 
 	m_weaponId = WeaponIdFromString( szWeaponName );
 
@@ -4472,10 +4456,10 @@ GET_WEAPON_ATTR_FUNC( float,	GetRecoilMagnitude,				"recoil magnitude" )
 GET_WEAPON_ATTR_FUNC( float,	GetRecoilMagnitudeVariance,		"recoil magnitude variance" )
 GET_WEAPON_ATTR_FUNC( int,		GetTracerFrequency,				"tracer frequency" )
 
-GET_WEAPON_ATTR_FUNC( int,		GetPrimaryClipSize,				"primary clip size" )
-GET_WEAPON_ATTR_FUNC( int,		GetSecondaryClipSize,			"secondary clip size" )
-GET_WEAPON_ATTR_FUNC( int,		GetDefaultPrimaryClipSize,		"primary default clip size" )
-GET_WEAPON_ATTR_FUNC( int,		GetDefaultSecondaryClipSize,	"secondary default clip size" )
+GET_WEAPON_ATTR_FUNC( int,		GetPrimaryClipSize, 				"primary clip size" )
+GET_WEAPON_ATTR_FUNC( int,		GetSecondaryClipSize, 			"secondary clip size" )
+GET_WEAPON_ATTR_FUNC( int,		GetDefaultPrimaryClipSize, 		"primary default clip size" )
+GET_WEAPON_ATTR_FUNC( int,		GetDefaultSecondaryClipSize, 	"secondary default clip size" )
 
 GET_WEAPON_ATTR_FUNC( int,		GetKillAward,					"kill award" )
 GET_WEAPON_ATTR_FUNC( bool,		HasBurstMode,					"has burst mode" )
@@ -4499,14 +4483,14 @@ GET_WEAPON_ATTR_FUNC( float,	GetZoomTime0,					"zoom time 0" )
 GET_WEAPON_ATTR_FUNC( float,	GetZoomTime1,					"zoom time 1" )
 GET_WEAPON_ATTR_FUNC( float,	GetZoomTime2,					"zoom time 2" )
 
-GET_WEAPON_ATTR_FUNC( int,		GetPrimaryReserveAmmoMax,		"primary reserve ammo max" )
-GET_WEAPON_ATTR_FUNC( int,		GetSecondaryReserveAmmoMax,		"secondary reserve ammo max" )
+GET_WEAPON_ATTR_FUNC( int,		GetPrimaryReserveAmmoMax, 		"primary reserve ammo max" )
+GET_WEAPON_ATTR_FUNC( int,		GetSecondaryReserveAmmoMax, 		"secondary reserve ammo max" )
 
 WeaponRecoilData::WeaponRecoilData()
 {
 }
 
-WeaponRecoilData::~WeaponRecoilData()
+WeaponRecoilData::~WeaponRecoilData() noexcept
 {
 }
 
@@ -4593,26 +4577,16 @@ void WeaponRecoilData::GenerateRecoilTable( RecoilData *data )
 
 void WeaponRecoilData::GetRecoilOffsets( CWeaponCSBase *pWeapon, int iMode, int iIndex, float& fAngle, float &fMagnitude )
 {
-	// Recoil offset tables are indexed by a weapon's definition index.
-	// Look for the existing table, otherwise generate it.
+	// Recoil offset tables are indexed by a weapon's definition index. A table depends only on the
+	// weapon's script data, and there is no item schema to generate them ahead of time, so each is
+	// generated the first time its weapon fires.
 
 	item_definition_index_t iDefIndex = (item_definition_index_t)pWeapon->GetCSWeaponID();
 
-	RecoilData *wepData = nullptr;
-	auto iMapLocation = m_mapRecoilTables.find( iDefIndex );
-	if ( iMapLocation == m_mapRecoilTables.end() )
-	{
-		contract_assert( !"Generating recoil table too late" ); // failed to find recoil table, need to re-generate!
-		wepData = m_mapRecoilTables.insert_or_assign( iDefIndex, std::make_unique< RecoilData >() ).first->second.get();
-		wepData->iItemDefIndex = iDefIndex;
-		GenerateRecoilTable( wepData );
-	}
-	else
-	{
-		wepData = iMapLocation->second.get();
-		contract_assert( wepData );
-		contract_assert( wepData->iItemDefIndex == iDefIndex );
-	}
+	GenerateRecoilPatternForItemDefinition( iDefIndex );
+	RecoilData *wepData = m_mapRecoilTables.find( iDefIndex )->second.get();
+	contract_assert( wepData );
+	contract_assert( wepData->iItemDefIndex == iDefIndex );
 
 	iIndex = iIndex % std::size( wepData->recoilTable[iMode] );
 	fAngle = wepData->recoilTable[iMode][iIndex].fAngle;
@@ -4668,7 +4642,7 @@ float ClampCycle( float flCycleIn )
 
 CCSGOPlayerAnimState *CreateCSGOPlayerAnimstate( CBaseAnimatingOverlay *pEntity )
 {
-	CCSPlayer *pPlayer = ToCSPlayer( pEntity );
+	CCSPlayer *pPlayer = static_cast< CCSPlayer * >( pEntity );
 	contract_assert( pPlayer );
 
 	CCSGOPlayerAnimState *pRet = new CCSGOPlayerAnimState( pPlayer );
@@ -6743,7 +6717,7 @@ using namespace ::ks::reflect;
 IMPLEMENT_REFLECT_CLIENTCLASS( CDecoyProjectile, DT_DecoyProjectile, CDecoyProjectile )
 
 //--------------------------------------------------------------------------------------------------------
-void CDecoyProjectile::OnNewParticleEffect( const char *pszParticleName, CNewParticleEffect *pNewParticleEffect )
+void CDecoyProjectile::OnNewParticleEffect_Impl( const char *pszParticleName, CNewParticleEffect *pNewParticleEffect )
 {
 	if ( FStrEq( pszParticleName, "weapon_decoy_ground_effect" ) )
 	{
@@ -6752,7 +6726,7 @@ void CDecoyProjectile::OnNewParticleEffect( const char *pszParticleName, CNewPar
 }
 
 //--------------------------------------------------------------------------------------------------------
-void CDecoyProjectile::OnParticleEffectDeleted( CNewParticleEffect *pParticleEffect )
+void CDecoyProjectile::OnParticleEffectDeleted_Impl( CNewParticleEffect *pParticleEffect )
 {
 	if ( m_decoyParticleEffect == pParticleEffect )
 	{
@@ -6761,7 +6735,7 @@ void CDecoyProjectile::OnParticleEffectDeleted( CNewParticleEffect *pParticleEff
 }
 
 //--------------------------------------------------------------------------------------------------------
-bool CDecoyProjectile::Simulate( void )
+bool CDecoyProjectile::Simulate_Impl( void )
 {
 	// we are still moving
 	if ( GetAbsVelocity().Length() > 0.1f )
@@ -6779,6 +6753,6 @@ bool CDecoyProjectile::Simulate( void )
 		m_decoyParticleEffect->SetNeedsBBoxUpdate( true );
 	}
 
-	BaseClass::Simulate();
+	BaseClass::Simulate_Impl();
 	return true;
 }

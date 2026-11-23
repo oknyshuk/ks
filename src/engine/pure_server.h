@@ -3,7 +3,6 @@
 // Copyright (c) 1996-2005 Valve Corporation
 
 import ks.platform;
-import ks.simd;
 import ks.tier1.byte_reader;
 import ks.tier1.byte_writer;
 import ks.tier1.checksum_crc;

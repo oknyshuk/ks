@@ -1,7 +1,7 @@
 // SPDX-License-Identifier: LicenseRef-Valve-Source-1-SDK
 // Copyright (c) 1996-2005 Valve Corporation
 
-// Purpose: baseclientstate.cpp: implementation of the CBaseClientState class.
+// Purpose: baseclientstate.cpp: implementation of the CClientState class.
 
 // main precompiled header for client files
 
@@ -18,7 +18,6 @@ import ks.core.wchartypes;
 import ks.math.mathlib;
 import ks.math.ssemath;
 import ks.platform;
-import ks.simd;
 import ks.tier1.bitbuf;
 import ks.tier1.byte_reader;
 import ks.tier1.byte_writer;
@@ -85,8 +84,11 @@ import ks.tier1.vector_ops;
 #include "mathlib/IceKey.H"
 #include "hltvserver.h"
 import std;
+import std.compat;
 
 #include "eiface.h"
+#include "modelloader.h"
+#include "cl_demo.h"
 
 
 ConVar cl_teammate_color_1( "cl_teammate_color_1", "240 243 32" );
@@ -167,9 +169,9 @@ C_ServerClassInfo::~C_ServerClassInfo()
 // Server messaging helpers
 // ---------------------------------------------------------------------------------------- //
 
-CServerMsg::CServerMsg( CBaseClientState *pParent, IMatchAsyncOperationCallback *pCallback, 
+CServerMsg::CServerMsg( Kind_t kind, CClientState *pParent, IMatchAsyncOperationCallback *pCallback, 
 	const ns_address& serverAdr, int socket, uint32 maxAttempts, double timeout ):
-	m_pParent( pParent )
+	IMatchAsyncOperation( kind ), m_pParent( pParent )
 {
 	m_eState = AOS_RUNNING;
 	m_pCallback = pCallback;
@@ -200,7 +202,7 @@ void CServerMsg::Update()
 	{
 		// Failed to receive a reply
 		m_eState = AOS_FAILED;
-		m_pCallback->OnOperationFinished( this );
+		(*m_pCallback)( this );
 	}
 	else
 	{
@@ -240,29 +242,29 @@ void CServerMsg::ResponseReceived( uint64 result )
 	{
 		m_eState = AOS_SUCCEEDED;
 		m_result = result;
-		m_pCallback->OnOperationFinished( this );
+		(*m_pCallback)( this );
 	}
 }
 
 extern ConVar			sv_mmqueue_reservation_timeout;
 extern ConVar			sv_mmqueue_reservation_extended_timeout;
 
-CServerMsg_CheckReservation::CServerMsg_CheckReservation( CBaseClientState *pParent, IMatchAsyncOperationCallback *pCallback, 
+CServerMsg_CheckReservation::CServerMsg_CheckReservation( CClientState *pParent, IMatchAsyncOperationCallback *pCallback, 
 	const ns_address &serverAdr, int socket, uint64 reservationCookie, uint32 uiReservationStage ) :
-	CServerMsg( pParent, pCallback, serverAdr, socket, (uiReservationStage > 1) ? sv_mmqueue_reservation_extended_timeout.GetInt() : sv_mmqueue_reservation_timeout.GetInt(), 1.0 )	// Try as many times as server reservation seconds
+	CServerMsg( KIND_CHECK_RESERVATION, pParent, pCallback, serverAdr, socket, (uiReservationStage > 1) ? sv_mmqueue_reservation_extended_timeout.GetInt() : sv_mmqueue_reservation_timeout.GetInt(), 1.0 )	// Try as many times as server reservation seconds
 {
 	m_reservationCookie = reservationCookie;
 	m_uiReservationStage = uiReservationStage;
 }
 
-void CServerMsg_CheckReservation::Release()
+void CServerMsg_CheckReservation::ReleaseImpl()
 {
 	if ( m_pParent )
 		ks::swap_erase_first( m_pParent->m_arrSvReservationCheck, this );
 	delete this;
 }
 
-void CServerMsg_CheckReservation::SendMsg( const ns_address &serverAdr, int socket, uint32 token )
+void CServerMsg_CheckReservation::SendMsgImpl( const ns_address &serverAdr, int socket, uint32 token )
 {
 
 	// send the reservation message
@@ -303,30 +305,30 @@ void CServerMsg_CheckReservation::ResponseReceived( const ns_address &from, bf_r
 		{
 			// Failed to receive a reply
 			m_eState = AOS_FAILED;
-			m_pCallback->OnOperationFinished( this );
+			(*m_pCallback)( this );
 		}
 		else
 		{
 			m_result = numPlayersAwaiting;
-			m_pCallback->OnOperationFinished( this ); // we remain in AOS_RUNNING, just notify the callback
+			(*m_pCallback)( this ); // we remain in AOS_RUNNING, just notify the callback
 		}
 	}
 }
 
-CServerMsg_Ping::CServerMsg_Ping( CBaseClientState *pParent, IMatchAsyncOperationCallback *pCallback, const ns_address &serverAdr, int socket ) :
-	CServerMsg( pParent, pCallback, serverAdr, socket, 3, 5.0 )
+CServerMsg_Ping::CServerMsg_Ping( CClientState *pParent, IMatchAsyncOperationCallback *pCallback, const ns_address &serverAdr, int socket ) :
+	CServerMsg( KIND_SERVER_PING, pParent, pCallback, serverAdr, socket, 3, 5.0 )
 {
 	m_timeLastMsgSent = 0.0;
 }
 
-void CServerMsg_Ping::Release()
+void CServerMsg_Ping::ReleaseImpl()
 {
 	if ( m_pParent )
 		ks::swap_erase_first( m_pParent->m_arrSvPing, this );
 	delete this;
 }
 
-void CServerMsg_Ping::SendMsg( const ns_address &serverAdr, int socket, uint32 token )
+void CServerMsg_Ping::SendMsgImpl( const ns_address &serverAdr, int socket, uint32 token )
 {
 	m_timeLastMsgSent = net_time;
 
@@ -359,8 +361,8 @@ void CServerMsg_Ping::ResponseReceived( const ns_address& from, bf_read &msg, in
 // C_ServerClassInfo implementation.
 // ---------------------------------------------------------------------------------------- //
 
-CBaseClientState::CBaseClientState( state_kind_t kind )
-	: INetChannelHandler( handler_kind_t::state ), m_state_kind( kind )
+CClientState::CClientState( state_kind_t kind, CHLTVServer *pHltvServer )
+	: m_state_kind( kind )
 {
 	m_bSplitScreenUser = false;
 	m_Socket = NS_CLIENT;
@@ -406,10 +408,18 @@ CBaseClientState::CBaseClientState( state_kind_t kind )
 	m_bWaitingForPassword = false;
 	m_nServerReservationCookie = 0;
 	m_pKVGameSettings = nullptr;
+
+	if ( kind == state_kind_t::hltv )
+		hltv_Init( pHltvServer );
+	else
+		game_Init();
 }
 
-CBaseClientState::~CBaseClientState()
+CClientState::~CClientState()
 {
+	if ( m_state_kind == state_kind_t::game )
+		game_Destroy();
+
 	if ( m_pKVGameSettings )
 	{
 		m_pKVGameSettings->deleteThis();
@@ -423,7 +433,7 @@ CBaseClientState::~CBaseClientState()
 	m_BaselineHandles.clear();
 }
 
-void CBaseClientState::ClearBase( void )
+void CClientState::ClearBase( void )
 {
 	m_nServerCount = -1;
 	m_nDeltaTick = -1;
@@ -482,67 +492,67 @@ void CBaseClientState::ClearBase( void )
 	m_mapPlayerAvatarData.clear();
 }
 
-void CBaseClientState::FileReceivedBase( const char * fileName, unsigned int transferID, bool bIsReplayDemoFile )
+void CClientState::FileReceivedBase( const char * fileName, unsigned int transferID, bool bIsReplayDemoFile )
 {
-	ConMsg( "CBaseClientState::FileReceived: %s.\n", fileName );
+	ConMsg( "CClientState::FileReceived: %s.\n", fileName );
 }
 
-void CBaseClientState::FileDeniedBase(const char *fileName, unsigned int transferID, bool bIsReplayDemoFile )
+void CClientState::FileDeniedBase(const char *fileName, unsigned int transferID, bool bIsReplayDemoFile )
 {
-	ConMsg( "CBaseClientState::FileDenied: %s.\n", fileName );
+	ConMsg( "CClientState::FileDenied: %s.\n", fileName );
 }
 
-void CBaseClientState::FileRequestedBase(const char *fileName, unsigned int transferID, bool bIsReplayDemoFile )
+void CClientState::FileRequestedBase(const char *fileName, unsigned int transferID, bool bIsReplayDemoFile )
 {
 	ConMsg( "File '%s' requested from %s.\n", fileName, m_NetChannel->GetAddress() );
 
-	m_NetChannel->SendFile( fileName, transferID, bIsReplayDemoFile ); // CBaseClientState always sends file
+	m_NetChannel->SendFile( fileName, transferID, bIsReplayDemoFile ); // CClientState always sends file
 }
 
-void CBaseClientState::FileSent(const char *fileName, unsigned int transferID, bool bIsReplayDemoFile )
+void CClientState::FileSent(const char *fileName, unsigned int transferID, bool bIsReplayDemoFile )
 {
 	ConMsg( "File '%s' sent.\n", fileName );
 }
 
 
-void CBaseClientState::ConnectionStartBase(INetChannel *chan)
+void CClientState::ConnectionStartBase(INetChannel *chan)
 {
-	m_NETMsgTick.Bind< CNETMsg_Tick_t >( chan, std::bind_front( &CBaseClientState::NETMsg_Tick, this ) );
-	m_NETMsgStringCmd.Bind< CNETMsg_StringCmd_t >( chan, std::bind_front( &CBaseClientState::NETMsg_StringCmd, this ) );
-	m_NETMsgSignonState.Bind< CNETMsg_SignonState_t >( chan, std::bind_front( &CBaseClientState::NETMsg_SignonState, this ) );
-	m_NETMsgSetConVar.Bind< CNETMsg_SetConVar_t >( chan, std::bind_front( &CBaseClientState::NETMsg_SetConVar, this ) );
-	m_NETMsgPlayerAvatarData.Bind< CNETMsg_PlayerAvatarData_t >( chan, std::bind_front( &CBaseClientState::NETMsg_PlayerAvatarData, this ) );
+	m_NETMsgTick.Bind< CNETMsg_Tick_t >( chan, std::bind_front( &CClientState::NETMsg_Tick, this ) );
+	m_NETMsgStringCmd.Bind< CNETMsg_StringCmd_t >( chan, std::bind_front( &CClientState::NETMsg_StringCmd, this ) );
+	m_NETMsgSignonState.Bind< CNETMsg_SignonState_t >( chan, std::bind_front( &CClientState::NETMsg_SignonState, this ) );
+	m_NETMsgSetConVar.Bind< CNETMsg_SetConVar_t >( chan, std::bind_front( &CClientState::NETMsg_SetConVar, this ) );
+	m_NETMsgPlayerAvatarData.Bind< CNETMsg_PlayerAvatarData_t >( chan, std::bind_front( &CClientState::NETMsg_PlayerAvatarData, this ) );
 	
-	m_SVCMsgServerInfo.Bind< CSVCMsg_ServerInfo_t >( chan, std::bind_front( &CBaseClientState::SVCMsg_ServerInfo, this ) );
-	m_SVCMsgClassInfo.Bind< CSVCMsg_ClassInfo_t >( chan, std::bind_front( &CBaseClientState::SVCMsg_ClassInfo, this ) );
-	m_SVCMsgSendTable.Bind< CSVCMsg_SendTable_t >( chan, std::bind_front( &CBaseClientState::SVCMsg_SendTable, this ) );
-	m_SVCMsgCmdKeyValues.Bind< CSVCMsg_CmdKeyValues_t>( chan, std::bind_front( &CBaseClientState::SVCMsg_CmdKeyValues, this ) );
-	m_SVCMsg_EncryptedData.Bind< CSVCMsg_EncryptedData_t>( chan, std::bind_front( &CBaseClientState::SVCMsg_EncryptedData, this ) );
-	m_SVCMsgPrint.Bind< CSVCMsg_Print_t >( chan, std::bind_front( &CBaseClientState::SVCMsg_Print, this ) );
-	m_SVCMsgSetPause.Bind< CSVCMsg_SetPause_t >( chan, std::bind_front( &CBaseClientState::SVCMsg_SetPause, this ) );
-	m_SVCMsgSetView.Bind< CSVCMsg_SetView_t >( chan, std::bind_front( &CBaseClientState::SVCMsg_SetView, this ) );
-	m_SVCMsgCreateStringTable.Bind< CSVCMsg_CreateStringTable_t >( chan, std::bind_front( &CBaseClientState::SVCMsg_CreateStringTable, this ) );
-	m_SVCMsgUpdateStringTable.Bind< CSVCMsg_UpdateStringTable_t >( chan, std::bind_front( &CBaseClientState::SVCMsg_UpdateStringTable, this ) );
-	m_SVCMsgVoiceInit.Bind< CSVCMsg_VoiceInit_t >( chan, std::bind_front( &CBaseClientState::SVCMsg_VoiceInit, this ) );
-	m_SVCMsgVoiceData.Bind< CSVCMsg_VoiceData_t >( chan, std::bind_front( &CBaseClientState::SVCMsg_VoiceData, this ) );	
-	m_SVCMsgFixAngle.Bind< CSVCMsg_FixAngle_t >( chan, std::bind_front( &CBaseClientState::SVCMsg_FixAngle, this ) );
-	m_SVCMsgPrefetch.Bind< CSVCMsg_Prefetch_t >( chan, std::bind_front( &CBaseClientState::SVCMsg_Prefetch, this ) );
-	m_SVCMsgCrosshairAngle.Bind< CSVCMsg_CrosshairAngle_t >( chan, std::bind_front( &CBaseClientState::SVCMsg_CrosshairAngle, this ) );
-	m_SVCMsgBSPDecal.Bind< CSVCMsg_BSPDecal_t >( chan, std::bind_front( &CBaseClientState::SVCMsg_BSPDecal, this ) );
-	m_SVCMsgSplitScreen.Bind< CSVCMsg_SplitScreen_t >( chan, std::bind_front( &CBaseClientState::SVCMsg_SplitScreen, this ) );
-	m_SVCMsgGetCvarValue.Bind< CSVCMsg_GetCvarValue_t >( chan, std::bind_front( &CBaseClientState::SVCMsg_GetCvarValue, this ) );
-	m_SVCMsgMenu.Bind< CSVCMsg_Menu_t >( chan, std::bind_front( &CBaseClientState::SVCMsg_Menu, this ) );
-	m_SVCMsgUserMessage.Bind< CSVCMsg_UserMessage_t >( chan, std::bind_front( &CBaseClientState::SVCMsg_UserMessage, this ) );
-	m_SVCMsgPaintmapData.Bind< CSVCMsg_PaintmapData_t >( chan, std::bind_front( &CBaseClientState::SVCMsg_PaintmapData, this ) );
-	m_SVCMsgGameEvent.Bind< CSVCMsg_GameEvent_t >( chan, std::bind_front( &CBaseClientState::SVCMsg_GameEvent, this ) );
-	m_SVCMsgGameEventList.Bind< CSVCMsg_GameEventList_t >( chan, std::bind_front( &CBaseClientState::SVCMsg_GameEventList, this ) );
-	m_SVCMsgTempEntities.Bind< CSVCMsg_TempEntities_t >( chan, std::bind_front( &CBaseClientState::SVCMsg_TempEntities, this ) );
-	m_SVCMsgPacketEntities.Bind< CSVCMsg_PacketEntities_t >( chan, std::bind_front( &CBaseClientState::SVCMsg_PacketEntities, this ) );
-	m_SVCMsgSounds.Bind< CSVCMsg_Sounds_t >( chan, std::bind_front( &CBaseClientState::SVCMsg_Sounds, this ) );
-	m_SVCMsgEntityMsg.Bind< CSVCMsg_EntityMsg_t >( chan, std::bind_front( &CBaseClientState::SVCMsg_EntityMsg, this ) );	
+	m_SVCMsgServerInfo.Bind< CSVCMsg_ServerInfo_t >( chan, std::bind_front( &CClientState::SVCMsg_ServerInfo, this ) );
+	m_SVCMsgClassInfo.Bind< CSVCMsg_ClassInfo_t >( chan, std::bind_front( &CClientState::SVCMsg_ClassInfo, this ) );
+	m_SVCMsgSendTable.Bind< CSVCMsg_SendTable_t >( chan, std::bind_front( &CClientState::SVCMsg_SendTable, this ) );
+	m_SVCMsgCmdKeyValues.Bind< CSVCMsg_CmdKeyValues_t>( chan, std::bind_front( &CClientState::SVCMsg_CmdKeyValues, this ) );
+	m_SVCMsg_EncryptedData.Bind< CSVCMsg_EncryptedData_t>( chan, std::bind_front( &CClientState::SVCMsg_EncryptedData, this ) );
+	m_SVCMsgPrint.Bind< CSVCMsg_Print_t >( chan, std::bind_front( &CClientState::SVCMsg_Print, this ) );
+	m_SVCMsgSetPause.Bind< CSVCMsg_SetPause_t >( chan, std::bind_front( &CClientState::SVCMsg_SetPause, this ) );
+	m_SVCMsgSetView.Bind< CSVCMsg_SetView_t >( chan, std::bind_front( &CClientState::SVCMsg_SetView, this ) );
+	m_SVCMsgCreateStringTable.Bind< CSVCMsg_CreateStringTable_t >( chan, std::bind_front( &CClientState::SVCMsg_CreateStringTable, this ) );
+	m_SVCMsgUpdateStringTable.Bind< CSVCMsg_UpdateStringTable_t >( chan, std::bind_front( &CClientState::SVCMsg_UpdateStringTable, this ) );
+	m_SVCMsgVoiceInit.Bind< CSVCMsg_VoiceInit_t >( chan, std::bind_front( &CClientState::SVCMsg_VoiceInit, this ) );
+	m_SVCMsgVoiceData.Bind< CSVCMsg_VoiceData_t >( chan, std::bind_front( &CClientState::SVCMsg_VoiceData, this ) );	
+	m_SVCMsgFixAngle.Bind< CSVCMsg_FixAngle_t >( chan, std::bind_front( &CClientState::SVCMsg_FixAngle, this ) );
+	m_SVCMsgPrefetch.Bind< CSVCMsg_Prefetch_t >( chan, std::bind_front( &CClientState::SVCMsg_Prefetch, this ) );
+	m_SVCMsgCrosshairAngle.Bind< CSVCMsg_CrosshairAngle_t >( chan, std::bind_front( &CClientState::SVCMsg_CrosshairAngle, this ) );
+	m_SVCMsgBSPDecal.Bind< CSVCMsg_BSPDecal_t >( chan, std::bind_front( &CClientState::SVCMsg_BSPDecal, this ) );
+	m_SVCMsgSplitScreen.Bind< CSVCMsg_SplitScreen_t >( chan, std::bind_front( &CClientState::SVCMsg_SplitScreen, this ) );
+	m_SVCMsgGetCvarValue.Bind< CSVCMsg_GetCvarValue_t >( chan, std::bind_front( &CClientState::SVCMsg_GetCvarValue, this ) );
+	m_SVCMsgMenu.Bind< CSVCMsg_Menu_t >( chan, std::bind_front( &CClientState::SVCMsg_Menu, this ) );
+	m_SVCMsgUserMessage.Bind< CSVCMsg_UserMessage_t >( chan, std::bind_front( &CClientState::SVCMsg_UserMessage, this ) );
+	m_SVCMsgPaintmapData.Bind< CSVCMsg_PaintmapData_t >( chan, std::bind_front( &CClientState::SVCMsg_PaintmapData, this ) );
+	m_SVCMsgGameEvent.Bind< CSVCMsg_GameEvent_t >( chan, std::bind_front( &CClientState::SVCMsg_GameEvent, this ) );
+	m_SVCMsgGameEventList.Bind< CSVCMsg_GameEventList_t >( chan, std::bind_front( &CClientState::SVCMsg_GameEventList, this ) );
+	m_SVCMsgTempEntities.Bind< CSVCMsg_TempEntities_t >( chan, std::bind_front( &CClientState::SVCMsg_TempEntities, this ) );
+	m_SVCMsgPacketEntities.Bind< CSVCMsg_PacketEntities_t >( chan, std::bind_front( &CClientState::SVCMsg_PacketEntities, this ) );
+	m_SVCMsgSounds.Bind< CSVCMsg_Sounds_t >( chan, std::bind_front( &CClientState::SVCMsg_Sounds, this ) );
+	m_SVCMsgEntityMsg.Bind< CSVCMsg_EntityMsg_t >( chan, std::bind_front( &CClientState::SVCMsg_EntityMsg, this ) );	
 }
 
-void CBaseClientState::ConnectionStopBase( )
+void CClientState::ConnectionStopBase( )
 {
 	m_NETMsgTick.Unbind();
 	m_NETMsgStringCmd.Unbind();
@@ -578,7 +588,7 @@ void CBaseClientState::ConnectionStopBase( )
 	m_SVCMsgSounds.Unbind();
 	m_SVCMsgEntityMsg.Unbind();
 }
-void CBaseClientState::ConnectionClosingBase( const char *reason )
+void CClientState::ConnectionClosingBase( const char *reason )
 {
 	ConMsg( "Disconnect: %s.\n", reason?reason:"unknown reason" );
 	Disconnect();
@@ -588,7 +598,7 @@ void CBaseClientState::ConnectionClosingBase( const char *reason )
 // Purpose: A svc_signonnum has been received, perform a client side setup
 // Output : void CL_SignonReply
 //-----------------------------------------------------------------------------
-bool CBaseClientState::SetSignonStateBase ( int state, int count, const ks::net::CNETMsg_SignonState *msg )
+bool CClientState::SetSignonStateBase ( int state, int count, const ks::net::CNETMsg_SignonState *msg )
 {
 	//	ConDMsg ("CL_SignonReply: %i\n", GetBaseLocalClient().signon);
 
@@ -618,31 +628,10 @@ bool CBaseClientState::SetSignonStateBase ( int state, int count, const ks::net:
 		// Reset direct connect lobby once client is in game
 		m_DirectConnectLobby = DirectConnectLobby_t();
 
-		// Reset all client-generated keys that are too old
-		if ( m_mapGeneratedEncryptionKeys.size() > 300 )
-		{
-			int numPurge = 300 - (int)m_mapGeneratedEncryptionKeys.size();
-			numPurge = std::min( numPurge, 3000 );
-			while ( numPurge -- > 0 )
-			{
-				m_mapGeneratedEncryptionKeys.erase( m_mapGeneratedEncryptionKeys.begin() );
-			}
-		}
 	}
 
 	m_nSignonState = state;
 	return true;
-}
-
-//////////////////////////////////////////////////////////////////////////
-//
-// 3rd party plugins managed encryption keys map
-//
-static ks::idict< std::vector< std::byte > > g_mapServersToCertificates;
-void RegisterServerCertificate( char const *szServerAddress, int numBytesPayload, void const *pvPayload )
-{
-	const auto payload = ks::byte_view( pvPayload, numBytesPayload );
-	g_mapServersToCertificates[ szServerAddress ].assign( payload.begin(), payload.end() );
 }
 
 //-----------------------------------------------------------------------------
@@ -651,7 +640,7 @@ void RegisterServerCertificate( char const *szServerAddress, int numBytesPayload
 //   response before the timeout, send another "connect" request.
 // Output : void CL_SendConnectPacket
 //-----------------------------------------------------------------------------
-void CBaseClientState::SendConnectPacket ( const ns_address &netAdrRemote, int challengeNr, int authProtocol )
+void CClientState::SendConnectPacket ( const ns_address &netAdrRemote, int challengeNr, int authProtocol )
 {
 	COM_TimestampedLog( "SendConnectPacket" );
 
@@ -687,7 +676,7 @@ void CBaseClientState::SendConnectPacket ( const ns_address &netAdrRemote, int c
 		Host_BuildUserInfoUpdateMessage( playerCount, &splitMsg.convars.mut(), false );
 		if ( m_state_kind == state_kind_t::hltv )
 		{
-			static_cast< CHLTVClientState * >( this )->SetLocalInfoConvarsForUpstreamConnection( splitMsg.convars.mut(), true );
+			SetLocalInfoConvarsForUpstreamConnection( splitMsg.convars.mut(), true );
 		}
 #ifdef _DEBUG
 		for ( int ii = 0; ii < splitMsg.convars->cvars.size(); ++ ii )
@@ -712,56 +701,6 @@ void CBaseClientState::SendConnectPacket ( const ns_address &netAdrRemote, int c
 
 	msg.WriteByte( (uint8)CROSSPLAYPLATFORM_THISPLATFORM );
 
-	//
-	// write the client encryption key to be used
-	//
-	DeferredConnection_t &dc = m_DeferredConnection;
-	if ( dc.m_nEncryptionKey )
-	{
-		msg.WriteLong( dc.m_nEncryptionKey );
-		byte *pbEncryptionKey = nullptr;
-		auto idx = m_mapGeneratedEncryptionKeys.find( dc.m_nEncryptionKey );
-		if ( idx != m_mapGeneratedEncryptionKeys.end() )
-		{
-			pbEncryptionKey = idx->second.get();
-		}
-		else
-		{
-			dc.m_nEncryptedSize = 0;
-		}
-		msg.WriteLong( dc.m_nEncryptedSize );
-		if ( dc.m_nEncryptedSize )
-			msg.WriteBytes( pbEncryptionKey + NET_CRYPT_KEY_LENGTH, dc.m_nEncryptedSize );
-	}
-	else
-	{
-		// Try to see if there's a client-plugin override for the encryption key for this server?
-		bool bWriteZeroEncryptionKey = true;
-		ns_address_render renderRemoteAsString( netAdrRemote );
-		auto itCert = g_mapServersToCertificates.find( renderRemoteAsString.String() );
-		if ( itCert != g_mapServersToCertificates.end() )
-		{
-			const std::vector< std::byte > &buf = itCert->second;
-			const int32 numMetadataBytes = sizeof( int32 ) + NET_CRYPT_KEY_LENGTH;
-			if ( std::ssize( buf ) > numMetadataBytes )
-			{
-				bWriteZeroEncryptionKey = false;
-				
-				int32 nFirstWord;
-				V_memcpy( &nFirstWord, buf.data(), sizeof( nFirstWord ) );
-				msg.WriteLong( nFirstWord );
-				int32 numEncryptedSize = std::ssize( buf ) - numMetadataBytes;
-				msg.WriteLong( numEncryptedSize );
-				msg.WriteBytes( ( const char * )( buf.data() ) + numMetadataBytes, numEncryptedSize );
-			}
-		}
-		
-		if ( bWriteZeroEncryptionKey )
-		{
-			msg.WriteLong( 0 );
-		}
-	}
-
 	numBytesCookie = msg.GetNumBytesWritten() - numBytesCookie;
 	int numBytesAuth = msg.GetNumBytesWritten();
 	switch ( authProtocol )
@@ -779,7 +718,7 @@ void CBaseClientState::SendConnectPacket ( const ns_address &netAdrRemote, int c
 	// Mark time of this attempt for retransmit requests
 	m_flConnectTime = net_time;
 
-	// remember challengenr for TCP connection
+	// the challenge becomes the net channel session
 	m_nChallengeNr = challengeNr;
 
 	// Send protocol and challenge value
@@ -891,7 +830,7 @@ void CAddressList::AddRemote( char const *pchAddress, char const *pchAlias )
 }
 
 
-void CBaseClientState::ConnectInternal( const char *pchPublicAddress, char const *pchPrivateAddress, int numPlayers, const char* szJoinType )
+void CClientState::ConnectInternal( const char *pchPublicAddress, char const *pchPrivateAddress, int numPlayers, const char* szJoinType )
 {
 
 	m_Remote.RemoveAll();
@@ -924,17 +863,17 @@ void CBaseClientState::ConnectInternal( const char *pchPublicAddress, char const
 #endif
 }
 
-void CBaseClientState::Connect( const char *pchPublicAddress, char const *pchPrivateAddress, const char* szJoinType )
+void CClientState::Connect( const char *pchPublicAddress, char const *pchPrivateAddress, const char* szJoinType )
 {
 	ConnectInternal( pchPublicAddress, pchPrivateAddress, 1, szJoinType );
 }
 
-void CBaseClientState::ConnectSplitScreen( const char *pchPublicAddress, char const *pchPrivateAddress, int numPlayers, const char* szJoinType )
+void CClientState::ConnectSplitScreen( const char *pchPublicAddress, char const *pchPrivateAddress, int numPlayers, const char* szJoinType )
 {
 	ConnectInternal( pchPublicAddress, pchPrivateAddress, numPlayers, szJoinType );
 }
 
-INetworkStringTable *CBaseClientState::GetStringTable( const char * name ) const
+INetworkStringTable *CClientState::GetStringTable( const char * name ) const
 {
 	if ( !m_StringTableContainer )
 	{
@@ -945,7 +884,7 @@ INetworkStringTable *CBaseClientState::GetStringTable( const char * name ) const
 	return m_StringTableContainer->FindTable( name );
 }
 
-void CBaseClientState::ForceFullUpdate( char const *pchReason )
+void CClientState::ForceFullUpdate( char const *pchReason )
 {
 	if ( m_nDeltaTick == -1 )
 		return;
@@ -955,42 +894,16 @@ void CBaseClientState::ForceFullUpdate( char const *pchReason )
 	DevMsg( "Requesting full game update (%s)...\n", pchReason );
 }
 
-void CBaseClientState::FullConnectBase( const ns_address &adr, int nEncryptionKey )
+void CClientState::FullConnectBase( const ns_address &adr )
 {
 	// Initiate the network channel
 
-	byte *pbEncryptionKey = nullptr;
-	if ( nEncryptionKey )
-	{
-		auto idxEncryptedKey = m_mapGeneratedEncryptionKeys.find( nEncryptionKey );
-		if ( idxEncryptedKey != m_mapGeneratedEncryptionKeys.end() )
-		{
-			pbEncryptionKey = idxEncryptedKey->second.get();
-		}
-		else
-		{
-			ns_address_render renderRemoteAsString( adr );
-			auto itCert = g_mapServersToCertificates.find( renderRemoteAsString.String() );
-			if ( itCert != g_mapServersToCertificates.end() )
-			{
-				std::vector< std::byte > &buf = itCert->second;
-				const int32 numMetadataBytes = sizeof( int32 ) + NET_CRYPT_KEY_LENGTH;
-				if ( std::ssize( buf ) > numMetadataBytes )
-				{
-					pbEncryptionKey = ( ( byte * ) ( buf.data() ) + sizeof( int32 ) );
-				}
-			}
-		}
-	}
-	
-	COM_TimestampedLog( "CBaseClientState::FullConnect" );
+	COM_TimestampedLog( "CClientState::FullConnect" );
 
-	m_NetChannel = NET_CreateNetChannel( m_Socket, &adr, "CLIENT", this, pbEncryptionKey, false );
+	m_NetChannel = NET_CreateNetChannel( m_Socket, &adr, "CLIENT", this, m_nChallengeNr, false );
 
 	contract_assert( m_NetChannel );
 	
-	m_NetChannel->StartStreaming( m_nChallengeNr );	// open TCP stream
-
 	// Bump connection time to now so we don't resend a connection
 	// Request	
 	m_flConnectTime = net_time; 
@@ -1015,13 +928,13 @@ void CBaseClientState::FullConnectBase( const ns_address &adr, int nEncryptionKe
 #endif
 }
 
-void CBaseClientState::ConnectionCrashedBase(const char *reason)
+void CClientState::ConnectionCrashedBase(const char *reason)
 {
 	ConMsg( "Connection lost: %s.\n", reason?reason:"unknown reason" );
 	Disconnect();
 }
 
-void CBaseClientState::DisconnectBase( bool bShowMainMenu )
+void CClientState::DisconnectBase( bool bShowMainMenu )
 {
 	m_DeferredConnection.m_bActive = false;
 	m_bWaitingForPassword = false;
@@ -1052,9 +965,9 @@ void CBaseClientState::DisconnectBase( bool bShowMainMenu )
 #endif // DEDICATED
 }
 
-void CBaseClientState::RunFrameBase (void)
+void CClientState::RunFrameBase (void)
 {
-	CVProfScope _( "CBaseClientState::RunFrame", 1, VPROF_BUDGETGROUP_OTHER_UNACCOUNTED, false, 0 );
+	CVProfScope _( "CClientState::RunFrame", 1, VPROF_BUDGETGROUP_OTHER_UNACCOUNTED, false, 0 );
 	if ( (m_nSignonState > SIGNONSTATE_NEW) && m_NetChannel && g_GameEventManager.HasClientListenersChanged() )
 	{
 		// assemble a list of all events we listening to and tell the server
@@ -1131,7 +1044,7 @@ Reset the resend state so that the next call to CheckForResend()
 will try.
 =================
 */
-void CBaseClientState::ResetConnectionRetries()
+void CClientState::ResetConnectionRetries()
 {
 	m_flConnectTime = -std::numeric_limits<float>::max();
 	m_nRetryNumber = 0;
@@ -1144,7 +1057,7 @@ CL_CheckForResend
 Resend a connect message if the last one has timed out
 =================
 */
-void CBaseClientState::CheckForResend ( bool bForceResendNow /* = false */ )
+void CClientState::CheckForResend ( bool bForceResendNow /* = false */ )
 {
 	// resend if we haven't gotten a reply yet
 	// We only resend during the connection process.
@@ -1228,7 +1141,7 @@ void CBaseClientState::CheckForResend ( bool bForceResendNow /* = false */ )
 	++m_nRetryNumber;
 }
 
-void CBaseClientState::ResendGameDetailsRequest( const ns_address &adr )
+void CClientState::ResendGameDetailsRequest( const ns_address &adr )
 {
 #ifndef DEDICATED
 	g_pMatchFramework->GetEventsSubscription()->BroadcastEvent( new KeyValues(
@@ -1324,7 +1237,7 @@ static void Read_S2A_INFO_SRC( const ns_address &from, bf_read *msg )
 	}
 }
 
-bool CBaseClientState::ProcessConnectionlessPacketBase( netpacket_t *packet )
+bool CClientState::ProcessConnectionlessPacketBase( netpacket_t *packet )
 {
 	CVProfScope _( "ProcessConnectionlessPacket", 1, VPROF_BUDGETGROUP_OTHER_UNACCOUNTED, false, 0 );
 
@@ -1352,23 +1265,10 @@ bool CBaseClientState::ProcessConnectionlessPacketBase( netpacket_t *packet )
 		
 	case S2C_CONNECTION:	
 		if ( ( m_nSignonState == SIGNONSTATE_CHALLENGE ) &&
-			( packet->from.CompareAdr(m_DeferredConnection.m_adrServerAddress, true ) ) &&
-			( msg.ReadByte() == '.' ) )
+			( packet->from.CompareAdr(m_DeferredConnection.m_adrServerAddress, true ) ) )
 		{
-			char chEncryptionKeyIndex[9] = {};
-			for ( int j = 0; j < 8; ++ j )
-				chEncryptionKeyIndex[j] = msg.ReadByte();
-
-			bool bConnectionExpectingEncryptionKey = ( m_DeferredConnection.m_nEncryptionKey != 0 ) ||
-				g_mapServersToCertificates.contains( ns_address_render( packet->from ).String() );
-
-			int nEncryptionKeyIndex = 0;
-			if ( ( 1 == std::sscanf( chEncryptionKeyIndex, "%08X", &nEncryptionKeyIndex ) ) &&
-				( ( nEncryptionKeyIndex != 0 ) == bConnectionExpectingEncryptionKey ) )
-			{
-				// server accepted our connection request
-				FullConnect( packet->from, nEncryptionKeyIndex );
-			}
+			// server accepted our connection request
+			FullConnect( packet->from );
 		}
 		break;
 		
@@ -1429,51 +1329,6 @@ bool CBaseClientState::ProcessConnectionlessPacketBase( netpacket_t *packet )
 				dc.m_bDCFriendsReqd =  (msg.ReadByte() != 0);
 				dc.m_bOfficialValveServer = ( msg.ReadByte() != 0 );
 
-				// Generate an encryption key for this challenge
-				bool bEncryptedChannel = ( msg.ReadByte() != 0 );
-				if ( bEncryptedChannel )
-				{
-					byte chKeyPub[1024] = {};
-					byte chKeySgn[1024] = {};
-					int cbKeyPub = msg.ReadLong();
-					msg.ReadBytes( chKeyPub, cbKeyPub );
-					int cbKeySgn = msg.ReadLong();
-					msg.ReadBytes( chKeySgn, cbKeySgn );
-					if ( msg.IsOverflowed() )
-					{
-						Msg( "Invalid challenge packet.\n" );
-						Disconnect();
-						return false;
-					}
-
-					// Verify server certificate signature
-					byte *pbAllocatedKey = nullptr;
-					int nAllocatedCryptoBlockSize = 0;
-					if ( !NET_CryptVerifyServerCertificateAndAllocateSessionKey( dc.m_bOfficialValveServer, dc.m_adrServerAddress,
-						chKeyPub, cbKeyPub, chKeySgn, cbKeySgn,
-						&pbAllocatedKey, &nAllocatedCryptoBlockSize ) || !pbAllocatedKey || !nAllocatedCryptoBlockSize )
-					{
-						delete [] pbAllocatedKey;
-						Msg( "Bad challenge signature.\n" );
-						Disconnect();
-						return false;
-					}
-
-					static int s_nGeneratedEncryptionKey = 0;
-					++s_nGeneratedEncryptionKey;
-					if ( !s_nGeneratedEncryptionKey )
-						++ s_nGeneratedEncryptionKey;
-
-					m_mapGeneratedEncryptionKeys.insert_or_assign( s_nGeneratedEncryptionKey, std::unique_ptr< byte[] >( pbAllocatedKey ) );
-					dc.m_nEncryptionKey = s_nGeneratedEncryptionKey;
-					dc.m_nEncryptedSize = nAllocatedCryptoBlockSize;
-				}
-				else
-				{
-					dc.m_nEncryptionKey = 0;
-					dc.m_nEncryptedSize = 0;
-				}
-				
 				Msg( "Server using '%s' lobbies, requiring pw %s, lobby id %llx\n",
 					dc.m_chLobbyType[0] ? dc.m_chLobbyType : "<none>",
 					dc.m_bRequiresPassword ? "yes" : "no",
@@ -1670,11 +1525,11 @@ bool CBaseClientState::ProcessConnectionlessPacketBase( netpacket_t *packet )
 	return true;
 }
 
-void CBaseClientState::OnEvent( KeyValues *pEvent )
+void CClientState::OnEvent( KeyValues *pEvent )
 {
 }
 
-void CBaseClientState::SetConnectionPassword( char const *pchCurrentPW )
+void CClientState::SetConnectionPassword( char const *pchCurrentPW )
 {
 	if ( !pchCurrentPW || !*pchCurrentPW )
 	{
@@ -1696,7 +1551,7 @@ void CBaseClientState::SetConnectionPassword( char const *pchCurrentPW )
 	HandleDeferredConnection();
 }
 
-void CBaseClientState::RememberIPAddressForLobby( uint64 unLobbyID, const ns_address &adrRemote )
+void CClientState::RememberIPAddressForLobby( uint64 unLobbyID, const ns_address &adrRemote )
 {
 	ConColorMsg( Color( 0, 255, 0, 255 ), "RememberIPAddressForLobby: lobby %llx from address %s\n", unLobbyID, ( cl_hideserverip.GetInt()>0 && adrRemote.IsType<netadr_t>() ) ? "<ip hidden>" : ns_address_render( adrRemote ).String() );
 
@@ -1706,7 +1561,7 @@ void CBaseClientState::RememberIPAddressForLobby( uint64 unLobbyID, const ns_add
 	m_DirectConnectLobby.m_flEndTime = realtime + 60.0f;
 }
 
-void CBaseClientState::HandleDeferredConnection()
+void CClientState::HandleDeferredConnection()
 {
 	DeferredConnection_t &dc = m_DeferredConnection;
 	if ( !dc.m_bActive )
@@ -1752,7 +1607,7 @@ void CBaseClientState::HandleDeferredConnection()
 }
 
 
-bool CBaseClientState::NETMsg_TickBase( const ks::net::CNETMsg_Tick& msg )
+bool CClientState::NETMsg_TickBase( const ks::net::CNETMsg_Tick& msg )
 {
 	CVProfScope _( "ProcessTick", 1, VPROF_BUDGETGROUP_OTHER_UNACCOUNTED, false, 0 );
 
@@ -1773,7 +1628,7 @@ bool CBaseClientState::NETMsg_TickBase( const ks::net::CNETMsg_Tick& msg )
 	return true;// (GetServerTickCount()>0);
 }
 
-void CBaseClientState::SendStringCmd(const char * command)
+void CClientState::SendStringCmd(const char * command)
 {
 	if ( m_NetChannel) 
 	{
@@ -1789,7 +1644,7 @@ void CBaseClientState::SendStringCmd(const char * command)
 	}
 }
 
-bool CBaseClientState::NETMsg_StringCmdBase( const ks::net::CNETMsg_StringCmd& msg )
+bool CClientState::NETMsg_StringCmdBase( const ks::net::CNETMsg_StringCmd& msg )
 {
 	CVProfScope _( "ProcessStringCmd", 1, VPROF_BUDGETGROUP_OTHER_UNACCOUNTED, false, 0 );
 
@@ -1797,7 +1652,7 @@ bool CBaseClientState::NETMsg_StringCmdBase( const ks::net::CNETMsg_StringCmd& m
 }
 
 
-bool CBaseClientState::InternalProcessStringCmd( const ks::net::CNETMsg_StringCmd& msg )
+bool CClientState::InternalProcessStringCmd( const ks::net::CNETMsg_StringCmd& msg )
 {
 	const char *command = msg.command->c_str();
 
@@ -1821,7 +1676,7 @@ bool CBaseClientState::InternalProcessStringCmd( const ks::net::CNETMsg_StringCm
 }
 
 
-bool CBaseClientState::NETMsg_PlayerAvatarDataBase( const ks::net::CNETMsg_PlayerAvatarData& msg )
+bool CClientState::NETMsg_PlayerAvatarDataBase( const ks::net::CNETMsg_PlayerAvatarData& msg )
 {
 	auto pClientDataCopy = std::make_unique< CNETMsg_PlayerAvatarData_t >();
 	pClientDataCopy->CopyFrom( msg );
@@ -1831,7 +1686,7 @@ bool CBaseClientState::NETMsg_PlayerAvatarDataBase( const ks::net::CNETMsg_Playe
 	return true;
 }
 
-bool CBaseClientState::NETMsg_SetConVarBase( const ks::net::CNETMsg_SetConVar& msg )
+bool CClientState::NETMsg_SetConVarBase( const ks::net::CNETMsg_SetConVar& msg )
 {
 	CVProfScope _( "ProcessSetConVar", 1, VPROF_BUDGETGROUP_OTHER_UNACCOUNTED, false, 0 );
 
@@ -1873,14 +1728,14 @@ bool CBaseClientState::NETMsg_SetConVarBase( const ks::net::CNETMsg_SetConVar& m
 	return true;
 }
 
-bool CBaseClientState::NETMsg_SignonState( const ks::net::CNETMsg_SignonState& msg )
+bool CClientState::NETMsg_SignonState( const ks::net::CNETMsg_SignonState& msg )
 {
 	CVProfScope _( "ProcessSignonState", 1, VPROF_BUDGETGROUP_OTHER_UNACCOUNTED, false, 0 );
 
 	return SetSignonState( msg.signon_state, msg.spawn_count, &msg ) ;	
 }
 
-bool CBaseClientState::SVCMsg_Print( const ks::net::CSVCMsg_Print& msg )
+bool CClientState::SVCMsg_Print( const ks::net::CSVCMsg_Print& msg )
 {
 	CVProfScope _( "SVCMsg_Print", 1, VPROF_BUDGETGROUP_OTHER_UNACCOUNTED, false, 0 );
 
@@ -1888,7 +1743,7 @@ bool CBaseClientState::SVCMsg_Print( const ks::net::CSVCMsg_Print& msg )
 	return true;
 }
 
-bool CBaseClientState::SVCMsg_MenuBase( const ks::net::CSVCMsg_Menu& msg )
+bool CClientState::SVCMsg_MenuBase( const ks::net::CSVCMsg_Menu& msg )
 {
 	CVProfScope _( "SVCMsg_Menu", 1, VPROF_BUDGETGROUP_OTHER_UNACCOUNTED, false, 0 );
 
@@ -1898,7 +1753,7 @@ bool CBaseClientState::SVCMsg_MenuBase( const ks::net::CSVCMsg_Menu& msg )
 	return true;
 }
 
-bool CBaseClientState::SVCMsg_ServerInfoBase( const ks::net::CSVCMsg_ServerInfo& msg )
+bool CClientState::SVCMsg_ServerInfoBase( const ks::net::CSVCMsg_ServerInfo& msg )
 {
 	CVProfScope _( "SVCMsg_ServerInfo", 1, VPROF_BUDGETGROUP_OTHER_UNACCOUNTED, false, 0 );
 
@@ -2119,7 +1974,7 @@ bool CBaseClientState::SVCMsg_ServerInfoBase( const ks::net::CSVCMsg_ServerInfo&
 	return true;
 }
 
-bool CBaseClientState::SVCMsg_SendTable( const ks::net::CSVCMsg_SendTable& msg )
+bool CClientState::SVCMsg_SendTable( const ks::net::CSVCMsg_SendTable& msg )
 {
 	CVProfScope _( "SVCMsg_SendTable", 1, VPROF_BUDGETGROUP_OTHER_UNACCOUNTED, false, 0 );
 
@@ -2132,7 +1987,7 @@ bool CBaseClientState::SVCMsg_SendTable( const ks::net::CSVCMsg_SendTable& msg )
 	return true;
 }
 
-bool CBaseClientState::SVCMsg_ClassInfoBase( const ks::net::CSVCMsg_ClassInfo& msg )
+bool CClientState::SVCMsg_ClassInfoBase( const ks::net::CSVCMsg_ClassInfo& msg )
 {
 	CVProfScope _( "SVCMsg_ClassInfo", 1, VPROF_BUDGETGROUP_OTHER_UNACCOUNTED, false, 0 );
 
@@ -2185,7 +2040,7 @@ bool CBaseClientState::SVCMsg_ClassInfoBase( const ks::net::CSVCMsg_ClassInfo& m
 	return LinkClasses();	// link server and client classes
 }
 
-bool CBaseClientState::SVCMsg_SetPauseBase( const ks::net::CSVCMsg_SetPause& msg )
+bool CClientState::SVCMsg_SetPauseBase( const ks::net::CSVCMsg_SetPause& msg )
 {
 	CVProfScope _( "SVCMsg_SetPause", 1, VPROF_BUDGETGROUP_OTHER_UNACCOUNTED, false, 0 );
 
@@ -2194,7 +2049,7 @@ bool CBaseClientState::SVCMsg_SetPauseBase( const ks::net::CSVCMsg_SetPause& msg
 }
 
 
-bool CBaseClientState::SVCMsg_CreateStringTable( const ks::net::CSVCMsg_CreateStringTable &msg )
+bool CClientState::SVCMsg_CreateStringTable( const ks::net::CSVCMsg_CreateStringTable &msg )
 {
 	CVProfScope _( "SVCMsg_CreateStringTable", 1, VPROF_BUDGETGROUP_OTHER_UNACCOUNTED, false, 0 );
 
@@ -2205,8 +2060,7 @@ bool CBaseClientState::SVCMsg_CreateStringTable( const ks::net::CSVCMsg_CreateSt
 	COM_TimestampedLog( " CBaseClient::ProcessCreateStringTable(%s)", msg.name->c_str() );
 	m_StringTableContainer->AllowCreation( true );
 
-	CNetworkStringTable *table = (CNetworkStringTable*)
-		m_StringTableContainer->CreateStringTable( msg.name->c_str(), msg.max_entries, msg.user_data_size, msg.user_data_size_bits, msg.flags );
+	INetworkStringTable *table = m_StringTableContainer->CreateStringTable( msg.name->c_str(), msg.max_entries, msg.user_data_size, msg.user_data_size_bits, msg.flags );
 
 	contract_assert( table );
 
@@ -2223,7 +2077,7 @@ bool CBaseClientState::SVCMsg_CreateStringTable( const ks::net::CSVCMsg_CreateSt
 	return true;
 }
 
-bool CBaseClientState::SVCMsg_UpdateStringTable( const ks::net::CSVCMsg_UpdateStringTable &msg )
+bool CClientState::SVCMsg_UpdateStringTable( const ks::net::CSVCMsg_UpdateStringTable &msg )
 {
 	CVProfScope _( "ProcessUpdateStringTable", 1, VPROF_BUDGETGROUP_OTHER_UNACCOUNTED, false, 0 );
 
@@ -2231,28 +2085,27 @@ bool CBaseClientState::SVCMsg_UpdateStringTable( const ks::net::CSVCMsg_UpdateSt
 	//  I'm not sure this is safe, but at least we won't crash. The realy odd thing is this can happen on the server as well.//tmauer
 	if(m_StringTableContainer != nullptr)
 	{
-		CNetworkStringTable *table = (CNetworkStringTable*)
-			m_StringTableContainer->GetTable( msg.table_id );
+		INetworkStringTable *table = m_StringTableContainer->GetTable( msg.table_id );
 
 		bf_read data( msg.string_data->data(), msg.string_data->size() );
 		table->ParseUpdate( data, msg.num_changed_entries );
 	}
 	else
 	{
-		Warning("m_StringTableContainer is NULL in CBaseClientState::ProcessUpdateStringTable\n");
+		Warning("m_StringTableContainer is NULL in CClientState::ProcessUpdateStringTable\n");
 	}
 
 	return true;
 }
 
-bool CBaseClientState::SVCMsg_SetViewBase( const ks::net::CSVCMsg_SetView& msg )
+bool CClientState::SVCMsg_SetViewBase( const ks::net::CSVCMsg_SetView& msg )
 {
 
 	m_nViewEntity = msg.entity_index;
 	return true;
 }
 
-bool CBaseClientState::SVCMsg_PacketEntitiesBase( const ks::net::CSVCMsg_PacketEntities &msg )
+bool CClientState::SVCMsg_PacketEntitiesBase( const ks::net::CSVCMsg_PacketEntities &msg )
 {
 	CVProfScope _( "ProcessPacketEntities", 1, VPROF_BUDGETGROUP_OTHER_UNACCOUNTED, false, 0 );
 
@@ -2296,7 +2149,7 @@ bool CBaseClientState::SVCMsg_PacketEntitiesBase( const ks::net::CSVCMsg_PacketE
 //			*pClassName - 
 // Output : static ClientClass*
 //-----------------------------------------------------------------------------
-ClientClass* CBaseClientState::FindClientClass(const char *pClassName)
+ClientClass* CClientState::FindClientClass(const char *pClassName)
 {
 	for(ClientClass *pCur=ClientDLL_GetAllClasses(); pCur; pCur=pCur->m_pNext)
 	{
@@ -2308,7 +2161,7 @@ ClientClass* CBaseClientState::FindClientClass(const char *pClassName)
 }
 
 
-bool CBaseClientState::LinkClasses()
+bool CClientState::LinkClasses()
 {
 	// Verify that we have received info about all classes.
 	for ( int i=0; i < m_nServerClasses; i++ )
@@ -2356,13 +2209,13 @@ bool CBaseClientState::LinkClasses()
 	return true;
 }
 
-PackedEntity *CBaseClientState::GetEntityBaseline(int iBaseline, int nEntityIndex)
+PackedEntity *CClientState::GetEntityBaseline(int iBaseline, int nEntityIndex)
 {
 	contract_assert( (iBaseline == 0) || (iBaseline == 1) );
 	return m_pEntityBaselines[iBaseline][nEntityIndex];
 }
 
-void CBaseClientState::FreeEntityBaselines()
+void CClientState::FreeEntityBaselines()
 {
 	for ( int i=0; i<2; i++ )
 	{
@@ -2375,7 +2228,7 @@ void CBaseClientState::FreeEntityBaselines()
 	}
 }
 
-void CBaseClientState::SetEntityBaseline(int iBaseline, ClientClass *pClientClass, int index, SerializedEntityHandle_t handle)
+void CClientState::SetEntityBaseline(int iBaseline, ClientClass *pClientClass, int index, SerializedEntityHandle_t handle)
 {
 	contract_assert( index >= 0 && index < MAX_EDICTS );
 	contract_assert( pClientClass );
@@ -2396,7 +2249,7 @@ void CBaseClientState::SetEntityBaseline(int iBaseline, ClientClass *pClientClas
 	entitybl->SetPackedData( handle );
 }
 
-void CBaseClientState::CopyEntityBaseline( int iFrom, int iTo )
+void CClientState::CopyEntityBaseline( int iFrom, int iTo )
 {
 	contract_assert( iFrom != iTo );
 	
@@ -2437,14 +2290,14 @@ void CBaseClientState::CopyEntityBaseline( int iFrom, int iTo )
 	}
 }
 
-ClientClass *CBaseClientState::GetClientClass( int index )
+ClientClass *CClientState::GetClientClass( int index )
 {
 	contract_assert( index < m_nServerClasses );
 	return m_pServerClasses[index].m_pClientClass;
 }
 
 
-void CBaseClientState::UpdateInstanceBaseline( int nStringNumber )
+void CClientState::UpdateInstanceBaseline( int nStringNumber )
 {
 	auto nSlot = m_BaselineHandles.find( nStringNumber );
 	if ( nSlot != m_BaselineHandles.end() )
@@ -2459,7 +2312,7 @@ void CBaseClientState::UpdateInstanceBaseline( int nStringNumber )
 	}
 }
 
-bool CBaseClientState::GetClassBaseline( int iClass, SerializedEntityHandle_t *pHandle )
+bool CClientState::GetClassBaseline( int iClass, SerializedEntityHandle_t *pHandle )
 {
 	if ( !( iClass >= 0 && iClass < m_nServerClasses ) ) Error("GetDynamicBaseline: invalid class index '%d'", iClass);
 
@@ -2503,14 +2356,14 @@ bool CBaseClientState::GetClassBaseline( int iClass, SerializedEntityHandle_t *p
 	return *pHandle != SERIALIZED_ENTITY_HANDLE_INVALID;
 }
 
-bool CBaseClientState::SVCMsg_GameEventListBase( const ks::net::CSVCMsg_GameEventList& msg )
+bool CClientState::SVCMsg_GameEventListBase( const ks::net::CSVCMsg_GameEventList& msg )
 {
 	CVProfScope _( "SVCMsg_GameEventList", 1, VPROF_BUDGETGROUP_OTHER_UNACCOUNTED, false, 0 );
 
 	return g_GameEventManager.ParseEventList( msg );
 }
 
-bool CBaseClientState::SVCMsg_GetCvarValue( const ks::net::CSVCMsg_GetCvarValue& msg )
+bool CClientState::SVCMsg_GetCvarValue( const ks::net::CSVCMsg_GetCvarValue& msg )
 {
 	CVProfScope _( "SVCMsg_GetCvarValue", 1, VPROF_BUDGETGROUP_OTHER_UNACCOUNTED, false, 0 );
 
@@ -2570,7 +2423,7 @@ bool CBaseClientState::SVCMsg_GetCvarValue( const ks::net::CSVCMsg_GetCvarValue&
 	return true;
 }
 
-bool CBaseClientState::SVCMsg_SplitScreen( const ks::net::CSVCMsg_SplitScreen& msg )
+bool CClientState::SVCMsg_SplitScreen( const ks::net::CSVCMsg_SplitScreen& msg )
 {
 #ifndef DEDICATED
 	switch ( msg.type )
@@ -2594,7 +2447,7 @@ bool CBaseClientState::SVCMsg_SplitScreen( const ks::net::CSVCMsg_SplitScreen& m
 	return true;
 }
 
-bool CBaseClientState::ChangeSplitscreenUser( int nSplitScreenUserSlot )
+bool CClientState::ChangeSplitscreenUser( int nSplitScreenUserSlot )
 {
 #ifndef DEDICATED
 	contract_assert( splitscreen->IsValidSplitScreenSlot( nSplitScreenUserSlot ) );
@@ -2607,7 +2460,7 @@ bool CBaseClientState::ChangeSplitscreenUser( int nSplitScreenUserSlot )
 	return true;
 }
 
-bool CBaseClientState::SVCMsg_CmdKeyValues( const ks::net::CSVCMsg_CmdKeyValues& msg )
+bool CClientState::SVCMsg_CmdKeyValues( const ks::net::CSVCMsg_CmdKeyValues& msg )
 {
 #ifndef DEDICATED
 	KeyValues *pMsgKeyValues = CmdKeyValuesHelper::SVCMsg_GetKeyValues( msg );
@@ -2629,7 +2482,7 @@ bool CBaseClientState::SVCMsg_CmdKeyValues( const ks::net::CSVCMsg_CmdKeyValues&
 	return true;
 }
 
-bool CBaseClientState::SVCMsg_EncryptedDataBase( const ks::net::CSVCMsg_EncryptedData& msg )
+bool CClientState::SVCMsg_EncryptedDataBase( const ks::net::CSVCMsg_EncryptedData& msg )
 {
 #ifndef DEDICATED
 	// Decrypt the message and process embedded data
@@ -2649,13 +2502,13 @@ bool CBaseClientState::SVCMsg_EncryptedDataBase( const ks::net::CSVCMsg_Encrypte
 #endif
 }
 
-int CBaseClientState::GetViewEntity()
+int CClientState::GetViewEntity()
 {
 	return m_nViewEntity;
 }
 
 
-bool CBaseClientState::ShouldUseDirectConnectAddress( const CAddressList &list ) const
+bool CClientState::ShouldUseDirectConnectAddress( const CAddressList &list ) const
 {
 	// Expired?
 	if ( realtime > m_DirectConnectLobby.m_flEndTime )
@@ -2672,7 +2525,60 @@ bool CBaseClientState::ShouldUseDirectConnectAddress( const CAddressList &list )
 	return true;
 }
 
-uint64 CBaseClientState::CAsyncOperation_ReserveServer::GetResult() {
+
+// ---------------------------------------------------------------------------------------- //
+// IMatchAsyncOperation: dispatch on the operation kind
+// ---------------------------------------------------------------------------------------- //
+
+void CServerMsg::SendMsg( const ns_address &serverAdr, int socket, uint32 token )
+{
+	if ( m_kind == KIND_CHECK_RESERVATION )
+		static_cast<CServerMsg_CheckReservation *>( this )->SendMsgImpl( serverAdr, socket, token );
+	else
+		static_cast<CServerMsg_Ping *>( this )->SendMsgImpl( serverAdr, socket, token );
+}
+
+uint64 IMatchAsyncOperation::GetResult()
+{
+	if ( m_kind == KIND_RESERVE_SERVER )
+		return static_cast<CClientState::CAsyncOperation_ReserveServer *>( this )->GetResultImpl();
+	return static_cast<CServerMsg *>( this )->m_result;
+}
+
+uint64 IMatchAsyncOperation::GetResultExtraInfo()
+{
+	if ( m_kind == KIND_RESERVE_SERVER )
+		return static_cast<CClientState::CAsyncOperation_ReserveServer *>( this )->m_numGameSlotsForReservation;
+	return 0;
+}
+
+void IMatchAsyncOperation::Abort()
+{
+	if ( m_kind != KIND_RESERVE_SERVER )
+		m_eState = AOS_ABORTED;
+}
+
+void IMatchAsyncOperation::Release()
+{
+	switch ( m_kind )
+	{
+	case KIND_SERVER_PING: static_cast<CServerMsg_Ping *>( this )->ReleaseImpl(); break;
+	case KIND_CHECK_RESERVATION: static_cast<CServerMsg_CheckReservation *>( this )->ReleaseImpl(); break;
+	case KIND_RESERVE_SERVER: static_cast<CClientState::CAsyncOperation_ReserveServer *>( this )->ReleaseImpl(); break;
+	}
+}
+
+void CClientState::CAsyncOperation_ReserveServer::ReleaseImpl()
+{
+	if ( m_pParent && m_pParent->m_pServerReservationOperation == this )
+	{
+		m_pParent->m_pServerReservationOperation = nullptr;
+		m_pParent->m_pServerReservationCallback = nullptr;
+	}
+	delete this;
+}
+
+uint64 CClientState::CAsyncOperation_ReserveServer::GetResultImpl() {
 	if ( m_eState != AOS_SUCCEEDED )
 		return 0;
 	static char buf[64];
@@ -2686,7 +2592,7 @@ uint64 CBaseClientState::CAsyncOperation_ReserveServer::GetResult() {
 //			Server will send response accepting or denying reservation.  It will only
 //			accept if it is empty and unreserved.
 //-----------------------------------------------------------------------------
-void CBaseClientState::ReserveServer( const ns_address &netAdrPublic, const ns_address &netAdrPrivate, uint64 nServerReservationCookie,
+void CClientState::ReserveServer( const ns_address &netAdrPublic, const ns_address &netAdrPrivate, uint64 nServerReservationCookie,
 									  KeyValues *pKVGameSettings, IMatchAsyncOperationCallback *pCallback, IMatchAsyncOperation **ppAsyncOperation )
 {
 	NET_SetMultiplayer( true );
@@ -2729,7 +2635,7 @@ void CBaseClientState::ReserveServer( const ns_address &netAdrPublic, const ns_a
 	SendReserveServerMsg();
 }
 
-bool CBaseClientState::CheckServerReservation( const ns_address &netAdrPublic, uint64 nServerReservationCookie, uint32 uiReservationStage,
+bool CClientState::CheckServerReservation( const ns_address &netAdrPublic, uint64 nServerReservationCookie, uint32 uiReservationStage,
 	IMatchAsyncOperationCallback *pCallback, IMatchAsyncOperation **ppAsyncOperation )
 {
 	contract_assert( ppAsyncOperation );
@@ -2746,7 +2652,7 @@ bool CBaseClientState::CheckServerReservation( const ns_address &netAdrPublic, u
 	return true;
 }
 
-bool CBaseClientState::ServerPing( const ns_address &netAdrPublic,
+bool CClientState::ServerPing( const ns_address &netAdrPublic,
 	IMatchAsyncOperationCallback *pCallback, IMatchAsyncOperation **ppAsyncOperation )
 {
 	contract_assert( ppAsyncOperation );
@@ -2765,7 +2671,7 @@ bool CBaseClientState::ServerPing( const ns_address &netAdrPublic,
 //-----------------------------------------------------------------------------
 // Purpose: Handles response from game server to reservation request
 //-----------------------------------------------------------------------------
-void CBaseClientState::HandleReservationResponse( const ReservationResponseReply_t &reply )
+void CClientState::HandleReservationResponse( const ReservationResponseReply_t &reply )
 {
 	// Is this the address we expect?  (It might not if this is a very delayed response
 	// from an earlier game server we tried to reserve on and subsequently gave up on.)
@@ -2806,13 +2712,13 @@ void CBaseClientState::HandleReservationResponse( const ReservationResponseReply
 		m_pServerReservationOperation->m_numGameSlotsForReservation = reply.m_numGameSlots;
 	}
 
-	pCallback->OnOperationFinished( m_pServerReservationOperation );
+	(*pCallback)( m_pServerReservationOperation );
 }
 
 //-----------------------------------------------------------------------------
 // Purpose: Resend a server reservation request if necessary
 //-----------------------------------------------------------------------------
-void CBaseClientState::CheckForReservationResend()
+void CClientState::CheckForReservationResend()
 {
 	const float RESERVATION_RESEND_INTERVAL=3.0f;
 	const float MAX_RESERVATION_RETRIES=2;
@@ -2846,7 +2752,7 @@ void CBaseClientState::CheckForReservationResend()
 	SendReserveServerMsg();
 }
 
-void CBaseClientState::SendReserveServerChallenge()
+void CClientState::SendReserveServerChallenge()
 {
 	// Send to master asking for a challenge #
 	for ( int i = 0; i < m_netadrReserveServer.Count(); ++i )
@@ -2859,7 +2765,7 @@ void CBaseClientState::SendReserveServerChallenge()
 	m_flReservationMsgSendTime = net_time;	// for retransmit requests
 }
 
-void CBaseClientState::HandleReserveServerChallengeResponse( int nChallengeNr )
+void CClientState::HandleReserveServerChallengeResponse( int nChallengeNr )
 {
 	if ( !m_pServerReservationCallback )
 		return;
@@ -2906,7 +2812,7 @@ void EncryptBuffer( IceKey& cipher, unsigned char *bufData, uint bufferSize)
 	}
 }
 
-void CBaseClientState::BuildReserveServerPayload( bf_write &msg, int nChallengeNr )
+void CClientState::BuildReserveServerPayload( bf_write &msg, int nChallengeNr )
 {
 	char	buffer[MAX_OOB_KEYVALUES+128];
 	bf_write payload(buffer,sizeof(buffer));
@@ -2966,7 +2872,7 @@ void CBaseClientState::BuildReserveServerPayload( bf_write &msg, int nChallengeN
 //-----------------------------------------------------------------------------
 // Purpose: Sends a server reservation request
 //-----------------------------------------------------------------------------
-void CBaseClientState::SendReserveServerMsg()
+void CClientState::SendReserveServerMsg()
 {
 	// The PC uses a more complicated challenge response system to prevent DDoS style attacks
 	SendReserveServerChallenge();
@@ -2988,3 +2894,281 @@ CSetActiveSplitScreenPlayerGuard::~CSetActiveSplitScreenPlayerGuard()
 	splitscreen->SetLocalPlayerIsResolvable( m_pchContext, m_nLine, m_bResolvable );
 }
 #endif
+
+//-----------------------------------------------------------------------------
+// Members whose implementation depends on the client state kind (game / HLTV relay)
+//-----------------------------------------------------------------------------
+void CClientState::Clear()
+{
+	if ( m_state_kind == state_kind_t::hltv )
+		hltv_Clear();
+	else
+		game_Clear();
+}
+
+void CClientState::ConnectionClosing( const char *reason )
+{
+	if ( m_state_kind == state_kind_t::hltv )
+		hltv_ConnectionClosing( reason );
+	else
+		game_ConnectionClosing( reason );
+}
+
+void CClientState::ConnectionCrashed( const char *reason )
+{
+	if ( m_state_kind == state_kind_t::hltv )
+		hltv_ConnectionCrashed( reason );
+	else
+		game_ConnectionCrashed( reason );
+}
+
+void CClientState::ConnectionStart( INetChannel *chan )
+{
+	if ( m_state_kind == state_kind_t::hltv )
+		ConnectionStartBase( chan );
+	else
+		game_ConnectionStart( chan );
+}
+
+void CClientState::ConnectionStop()
+{
+	if ( m_state_kind == state_kind_t::hltv )
+		ConnectionStopBase();
+	else
+		game_ConnectionStop();
+}
+
+void CClientState::Disconnect( bool bShowMainMenu )
+{
+	if ( m_state_kind == state_kind_t::hltv )
+		hltv_Disconnect( bShowMainMenu );
+	else
+		game_Disconnect( bShowMainMenu );
+}
+
+void CClientState::FileDenied( const char *fileName, unsigned int transferID, bool isReplayDemoFile )
+{
+	if ( m_state_kind == state_kind_t::hltv )
+		FileDeniedBase( fileName, transferID, isReplayDemoFile );
+	else
+		game_FileDenied( fileName, transferID, isReplayDemoFile );
+}
+
+void CClientState::FileReceived( const char *fileName, unsigned int transferID, bool isReplayDemoFile )
+{
+	if ( m_state_kind == state_kind_t::hltv )
+		FileReceivedBase( fileName, transferID, isReplayDemoFile );
+	else
+		game_FileReceived( fileName, transferID, isReplayDemoFile );
+}
+
+void CClientState::FileRequested( const char *fileName, unsigned int transferID, bool isReplayDemoFile )
+{
+	if ( m_state_kind == state_kind_t::hltv )
+		FileRequestedBase( fileName, transferID, isReplayDemoFile );
+	else
+		game_FileRequested( fileName, transferID, isReplayDemoFile );
+}
+
+void CClientState::FullConnect( const ns_address &adr )
+{
+	if ( m_state_kind == state_kind_t::hltv )
+		FullConnectBase( adr );
+	else
+		game_FullConnect( adr );
+}
+
+const char * CClientState::GetCDKeyHash()
+{
+	return m_state_kind == state_kind_t::hltv ? hltv_GetCDKeyHash() : game_GetCDKeyHash();
+}
+
+const char * CClientState::GetClientName()
+{
+	return m_state_kind == state_kind_t::hltv ? hltv_GetClientName() : GetClientNameBase();
+}
+
+int CClientState::GetConnectionRetryNumber() const
+{
+	return m_state_kind == state_kind_t::hltv ? hltv_GetConnectionRetryNumber() : GetConnectionRetryNumberBase();
+}
+
+bool CClientState::HookClientStringTable( char const *tableName )
+{
+	return m_state_kind == state_kind_t::hltv ? hltv_HookClientStringTable( tableName ) : game_HookClientStringTable( tableName );
+}
+
+void CClientState::InstallStringTableCallback( char const *tableName )
+{
+	if ( m_state_kind == state_kind_t::hltv )
+		hltv_InstallStringTableCallback( tableName );
+	else
+		game_InstallStringTableCallback( tableName );
+}
+
+bool CClientState::IsClientStateTv() const
+{
+	return m_state_kind == state_kind_t::hltv ? hltv_IsClientStateTv() : IsClientStateTvBase();
+}
+
+bool CClientState::NETMsg_PlayerAvatarData( const ks::net::CNETMsg_PlayerAvatarData& msg )
+{
+	return m_state_kind == state_kind_t::hltv ? hltv_NETMsg_PlayerAvatarData( msg ) : NETMsg_PlayerAvatarDataBase( msg );
+}
+
+bool CClientState::NETMsg_SetConVar( const ks::net::CNETMsg_SetConVar& msg )
+{
+	return m_state_kind == state_kind_t::hltv ? hltv_NETMsg_SetConVar( msg ) : NETMsg_SetConVarBase( msg );
+}
+
+bool CClientState::NETMsg_StringCmd( const ks::net::CNETMsg_StringCmd& msg )
+{
+	return m_state_kind == state_kind_t::hltv ? hltv_NETMsg_StringCmd( msg ) : game_NETMsg_StringCmd( msg );
+}
+
+bool CClientState::NETMsg_Tick( const ks::net::CNETMsg_Tick& msg )
+{
+	return m_state_kind == state_kind_t::hltv ? NETMsg_TickBase( msg ) : game_NETMsg_Tick( msg );
+}
+
+void CClientState::PacketEnd()
+{
+	if ( m_state_kind == state_kind_t::hltv )
+		hltv_PacketEnd();
+	else
+		game_PacketEnd();
+}
+
+void CClientState::PacketStart( int incoming_sequence, int outgoing_acknowledged )
+{
+	if ( m_state_kind == state_kind_t::hltv )
+		PacketStartBase( incoming_sequence, outgoing_acknowledged );
+	else
+		game_PacketStart( incoming_sequence, outgoing_acknowledged );
+}
+
+bool CClientState::ProcessConnectionlessPacket( struct netpacket_s *packet )
+{
+	return m_state_kind == state_kind_t::hltv ? ProcessConnectionlessPacketBase( packet ) : game_ProcessConnectionlessPacket( packet );
+}
+
+void CClientState::ReadPacketEntities( CEntityReadInfo &u )
+{
+	if ( m_state_kind == state_kind_t::hltv )
+		hltv_ReadPacketEntities( u );
+	else
+		game_ReadPacketEntities( u );
+}
+
+void CClientState::RunFrame()
+{
+	if ( m_state_kind == state_kind_t::hltv )
+		hltv_RunFrame();
+	else
+		game_RunFrame();
+}
+
+bool CClientState::SVCMsg_BSPDecal( const ks::net::CSVCMsg_BSPDecal& msg )
+{
+	return m_state_kind == state_kind_t::hltv ? hltv_SVCMsg_BSPDecal( msg ) : game_SVCMsg_BSPDecal( msg );
+}
+
+bool CClientState::SVCMsg_ClassInfo( const ks::net::CSVCMsg_ClassInfo& msg )
+{
+	return m_state_kind == state_kind_t::hltv ? hltv_SVCMsg_ClassInfo( msg ) : game_SVCMsg_ClassInfo( msg );
+}
+
+bool CClientState::SVCMsg_CrosshairAngle( const ks::net::CSVCMsg_CrosshairAngle& msg )
+{
+	return m_state_kind == state_kind_t::hltv ? hltv_SVCMsg_CrosshairAngle( msg ) : game_SVCMsg_CrosshairAngle( msg );
+}
+
+bool CClientState::SVCMsg_EncryptedData( const ks::net::CSVCMsg_EncryptedData& msg )
+{
+	return m_state_kind == state_kind_t::hltv ? hltv_SVCMsg_EncryptedData( msg ) : SVCMsg_EncryptedDataBase( msg );
+}
+
+bool CClientState::SVCMsg_EntityMsg( const ks::net::CSVCMsg_EntityMsg& msg )
+{
+	return m_state_kind == state_kind_t::hltv ? hltv_SVCMsg_EntityMsg( msg ) : game_SVCMsg_EntityMsg( msg );
+}
+
+bool CClientState::SVCMsg_FixAngle( const ks::net::CSVCMsg_FixAngle& msg )
+{
+	return m_state_kind == state_kind_t::hltv ? hltv_SVCMsg_FixAngle( msg ) : game_SVCMsg_FixAngle( msg );
+}
+
+bool CClientState::SVCMsg_GameEvent( const ks::net::CSVCMsg_GameEvent& msg )
+{
+	return m_state_kind == state_kind_t::hltv ? hltv_SVCMsg_GameEvent( msg ) : game_SVCMsg_GameEvent( msg );
+}
+
+bool CClientState::SVCMsg_GameEventList( const ks::net::CSVCMsg_GameEventList &msg )
+{
+	return m_state_kind == state_kind_t::hltv ? hltv_SVCMsg_GameEventList( msg ) : SVCMsg_GameEventListBase( msg );
+}
+
+bool CClientState::SVCMsg_Menu( const ks::net::CSVCMsg_Menu& msg )
+{
+	return m_state_kind == state_kind_t::hltv ? hltv_SVCMsg_Menu( msg ) : SVCMsg_MenuBase( msg );
+}
+
+bool CClientState::SVCMsg_PacketEntities( const ks::net::CSVCMsg_PacketEntities& msg )
+{
+	return m_state_kind == state_kind_t::hltv ? hltv_SVCMsg_PacketEntities( msg ) : game_SVCMsg_PacketEntities( msg );
+}
+
+bool CClientState::SVCMsg_PaintmapData( const ks::net::CSVCMsg_PaintmapData& msg )
+{
+	return m_state_kind == state_kind_t::hltv ? hltv_SVCMsg_PaintmapData( msg ) : game_SVCMsg_PaintmapData( msg );
+}
+
+bool CClientState::SVCMsg_Prefetch( const ks::net::CSVCMsg_Prefetch& msg )
+{
+	return m_state_kind == state_kind_t::hltv ? hltv_SVCMsg_Prefetch( msg ) : game_SVCMsg_Prefetch( msg );
+}
+
+bool CClientState::SVCMsg_ServerInfo( const ks::net::CSVCMsg_ServerInfo& msg )
+{
+	return m_state_kind == state_kind_t::hltv ? hltv_SVCMsg_ServerInfo( msg ) : game_SVCMsg_ServerInfo( msg );
+}
+
+bool CClientState::SVCMsg_SetPause( const ks::net::CSVCMsg_SetPause& msg )
+{
+	return m_state_kind == state_kind_t::hltv ? SVCMsg_SetPauseBase( msg ) : game_SVCMsg_SetPause( msg );
+}
+
+bool CClientState::SVCMsg_SetView( const ks::net::CSVCMsg_SetView& msg )
+{
+	return m_state_kind == state_kind_t::hltv ? hltv_SVCMsg_SetView( msg ) : SVCMsg_SetViewBase( msg );
+}
+
+bool CClientState::SVCMsg_Sounds( const ks::net::CSVCMsg_Sounds& msg )
+{
+	return m_state_kind == state_kind_t::hltv ? hltv_SVCMsg_Sounds( msg ) : game_SVCMsg_Sounds( msg );
+}
+
+bool CClientState::SVCMsg_TempEntities( const ks::net::CSVCMsg_TempEntities& msg )
+{
+	return m_state_kind == state_kind_t::hltv ? hltv_SVCMsg_TempEntities( msg ) : game_SVCMsg_TempEntities( msg );
+}
+
+bool CClientState::SVCMsg_UserMessage( const ks::net::CSVCMsg_UserMessage& msg )
+{
+	return m_state_kind == state_kind_t::hltv ? hltv_SVCMsg_UserMessage( msg ) : game_SVCMsg_UserMessage( msg );
+}
+
+bool CClientState::SVCMsg_VoiceData( const ks::net::CSVCMsg_VoiceData& msg )
+{
+	return m_state_kind == state_kind_t::hltv ? hltv_SVCMsg_VoiceData( msg ) : game_SVCMsg_VoiceData( msg );
+}
+
+bool CClientState::SVCMsg_VoiceInit( const ks::net::CSVCMsg_VoiceInit& msg )
+{
+	return m_state_kind == state_kind_t::hltv ? hltv_SVCMsg_VoiceInit( msg ) : game_SVCMsg_VoiceInit( msg );
+}
+
+bool CClientState::SetSignonState( int state, int count, const ks::net::CNETMsg_SignonState *msg )
+{
+	return m_state_kind == state_kind_t::hltv ? hltv_SetSignonState( state, count, msg ) : game_SetSignonState( state, count, msg );
+}

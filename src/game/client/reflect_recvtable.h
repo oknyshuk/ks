@@ -15,8 +15,8 @@ import ks.core.vprof;
 	}();                                                                                         \
 	static IClientNetworkable *_##clientClassName##_CreateObject( int entnum, int serialNum )     \
 	{                                                                                            \
-		clientClassName *pRet = new clientClassName;                                             \
-		if ( !pRet ) return 0;                                                                    \
+		clientClassName *pRet = NewEntity< clientClassName >();                                  \
+		if ( !pRet ) return 0;                                                                   \
 		pRet->Init( entnum, serialNum );                                                          \
 		return pRet;                                                                             \
 	}                                                                                            \
@@ -25,7 +25,7 @@ import ks.core.vprof;
 	                                                nullptr, &dataTable::g_RecvTable );               \
 	RecvTable *clientClassName::m_pClassRecvTable = &dataTable::g_RecvTable;                       \
 	int clientClassName::YouForgotToImplementOrDeclareClientClass() { return 0; }                  \
-	ClientClass *clientClassName::GetClientClass() { return &__g_##clientClassName##ClientClass; } \
+	ClientClass *clientClassName::GetClientClass_Impl() { return &__g_##clientClassName##ClientClass; } \
 
 #define IMPLEMENT_REFLECT_CLIENTCLASS_EVENT( clientClassName, dataTable, serverClassName )        \
 	namespace dataTable { RecvTable g_RecvTable; }                                               \
@@ -36,6 +36,7 @@ import ks.core.vprof;
 		return 1;                                                                                \
 	}();                                                                                         \
 	static clientClassName __g_##clientClassName;                                                \
+	KS_TEMPENT_REGISTER( clientClassName )                                                       \
 	static IClientNetworkable *_##clientClassName##_CreateObject()                                \
 	{                                                                                            \
 		return &__g_##clientClassName;                                                           \
@@ -45,7 +46,7 @@ import ks.core.vprof;
 	                                                &dataTable::g_RecvTable );                     \
 	RecvTable *clientClassName::m_pClassRecvTable = &dataTable::g_RecvTable;                       \
 	int clientClassName::YouForgotToImplementOrDeclareClientClass() { return 0; }                  \
-	ClientClass *clientClassName::GetClientClass() { return &__g_##clientClassName##ClientClass; } \
+	ClientClass *clientClassName::GetClientClass_Impl() { return &__g_##clientClassName##ClientClass; } \
 
 #define IMPLEMENT_REFLECT_TABLE_IN( className, tableName )                                        \
 	namespace tableName { RecvTable g_RecvTable; }                                                       \

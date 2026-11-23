@@ -2,7 +2,6 @@
 // SPDX-License-Identifier: LicenseRef-Valve-Source-1-SDK
 // Copyright (c) 1996-2009 Valve Corporation
 import ks.platform;
-import ks.simd;
 
 
 class IPlayerManager;
@@ -16,4 +15,10 @@ public:
 
 	IMatchVoice * GetMatchVoice();
 
+	IMatchSystem();
+	~IMatchSystem();
+
+public:
+	IMatchSystem( const IMatchSystem & ) = delete;
+	IMatchSystem &operator=( const IMatchSystem & ) = delete;
 };

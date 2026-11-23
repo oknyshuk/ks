@@ -8,7 +8,6 @@ import std;
 import ks.math.compressed_vector;
 import ks.math.vector;
 import ks.platform;
-import ks.simd;
 #include "soundflags.h"
 #include "irecipientfilter.h"
 #include "engine/SndInfo.h"
@@ -42,8 +41,6 @@ template <typename T1> [[gnu::always_inline]] inline constexpr auto SNDLEVEL_IS_
 //-----------------------------------------------------------------------------
 // Client-server neutral effects interface
 //-----------------------------------------------------------------------------
-inline constexpr const char *IENGINESOUND_CLIENT_INTERFACE_VERSION = "IEngineSoundClient003";
-inline constexpr const char *IENGINESOUND_SERVER_INTERFACE_VERSION = "IEngineSoundServer003";
 
 class IEngineSound
 {

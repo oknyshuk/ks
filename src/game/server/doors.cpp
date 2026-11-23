@@ -2,7 +2,6 @@
 // Copyright (c) 1996-2005 Valve Corporation
 
 module;
-#include <math.h>
 #include "declare_class.h"
 #include "eiface.h"
 #include "igameevents.h"
@@ -13,9 +12,6 @@ module;
 #include "studio.h"
 #include "vphysics_interface.h"
 #include "baseentity.h"
-#include "entity_dispatch.h"
-#include "entity_dispatch_list.h"
-#include "entity_kinds_dump.h"
 #include "reflect_datamap.h"
 #include "reflect_sendtable.h"
 #include "util.h"
@@ -35,28 +31,48 @@ module;
 #include "basehandle.h"
 module ks.server;
 
+import ks.tier1.closed_set;
+
 import std;
+import std.compat;
 import ks.core.basetypes;
 import ks.core.dbg;
 import ks.math.compressed_vector;
 import ks.math.mathlib;
 import ks.math.vector;
 import ks.platform;
-import ks.simd;
 import ks.tier1.interfaces;
 import ks.tier1.reflect_wirevar;
-import :fish;
-import :vscript;
-import :sharedvar;
-import :baseentity;
+import :shared_defs;
+import :game_system;
+import :entity_handle;
+import :entity_io;
+import :physics;
+import :animating;
+import :flex;
+import :combat_character;
+import :breakable;
+import :brush;
+import :env;
+import :effects;
+import :tempent;
+import :logic;
 import :player;
-import :nav_4;
-import :entity_dispatch;
-import :entity_kind;
-import :entity_2;
+import :gamerules;
+import :nav;
+import :vscript_glue;
+import :weapon_info;
+import :entity_list;
+import :props;
+import :triggers;
+import :entity;
+import :sharedvar;
+import :sound;
+import :reflect_fields;
+import :phys_objects;
 import ks.game.shareddefs;
 import :cstrike15.bot.bot;
-import :entityutil;
+import :functors;
 import ks.game.gamemovement;
 import ks.game.mapentities_shared;
 import ks.core.wchartypes;
@@ -69,11 +85,13 @@ import ks.game.precipitation_shared;
 import ks.math.ssemath;
 import ks.tier1.convar;
 import ks.tier1.small_vector;
-import :cstrike15.cs_player;
-import :cstrike15.cs_playeranimstate;
+import :cstrike15.weapons;
+import :cstrike15.gamerules;
+import :cstrike15.nav;
+import :cstrike15.player;
+import :cstrike15.stats;
 import :econ.econ_item_schema_minimal;
 import :cstrike15.bot.cs_bot;
-import :cstrike15.cs_player_2;
 import ks.tier1.registry;
 import ks.tier1.iconvar;
 import ks.core.platform;
@@ -82,6 +100,9 @@ import ks.game.entity_cast;
 import ks.math.vector2d;
 import ks.tier1.generichash;
 import ks.tier1.vector_ops;
+import :doors_ents;
+import :entity_kinds;
+import :gamesystem_kinds;
 
 class CBaseDoor;
 class CBaseEntity;
@@ -500,7 +521,7 @@ void CBaseDoor::InputSetToggleState( inputdata_t &inputdata )
 	SetToggleState( inputdata.value.Int() );
 }
 
-void CBaseDoor::SetToggleState( int state )
+void CBaseDoor::SetToggleState_Impl( int state )
 {
 	if ( state == TS_AT_TOP )
 		UTIL_SetOrigin( this, m_vecPosition2 );
@@ -719,7 +740,7 @@ void CBaseDoor::ChainUse( void )
 		if ( ent == this )
 			continue;
 
-		CBaseDoor *door = dynamic_cast< CBaseDoor * >( ent );
+		CBaseDoor *door = entity_cast<CBaseDoor>( ent );
 		if ( door )
 		{
 			door->SetChaining( true );
@@ -743,7 +764,7 @@ void CBaseDoor::ChainTouch( CBaseEntity *pOther )
 		if ( ent == this )
 			continue;
 
-		CBaseDoor *door = dynamic_cast< CBaseDoor * >( ent );
+		CBaseDoor *door = entity_cast<CBaseDoor>( ent );
 		if ( door )
 		{
 			door->SetChaining( true );
@@ -1093,7 +1114,7 @@ int CBaseDoor::GetDoorMovementGroup( CBaseDoor *pDoorList[], int listMax )
 				if ( !pTarget )
 					break;
 
-				CBaseDoor *pDoor = dynamic_cast<CBaseDoor *>(pTarget);
+				CBaseDoor *pDoor = entity_cast<CBaseDoor>(pTarget);
 
 				if ( pDoor && count < listMax )
 				{
@@ -1259,21 +1280,6 @@ button or trigger field activates the door.
 // CRotDoor 
 //==================================================
 
-class CRotDoor : public CBaseDoor
-{
-public:
-	DECLARE_CLASS( CRotDoor, CBaseDoor );
-
-	void Spawn_Impl( void );
-	bool CreateVPhysics_Impl();
-	// This is ONLY used by the node graph to test movement through a door
-	virtual void SetToggleState( int state );
-	virtual bool IsRotatingDoor() { return true; }
-
-	[[= ks::reflect::Key{ .name = "solidbsp" } ]] bool m_bSolidBsp;
-
-	DECLARE_DATADESC();
-};
 
 LINK_ENTITY_TO_CLASS( func_door_rotating, CRotDoor );
 
@@ -1354,7 +1360,7 @@ bool CRotDoor::CreateVPhysics_Impl()
 // Input  : state - 
 //-----------------------------------------------------------------------------
 // This is ONLY used by the node graph to test movement through a door
-void CRotDoor::SetToggleState( int state )
+void CRotDoor::SetToggleState_Impl( int state )
 {
 	if ( state == TS_AT_TOP )
 		SetLocalAngles( m_vecAngle2 );
@@ -1378,42 +1384,7 @@ using namespace ::ks::reflect;
 
 // Purpose: Dynamic light.
 
-static constexpr auto NUM_DL_EXPONENT_BITS = 8;
-static constexpr auto MIN_DL_EXPONENT_VALUE = -((1 << (NUM_DL_EXPONENT_BITS-1)) - 1);
-static constexpr auto MAX_DL_EXPONENT_VALUE = ((1 << (NUM_DL_EXPONENT_BITS-1)) - 1);
 
-class CDynamicLight : public CBaseEntity
-{
-	[[= ks::reflect::NetTable{ .name = "DT_DynamicLight" } ]]
-	static constexpr bool ks_class = true;
-
-public:
-	DECLARE_CLASS( CDynamicLight, CBaseEntity );
-
-	void Spawn_Impl( void );
-	void DynamicLightThink( void );
-	using BaseClass::KeyValue_Impl;
-	bool KeyValue_Impl( const char *szKeyName, const char *szValue );
-
-	DECLARE_SERVERCLASS();
-	DECLARE_DATADESC();
-
-	// Turn on and off the light
-	[[= ks::reflect::Input{ .name = "TurnOn", .type = FIELD_VOID } ]] void InputTurnOn( inputdata_t &inputdata );
-	[[= ks::reflect::Input{ .name = "TurnOff", .type = FIELD_VOID } ]] void InputTurnOff( inputdata_t &inputdata );
-	[[= ks::reflect::Input{ .name = "Toggle", .type = FIELD_VOID } ]] void InputToggle( inputdata_t &inputdata );
-
-public:
-	unsigned char m_ActualFlags;
-	CNetworkVar( unsigned char, m_Flags, [[= ks::reflect::Net{ .bits = 4, .flags = SPROP_UNSIGNED } ]] );
-	CNetworkVar( unsigned char, m_LightStyle, [[= ks::reflect::Net{ .bits = 4, .flags = SPROP_UNSIGNED } ]] [[= ks::reflect::Key{ .name = "style", .input = true } ]] );
-	bool	m_On;
-	CNetworkVar( float, m_Radius, [[= ks::reflect::Net{ .bits = 0, .flags = SPROP_NOSCALE } ]] [[= ks::reflect::Key{ .name = "distance", .input = true } ]] );
-	CNetworkVar( int, m_Exponent, [[= ks::reflect::Net{ .bits = NUM_DL_EXPONENT_BITS } ]] [[= ks::reflect::Key{ .name = "brightness", .input = true } ]] );
-	CNetworkVar( float, m_InnerAngle, [[= ks::reflect::Net{ .bits = 8, .low = 0.0, .high = 360.0f } ]] [[= ks::reflect::Key{ .name = "_inner_cone", .input = true } ]] );
-	CNetworkVar( float, m_OuterAngle, [[= ks::reflect::Net{ .bits = 8, .low = 0.0, .high = 360.0f } ]] [[= ks::reflect::Key{ .name = "_cone", .input = true } ]] );
-	CNetworkVar( float, m_SpotRadius, [[= ks::reflect::Net{ .bits = 0, .flags = SPROP_NOSCALE } ]] [[= ks::reflect::Key{ .name = "spotlight_radius", .input = true } ]] );
-};
 
 LINK_ENTITY_TO_CLASS(light_dynamic, CDynamicLight);
 
@@ -1602,41 +1573,6 @@ static constexpr auto SF_SHOOTER_FLAMING = (1<<1); // gib is on fire
 static constexpr auto SF_SHOOTER_STRICT_REMOVE = (1<<2); // remove this gib even if it is in the player's view
 
 // UNDONE: This should be client-side and not use TempEnts
-class CBubbling : public CBaseEntity
-{
-	[[= ks::reflect::KeyFrom<"m_flSpeed", ks::reflect::Key{ .name = "current" } >{} ]]
-	static constexpr bool ks_class = true;
-
-public:
-	DECLARE_CLASS( CBubbling, CBaseEntity );
-
-	void	Spawn_Impl( void );
-	void	Precache_Impl( void );
-
-	void	FizzThink( void );
-
-	// Input handlers.
-	[[= ks::reflect::Input{ .name = "Activate", .type = FIELD_VOID } ]] void	InputActivate( inputdata_t &inputdata );
-	[[= ks::reflect::Input{ .name = "Deactivate", .type = FIELD_VOID } ]] void	InputDeactivate( inputdata_t &inputdata );
-	[[= ks::reflect::Input{ .name = "Toggle", .type = FIELD_VOID } ]] void	InputToggle( inputdata_t &inputdata );
-
-	[[= ks::reflect::Input{ .name = "SetCurrent", .type = FIELD_INTEGER } ]] void	InputSetCurrent( inputdata_t &inputdata );
-	[[= ks::reflect::Input{ .name = "SetDensity", .type = FIELD_INTEGER } ]] void	InputSetDensity( inputdata_t &inputdata );
-	[[= ks::reflect::Input{ .name = "SetFrequency", .type = FIELD_INTEGER } ]] void	InputSetFrequency( inputdata_t &inputdata );
-
-	DECLARE_DATADESC();
-
-private:
-
-	void TurnOn();
-	void TurnOff();
-	void Toggle();
-
-	[[= ks::reflect::Key{ .name = "density" } ]] int		m_density;
-	[[= ks::reflect::Key{ .name = "frequency" } ]] int		m_frequency;
-	int		m_bubbleModel;
-	int		m_state;
-};
 
 LINK_ENTITY_TO_CLASS( env_bubbles, CBubbling );
 
@@ -1779,20 +1715,6 @@ void CBubbling::FizzThink( void )
 
 // ENV_TRACER
 // Fakes a tracer
-class CEnvTracer : public CPointEntity
-{
-public:
-	DECLARE_CLASS( CEnvTracer, CPointEntity );
-
-	void Spawn_Impl( void );
-	void TracerThink( void );
-	void Activate_Impl( void );
-
-	DECLARE_DATADESC();
-
-	Vector m_vecEnd;
-	[[= ks::reflect::Key{ .name = "delay" } ]] float  m_flDelay;
-};
 
 LINK_ENTITY_TO_CLASS( env_tracer, CEnvTracer );
 
@@ -1848,50 +1770,6 @@ enum GibSimulation_t
 	GIB_SIMULATE_RAGDOLL,
 };
 
-class CGibShooter : public CBaseEntity
-{
-public:
-	DECLARE_CLASS( CGibShooter, CBaseEntity );
-
-	void Spawn_Impl( void );
-	void Precache_Impl( void );
-	void Use_Impl( CBaseEntity *pActivator, CBaseEntity *pCaller, USE_TYPE useType, float value );
-
-	virtual CGib *CreateGib( void );
-
-protected:
-	// Purpose:
-	CBaseEntity *SpawnGib( const Vector &vecShootDir, float flSpeed );
-
-	DECLARE_DATADESC();
-private:
-	void InitPointGib( CGib *pGib, const Vector &vecShootDir, float flSpeed );
-	void ShootThink( void );
-
-protected:
-	[[= ks::reflect::Key{ .name = "m_iGibs" } ]] int		m_iGibs;
-	int		m_iGibCapacity;
-	int		m_iGibMaterial;
-	int		m_iGibModelIndex;
-	[[= ks::reflect::Key{ .name = "m_flVelocity" } ]] float	m_flGibVelocity;
-	[[= ks::reflect::Key{ .name = "gibangles" } ]] QAngle	m_angGibRotation;
-	[[= ks::reflect::Key{ .name = "gibanglevelocity" } ]] float	m_flGibAngVelocity;
-	[[= ks::reflect::Key{ .name = "m_flVariance" } ]] float	m_flVariance;
-	[[= ks::reflect::Key{ .name = "m_flGibLife" } ]] float	m_flGibLife;
-	[[= ks::reflect::Key{ .name = "Simulation" } ]] int		m_nSimulationType;
-	int		m_nMaxGibModelFrame;
-	[[= ks::reflect::Key{ .name = "delay" } ]] float	m_flDelay;
-
-	[[= ks::reflect::Key{ .name = "nogibshadows" } ]] bool	m_bNoGibShadows;
-
-	bool	m_bIsSprite;
-	[[= ks::reflect::Key{ .name = "LightingOrigin" } ]] string_t m_iszLightingOrigin;
-
-	// ----------------
-	//	Inputs
-	// ----------------
-	[[= ks::reflect::Input{ .name = "Shoot", .type = FIELD_VOID } ]] void InputShoot( inputdata_t &inputdata );
-};
 
 IMPLEMENT_REFLECT_DATAMAP( CGibShooter )
 
@@ -1946,7 +1824,7 @@ void CGibShooter::Spawn_Impl( void )
 	m_nMaxGibModelFrame = modelinfo->GetModelFrameCount( modelinfo->GetModel( m_iGibModelIndex ) );
 }
 
-CGib *CGibShooter::CreateGib ( void )
+CGib *CGibShooter::CreateGib_Impl ( void )
 {
 	ConVarRef violence_hgibs( "violence_hgibs" );
 	if ( violence_hgibs.IsValid() && !violence_hgibs.GetInt() )
@@ -2128,27 +2006,6 @@ void CGibShooter::ShootThink ( void )
 	}
 }
 
-class CEnvShooter : public CGibShooter
-{
-public:
-	DECLARE_CLASS( CEnvShooter, CGibShooter );
-
-	CEnvShooter() { m_flGibGravityScale = 1.0f; }
-	void		Precache_Impl( void );
-	using BaseClass::KeyValue_Impl;
-	bool		KeyValue_Impl( const char *szKeyName, const char *szValue );
-
-	CGib		*CreateGib( void );
-
-	DECLARE_DATADESC();
-
-public:
-
-	[[= ks::reflect::Key{ .name = "skin" } ]] int m_nSkin;
-	[[= ks::reflect::Key{ .name = "scale" } ]] float m_flGibScale;
-	[[= ks::reflect::Key{ .name = "gibgravityscale" } ]] float m_flGibGravityScale;
-
-};
 
 IMPLEMENT_REFLECT_DATAMAP( CEnvShooter )
 
@@ -2206,7 +2063,7 @@ void CEnvShooter::Precache_Impl ( void )
 	m_iGibModelIndex = PrecacheModel( STRING( GetModelName() ) );
 }
 
-CGib *CEnvShooter::CreateGib ( void )
+CGib *CEnvShooter::CreateGib_Impl ( void )
 {
 	CGib *pGib = CREATE_ENTITY( CGib, "gib" );
 
@@ -2267,27 +2124,6 @@ CGib *CEnvShooter::CreateGib ( void )
 //-----------------------------------------------------------------------------
 // An entity that shoots out junk when hit by a rotor wash
 //-----------------------------------------------------------------------------
-class CRotorWashShooter : public CEnvShooter, public IRotorWashShooter
-{
-public:
-	DECLARE_CLASS( CRotorWashShooter, CEnvShooter );
-	DECLARE_DATADESC();
-
-	void Spawn_Impl();
-
-public:
-	// Inherited from IRotorWashShooter
-	virtual CBaseEntity *DoWashPush( float flTimeSincePushStarted, const Vector &vecForce );
-
-private:
-	// Amount of time we need to spend under the rotor before we shoot
-	[[= ks::reflect::Key{ .name = "rotortime" } ]] float m_flTimeUnderRotor;
-	[[= ks::reflect::Key{ .name = "rotortimevariance" } ]] float m_flTimeUnderRotorVariance;
-
-	// Last time we were hit with a wash...
-	float m_flLastWashStartTime;
-	float m_flNextGibTime;
-};
 
 LINK_ENTITY_TO_CLASS( env_rotorshooter, CRotorWashShooter );
 
@@ -2301,7 +2137,7 @@ IMPLEMENT_REFLECT_DATAMAP( CRotorWashShooter )
 //-----------------------------------------------------------------------------
 IRotorWashShooter *GetRotorWashShooter( CBaseEntity *pEntity )
 {
-	CRotorWashShooter *pShooter = dynamic_cast<CRotorWashShooter*>(pEntity);
+	CRotorWashShooter *pShooter = entity_cast<CRotorWashShooter>(pEntity);
 	return pShooter;
 }
 
@@ -2317,7 +2153,7 @@ void CRotorWashShooter::Spawn_Impl()
 //-----------------------------------------------------------------------------
 // Inherited from IRotorWashShooter
 //-----------------------------------------------------------------------------
-CBaseEntity *CRotorWashShooter::DoWashPush( float flWashStartTime, const Vector &vecForce )
+CBaseEntity *CRotorWashShooter::DoWashPush_Impl( float flWashStartTime, const Vector &vecForce )
 {
 	if ( flWashStartTime == m_flLastWashStartTime )
 	{
@@ -2364,23 +2200,6 @@ CBaseEntity *CRotorWashShooter::DoWashPush( float flWashStartTime, const Vector 
 //-----------------------------------------------------------------------------
 // Purpose:
 //-----------------------------------------------------------------------------
-class CTestEffect : public CBaseEntity
-{
-public:
-	DECLARE_CLASS( CTestEffect, CBaseEntity );
-
-	void	Spawn_Impl( void );
-	void	Precache_Impl( void );
-	// bool	KeyValue( const char *szKeyName, const char *szValue );
-	void Think_Impl( void );
-	void Use_Impl( CBaseEntity *pActivator, CBaseEntity *pCaller, USE_TYPE useType, float value );
-
-	int		m_iLoop;
-	int		m_iBeam;
-	CBeam	*m_pBeam[24];
-	float	m_flBeamTime[24];
-	float	m_flStartTime;
-};
 
 LINK_ENTITY_TO_CLASS( test_effect, CTestEffect );
 
@@ -2451,35 +2270,6 @@ void CTestEffect::Use_Impl( CBaseEntity *pActivator, CBaseEntity *pCaller, USE_T
 }
 
 // Blood effects
-class CBlood : public CPointEntity
-{
-public:
-	DECLARE_CLASS( CBlood, CPointEntity );
-
-	void	Precache_Impl();
-	void	Spawn_Impl( void );
-	using BaseClass::KeyValue_Impl;
-	bool	KeyValue_Impl( const char *szKeyName, const char *szValue );
-
-	inline	int		Color( void ) { return m_Color; }
-	inline	float 	BloodAmount( void ) { return m_flAmount; }
-
-	inline	void SetColor( int color ) { m_Color = color; }
-
-	// Input handlers
-	[[= ks::reflect::Input{ .name = "EmitBlood", .type = FIELD_VOID } ]] void InputEmitBlood( inputdata_t &inputdata );
-
-	Vector	Direction( void );
-	Vector	BloodPosition( CBaseEntity *pActivator );
-
-	DECLARE_DATADESC();
-
-	[[= ks::reflect::Key{ .name = "spraydir" } ]] Vector m_vecSprayDir;
-	[[= ks::reflect::Key{ .name = "amount" } ]] float m_flAmount;
-	int m_Color;
-
-private:
-};
 
 LINK_ENTITY_TO_CLASS( env_blood, CBlood );
 
@@ -2657,17 +2447,6 @@ void CBlood::InputEmitBlood( inputdata_t &inputdata )
 //-----------------------------------------------------------------------------
 //
 //-----------------------------------------------------------------------------
-class CEnvFunnel : public CBaseEntity
-{
-public:
-	DECLARE_CLASS( CEnvFunnel, CBaseEntity );
-
-	void	Spawn_Impl( void );
-	void	Precache_Impl( void );
-	void	Use_Impl( CBaseEntity *pActivator, CBaseEntity *pCaller, USE_TYPE useType, float value );
-
-	int		m_iSprite;	// Don't save, precache
-};
 
 LINK_ENTITY_TO_CLASS( env_funnel, CEnvFunnel );
 
@@ -2701,26 +2480,6 @@ void CEnvFunnel::Spawn_Impl( void )
 // Beverage Dispenser
 // overloaded m_iHealth, is now how many cans remain in the machine.
 //=========================================================
-class CEnvBeverage : public CBaseEntity
-{
-public:
-	DECLARE_CLASS( CEnvBeverage, CBaseEntity );
-
-	void	Spawn_Impl( void );
-	void	Precache_Impl( void );
-	void	Use_Impl( CBaseEntity *pActivator, CBaseEntity *pCaller, USE_TYPE useType, float value );
-	using BaseClass::KeyValue_Impl;
-	bool	KeyValue_Impl( const char *szKeyName, const char *szValue );
-
-	// Input handlers.
-	[[= ks::reflect::Input{ .name = "Activate", .type = FIELD_VOID } ]] void	InputActivate( inputdata_t &inputdata );
-
-	DECLARE_DATADESC();
-
-public:
-	bool	m_CanInDispenser;
-	int		m_nBeverageType;
-};
 
 void CEnvBeverage::Precache_Impl ( void )
 {
@@ -2793,17 +2552,6 @@ void CEnvBeverage::Spawn_Impl( void )
 //=========================================================
 // Soda can
 //=========================================================
-class CItemSoda : public CBaseAnimating
-{
-public:
-	DECLARE_CLASS( CItemSoda, CBaseAnimating );
-
-	void	Spawn_Impl( void );
-	void	Precache_Impl( void );
-	void	CanThink ( void );
-	void	CanTouch ( CBaseEntity *pOther );
-
-};
 
 LINK_ENTITY_TO_CLASS( item_sodacan, CItemSoda );
 
@@ -2870,23 +2618,6 @@ void CItemSoda::CanTouch ( CBaseEntity *pOther )
 // technology demo
 //=========================================================
 
-class CPrecipitation : public CBaseEntity
-{
-	[[= ks::reflect::NetTable{ .name = "DT_Precipitation" } ]]
-	static constexpr bool ks_class = true;
-
-public:
-	DECLARE_CLASS( CPrecipitation, CBaseEntity );
-	DECLARE_DATADESC();
-	DECLARE_SERVERCLASS();
-
-	CPrecipitation();
-	int UpdateTransmitState_Impl();
-	void	Spawn_Impl( void );
-
-	// bits: Q_log2( NUM_PRECIPITATION_TYPES ) + 1, spelled out because Q_log2 is a runtime call.
-	CNetworkVar( PrecipitationType_t, m_nPrecipType, [[= ks::reflect::Net{ .bits = 4, .flags = SPROP_UNSIGNED } ]] [[= ks::reflect::Key{ .name = "preciptype" } ]] );
-};
 
 LINK_ENTITY_TO_CLASS( func_precipitation, CPrecipitation );
 
@@ -2941,19 +2672,6 @@ void CPrecipitation::Spawn_Impl( void )
 // func_precipitation_blocker - prevents precipitation from happening in this volume
 //=========================================================
 
-class CPrecipitationBlocker : public CBaseEntity
-{
-	[[= ks::reflect::NetTable{ .name = "DT_PrecipitationBlocker" } ]]
-	static constexpr bool ks_class = true;
-
-public:
-	DECLARE_CLASS( CPrecipitationBlocker, CBaseEntity );
-	DECLARE_SERVERCLASS();
-
-	CPrecipitationBlocker();
-	void	Spawn_Impl( void );
-	int		UpdateTransmitState_Impl( void );
-};
 
 LINK_ENTITY_TO_CLASS( func_precipitation_blocker, CPrecipitationBlocker );
 
@@ -2981,49 +2699,12 @@ void CPrecipitationBlocker::Spawn_Impl( void )
 }
 
 //--------------------------------------------------------------------------------------------------------
-class CDetailBlocker : public CServerOnlyEntity
-{
-	DECLARE_CLASS( CDetailBlocker, CServerOnlyEntity );
-public:
-
-	CDetailBlocker() : CServerOnlyEntity() {}
-	virtual ~CDetailBlocker() {}
-};
 
 LINK_ENTITY_TO_CLASS( func_detail_blocker, CDetailBlocker );
 
 //-----------------------------------------------------------------------------
 // EnvWind - global wind info
 //-----------------------------------------------------------------------------
-class CEnvWind : public CBaseEntity
-{
-	[[= ks::reflect::NetTable{ .name = "DT_EnvWind", .base = false } ]]
-	[[= ks::reflect::KeyFrom<"m_EnvWindShared.m_iMinWind", ks::reflect::Key{ .name = "minwind" } >{} ]]
-	[[= ks::reflect::KeyFrom<"m_EnvWindShared.m_iMaxWind", ks::reflect::Key{ .name = "maxwind" } >{} ]]
-	[[= ks::reflect::KeyFrom<"m_EnvWindShared.m_iMinGust", ks::reflect::Key{ .name = "mingust" } >{} ]]
-	[[= ks::reflect::KeyFrom<"m_EnvWindShared.m_iMaxGust", ks::reflect::Key{ .name = "maxgust" } >{} ]]
-	[[= ks::reflect::KeyFrom<"m_EnvWindShared.m_flMinGustDelay", ks::reflect::Key{ .name = "mingustdelay" } >{} ]]
-	[[= ks::reflect::KeyFrom<"m_EnvWindShared.m_flMaxGustDelay", ks::reflect::Key{ .name = "maxgustdelay" } >{} ]]
-	[[= ks::reflect::KeyFrom<"m_EnvWindShared.m_iGustDirChange", ks::reflect::Key{ .name = "gustdirchange" } >{} ]]
-	[[= ks::reflect::KeyFrom<"m_EnvWindShared.m_flGustDuration", ks::reflect::Key{ .name = "gustduration" } >{} ]]
-	[[= ks::reflect::KeyFrom<"m_EnvWindShared.m_OnGustStart", ks::reflect::Key{ .name = "OnGustStart" } >{} ]]
-	[[= ks::reflect::KeyFrom<"m_EnvWindShared.m_OnGustEnd", ks::reflect::Key{ .name = "OnGustEnd" } >{} ]]
-	static constexpr bool ks_class = true;
-
-public:
-	DECLARE_CLASS( CEnvWind, CBaseEntity );
-
-	void	Spawn_Impl( void );
-	void	Precache_Impl( void );
-	void	WindThink( void );
-	int		UpdateTransmitState_Impl( void );
-
-	DECLARE_DATADESC();
-	DECLARE_SERVERCLASS();
-
-private:
-	[[= ks::reflect::Net{} ]] CEnvWindShared m_EnvWindShared; // FIXME - fails to compile as networked var due to operator= problem
-};
 
 LINK_ENTITY_TO_CLASS( env_wind, CEnvWind );
 
@@ -3073,28 +2754,6 @@ static constexpr auto bitsSF_EMBERS_START_ON = 0x00000001;
 static constexpr auto bitsSF_EMBERS_TOGGLE = 0x00000002;
 
 // UNDONE: This is a brush effect-in-volume entity, move client side.
-class CEmbers : public CBaseEntity
-{
-	[[= ks::reflect::NetTable{ .name = "DT_Embers" } ]]
-	static constexpr bool ks_class = true;
-
-public:
-	DECLARE_CLASS( CEmbers, CBaseEntity );
-
-	void	Spawn_Impl( void );
-	void	Precache_Impl( void );
-
-	void	EmberUse( CBaseEntity *pActivator, CBaseEntity *pCaller, USE_TYPE useType, float value );
-
-	CNetworkVar( int, m_nDensity, [[= ks::reflect::Net{ .bits = 32, .flags = SPROP_UNSIGNED } ]] [[= ks::reflect::Key{ .name = "density" } ]] );
-	CNetworkVar( int, m_nLifetime, [[= ks::reflect::Net{ .bits = 32, .flags = SPROP_UNSIGNED } ]] [[= ks::reflect::Key{ .name = "lifetime" } ]] );
-	CNetworkVar( int, m_nSpeed, [[= ks::reflect::Net{ .bits = 32, .flags = SPROP_UNSIGNED } ]] [[= ks::reflect::Key{ .name = "speed" } ]] );
-
-	CNetworkVar( bool, m_bEmit, [[= ks::reflect::Net{ .bits = 2, .flags = SPROP_UNSIGNED } ]] );
-
-	DECLARE_DATADESC();
-	DECLARE_SERVERCLASS();
-};
 
 LINK_ENTITY_TO_CLASS( env_embers, CEmbers );
 
@@ -3169,22 +2828,6 @@ void CEmbers::EmberUse( CBaseEntity *pActivator, CBaseEntity *pCaller, USE_TYPE 
 //-----------------------------------------------------------------------------
 // Purpose:
 //-----------------------------------------------------------------------------
-class CPhysicsWire : public CBaseEntity
-{
-public:
-	DECLARE_CLASS( CPhysicsWire, CBaseEntity );
-
-	void	Spawn_Impl( void );
-	void	Precache_Impl( void );
-
-	DECLARE_DATADESC();
-
-protected:
-
-	bool SetupPhysics( void );
-
-	[[= ks::reflect::Key{ .name = "Density" } ]] int		m_nDensity;
-};
 
 LINK_ENTITY_TO_CLASS( env_physwire, CPhysicsWire );
 
@@ -3265,21 +2908,6 @@ bool CPhysicsWire::SetupPhysics( void )
 // Muzzle flash
 //
 
-class CEnvMuzzleFlash : public CPointEntity
-{
-	DECLARE_CLASS( CEnvMuzzleFlash, CPointEntity );
-
-public:
-	void Spawn_Impl();
-
-	// Input handlers
-	[[= ks::reflect::Input{ .name = "Fire", .type = FIELD_VOID } ]] void	InputFire( inputdata_t &inputdata );
-
-	DECLARE_DATADESC();
-
-	[[= ks::reflect::Key{ .name = "scale" } ]] float	m_flScale;
-	[[= ks::reflect::Key{ .name = "parentattachment" } ]] string_t m_iszParentAttachment;
-};
 
 IMPLEMENT_REFLECT_DATAMAP( CEnvMuzzleFlash )
 
@@ -3317,23 +2945,6 @@ void CEnvMuzzleFlash::InputFire( inputdata_t &inputdata )
 //=========================================================
 static constexpr auto SF_ENVSPLASH_FINDWATERSURFACE = 0x00000001;
 static constexpr auto SF_ENVSPLASH_DIMINISH = 0x00000002;
-class CEnvSplash : public CPointEntity
-{
-	DECLARE_CLASS( CEnvSplash, CPointEntity );
-
-public:
-	void Precache_Impl();
-	void Spawn_Impl();
-
-	// Input handlers
-	[[= ks::reflect::Input{ .name = "Splash", .type = FIELD_VOID } ]] void	InputSplash( inputdata_t &inputdata );
-
-protected:
-
-	[[= ks::reflect::Key{ .name = "scale" } ]] float	m_flScale;
-
-	DECLARE_DATADESC();
-};
 
 IMPLEMENT_REFLECT_DATAMAP( CEnvSplash )
 
@@ -3418,73 +3029,6 @@ void CEnvSplash::InputSplash( inputdata_t &inputdata )
 
 //-----------------------------------------------------------------------------
 //-----------------------------------------------------------------------------
-class CEnvGunfire : public CPointEntity
-{
-public:
-	DECLARE_CLASS( CEnvGunfire, CPointEntity );
-
-	CEnvGunfire()
-	{
-		// !!!HACKHACK
-		// These fields came along kind of late, so they get
-		// initialized in the constructor for now. (sjb)
-		m_flBias = 1.0f;
-		m_bCollide = false;
-	}
-
-	void Precache_Impl();
-	void Spawn_Impl();
-	void Activate_Impl();
-	void StartShooting();
-	void StopShooting();
-	void ShootThink();
-	void UpdateTarget();
-	void FireBullet(
-		Vector vecSrc,	// shooting postion
-		const QAngle &shootAngles,  //shooting angle
-		float flDistance, // max distance 
-		float flPenetration, // the power of the penetration
-		int nPenetrationCount,
-		int iBulletType, // ammo type
-		int iDamage, // base damage
-		float flRangeModifier, // damage range modifier
-		CBaseEntity *pevAttacker, // shooter
-		bool bDoEffects,
-		float xSpread, float ySpread,
-		const char *pszTracerName
-		);
-
-	[[= ks::reflect::Input{ .name = "Enable", .type = FIELD_VOID } ]] void InputEnable( inputdata_t &inputdata );
-	[[= ks::reflect::Input{ .name = "Disable", .type = FIELD_VOID } ]] void InputDisable( inputdata_t &inputdata );
-
-	[[= ks::reflect::Key{ .name = "minburstsize" } ]] int	m_iMinBurstSize;
-	[[= ks::reflect::Key{ .name = "maxburstsize" } ]] int m_iMaxBurstSize;
-
-	[[= ks::reflect::As{ FIELD_TIME } ]] [[= ks::reflect::Key{ .name = "minburstdelay" } ]] float m_flMinBurstDelay;
-	[[= ks::reflect::As{ FIELD_TIME } ]] [[= ks::reflect::Key{ .name = "maxburstdelay" } ]] float m_flMaxBurstDelay;
-
-	[[= ks::reflect::Key{ .name = "rateoffire" } ]] float m_flRateOfFire;
-
-	[[= ks::reflect::Key{ .name = "shootsound" } ]] string_t	m_iszShootSound;
-	[[= ks::reflect::Key{ .name = "tracertype" } ]] string_t	m_iszTracerType;
-	[[= ks::reflect::Key{ .name = "weaponname" } ]] string_t	m_iszWeaponName;
-
-	[[= ks::reflect::Key{ .name = "startdisabled" } ]] bool m_bDisabled;
-
-	int	m_iShotsRemaining;
-
-	[[= ks::reflect::Key{ .name = "spread" } ]] int		m_iSpread;
-	Vector	m_vecSpread;
-	Vector	m_vecTargetPosition;
-	float	m_flTargetDist;
-
-	[[= ks::reflect::Key{ .name = "bias" } ]] float	m_flBias;
-	[[= ks::reflect::Key{ .name = "collisions" } ]] bool	m_bCollide;
-
-	EHANDLE m_hTarget;
-
-	DECLARE_DATADESC();
-};
 
 IMPLEMENT_REFLECT_DATAMAP( CEnvGunfire )
 LINK_ENTITY_TO_CLASS( env_gunfire, CEnvGunfire );
@@ -3777,7 +3321,7 @@ void CEnvGunfire::FireBullet(
 			flDist_aim = ( tr.fraction != 1.0 ) ? ( tr.startpos - tr.endpos ).Length() : 0;
 		}
 
-		lastPlayerHit = dynamic_cast< const CBaseCombatCharacter * >( tr.Ent<CBaseEntity>() );
+		lastPlayerHit = entity_cast<const CBaseCombatCharacter>( tr.Ent<CBaseEntity>() );
 
 		if ( lastPlayerHit )
 		{
@@ -3901,7 +3445,7 @@ void CEnvGunfire::FireBullet(
 		//
 		// 		if ( sv_shoot_dropped_grenades.GetBool() )
 		// 		{
-		// 			CBaseCSGrenade* pWeapon = dynamic_cast<CBaseCSGrenade*>( pEntity );
+		// 			CBaseCSGrenade* pWeapon = entity_cast<CBaseCSGrenade>( pEntity );
 		// 			//Only detonate shot grenades if they have been dropped in the world longer than the grace period.
 		// 			//This prevents shooting at players and they miraculously explode - because you shot their grenade the instant they died
 		// 			if ( pWeapon && gpGlobals->curtime > (pWeapon->m_flDroppedAtTime + sv_shoot_dropped_grenades_grace_time.GetFloat()) )
@@ -4040,7 +3584,7 @@ CEnvQuadraticBeam *CreateQuadraticBeam( const char *pSpriteName, const Vector &s
 	return pBeam;
 }
 
-PRECACHE_REGISTER_BEGIN( GLOBAL, EffectsPrecache )
+PRECACHE_REGISTER_BEGIN( SERVERGLOBAL, EffectsPrecache )
 	PRECACHE( GAMESOUND, "Underwater.BulletImpact" )
 	PRECACHE( GAMESOUND, "FX_RicochetSound.Ricochet" )
 	PRECACHE(GAMESOUND, "FX_RicochetSound.Ricochet_Legacy")
@@ -4050,26 +3594,6 @@ PRECACHE_REGISTER_BEGIN( GLOBAL, EffectsPrecache )
 	PRECACHE_CONDITIONAL( GAMESOUND, "HudChat.Message", gpGlobals->maxClients > 1 )
 PRECACHE_REGISTER_END()
 
-class CEnvViewPunch : public CPointEntity
-{
-public:
-
-	DECLARE_CLASS( CEnvViewPunch, CPointEntity );
-
-	void Spawn_Impl();
-
-	// Input handlers
-	[[= ks::reflect::Input{ .name = "ViewPunch", .type = FIELD_VOID } ]] void InputViewPunch( inputdata_t &inputdata );
-
-private:
-
-	[[= ks::reflect::Key{ .name = "radius" } ]] float m_flRadius;
-	[[= ks::reflect::Key{ .name = "punchangle" } ]] QAngle m_angViewPunch;
-
-	void DoViewPunch();
-
-	DECLARE_DATADESC();
-};
 
 LINK_ENTITY_TO_CLASS( env_viewpunch, CEnvViewPunch );
 
@@ -4126,79 +3650,41 @@ extern int		g_sModelIndexBloodDrop;		// (in combatweapon.cpp) holds the sprite i
 extern int		g_sModelIndexBloodSpray;	// (in combatweapon.cpp) holds the sprite index for splattered blood
 
 //-----------------------------------------------------------------------------
-// Client-server neutral effects interface
+// Purpose: Returning true means don't even call TE func
+// Input  : filter - 
+//			*suppress_host - 
+// Output : static bool
 //-----------------------------------------------------------------------------
-class CEffectsServer : public IEffects
+bool CEffectsServer::SuppressTE( CRecipientFilter& filter )
 {
-public:
-	CEffectsServer();
-	virtual ~CEffectsServer();
-
-	// Members of the IEffect interface
-	virtual void Beam( const Vector &Start, const Vector &End, int nModelIndex, 
-		int nHaloIndex, unsigned char frameStart, unsigned char frameRate,
-		float flLife, unsigned char width, unsigned char endWidth, unsigned char fadeLength, 
-		unsigned char noise, unsigned char red, unsigned char green,
-		unsigned char blue, unsigned char brightness, unsigned char speed);
-	virtual void Smoke( const Vector &origin, int mModel, float flScale, float flFramerate );
-	virtual void Sparks( const Vector &position, int nMagnitude = 1, int nTrailLength = 1, const Vector *pvecDir = nullptr );
-	virtual void Dust( const Vector &pos, const Vector &dir, float size, float speed );
-	virtual void MuzzleFlash( const Vector &origin, const QAngle &angles, float scale, int type );
-	virtual void MetalSparks( const Vector &position, const Vector &direction ); 
-	virtual void EnergySplash( const Vector &position, const Vector &direction, bool bExplosive = false );
-	virtual void Ricochet( const Vector &position, const Vector &direction );
-
-	// FIXME: Should these methods remain in this interface? Or go in some 
-	// other client-server neutral interface?
-	virtual float Time();
-	virtual bool IsServer();
-	virtual void SuppressEffectsSounds( bool bSuppress ) { contract_assert( 0 ); }
-
-private:
-	//-----------------------------------------------------------------------------
-	// Purpose: Returning true means don't even call TE func
-	// Input  : filter - 
-	//			*suppress_host - 
-	// Output : static bool
-	//-----------------------------------------------------------------------------
-	bool SuppressTE( CRecipientFilter& filter )
+	if ( GetSuppressHost() )
 	{
-		if ( GetSuppressHost() )
+		if ( !filter.IgnorePredictionCull() )
 		{
-			if ( !filter.IgnorePredictionCull() )
-			{
-				filter.RemoveRecipient( (CBasePlayer *)GetSuppressHost()  );
-			}
-
-			if ( !filter.GetRecipientCount() )
-			{
-				// Suppress it
-				return true;
-			}
+			filter.RemoveRecipient( (CBasePlayer *)GetSuppressHost()  );
 		}
 
-		// There's at least one recipient
-		return false;
+		if ( !filter.GetRecipientCount() )
+		{
+			// Suppress it
+			return true;
+		}
 	}
-};
+
+	// There's at least one recipient
+	return false;
+}
+
+void CEffectsServer::SuppressEffectsSounds( bool bSuppress )
+{
+	contract_assert( 0 );
+}
 
 //-----------------------------------------------------------------------------
-// Client-server neutral effects interface accessor
+// Client-server neutral effects accessor
 //-----------------------------------------------------------------------------
 static CEffectsServer s_EffectServer;
-static InterfaceReg s_Reg_CEffectsServer_IEffects( side_registry(), []() -> void * { return static_cast<IEffects *>( &s_EffectServer ); }, IEFFECTS_INTERFACE_VERSION );;
-IEffects *g_pEffects = &s_EffectServer;
-
-//-----------------------------------------------------------------------------
-// constructor, destructor
-//-----------------------------------------------------------------------------
-CEffectsServer::CEffectsServer()
-{
-}
-
-CEffectsServer::~CEffectsServer()
-{
-}
+CEffectsServer *g_pEffects = &s_EffectServer;
 
 //-----------------------------------------------------------------------------
 // Generates a beam
@@ -4467,7 +3953,7 @@ void CEntityDissolve::Spawn_Impl()
 
 	if ( (m_nDissolveType == ENTITY_DISSOLVE_ELECTRICAL) || (m_nDissolveType == ENTITY_DISSOLVE_ELECTRICAL_LIGHT) )
 	{
-		if ( dynamic_cast< CRagdollProp* >( GetMoveParent() ) )
+		if ( entity_cast<CRagdollProp>( GetMoveParent() ) )
 		{
 			SetContextThink( &CEntityDissolve::ElectrocuteThink, gpGlobals->curtime + 0.01f, s_pElectroThinkContext );
 		}
@@ -4599,7 +4085,7 @@ CEntityDissolve *CEntityDissolve::Create( CBaseEntity *pTarget, CBaseEntity *pSo
 	// Look for other boogies on the ragdoll + kill them
 	for ( CBaseEntity *pChild = pSource->FirstMoveChild(); pChild; pChild = pChild->NextMovePeer() )
 	{
-		CEntityDissolve *pDissolve = dynamic_cast<CEntityDissolve*>(pChild);
+		CEntityDissolve *pDissolve = entity_cast<CEntityDissolve>(pChild);
 		if ( !pDissolve )
 			continue;
 
@@ -4691,7 +4177,7 @@ void CEntityDissolve::DissolveThink( void )
 //-----------------------------------------------------------------------------
 void CEntityDissolve::ElectrocuteThink( void )
 {
-	CRagdollProp *pRagdoll = dynamic_cast< CRagdollProp* >( GetMoveParent() );
+	CRagdollProp *pRagdoll = entity_cast<CRagdollProp>( GetMoveParent() );
 	if ( !pRagdoll )
 		return;
 
@@ -4728,7 +4214,7 @@ using namespace ::ks::reflect;
 IMPLEMENT_REFLECT_SERVERCLASS( CEntityFlame, DT_EntityFlame )
 
 LINK_ENTITY_TO_CLASS( entityflame, CEntityFlame );
-PRECACHE_REGISTER(entityflame);
+PRECACHE_REGISTER( SERVERGLOBAL, entityflame );
 
 //-----------------------------------------------------------------------------
 // Purpose: 
@@ -4960,18 +4446,6 @@ void CEntityFlame::FlameThink( void )
 //-----------------------------------------------------------------------------
 // Igniter
 //-----------------------------------------------------------------------------
-class CEnvEntityIgniter : public CBaseEntity 
-{
-public:
-	DECLARE_CLASS( CEnvEntityIgniter, CBaseEntity );
-	DECLARE_DATADESC();
-
-	void Precache_Impl();
-
-protected:
-	[[= ks::reflect::Input{ .name = "Ignite", .type = FIELD_VOID } ]] void InputIgnite( inputdata_t &inputdata );
-	[[= ks::reflect::Key{ .name = "lifetime" } ]] float m_flLifetime;
-};
 
 IMPLEMENT_REFLECT_DATAMAP( CEnvEntityIgniter )
 
@@ -5041,7 +4515,7 @@ IMPLEMENT_REFLECT_DATAMAP( CEntityFreezing )
 IMPLEMENT_REFLECT_SERVERCLASS( CEntityFreezing, DT_EntityFreezing )
 
 LINK_ENTITY_TO_CLASS( env_entity_freezing, CEntityFreezing );
-PRECACHE_REGISTER( env_entity_freezing );
+PRECACHE_REGISTER( SERVERGLOBAL, env_entity_freezing );
 
 //-----------------------------------------------------------------------------
 // Precache
@@ -5180,7 +4654,7 @@ CEntityParticleTrail *CEntityParticleTrail::Create( CBaseEntity *pTarget, const 
 	for ( CBaseEntity *pChild = pTarget->FirstMoveChild(); pChild; pChild = pNext )
 	{
 		pNext = pChild->NextMovePeer();
-		pTrail = dynamic_cast<CEntityParticleTrail*>(pChild);
+		pTrail = entity_cast<CEntityParticleTrail>(pChild);
 		if ( pTrail && (pTrail->m_iMaterialName == iMaterialName) )
 		{
 			// Prevent destruction if it re-enters the field
@@ -5302,7 +4776,7 @@ void CEntityParticleTrail::Destroy( CBaseEntity *pTarget, const EntityParticleTr
 	for ( CBaseEntity *pChild = pTarget->FirstMoveChild(); pChild; pChild = pNext )
 	{
 		pNext = pChild->NextMovePeer();
-		CEntityParticleTrail *pTrail = dynamic_cast<CEntityParticleTrail*>(pChild);
+		CEntityParticleTrail *pTrail = entity_cast<CEntityParticleTrail>(pChild);
 		if ( !pTrail || (pTrail->m_iMaterialName != iMaterialName) )
 			continue;
 
@@ -5347,8 +4821,6 @@ IMPLEMENT_REFLECT_TABLE( EntityParticleTrailInfo_t, DT_EntityParticleTrailInfo )
 
 class CBaseEntity;
 class CBasePlayer;
-class IEntityFindFilter;
-class IEntityListener;
 struct notify_system_event_params_t;
 struct touchlink_t;
 
@@ -5361,94 +4833,8 @@ static std::vector< IServerNetworkable* > g_DeleteList;
 CGlobalEntityList gEntList;
 CBaseEntityList *g_pEntityList = &gEntList;
 
-class CAimTargetManager : public IEntityListener
-{
-public:
-	// Called by CEntityListSystem
-	void LevelInitPreEntity() 
-	{ 
-		gEntList.AddListenerEntity( this );
-		Clear(); 
-	}
-	void LevelShutdownPostEntity()
-	{
-		gEntList.RemoveListenerEntity( this );
-		Clear();
-	}
 
-	void Clear() 
-	{ 
-		m_targetList.clear(); m_targetList.shrink_to_fit(); 
-	}
-
-	void ForceRepopulateList()
-	{
-		Clear();
-
-		CBaseEntity *pEnt = gEntList.FirstEnt();
-
-		while( pEnt )
-		{
-			if( ShouldAddEntity(pEnt) )
-				AddEntity(pEnt);
-
-			pEnt = gEntList.NextEnt( pEnt );
-		}
-	}
-	
-	bool ShouldAddEntity( CBaseEntity *pEntity )
-	{
-		return ((pEntity->GetFlags() & FL_AIMTARGET) != 0);
-	}
-
-	// IEntityListener
-	virtual void OnEntityCreated( CBaseEntity *pEntity ) {}
-	virtual void OnEntitySpawned( CBaseEntity *pEntity )
-	{
-		if ( ShouldAddEntity( pEntity ) )
-		{
-			RemoveEntity( pEntity );
-			AddEntity( pEntity );
-		}
-	}
-	virtual void OnEntityDeleted( CBaseEntity *pEntity )
-	{
-		if ( !(pEntity->GetFlags() & FL_AIMTARGET) )
-			return;
-		RemoveEntity(pEntity);
-	}
-	void AddEntity( CBaseEntity *pEntity )
-	{
-		if ( pEntity->IsMarkedForDeletion() )
-			return;
-		m_targetList.push_back( pEntity );
-	}
-	void RemoveEntity( CBaseEntity *pEntity )
-	{
-		int index = ks::find_index( m_targetList, pEntity );
-		if ( ks::is_valid_index( m_targetList, index ) )
-		{
-			ks::swap_remove( m_targetList, index );
-		}
-	}
-
-	int ListCount() { return std::ssize( m_targetList ); }
-	int ListCopy( CBaseEntity *pList[], int listMax )
-	{
-		int count = std::min(listMax, ListCount() );
-		std::memcpy( pList, m_targetList.data(), sizeof(CBaseEntity *) * count );
-		return count;
-	}
-	CBaseEntity *ListElement( int iIndex )
-	{
-		return m_targetList[iIndex];
-	}
-
-private:
-	std::vector< CBaseEntity * >	m_targetList;
-};
-
-static CAimTargetManager g_AimManager;
+CAimTargetManager g_AimManager;
 
 int AimTarget_ListCount()
 {
@@ -5471,141 +4857,6 @@ void AimTarget_ForceRepopulateList()
 // NOTE: This is usually a small subset of the global entity list, so it's
 // an optimization to maintain this list incrementally rather than polling each
 // frame.
-struct simthinkentry_t
-{
-	unsigned short	entEntry;
-	unsigned short	unused0;
-	int				nextThinkTick;
-};
-class CSimThinkManager : public IEntityListener
-{
-public:
-	CSimThinkManager()
-	{
-		Clear();
-	}
-	void Clear()
-	{
-		m_simThinkList.clear(); m_simThinkList.shrink_to_fit();
-		for ( int i = 0; i < std::size( m_entinfoIndex ); i++ )
-		{
-			m_entinfoIndex[i] = 0xFFFF;
-		}
-	}
-	void LevelInitPreEntity()
-	{
-		gEntList.AddListenerEntity( this );
-	}
-
-	void LevelShutdownPostEntity()
-	{
-		gEntList.RemoveListenerEntity( this );
-		Clear();
-	}
-
-	void OnEntityCreated( CBaseEntity *pEntity )
-	{
-	}
-	void OnEntityDeleted( CBaseEntity *pEntity )
-	{
-		RemoveEntinfoIndex( pEntity->GetRefEHandle().GetEntryIndex() );
-	}
-
-	void RemoveEntinfoIndex( int index )
-	{
-		int listHandle = m_entinfoIndex[index];
-		// If this guy is in the active list, remove him
-		if ( listHandle != 0xFFFF )
-		{
-			contract_assert( m_simThinkList[listHandle].entEntry == index );
-			ks::swap_remove( m_simThinkList, listHandle );
-			m_entinfoIndex[index] = 0xFFFF;
-			
-			// fast remove shifted someone, update that someone
-			if ( listHandle < std::ssize( m_simThinkList ) )
-			{
-				m_entinfoIndex[m_simThinkList[listHandle].entEntry] = listHandle;
-			}
-		}
-	}
-	int ListCount()
-	{
-		return std::ssize( m_simThinkList );
-	}
-
-	int ListCopy( CBaseEntity *pList[], int listMax )
-	{
-		int count = std::min(listMax, ListCount());
-		int out = 0;
-		for ( int i = 0; i < count; i++ )
-		{
-			// only copy out entities that will simulate or think this frame
-			if ( m_simThinkList[i].nextThinkTick <= gpGlobals->tickcount )
-			{
-				contract_assert( m_simThinkList[i].nextThinkTick>=0 );
-				int entinfoIndex = m_simThinkList[i].entEntry;
-				const CEntInfo *pInfo = gEntList.GetEntInfoPtrByIndex( entinfoIndex );
-				if ( !pInfo->m_pEntity )
-					continue;
-				pList[out] = (CBaseEntity *)pInfo->m_pEntity;
-				contract_assert( m_simThinkList[i].nextThinkTick==0 || pList[out]->GetFirstThinkTick()==m_simThinkList[i].nextThinkTick );
-				out++;
-			}
-		}
-
-		return out;
-	}
-
-	void EntityChanged( CBaseEntity *pEntity )
-	{
-		// might change after deletion, don't put back into the list
-		if ( pEntity->IsMarkedForDeletion() )
-			return;
-		
-		const CBaseHandle &eh = pEntity->GetRefEHandle();
-		if ( !eh.IsValid() )
-			return;
-
-		int index = eh.GetEntryIndex();
-		if ( pEntity->IsEFlagSet( EFL_NO_THINK_FUNCTION ) && pEntity->IsEFlagSet( EFL_NO_GAME_PHYSICS_SIMULATION ) )
-		{
-			RemoveEntinfoIndex( index );
-		}
-		else
-		{
-			// already in the list? (had think or sim last time, now has both - or had both last time, now just one)
-			if ( m_entinfoIndex[index] == 0xFFFF )
-			{
-				m_entinfoIndex[index] = std::ssize( m_simThinkList ); m_simThinkList.emplace_back();
-				m_simThinkList[m_entinfoIndex[index]].entEntry = (unsigned short)index;
-				m_simThinkList[m_entinfoIndex[index]].nextThinkTick = 0;
-				if ( pEntity->IsEFlagSet(EFL_NO_GAME_PHYSICS_SIMULATION) )
-				{
-					m_simThinkList[m_entinfoIndex[index]].nextThinkTick = pEntity->GetFirstThinkTick();
-					contract_assert( m_simThinkList[m_entinfoIndex[index]].nextThinkTick>=0 );
-				}
-			}
-			else
-			{
-				contract_assert( m_simThinkList[m_entinfoIndex[index]].entEntry == index );
-				// updating existing entry - if no sim, reset think time
-				if ( pEntity->IsEFlagSet(EFL_NO_GAME_PHYSICS_SIMULATION) )
-				{
-					m_simThinkList[m_entinfoIndex[index]].nextThinkTick = pEntity->GetFirstThinkTick();
-					contract_assert( m_simThinkList[m_entinfoIndex[index]].nextThinkTick>=0 );
-				}
-				else
-				{
-					m_simThinkList[m_entinfoIndex[index]].nextThinkTick = 0;
-				}
-			}
-		}
-	}
-
-private:
-	unsigned short m_entinfoIndex[NUM_ENT_ENTRIES];
-	std::vector< simthinkentry_t >	m_simThinkList;
-};
 
 CSimThinkManager g_SimThinkManager;
 
@@ -5625,39 +4876,12 @@ void SimThink_EntityChanged( CBaseEntity *pEntity )
 }
 
 // This manages a list of entities queued up to receive PostClientMessages callbacks
-class CPostClientMessageManager
-{
-public:
-	void LevelShutdownPostEntity()
-	{
-		m_list.clear(); m_list.shrink_to_fit();
-	}
-	void AddEntity( CBaseEntity *pEntity )
-	{
-		m_list.push_back( (unsigned short)pEntity->GetRefEHandle().GetEntryIndex() );
-	}
-	void PostClientMessagesSent()
-	{
-		for ( int i = std::ssize( m_list )-1; i >= 0; --i )
-		{
-			CBaseEntity *pEntity = (CBaseEntity *)gEntList.GetEntInfoPtrByIndex( m_list[i] )->m_pEntity;
 
-			if ( pEntity )
-			{
-				pEntity->PostClientMessagesSent();
-			}
-		}
-		m_list.clear();
-	}
-private:
-	// UNDONE: Need to use ehandles instead?
-	std::vector< unsigned short >	m_list;
-};
+CPostClientMessageManager g_PostClientManager;
 
-static CPostClientMessageManager g_PostClientManager;
-
-static CBaseEntityClassList *s_pClassLists = nullptr;
-CBaseEntityClassList::CBaseEntityClassList()
+CBaseEntityClassList *s_pClassLists = nullptr;
+CBaseEntityClassList::CBaseEntityClassList( void ( *pfnLevelShutdownPostEntity )() )
+	: m_pfnLevelShutdownPostEntity( pfnLevelShutdownPostEntity )
 {
 	m_pNextClassList = s_pClassLists;
 	s_pClassLists = this;
@@ -5744,19 +4968,21 @@ int CGlobalEntityList::ResetDeleteList( void )
 }
 
 	// add a class that gets notified of entity events
-void CGlobalEntityList::AddListenerEntity( IEntityListener *pListener )
+void CGlobalEntityList::RegisterEntityListener( const EntityListener_t &listener )
 {
-	if ( ks::find_index( m_entityListeners, pListener ) >= 0 )
+	if ( std::ranges::find( m_entityListeners, listener.pListener, &EntityListener_t::pListener ) != m_entityListeners.end() )
 	{
 		contract_assert( false && "Can't add listeners multiple times\n" );
 		return;
 	}
-	m_entityListeners.push_back( pListener );
+	m_entityListeners.push_back( listener );
 }
 
-void CGlobalEntityList::RemoveListenerEntity( IEntityListener *pListener )
+void CGlobalEntityList::UnregisterEntityListener( void *pListener )
 {
-	ks::erase_first( m_entityListeners, pListener );
+	auto it = std::ranges::find( m_entityListeners, pListener, &EntityListener_t::pListener );
+	if ( it != m_entityListeners.end() )
+		m_entityListeners.erase( it );
 }
 
 void CGlobalEntityList::Clear( void )
@@ -5992,7 +5218,7 @@ CBaseEntity *CGlobalEntityList::FindEntityProcedural( const char *szName, CBaseE
 //			pActivator - Activator entity if this was called from an input
 //				handler or Use handler.
 //-----------------------------------------------------------------------------
-CBaseEntity *CGlobalEntityList::FindEntityByName( CBaseEntity *pStartEntity, const char *szName, CBaseEntity *pSearchingEntity, CBaseEntity *pActivator, CBaseEntity *pCaller, IEntityFindFilter *pFilter )
+CBaseEntity *CGlobalEntityList::FindEntityByName( CBaseEntity *pStartEntity, const char *szName, CBaseEntity *pSearchingEntity, CBaseEntity *pActivator, CBaseEntity *pCaller, EntityFindFilterRef pFilter )
 {
 	if ( !szName || szName[0] == 0 )
 		return nullptr;
@@ -6024,7 +5250,7 @@ CBaseEntity *CGlobalEntityList::FindEntityByName( CBaseEntity *pStartEntity, con
 
 		if ( EntityNamesMatch( szName, pInfo->m_iName ) )
 		{
-			if ( pFilter && !pFilter->ShouldFindEntity(ent) )
+			if ( pFilter && !pFilter.ShouldFindEntity(ent) )
 				continue;
 
 			return ent;
@@ -6634,14 +5860,19 @@ void CGlobalEntityList::OnAddEntity( IHandleEntity *pEnt, CBaseHandle handle )
 	// If it's a CBaseEntity, notify the listeners.
 	CBaseEntity *pBaseEnt = EntityCast<CBaseEntity>( static_cast<IServerUnknown*>(pEnt)->GetBaseEntity() );
 	if ( pBaseEnt->edict() )
+	{
 		m_iNumEdicts++;
+		pBaseEnt->edict()->m_NetworkSerialNumber = ( pBaseEnt->GetRefEHandle().GetSerialNumber() & (1 << NUM_NETWORKED_EHANDLE_SERIAL_NUMBER_BITS) - 1 );
+	}
 	
 	// NOTE: Must be a CBaseEntity on server
 	contract_assert( pBaseEnt );
 	//DevMsg(2,"Created %s\n", pBaseEnt->GetClassname() );
 	for ( i = std::ssize( m_entityListeners )-1; i >= 0; i-- )
 	{
-		m_entityListeners[i]->OnEntityCreated( pBaseEnt );
+		const EntityListener_t listener = m_entityListeners[i]; // a handler may remove its listener
+		if ( listener.pfnCreated )
+			listener.pfnCreated( listener.pListener, pBaseEnt );
 	}
 }
 
@@ -6665,7 +5896,10 @@ void CGlobalEntityList::OnRemoveEntity( IHandleEntity *pEnt, CBaseHandle handle 
 
 	CBaseEntity *pBaseEnt = EntityCast<CBaseEntity>( static_cast<IServerUnknown*>(pEnt)->GetBaseEntity() );
 	if ( pBaseEnt->edict() )
+	{
 		m_iNumEdicts--;
+		pBaseEnt->edict()->m_NetworkSerialNumber = ( pBaseEnt->GetRefEHandle().GetSerialNumber() & (1 << NUM_NETWORKED_EHANDLE_SERIAL_NUMBER_BITS) - 1 );
+	}
 
 	m_iNumEnts--;
 }
@@ -6694,7 +5928,9 @@ void CGlobalEntityList::NotifyCreateEntity( CBaseEntity *pEnt )
 	//DevMsg(2,"Deleted %s\n", pBaseEnt->GetClassname() );
 	for ( int i = std::ssize( m_entityListeners )-1; i >= 0; i-- )
 	{
-		m_entityListeners[i]->OnEntityCreated( pEnt );
+		const EntityListener_t listener = m_entityListeners[i]; // a handler may remove its listener
+		if ( listener.pfnCreated )
+			listener.pfnCreated( listener.pListener, pEnt );
 	}
 }
 
@@ -6706,7 +5942,9 @@ void CGlobalEntityList::NotifySpawn( CBaseEntity *pEnt )
 	//DevMsg(2,"Deleted %s\n", pBaseEnt->GetClassname() );
 	for ( int i = std::ssize( m_entityListeners )-1; i >= 0; i-- )
 	{
-		m_entityListeners[i]->OnEntitySpawned( pEnt );
+		const EntityListener_t listener = m_entityListeners[i]; // a handler may remove its listener
+		if ( listener.pfnSpawned )
+			listener.pfnSpawned( listener.pListener, pEnt );
 	}
 }
 
@@ -6721,7 +5959,9 @@ void CGlobalEntityList::NotifyRemoveEntity( CBaseEntity *pBaseEnt )
 	//DevMsg(2,"Deleted %s\n", pBaseEnt->GetClassname() );
 	for ( int i = std::ssize( m_entityListeners )-1; i >= 0; i-- )
 	{
-		m_entityListeners[i]->OnEntityDeleted( pBaseEnt );
+		const EntityListener_t listener = m_entityListeners[i]; // a handler may remove its listener
+		if ( listener.pfnDeleted )
+			listener.pfnDeleted( listener.pListener, pBaseEnt );
 	}
 
 	if ( pBaseEnt->m_ppListByClassHead )
@@ -6755,32 +5995,6 @@ void CGlobalEntityList::NotifyRemoveEntity( CBaseEntity *pBaseEnt )
 // 
 // Allows entities to get events fired when another entity changes
 //-----------------------------------------------------------------------------
-struct entitynotify_t
-{
-	CBaseEntity	*pNotify;
-	CBaseEntity	*pWatched;
-};
-class CNotifyList : public INotify, public IEntityListener
-{
-public:
-	// INotify
-	void AddEntity( CBaseEntity *pNotify, CBaseEntity *pWatched );
-	void RemoveEntity( CBaseEntity *pNotify, CBaseEntity *pWatched );
-	void ReportNamedEvent( CBaseEntity *pEntity, const char *pEventName );
-	void ClearEntity( CBaseEntity *pNotify );
-	void ReportSystemEvent( CBaseEntity *pEntity, notify_system_event_t eventType, const notify_system_event_params_t &params );
-
-	// IEntityListener
-	virtual void OnEntityCreated( CBaseEntity *pEntity );
-	virtual void OnEntityDeleted( CBaseEntity *pEntity );
-
-	// Called from CEntityListSystem
-	void LevelInitPreEntity();
-	void LevelShutdownPreEntity();
-
-private:
-	std::vector< entitynotify_t >	m_notifyList;
-};
 
 void CNotifyList::AddEntity( CBaseEntity *pNotify, CBaseEntity *pWatched )
 {
@@ -6867,61 +6081,11 @@ void CNotifyList::ReportSystemEvent( CBaseEntity *pEntity, notify_system_event_t
 	}
 }
 
-static CNotifyList g_NotifyList;
-INotify *g_pNotify = &g_NotifyList;
+CNotifyList g_NotifyList;
+CNotifyList *g_pNotify = &g_NotifyList;
 
-class CEntityTouchManager : public IEntityListener
-{
-public:
-	// called by CEntityListSystem
-	void LevelInitPreEntity() 
-	{ 
-		gEntList.AddListenerEntity( this );
-		Clear(); 
-	}
-	void LevelShutdownPostEntity() 
-	{ 
-		gEntList.RemoveListenerEntity( this );
-		Clear(); 
-	}
-	void FrameUpdatePostEntityThink();
 
-	void Clear()
-	{
-		m_updateList.clear(); m_updateList.shrink_to_fit();
-	}
-	
-	// IEntityListener
-	virtual void OnEntityCreated( CBaseEntity *pEntity ) {}
-	virtual void OnEntityDeleted( CBaseEntity *pEntity )
-	{
-		if ( !pEntity->GetCheckUntouch() )
-			return;
-		int index = ks::find_index( m_updateList, pEntity );
-		if ( ks::is_valid_index( m_updateList, index ) )
-		{
-			ks::swap_remove( m_updateList, index );
-		}
-	}
-	void AddEntity( CBaseEntity *pEntity )
-	{
-		if ( pEntity->IsMarkedForDeletion() )
-			return;
-
-		contract_assert( !ks::is_valid_index( m_updateList, ks::find_index( m_updateList, pEntity ) ) );
-		m_updateList.push_back( pEntity );
-	}
-
-	void RemoveEntity( CBaseEntity *pEntity )
-	{
-		ks::swap_erase_first( m_updateList, pEntity );
-	}
-
-private:
-	std::vector< CBaseEntity * >	m_updateList;
-};
-
-static CEntityTouchManager g_TouchManager;
+CEntityTouchManager g_TouchManager;
 
 void EntityTouch_Add( CBaseEntity *pEntity )
 {
@@ -6960,109 +6124,10 @@ void CEntityTouchManager::FrameUpdatePostEntityThink()
 	}
 }
 
-class CRespawnEntitiesFilter : public IMapEntityFilter
-{
-public:
-	virtual bool ShouldCreateEntity( const char *pClassname )
-	{
-		// Create everything but the world
-		return V_stricmp( pClassname, "worldspawn" ) != 0;
-	}
-
-	virtual CBaseEntity* CreateNextEntity( const char *pClassname )
-	{
-		return CreateEntityByName( pClassname );
-	}
-};
 
 // One hook to rule them all...
 // Since most of the little list managers in here only need one or two of the game
 // system callbacks, this hook is a game system that passes them the appropriate callbacks
-class CEntityListSystem : public CAutoGameSystemPerFrame
-{
-public:
-	CEntityListSystem( char const *name ) : CAutoGameSystemPerFrame( name )
-	{
-		m_bRespawnAllEntities = false;
-	}
-	void LevelInitPreEntity()
-	{
-		g_NotifyList.LevelInitPreEntity();
-		g_TouchManager.LevelInitPreEntity();
-		g_AimManager.LevelInitPreEntity();
-		g_SimThinkManager.LevelInitPreEntity();
-	}
-	void LevelShutdownPreEntity()
-	{
-		g_NotifyList.LevelShutdownPreEntity();
-	}
-	void LevelShutdownPostEntity()
-	{
-		g_TouchManager.LevelShutdownPostEntity();
-		g_AimManager.LevelShutdownPostEntity();
-		g_PostClientManager.LevelShutdownPostEntity();
-		g_SimThinkManager.LevelShutdownPostEntity();
-		CBaseEntityClassList *pClassList = s_pClassLists;
-		while ( pClassList )
-		{
-			pClassList->LevelShutdownPostEntity();
-			pClassList = pClassList->m_pNextClassList;
-		}
-	}
-
-	void FrameUpdatePostEntityThink()
-	{
-		g_TouchManager.FrameUpdatePostEntityThink();
-
-		if ( m_bRespawnAllEntities )
-		{
-			m_bRespawnAllEntities = false;
-
-			// Don't change globalstate owing to deletion here
-			GlobalEntity_EnableStateUpdates( false );
-
-			// Remove all entities
-			int nPlayerIndex = -1;
-			CBaseEntity *pEnt = gEntList.FirstEnt();
-			while ( pEnt )
-			{
-				CBaseEntity *pNextEnt = gEntList.NextEnt( pEnt );
-				if ( pEnt->IsPlayer() )
-				{
-					nPlayerIndex = pEnt->entindex();
-				}
-				if ( !pEnt->IsEFlagSet( EFL_KEEP_ON_RECREATE_ENTITIES ) )
-				{
-					UTIL_Remove( pEnt );
-				}
-				pEnt = pNextEnt;
-			}
-			
-			gEntList.CleanupDeleteList();
-
-			GlobalEntity_EnableStateUpdates( true );
-
-			// Allows us to immediately re-use the edict indices we just freed to avoid edict overflow
-			engine->AllowImmediateEdictReuse();
-
-			CRespawnEntitiesFilter filter;
-			MapEntity_ParseAllEntities( engine->GetMapEntitiesString(), &filter, true );
-
-			// Allocate a CBasePlayer for pev, and call spawn
-			if ( nPlayerIndex >= 0 )
-			{
-				edict_t *pEdict = INDEXENT( nPlayerIndex );
-				ClientPutInServer( pEdict, "unnamed" );
-				ClientActive( pEdict, false );
-
-				CBasePlayer *pPlayer = ( CBasePlayer * )CBaseEntity::Instance( pEdict );
-				SceneManager_ClientActive( pPlayer );
-			}
-		}
-	}
-
-	bool m_bRespawnAllEntities;
-};
 
 static CEntityListSystem g_EntityListSystem( "CEntityListSystem" );
 
@@ -7414,7 +6479,7 @@ CBaseEntityList::~CBaseEntityList()
 	while ( pList )
 	{
 		CEntInfo *pNext = pList->m_pNext;
-		RemoveEntityAtSlot( GetEntInfoIndex( pList ) );
+		RemoveEntityAtSlot( GetEntInfoIndex( pList ), false );
 		pList = pNext;
 	}
 }
@@ -7471,12 +6536,12 @@ CBaseHandle CBaseEntityList::AddEntityAtSlot( IHandleEntity *pEnt, int iSlot, in
 	// Tell the entity to store its handle.
 	pEnt->SetRefEHandle( retVal );
 
-	// Notify any derived class.
-	OnAddEntity( pEnt, retVal );
+	// Notify the derived class (CGlobalEntityList is the only one).
+	static_cast< CGlobalEntityList * >( this )->OnAddEntity( pEnt, retVal );
 	return retVal;
 }
 
-void CBaseEntityList::RemoveEntityAtSlot( int iSlot )
+void CBaseEntityList::RemoveEntityAtSlot( int iSlot, bool notify )
 {
 	contract_assert( iSlot >= 0 && iSlot < NUM_ENT_ENTRIES );
 
@@ -7486,8 +6551,9 @@ void CBaseEntityList::RemoveEntityAtSlot( int iSlot )
 	{
 		pInfo->m_pEntity->SetRefEHandle( INVALID_EHANDLE );
 
-		// Notify the derived class that we're about to remove this entity.
-		OnRemoveEntity( pInfo->m_pEntity, CBaseHandle( iSlot, pInfo->m_SerialNumber ) );
+		// Notify the derived class (CGlobalEntityList is the only one) that we're about to remove this entity.
+		if ( notify )
+			static_cast< CGlobalEntityList * >( this )->OnRemoveEntity( pInfo->m_pEntity, CBaseHandle( iSlot, pInfo->m_SerialNumber ) );
 
 		// Increment the serial # so ehandles go invalid.
 		pInfo->m_pEntity = nullptr;
@@ -7501,14 +6567,6 @@ void CBaseEntityList::RemoveEntityAtSlot( int iSlot )
 			m_freeNonNetworkableList.AddToTail( pInfo );
 		}
 	}
-}
-
-void CBaseEntityList::OnAddEntity( IHandleEntity *pEnt, CBaseHandle handle )
-{
-}
-
-void CBaseEntityList::OnRemoveEntity( IHandleEntity *pEnt, CBaseHandle handle )
-{
 }
 
 int CBaseEntityList::GetEntInfoIndex( const CEntInfo *pEntInfo ) const
@@ -7610,3 +6668,50 @@ void CBaseEntityList::ForceEntSerialNumber( int iEntIndex, int iSerialNumber )
 {
 	m_EntPtrArray[iEntIndex].m_SerialNumber = iSerialNumber;
 }
+
+
+CRotDoor::~CRotDoor() = default;
+CDynamicLight::~CDynamicLight() = default;
+CBubbling::~CBubbling() = default;
+CEnvTracer::~CEnvTracer() = default;
+CGibShooter::~CGibShooter() = default;
+CEnvShooter::~CEnvShooter() = default;
+CRotorWashShooter::~CRotorWashShooter() = default;
+CTestEffect::~CTestEffect() = default;
+CBlood::~CBlood() = default;
+CEnvFunnel::~CEnvFunnel() = default;
+CEnvBeverage::~CEnvBeverage() = default;
+CItemSoda::~CItemSoda() = default;
+CPrecipitation::~CPrecipitation() = default;
+CPrecipitationBlocker::~CPrecipitationBlocker() = default;
+CEnvWind::~CEnvWind() = default;
+CEmbers::~CEmbers() = default;
+CPhysicsWire::~CPhysicsWire() = default;
+CEnvMuzzleFlash::~CEnvMuzzleFlash() = default;
+CEnvSplash::~CEnvSplash() = default;
+CEnvGunfire::~CEnvGunfire() = default;
+CEnvViewPunch::~CEnvViewPunch() = default;
+CEnvEntityIgniter::~CEnvEntityIgniter() = default;
+
+CEntityListSystem::~CEntityListSystem() = default;
+
+
+CAimTargetManager::~CAimTargetManager() = default;
+CSimThinkManager::~CSimThinkManager() = default;
+CPostClientMessageManager::~CPostClientMessageManager() = default;
+CNotifyList::~CNotifyList() = default;
+CEntityTouchManager::~CEntityTouchManager() = default;
+
+CEntityListSystem::CEntityListSystem( char const *name) : CAutoGameSystemPerFrame( name )
+{
+	m_kind = GameSystemKindIds::kind_of< CEntityListSystem >;
+		m_bRespawnAllEntities = false;
+	
+}
+
+// the former virtuals of CGibShooter, dispatched over the entity kinds (entity_kinds.cppm)
+auto CGibShooter::CreateGib(  ) -> CGib *
+{
+	return EntityKinds::dispatch< ^^CGibShooter::CreateGib_Impl >( this, m_kind );
+}
+

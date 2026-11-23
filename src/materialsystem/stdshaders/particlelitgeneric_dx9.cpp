@@ -3,6 +3,7 @@
 
 #include "BaseVSShader.h"
 #include "particlelitgeneric_dx9_helper.h"
+#include "shader_classes.h"
 
 BEGIN_VS_SHADER( ParticleLitGeneric_DX9, 
 				"Help for ParticleLitGeneric_DX9" )
@@ -12,7 +13,7 @@ BEGIN_VS_SHADER( ParticleLitGeneric_DX9,
 		SHADER_PARAM( BUMPTRANSFORM, SHADER_PARAM_TYPE_MATRIX, "center .5 .5 scale 1 1 rotate 0 translate 0 0", "$bumpmap texcoord transform" )
 	END_SHADER_PARAMS
 
-	void SetupVars( ParticleLitGeneric_DX9_Vars_t& info )
+	void CShader::SetupVars( ParticleLitGeneric_DX9_Vars_t& info )
 	{
 		info.m_nBaseTexture = BASETEXTURE;
 		info.m_nBaseTextureFrame = FRAME;

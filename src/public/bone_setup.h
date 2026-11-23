@@ -14,17 +14,7 @@ import ks.tier1.datamanager;
 class CBoneToWorld;
 class CIKContext;
 class CBoneAccessor;
-class IPoseDebugger;
-
-
-// This provides access to networked arrays, so if this code actually changes a value, 
-// the entity is marked as changed.
-class IParameterAccess
-{
-public:
-	virtual float GetParameter( int iParam ) = 0;
-	virtual void SetParameter( int iParam, float flValue ) = 0;
-};
+#include "posedebugger.h"
 
 
 
@@ -65,7 +55,7 @@ class CBoneSetup;
 class IBoneSetup
 {
 public:
-	IBoneSetup( const CStudioHdr *pStudioHdr, int boneMask, const float poseParameter[], IPoseDebugger *pPoseDebugger = nullptr );
+	IBoneSetup( const CStudioHdr *pStudioHdr, int boneMask, const float poseParameter[], IPoseDebugger pPoseDebugger = {} );
 	~IBoneSetup( void );
 	void InitPose( BoneVector pos[], BoneQuaternionAligned q[] );
 	void AccumulatePose( BoneVector pos[], BoneQuaternion q[], int sequence, float cycle, float flWeight, float flTime, CIKContext *pIKContext );

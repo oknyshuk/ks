@@ -8,7 +8,6 @@ import ks.core.platform;
 import ks.core.random;
 import ks.core.vprof;
 import ks.platform;
-import ks.simd;
 import ks.tier1.convar;
 import ks.tier1.iconvar;
 import ks.tier1.strtools;

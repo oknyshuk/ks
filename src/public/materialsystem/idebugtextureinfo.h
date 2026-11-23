@@ -2,7 +2,6 @@
 // SPDX-License-Identifier: LicenseRef-Valve-Source-1-SDK
 // Copyright (c) 1996-2005 Valve Corporation
 import ks.platform;
-import ks.simd;
 import ks.tier1.interfaces;
 import ks.tier1.keyvalues;
 
@@ -13,6 +12,10 @@ import ks.tier1.keyvalues;
 
 class IDebugTextureInfo
 {
+protected:
+	// Only the backend object of this program derives from it (and its members downcast to that object).
+	IDebugTextureInfo() = default;
+
 public:
 	
 	// Use this to turn on the mode where it builds the debug texture list.

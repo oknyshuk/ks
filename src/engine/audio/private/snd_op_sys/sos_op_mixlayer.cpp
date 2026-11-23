@@ -7,7 +7,6 @@ import std;
 import ks.core.color;
 import ks.core.logging;
 import ks.platform;
-import ks.simd;
 import ks.tier1.keyvalues;
 import ks.tier1.strtools;
 
@@ -22,6 +21,7 @@ import ks.tier1.strtools;
 #include "audio/private/posix_stubs.h"
 
 #include "sos_op_mixlayer.h"
+#include "sos_op_kinds.h"
 
 // #include "cdll_engine_int.h"
 
@@ -36,7 +36,7 @@ SOS_BEGIN_OPERATOR_CONSTRUCTOR( CSosOperatorMixLayer, "sys_mixlayer" )
 SOS_REGISTER_INPUT_FLOAT( CSosOperatorMixLayer, m_flInput, SO_SINGLE, "input" )
 SOS_END_OPERATOR_CONSTRUCTOR( CSosOperatorMixLayer, "sys_mixlayer"  )
 
-void CSosOperatorMixLayer::SetDefaults( void *pVoidMem ) const
+void CSosOperatorMixLayer::SetDefaults_Impl( void *pVoidMem ) const
 {
 	CSosOperatorMixLayer_t *pStructMem = (CSosOperatorMixLayer_t *)pVoidMem;
 
@@ -47,7 +47,7 @@ void CSosOperatorMixLayer::SetDefaults( void *pVoidMem ) const
 
 }
 
-void CSosOperatorMixLayer::Execute( void *pVoidMem, channel_t *pChannel, CScratchPad *pScratchPad, CSosOperatorStack *pStack, int nOpIndex ) const
+void CSosOperatorMixLayer::Execute_Impl( void *pVoidMem, channel_t *pChannel, CScratchPad *pScratchPad, CSosOperatorStack *pStack, int nOpIndex ) const
 {
 	CSosOperatorMixLayer_t *pStructMem = (CSosOperatorMixLayer_t *)pVoidMem;
 
@@ -68,7 +68,7 @@ void CSosOperatorMixLayer::Execute( void *pVoidMem, channel_t *pChannel, CScratc
 }
 
 
-void CSosOperatorMixLayer::Print( void *pVoidMem, CSosOperatorStack *pStack, int nOpIndex, int nLevel ) const
+void CSosOperatorMixLayer::Print_Impl( void *pVoidMem, CSosOperatorStack *pStack, int nOpIndex, int nLevel ) const
 {
 	CSosOperatorMixLayer_t *pStructMem = (CSosOperatorMixLayer_t *)pVoidMem;
 	PrintBaseParams( pVoidMem, pStack, nOpIndex, nLevel );
@@ -98,11 +98,11 @@ void CSosOperatorMixLayer::Print( void *pVoidMem, CSosOperatorStack *pStack, int
 
 }
 
-void CSosOperatorMixLayer::OpHelp( ) const
+void CSosOperatorMixLayer::OpHelp_Impl( ) const
 {
 }
 
-void CSosOperatorMixLayer::ParseKV( CSosOperatorStack *pStack, void *pVoidMem, KeyValues *pOpKeys ) const
+void CSosOperatorMixLayer::ParseKV_Impl( CSosOperatorStack *pStack, void *pVoidMem, KeyValues *pOpKeys ) const
 {
 	CSosOperatorMixLayer_t *pStructMem = (CSosOperatorMixLayer_t *)pVoidMem;
 

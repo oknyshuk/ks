@@ -14,34 +14,36 @@ class IWaveData;
 class CAudioMixerWave : public CAudioMixer
 {
 public:
-							CAudioMixerWave( AudioMixerKind kind, IWaveData *data );
+							CAudioMixerWave( std::uint16_t kind, IWaveData *data );
 							~CAudioMixerWave( void );
 
-	int						MixDataToDevice( channel_t *pChannel, int sampleCount, int outputRate, int outputOffset );
-	int						SkipSamples( channel_t *pChannel, int sampleCount, int outputRate, int outputOffset );
-	bool					ShouldContinueMixing( void );
+	int						MixDataToDevice_Impl( channel_t *pChannel, int sampleCount, int outputRate, int outputOffset );
+	int						SkipSamples_Impl( channel_t *pChannel, int sampleCount, int outputRate, int outputOffset );
+	bool					ShouldContinueMixing_Impl( void );
 
-	// The two functions of the wave mixers that differ by kind: they switch on the kind and call
-	// the member of the same name of the mixer's class (snd_wave_mixer.cpp).
+	// The two functions of the wave mixers that differ by kind: they dispatch on the kind to the
+	// M_Impl of the mixer's class (snd_wave_mixer.cpp).
+	void					Mix_Impl( channel_t *pChannel, void *pData, int outputOffset, int inputOffset, fixedint fracRate, int outCount, int timecompress ) = delete;
+	int						GetOutputData_Impl( void **pData, int sampleCount, char copyBuf[AUDIOSOURCE_COPYBUF_SIZE] ) = delete;
 	void					Mix( channel_t *pChannel, void *pData, int outputOffset, int inputOffset, fixedint fracRate, int outCount, int timecompress );
 	int						GetOutputData( void **pData, int sampleCount, char copyBuf[AUDIOSOURCE_COPYBUF_SIZE] );
 
 	// the default of GetOutputData: reads straight from the wave data
 	int						GetOutputDataFromSource( void **pData, int sampleCount, char copyBuf[AUDIOSOURCE_COPYBUF_SIZE] );
 
-	CAudioSource*			GetSource( void );
-	int						GetSamplePosition( void );
-	float					ModifyPitch( float pitch );
-	float					GetVolumeScale( void );
+	CAudioSource*			GetSource_Impl( void );
+	int						GetSamplePosition_Impl( void );
+	float					ModifyPitch_Impl( float pitch );
+	float					GetVolumeScale_Impl( void );
 	
 	// Move the current position to newPosition
-	bool					IsSetSampleStartSupported() const;
-	void					SetSampleStart( int newPosition );
+	bool					IsSetSampleStartSupported_Impl() const;
+	void					SetSampleStart_Impl( int newPosition );
 	
 	// End playback at newEndPosition
-	void					SetSampleEnd( int newEndPosition );
+	void					SetSampleEnd_Impl( int newEndPosition );
 
-	void					SetStartupDelaySamples( int delaySamples );
+	void					SetStartupDelaySamples_Impl( int delaySamples );
 	
 	// private helper routines
 
@@ -49,9 +51,9 @@ public:
 	int						MixDataToDevice_( channel_t *pChannel, int sampleCount, int outputRate, int outputOffset, bool bSkipAllSamples );
 	int						GetSampleLoadRequest( double rate, int sampleCount, bool bInterpolated_pitch );
 
-	bool					IsReadyToMix();
-	int						GetPositionForSave() { return Mixer().GetSamplePosition(); }
-	void					SetPositionFromSaved( int savedPosition ) { Mixer().SetSampleStart(savedPosition); }
+	bool					IsReadyToMix_Impl();
+	int						GetPositionForSave_Impl() { return Mixer().GetSamplePosition(); }
+	void					SetPositionFromSaved_Impl( int savedPosition ) { Mixer().SetSampleStart(savedPosition); }
 
 protected:
 	// the mixer as the interface sees it: calls through it reach the member of the mixer's own class
@@ -73,10 +75,10 @@ protected:
 class CAudioMixerWavePCM : public CAudioMixerWave
 {
 public:
-	CAudioMixerWavePCM( IWaveData *data, int channels, int bits ) : CAudioMixerWave( AudioMixerKind::WavePCM, data ), m_nChannels( channels ), m_nBits( bits ) {}
-	int GetMixSampleSize() { return CalcSampleSize( m_nBits, m_nChannels ); }
-	void Mix( channel_t *pChannel, void *pData, int outputOffset, int inputOffset, fixedint fracRate, int outCount, int timecompress );
-	int GetOutputData( void **pData, int sampleCount, char copyBuf[AUDIOSOURCE_COPYBUF_SIZE] ) { return GetOutputDataFromSource( pData, sampleCount, copyBuf ); }
+	CAudioMixerWavePCM( IWaveData *data, int channels, int bits );
+	int GetMixSampleSize_Impl() { return CalcSampleSize( m_nBits, m_nChannels ); }
+	void Mix_Impl( channel_t *pChannel, void *pData, int outputOffset, int inputOffset, fixedint fracRate, int outCount, int timecompress );
+	int GetOutputData_Impl( void **pData, int sampleCount, char copyBuf[AUDIOSOURCE_COPYBUF_SIZE] ) { return GetOutputDataFromSource( pData, sampleCount, copyBuf ); }
 
 private:
 	int m_nChannels;		// 1 or 2

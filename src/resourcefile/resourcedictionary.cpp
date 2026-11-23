@@ -3,7 +3,6 @@
 
 import ks.core.platform;
 import ks.platform;
-import ks.simd;
 import ks.tier1.generichash;
 import ks.tier1.interfaces;
 import ks.tier1.strtools;

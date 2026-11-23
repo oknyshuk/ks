@@ -10,7 +10,6 @@ import ks.core.threadtools;
 import ks.core.types;
 import ks.core.vprof;
 import ks.platform;
-import ks.simd;
 import ks.tier1.bit_ops;
 import ks.tier1.convar;
 import ks.tier1.iconvar;
@@ -61,9 +60,10 @@ static const tokenset_t< int > s_GameEventTypesMap[] =
 static ConVar net_showevents( "net_showevents", "0", 0, "Dump game events to console (1=client only, 2=all)." );
 static ConVar net_showeventlisteners( "net_showeventlisteners", "0", 0, "Show listening addition/removals" );
 
-// Expose CVEngineServer to the engine.
+// Expose IVEngineServer to the engine.
 
-static InterfaceReg s_Reg_CGameEventManager_IGameEventManager2( []() -> void * { return &s_GameEventManager; }, INTERFACEVERSION_GAMEEVENTSMANAGER2 );;
+#include "engine_entry.h"
+IGameEventManager2 &ks::eng::game_events() { return s_GameEventManager; }
 
 CGameEvent::CGameEvent( CGameEventDescriptor *descriptor, const char *name )
 {

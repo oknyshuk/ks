@@ -3,7 +3,6 @@
 // Copyright (c) 1996-2008 Valve Corporation
 
 import ks.platform;
-import ks.simd;
 import ks.tier1.string_ops;
 import std;
 

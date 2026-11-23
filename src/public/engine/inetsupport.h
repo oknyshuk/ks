@@ -6,7 +6,6 @@ import std;
 import ks.core.threadtools;
 import ks.core.types;
 import ks.platform;
-import ks.simd;
 import ks.tier1.bitbuf;
 import ks.tier1.iappsystem;
 import ks.tier1.keyvalues;
@@ -17,7 +16,8 @@ import ks.tier1.ns_address;
 #include "matchmaking/imatchasync.h"
 
 
-class INetSupport : public IAppSystem
+// The one implementation (engine/net_support.cpp).
+class CNetSupport
 {
 public:
 	enum NetworkConsts_t
@@ -62,43 +62,45 @@ public:
 
 public:
 	// Get engine build number
-	virtual int GetEngineBuildNumber() = 0;
+	int GetEngineBuildNumber();
 
 	// Get server info
-	virtual void GetServerInfo( ServerInfo_t *pServerInfo ) = 0;
+	void GetServerInfo( ServerInfo_t *pServerInfo );
 
 	// Get client info
-	virtual void GetClientInfo( ClientInfo_t *pClientInfo ) = 0;
+	void GetClientInfo( ClientInfo_t *pClientInfo );
 
 	// Update a local server reservation
-	virtual void UpdateServerReservation( uint64 uiReservation ) = 0;
+	void UpdateServerReservation( uint64 uiReservation );
 
 	// Update a client reservation before connecting to a server
-	virtual void UpdateClientReservation( uint64 uiReservation, uint64 uiMachineIdHost ) = 0;
+	void UpdateClientReservation( uint64 uiReservation, uint64 uiMachineIdHost );
 
 	// Submit a server reservation packet
-	virtual void ReserveServer(
+	void ReserveServer(
 		const ns_address &netAdrPublic, const ns_address &netAdrPrivate,
 		uint64 nServerReservationCookie, KeyValues *pKVGameSettings,
-		IMatchAsyncOperationCallback *pCallback, IMatchAsyncOperation **ppAsyncOperation ) = 0;
+		IMatchAsyncOperationCallback *pCallback, IMatchAsyncOperation **ppAsyncOperation );
 
 	// Check server reservation cookie matches cookie held by client
-	virtual bool CheckServerReservation( 
+	bool CheckServerReservation( 
 		const ns_address &netAdrPublic, uint64 nServerReservationCookie, uint32 uiReservationStage,
-		IMatchAsyncOperationCallback *pCallback, IMatchAsyncOperation **ppAsyncOperation ) = 0;
+		IMatchAsyncOperationCallback *pCallback, IMatchAsyncOperation **ppAsyncOperation );
 
-	virtual bool ServerPing( const ns_address &netAdrPublic,
-		IMatchAsyncOperationCallback *pCallback, IMatchAsyncOperation **ppAsyncOperation ) = 0;
+	bool ServerPing( const ns_address &netAdrPublic,
+		IMatchAsyncOperationCallback *pCallback, IMatchAsyncOperation **ppAsyncOperation );
 
 	// When client event is fired
-	virtual void OnMatchEvent( KeyValues *pEvent ) = 0;
+	void OnMatchEvent( KeyValues *pEvent );
 
 	// Send a network packet
-	virtual int SendPacket (
+	int SendPacket (
 		INetChannel *chan, int sock,  const netadr_t &to,
-		const void *data, int length,
-		bf_write *pVoicePayload = nullptr,
-		bool bUseCompression = false ) = 0;
+		const void *data, int length );
 };
 
+// The one net support object (engine/net_support.cpp)
+extern CNetSupport g_NetSupport;
+
+// Key of the net support object in the matchmaking extension table
 inline constexpr const char *INETSUPPORT_VERSION_STRING = "INETSUPPORT_003";

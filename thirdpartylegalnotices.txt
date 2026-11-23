@@ -921,9 +921,7 @@ Additional third-party code in this fork (see src/thirdparty/<name>/ for full te
 	RmlUi .................................. MIT license
 	protobuf ............................... BSD 3-Clause license
 	mojoAL ................................. zlib license
-	DirectXMath ............................ MIT license
 	CELT ................................... BSD license
-	quickhull .............................. see src/thirdparty/quickhull/
 	SDL3, freetype, zlib-ng, libjpeg: system libraries,
 	  linked at build time under their own (permissive) licenses.
 

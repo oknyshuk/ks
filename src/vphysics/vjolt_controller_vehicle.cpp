@@ -2,6 +2,7 @@
 // Copyright 2022 Joshua Ashton and Josh Dowell (Slartibarty)
 
 
+#include "vjolt_jolt.h"
 #include <Jolt/Jolt.h>
 #include <Jolt/RegisterTypes.h>
 #include <Jolt/Core/JobSystemWithBarrier.h>
@@ -36,7 +37,6 @@ import ks.math.mathlib;
 import ks.math.vector;
 import ks.math.vector2d;
 import ks.platform;
-import ks.simd;
 import ks.tier1.convar;
 import ks.tier1.iconvar;
 #include "bspfile.h"
@@ -91,7 +91,7 @@ JPH::Ref< JPH::VehicleCollisionTester > CreateVehicleCollisionTester( unsigned i
 
 //------------------------------------------------------------------------------------------------
 
-JoltPhysicsVehicleController::JoltPhysicsVehicleController( JoltPhysicsEnvironment* pEnvironment, JPH::PhysicsSystem* pPhysicsSystem, JoltPhysicsObject* pVehicleBodyObject, const vehicleparams_t& params, unsigned int nVehicleType, IPhysicsGameTrace* pGameTrace )
+IPhysicsVehicleController::IPhysicsVehicleController( IPhysicsEnvironment* pEnvironment, JPH::PhysicsSystem* pPhysicsSystem, IPhysicsObject* pVehicleBodyObject, const vehicleparams_t& params, unsigned int nVehicleType )
 	: m_pEnvironment( pEnvironment )
 	, m_pPhysicsSystem( pPhysicsSystem )
 	, m_pCarBodyObject( pVehicleBodyObject )
@@ -113,7 +113,7 @@ JoltPhysicsVehicleController::JoltPhysicsVehicleController( JoltPhysicsEnvironme
 	m_pPhysicsSystem->AddStepListener( m_VehicleConstraint );
 }
 
-JoltPhysicsVehicleController::~JoltPhysicsVehicleController()
+IPhysicsVehicleController::~IPhysicsVehicleController()
 {
 	DetachObject();
 
@@ -124,7 +124,7 @@ JoltPhysicsVehicleController::~JoltPhysicsVehicleController()
 
 //------------------------------------------------------------------------------------------------
 
-void JoltPhysicsVehicleController::Update( float dt, vehicle_controlparams_t &controls )
+void IPhysicsVehicleController::Update( float dt, vehicle_controlparams_t &controls )
 {
 	m_ControlParams = controls;
 
@@ -133,22 +133,22 @@ void JoltPhysicsVehicleController::Update( float dt, vehicle_controlparams_t &co
 	HandleBoostKey();
 }
 
-const vehicle_operatingparams_t &JoltPhysicsVehicleController::GetOperatingParams()
+const vehicle_operatingparams_t &IPhysicsVehicleController::GetOperatingParams()
 {
 	return m_OperatingParams;
 }
 
-const vehicleparams_t &JoltPhysicsVehicleController::GetVehicleParams()
+const vehicleparams_t &IPhysicsVehicleController::GetVehicleParams()
 {
 	return m_VehicleParams;
 }
 
-vehicleparams_t &JoltPhysicsVehicleController::GetVehicleParamsForChange()
+vehicleparams_t &IPhysicsVehicleController::GetVehicleParamsForChange()
 {
 	return m_VehicleParams;
 }
 
-float JoltPhysicsVehicleController::UpdateBooster( float dt )
+float IPhysicsVehicleController::UpdateBooster( float dt )
 {
 	m_InternalState.BoostDelay				= Max( m_InternalState.BoostDelay - dt, 0.0f );
 	m_InternalState.BoosterRemainingTime	= Max( m_InternalState.BoosterRemainingTime - dt, 0.0f );
@@ -156,12 +156,12 @@ float JoltPhysicsVehicleController::UpdateBooster( float dt )
 	return m_InternalState.BoostDelay;
 }
 
-int JoltPhysicsVehicleController::GetWheelCount()
+int IPhysicsVehicleController::GetWheelCount()
 {
 	return int( m_Wheels.size() );
 }
 
-IPhysicsObject *JoltPhysicsVehicleController::GetWheel( int index )
+IPhysicsObject *IPhysicsVehicleController::GetWheel( int index )
 {
 	if ( index >= int( m_Wheels.size() ) )
 		return nullptr;
@@ -169,7 +169,7 @@ IPhysicsObject *JoltPhysicsVehicleController::GetWheel( int index )
 	return m_Wheels[ index ].pObject;
 }
 
-bool JoltPhysicsVehicleController::GetWheelContactPoint( int index, Vector *pContactPoint, int *pSurfaceProps )
+bool IPhysicsVehicleController::GetWheelContactPoint( int index, Vector *pContactPoint, int *pSurfaceProps )
 {
 	if ( index < int( m_Wheels.size() ) && m_VehicleConstraint->GetWheels()[ index ]->HasContact() )
 	{
@@ -194,19 +194,19 @@ bool JoltPhysicsVehicleController::GetWheelContactPoint( int index, Vector *pCon
 	}
 }
 
-void JoltPhysicsVehicleController::SetSpringLength( int wheelIndex, float length )
+void IPhysicsVehicleController::SetSpringLength( int wheelIndex, float length )
 {
 
 }
 
-void JoltPhysicsVehicleController::SetWheelFriction( int wheelIndex, float friction )
+void IPhysicsVehicleController::SetWheelFriction( int wheelIndex, float friction )
 {
 
 }
 
 //-------------------------------------------------------------------------------------------------
 
-void JoltPhysicsVehicleController::OnVehicleEnter()
+void IPhysicsVehicleController::OnVehicleEnter()
 {
 	// Undo any damping we may have set to slow the boat when
 	// we got out.
@@ -218,7 +218,7 @@ void JoltPhysicsVehicleController::OnVehicleEnter()
 	}
 }
 
-void JoltPhysicsVehicleController::OnVehicleExit()
+void IPhysicsVehicleController::OnVehicleExit()
 {
 	// If we are an airboat, set a bunch of damping to slow us down.
 	if ( m_VehicleType == VEHICLE_TYPE_AIRBOAT_RAYCAST )
@@ -233,29 +233,29 @@ void JoltPhysicsVehicleController::OnVehicleExit()
 
 //-------------------------------------------------------------------------------------------------
 
-void JoltPhysicsVehicleController::SetEngineDisabled( bool bDisable )
+void IPhysicsVehicleController::SetEngineDisabled( bool bDisable )
 {
 	m_InternalState.EngineDisabled = bDisable;
 }
 
-bool JoltPhysicsVehicleController::IsEngineDisabled()
+bool IPhysicsVehicleController::IsEngineDisabled()
 {
 	return m_InternalState.EngineDisabled;
 }
 
-void JoltPhysicsVehicleController::GetCarSystemDebugData( vehicle_debugcarsystem_t &debugCarSystem )
+void IPhysicsVehicleController::GetCarSystemDebugData( vehicle_debugcarsystem_t &debugCarSystem )
 {
 
 }
 
-void JoltPhysicsVehicleController::VehicleDataReload()
+void IPhysicsVehicleController::VehicleDataReload()
 {
 
 }
 
 //-------------------------------------------------------------------------------------------------
 
-float JoltPhysicsVehicleController::GetSpeed()
+float IPhysicsVehicleController::GetSpeed()
 {
 	const Vector orientation = GetColumn( GetBodyMatrix(), MatrixAxis::Left );
 	return orientation.Dot( m_pCarBodyObject->GetVelocity() );
@@ -263,7 +263,7 @@ float JoltPhysicsVehicleController::GetSpeed()
 
 //------------------------------------------------------------------------------------------------
 
-void JoltPhysicsVehicleController::HandleBoostKey()
+void IPhysicsVehicleController::HandleBoostKey()
 {
 	// Handle triggering boosting if the key is pressed and we aren't currently boosting or in cooldown.
 	if ( m_ControlParams.boost && !m_InternalState.BoostDelay && !m_InternalState.BoosterRemainingTime )
@@ -273,7 +273,7 @@ void JoltPhysicsVehicleController::HandleBoostKey()
 	}
 }
 
-void JoltPhysicsVehicleController::HandleBoostDecay()
+void IPhysicsVehicleController::HandleBoostDecay()
 {
 	// Decay the boost time if we are currently boosting or have a delay.
 	if ( m_VehicleParams.engine.boostDuration || m_VehicleParams.engine.boostDelay )
@@ -286,7 +286,7 @@ void JoltPhysicsVehicleController::HandleBoostDecay()
 
 //------------------------------------------------------------------------------------------------
 
-void JoltPhysicsVehicleController::OnPreSimulate( float flDeltaTime )
+void IPhysicsVehicleController::OnPreSimulate( float flDeltaTime )
 {
 	JPH::BodyInterface &bodyInterface = m_pPhysicsSystem->GetBodyInterfaceNoLock();
 	// With any user input, assure that the car is active
@@ -342,7 +342,7 @@ void JoltPhysicsVehicleController::OnPreSimulate( float flDeltaTime )
 
 //------------------------------------------------------------------------------------------------
 
-void JoltPhysicsVehicleController::OnPostSimulate( float flDeltaTime )
+void IPhysicsVehicleController::OnPostSimulate( float flDeltaTime )
 {
 	// Draw our wheels (this needs to be done in the pre update since we draw the bodies too in the state before the step)
 
@@ -376,7 +376,7 @@ void JoltPhysicsVehicleController::OnPostSimulate( float flDeltaTime )
 		else
 			m_OperatingParams.wheelsNotInContact++;
 
-		IVPhysicsDebugOverlay *pDebugOverlay = JoltPhysicsInterface::GetInstance().GetDebugOverlay();
+		IVPhysicsDebugOverlay *pDebugOverlay = IPhysics::GetInstance().GetDebugOverlay();
 		if ( vjolt_vehicle_wheel_debug.GetBool() && pDebugOverlay )
 		{
 			const Vector vecWheelPos = JoltToSource::Distance( wheelTransform.GetTranslation() );
@@ -401,7 +401,7 @@ void JoltPhysicsVehicleController::OnPostSimulate( float flDeltaTime )
 
 //------------------------------------------------------------------------------------------------
 
-void JoltPhysicsVehicleController::CreateWheel( JPH::VehicleConstraintSettings &vehicleSettings, matrix3x4_t& bodyMatrix, int axleIdx, int wheelIdx )
+void IPhysicsVehicleController::CreateWheel( JPH::VehicleConstraintSettings &vehicleSettings, matrix3x4_t& bodyMatrix, int axleIdx, int wheelIdx )
 {
 	const vehicle_axleparams_t &axle = m_VehicleParams.axles[ axleIdx ];
 
@@ -435,14 +435,14 @@ void JoltPhysicsVehicleController::CreateWheel( JPH::VehicleConstraintSettings &
 			wheelPositionWorld, QAngle(),
 			&wheelParams, false );
 
-		JoltPhysicsObject *pJoltWheelObject = static_cast< JoltPhysicsObject * >( pWheelObject );
+		IPhysicsObject *pJoltWheelObject = pWheelObject;
 
 		pJoltWheelObject->SetGameFlags( m_pCarBodyObject->GetGameFlags() );
 		pJoltWheelObject->SetCallbackFlags( CALLBACK_IS_VEHICLE_WHEEL );
 		// Josh: The wheel is a fake object, so disable collisions on it.
 		pJoltWheelObject->EnableCollisions( false );
 
-		m_Wheels.push_back( JoltPhysicsWheel{ .pObject = pJoltWheelObject } );
+		m_Wheels.push_back( Wheel{ .pObject = pJoltWheelObject } );
 	}
 
 	const float steeringAngle = DEG2RAD( Max( m_VehicleParams.steering.degreesSlow, m_VehicleParams.steering.degreesFast ) );
@@ -488,7 +488,7 @@ void JoltPhysicsVehicleController::CreateWheel( JPH::VehicleConstraintSettings &
 	m_InternalState.LargestWheelRadius = Max( m_InternalState.LargestWheelRadius, SourceToJolt::Distance( wheelWidth ) );
 }
 
-void JoltPhysicsVehicleController::CreateWheels( JPH::VehicleConstraintSettings &vehicleSettings )
+void IPhysicsVehicleController::CreateWheels( JPH::VehicleConstraintSettings &vehicleSettings )
 {
 	matrix3x4_t carBodyMtx = GetBodyMatrix();
 
@@ -513,7 +513,7 @@ void JoltPhysicsVehicleController::CreateWheels( JPH::VehicleConstraintSettings 
 	}
 }
 
-JPH::WheeledVehicleControllerSettings *JoltPhysicsVehicleController::CreateVehicleController()
+JPH::WheeledVehicleControllerSettings *IPhysicsVehicleController::CreateVehicleController()
 {
 	static constexpr float HorsePowerToWatts = 745.7f;
 
@@ -553,14 +553,14 @@ JPH::WheeledVehicleControllerSettings *JoltPhysicsVehicleController::CreateVehic
 	return pController;
 }
 
-JPH::WheeledVehicleController *JoltPhysicsVehicleController::GetWheeledVehicleController()
+JPH::WheeledVehicleController *IPhysicsVehicleController::GetWheeledVehicleController()
 {
 	return static_cast<JPH::WheeledVehicleController *>( m_VehicleConstraint->GetController() );
 }
 
 //------------------------------------------------------------------------------------------------
 
-matrix3x4_t JoltPhysicsVehicleController::GetBodyMatrix() const
+matrix3x4_t IPhysicsVehicleController::GetBodyMatrix() const
 {
 	matrix3x4_t value;
 	m_pCarBodyObject->GetPositionMatrix( &value );
@@ -569,13 +569,13 @@ matrix3x4_t JoltPhysicsVehicleController::GetBodyMatrix() const
 
 //------------------------------------------------------------------------------------------------
 
-void JoltPhysicsVehicleController::OnJoltPhysicsObjectDestroyed( JoltPhysicsObject *pObject )
+void IPhysicsVehicleController::OnJoltPhysicsObjectDestroyed( IPhysicsObject *pObject )
 {
 	if ( m_pCarBodyObject == pObject )
 		DetachObject();
 }
 
-void JoltPhysicsVehicleController::DetachObject()
+void IPhysicsVehicleController::DetachObject()
 {
 	if ( m_pCarBodyObject )
 	{
@@ -591,4 +591,3 @@ void JoltPhysicsVehicleController::DetachObject()
 }
 
 //-------------------------------------------------------------------------------------------------
-#include "facade/iphysicsvehiclecontroller.inl"

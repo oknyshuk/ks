@@ -8,7 +8,6 @@ import std;
 import ks.core.color;
 import ks.core.logging;
 import ks.platform;
-import ks.simd;
 import ks.tier1.keyvalues;
 #include "sound.h"
 #include "soundservice.h"
@@ -22,6 +21,7 @@ import ks.tier1.keyvalues;
 
 #include "sos_op.h"
 #include "sos_op_pos_vec8.h"
+#include "sos_op_kinds.h"
 
 extern Color OpColor;
 extern Color ConnectColor;
@@ -48,7 +48,7 @@ SOS_REGISTER_INPUT_FLOAT( CSosOperatorPosVec8, m_flInputPos7, SO_VEC3, "input_po
 
 SOS_END_OPERATOR_CONSTRUCTOR( CSosOperatorPosVec8, "util_pos_vec8"  )
 
-void CSosOperatorPosVec8::SetDefaults( void *pVoidMem ) const
+void CSosOperatorPosVec8::SetDefaults_Impl( void *pVoidMem ) const
 {
 	CSosOperatorPosVec8_t *pStructMem = (CSosOperatorPosVec8_t *)pVoidMem;
 
@@ -68,7 +68,7 @@ void CSosOperatorPosVec8::SetDefaults( void *pVoidMem ) const
 
 }
 
-void CSosOperatorPosVec8::Execute( void *pVoidMem, channel_t *pChannel, CScratchPad *pScratchPad, CSosOperatorStack *pStack, int nOpIndex ) const
+void CSosOperatorPosVec8::Execute_Impl( void *pVoidMem, channel_t *pChannel, CScratchPad *pScratchPad, CSosOperatorStack *pStack, int nOpIndex ) const
 {
 	CSosOperatorPosVec8_t *pStructMem = (CSosOperatorPosVec8_t *)pVoidMem;
 
@@ -117,18 +117,18 @@ void CSosOperatorPosVec8::Execute( void *pVoidMem, channel_t *pChannel, CScratch
 
 
 
-void CSosOperatorPosVec8::Print( void *pVoidMem, CSosOperatorStack *pStack, int nOpIndex, int nLevel ) const
+void CSosOperatorPosVec8::Print_Impl( void *pVoidMem, CSosOperatorStack *pStack, int nOpIndex, int nLevel ) const
 {
 	CSosOperatorPosVec8_t *pStructMem = (CSosOperatorPosVec8_t *)pVoidMem;
 	(void)pStructMem;
 	PrintBaseParams( pVoidMem, pStack, nOpIndex, nLevel );
 
 }
-void CSosOperatorPosVec8::OpHelp( ) const
+void CSosOperatorPosVec8::OpHelp_Impl( ) const
 {
 }
 
-void CSosOperatorPosVec8::ParseKV( CSosOperatorStack *pStack, void *pVoidMem, KeyValues *pOpKeys ) const
+void CSosOperatorPosVec8::ParseKV_Impl( CSosOperatorStack *pStack, void *pVoidMem, KeyValues *pOpKeys ) const
 {
 	CSosOperatorPosVec8_t *pStructMem = (CSosOperatorPosVec8_t *)pVoidMem;
 

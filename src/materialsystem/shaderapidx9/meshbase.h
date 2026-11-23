@@ -3,6 +3,7 @@
 // Copyright (c) 1996-2005 Valve Corporation
 
 #include "materialsystem/imesh.h"
+import ks.tier1.closed_set;
 #include "materialsystem/imaterial.h"
 import ks.core.basetypes;
 import ks.core.types;
@@ -15,14 +16,15 @@ struct VertexStreamSpec_t;
 //-----------------------------------------------------------------------------
 class CVertexBufferBase : public IVertexBuffer
 {
+	template < std::meta::info, const auto & > friend struct ks::closed_set;
 	// Methods of IVertexBuffer
 public:
-	void Spew( int nVertexCount, const VertexDesc_t &desc );
-	void ValidateData( int nVertexCount, const VertexDesc_t& desc );
+	void Spew_Impl( int nVertexCount, const VertexDesc_t &desc );
+	void ValidateData_Impl( int nVertexCount, const VertexDesc_t& desc );
 
 public:
 	// constructor, destructor
-	CVertexBufferBase( const char *pBudgetGroupName );
+	CVertexBufferBase( std::uint16_t kind, const char *pBudgetGroupName );
 	~CVertexBufferBase();
 
 	// Displays the vertex format
@@ -44,16 +46,17 @@ protected:
 //-----------------------------------------------------------------------------
 class CIndexBufferBase : public IIndexBuffer
 {
+	template < std::meta::info, const auto & > friend struct ks::closed_set;
 	// Methods of IIndexBuffer
 public:
-	void Spew( int nIndexCount, const IndexDesc_t &desc );
-	void ValidateData( int nIndexCount, const IndexDesc_t& desc );
-	IMesh* GetMesh() { return nullptr; }
+	void IndexSpew_Impl( int nIndexCount, const IndexDesc_t &desc );
+	void IndexValidateData_Impl( int nIndexCount, const IndexDesc_t& desc );
+	IMesh* GetMesh_Impl() { return nullptr; }
 
 	// Other public methods
 public:
 	// constructor, destructor
-	CIndexBufferBase( const char *pBudgetGroupName );
+	CIndexBufferBase( std::uint16_t kind, const char *pBudgetGroupName );
 	~CIndexBufferBase() {}
 
 protected:
@@ -66,10 +69,11 @@ protected:
 //-----------------------------------------------------------------------------
 class CMeshBase : public IMesh
 {
+	template < std::meta::info, const auto & > friend struct ks::closed_set;
 	// Methods of IMesh
 public:
 
-	// Other public methods, called on whichever mesh implementation this is (meshdx8.cpp)
+	// Other public methods, dispatched on the kind to the mesh implementation (meshdx8.cpp)
 public:
 	// Begins a pass
 	void BeginPass( );
@@ -95,15 +99,24 @@ public:
 	// Are vertex data streams specified in a custom manner?
 	VertexStreamSpec_t *GetVertexStreamSpec() const;
 
-	IMesh *GetMesh() { return this; }
+	// the implementations of the members above
+	void BeginPass_Impl() = delete;
+	void RenderPass_Impl( const unsigned char *pInstanceCommandBuffer ) = delete;
+	void DrawPrims_Impl( const unsigned char *pInstanceCommandBuffer ) = delete;
+	bool HasColorMesh_Impl() const = delete;
+	bool HasFlexMesh_Impl() const = delete;
+	bool IsUsingVertexID_Impl() const = delete;
+	VertexStreamSpec_t *GetVertexStreamSpec_Impl() const = delete;
 
-	void * AccessRawHardwareDataStream( uint8 nRawStreamIndex, uint32 numBytes, uint32 uiFlags, void *pvContext ) { return nullptr; }
+	IMesh *GetMesh_Impl() { return this; }
 
-	ICachedPerFrameMeshData *GetCachedPerFrameMeshData() { return nullptr; }
-	void ReconstructFromCachedPerFrameMeshData( ICachedPerFrameMeshData *pData ) {}
+	void * AccessRawHardwareDataStream_Impl( uint8 nRawStreamIndex, uint32 numBytes, uint32 uiFlags, void *pvContext ) { return nullptr; }
+
+	ICachedPerFrameMeshData *GetCachedPerFrameMeshData_Impl() { return nullptr; }
+	void ReconstructFromCachedPerFrameMeshData_Impl( ICachedPerFrameMeshData *pData ) {}
 public:
 	// constructor, destructor
-	explicit CMeshBase( MeshKind kind );
+	CMeshBase( std::uint16_t vertexBufferKind, std::uint16_t indexBufferKind );
 	~CMeshBase();
 
 };

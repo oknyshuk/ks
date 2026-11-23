@@ -2,9 +2,6 @@
 // Copyright (c) 1996-2009 Valve Corporation
 
 module;
-#include <math.h>
-#include <stdlib.h>
-#include <time.h>
 #include "eiface.h"
 #include "igameevents.h"
 #include "networkvar.h"
@@ -13,9 +10,6 @@ module;
 #include "studio.h"
 #include "vphysics_interface.h"
 #include "../ai_criteria.h"
-#include "../entity_dispatch.h"
-#include "../entity_dispatch_list.h"
-#include "../entity_kinds_dump.h"
 #include "../predictable_entity.h"
 #include "../reflect_sendtable.h"
 #include "../util.h"
@@ -35,6 +29,7 @@ module;
 module ks.server;
 
 import std;
+import std.compat;
 import ks.core.basetypes;
 import ks.game.in_buttons;
 import ks.game.iplayeranimstate;
@@ -42,32 +37,51 @@ import ks.math.compressed_vector;
 import ks.math.mathlib;
 import ks.math.vector;
 import ks.platform;
-import ks.simd;
 import ks.tier1.convar;
 import ks.tier1.iconvar;
 import ks.tier1.createinterface;
 import ks.tier1.interfaces;
 import ks.tier1.reflect_wirevar;
 import ks.tier1.registry;
-import :fish;
-import :vscript;
-import ks.game.ai_activity;
-import :sharedvar;
-import :baseentity;
+import :shared_defs;
+import :game_system;
+import :entity_handle;
+import :entity_io;
+import :physics;
+import :animating;
+import :flex;
+import :combat_character;
+import :breakable;
+import :brush;
+import :env;
+import :effects;
+import :tempent;
+import :logic;
 import :player;
-import :cstrike15.cs_player;
-import :cstrike15.cs_playeranimstate;
-import :entity_dispatch;
-import :entity_kind;
-import :nav_4;
-import :entity_2;
+import :gamerules;
+import :nav;
+import :vscript_glue;
+import :weapon_info;
+import :entity_list;
+import :props;
+import :triggers;
+import ks.game.ai_activity;
+import :entity;
+import :sharedvar;
+import :sound;
+import :reflect_fields;
+import :cstrike15.weapons;
+import :cstrike15.gamerules;
+import :cstrike15.nav;
+import :cstrike15.player;
+import :cstrike15.stats;
+import :phys_objects;
 import ks.game.shareddefs;
 import :cstrike15.bot.bot;
 import :cstrike15.bot.cs_bot;
-import :cstrike15.cs_player_2;
 import :cstrike15.hostage.cs_simple_hostage;
 import :econ.econ_item_schema_minimal;
-import :entityutil;
+import :functors;
 import ks.game.gamemovement;
 import ks.game.mapentities_shared;
 import ks.core.dbg;
@@ -82,6 +96,7 @@ import ks.core.types;
 import ks.core.vprof;
 import ks.tier1.fmtstr;
 import ks.tier1.strtools;
+import :entity_kinds;
 
 class CBaseCombatCharacter;
 class CBaseCombatWeapon;
@@ -130,7 +145,7 @@ void CBaseCSGrenade::Precache_Impl()
 //-----------------------------------------------------------------------------
 // Purpose: 
 //-----------------------------------------------------------------------------
-bool CBaseCSGrenade::Deploy()
+bool CBaseCSGrenade::Deploy_Impl()
 {
 	m_bRedraw = false;
 	m_bIsHeldByPlayer = true;
@@ -150,14 +165,14 @@ bool CBaseCSGrenade::Deploy()
 		return false;
 	}
 
-	return BaseClass::Deploy();
+	return BaseClass::Deploy_Impl();
 }
 
 //-----------------------------------------------------------------------------
 // Purpose: 
 // Output : Returns true on success, false on failure.
 //-----------------------------------------------------------------------------
-bool CBaseCSGrenade::Holster( CBaseCombatWeapon *pSwitchingTo )
+bool CBaseCSGrenade::Holster_Impl( CBaseCombatWeapon *pSwitchingTo )
 {
 	m_bRedraw = false;
 	// we don't want to set m_bIsHeldByPlayer to true because the weapon actually holsters before it's removed from the inventory after the last grenade has been thrown
@@ -179,13 +194,13 @@ bool CBaseCSGrenade::Holster( CBaseCombatWeapon *pSwitchingTo )
 		UTIL_Remove(this);
 	}
 
-	return BaseClass::Holster( pSwitchingTo );
+	return BaseClass::Holster_Impl( pSwitchingTo );
 }
 
 //-----------------------------------------------------------------------------
 // Purpose: 
 //-----------------------------------------------------------------------------
-void CBaseCSGrenade::PrimaryAttack()
+void CBaseCSGrenade::PrimaryAttack_Impl()
 {
 	if ( !m_bIsHeldByPlayer || m_bPinPulled || m_fThrowTime > 0.0f )
 		return;
@@ -217,7 +232,7 @@ void CBaseCSGrenade::PrimaryAttack()
 //-----------------------------------------------------------------------------
 // Purpose: 
 //-----------------------------------------------------------------------------
-void CBaseCSGrenade::SecondaryAttack()
+void CBaseCSGrenade::SecondaryAttack_Impl()
 {
 
 	if ( !m_bPinPulled )
@@ -262,7 +277,7 @@ void CBaseCSGrenade::SecondaryAttack()
 // Purpose: 
 // Output : Returns true on success, false on failure.
 //-----------------------------------------------------------------------------
-bool CBaseCSGrenade::Reload()
+bool CBaseCSGrenade::Reload_Impl()
 {
 	if ( ( m_bRedraw ) && ( m_flNextPrimaryAttack <= gpGlobals->curtime ) && ( m_flNextSecondaryAttack <= gpGlobals->curtime ) )
 	{
@@ -286,9 +301,9 @@ bool CBaseCSGrenade::Reload()
 // Purpose: 
 // Input  : *pPicker - 
 //-----------------------------------------------------------------------------
-void CBaseCSGrenade::OnPickedUp( CBaseCombatCharacter *pNewOwner )
+void CBaseCSGrenade::OnPickedUp_Impl( CBaseCombatCharacter *pNewOwner )
 {
-	BaseClass::OnPickedUp( pNewOwner );
+	BaseClass::OnPickedUp_Impl( pNewOwner );
 
 	if ( pNewOwner )
 	{
@@ -296,9 +311,9 @@ void CBaseCSGrenade::OnPickedUp( CBaseCombatCharacter *pNewOwner )
 	}
 }
 
-void CBaseCSGrenade::ItemPreFrame()
+void CBaseCSGrenade::ItemPreFrame_Impl()
 {
-	BaseClass::ItemPreFrame();
+	BaseClass::ItemPreFrame_Impl();
 
 	CBasePlayer *pOwner = ToBasePlayer( GetOwner() );
 	if ( pOwner == nullptr )
@@ -319,7 +334,7 @@ float CBaseCSGrenade::ApproachThrownStrength()
 //-----------------------------------------------------------------------------
 // Purpose: 
 //-----------------------------------------------------------------------------
-void CBaseCSGrenade::ItemPostFrame()
+void CBaseCSGrenade::ItemPostFrame_Impl()
 {
 	CCSPlayer *pPlayer = GetPlayerOwner();
 	if ( !pPlayer )
@@ -421,11 +436,11 @@ void CBaseCSGrenade::ItemPostFrame()
 	}
 	else if( !m_bRedraw )
 	{
-		BaseClass::ItemPostFrame();
+		BaseClass::ItemPostFrame_Impl();
 	}
 }
 
-	int CBaseCSGrenade::CapabilitiesGet()
+	int CBaseCSGrenade::CapabilitiesGet_Impl()
 	{
 		return bits_CAP_WEAPON_RANGE_ATTACK1; 
 	}
@@ -588,12 +603,12 @@ void CBaseCSGrenade::ItemPostFrame()
 		m_fThrowTime = 0.0f;
 	}
 
-	void CBaseCSGrenade::EmitGrenade( Vector vecSrc, QAngle vecAngles, Vector vecVel, AngularImpulse angImpulse, CBasePlayer *pPlayer, const CCSWeaponInfo& weaponInfo )
+	void CBaseCSGrenade::EmitGrenade_Impl( Vector vecSrc, QAngle vecAngles, Vector vecVel, AngularImpulse angImpulse, CBasePlayer *pPlayer, const CCSWeaponInfo& weaponInfo )
 	{
 		contract_assert( 0 && "CBaseCSGrenade::EmitGrenade should not be called. Make sure to implement this in your subclass!\n" );
 	}
 
-	bool CBaseCSGrenade::AllowsAutoSwitchFrom( void ) const
+	bool CBaseCSGrenade::AllowsAutoSwitchFrom_Impl( void ) const
 	{
 		return !m_bPinPulled;
 	}
@@ -628,19 +643,19 @@ void CWeaponBaseItem::Spawn_Impl( void )
 }
 
 //--------------------------------------------------------------------------------------------------------
-bool CWeaponBaseItem::Deploy( void )
+bool CWeaponBaseItem::Deploy_Impl( void )
 {
 	m_bRedraw = false;
 	m_UseTimer.Invalidate();
-	return BaseClass::Deploy();
+	return BaseClass::Deploy_Impl();
 }
 
 //--------------------------------------------------------------------------------------------------------
-bool CWeaponBaseItem::Holster( CBaseCombatWeapon *pSwitchingTo )
+bool CWeaponBaseItem::Holster_Impl( CBaseCombatWeapon *pSwitchingTo )
 {
 	m_bRedraw = false;
 	m_UseTimer.Invalidate();
-	return BaseClass::Holster( pSwitchingTo );
+	return BaseClass::Holster_Impl( pSwitchingTo );
 }
 
 //--------------------------------------------------------------------------------------------------
@@ -650,7 +665,7 @@ bool CWeaponBaseItem::Holster( CBaseCombatWeapon *pSwitchingTo )
 // }
 
 //--------------------------------------------------------------------------------------------------------
-void CWeaponBaseItem::PrimaryAttack( void )
+void CWeaponBaseItem::PrimaryAttack_Impl( void )
 {
 	CCSPlayer *pPlayer = ToCSPlayer( GetPlayerOwner() );
 	if (pPlayer == nullptr)
@@ -677,7 +692,7 @@ void CWeaponBaseItem::PrimaryAttack( void )
 	m_UseTimer.Start( GetUseTimerDuration() );
 }
 
-float CWeaponBaseItem::GetUseTimerDuration( void )
+float CWeaponBaseItem::GetUseTimerDuration_Impl( void )
 {
 	return SequenceDuration();
 }
@@ -685,7 +700,7 @@ float CWeaponBaseItem::GetUseTimerDuration( void )
 extern ConVar z_use_belt_item_tolerance;
 
 //--------------------------------------------------------------------------------------------------------
-void CWeaponBaseItem::SecondaryAttack( void )
+void CWeaponBaseItem::SecondaryAttack_Impl( void )
 {
 	CCSPlayer *pPlayer = ToCSPlayer( GetPlayerOwner() );
 	if (pPlayer == nullptr)
@@ -704,14 +719,14 @@ void CWeaponBaseItem::SecondaryAttack( void )
 // 		return;
 // 	}
 
-	BaseClass::SecondaryAttack();
+	BaseClass::SecondaryAttack_Impl();
 }
 
 //--------------------------------------------------------------------------------------------------------
 /**
 * Called when no buttons are pressed
 */
-void CWeaponBaseItem::WeaponIdle( void )
+void CWeaponBaseItem::WeaponIdle_Impl( void )
 {
 }
 
@@ -719,7 +734,7 @@ void CWeaponBaseItem::WeaponIdle( void )
 // Purpose: 
 // Output : Returns true on success, false on failure.
 //-----------------------------------------------------------------------------
-bool CWeaponBaseItem::Reload()
+bool CWeaponBaseItem::Reload_Impl()
 {
 	if ( ( m_bRedraw ) && ( m_flNextPrimaryAttack <= gpGlobals->curtime ) && ( m_flNextSecondaryAttack <= gpGlobals->curtime ) )
 	{
@@ -743,7 +758,7 @@ bool CWeaponBaseItem::Reload()
 /**
 * Called each frame by the player PostThink
 */
-void CWeaponBaseItem::ItemPostFrame( void )
+void CWeaponBaseItem::ItemPostFrame_Impl( void )
 {
 	CCSPlayer *pPlayer = ToCSPlayer( GetPlayerOwner() );
 	if ( !pPlayer )
@@ -751,7 +766,7 @@ void CWeaponBaseItem::ItemPostFrame( void )
 
 	int buttons = pPlayer->m_nButtons;
 
-	BaseClass::ItemPostFrame();
+	BaseClass::ItemPostFrame_Impl();
 
 	if ( m_UseTimer.HasStarted() && m_UseTimer.IsElapsed() )
 	{
@@ -795,10 +810,10 @@ void CWeaponBaseItem::ItemPostFrame( void )
 // }
 
 //--------------------------------------------------------------------------------------------------------
-bool CWeaponBaseItem::SendWeaponAnim( int iActivity )
+bool CWeaponBaseItem::SendWeaponAnim_Impl( int iActivity )
 {
 	//iActivity = TranslateViewmodelActivity( (Activity)iActivity );
-	return BaseClass::SendWeaponAnim( iActivity );
+	return BaseClass::SendWeaponAnim_Impl( iActivity );
 }
 
 //--------------------------------------------------------------------------------------------------------
@@ -809,12 +824,12 @@ bool CWeaponBaseItem::CanFidget( void )
 
 //--------------------------------------------------------------------------------------------------------
 
-bool CWeaponBaseItem::HasPrimaryAmmo( void )
+bool CWeaponBaseItem::HasPrimaryAmmo_Impl( void )
 {
 	return true;
 }
 
-bool CWeaponBaseItem::CanBeSelected( void )
+bool CWeaponBaseItem::CanBeSelected_Impl( void )
 {
 	return true;
 }
@@ -864,7 +879,7 @@ static void clear_bombs( const CCommand &args )
 }
 
 LINK_ENTITY_TO_CLASS( planted_c4, CPlantedC4 );
-PRECACHE_REGISTER( planted_c4 );
+PRECACHE_REGISTER( SERVERGLOBAL, planted_c4 );
 
 IMPLEMENT_REFLECT_DATAMAP( CPlantedC4 )
 	
@@ -991,12 +1006,12 @@ IMPLEMENT_REFLECT_SERVERCLASS( CPlantedC4, DT_PlantedC4 )
 		bool bTrainingPlacedByPlayer = false;
 		if ( CSGameRules()->IsPlayingTraining() )
 		{
-			pGrenade = dynamic_cast< CPlantedC4Training* >( CreateEntityByName( "planted_c4_training" ) );
+			pGrenade = entity_cast<CPlantedC4Training>( CreateEntityByName( "planted_c4_training" ) );
 			bTrainingPlacedByPlayer = true;
 		}
 		else
 		{
-			pGrenade = dynamic_cast< CPlantedC4* >( CreateEntityByName( "planted_c4" ) );
+			pGrenade = entity_cast<CPlantedC4>( CreateEntityByName( "planted_c4" ) );
 		}
 
 		if ( pGrenade )
@@ -1013,7 +1028,7 @@ IMPLEMENT_REFLECT_SERVERCLASS( CPlantedC4, DT_PlantedC4 )
 		}
 	}
 
-	void CPlantedC4::Init( CCSPlayer *pevOwner, Vector vecStart, QAngle vecAngles, bool bTrainingPlacedByPlayer )
+	void CPlantedC4::Init_Impl( CCSPlayer *pevOwner, Vector vecStart, QAngle vecAngles, bool bTrainingPlacedByPlayer )
 	{
 		SetAbsOrigin( vecStart );
 		SetAbsAngles( vecAngles );
@@ -1374,10 +1389,10 @@ IMPLEMENT_REFLECT_SERVERCLASS( CPlantedC4, DT_PlantedC4 )
 				}
 
 				// Setup MVP granting class in case round wasn't already won
-				class CPlantedC4DefusedMVP : public CCSGameRules::ICalculateEndOfRoundMVPHook_t
+				class CPlantedC4DefusedMVP
 				{
 				public:
-					virtual CCSPlayer* CalculateEndOfRoundMVP() override
+					CCSPlayer* operator()()
 					{
 						if( m_pBombDefuser->HasControlledBotThisRound() )
 						{ 
@@ -1416,14 +1431,14 @@ IMPLEMENT_REFLECT_SERVERCLASS( CPlantedC4, DT_PlantedC4 )
 				} mvpHook;
 				mvpHook.m_pBombDefuser = m_pBombDefuser;
 				if ( !roundWasAlreadyWon )
-					CSGameRules()->m_pfnCalculateEndOfRoundMVPHook = &mvpHook;
+					CSGameRules()->m_pfnCalculateEndOfRoundMVPHook.emplace( mvpHook );
 
 				// [menglish] Give the bomb defuser an mvp if they ended the round
 				CSGameRules()->CheckWinConditions();
 
 				// Reset the MVP hook
 				if ( !roundWasAlreadyWon )
-					CSGameRules()->m_pfnCalculateEndOfRoundMVPHook = nullptr;
+					CSGameRules()->m_pfnCalculateEndOfRoundMVPHook.reset();
 
 //				NOTE[pmf]: removed by design decision
 // 				// give the defuser credit for defusing the bomb
@@ -1466,7 +1481,7 @@ IMPLEMENT_REFLECT_SERVERCLASS( CPlantedC4, DT_PlantedC4 )
 	}
 
 	// Regular explosions
-	void CPlantedC4::Explode( trace_t *pTrace, int bitsDamageType )
+	void CPlantedC4::Explode_Impl( trace_t *pTrace, int bitsDamageType )
 	{
 		// Check to see if the round is over after the bomb went off...
 		CSGameRules()->m_bTargetBombed = true;
@@ -1477,10 +1492,10 @@ IMPLEMENT_REFLECT_SERVERCLASS( CPlantedC4, DT_PlantedC4 )
 		bool roundWasAlreadyWon = ( CSGameRules()->m_iRoundWinStatus != WINNER_NONE );
 
 		// MVP hook to award the MVP to person who planted the bomb
-		class CPlantedC4ExplodedMVP : public CCSGameRules::ICalculateEndOfRoundMVPHook_t
+		class CPlantedC4ExplodedMVP
 		{
 		public:
-			virtual CCSPlayer* CalculateEndOfRoundMVP() override
+			CCSPlayer* operator()()
 			{
 				// All alive Terrorists also get credit for bomb exploding,
 				// this intentionally may include the original planter.
@@ -1521,7 +1536,7 @@ IMPLEMENT_REFLECT_SERVERCLASS( CPlantedC4, DT_PlantedC4 )
 		mvpHook.pBombOwner = ToCSPlayer( GetOwnerEntity() );
 
 		if ( !roundWasAlreadyWon )
-			CSGameRules()->m_pfnCalculateEndOfRoundMVPHook = &mvpHook;
+			CSGameRules()->m_pfnCalculateEndOfRoundMVPHook.emplace( mvpHook );
 
 		bool bWin = CSGameRules()->CheckWinConditions();
 		if ( bWin && mvpHook.pBombOwner )
@@ -1536,7 +1551,7 @@ IMPLEMENT_REFLECT_SERVERCLASS( CPlantedC4, DT_PlantedC4 )
 		}
 
 		if ( !roundWasAlreadyWon )
-			CSGameRules()->m_pfnCalculateEndOfRoundMVPHook = nullptr;
+			CSGameRules()->m_pfnCalculateEndOfRoundMVPHook.reset();
 
 		// Do the Damage
 		float flBombRadius;
@@ -1624,7 +1639,7 @@ IMPLEMENT_REFLECT_SERVERCLASS( CPlantedC4, DT_PlantedC4 )
 			return;
 		}
 
-		CCSPlayer *player = dynamic_cast< CCSPlayer* >( pActivator );
+		CCSPlayer *player = entity_cast<CCSPlayer>( pActivator );
 
 		// Can't defuse a bomb if we're not CT or we're in a no defuse area.
 		if ( !player || player->GetTeamNumber() != TEAM_CT || player->m_bInNoDefuseArea)
@@ -1764,7 +1779,7 @@ IMPLEMENT_REFLECT_SERVERCLASS( CPlantedC4, DT_PlantedC4 )
 ///////////////////////////////////////////////////////////
 
 	LINK_ENTITY_TO_CLASS( planted_c4_training, CPlantedC4Training );
-	PRECACHE_REGISTER( planted_c4_training );
+	PRECACHE_REGISTER( SERVERGLOBAL, planted_c4_training );
 
 	IMPLEMENT_REFLECT_DATAMAP( CPlantedC4Training )
 
@@ -1773,7 +1788,7 @@ IMPLEMENT_REFLECT_SERVERCLASS( CPlantedC4, DT_PlantedC4 )
 		ActivateSetTimerLength( inputdata.value.Float() );
 	}
 
-	void CPlantedC4Training::Explode( trace_t *pTrace, int bitsDamageType )
+	void CPlantedC4Training::Explode_Impl( trace_t *pTrace, int bitsDamageType )
 	{
 		// Check to see if the round is over after the bomb went off...
 		CSGameRules()->m_bTargetBombed = true;
@@ -1813,7 +1828,7 @@ IMPLEMENT_NETWORKCLASS_ALIASED( C4, DT_WeaponC4 )
 IMPLEMENT_REFLECT_TABLE( CC4, DT_WeaponC4 );
 
 LINK_ENTITY_TO_CLASS_ALIASED( weapon_c4, C4 );
-PRECACHE_REGISTER( weapon_c4 );
+PRECACHE_REGISTER( SERVERGLOBAL, weapon_c4 );
 
 // -------------------------------------------------------------------------------- //
 // Globals.
@@ -1855,7 +1870,7 @@ void CC4::Spawn_Impl()
 
 }
 
-void CC4::ItemPostFrame()
+void CC4::ItemPostFrame_Impl()
 {
 	CCSPlayer *pPlayer = GetPlayerOwner();
 	if ( !pPlayer )
@@ -1877,11 +1892,11 @@ void CC4::ItemPostFrame()
 	
 }
 
-void CC4::WeaponReset( void )
+void CC4::WeaponReset_Impl( void )
 {
 	m_bShowC4LED = false;
 
-	BaseClass::WeaponReset();
+	BaseClass::WeaponReset_Impl();
 }
 
 void CC4::PhysicsTouchTriggers_Impl(const Vector *pPrevAbsOrigin)
@@ -1987,12 +2002,12 @@ void CC4::PhysicsTouchTriggers_Impl(const Vector *pPrevAbsOrigin)
 	//-----------------------------------------------------------------------------
 	// Purpose: Gets info about the control panels
 	//-----------------------------------------------------------------------------
-	void CC4::GetControlPanelInfo( int nPanelIndex, const char *&pPanelName )
+	void CC4::GetControlPanelInfo_Impl( int nPanelIndex, const char *&pPanelName )
 	{
 		pPanelName = "c4_view_panel";
 	}
 
-	bool CC4::ShouldRemoveOnRoundRestart()
+	bool CC4::ShouldRemoveOnRoundRestart_Impl()
 	{
 		// Doesn't matter if we have an owner or not.. always remove the C4 when the round restarts.
 		// The gamerules will give another C4 to some lucky player.
@@ -2002,14 +2017,14 @@ void CC4::PhysicsTouchTriggers_Impl(const Vector *pPrevAbsOrigin)
 		return true;
 	}
 
-bool CC4::Deploy( )
+bool CC4::Deploy_Impl( )
 {
 	m_bShowC4LED = true;
 
-	return BaseClass::Deploy();
+	return BaseClass::Deploy_Impl();
 }
 
-bool CC4::Holster( CBaseCombatWeapon *pSwitchingTo )
+bool CC4::Holster_Impl( CBaseCombatWeapon *pSwitchingTo )
 {
 
 	CCSPlayer *pPlayer = GetPlayerOwner();
@@ -2023,10 +2038,10 @@ bool CC4::Holster( CBaseCombatWeapon *pSwitchingTo )
 
 	m_bShowC4LED = false;
 
-	return BaseClass::Holster( pSwitchingTo );
+	return BaseClass::Holster_Impl( pSwitchingTo );
 }
 
-void CC4::PrimaryAttack()
+void CC4::PrimaryAttack_Impl()
 {
 	bool	bArmingTimeSatisfied = false;
 	CCSPlayer *pPlayer = GetPlayerOwner();
@@ -2329,7 +2344,7 @@ void CC4::PrimaryAttack()
 	SetWeaponIdleTime( gpGlobals->curtime + SharedRandomFloat("C4IdleTime", 10, 15 ) );
 }
 
-void CC4::WeaponIdle()
+void CC4::WeaponIdle_Impl()
 {
 	// if the player releases the attack button cancel the arming sequence
 	if ( m_bStartedArming )
@@ -2354,7 +2369,7 @@ void CC4::WeaponIdle()
 	}
 }
 
-void CC4::UpdateShieldState( void )
+void CC4::UpdateShieldState_Impl( void )
 {
 	//ADRIANTODO
 	CCSPlayer *pPlayer = GetPlayerOwner();
@@ -2374,7 +2389,7 @@ void CC4::UpdateShieldState( void )
 			//pPlayer->SetHitBoxSet( 3 );
 	}
 	else
-		BaseClass::UpdateShieldState();
+		BaseClass::UpdateShieldState_Impl();
 }
 
 int m_iBeepFrames[NUM_BEEPS] = { 20, 29, 37, 44, 50, 59, 65 };
@@ -2461,19 +2476,19 @@ void CC4::PlayPlantInitSound( void )
 	EmitSound(filter, 0, "c4.initiate", &GetAbsOrigin() );
 }
 
-float CC4::GetMaxSpeed() const
+float CC4::GetMaxSpeed_Impl() const
 {
 	if ( m_bStartedArming )
 		return CS_PLAYER_SPEED_STOPPED;
 	else
-		return BaseClass::GetMaxSpeed();
+		return BaseClass::GetMaxSpeed_Impl();
 }
 
-void CC4::OnPickedUp( CBaseCombatCharacter *pNewOwner )
+void CC4::OnPickedUp_Impl( CBaseCombatCharacter *pNewOwner )
 {
-	BaseClass::OnPickedUp( pNewOwner );
+	BaseClass::OnPickedUp_Impl( pNewOwner );
 
-	CCSPlayer *pPlayer = dynamic_cast<CCSPlayer *>( pNewOwner );
+	CCSPlayer *pPlayer = entity_cast<CCSPlayer>( pNewOwner );
 
 	IGameEvent * event = gameeventmanager->CreateEvent( "bomb_pickup" );
 	if ( event )
@@ -2493,7 +2508,7 @@ void CC4::OnPickedUp( CBaseCombatCharacter *pNewOwner )
 
 // HACK - Ask Mike Booth...
 
-void CC4::Drop( const Vector &vecVelocity )
+void CC4::Drop_Impl( const Vector &vecVelocity )
 {
 	if ( !CSGameRules()->m_bBombPlanted ) // its not dropped if its planted
 	{
@@ -2502,11 +2517,11 @@ void CC4::Drop( const Vector &vecVelocity )
 
 		CSGameRules()->m_bBombDropped = true;
 
-		CBasePlayer *pPlayer = dynamic_cast<CBasePlayer *>(GetOwnerEntity());
+		CBasePlayer *pPlayer = entity_cast<CBasePlayer>(GetOwnerEntity());
 		contract_assert( pPlayer );
 		if ( pPlayer )
 		{
-			CCSPlayer *pCCSPlayer = dynamic_cast<CCSPlayer *>( pPlayer );
+			CCSPlayer *pCCSPlayer = entity_cast<CCSPlayer>( pPlayer );
 
 			pCCSPlayer->SetBombDroppedTime( gpGlobals->curtime );
 			IGameEvent * event = gameeventmanager->CreateEvent( "bomb_dropped" );
@@ -2525,7 +2540,7 @@ void CC4::Drop( const Vector &vecVelocity )
 	if ( m_bStartedArming )
 		AbortBombPlant();  // stop arming sequence
 
-	BaseClass::Drop( vecVelocity );
+	BaseClass::Drop_Impl( vecVelocity );
 }
 
 void CC4::AbortBombPlant()
@@ -2568,8 +2583,6 @@ void CC4::AbortBombPlant()
 	//FX_PlantBomb( pPlayer->entindex(), pPlayer->Weapon_ShootPosition(), PLANTBOMB_ABORT );
 }
 
-KS_ENTITY_ABSTRACT_KIND( CWeaponBaseItem )
-
 class CBaseCombatCharacter;
 class CBaseCombatWeapon;
 class CBaseEntity;
@@ -2584,68 +2597,6 @@ class CIronSightController;
 class CWeaponCSBase;
 struct animevent_t;
 
-using namespace ::ks::reflect;
-
-// Purpose: Laser Rifle & Shield combo
-
-// CS-PRO TEST CHANGE: instant movement inaccuracy, curve exponent x^0.25
-static constexpr auto MOVEMENT_WALK_CURVE01_EXPONENT = 0.85;
-static constexpr auto MOVEMENT_CURVE01_EXPONENT = 0.25;
-
-static constexpr auto SILENCER_VISIBLE = 0;
-static constexpr auto SILENCER_HIDDEN = 1;
-
-	extern IVModelInfo* modelinfo;
-
-extern ConVar crosshair;
-
-extern WeaponRecoilData g_WeaponRecoilData;
-
-extern ConVar cl_righthand;
-extern ConVar mp_weapons_allow_map_placed;
-extern ConVar mp_weapons_glow_on_ground;
-extern ConVar sv_jump_impulse;
-
-ConVar weapon_land_dip_amt( side_registry(), "weapon_land_dip_amt", "20.0", FCVAR_DEVELOPMENTONLY | FCVAR_CHEAT | FCVAR_REPLICATED, "The amount the gun should dip when the player lands after a jump." );
-
-ConVar weapon_recoil_decay1( side_registry(), "weapon_recoil_decay1_exp", "3.5", FCVAR_RELEASE | FCVAR_CHEAT | FCVAR_REPLICATED, "Decay factor exponent for weapon recoil" );
-ConVar weapon_recoil_decay2_exp( side_registry(), "weapon_recoil_decay2_exp", "8", FCVAR_RELEASE | FCVAR_CHEAT | FCVAR_REPLICATED, "Decay factor exponent for weapon recoil" );
-ConVar weapon_recoil_decay2_lin( side_registry(), "weapon_recoil_decay2_lin", "18", FCVAR_RELEASE | FCVAR_CHEAT | FCVAR_REPLICATED, "Decay factor (linear term) for weapon recoil" );
-ConVar weapon_recoil_vel_decay( side_registry(), "weapon_recoil_vel_decay", "4.5", FCVAR_RELEASE | FCVAR_CHEAT | FCVAR_REPLICATED, "Decay factor for weapon recoil velocity" );
-
-ConVar weapon_recoil_decay_coefficient( side_registry(), "weapon_recoil_decay_coefficient", "2.0", FCVAR_RELEASE | FCVAR_CHEAT | FCVAR_REPLICATED, "" );
-
-ConVar weapon_accuracy_nospread( side_registry(), "weapon_accuracy_nospread", "0", FCVAR_RELEASE | FCVAR_CHEAT | FCVAR_REPLICATED, "Disable weapon inaccuracy spread" );
-ConVar weapon_recoil_cooldown( side_registry(), "weapon_recoil_cooldown", "0.55", FCVAR_RELEASE | FCVAR_CHEAT | FCVAR_REPLICATED, "DEPRECATED. Recoil now decays using weapon_recoil_decay_coefficient");
-ConVar weapon_recoil_scale( side_registry(), "weapon_recoil_scale", "2.0", FCVAR_RELEASE | FCVAR_CHEAT | FCVAR_REPLICATED, "Overall scale factor for recoil. Used to reduce recoil on specific platforms");
-ConVar weapon_recoil_scale_motion_controller( side_registry(), "weapon_recoil_scale_motion_controller", "1.0", FCVAR_RELEASE | FCVAR_CHEAT |FCVAR_REPLICATED, "Overall scale factor for recoil. Used to reduce recoil.  Only for motion controllers");
-ConVar weapon_air_spread_scale( side_registry(), "weapon_air_spread_scale", "1.0", FCVAR_RELEASE | FCVAR_CHEAT | FCVAR_REPLICATED, "Scale factor for jumping inaccuracy, set to 0 to make jumping accuracy equal to standing", true, 0.0f, false, 1.0f );
-
-ConVar weapon_legacy_recoiltable( side_registry(), "weapon_legacy_recoiltable", "0", FCVAR_REPLICATED | FCVAR_DEVELOPMENTONLY );
-ConVar weapon_reticle_knife_show( side_registry(), "weapon_reticle_knife_show", "0", FCVAR_RELEASE | FCVAR_REPLICATED, "When enabled will show knife reticle on clients. Used for game modes requiring target id display when holding a knife." );
-
-ConVar weapon_auto_cleanup_time( side_registry(), "weapon_auto_cleanup_time", "0", FCVAR_RELEASE | FCVAR_REPLICATED, "If set to non-zero, weapons will delete themselves after the specified time (in seconds) if no players are near." );
-ConVar weapon_max_before_cleanup( side_registry(), "weapon_max_before_cleanup", "0", FCVAR_RELEASE | FCVAR_REPLICATED, "If set to non-zero, will remove the oldest dropped weapon to maintain the specified number of dropped weapons in the world." );
-
-/*
-// TODO[pmf] make these work with recoil tables
-ConVar weapon_recoil_seed( side_registry(), "weapon_recoil_seed", "0", FCVAR_DEVELOPMENTONLY | FCVAR_CHEAT | FCVAR_REPLICATED  );
-
-#if defined( GAME_DLL )
-static void weapon_recoil_reseed( const CCommand &args );
-static ConCommand weapon_recoil_reseed_command( side_registry(), "weapon_recoil_reseed", weapon_recoil_reseed, "Randomly generate a new recoil seed for the current weapon", FCVAR_DEVELOPMENTONLY );
-static void weapon_recoil_reseed( const CCommand &args )
-{
-	int iNewSeed = RandomInt(0, 0xFFFF);
-	weapon_recoil_seed.SetValue(iNewSeed);
-
-	Msg("Recoil seed set to %i\n", iNewSeed);
-}
-#endif
-*/
-
-void TE_DynamicLight( IRecipientFilter& filter, float delay,
-	const Vector* org, int r, int g, int b, int exponent, float radius, float time, float decay, int nLightIndex = LIGHT_INDEX_TE_DYNAMIC );
 
 // ----------------------------------------------------------------------------- //
 // Global functions.
@@ -2791,3772 +2742,3 @@ bool IsArmor( CSWeaponID id )
 // CWeaponCSBase tables.
 // ----------------------------------------------------------------------------- //
 
-IMPLEMENT_NETWORKCLASS_ALIASED( WeaponCSBase, DT_WeaponCSBase )
-
-IMPLEMENT_REFLECT_TABLE( CWeaponCSBase, DT_WeaponCSBase );
-
-LINK_ENTITY_TO_CLASS_ALIASED( weapon_cs_base, WeaponCSBase );
-
-inline constexpr const char *REMOVEUNOWNEDWEAPON_THINK_CONTEXT = "WeaponCSBase_RemoveUnownedWeaponThink";
-static constexpr auto REMOVEUNOWNEDWEAPON_THINK_INTERVAL = 0.2;
-static constexpr auto REMOVEUNOWNEDWEAPON_THINK_REMOVE = 3;
-
-	IMPLEMENT_REFLECT_DATAMAP( CWeaponCSBase )
-
-// must be included after the above macros
-
-// ----------------------------------------------------------------------------- //
-// CWeaponCSBase implementation.
-// ----------------------------------------------------------------------------- //
-CWeaponCSBase::CWeaponCSBase()
-{
-	m_nWeaponID = WEAPON_NONE;
-	SetPredictionEligible( true );
-	m_nextOwnerTouchTime = 0.0f;
-	m_nextPrevOwnerTouchTime = 0.0f;
-	m_hPrevOwner = nullptr;
-	AddSolidFlags( FSOLID_TRIGGER ); // Nothing collides with these but it gets touches.
-
-	m_bCanBePickedUp = true;
-
-	m_fAccuracyPenalty = 0.0f;
-	m_fLastShotTime = 0.0f;
-	m_weaponMode = Primary_Mode;
-	m_fAccuracySmoothedForZoom = 0.0f;
-	m_fScopeZoomEndTime = 0.0f;
-	m_bBurstMode = false;
-
-	ResetPostponeFireReadyTime();
-
-	m_bWasOwnedByCT = false;
-	m_bWasOwnedByTerrorist = false;
-
-	m_iDefaultExtraAmmo = 0;
-	m_bFiredOutOfAmmoEvent = false;
-	m_numRemoveUnownedWeaponThink = 0;
-
-	m_nEconItemDefIndex = 0;
-	m_bReloadVisuallyComplete = false;
-
-	m_bSilencerOn = false;
-	m_flDoneSwitchingSilencer = 0.0f;
-
-	m_iOriginalTeamNumber = 0;
-
-	ResetGunHeat();
-
-	m_iIronSightMode = IronSight_should_approach_unsighted;
-	m_IronSightController = nullptr;
-	UpdateIronSightController();
-
-}
-
-CWeaponCSBase::~CWeaponCSBase()
-{
-
-	delete m_IronSightController;
-	m_IronSightController = nullptr;
-
-	if ( CSGameRules() )
-		CSGameRules()->RemoveDroppedWeaponFromList( this );
-}
-
-void CWeaponCSBase::ResetGunHeat()
-{
-
-}
-
-bool CWeaponCSBase::KeyValue_Impl( const char *szKeyName, const char *szValue )
-{
-	if ( !BaseClass::KeyValue_Impl( szKeyName, szValue ) )
-	{
-		if ( FStrEq( szKeyName, "ammo" ) )
-		{
-			int bullets = std::atoi( szValue );
-			if ( bullets < 0 )
-				return false;
-
-			m_iDefaultExtraAmmo = bullets;
-
-			return true;
-		}
-	}
-
-	return false;
-}
-
-bool CWeaponCSBase::IsPredicted() const
-{
-	return true;
-}
-
-bool CWeaponCSBase::IsPistol() const
-{
-	return GetWeaponType() == WEAPONTYPE_PISTOL;
-}
-
-bool CWeaponCSBase::PlayEmptySound()
-{
-	//MIKETODO: certain weapons should override this to make it empty:
-	//	C4
-	//	Flashbang
-	//	HE Grenade
-	//	Smoke grenade
-
-	CPASAttenuationFilter filter( this );
-	filter.UsePredictionRules();
-
-	if ( IsPistol() )
-	{
-		EmitSound( filter, entindex(), "Default.ClipEmpty_Pistol" );
-	}
-	else
-	{
-		EmitSound( filter, entindex(), "Default.ClipEmpty_Rifle" );
-	}
-
-	return 0;
-}
-
-const char *CWeaponCSBase::GetShootSound( int iIndex ) const
-{
-	CEconItemView *pItem = ( (CWeaponCSBase *)this )->GetEconItemView();
-	if ( pItem && pItem->IsValid() )
-	{
-		const char *pszSound = pItem->GetStaticData()->GetWeaponReplacementSound( (WeaponSound_t)iIndex );
-		if ( pszSound )
-		{
-			return pszSound;
-		}
-	}
-
-	return BaseClass::GetShootSound(iIndex);
-}
-
-const char *CWeaponCSBase::GetPlayerAnimationExtension( void ) const
-{
-	CEconItemView *pItem = ( (CWeaponCSBase *)this )->GetEconItemView();
-	if ( pItem && pItem->IsValid() )
-	{
-		return GetCSWpnData().GetPlayerAnimationExtension( pItem );
-	}
-
-	return GetCSWpnData().GetPlayerAnimationExtension();
-}
-
-const char *CWeaponCSBase::GetAddonModel( void ) const
-{
-	CEconItemView *pItem = ( (CWeaponCSBase *)this )->GetEconItemView();
-	if ( pItem && pItem->IsValid() )
-	{
-		return GetCSWpnData().GetAddonModel( pItem );
-	}
-
-	return GetCSWpnData().GetAddonModel();
-}
-
-CCSPlayer* CWeaponCSBase::GetPlayerOwner() const
-{
-	return dynamic_cast< CCSPlayer* >( GetOwner() );
-}
-
-void CWeaponCSBase::AddToPriorOwnerList( CCSPlayer* pPlayer )
-{
-	if ( !IsAPriorOwner( pPlayer ) )
-	{
-		// Add player to prior owner list
-		m_PriorOwners.push_back( pPlayer );
-	}
-}
-
-void CWeaponCSBase::AddPriorOwner( CCSPlayer* pPlayer )
-{
-	if ( pPlayer )
-	{
-		if ( !IsAPriorOwner( pPlayer ) )
-			AddToPriorOwnerList( pPlayer );
-
-		// Assign the team that once owned this weapon
-		if ( pPlayer->GetTeamNumber() == TEAM_CT )
-		{
-			m_bWasOwnedByCT = true;
-		}
-		else if ( pPlayer->GetTeamNumber() == TEAM_TERRORIST )
-		{
-			m_bWasOwnedByTerrorist = true;
-		}
-	}
-}
-
-bool CWeaponCSBase::WasOwnedByTeam( int teamNumber )
-{
-	// Verify if the incoming team matches the team of a previous owner
-	switch ( teamNumber )
-	{
-	case TEAM_CT:
-		return m_bWasOwnedByCT;
-
-	case TEAM_TERRORIST:
-		return m_bWasOwnedByTerrorist;
-	}
-
-	return false;
-}
-
-bool CWeaponCSBase::IsAPriorOwner( CCSPlayer* pPlayer ) const
-{
-	return ( ks::find_index( m_PriorOwners, pPlayer ) != -1 );
-}
-
-void CWeaponCSBase::SecondaryAttack( void )
-{
-	CCSPlayer *pPlayer = GetPlayerOwner();
-
-	if ( !pPlayer )
-		return;
-
-	if ( pPlayer->HasShield() == false )
-		 BaseClass::SecondaryAttack();
-	else
-	{
-		pPlayer->SetShieldDrawnState( !pPlayer->IsShieldDrawn() );
-
-		if ( pPlayer->IsShieldDrawn() )
-			 SendWeaponAnim( ACT_SHIELD_UP );
-		else
-			 SendWeaponAnim( ACT_SHIELD_DOWN );
-
-		m_flNextSecondaryAttack = gpGlobals->curtime + 0.4;
-		m_flNextPrimaryAttack = gpGlobals->curtime + 0.4;
-	}
-}
-
-bool CWeaponCSBase::SendWeaponAnim( int iActivity )
-{
-
-	return BaseClass::SendWeaponAnim( iActivity );
-}
-
-void CWeaponCSBase::SendViewModelAnim( int nSequence )
-{
-	CCSPlayer *pPlayer = GetPlayerOwner();
-	if ( !pPlayer || pPlayer->IsTaunting() || pPlayer->IsLookingAtWeapon() )
-		return;
-
-	CBaseViewModel *vm = pPlayer->GetViewModel( m_nViewModelIndex );
-	if (vm)
-	{
-		bool bIsLookingAt = ( vm->GetSequence() != ACT_INVALID && V_stristr( vm->GetSequenceName(vm->GetSequence()), "lookat" ) );
-
-		if ( vm->GetCycle() < 0.98f && bIsLookingAt && V_stristr( vm->GetSequenceName( nSequence ), "idle" ) )
-		{
-			// Don't switch from taunt to idle
-			return;
-		}
-
-	}
-
-	BaseClass::SendViewModelAnim( nSequence );
-}
-
-// Common code put here to support separate zoom from silencer/burst
-void CWeaponCSBase::CallSecondaryAttack()
-{
-	CCSPlayer *pPlayer = GetPlayerOwner();
-
-	if ( !pPlayer )
-		return;
-
-	if ( m_iClip2 != -1 && !GetReserveAmmoCount( AMMO_POSITION_SECONDARY ) )
-	{
-		m_bFireOnEmpty = true;
-	}
-
-	if ( pPlayer->HasShield() )
-		CWeaponCSBase::SecondaryAttack();
-	else
-		SecondaryAttack();
-}
-
-void CWeaponCSBase::UpdateGunHeat( float heat, int iAttachmentIndex )
-{
-
-}
-
-void CWeaponCSBase::ItemPostFrame()
-{
-	CCSPlayer *pPlayer = GetPlayerOwner();
-
-	if ( !pPlayer )
-		return;
-
-	UpdateAccuracyPenalty();
-
-	UpdateShieldState();
-
-	if ( ( m_bInReload ) && ( pPlayer->m_flNextAttack <= gpGlobals->curtime ))
-	{
-		// the AE_WPN_COMPLETE_RELOAD event should handle the stocking the clip, but in case it's missing, we can do it here as well
-		int j = std::min( GetMaxClip1() - m_iClip1, GetReserveAmmoCount( AMMO_POSITION_PRIMARY ) );
-		// Add them to the clip
-		m_iClip1 += j;
-		GiveReserveAmmo( AMMO_POSITION_PRIMARY, -j, true );
-
-		m_bInReload = false;
-	}
-
-	if ( (pPlayer->m_nButtons & IN_ATTACK ) && ( m_flNextPrimaryAttack <= gpGlobals->curtime ) )
-	{
-		ItemPostFrame_ProcessPrimaryAttack( pPlayer );
-	}
-	else if ( ( pPlayer->m_nButtons & IN_ZOOM ) && ( m_flNextSecondaryAttack <= gpGlobals->curtime ) )
-	{
-		if ( ItemPostFrame_ProcessZoomAction( pPlayer ) )
-			pPlayer->m_nButtons &= ~IN_ZOOM;
-	}
-	else if ( (pPlayer->m_nButtons & IN_ATTACK2 ) && ( m_flNextSecondaryAttack <= gpGlobals->curtime ))
-	{
-		if ( ItemPostFrame_ProcessSecondaryAttack( pPlayer ) )
-			pPlayer->m_nButtons &= ~IN_ATTACK2;
-	}
-	else if ( pPlayer->m_nButtons & IN_RELOAD && GetMaxClip1() != WEAPON_NOCLIP && !m_bInReload && m_flNextPrimaryAttack < gpGlobals->curtime )
-	{
-		ItemPostFrame_ProcessReloadAction( pPlayer );
-	}
-	else if ( !( pPlayer->m_nButtons & ( IN_ATTACK|IN_ATTACK2|IN_ZOOM ) ) )
-	{
-		ItemPostFrame_ProcessIdleNoAction( pPlayer );
-	}
-}
-
-void CWeaponCSBase::ItemPostFrame_ProcessPrimaryAttack( CCSPlayer *pPlayer )
-{
-	if ( ( m_iClip1 == 0 ) || ( GetMaxClip1() == -1 && !GetReserveAmmoCount( AMMO_POSITION_PRIMARY ) ) )
-	{
-		m_bFireOnEmpty = true;
-	}
-
-	if ( CSGameRules()->IsFreezePeriod() )	// Can't shoot during the freeze period
-		return;
-
-	if ( pPlayer->m_bIsDefusing )
-		return;
-
-	if ( pPlayer->State_Get() != STATE_ACTIVE )
-		return;
-
-	if ( pPlayer->IsShieldDrawn() )
-		return;
-
-	// don't repeat fire if this is not a full auto weapon or it's clip is empty
-	if ( pPlayer->m_iShotsFired > 0 && ( !IsFullAuto() || m_iClip1 == 0 ) )
-		return;
-
-	// ignore attack if we're waiting for the attack button to be released
-	if ( pPlayer->m_bWaitForNoAttack )
-		return;
-
-	if ( !CanPrimaryAttack() )
-		return;
-
-	if ( IsRevolver() ) // holding primary, will fire when time is elapsed
-	{
-
-		// don't allow a rapid fire shot instantly in the middle of a haul back hold, let the hammer return first
-		m_flNextSecondaryAttack = gpGlobals->curtime + 0.25f;
-
-		if ( GetActivity() != ACT_VM_HAULBACK )
-		{
-			ResetPostponeFireReadyTime();
-			BaseClass::SendWeaponAnim( ACT_VM_HAULBACK );
-			return;
-		}
-
-		m_weaponMode = Primary_Mode;
-
-		if ( !IsPostponFireReadyTimeElapsed() )
-			return;
-
-		if ( m_bFireOnEmpty )
-		{
-			ResetPostponeFireReadyTime();
-			m_flNextPrimaryAttack = m_flNextSecondaryAttack = gpGlobals->curtime + 0.5f;
-		}
-
-		// we're going to fire after this point
-
-	}
-
-	PrimaryAttack();
-	m_fLastShotTime = gpGlobals->curtime;
-
-	if ( IsRevolver() )
-	{
-		// we just fired.
-		// there's a bit of a cool-off before you can alt-fire at normal alt-fire rate
-		m_flNextSecondaryAttack = gpGlobals->curtime + ( GetCycleTime( Secondary_Mode ) * 1.7f );
-	}
-}
-
-bool CWeaponCSBase::ItemPostFrame_ProcessZoomAction( CCSPlayer *pPlayer )
-{
-	if ( IsRevolver() )	// Revolver treats zoom as secondary fire
-		return ItemPostFrame_ProcessSecondaryAttack( pPlayer );
-
-	if ( HasZoom() || IsKindOf( WEAPONTYPE_KNIFE ) )
-	{
-		CallSecondaryAttack();
-	}
-	return true;
-}
-
-bool CWeaponCSBase::ItemPostFrame_ProcessSecondaryAttack( CCSPlayer *pPlayer )
-{
-	if ( IsRevolver() )
-	{
-		if ( CSGameRules()->IsFreezePeriod() )	// you can't fire the revolver in freezetime
-			return false;
-
-		if ( pPlayer->m_bIsDefusing )
-			return false;
-
-		if ( pPlayer->State_Get() != STATE_ACTIVE )
-			return false;
-
-		if ( ( m_iClip1 == 0 ) || ( GetMaxClip1() == -1 && !GetReserveAmmoCount( AMMO_POSITION_PRIMARY ) ) )
-		{
-			m_bFireOnEmpty = true;
-		}
-
-		m_weaponMode = Secondary_Mode;
-
-		if ( !m_bFireOnEmpty )
-		{
-			ResetPostponeFireReadyTime();
-
-			if ( GetActivity() == ACT_VM_HAULBACK )
-			{
-				BaseClass::SendWeaponAnim( ACT_VM_IDLE );
-				return false;
-			}
-		}
-
-		if ( pPlayer->m_iShotsFired > 0 ) // revolver secondary isn't full-auto even though primary is
-			return false; // shots fired is zeroed when the buttons release
-
-		if ( m_bFireOnEmpty )
-		{
-			if ( GetActivity() != ACT_VM_HAULBACK )
-			{
-				ResetPostponeFireReadyTime();
-				BaseClass::SendWeaponAnim( ACT_VM_HAULBACK );
-				return false;
-			}
-
-			if ( !IsPostponFireReadyTimeElapsed() )
-				return false;
-		}
-	}
-
-	CallSecondaryAttack();
-	return true;
-}
-
-void CWeaponCSBase::ItemPostFrame_ProcessReloadAction( CCSPlayer *pPlayer )
-{
-	// reload when reload is pressed, or if no buttons are down and weapon is empty.
-
-	//MIKETODO: add code for shields...
-	//if ( !FBitSet( m_iWeaponState, WPNSTATE_SHIELD_DRAWN ) )
-
-	ItemPostFrame_RevolverResetHaulback();
-
-	if ( !pPlayer->IsShieldDrawn() )
-	{
-		if ( Reload() )
-		{
-			// allow the bots to react to the reload
-			pPlayer->SetHasReloaded();
-			IGameEvent * event = gameeventmanager->CreateEvent( "weapon_reload" );
-			if ( event )
-			{
-				event->SetInt( "userid", pPlayer->GetUserID() );
-				gameeventmanager->FireEvent( event );
-			}
-		}
-	}
-}
-
-void CWeaponCSBase::ItemPostFrame_ProcessIdleNoAction( CCSPlayer *pPlayer )
-{
-	ItemPostFrame_RevolverResetHaulback();
-
-	// no fire buttons down
-	m_bFireOnEmpty = false;
-
-	// we can fire after this
-	pPlayer->m_bWaitForNoAttack = false;
-
-	// set the shots fired to 0 after the player releases a button
-	pPlayer->m_iShotsFired = 0;
-
-	if ( CSGameRules() && CSGameRules()->IsPlayingTraining() )
-	{
-		if ( !m_bFiredOutOfAmmoEvent && m_iClip1 == 0 && !m_bInReload && !pPlayer->GetAmmoCount( GetPrimaryAmmoType() ) )
-		{
-			IGameEvent * event = gameeventmanager->CreateEvent( "weapon_outofammo" );
-			if ( event )
-			{
-				m_bFiredOutOfAmmoEvent = true;
-				event->SetInt( "userid", pPlayer->GetUserID() );
-				gameeventmanager->FireEvent( event );
-			}
-		}
-	}
-
-	if ( gpGlobals->curtime > m_flNextPrimaryAttack && m_iClip1 == 0 && IsUseable() && !( GetWeaponFlags() & ITEM_FLAG_NOAUTORELOAD ) && !m_bInReload )
-	{
-		// Reload if current clip is empty and weapon has waited as long as it has to after firing
-		Reload();
-		pPlayer->SetHasReloaded();
-		return;
-	}
-
-	UpdateIronSightController();
-	if ( m_iIronSightMode == IronSight_viewmodel_is_deploying && GetActivity() != GetDeployActivity() )
-	{
-		m_iIronSightMode = IronSight_should_approach_unsighted;
-	}
-
-	WeaponIdle();
-}
-
-void CWeaponCSBase::ItemPostFrame_RevolverResetHaulback()
-{
-	if ( IsRevolver() ) // not holding any weapon buttons
-	{
-		m_weaponMode = Secondary_Mode;
-		ResetPostponeFireReadyTime();
-		if ( GetActivity() == ACT_VM_HAULBACK )
-		{
-			BaseClass::SendWeaponAnim( ACT_VM_IDLE );
-		}
-	}
-}
-
-void CWeaponCSBase::ItemBusyFrame()
-{
-	UpdateAccuracyPenalty();
-
-	CCSPlayer *pPlayer = GetPlayerOwner();
-	if ( pPlayer && !( pPlayer->m_nButtons & ( IN_ATTACK|IN_ATTACK2|IN_ZOOM ) ) )
-	{
-		// we can fire after this
-		pPlayer->m_bWaitForNoAttack = false;
-	}
-
-	BaseClass::ItemBusyFrame();
-}
-
-float CWeaponCSBase::GetInaccuracy() const
-{
-	CCSPlayer *pPlayer = GetPlayerOwner();
-	if ( !pPlayer )
-		return 0.0f;
-
-	if ( weapon_accuracy_nospread.GetBool() )
-		return 0.0f;
-
-	const CCSWeaponInfo& weaponInfo = GetCSWpnData();
-
-	float fMaxSpeed = GetMaxSpeed();
-	if ( fMaxSpeed == 0.0f )
-		fMaxSpeed = GetCSWpnData().GetMaxSpeed( GetEconItemView(), 0 );
-
-	float fAccuracy = m_fAccuracyPenalty;
-
-	// CS-PRO TEST FEATURE
-	// Adding movement penalty here results in an instaneous penalty that doesn't persist.
-	float flVerticalSpeed = abs( pPlayer->GetAbsVelocity().z );
-
-	float flMovementInaccuracyScale = RemapValClamped(pPlayer->GetAbsVelocity().Length2D(),
-		fMaxSpeed * CS_PLAYER_SPEED_DUCK_MODIFIER,
-		fMaxSpeed * 0.95f,							// max out at 95% of run speed to avoid jitter near max speed
-		0.0f, 1.0f );
-
-	if ( flMovementInaccuracyScale > 0.0f )
-	{
-		// power curve only applies at speeds greater than walk
-		if (( true ) && ( pPlayer->m_bIsWalking ) )
-		{
-			//flMovementInaccuracyScale *= 1.0;	// reduce inaccuracy when walking or slower. This is commented out because at 1.0, it's a noop but preserved in case a different value is desired.
-			//flMovementInaccuracyScale = powf( flMovementInaccuracyScale, float( MOVEMENT_WALK_CURVE01_EXPONENT ) );
-		}
-		else
-		{
-			flMovementInaccuracyScale = std::powf( flMovementInaccuracyScale, float( MOVEMENT_CURVE01_EXPONENT ));
-		}
-
-		fAccuracy += flMovementInaccuracyScale * weaponInfo.GetInaccuracyMove( GetEconItemView(), m_weaponMode );
-	}
-
-	// If we are in the air/on ladder, add inaccuracy based on vertical speed (maximum accuracy at apex of jump)
-	if ( pPlayer->GetGroundEntity() == nullptr )
-	{
-		float flInaccuracyJumpInitial = weaponInfo.GetInaccuracyJumpInitial( GetEconItemView() ) * weapon_air_spread_scale.GetFloat();
-		static const float kMaxFallingPenalty = 2.0f;	// Accuracy is never worse than 2x starting penalty
-
-		// Use sqrt here to make the curve more "sudden" around the accurate point at the apex of the jump
-		float fSqrtMaxJumpSpeed = std::sqrtf( sv_jump_impulse.GetFloat() );
-		float fSqrtVerticalSpeed = sqrtf( flVerticalSpeed );
-
-		float flAirSpeedInaccuracy = RemapVal( fSqrtVerticalSpeed,
-			fSqrtMaxJumpSpeed * 0.25f,	// Anything less than 6.25% of maximum speed has no additional accuracy penalty for z-motion (6.25% = .25 * .25)
-			fSqrtMaxJumpSpeed,			// Penalty at max jump speed
-			0.0f,						// No movement-related penalty when close to stopped
-			flInaccuracyJumpInitial );	// Movement-penalty at start of jump
-
-		// Clamp to min/max values.  (Don't use RemapValClamped because it makes clamping to > kJumpMovePenalty hard)
-		if ( flAirSpeedInaccuracy < 0 )
-			flAirSpeedInaccuracy = 0;
-		else if ( flAirSpeedInaccuracy > ( kMaxFallingPenalty * flInaccuracyJumpInitial ) )
-			flAirSpeedInaccuracy = kMaxFallingPenalty * flInaccuracyJumpInitial;
-
-		// Apply air velocity inaccuracy penalty
-		// (There is an additional penalty for being in the air at all applied in UpdateAccuracyPenalty())
-		fAccuracy += flAirSpeedInaccuracy;
-	}
-
-	if ( fAccuracy > 1.0f )
-		fAccuracy = 1.0f;
-
-	return fAccuracy;
-}
-
-int CWeaponCSBase::GetRecoilSeed( void ) const
-{
-	CEconItemView *pItem = ( (CWeaponCSBase *)this )->GetEconItemView();
-	if ( pItem->IsValid() )
-	{
-		return GetCSWpnData().GetRecoilSeed( pItem );
-	}
-
-	return GetCSWpnData().GetRecoilSeed();
-}
-
-const CCSWeaponInfo &CWeaponCSBase::GetCSWpnData() const
-{
-	// If we don't have a weapon file the below code will do a bogus cast.
-	// There is a ton of code that assumes this function can't fail so if somebody
-	// is bored they can do a massive find/replace and allow this function to return null.
-	// For now, just crash now instead of creating a time bomb for later.
-	if ( GetWeaponFileInfoHandle() == GetInvalidWeaponInfoHandle() )
-	{
-		CFmtStr outputStr( "Weapon '%s' script file not found, but its data was accessed. This error is fatal.\n", GetName() ? GetName() : "<unknown>" );
-		contract_assert( 0 );
-	}
-
-	const FileWeaponInfo_t *pWeaponInfo = &GetWpnData();
-	const CCSWeaponInfo *pCSInfo = static_cast< const CCSWeaponInfo* >( pWeaponInfo );
-	return *pCSInfo;
-}
-
-//-----------------------------------------------------------------------------
-// Purpose:
-//-----------------------------------------------------------------------------
-const char *CWeaponCSBase::GetViewModel( int /*viewmodelindex = 0 -- this is ignored in the base class here*/ ) const
-{
-	CCSPlayer *pOwner = GetPlayerOwner();
-
-	if ( pOwner == nullptr )
-	{
-		 return BaseClass::GetViewModel();
-	}
-
-	if ( pOwner->HasShield() && CanBeUsedWithShield() )
-		 return GetShieldViewModel();
-	else
-		 return BaseClass::GetViewModel();
-}
-
-// bool CWeaponCSBase::AllowTaunts( void )
-// {
-// 	//return true; // hack: all weapons can taunt for now
-// 	return CALL_ATTRIB_HOOK_BOOL( taunt_id );
-// }
-
-void CWeaponCSBase::Precache_Impl( void )
-{
-	BaseClass::Precache_Impl();
-
-	if ( GetSilencerModel()[0] != 0 )
-	{
-		PrecacheModel( GetSilencerModel() );
-	}
-
-	PrecacheScriptSound( "Default.ClipEmpty_Pistol" );
-	PrecacheScriptSound( "Default.ClipEmpty_Rifle" );
-	if ( GetZoomInSound() && GetZoomInSound()[0] )
-	{
-		PrecacheScriptSound( GetZoomInSound() );
-	}
-	if ( GetZoomOutSound() && GetZoomOutSound()[0] )
-	{
-		PrecacheScriptSound( GetZoomOutSound() );
-	}
-
-	const char *pMuzzleFlashEffectName_1stPerson = GetCSWpnData().GetMuzzleFlashEffectName_1stPerson( GetEconItemView() );
-	if ( pMuzzleFlashEffectName_1stPerson && pMuzzleFlashEffectName_1stPerson[0] )
-	{
-		PrecacheEffect( pMuzzleFlashEffectName_1stPerson );
-	}
-
-	const char *pMuzzleFlashEffectName_1stPersonAlt = GetCSWpnData().GetMuzzleFlashEffectName_1stPersonAlt( GetEconItemView() );
-	if ( pMuzzleFlashEffectName_1stPersonAlt && pMuzzleFlashEffectName_1stPersonAlt[0] )
-	{
-		PrecacheEffect( pMuzzleFlashEffectName_1stPersonAlt );
-	}
-
-	const char *pMuzzleFlashEffectName_3rdPerson = GetCSWpnData().GetMuzzleFlashEffectName_3rdPerson( GetEconItemView() );
-	if ( pMuzzleFlashEffectName_3rdPerson && pMuzzleFlashEffectName_3rdPerson[0] )
-	{
-		PrecacheEffect( pMuzzleFlashEffectName_3rdPerson );
-	}
-
-	const char *pMuzzleFlashEffectName_3rdPersonAlt = GetCSWpnData().GetMuzzleFlashEffectName_3rdPersonAlt( GetEconItemView() );
-	if ( pMuzzleFlashEffectName_3rdPersonAlt && pMuzzleFlashEffectName_3rdPersonAlt[0] )
-	{
-		PrecacheEffect( pMuzzleFlashEffectName_3rdPersonAlt );
-	}
-
-	const char *pEjectBrassEffectName = GetCSWpnData().GetEjectBrassEffectName( GetEconItemView() );
-	if ( pEjectBrassEffectName && pEjectBrassEffectName[0] )
-	{
-		PrecacheEffect( pEjectBrassEffectName );
-	}
-
-	const char *pHeatEffectName = GetCSWpnData().GetHeatEffectName( GetEconItemView() );
-	if ( pHeatEffectName && pHeatEffectName[0] )
-	{
-		PrecacheEffect( pHeatEffectName );
-	}
-
-	PrecacheEffect( "gunshotsplash" );
-
-}
-
-Activity CWeaponCSBase::GetDeployActivity( void )
-{
-	CBaseCombatCharacter *pOwner = GetOwner();
-	if (pOwner)
-	{
-		if ( GetReserveAmmoCount( AMMO_POSITION_PRIMARY ) <= 0 && LookupActivity( "ACT_VM_EMPTY_DRAW" ) > 0 )
-		{
-			return ACT_VM_EMPTY_DRAW;
-		}
-	}
-	return ACT_VM_DRAW;
-}
-
-bool CWeaponCSBase::DefaultDeploy( char *szViewModel, char *szWeaponModel, int iActivity, char *szAnimExt )
-{
-	// Msg( "deploy %s at %f\n", GetClassname(), gpGlobals->curtime );
-	CCSPlayer *pOwner = GetPlayerOwner();
-	if ( !pOwner )
-	{
-		return false;
-	}
-
-	pOwner->SetAnimationExtension( szAnimExt );
-
-	SetViewModel();
-	SendWeaponAnim( GetDeployActivity() );
-
-	pOwner->SetNextAttack( gpGlobals->curtime + SequenceDuration() );
-	m_flNextPrimaryAttack	= gpGlobals->curtime;
-	m_flNextSecondaryAttack	= gpGlobals->curtime;
-
-	SetWeaponVisible( true );
-	pOwner->SetShieldDrawnState( false );
-
-	if ( pOwner->HasShield() == true )
-		 SetWeaponModelIndex( SHIELD_WORLD_MODEL );
-	else
-		 SetWeaponModelIndex( szWeaponModel );
-
-//#ifndef CLIENT_DLL
-//	SetWeaponModules();
-//#endif
-
-	m_iIronSightMode = IronSight_viewmodel_is_deploying;
-
-	return true;
-}
-
-void CWeaponCSBase::UpdateShieldState( void )
-{
-	//empty by default.
-	CCSPlayer *pOwner = GetPlayerOwner();
-
-	if ( pOwner == nullptr )
-		 return;
-
-	//ADRIANTODO
-	//Make the hitbox set switches here!!!
-	if ( pOwner->HasShield() == false )
-	{
-
-		pOwner->SetShieldDrawnState( false );
-		//pOwner->SetHitBoxSet( 0 );
-		return;
-	}
-	else
-	{
-		//pOwner->SetHitBoxSet( 1 );
-	}
-}
-
-void CWeaponCSBase::SetWeaponModelIndex( const char *pName )
-{
- 	 m_iWorldModelIndex = modelinfo->GetModelIndex( pName );
-}
-
-bool CWeaponCSBase::CanBeSelected( void )
-{
-	if ( !VisibleInWeaponSelection() )
-		return false;
-
-	return true;
-}
-
-bool CWeaponCSBase::CanDeploy( void )
-{
-	CCSPlayer *pPlayer = GetPlayerOwner();
-	if ( !pPlayer )
-		return false;
-
-	if ( pPlayer->HasShield() && CanBeUsedWithShield() == false )
-		 return false;
-
-	return BaseClass::CanDeploy();
-}
-
-float CWeaponCSBase::CalculateNextAttackTime( float fCycleTime )
-{
-	float fCurAttack = m_flNextPrimaryAttack;
-	float fDeltaAttack = gpGlobals->curtime - fCurAttack;
-	if ( fDeltaAttack < 0 || fDeltaAttack > gpGlobals->interval_per_tick )
-	{
-		fCurAttack = gpGlobals->curtime;
-	}
-	m_flNextSecondaryAttack = m_flNextPrimaryAttack = fCurAttack + fCycleTime;
-
-	return fCurAttack;
-}
-
-bool CWeaponCSBase::Holster( CBaseCombatWeapon *pSwitchingTo )
-{
-	CCSPlayer *pPlayer = GetPlayerOwner();
-	if ( !pPlayer )
-		return false;
-
-	if ( pPlayer )
-		pPlayer->SetFOV( pPlayer, 0, 0.0f ); // reset the default FOV.
-
-	if ( pPlayer )
-		pPlayer->SetShieldDrawnState( false );
-
-	ResetGunHeat();
-
-	return BaseClass::Holster( pSwitchingTo );
-}
-
-bool CWeaponCSBase::Deploy()
-{
-
-	if ( GetIronSightController() )
-		GetIronSightController()->SetState( IronSight_viewmodel_is_deploying );
-
-	CCSPlayer *pPlayer = GetPlayerOwner();
-	if ( pPlayer )
-	{
-		pPlayer->m_iShotsFired = 0;
-		pPlayer->m_bResumeZoom = false;
-		pPlayer->m_bIsScoped = false;
-		pPlayer->SetFOV( pPlayer, 0 );
-		pPlayer->m_bWaitForNoAttack = true;
-	}
-	m_fAccuracyPenalty = 0.0f;
-//	m_iRecoilIndex = 0;	DEPRECATED
-	m_flRecoilIndex = 0.0f;
-
-	ResetGunHeat();
-
-	return BaseClass::Deploy();
-}
-
-bool CWeaponCSBase::IsRemoveable()
-{
-	if ( BaseClass::IsRemoveable() == true )
-	{
-		if ( m_nextPrevOwnerTouchTime > gpGlobals->curtime || m_nextOwnerTouchTime > gpGlobals->curtime )
-		{
-			return false;
-		}
-	}
-
-	// currently held or never had an owner (level designer placed)
-	if ( GetOwner() || !m_hPrevOwner.m_Value.IsValid() )
-		return false;
-
-	return BaseClass::IsRemoveable();
-}
-
-void CWeaponCSBase::RemoveUnownedWeaponThink()
-{
-	// Keep thinking in case we need to remove ourselves
-	SetContextThink( &CWeaponCSBase::RemoveUnownedWeaponThink, gpGlobals->curtime + REMOVEUNOWNEDWEAPON_THINK_INTERVAL, REMOVEUNOWNEDWEAPON_THINK_CONTEXT );
-
-	if ( GetOwner() )	// owned weapons don't get deleted, reset counter
-	{
-		if ( m_numRemoveUnownedWeaponThink )
-		{
-			m_numRemoveUnownedWeaponThink = 0;
-		}
-		return;
-	}
-
-	if ( weapon_auto_cleanup_time.GetFloat() > 0  )
-	{
-		if ( !GetGroundEntity() )
-			return; // gun is falling, and might land near a player - don't remove until we're on the ground
-
-		float flSpawnTime = m_nextOwnerTouchTime;
-//		if ( m_nextOwnerTouchTime > flSpawnTime )
-//			flSpawnTime = m_nextOwnerTouchTime;
-
-		float flTime = weapon_auto_cleanup_time.GetFloat();
-
-		// check if it's out of ammo, if so clean it up super quick
-		if ( m_iClip1 == 0  )
-			flTime = std::min<std::common_type_t<int, float>>( 5, flTime ) ;
-
-		if ( flSpawnTime > 0 && (gpGlobals->curtime - flSpawnTime) < flTime )
-			return;
-
-		// check to see if any players are close
-		for ( int i = 1; i <= MAX_PLAYERS; i++ )
-		{
-			CBasePlayer *pPlayer = UTIL_PlayerByIndex( i );
-			if ( !pPlayer )
-				continue;
-
-			if ( (GetAbsOrigin() - pPlayer->GetAbsOrigin()).Length() < 1200 )
-				return;
-		}
-	}
-	else if ( m_numRemoveUnownedWeaponThink <= REMOVEUNOWNEDWEAPON_THINK_REMOVE )
-	{
-		++ m_numRemoveUnownedWeaponThink;
-		return; // let the server think a few frames while the owner might acquire this weapon
-	}
-
-	// Schedule this weapon to be removed
-	UTIL_Remove( this );
-}
-
-ConVar mp_weapon_prev_owner_touch_time( side_registry(), "mp_weapon_prev_owner_touch_time", "1.5", FCVAR_CHEAT | FCVAR_REPLICATED );
-void CWeaponCSBase::Drop( const Vector &vecVelocity )
-{
-
-	// Once somebody drops a gun, it's fair game for removal when/if
-	// a game_weapon_manager does a cleanup on surplus weapons in the
-	// world.
-	SetRemoveable( true );
-
-	StopAnimation();
-	StopFollowingEntity( );
-	SetMoveType( MOVETYPE_FLYGRAVITY );
-	// clear follow stuff, setup for collision
-	SetGravity( 1.0 );
-	m_iState = WEAPON_NOT_CARRIED;
-	RemoveEffects( EF_NODRAW );
-	SetGroundEntity( nullptr );
-
-	m_bInReload = false; // stop reloading
-	m_bReloadVisuallyComplete = false;
-
-	SetThink( nullptr );
-	m_nextPrevOwnerTouchTime = gpGlobals->curtime + mp_weapon_prev_owner_touch_time.GetFloat();
-	// [msmith] There is an issue where the model index does not get updated on the client if we let a player
-	// pick up a weapon in the same frame that it is thrown down by a different player.
-	// The m_nextOwnerTouchTime delay fixes that.
-	m_nextOwnerTouchTime = gpGlobals->curtime + 0.1f;
-	m_hPrevOwner = GetPlayerOwner();
-
-	SetOwnerEntity( nullptr );
-	SetOwner( nullptr );
-
-	VerifyAndSetContextSensitiveWeaponModel();
-
-	FallInit();
-
-	if ( CSGameRules()->IsPlayingGunGameProgressive() || CSGameRules()->IsPlayingGunGameTRBomb() )
-	{
-		// Don't allow non-c4 weapon pickups in gun game progressive mode
-		if ( !IsA( WEAPON_C4 ) )
-		{
-			SetTouch( nullptr );
-		}
-		else
-		{
-			SetTouch( &CWeaponCSBase::DefaultTouch );
-		}
-	}
-	else
-	{
-		SetTouch( &CWeaponCSBase::DefaultTouch );
-	}
-
-	IPhysicsObject *pObj = VPhysicsGetObject();
-	if ( pObj != nullptr )
-	{
-		AngularImpulse	angImp( 100, 100, 100 );
-		pObj->AddVelocity( &vecVelocity, &angImp );
-	}
-	else
-	{
-		SetAbsVelocity( vecVelocity );
-	}
-
-	SetNextThink( gpGlobals->curtime );
-
-	// add it to the list of dropped weapons
-	if ( CSGameRules() )
-		CSGameRules()->AddDroppedWeaponToList( this );
-
-	if ( GetIronSightController() )
-		GetIronSightController()->SetState( IronSight_weapon_is_dropped );
-
-}
-
-// whats going on here is that if the player drops this weapon, they shouldn't take it back themselves
-// for a little while.  But if they throw it at someone else, the other player should get it immediately.
-void CWeaponCSBase::DefaultTouch( CBaseEntity *pOther )
-{
-	if ( m_bCanBePickedUp == false )
-		return;
-
-	if ( pOther->GetFlags() & FL_CONVEYOR )
-	{
-		pOther->StartTouch( this );
-	}
-
-	// Add a small delay in general so the networking has a chance to update the values on the client side before someone
-	// picks up the weapon.
-	if ( gpGlobals->curtime < m_nextOwnerTouchTime )
-	{
-		return;
-	}
-
-	if ( ( m_hPrevOwner != nullptr ) && ( pOther == m_hPrevOwner ) && ( gpGlobals->curtime < m_nextPrevOwnerTouchTime ) )
-	{
-		return;
-	}
-
-	BaseClass::DefaultTouch( pOther );
-}
-
-//-----------------------------------------------------------------------------
-// Purpose: Get the accuracy derived from weapon and player, and return it
-//-----------------------------------------------------------------------------
-const Vector& CWeaponCSBase::GetBulletSpread()
-{
-	static Vector cone = VECTOR_CONE_8DEGREES;
-	return cone;
-}
-
-//-----------------------------------------------------------------------------
-// Purpose: Match the anim speed to the weapon speed while crouching
-//-----------------------------------------------------------------------------
-float CWeaponCSBase::GetDefaultAnimSpeed()
-{
-	return 1.0;
-}
-
-//-----------------------------------------------------------------------------
-// Purpose: Draw the laser rifle effect
-//-----------------------------------------------------------------------------
-void CWeaponCSBase::BulletWasFired( const Vector &vecStart, const Vector &vecEnd )
-{
-}
-
-bool CWeaponCSBase::ShouldRemoveOnRoundRestart()
-{
-	if ( GetPlayerOwner() )
-		return false;
-	else
-		return true;
-}
-
-void CWeaponCSBase::OnRoundRestart( void )
-{
-	// Clear out the list of prior owners
-//	m_PriorOwners.RemoveAll();
-}
-
-//=========================================================
-// Materialize - make a CWeaponCSBase visible and tangible
-//=========================================================
-void CWeaponCSBase::Materialize()
-{
-	if ( IsEffectActive( EF_NODRAW ) )
-	{
-		// changing from invisible state to visible.
-		RemoveEffects( EF_NODRAW );
-		DoMuzzleFlash();
-	}
-
-	AddSolidFlags( FSOLID_TRIGGER );
-
-	//SetTouch( &CWeaponCSBase::DefaultTouch );
-
-	SetThink( nullptr );
-
-}
-
-//=========================================================
-// AttemptToMaterialize - the item is trying to rematerialize,
-// should it do so now or wait longer?
-//=========================================================
-void CWeaponCSBase::AttemptToMaterialize()
-{
-	float time = g_pGameRules->FlWeaponTryRespawn( this );
-
-	if ( time == 0 )
-	{
-		Materialize();
-		return;
-	}
-
-	SetNextThink( gpGlobals->curtime + time );
-}
-
-//=========================================================
-// CheckRespawn - a player is taking this weapon, should
-// it respawn?
-//=========================================================
-void CWeaponCSBase::CheckRespawn()
-{
-	//GOOSEMAN : Do not respawn weapons!
-	return;
-}
-
-//=========================================================
-// Respawn- this item is already in the world, but it is
-// invisible and intangible. Make it visible and tangible.
-//=========================================================
-CBaseEntity* CWeaponCSBase::Respawn_Impl()
-{
-	// make a copy of this weapon that is invisible and inaccessible to players ( no touch function ). The weapon spawn/respawn code
-	// will decide when to make the weapon visible and touchable.
-	CBaseEntity *pNewWeapon = CBaseEntity::Create( GetClassname(), g_pGameRules->VecWeaponRespawnSpot( this ), GetAbsAngles(), GetOwner() );
-
-	if ( pNewWeapon )
-	{
-		pNewWeapon->AddEffects( EF_NODRAW );// invisible for now
-		pNewWeapon->SetTouch( nullptr );// no touch
-		pNewWeapon->SetThink( &CWeaponCSBase::AttemptToMaterialize );
-
-		UTIL_DropToFloor( this, MASK_SOLID );
-
-		// not a typo! We want to know when the weapon the player just picked up should respawn! This new entity we created is the replacement,
-		// but when it should respawn is based on conditions belonging to the weapon that was taken.
-		pNewWeapon->SetNextThink( gpGlobals->curtime + g_pGameRules->FlWeaponRespawnTime( this ) );
-	}
-	else
-	{
-		Msg( "Respawn failed to create %s!\n", GetClassname() );
-	}
-
-	return pNewWeapon;
-}
-
-//-----------------------------------------------------------------------------
-// Purpose:
-//-----------------------------------------------------------------------------
-void CWeaponCSBase::Use_Impl( CBaseEntity *pActivator, CBaseEntity *pCaller, USE_TYPE useType, float value )
-{
-	CBasePlayer *pPlayer = ToBasePlayer( pActivator );
-
-	if ( pPlayer )
-	{
-		m_OnPlayerUse.FireOutput( pActivator, pCaller );
-	}
-}
-
-//-----------------------------------------------------------------------------
-// Purpose:
-// Input  : *pEvent -
-//			*pOperator -
-//-----------------------------------------------------------------------------
-void CWeaponCSBase::Operator_HandleAnimEvent( animevent_t *pEvent, CBaseCombatCharacter *pOperator )
-{
-	int nEvent = pEvent->Event();
-
-	if ( (pEvent->type & AE_TYPE_NEWEVENTSYSTEM) && (pEvent->type & AE_TYPE_SERVER) )
-	{
-		if ( nEvent == AE_WPN_COMPLETE_RELOAD )
-		{
-			m_bReloadVisuallyComplete = true;
-			CCSPlayer *pPlayer = GetPlayerOwner();
-
-			if ( pPlayer )
-			{
-				int j = std::min( GetMaxClip1() - m_iClip1, GetReserveAmmoCount( AMMO_POSITION_PRIMARY ) );
-
-				// Add them to the clip
-				m_iClip1 += j;
-				GiveReserveAmmo( AMMO_POSITION_PRIMARY, -j, true );
-
-				m_flRecoilIndex = 0;
-			}
-		}
-		else if ( nEvent == AE_BEGIN_TAUNT_LOOP )
-		{
-			CCSPlayer *pPlayer = GetPlayerOwner();
-
-			if ( pPlayer && pPlayer->IsLookingAtWeapon() && pPlayer->IsHoldingLookAtWeapon() )
-			{
-				CBaseViewModel *pViewModel = pPlayer->GetViewModel();
-
-				float flPrevCycle = pViewModel->GetCycle();
-				float flNewCycle = V_atof( pEvent->options );
-				pViewModel->SetCycle( flNewCycle );
-
-				float flSequenceDuration = pViewModel->SequenceDuration( pViewModel->GetSequence() );
-				pPlayer->ModifyTauntDuration( ( flNewCycle - flPrevCycle ) * flSequenceDuration );
-			}
-
- 			//if ( pPlayer && pPlayer->IsTaunting() && pPlayer->IsHoldingTaunt() )
- 			//{
- 			//	CBaseViewModel *pViewModel = pPlayer->GetViewModel();
- 			//
- 			//	float flPrevCycle = pViewModel->GetCycle();
- 			//	float flNewCycle = V_atof( pEvent->options );
- 			//	pViewModel->SetCycle( flNewCycle );
- 			//
- 			//	float flSequenceDuration = pViewModel->SequenceDuration( pViewModel->GetSequence() );
- 			//	pPlayer->ModifyTauntDuration( ( flNewCycle - flPrevCycle ) * flSequenceDuration );
- 			//}
-
-			return;
-		}
-		//update the bullet bodygroup on the client
-		else if ( nEvent == AE_CL_BODYGROUP_SET_TO_CLIP )
-		{
-			CBasePlayer *pOwner = ToBasePlayer( GetPlayerOwner() );
-			if ( pOwner )
-			{
-				CBaseViewModel *vm = pOwner->GetViewModel( m_nViewModelIndex );
-				if ( vm )
-				{
-					int iNumBodygroupIndices = vm->GetNumBodyGroups();
-
-					for ( int iGroup=1; iGroup<iNumBodygroupIndices; iGroup++ )
-					{
-						vm->SetBodygroup( iGroup, (m_iClip1 >= iGroup) ? 0 : 1 );
-					}
-				}
-			}
-		}
-		else if ( nEvent == AE_CL_BODYGROUP_SET_TO_NEXTCLIP )
-		{
-			CBasePlayer *pOwner = ToBasePlayer( GetPlayerOwner() );
-			if ( pOwner )
-			{
-				CBaseViewModel *vm = pOwner->GetViewModel( m_nViewModelIndex );
-				if ( vm )
-				{
-					int iNextClip = std::min( GetMaxClip1(), m_iClip1 + GetReserveAmmoCount( AMMO_POSITION_PRIMARY ) );
-					int iNumBodygroupIndices = vm->GetNumBodyGroups();
-					for ( int iGroup=1; iGroup<iNumBodygroupIndices; iGroup++ )
-					{
-						vm->SetBodygroup( iGroup, (iNextClip >= iGroup) ? 0 : 1 );
-					}
-				}
-			}
-		}
-		else if ( nEvent == AE_WPN_NEXTCLIP_TO_POSEPARAM )
-		{
-			// sets the given pose param to a 0..1 value representing the clip amount after an impending reload
-			CBasePlayer *pOwner = ToBasePlayer( GetPlayerOwner() );
-			if ( pOwner )
-			{
-				CBaseViewModel *vm = pOwner->GetViewModel( m_nViewModelIndex );
-				if ( vm )
-				{
-					int iNextClip = std::min( GetMaxClip1(), m_iClip1 + GetReserveAmmoCount( AMMO_POSITION_PRIMARY ) );
-					vm->SetPoseParameter( pEvent->options, 1.0f - (((float)iNextClip) / ((float)GetMaxClip1())) );
-				}
-			}
-		}
-		else if ( nEvent == AE_WPN_CLIP_TO_POSEPARAM )
-		{
-			// sets the given pose param to a 0..1 value representing the clip amount
-			CBasePlayer *pOwner = ToBasePlayer( GetPlayerOwner() );
-			if ( pOwner )
-			{
-				CBaseViewModel *vm = pOwner->GetViewModel( m_nViewModelIndex );
-				if ( vm )
-				{
-					vm->SetPoseParameter( pEvent->options, 1.0f - (((float)m_iClip1) / ((float)GetMaxClip1())) );
-				}
-			}
-		}
-		else if ( nEvent == AE_WPN_EMPTYSHOTS_TO_POSEPARAM )
-		{
-			// sets the given pose param to a 0..1 value representing the number of empty shots
-			CBasePlayer *pOwner = ToBasePlayer( GetPlayerOwner() );
-			if ( pOwner )
-			{
-				CBaseViewModel *vm = pOwner->GetViewModel( m_nViewModelIndex );
-				if ( vm )
-				{
-					vm->SetPoseParameter( pEvent->options, std::fmod( m_iNumEmptyAttacks, (float)GetMaxClip1() ) / (float)GetMaxClip1() );
-				}
-			}
-		}
-		else if ( nEvent == AE_CL_SHOW_SILENCER )
-		{
-			if ( CBasePlayer *pOwner = ToBasePlayer( GetPlayerOwner() ) )
-			{
-				if ( CBaseViewModel *vm = pOwner->GetViewModel( m_nViewModelIndex ) )
-				{
-					vm->SetBodygroup( vm->FindBodygroupByName( "silencer" ), SILENCER_VISIBLE );
-				}
-			}
-
-			//world model
-			CBaseWeaponWorldModel *pWorldModel = GetWeaponWorldModel();
-			if ( pWorldModel )
-			{
-				pWorldModel->SetBodygroupPreset( "show_silencer" );
-			}
-			else
-			{
-				SetBodygroup( FindBodygroupByName( "silencer" ), SILENCER_VISIBLE );
-			}
-		}
-		else if ( nEvent == AE_CL_HIDE_SILENCER )
-		{
-			if ( CBasePlayer *pOwner = ToBasePlayer( GetPlayerOwner() ) )
-			{
-				if ( CBaseViewModel *vm = pOwner->GetViewModel( m_nViewModelIndex ) )
-				{
-					vm->SetBodygroup( vm->FindBodygroupByName( "silencer" ), SILENCER_HIDDEN );
-				}
-			}
-
-			//world model
-			CBaseWeaponWorldModel *pWorldModel = GetWeaponWorldModel();
-			if ( pWorldModel )
-			{
-				pWorldModel->SetBodygroupPreset( "hide_silencer" );
-			}
-			else
-			{
-				SetBodygroup( FindBodygroupByName( "silencer" ), SILENCER_HIDDEN );
-			}
-		}
-		else if ( nEvent == AE_CL_ATTACH_SILENCER_COMPLETE )
-		{
-			CBasePlayer *pPlayer = ToBasePlayer( GetPlayerOwner() );
-			m_bSilencerOn = true;
-			m_weaponMode = Secondary_Mode;
-			IGameEvent * event = gameeventmanager->CreateEvent( "silencer_on" );
-			if ( event && pPlayer )
-			{
-				event->SetInt( "userid", pPlayer->GetUserID() );
-				gameeventmanager->FireEvent( event );
-			}
-		}
-		else if ( nEvent == AE_CL_DETACH_SILENCER_COMPLETE )
-		{
-			CBasePlayer *pPlayer = ToBasePlayer( GetPlayerOwner() );
-			m_bSilencerOn = false;
-			m_weaponMode = Primary_Mode;
-			IGameEvent * event = gameeventmanager->CreateEvent( "silencer_off" );
-			if ( event && pPlayer )
-			{
-				event->SetInt( "userid", pPlayer->GetUserID() );
-				gameeventmanager->FireEvent( event );
-			}
-		}
-		else if ( nEvent == AE_WPN_CZ_DUMP_CURRENT_MAG )
-		{
-			CCSPlayer *pCSPlayer = GetPlayerOwner();
-			if ( pCSPlayer && pCSPlayer->GetActiveCSWeapon() )
-			{
-				//m_iClip1 = 0;
-				if ( CBaseViewModel *vm = pCSPlayer->GetViewModel( m_nViewModelIndex ) )
-				{
-					vm->SetBodygroup( vm->FindBodygroupByName( "front_mag" ), 1 );
-					//world model
-					CBaseWeaponWorldModel *pWorldModel = GetWeaponWorldModel();
-					if ( pWorldModel )
-					{
-						pWorldModel->SetBodygroup( pWorldModel->FindBodygroupByName( "front_mag" ), 1 );
-					}
-					else
-					{
-						SetBodygroup( FindBodygroupByName( "front_mag" ), 1 );
-					}
-
-					//if the front mag is removed, all subsequent anims use the non-front mag reload
-					m_iReloadActivityIndex = ACT_SECONDARY_VM_RELOAD;
-				}
-			}
-		}
-		else if ( nEvent == AE_WPN_CZ_UPDATE_BODYGROUP )
-		{
-			CCSPlayer *pCSPlayer = GetPlayerOwner();
-			if ( pCSPlayer && pCSPlayer->GetActiveCSWeapon() )
-			{
-				int iGroupNum = ( GetReserveAmmoCount( AMMO_POSITION_PRIMARY ) <= 0) ? 1 : 0;
-
-				if ( CBaseViewModel *vm = pCSPlayer->GetViewModel( m_nViewModelIndex ) )
-				{
-					vm->SetBodygroup( vm->FindBodygroupByName( "front_mag" ), iGroupNum );
-					//world model
-					CBaseWeaponWorldModel *pWorldModel = GetWeaponWorldModel();
-					if ( pWorldModel )
-					{
-						pWorldModel->SetBodygroup( pWorldModel->FindBodygroupByName( "front_mag" ), iGroupNum );
-					}
-					else
-					{
-						SetBodygroup( FindBodygroupByName( "front_mag" ), iGroupNum );
-					}
-
-					//if the front mag is removed, all subsequent anims use the non-front mag reload
-					m_iReloadActivityIndex = ( iGroupNum == 0 ) ? ACT_VM_RELOAD : ACT_SECONDARY_VM_RELOAD;
-
-				}
-			}
-		}
-		else if ( nEvent == AE_WPN_PRIMARYATTACK )
-		{
-
-			// delay time
-			const char *p = pEvent->options;
-			char token[256];
-			p = nexttoken(token, p, ' ');
-			if ( token )
-			{
-				SetPostponeFireReadyTime( gpGlobals->curtime + std::atof( token ) );
-
-				// play the prepare warning sound to other players
-				CCSPlayer *pCSPlayer = GetPlayerOwner();
-				if ( pCSPlayer )
-				{
-					Vector soundPosition = pCSPlayer->GetAbsOrigin() + Vector( 0, 0, 50 );
-					CPASAttenuationFilter filter( soundPosition );
-					filter.RemoveRecipient( pCSPlayer );
-
-					// remove anyone that is first person spectating this player, since the viewmodel should play this sound for them on their client.
-					int i;
-					CBasePlayer *pPlayer;
-					for( i=1;i<=gpGlobals->maxClients;i++ )
-					{
-						pPlayer = UTIL_PlayerByIndex( i );
-
-						if ( !pPlayer )
-							continue;
-
-						if( pPlayer->GetObserverMode() == OBS_MODE_IN_EYE && pPlayer->GetObserverTarget() == pCSPlayer )
-						{
-							filter.RemoveRecipient( pPlayer );
-						}
-					}
-
-					EmitSound( filter, entindex(), "Weapon_Revolver.Prepare" );
-				}
-
-			}
-
-			return;
-		}
-		else if ( nEvent == AE_CL_BODYGROUP_SET_VALUE )
-		{
-			CCSPlayer *pCSPlayer = GetPlayerOwner();
-			if ( pCSPlayer && pCSPlayer->GetActiveCSWeapon() )
-			{
-				if ( CBaseViewModel *vm = pCSPlayer->GetViewModel( m_nViewModelIndex ) )
-				{
-					char szBodygroupName[256];
-					int value = 0;
-
-					char token[256];
-
-					const char *p = pEvent->options;
-
-					// Bodygroup Name
-					p = nexttoken(token, p, ' ');
-					if ( token )
-					{
-						V_strncpy( szBodygroupName, token, sizeof(szBodygroupName) );
-					}
-
-					// Get the desired value
-					p = nexttoken(token, p, ' ');
-					if ( token )
-					{
-						value = std::atoi( token );
-					}
-
-					int index = vm->FindBodygroupByName( szBodygroupName );
-					if ( index >= 0 )
-					{
-						vm->SetBodygroup( index, value );
-					}
-				}
-			}
-			return;
-		}
-
-	}
-
-	BaseClass::Operator_HandleAnimEvent( pEvent, pOperator );
-}
-
-bool CWeaponCSBase::Reload()
-{
-	m_bFiredOutOfAmmoEvent = false;
-	m_bReloadVisuallyComplete = false;
-
-	m_iIronSightMode = IronSight_should_approach_unsighted;
-
-	return true;//BaseClass::Reload();
-}
-
-void CWeaponCSBase::SetEconItemDefinition( CEconItemDefinition *pDef )
-{
-	if ( !pDef )
-		return;
-
-	m_EconItemView.Init( pDef );
-	m_nEconItemDefIndex = pDef->GetDefinitionIndex();
-}
-
-void CWeaponCSBase::InitializeEconItemView( const char *pszItemName )
-{
-	if ( m_EconItemView.IsValid() )
-		return;
-
-	CEconItemDefinition *pDef = GetItemSchema()->GetItemDefinitionByName( pszItemName );
-	if ( pDef )
-		SetEconItemDefinition( pDef );
-}
-
-void CWeaponCSBase::Spawn_Impl()
-{
-	m_nWeaponID = WeaponIdFromString( GetClassname() );
-	InitializeEconItemView( GetClassname() );
-
-	BaseClass::Spawn_Impl();
-
-	// Override the bloat that our base class sets as it's a little bit bigger than we want.
-	// If it's too big, you drop a weapon and its box is so big that you're still touching it
-	// when it falls and you pick it up again right away.
-	CollisionProp()->UseTriggerBounds( true, 30 );
-
-	// Set this here to allow players to shoot dropped weapons
-	SetCollisionGroup( COLLISION_GROUP_WEAPON );
-
-	SetExtraAmmoCount( m_iDefaultExtraAmmo );	//Start with no additional ammo
-
-	ResetGunHeat();
-
-	m_nextOwnerTouchTime = 0.0f;
-	m_nextPrevOwnerTouchTime = 0.0f;
-
-	m_hPrevOwner = nullptr;
-
-	// [tj] initialize donor of this weapon
-	m_donor = nullptr;
-	m_donated = false;
-
-	m_bSilencerOn = HasSilencer();
-	m_weaponMode = HasSilencer() ? Secondary_Mode : Primary_Mode;
-
-	VisibilityMonitor_AddEntity( this, 400.0f, nullptr, nullptr );
-
-	UpdateIronSightController();
-
-	if (  mp_death_drop_gun.GetInt() == 0 && !IsA( WEAPON_C4 ) )
-	{
-		SetContextThink( &CWeaponCSBase::RemoveUnownedWeaponThink, gpGlobals->curtime + REMOVEUNOWNEDWEAPON_THINK_INTERVAL, REMOVEUNOWNEDWEAPON_THINK_CONTEXT );
-	}
-
-}
-
-bool CWeaponCSBase::DefaultReload( int iClipSize1, int iClipSize2, int iActivity )
-{
-	if ( BaseClass::DefaultReload( iClipSize1, iClipSize2, iActivity ) )
-	{
-		SendActivityEvents();
-		return true;
-	}
-	else
-	{
-		return false;
-	}
-}
-
-void CWeaponCSBase::SendActivityEvents( int nActEvents )
-{
-	CCSPlayer *pPlayer = dynamic_cast< CCSPlayer* >( GetOwner() );
-	if ( !pPlayer )
-		return;
-
-	// Send a message to any clients that have this entity to play the reload.
-	CPASFilter filter( pPlayer->GetAbsOrigin() );
-	filter.RemoveRecipient( pPlayer );
-
-	ks::net::CCSUsrMsg_ReloadEffect msg;
-	msg.entidx = pPlayer->entindex();
-	msg.actanim = nActEvents;
-
-	const Vector& origin = pPlayer->GetAbsOrigin();
-	msg.origin_x = origin.x;
-	msg.origin_y = origin.y;
-	msg.origin_z = origin.z;
-
-	SendUserMessage( filter, ks::net::CS_UM_ReloadEffect, msg );
-
-	if ( nActEvents == ACT_VM_RELOAD || nActEvents == ACT_SECONDARY_VM_RELOAD )
-	{
-		// Make the player play his reload animation.
-		pPlayer->DoAnimationEvent( PLAYERANIMEVENT_RELOAD );
-	}
-}
-
-bool CWeaponCSBase::DefaultPistolReload()
-{
-	CCSPlayer *pPlayer = GetPlayerOwner();
-	if ( !pPlayer )
-		return false;
-
-	if ( GetReserveAmmoCount( AMMO_POSITION_PRIMARY ) <= 0 )
-		return true;
-
-	if ( !DefaultReload( GetCSWpnData().iDefaultClip1, 0, ACT_VM_RELOAD ) )
-		return false;
-
-	pPlayer->m_iShotsFired = 0;
-
-	return true;
-}
-
-bool CWeaponCSBase::IsUseable()
-{
-	CCSPlayer *pPlayer = GetPlayerOwner();
-	if ( !pPlayer )
-		return false;
-
-	if ( Clip1() <= 0 )
-	{
-		if ( GetReserveAmmoCount( AMMO_POSITION_PRIMARY ) <= 0 && GetMaxClip1() != -1 )
-		{
-			// clip is empty ( or nonexistant ) and the player has no more ammo of this type.
-			return false;
-		}
-	}
-
-	return true;
-}
-
-void CWeaponCSBase::AddViewmodelBob( CBaseViewModel *viewmodel, Vector &origin, QAngle &angles )
-{
-
-}
-
-float CWeaponCSBase::CalcViewmodelBob( void )
-{
-	return 0.0f;
-}
-
-bool CWeaponCSBase::PhysicsSplash_Impl( const Vector &centerPoint, const Vector &normal, float rawSpeed, float scaledSpeed )
-{
-	if ( rawSpeed > 20 )
-	{
-
-		float size = 4.0f;
-		if ( !IsPistol() )
-			size += 2.0f;
-
-		// adjust splash size based on speed
-		size += RemapValClamped( rawSpeed, 0, 400, 0, 3 );
-
-		CEffectData	data;
-		data.m_vOrigin = centerPoint;
-		data.m_vNormal = normal;
-		data.m_flScale = random_valve->RandomFloat( size, size + 1.0f );
-
-		if ( GetWaterType() & CONTENTS_SLIME )
-		{
-			data.m_fFlags |= FX_WATER_IN_SLIME;
-		}
-
-		DispatchEffect( "gunshotsplash", data );
-
-		return true;
-	}
-
-	return false;
-}
-
-//-----------------------------------------------------------------------------
-// Purpose:
-// Input  : *pPicker -
-//-----------------------------------------------------------------------------
-void CWeaponCSBase::OnPickedUp( CBaseCombatCharacter *pNewOwner )
-{
-	RemoveEffects( EF_ITEM_BLINK );
-
-	if( pNewOwner->IsPlayer() && pNewOwner->IsAlive() )
-	{
-		m_OnPlayerPickup.FireOutput( pNewOwner, this );
-
-		m_bFiredOutOfAmmoEvent = false;
-
-		// Robin: We don't want to delete weapons the player has picked up, so
-		// clear the name of the weapon. This prevents wildcards that are meant
-		// to find NPCs finding weapons dropped by the NPCs as well.
-		SetName( NULL_STRING );
-
-		if ( m_hPrevOwner == nullptr )
-		{
-			CCSPlayer *pPlayer = ToCSPlayer( pNewOwner );
-			m_iOriginalTeamNumber = pPlayer ? pPlayer->GetTeamNumber() : 0;
-		}
-
-		if ( CSGameRules() )
-			CSGameRules()->RemoveDroppedWeaponFromList( this );
-	}
-
-	// Someone picked me up, so make it so that I can't be removed.
-	SetRemoveable( false );
-
-	UpdateIronSightController();
-
-}
-
-void CWeaponCSBase::UpdateAccuracyPenalty( )
-{
-	CCSPlayer *pPlayer = GetPlayerOwner( );
-	if ( !pPlayer )
-		return;
-
-	const CCSWeaponInfo& weaponInfo = GetCSWpnData( );
-
-	float fNewPenalty = 0.0f;
-
-	// Adding movement penalty here results in a penalty that persists and requires decay to eliminate.
-
-	// on ladder?
-	if ( pPlayer->GetMoveType( ) == MOVETYPE_LADDER )
-	{
-		fNewPenalty += weaponInfo.GetInaccuracyLadder( GetEconItemView( ), m_weaponMode ) + weaponInfo.GetInaccuracyLadder( GetEconItemView( ), Primary_Mode );
-	}
-	// in the air?
-	else if ( pPlayer->GetGroundEntity() == nullptr )
-	// 	else if ( !FBitSet( pPlayer->GetFlags(), FL_ONGROUND ) )
-	{
-		fNewPenalty += weaponInfo.GetInaccuracyStand( GetEconItemView(), m_weaponMode );
-		fNewPenalty += weaponInfo.GetInaccuracyJump( GetEconItemView(), m_weaponMode ) * weapon_air_spread_scale.GetFloat();
-	}
-	else if ( FBitSet( pPlayer->GetFlags( ), FL_DUCKING ) )
-	{
-		fNewPenalty += weaponInfo.GetInaccuracyCrouch( GetEconItemView( ), m_weaponMode );
-	}
-	else
-	{
-		fNewPenalty += weaponInfo.GetInaccuracyStand( GetEconItemView( ), m_weaponMode );
-	}
-
-	if ( m_bInReload )
-	{
-		fNewPenalty += weaponInfo.GetInaccuracyReload( GetEconItemView( ) );
-	}
-
-	if ( fNewPenalty > m_fAccuracyPenalty )
-	{
-		m_fAccuracyPenalty = fNewPenalty;
-	}
-	else
-	{
-		float fDecayFactor = std::logf( 10.0f ) / GetRecoveryTime( );
-
-		m_fAccuracyPenalty = Lerp( std::expf( TICK_INTERVAL * -fDecayFactor ), fNewPenalty, ( float ) m_fAccuracyPenalty );
-	}
-
-static constexpr auto WEAPON_RECOIL_DECAY_THRESHOLD = 1.10;
-	// Decay the recoil index if a little more than cycle time has elapsed since the last shot. In other words,
-	// don't decay if we're firing full-auto.
-	if ( gpGlobals->curtime > m_fLastShotTime + ( GetCycleTime() * WEAPON_RECOIL_DECAY_THRESHOLD ) )
-	{
-		float fDecayFactor = std::logf( 10.0f ) * weapon_recoil_decay_coefficient.GetFloat( );
-
-		m_flRecoilIndex = Lerp( std::expf( TICK_INTERVAL * -fDecayFactor ), 0.0f, ( float ) m_flRecoilIndex );
-	}
-}
-
-float CWeaponCSBase::GetRecoveryTime( void )
-{
-	CCSPlayer *pPlayer = GetPlayerOwner( );
-	if ( !pPlayer )
-		return -1.0f;
-
-	const CCSWeaponInfo& weaponInfo = GetCSWpnData( );
-
-	if ( pPlayer->GetMoveType( ) == MOVETYPE_LADDER )
-	{
-		return weaponInfo.GetRecoveryTimeStand( GetEconItemView( ) );
-	}
-	else if ( !FBitSet( pPlayer->GetFlags( ), FL_ONGROUND ) )	// in air
-	{
-		// enforce a large recovery speed penalty (400%) for players in the air; this helps to provide
-		// comparable in-air accuracy to the old weapon model
-
-		return weaponInfo.GetRecoveryTimeCrouch( GetEconItemView( ) ) * 4.0f;
-	}
-	else if ( FBitSet( pPlayer->GetFlags( ), FL_DUCKING ) )
-	{
-		float flRecoveryTime = weaponInfo.GetRecoveryTimeCrouch( GetEconItemView( ) );
-		float flRecoveryTimeFinal = weaponInfo.GetRecoveryTimeCrouchFinal( GetEconItemView( ) );
-
-		if ( flRecoveryTimeFinal != -1.0f )	// uninitialized final recovery values are set to -1.0 from the weapon_base prefab in schema
-		{
-			int nRecoilIndex = m_flRecoilIndex;
-
-			flRecoveryTime = RemapValClamped( nRecoilIndex, weaponInfo.GetRecoveryTransitionStartBullet( GetEconItemView( ) ), weaponInfo.GetRecoveryTransitionEndBullet( GetEconItemView( ) ), flRecoveryTime, flRecoveryTimeFinal );
-		}
-
-		return flRecoveryTime;
-	}
-	else
-	{
-		float flRecoveryTime = weaponInfo.GetRecoveryTimeStand( GetEconItemView( ) );
-		float flRecoveryTimeFinal = weaponInfo.GetRecoveryTimeStandFinal( GetEconItemView( ) );
-
-		if ( flRecoveryTimeFinal != -1.0f )	// uninitialized final recovery values are set to -1.0 from the weapon_base prefab in schema
-		{
-			int nRecoilIndex = m_flRecoilIndex;
-
-			flRecoveryTime = RemapValClamped( nRecoilIndex, weaponInfo.GetRecoveryTransitionStartBullet( GetEconItemView( ) ), weaponInfo.GetRecoveryTransitionEndBullet( GetEconItemView( ) ), flRecoveryTime, flRecoveryTimeFinal );
-		}
-
-		return flRecoveryTime;
-	}
-}
-
-void CWeaponCSBase::OnJump( float fImpulse )
-{
-}
-
-void CWeaponCSBase::OnLand( float fVelocity )
-{
-	float fPenalty = GetCSWpnData().GetInaccuracyLand( GetEconItemView(), m_weaponMode ) * fVelocity;
-	m_fAccuracyPenalty += fPenalty;
-	fPenalty = clamp( fPenalty, -1.0f, 1.0f );
-
-	CCSPlayer *pPlayer = GetPlayerOwner();
-	if ( !pPlayer )
-		return;
-
-	// NOTE: do NOT call GetAimPunchAngle() here because it may be adjusted by some recoil scalar.
-	// We just want to update the raw punch angle.
-	QAngle angle = pPlayer->GetRawAimPunchAngle();
-	float fVKick = RAD2DEG(std::asinf(fPenalty)) * 0.2f;
-	float fHKick = SharedRandomFloat("LandPunchAngleYaw", -1.0f, +1.0f) * fVKick * 0.1f;
-
-	angle.x += fVKick;	// pitch
-	angle.y += fHKick;	// yaw
-
-	pPlayer->SetAimPunchAngle( angle );
-}
-
-void CWeaponCSBase::Recoil( CSWeaponMode weaponMode )
-{
-	/** Removed for partner depot **/
-    //lwss - rebuilt this function from reversing retail bins
-    float angle;
-    float magnitude;
-    int seed;
-    CCSPlayer *pPlayer = GetPlayerOwner();
-
-    if ( !pPlayer )
-        return;
-
-    //update: Special Thanks to PiMoNFeeD for noticing I missed an if-statement here with the vfunc IsFullAuto().
-    // The recoil was a bit wonky.
-    if( !IsFullAuto() )
-    {
-        seed = GetPredictionRandomSeed();
-    }
-    else
-    {
-        seed = (int) m_flRecoilIndex;
-    }
-
-    if( weapon_legacy_recoiltable.GetBool() )
-    {
-        GetCSWpnData().GetRecoilOffsets( weaponMode, seed, angle, magnitude );
-    }
-    else
-    {
-        g_WeaponRecoilData.GetRecoilOffsets( this, weaponMode, seed, angle, magnitude );
-    }
-
-    pPlayer->KickBack( angle, magnitude );
-    //lwss end
-}
-
-CIronSightController *CWeaponCSBase::GetIronSightController( void )
-{
-	if ( m_IronSightController && m_IronSightController->IsInitializedAndAvailable() )
-	{
-		return m_IronSightController;
-	}
-	return nullptr;
-}
-
-void CWeaponCSBase::UpdateIronSightController()
-{
-	if (!m_IronSightController)
-		m_IronSightController = new CIronSightController();
-
-	if (m_IronSightController)
-		m_IronSightController->Init(this);
-}
-
-int CWeaponCSBase::GetZoomFOV( int nZoomLevel ) const
-{
-	switch( nZoomLevel )
-	{
-	case 0: return 0; // not used -- always default FoV
-	case 1:	return GetCSWpnData().GetZoomFOV1();
-	case 2:	return GetCSWpnData().GetZoomFOV2();
-	default: contract_assert( 0 ); return 0;
-	}
-}
-
-float CWeaponCSBase::GetZoomTime( int nZoomLevel ) const
-{
-	switch ( nZoomLevel )
-	{
-	case 0:	return GetCSWpnData().GetZoomTime0();
-	case 1:	return GetCSWpnData().GetZoomTime1();
-	case 2:	return GetCSWpnData().GetZoomTime2();
-	default: contract_assert( 0 ); return 0;
-	}
-}
-
-CCSPlayer * CWeaponCSBase::GetOriginalOwner()
-{
-	if ( !m_PriorOwners.empty() )
-		return m_PriorOwners[ 0 ];
-
-	return nullptr;
-}
-
-BobState_t::BobState_t()
-{
-	m_flBobTime = 0; 
-	m_flLastBobTime = 0;
-	m_flLastSpeed = 0;
-	m_flVerticalBob = 0;
-	m_flLateralBob = 0;
-	m_flRawVerticalBob = 0;
-	m_flRawLateralBob = 0;
-}
-
-class CBaseCombatWeapon;
-class CBaseEntity;
-class CBaseViewModel;
-class CCSPlayer;
-class CCSWeaponInfo;
-class CIronSightController;
-
-using namespace ::ks::reflect;
-
-static constexpr auto SILENCER_BODYGROUP_UNSET = -2;
-
-IMPLEMENT_NETWORKCLASS_ALIASED( WeaponCSBaseGun, DT_WeaponCSBaseGun )
-
-	IMPLEMENT_REFLECT_TABLE( CWeaponCSBaseGun, DT_WeaponCSBaseGun );
-
-LINK_ENTITY_TO_CLASS_ALIASED( weapon_csbase_gun, WeaponCSBaseGun );
-
-LINK_ENTITY_TO_CLASS_SIMPLE_DERIVED( AK47, WeaponCSBaseGun, DT_WeaponAK47, weapon_ak47 );
-LINK_ENTITY_TO_CLASS_SIMPLE_DERIVED( WeaponAug, WeaponCSBaseGun, DT_WeaponAug, weapon_aug );
-LINK_ENTITY_TO_CLASS_SIMPLE_DERIVED( WeaponAWP, WeaponCSBaseGun, DT_WeaponAWP, weapon_awp );
-LINK_ENTITY_TO_CLASS_SIMPLE_DERIVED( WeaponBizon, WeaponCSBaseGun, DT_WeaponBizon, weapon_bizon );
-LINK_ENTITY_TO_CLASS_SIMPLE_DERIVED( WeaponFamas, WeaponCSBaseGun, DT_WeaponFamas, weapon_famas );
-LINK_ENTITY_TO_CLASS_SIMPLE_DERIVED( WeaponFiveSeven, WeaponCSBaseGun, DT_WeaponFiveSeven, weapon_fiveseven );
-LINK_ENTITY_TO_CLASS_SIMPLE_DERIVED( WeaponG3SG1, WeaponCSBaseGun, DT_WeaponG3SG1, weapon_g3sg1 );
-LINK_ENTITY_TO_CLASS_SIMPLE_DERIVED( WeaponGalil, WeaponCSBaseGun, DT_WeaponGalil, weapon_galil );
-LINK_ENTITY_TO_CLASS_SIMPLE_DERIVED( WeaponGalilAR, WeaponCSBaseGun, DT_WeaponGalilAR, weapon_galilar );
-LINK_ENTITY_TO_CLASS_SIMPLE_DERIVED( WeaponGlock, WeaponCSBaseGun, DT_WeaponGlock, weapon_glock );
-LINK_ENTITY_TO_CLASS_SIMPLE_DERIVED( WeaponHKP2000, WeaponCSBaseGun, DT_WeaponHKP2000, weapon_hkp2000 );
-LINK_ENTITY_TO_CLASS_SIMPLE_DERIVED( WeaponM4A1, WeaponCSBaseGun, DT_WeaponM4A1, weapon_m4a1 );
-LINK_ENTITY_TO_CLASS_SIMPLE_DERIVED( WeaponMAC10, WeaponCSBaseGun, DT_WeaponMAC10, weapon_mac10 );
-LINK_ENTITY_TO_CLASS_SIMPLE_DERIVED( WeaponMag7, WeaponCSBaseGun, DT_WeaponMag7, weapon_mag7 );
-LINK_ENTITY_TO_CLASS_SIMPLE_DERIVED( WeaponMP5Navy, WeaponCSBaseGun, DT_WeaponMP5Navy, weapon_mp5navy );
-LINK_ENTITY_TO_CLASS_SIMPLE_DERIVED( WeaponMP7, WeaponCSBaseGun, DT_WeaponMP7, weapon_mp7 );
-LINK_ENTITY_TO_CLASS_SIMPLE_DERIVED( WeaponMP9, WeaponCSBaseGun, DT_WeaponMP9, weapon_mp9 );
-LINK_ENTITY_TO_CLASS_SIMPLE_DERIVED( WeaponNegev, WeaponCSBaseGun, DT_WeaponNegev, weapon_negev );
-LINK_ENTITY_TO_CLASS_SIMPLE_DERIVED( WeaponP228, WeaponCSBaseGun, DT_WeaponP228, weapon_p228 );
-LINK_ENTITY_TO_CLASS_SIMPLE_DERIVED( WeaponP250, WeaponCSBaseGun, DT_WeaponP250, weapon_p250 );
-LINK_ENTITY_TO_CLASS_SIMPLE_DERIVED( WeaponP90, WeaponCSBaseGun, DT_WeaponP90, weapon_p90 );
-LINK_ENTITY_TO_CLASS_SIMPLE_DERIVED( SCAR17, WeaponCSBaseGun, DT_WeaponSCAR17, weapon_scar17 );
-LINK_ENTITY_TO_CLASS_SIMPLE_DERIVED( WeaponSCAR20, WeaponCSBaseGun, DT_WeaponSCAR20, weapon_scar20 );
-LINK_ENTITY_TO_CLASS_SIMPLE_DERIVED( WeaponScout, WeaponCSBaseGun, DT_WeaponScout, weapon_scout );
-LINK_ENTITY_TO_CLASS_SIMPLE_DERIVED( WeaponSG550, WeaponCSBaseGun, DT_WeaponSG550, weapon_sg550 );
-LINK_ENTITY_TO_CLASS_SIMPLE_DERIVED( WeaponSG556, WeaponCSBaseGun, DT_WeaponSG556, weapon_sg556 );
-LINK_ENTITY_TO_CLASS_SIMPLE_DERIVED( WeaponSSG08, WeaponCSBaseGun, DT_WeaponSSG08, weapon_ssg08 );
-LINK_ENTITY_TO_CLASS_SIMPLE_DERIVED( WeaponTec9, WeaponCSBaseGun, DT_WeaponTec9, weapon_tec9 );
-LINK_ENTITY_TO_CLASS_SIMPLE_DERIVED( WeaponTMP, WeaponCSBaseGun, DT_WeaponTMP, weapon_tmp );
-LINK_ENTITY_TO_CLASS_SIMPLE_DERIVED( WeaponUMP45, WeaponCSBaseGun, DT_WeaponUMP45, weapon_ump45 );
-LINK_ENTITY_TO_CLASS_SIMPLE_DERIVED( WeaponM249, WeaponCSBaseGun, DT_WeaponM249, weapon_m249 );
-LINK_ENTITY_TO_CLASS_SIMPLE_DERIVED( WeaponUSP, WeaponCSBaseGun, DT_WeaponUSP, weapon_usp );
-
-CWeaponCSBaseGun::CWeaponCSBaseGun()
-{
-	m_pWeaponInfo = nullptr;
-	m_zoomLevel = 0;
-	m_inPrecache = false;
-}
-
-void CWeaponCSBaseGun::Spawn_Impl( )
-{
-	BaseClass::Spawn_Impl();
-
-	m_bBurstMode = false;
-	m_iBurstShotsRemaining = 0;
-	m_fNextBurstShot = 0.0f;	
-	ResetPostponeFireReadyTime();
-}
-
-void CWeaponCSBaseGun::Precache_Impl()
-{
-	m_inPrecache = true;
-	BaseClass::Precache_Impl();
-	m_inPrecache = false;
-}
-
-const char * CWeaponCSBaseGun::GetWorldModel( void ) const
-{
-	return BaseClass::GetWorldModel();
-}
-
-Activity CWeaponCSBaseGun::GetDeployActivity( void )
-{
-	if( IsSilenced() )
-	{
-		return ACT_VM_DRAW_SILENCED;
-	}
-	else
-	{
-		return BaseClass::GetDeployActivity();
-	}
-}
-
-void CWeaponCSBaseGun::Drop( const Vector &vecVelocity )
-{
-	// re-deploying the weapon is punishment enough for canceling a silencer attach/detach before completion
-	if ( (GetActivity() == ACT_VM_ATTACH_SILENCER && m_bSilencerOn == false) ||
-		 (GetActivity() == ACT_VM_DETACH_SILENCER && m_bSilencerOn == true ) )
-	{
-		m_flDoneSwitchingSilencer = gpGlobals->curtime;
-		m_flNextSecondaryAttack = gpGlobals->curtime;
-		m_flNextPrimaryAttack = gpGlobals->curtime;
-	}
-
-	//make sure the world-model silencer bodygroup is correct, we might have hidden/unhidden it prematurely to make the 3rd-person animation look correct
-	else if ( (GetActivity() == ACT_VM_ATTACH_SILENCER) || (GetActivity() == ACT_VM_DETACH_SILENCER) )
-	{
-		int iBodyGroup = FindBodygroupByName( "silencer" );
-		if ( iBodyGroup != -1 )
-			SetBodygroup( iBodyGroup, m_bSilencerOn ? 0 : 1 );
-	}
-
-	BaseClass::Drop( vecVelocity );
-}
-
-void CWeaponCSBaseGun::ItemBusyFrame()
-{
-	CCSPlayer *pPlayer = GetPlayerOwner();
-
-	if ( !pPlayer )
-		return;
-
-	// if we're scoped during a reload, pull us out of the scope for the duration (and set resumezoom so we'll re-zoom when reloading is done)
-	if ( HasZoom() && (IsZoomed() || pPlayer->m_bIsScoped) && m_bInReload )
-	{
-		//m_zoomLevel = 0; //don't affect zoom level, so it'll restore when reloading is done
-		pPlayer->m_bIsScoped = false;
-		pPlayer->m_bResumeZoom = true;
-		pPlayer->SetFOV( pPlayer, GetZoomFOV( 0 ), GetZoomTime( 0 ) );
-		m_weaponMode = Primary_Mode;
-	}
-
-	BaseClass::ItemBusyFrame();
-}
-
-void CWeaponCSBaseGun::ItemPostFrame()
-{
-	CCSPlayer *pPlayer = GetPlayerOwner();
-
-	if ( !pPlayer )
-		return;
-
-	// smoother out the accuracy a bit
-	//float flFOV = GetFOVForAccuracy();
-
-	//GOOSEMAN : Return zoom level back to previous zoom level before we fired a shot. This is used only for the AWP.
-	// And Scout.
-	if ( (m_flNextPrimaryAttack <= gpGlobals->curtime) && (pPlayer->m_bResumeZoom == true) 
-		&& m_zoomLevel > 0 ) // only need to re-zoom the zoom when there's a zoom to re-zoom to. who knew?
-	{
-		if ( m_iClip1 != 0 || ( GetWeaponFlags() & ITEM_FLAG_NOAUTORELOAD ) )
-		{
-			m_weaponMode = Secondary_Mode;
-			// the zoom amount is taking care of below
-			pPlayer->SetFOV( pPlayer, GetZoomFOV( m_zoomLevel ), 0.1f );
-			m_fScopeZoomEndTime = gpGlobals->curtime + 0.1;
-			pPlayer->m_bIsScoped = true;
-		}
-
-		pPlayer->m_bResumeZoom = false;
-	}
-
-	/*
-	// do this for sniper rifles only and only when the initial zoom has finished zooming
-	if ( GetCSWpnData().m_iZoomLevels >= 2 && (m_fScopeZoomEndTime <= gpGlobals->curtime) && m_weaponMode == Secondary_Mode )
-	{
-		// if we're zoomed in
-		if ( IsZoomed() )
-		{
-			// this is the zoom we are suppoed to be at if we're standing still
-
-			float flFOVDiff = std::max( 0, flFOV - pPlayer->GetFOV() );
-
-			flFOV = ceil( flFOV );
-			if ( flFOV < 0 )
-				flFOV *= -1;
-
-			if ( flFOVDiff >= 1.0f )
-			{
-				flFOVDiff = std::min( flFOVDiff, 10.0f )/50;
-				if ( flFOVDiff < 0.05f )
-					flFOVDiff = 0;
-
-				pPlayer->SetFOV( pPlayer, flFOV, flFOVDiff );
-			}
-		}
-		else
-		{
-			m_fAccuracySmoothedForZoom = 0;
-		}
-	}
-	*/
-
-	if ( WeaponHasBurst() )
-	{
-		if ( m_iBurstShotsRemaining > 0 && gpGlobals->curtime >= m_fNextBurstShot )
-		{
-			BurstFireRemaining();
-		}
-	}
-
-	BaseClass::ItemPostFrame();
-}
-
-bool CWeaponCSBaseGun::SendWeaponAnim( int iActivity )
-{
-	// firing or reloading should interrupt weapon inspection
-	if ( iActivity == ACT_VM_PRIMARYATTACK || iActivity == ACT_VM_RELOAD || iActivity == ACT_SECONDARY_VM_RELOAD || iActivity == ACT_VM_ATTACH_SILENCER || iActivity == ACT_VM_DETACH_SILENCER )
-	{
-		if ( CCSPlayer *pPlayer = GetPlayerOwner() )
-		{
-			pPlayer->StopLookingAtWeapon();
-		}
-	}
-
-	return BaseClass::SendWeaponAnim( iActivity );
-}
-
-float CWeaponCSBaseGun::GetFOVForAccuracy( void )
-{
-	const CCSWeaponInfo& weaponInfo = GetCSWpnData();
-	CCSPlayer *pPlayer = GetPlayerOwner();
-	if ( !pPlayer )
-		return 0;
-
-	float flDefaultAccuracy = weaponInfo.GetInaccuracyStand( GetEconItemView(), m_weaponMode );
-// 	if ( pPlayer->GetMoveType() == MOVETYPE_LADDER )
-// 	{
-// 		flDefaultAccuracy = weaponInfo.GetInaccuracyLadder( m_weaponMode, GetEconItemView() ) + weaponInfo.GetInaccuracyLadder( 0, GetEconItemView() );
-// 	}
-	if ( FBitSet( pPlayer->GetFlags(), FL_DUCKING ) )
- 	{
- 		flDefaultAccuracy = weaponInfo.GetInaccuracyCrouch( GetEconItemView(), m_weaponMode );
- 	}
-
-	m_fAccuracySmoothedForZoom = Approach( GetInaccuracy(), m_fAccuracySmoothedForZoom, gpGlobals->frametime * 10.0f );
-	float flTargetFOVForZoom = GetZoomFOV( m_zoomLevel );
-	float flFOV = flTargetFOVForZoom;
-
-	// and apply it to the player's fov
-	if ( m_fAccuracySmoothedForZoom >= 0 )
-	{
-		flFOV = flTargetFOVForZoom - ( m_fAccuracySmoothedForZoom - flDefaultAccuracy ) * 10;//std::min( flTargetFOVForZoom * ( 1 + ( m_fAccuracySmoothedForZoom*2 ) ), flTargetFOVForZoom * ( 1 + ( m_fAccuracySmoothedForZoom ) ) );
-		//Msg( "flFOV = %f\n", flFOV );
-	}
-
-	return flFOV;
-}
-
-void CWeaponCSBaseGun::PrimaryAttack()
-{
-	CCSPlayer *pPlayer = GetPlayerOwner();
-	if ( !pPlayer )
-		return;
-
-	if ( CannotShootUnderwater() )
-	{
-		PlayEmptySound();
-		m_flNextPrimaryAttack = gpGlobals->curtime + 0.15f;
-		return;
-	}
-
-	float flCycleTime = GetCycleTime();
-
-	// change a few things if we're in burst mode
-	if ( IsInBurstMode() )
-	{
-        //lwss - replaced usage of CALL_ATTRIB_HOOK* for GET_WEAPON_ATTR_FUNC() instead.
-        flCycleTime = GetBurstModeCycleTime();
-		m_iBurstShotsRemaining = 2;
-		m_fNextBurstShot = gpGlobals->curtime + GetBurstModeTimeBetweenShots();
-	}
-
-	if ( IsZoomed() )
-	{
-	}
-																	
-	if ( !CSBaseGunFire( flCycleTime, m_weaponMode ) )								// <--	'PEW PEW' HAPPENS HERE
-		return;
-
-	if ( IsSilenced() )
-		SendWeaponAnim( ACT_VM_PRIMARYATTACK_SILENCED );
-
-	// Does this gun unzoom after a shot, as in a bolt action rifle?
-	if ( IsZoomed() && ( DoesUnzoomAfterShot() ) )
-	{
-		pPlayer->m_bIsScoped = false;
-		pPlayer->m_bResumeZoom = true;
-		pPlayer->SetFOV( pPlayer, pPlayer->GetDefaultFOV(), 0.05f );
-		m_weaponMode = Primary_Mode;
-	}
-}
-
-void CWeaponCSBaseGun::SecondaryAttack()
-{
-	CCSPlayer *pPlayer = GetPlayerOwner();
-	if ( pPlayer == nullptr )
-	{
-		contract_assert( pPlayer != nullptr );
-		return;
-	}
-
-	if ( HasZoom() )
-	{
-		if ( ++m_zoomLevel > GetZoomLevels() )
-			m_zoomLevel = 0;
-
-		bool bIsSniperRifle = GetWeaponType() == WEAPONTYPE_SNIPER_RIFLE;
-
-		if ( IsZoomed() )
-		{
-			m_weaponMode = Secondary_Mode;
-
-			//float flFOV = GetFOVForAccuracy();
-
-			if ( bIsSniperRifle )
-				pPlayer->SetFOV( pPlayer, GetZoomFOV( m_zoomLevel ), GetZoomTime( m_zoomLevel) );
-			
-			m_fAccuracyPenalty += GetCSWpnData().GetInaccuracyAltSwitch();
-			m_fAccuracySmoothedForZoom = 0;
-
-			pPlayer->m_bIsScoped = true;
-
-			if ( pPlayer->GetActiveCSWeapon() )
-			{
-				CIronSightController *pIronSightController = pPlayer->GetActiveCSWeapon()->GetIronSightController();
-				if (pIronSightController)
-				{
-					pPlayer->GetActiveCSWeapon()->UpdateIronSightController();
-					pPlayer->SetFOV(pPlayer, pIronSightController->GetIronSightIdealFOV(), pIronSightController->GetIronSightPullUpDuration());
-					pIronSightController->SetState( IronSight_should_approach_sighted );
-
-					//stop looking at weapon when going into ironsights
-					pPlayer->StopLookingAtWeapon();
-
-					//force idle animation
-					CBaseViewModel *pViewModel = pPlayer->GetViewModel();
-					if (pViewModel)
-					{
-						int nSequence = pViewModel->LookupSequence("idle");
-						if (nSequence != ACTIVITY_NOT_AVAILABLE)
-						{
-							pViewModel->ForceCycle(0);
-							pViewModel->ResetSequence(nSequence);
-						}
-					}
-				}
-			}
-			
-		}
-		else
-		{
-			m_weaponMode = Primary_Mode;
-
-			if ( bIsSniperRifle )
-			{
-				int iFOV = FBitSet( pPlayer->GetFlags(), FL_DUCKING ) ? pPlayer->GetDefaultCrouchedFOV() : pPlayer->GetDefaultFOV();
-				pPlayer->SetFOV( pPlayer, iFOV, GetZoomTime( 0 ));
-			}
-
-			m_fAccuracySmoothedForZoom = 0;
-			pPlayer->m_bIsScoped = false;
-
-			if ( pPlayer->GetActiveCSWeapon() )
-			{
-				CIronSightController *pIronSightController = pPlayer->GetActiveCSWeapon()->GetIronSightController();
-				if (pIronSightController)
-				{
-					pPlayer->GetActiveCSWeapon()->UpdateIronSightController();
-					int iFOV = FBitSet(pPlayer->GetFlags(), FL_DUCKING) ? pPlayer->GetDefaultCrouchedFOV() : pPlayer->GetDefaultFOV();
-					pPlayer->SetFOV(pPlayer, iFOV, pIronSightController->GetIronSightPutDownDuration());
-					pIronSightController->SetState(IronSight_should_approach_unsighted);
-					SendWeaponAnim(ACT_VM_FIDGET);
-				}
-			}
-
-		}
-
-		// If this isn't guarded, the sound will be emitted twice, once by the server and once by the client.
-		// Let the server play it since if only the client plays it, it's liable to get played twice cause of
-		// a prediction error. joy.
-
-		// [tj] Playing this from the player so that we don't try to play the sound outside the level.
-		if ( GetPlayerOwner() )
-		{
-			if ( IsZoomed() )
-			{
-				const char *pszZoomSound = GetZoomInSound();
-				if ( pszZoomSound && pszZoomSound[0] )
-				{
-					GetPlayerOwner()->EmitSound( pszZoomSound );
-				}
-
-				//if ( !bIsSniperRifle )
-				//{
-				//	color32 clr = {0, 0, 0, 200};
-				//	float flZoomTime = weaponInfo.m_fZoomTime[m_zoomLevel];
-				//	float flBlackTime = std::max( flZoomTime/15, 0.02 );
-				//	UTIL_ScreenFade( pPlayer, clr, flBlackTime, (flZoomTime - (flZoomTime/5)) - flBlackTime, FFADE_IN );
-				//}
-			}
-			else
-			{
-				const char *pszZoomSound = GetZoomOutSound();
-				if ( pszZoomSound && pszZoomSound[0] )
-				{
-					GetPlayerOwner()->EmitSound( pszZoomSound );
-				}
-
-				//if ( !bIsSniperRifle )
-				//{
-				//	color32 clr = {0, 0, 0, 175};
-				//	float flZoomTime = weaponInfo.m_fZoomTime[0];
-				//	float flBlackTime = std::max( flZoomTime/15, 0.02 );
-				//	UTIL_ScreenFade( pPlayer, clr, flBlackTime, flZoomTime - flBlackTime, FFADE_OUT );
-				//}
-			}
-
-			if ( bIsSniperRifle )
-			{
-				// let the bots hear the sniper rifle zoom
-				IGameEvent * event = gameeventmanager->CreateEvent( "weapon_zoom" );
-				if ( event )
-				{
-					event->SetInt( "userid", pPlayer->GetUserID() );
-					gameeventmanager->FireEvent( event );
-				}
-			}
-			else
-			{
-				// exists for the game instructor to let it know when the player zoomed in with a regular rifle
-				// different from the above weapon_zoom because we don't use this event to notify bots
-				IGameEvent * event = gameeventmanager->CreateEvent( "weapon_zoom_rifle" );
-				if ( event )
-				{
-					event->SetInt( "userid", pPlayer->GetUserID() );
-					gameeventmanager->FireEvent( event );
-				}
-			}
-		}
-
-		m_fScopeZoomEndTime = gpGlobals->curtime + GetZoomTime( m_zoomLevel );
-	}
-	else if ( WeaponHasBurst() )
-	{
-		if ( IsInBurstMode() )
-		{
-			pPlayer->HintMessage( "#Cstrike_TitlesTXT_Switch_To_FullAuto", false );
-			m_bBurstMode = false;
-			m_weaponMode = Primary_Mode;
-		}
-		else
-		{
-			pPlayer->HintMessage( "#Cstrike_TitlesTXT_Switch_To_BurstFire", false );
-			m_bBurstMode = true;
-			m_weaponMode = Secondary_Mode;
-		}
-
-		pPlayer->EmitSound( "Weapon.AutoSemiAutoSwitch" );
-	}
-	else if ( HasSilencer() && m_flDoneSwitchingSilencer <= gpGlobals->curtime )
-	{
-		if ( m_bSilencerOn )
-		{
-			SendWeaponAnim( ACT_VM_DETACH_SILENCER );
-
-			SendActivityEvents( ACT_VM_DETACH_SILENCER );
-			pPlayer->DoAnimationEvent( PLAYERANIMEVENT_SILENCER_DETACH );
-
-			IGameEvent * event = gameeventmanager->CreateEvent( "silencer_detach" );
-			if ( event )
-			{
-				event->SetInt( "userid", pPlayer->GetUserID() );
-				gameeventmanager->FireEvent( event );
-			}
-
-		}
-		else
-		{
-			SendWeaponAnim( ACT_VM_ATTACH_SILENCER );
-
-			SendActivityEvents( ACT_VM_ATTACH_SILENCER );
-			pPlayer->DoAnimationEvent( PLAYERANIMEVENT_SILENCER_ATTACH );
-		}
-
-		float nextAttackTime = gpGlobals->curtime + SequenceDuration();
-
-		m_flDoneSwitchingSilencer = nextAttackTime;
-		m_flNextSecondaryAttack = nextAttackTime;
-		m_flNextPrimaryAttack = nextAttackTime;
-		SetWeaponIdleTime( nextAttackTime );
-
-	}
-	else if ( IsRevolver() && m_flNextSecondaryAttack < gpGlobals->curtime )
-	{
-		float flCycletimeAlt = GetCycleTime( Secondary_Mode );
-		m_weaponMode = Secondary_Mode;
-		UpdateAccuracyPenalty();
-		// Logic for weapon_fire event mimics weapon_csbase.cpp CWeaponCSBase::ItemPostFrame() primary fire implementation
-		IGameEvent * event = gameeventmanager->CreateEvent( ( HasAmmo() ) ? "weapon_fire" : "weapon_fire_on_empty" );
-		if ( event )
-		{
-			const char *weaponName = GetDefinitionName();
-			event->SetInt( "userid", pPlayer->GetUserID() );
-			event->SetString( "weapon", weaponName );
-			event->SetBool( "silenced", IsSilenced() );
-			gameeventmanager->FireEvent( event );
-		}
-		CSBaseGunFire( flCycletimeAlt, Secondary_Mode );								// <--	'PEW PEW' HAPPENS HERE
-		m_flNextSecondaryAttack = gpGlobals->curtime + flCycletimeAlt;
-		return;
-	}
-
-	else
-	{
-		BaseClass::SecondaryAttack();
-	}
-
-	m_flNextSecondaryAttack = gpGlobals->curtime + 0.3f;
-}
-
-void CWeaponCSBaseGun::BurstFireRemaining()
-{
-	CCSPlayer *pPlayer = GetPlayerOwner();
-	if ( !pPlayer || m_iClip1 <= 0 )
-	{
-		m_iClip1 = 0;
-		m_iBurstShotsRemaining = 0;
-		m_fNextBurstShot = 0.0f;
-		return;
-	}
-
-    const CCSWeaponInfo& weaponInfo = GetCSWpnData();
-    uint16 nItemDefIndex = GetEconItemView()->GetItemIndex();
-
-	FX_FireBullets(
-		pPlayer->entindex(),
-		nItemDefIndex,
-		pPlayer->Weapon_ShootPosition(),
-		pPlayer->GetFinalAimAngle(),
-		GetCSWeaponID(),
-		Secondary_Mode,
-		CBaseEntity::GetPredictionRandomSeed(  ) & 255,
-		GetInaccuracy(),
-		GetSpread(),
-		GetAccuracyFishtail(),
-		m_fNextBurstShot,
-		(HasSilencer() && IsSilenced()) ? SPECIAL1 : SINGLE,
-		m_flRecoilIndex );
-
-	SendWeaponAnim( ACT_VM_PRIMARYATTACK );
-
-	pPlayer->DoMuzzleFlash();
-	pPlayer->SetAnimation( PLAYER_ATTACK1 );
-
-	--m_iBurstShotsRemaining;
-
-	if ( m_iBurstShotsRemaining > 0 )
-	{
-	    //lwss - replaced usage of CALL_ATTRIB_HOOK* for GET_WEAPON_ATTR_FUNC() instead.
-		m_fNextBurstShot = gpGlobals->curtime + weaponInfo.GetBurstModeTimeBetweenShots( GetEconItemView() );
-	}
-	else
-	{
-		m_fNextBurstShot = 0.0f;
-	}
-
-	// update accuracy
-	m_fAccuracyPenalty += weaponInfo.GetInaccuracyFire( GetEconItemView(), m_weaponMode );
-
-	// table driven recoil
-	Recoil( Secondary_Mode );
-
-	++pPlayer->m_iShotsFired;
-	m_flRecoilIndex += 1.0f;
-	--m_iClip1;
-}
-
-bool CWeaponCSBaseGun::CSBaseGunFire( float flCycleTime, CSWeaponMode weaponMode )
-{
-	CCSPlayer *pPlayer = GetPlayerOwner();
-	if ( !pPlayer )
-		return false;
-
-	const CCSWeaponInfo& weaponInfo = GetCSWpnData();
-
-	if ( m_iClip1 == 0 )
-	{
-		if ( m_bFireOnEmpty )
-		{
-			PlayEmptySound();
-
-			m_iNumEmptyAttacks++;
-
-			// NOTE[pmf]: we don't want to actually play the dry fire animations, as most seem to depict the weapon actually firing.
-			// SendWeaponAnim( ACT_VM_DRYFIRE );
-
-			//++pPlayer->m_iShotsFired;	// don't play "auto" empty clicks -- make the player release the trigger before clicking again
-			m_flNextPrimaryAttack = gpGlobals->curtime + 0.2f;
-
-			if ( IsRevolver() )
-			{
-				m_flNextPrimaryAttack = m_flNextSecondaryAttack = gpGlobals->curtime + GetCycleTime( weaponMode );
-				BaseClass::SendWeaponAnim( ACT_VM_DRYFIRE ); // empty!
-			}
-
-		}
-
-		return false;
-	}
-
-	float flCurAttack = CalculateNextAttackTime( flCycleTime );
-
-	if ( (GetWeaponType() != WEAPONTYPE_SNIPER_RIFLE && IsZoomed()) || (IsRevolver() && weaponMode == Secondary_Mode) )
-	{
-		SendWeaponAnim( ACT_VM_SECONDARYATTACK );
-	}
-	else if ( IsRevolver() )
-	{
-		BaseClass::SendWeaponAnim( ACT_VM_PRIMARYATTACK );
-	}
-	else
-	{
-		SendWeaponAnim( ACT_VM_PRIMARYATTACK );
-	}
-
-	// player "shoot" animation
-	pPlayer->SetAnimation( PLAYER_ATTACK1 );
-
-	uint16 nItemDefIndex = GetEconItemView()->GetItemIndex();
-
-	FX_FireBullets(
-		pPlayer->entindex(),
-		nItemDefIndex,
-		pPlayer->Weapon_ShootPosition(),
-		pPlayer->GetFinalAimAngle(),
-		GetCSWeaponID(),
-		weaponMode,
-		CBaseEntity::GetPredictionRandomSeed(  ) & 255,
-		GetInaccuracy(),
-		GetSpread(), 
-		GetAccuracyFishtail(),
-		flCurAttack,
-		(HasSilencer() && IsSilenced()) ? SPECIAL1 : SINGLE,
-		m_flRecoilIndex );
-
-	DoFireEffects();
-
-	SetWeaponIdleTime( gpGlobals->curtime + weaponInfo.GetTimeToIdleAfterFire( GetEconItemView() ) );
-
-	// update accuracy
-	m_fAccuracyPenalty += weaponInfo.GetInaccuracyFire( GetEconItemView(), weaponMode );
-
-	// table driven recoil
-	Recoil( weaponMode );
-
-	++pPlayer->m_iShotsFired;
-	m_flRecoilIndex += 1.0f;
-	--m_iClip1;
-
-	return true;
-}
-
-bool CWeaponCSBaseGun::IsFullAuto() const
-{ 
-	if ( BaseClass::IsFullAuto() )
-	{
-		return !IsInBurstMode(); 
-	}
-	else
-	{
-		return false;
-	}
-}
-
-void CWeaponCSBaseGun::DoFireEffects()
-{
-	if ( IsSilenced() )
-		return;
-
-	CCSPlayer *pPlayer = GetPlayerOwner();
-
-	if ( pPlayer )
-		pPlayer->DoMuzzleFlash();
-}
-
-bool CWeaponCSBaseGun::Reload()
-{
-	CCSPlayer *pPlayer = GetPlayerOwner();
-	if ( !pPlayer )
-		return false;
-
-	if ( GetReserveAmmoCount( AMMO_POSITION_PRIMARY ) <= 0 )
-		return false;
-
-	int iResult = 0;
-
-		iResult = DefaultReload( GetMaxClip1(), GetMaxClip2(), m_iReloadActivityIndex );
-
-	if ( !iResult )
-		return false;
-
-	pPlayer->SetAnimation( PLAYER_RELOAD );
-
-	if ( HasZoom() )
-	{
-		m_zoomLevel = 0;
-		m_weaponMode = Primary_Mode;
-	}
-
-	if ( pPlayer->GetFOV() != pPlayer->GetDefaultFOV() && pPlayer->m_bIsScoped)
-	{
-		pPlayer->SetFOV( pPlayer, pPlayer->GetDefaultFOV(), 0.0f );
-		pPlayer->m_bIsScoped = false;
-	}
-
-	pPlayer->m_iShotsFired = 0;
-	m_flRecoilIndex += 1.0f;
-
-	return BaseClass::Reload();
-}
-
-void CWeaponCSBaseGun::WeaponIdle()
-{
-	if (m_flTimeWeaponIdle > gpGlobals->curtime)
-		return;
-
-	// only idle if the slid isn't back
-	if ( m_iClip1 != 0 )
-	{
-		SetWeaponIdleTime( gpGlobals->curtime + GetCSWpnData().GetIdleInterval( GetEconItemView() ) );
-
-		//silencers are bodygroups, so there is no longer a silencer-specific idle.
-		SendWeaponAnim( ACT_VM_IDLE );
-	}
-}
-
-bool CWeaponCSBaseGun::Holster( CBaseCombatWeapon *pSwitchingTo )
-{
-	// re-deploying the weapon is punishment enough for canceling a silencer attach/detach before completion
-	if ( (GetActivity() == ACT_VM_ATTACH_SILENCER && m_bSilencerOn == false) ||
-		 (GetActivity() == ACT_VM_DETACH_SILENCER && m_bSilencerOn == true ) )
-	{
-		m_flDoneSwitchingSilencer = gpGlobals->curtime;
-		m_flNextSecondaryAttack = gpGlobals->curtime;
-		m_flNextPrimaryAttack = gpGlobals->curtime;
-	}
-
-	if ( HasZoom() )
-	{
-		m_zoomLevel = 0;
-		m_weaponMode = Primary_Mode;
-	}
-
-	// not sure we want to fully support animation cancelling
-	if ( m_bInReload && !m_bReloadVisuallyComplete )
-	{
-		m_flNextPrimaryAttack = m_flNextSecondaryAttack = gpGlobals->curtime;
-	}
-	return BaseClass::Holster(pSwitchingTo);
-}
-
-bool CWeaponCSBaseGun::Deploy()
-{
-	// don't allow weapon switching to shortcut cycle time (quickswitch exploit)
-	float fOldNextPrimaryAttack	= m_flNextPrimaryAttack;
-	float fOldNextSecondaryAttack = m_flNextSecondaryAttack;
-
-	m_flDoneSwitchingSilencer = 0.0f;
-	m_iBurstShotsRemaining = 0;
-	m_fNextBurstShot = 0.0f;
-
-	if ( !BaseClass::Deploy() )
-		return false;
-
-	if ( HasZoom() )
-	{
-		m_zoomLevel = 0;
-		m_weaponMode = Primary_Mode;
-	}
-
-	if ( IsRevolver() )
-	{
-		m_weaponMode = Secondary_Mode;
-	}
-
-	m_flNextPrimaryAttack	= Max( m_flNextPrimaryAttack.Get(), fOldNextPrimaryAttack );
-	m_flNextSecondaryAttack	= Max( m_flNextSecondaryAttack.Get(), fOldNextSecondaryAttack );
-	return true;
-}
-
-bool CWeaponCSBaseGun::HasZoom()
-{
-	return GetZoomLevels() != 0;
-}
-
-CCSWeaponInfo const	& CWeaponCSBaseGun::GetCSWpnData() const
-{
-	if ( m_pWeaponInfo != nullptr )
-		return *m_pWeaponInfo;
-	else
-		return BaseClass::GetCSWpnData();
-}
-
-bool CWeaponCSBaseGun::IsInBurstMode() const
-{
-	return m_bBurstMode;
-}
-
-bool CWeaponCSBaseGun::IsZoomed( void ) const
-{
-	return ( m_zoomLevel > 0 );
-}
-
-using namespace ::ks::reflect;
-
-class CDEagle : public CWeaponCSBaseGun
-{
-	[[= ks::reflect::NetTable{ .name = "DT_WeaponDEagle" } ]]
-	static constexpr bool ks_class = true;
-
-public:
-	DECLARE_CLASS( CDEagle, CWeaponCSBaseGun );
-	DECLARE_NETWORKCLASS(); 
-	DECLARE_PREDICTABLE();
-
-	CDEagle();
-
-	// overload for dryfire animation
-	virtual bool SendWeaponAnim( int iActivity );
-
-	virtual CSWeaponID GetCSWeaponID( void ) const		{ return WEAPON_DEAGLE; }
-
-private:
-	CDEagle( const CDEagle & );
-};
-
-IMPLEMENT_NETWORKCLASS_ALIASED( DEagle, DT_WeaponDEagle )
-
-IMPLEMENT_REFLECT_TABLE( CDEagle, DT_WeaponDEagle );
-
-LINK_ENTITY_TO_CLASS_ALIASED( weapon_deagle, DEagle );
-// PRECACHE_REGISTER( weapon_deagle );
-
-CDEagle::CDEagle()
-{
-}
-
-bool CDEagle::SendWeaponAnim( int iActivity )
-{
-	if ( iActivity == ACT_VM_PRIMARYATTACK && m_iClip1 == 1 )
-		iActivity = ACT_VM_DRYFIRE;
-	return BaseClass::SendWeaponAnim( iActivity );
-}
-
-class CBasePlayer;
-class CCSWeaponInfo;
-
-using namespace ::ks::reflect;
-
-IMPLEMENT_NETWORKCLASS_ALIASED( DecoyGrenade, DT_DecoyGrenade )
-
-IMPLEMENT_REFLECT_TABLE( CDecoyGrenade, DT_DecoyGrenade );
-
-LINK_ENTITY_TO_CLASS_ALIASED( weapon_decoy, DecoyGrenade );
-PRECACHE_REGISTER( weapon_decoy );
-
-void CDecoyGrenade::EmitGrenade( Vector vecSrc, QAngle vecAngles, Vector vecVel, AngularImpulse angImpulse, CBasePlayer *pPlayer, const CCSWeaponInfo& weaponInfo )
-{
-	CDecoyProjectile::Create( vecSrc, vecAngles, vecVel, angImpulse, pPlayer, weaponInfo );
-}
-
-using namespace ::ks::reflect;
-
-class CWeaponElite : public CWeaponCSBaseGun
-{
-	[[= ks::reflect::NetTable{ .name = "DT_WeaponElite" } ]]
-	static constexpr bool ks_class = true;
-
-public:
-	DECLARE_CLASS( CWeaponElite, CWeaponCSBaseGun );
-	DECLARE_NETWORKCLASS(); 
-	DECLARE_PREDICTABLE();
-	
-	CWeaponElite();
-
-	 void Spawn_Impl();
-	 void Precache_Impl();
-
-	virtual void PrimaryAttack();
-
-	// We overload this so we can translate left/right fire activities
-	virtual bool SendWeaponAnim( int iActivity );
-
-	virtual void WeaponIdle();
-
-	virtual CSWeaponID GetCSWeaponID( void ) const		{ return WEAPON_ELITE; }
-	virtual bool Deploy( void );
-
-protected:
-	bool FiringLeft() const;
-
-private:
-	
-	CWeaponElite( const CWeaponElite & );
-
-	bool m_inPrecache;
-};
-
-IMPLEMENT_NETWORKCLASS_ALIASED( WeaponElite, DT_WeaponElite )
-
-IMPLEMENT_REFLECT_TABLE( CWeaponElite, DT_WeaponElite );
-
-LINK_ENTITY_TO_CLASS_ALIASED( weapon_elite, WeaponElite );
-// PRECACHE_REGISTER( weapon_elite );
-
-CWeaponElite::CWeaponElite()
-{
-	m_inPrecache = false;
-}
-
-void CWeaponElite::Spawn_Impl( )
-{
-	BaseClass::Spawn_Impl();
-}
-
-void CWeaponElite::Precache_Impl()
-{
-	m_inPrecache = true;
-
-	PrecacheModel( "models/weapons/w_pist_elite.mdl" );
-	PrecacheModel( "models/weapons/w_eq_eholster_elite.mdl" );
-	PrecacheModel( "models/weapons/w_eq_eholster.mdl" );
-	PrecacheModel( "models/weapons/w_pist_elite_single.mdl" );
-
-	BaseClass::Precache_Impl();
-
-	PrecacheEffect( "CS_MuzzleFlash" );
-	m_inPrecache = false;
-}
-
-bool CWeaponElite::Deploy( void )
-{
-	m_iState = WEAPON_IS_CARRIED_BY_PLAYER;
-	return BaseClass::Deploy();
-}
-
-bool CWeaponElite::FiringLeft() const
-{
-	// fire left-hand gun with even number of bullets left
-	return (m_iClip1 & 1) == 0;
-}
-
-void CWeaponElite::PrimaryAttack()
-{
-	CSBaseGunFire( GetCycleTime(), FiringLeft() ? Primary_Mode : Secondary_Mode);
-}
-
-bool CWeaponElite::SendWeaponAnim( int iActivity )
-{
-	if ( iActivity == ACT_VM_PRIMARYATTACK )
-	{
-		if ( FiringLeft() )
-		{
-			if ( m_iClip1 > 2 )
-				iActivity = ACT_VM_PRIMARYATTACK;
-			else
-				iActivity = ACT_VM_DRYFIRE_LEFT;
-		}
-		else
-		{
-			if ( m_iClip1 > 2 )
-				iActivity = ACT_VM_SECONDARYATTACK;
-			else
-				iActivity = ACT_VM_DRYFIRE;
-		}
-	}
-	return BaseClass::SendWeaponAnim( iActivity );
-}
-
-void CWeaponElite::WeaponIdle()
-{
-	if (m_flTimeWeaponIdle > gpGlobals->curtime)
-		return;
-
-	// only idle if the slid isn't back
-	if ( m_iClip1 < 2 )
-		return;
-
-//	NB. If we show one or more empty guns when idling, we'll get visual pops when holstering or drawing weapons
-// 	if ( m_iClip1 == 1 )
-// 		SendWeaponAnim( ACT_VM_IDLE_EMPTY_LEFT );
-
-	SendWeaponAnim( ACT_VM_IDLE );
-	SetWeaponIdleTime( gpGlobals->curtime + GetCSWpnData().GetIdleInterval() );
-}
-
-class CBasePlayer;
-class CCSWeaponInfo;
-
-using namespace ::ks::reflect;
-
-static constexpr auto GRENADE_TIMER = 3.0f; //Seconds
-
-IMPLEMENT_NETWORKCLASS_ALIASED( Flashbang, DT_Flashbang )
-
-IMPLEMENT_REFLECT_TABLE( CFlashbang, DT_Flashbang );
-
-LINK_ENTITY_TO_CLASS_ALIASED( weapon_flashbang, Flashbang );
-PRECACHE_REGISTER( weapon_flashbang );
-
-	void CFlashbang::EmitGrenade( Vector vecSrc, QAngle vecAngles, Vector vecVel, AngularImpulse angImpulse, CBasePlayer *pPlayer, const CCSWeaponInfo& weaponInfo )
-	{
-		CFlashbangProjectile::Create( 
-			vecSrc,
-			vecAngles,
-			vecVel,
-			angImpulse,
-			pPlayer,
-			weaponInfo );
-	}
-
-class CBasePlayer;
-class CCSWeaponInfo;
-
-using namespace ::ks::reflect;
-
-
-IMPLEMENT_NETWORKCLASS_ALIASED( HEGrenade, DT_HEGrenade )
-
-IMPLEMENT_REFLECT_TABLE( CHEGrenade, DT_HEGrenade );
-
-LINK_ENTITY_TO_CLASS_ALIASED( weapon_hegrenade, HEGrenade );
-PRECACHE_REGISTER( weapon_hegrenade );
-
-	void CHEGrenade::EmitGrenade( Vector vecSrc, QAngle vecAngles, Vector vecVel, AngularImpulse angImpulse, CBasePlayer *pPlayer, const CCSWeaponInfo& weaponInfo )
-	{
-		CHEGrenadeProjectile::Create( vecSrc, vecAngles, vecVel, angImpulse, pPlayer, weaponInfo, GRENADE_TIMER );
-	}
-
-class CCSPlayer;
-class CEconItemView;
-class CIronSightController;
-class CWeaponCSBase;
-
-using namespace ::ks::reflect;
-
-// Purpose: Class to control 'aim-down-sights' aka "IronSight" weapon functionality
-
-static constexpr auto IRONSIGHT_VIEWMODEL_BOB_MULT_X = 0.05;
-static constexpr auto IRONSIGHT_VIEWMODEL_BOB_PERIOD_X = 6;
-static constexpr auto IRONSIGHT_VIEWMODEL_BOB_MULT_Y = 0.1;
-static constexpr auto IRONSIGHT_VIEWMODEL_BOB_PERIOD_Y = 10;
-
-#ifdef DEBUG
-	ConVar ironsight_override(				side_registry(), "ironsight_override",			"0",		FCVAR_DEVELOPMENTONLY | FCVAR_CHEAT );
-	ConVar ironsight_position(				side_registry(), "ironsight_position",			"0 0 0",	FCVAR_DEVELOPMENTONLY | FCVAR_CHEAT );
-	ConVar ironsight_angle(					side_registry(), "ironsight_angle",				"0 0 0",	FCVAR_DEVELOPMENTONLY | FCVAR_CHEAT );
-	ConVar ironsight_fov(					side_registry(), "ironsight_fov",				"60",		FCVAR_DEVELOPMENTONLY | FCVAR_CHEAT );
-	ConVar ironsight_pivot_forward(			side_registry(), "ironsight_pivot_forward",		"0",		FCVAR_DEVELOPMENTONLY | FCVAR_CHEAT );
-	ConVar ironsight_looseness(				side_registry(), "ironsight_looseness",			"0.1",		FCVAR_DEVELOPMENTONLY | FCVAR_CHEAT );
-	ConVar ironsight_speed_bringup(			side_registry(), "ironsight_speed_bringup",		"4.0",		FCVAR_DEVELOPMENTONLY | FCVAR_CHEAT );
-	ConVar ironsight_speed_putdown(			side_registry(), "ironsight_speed_putdown",		"2.0",		FCVAR_DEVELOPMENTONLY | FCVAR_CHEAT );
-	
-	ConVar ironsight_catchupspeed(			side_registry(), "ironsight_catchupspeed",		"60.0",		FCVAR_DEVELOPMENTONLY | FCVAR_CHEAT );
-	ConVar ironsight_running_looseness(		side_registry(), "ironsight_running_looseness",	"0.3",		FCVAR_DEVELOPMENTONLY | FCVAR_CHEAT );
-
-	ConVar ironsight_spew_amount(			side_registry(), "ironsight_spew_amount",		"0",		FCVAR_DEVELOPMENTONLY | FCVAR_CHEAT );
-#else
-	constexpr auto ironsight_catchupspeed = 60.0f;
-#endif
-
-CIronSightController::CIronSightController( void )
-{
-	m_bIronSightAvailable			= false;
-	m_angPivotAngle.Init();
-	m_vecEyePos.Init();
-	m_flIronSightAmount				= 0.0f;
-	m_flIronSightPullUpSpeed		= 8.0f;
-	m_flIronSightPutDownSpeed		= 4.0f;
-	m_flIronSightFOV				= 80.0f;
-	m_flIronSightPivotForward		= 10.0f;
-	m_flIronSightLooseness			= 0.5f;
-	m_pAttachedWeapon				= nullptr;	
-
-}
-
-void CIronSightController::SetState( CSIronSightMode newState )
-{
-	if ( newState == IronSight_viewmodel_is_deploying || newState == IronSight_weapon_is_dropped )
-	{
-		m_flIronSightAmount = 0.0f;
-	}
-	if ( m_pAttachedWeapon )
-	{
-		m_pAttachedWeapon->m_iIronSightMode = newState;
-	}
-}
-
-bool CIronSightController::IsApproachingSighted(void)
-{
-	return (m_pAttachedWeapon && m_pAttachedWeapon->m_iIronSightMode == IronSight_should_approach_sighted);
-}
-
-bool CIronSightController::IsApproachingUnSighted(void)
-{
-	return (m_pAttachedWeapon && m_pAttachedWeapon->m_iIronSightMode == IronSight_should_approach_unsighted);
-}
-
-bool CIronSightController::IsDeploying(void)
-{
-	return (m_pAttachedWeapon && m_pAttachedWeapon->m_iIronSightMode == IronSight_viewmodel_is_deploying);
-}
-
-bool CIronSightController::IsDropped(void)
-{
-	return (m_pAttachedWeapon && m_pAttachedWeapon->m_iIronSightMode == IronSight_weapon_is_dropped);
-}
-
-void CIronSightController::UpdateIronSightAmount( void )
-{
-
-	if (!m_pAttachedWeapon || IsDeploying() || IsDropped())
-	{
-		//ignore and discard any lingering ironsight amount.
-		m_flIronSightAmount = 0.0f;
-		m_flIronSightAmountGained = 0.0f;
-		return;
-	}
-
-	//first determine if we are going into or out of ironsights, and set m_flIronSightAmount accordingly
-	float flIronSightAmountTarget = IsApproachingSighted() ? 1.0f : 0.0f;
-	float flIronSightUpdOrDownSpeed = IsApproachingSighted() ? m_flIronSightPullUpSpeed : m_flIronSightPutDownSpeed;
-
-#ifdef DEBUG
-	if (ironsight_override.GetBool())
-		flIronSightUpdOrDownSpeed = IsApproachingSighted() ? ironsight_speed_bringup.GetFloat() : ironsight_speed_putdown.GetFloat();
-#endif
-
-	m_flIronSightAmount = Approach(flIronSightAmountTarget, m_flIronSightAmount, gpGlobals->frametime * flIronSightUpdOrDownSpeed);
-
-	m_flIronSightAmountGained = Gain( m_flIronSightAmount, 0.8f );
-	m_flIronSightAmountBiased = Bias( m_flIronSightAmount, 0.2f );
-
-#ifdef DEBUG
-	if ( ironsight_spew_amount.GetBool() )
-		DevMsg( "Ironsight amount: %f, Gained: %f, Biased: %f\n", m_flIronSightAmount, m_flIronSightAmountGained, m_flIronSightAmountBiased );
-#endif
-
-}
-
-bool CIronSightController::IsInIronSight( void )
-{
-	if ( m_pAttachedWeapon )
-	{
-		if ( IsDeploying() ||
-			 IsDropped() ||
-			 m_pAttachedWeapon->m_bInReload || 
-			 m_pAttachedWeapon->IsSwitchingSilencer() )
-			return false;
-
-		CCSPlayer *pPlayer = ToCSPlayer( m_pAttachedWeapon->GetOwner() );
-		if ( pPlayer && pPlayer->IsLookingAtWeapon() )
-			return false;
-
-		if ( GetIronSightAmount() > 0  && (IsApproachingSighted() || IsApproachingUnSighted()) )
-			return true;
-	}
-
-	return false;
-}
-
-float CIronSightController::GetIronSightFOV( float flDefaultFOV, bool bUseBiasedValue /*= false*/ )
-{
-	//sets biased value between the current FOV and the ideal IronSight FOV based on how 'ironsighted' the weapon currently is
-	
-	if ( !IsInIronSight() )
-		return flDefaultFOV;
-
-	float flIronSightFOVAmount = bUseBiasedValue ? GetIronSightAmountBiased() : GetIronSightAmount();
-
-#ifdef DEBUG
-	if ( ironsight_override.GetBool() )
-	{
-		return Lerp( flIronSightFOVAmount, flDefaultFOV, ironsight_fov.GetFloat() );
-	}
-#endif
-	
-	return Lerp( flIronSightFOVAmount, flDefaultFOV, GetIronSightIdealFOV() );
-}
-
-bool CIronSightController::Init( CWeaponCSBase *pWeaponToMonitor )
-{
-	if ( IsInitializedAndAvailable() )
-	{
-		return true;
-	}
-	else if( pWeaponToMonitor )
-	{
-		// currently only the following hardcoded weapon types support ironsights:
-		if (pWeaponToMonitor->GetCSWeaponID() != WEAPON_AUG &&
-			pWeaponToMonitor->GetCSWeaponID() != WEAPON_SG556)
-		{
-			return false;
-		}
-
-		if ( pWeaponToMonitor->GetCSWeaponID() == WEAPON_AUG )
-		{
-			m_pAttachedWeapon = pWeaponToMonitor;
-
-			m_bIronSightAvailable			= true;
-			m_flIronSightLooseness			= 0.03f;
-			m_flIronSightPullUpSpeed		= 10.0f;
-			m_flIronSightPutDownSpeed		= 8.0f;
-			m_flIronSightFOV				= 45.0f;
-			m_flIronSightPivotForward		= 10.0f;
-			m_vecEyePos						= Vector( -1.56, -3.6, -0.07 );
-			m_angPivotAngle					= QAngle( 0.78, -0.1, -0.03 );
-			return true;
-		}
-		else if (pWeaponToMonitor->GetCSWeaponID() == WEAPON_SG556)
-		{
-			m_pAttachedWeapon = pWeaponToMonitor;
-
-			m_bIronSightAvailable			= true;
-			m_flIronSightLooseness			= 0.03f;
-			m_flIronSightPullUpSpeed		= 10.0f;
-			m_flIronSightPutDownSpeed		= 8.0f;
-			m_flIronSightFOV				= 45.0f;
-			m_flIronSightPivotForward		= 8.0f;
-			m_vecEyePos						= Vector(0.72, -5.12, -1.33);
-			m_angPivotAngle					= QAngle(0.52, 0.04, 0.72);
-			return true;
-		}
-
-		CEconItemView *pEconItem = ( (CWeaponCSBase *)pWeaponToMonitor )->GetEconItemView();
-
-		if ( pEconItem && pEconItem->IsValid() )
-		{
-			m_pAttachedWeapon = pWeaponToMonitor;
-
-			float flTemp;
-			uint32 unTemp;
-
-			static CSchemaAttributeDefHandle pAttrbIronSightCapable("aimsight capable");
-			if (pEconItem->FindAttribute(pAttrbIronSightCapable, &unTemp))
-			{
-				m_bIronSightAvailable = (unTemp != 0);
-				if (m_bIronSightAvailable)
-				{
-					static CSchemaAttributeDefHandle pAttrflIronSightLooseness("aimsight looseness");
-					FindAttribute_UnsafeBitwiseCast<attrib_value_t>(pEconItem, pAttrflIronSightLooseness, &flTemp);
-					m_flIronSightLooseness = flTemp;
-
-					static CSchemaAttributeDefHandle pAttrflIronSightPullUpSpeed("aimsight speed up");
-					FindAttribute_UnsafeBitwiseCast<attrib_value_t>(pEconItem, pAttrflIronSightPullUpSpeed, &flTemp);
-					m_flIronSightPullUpSpeed = flTemp;
-
-					static CSchemaAttributeDefHandle pAttrflIronSightPutDownSpeed("aimsight speed down");
-					FindAttribute_UnsafeBitwiseCast<attrib_value_t>(pEconItem, pAttrflIronSightPutDownSpeed, &flTemp);
-					m_flIronSightPutDownSpeed = flTemp;
-
-					static CSchemaAttributeDefHandle pAttrflIronSightFOV("aimsight fov");
-					FindAttribute_UnsafeBitwiseCast<attrib_value_t>(pEconItem, pAttrflIronSightFOV, &flTemp);
-					m_flIronSightFOV = flTemp;
-
-					static CSchemaAttributeDefHandle pAttrflIronSightPivotForward("aimsight pivot forward");
-					FindAttribute_UnsafeBitwiseCast<attrib_value_t>(pEconItem, pAttrflIronSightPivotForward, &flTemp);
-					m_flIronSightPivotForward = flTemp;
-
-					static CSchemaAttributeDefHandle pAttrDef_IronSightEyePos("aimsight eye pos");
-					pEconItem->FindAttribute(pAttrDef_IronSightEyePos, &m_vecEyePos);
-
-					static CSchemaAttributeDefHandle pAttrDef_IronSightPivotAngle("aimsight pivot angle");
-					Vector temp;
-					pEconItem->FindAttribute(pAttrDef_IronSightPivotAngle, &temp);
-					m_angPivotAngle.x = temp.x;
-					m_angPivotAngle.y = temp.y;
-					m_angPivotAngle.z = temp.z;
-
-					return true;
-				}
-
-			}
-
-		}
-
-	}
-	
-	return false;
-}
-
-class CBaseCombatWeapon;
-class CBaseEntity;
-class CBasePlayer;
-class CCSPlayer;
-class CEffectData;
-class CTakeDamageInfo;
-
-using namespace ::ks::reflect;
-
-static constexpr auto KNIFE_BODYHIT_VOLUME = 128;
-static constexpr auto KNIFE_WALLHIT_VOLUME = 512;
-
-static constexpr auto KNIFE_RANGE_SHORT = 32;
-static constexpr auto KNIFE_RANGE_LONG = 48;
-
-Vector head_hull_mins( -16, -16, -18 );
-Vector head_hull_maxs( 16, 16, 18 );
-
-	//-----------------------------------------------------------------------------
-	// Purpose: Only send to local player if this weapon is the active weapon
-	// Input  : *pStruct - 
-	//			*pVarData - 
-	//			*pRecipients - 
-	//			objectID - 
-	// Output : void*
-	//-----------------------------------------------------------------------------
-	void* SendProxy_SendActiveLocalKnifeDataTable( const SendProp *pProp, const void *pStruct, const void *pVarData, CSendProxyRecipients *pRecipients, int objectID )
-	{
-		// Get the weapon entity
-		CBaseCombatWeapon *pWeapon = (CBaseCombatWeapon*)pVarData;
-		if ( pWeapon )
-		{
-			// Only send this chunk of data to the player carrying this weapon
-			CBasePlayer *pPlayer = ToBasePlayer( pWeapon->GetOwner() );
-			if ( pPlayer /*&& pPlayer->GetActiveWeapon() == pWeapon*/ )
-			{
-				SendProxyRecipients_SetOnly( pRecipients,  pPlayer->GetClientIndex() );
-				return (void*)pVarData;
-			}
-		}
-		
-		return nullptr;
-	}
-	REGISTER_SEND_PROXY_NON_MODIFIED_POINTER( SendProxy_SendActiveLocalKnifeDataTable );
-
-	//-----------------------------------------------------------------------------
-	// Purpose: Only send to local player if this weapon is the active weapon
-	// Input  : *pStruct - 
-	//			*pVarData - 
-	//			*pRecipients - 
-	//			objectID - 
-	// Output : void*
-	//-----------------------------------------------------------------------------
-	void* SendProxy_SendActiveLocalKnifeGGDataTable( const SendProp *pProp, const void *pStruct, const void *pVarData, CSendProxyRecipients *pRecipients, int objectID )
-	{
-		// Get the weapon entity
-		CBaseCombatWeapon *pWeapon = (CBaseCombatWeapon*)pVarData;
-		if ( pWeapon )
-		{
-			// Only send this chunk of data to the player carrying this weapon
-			CBasePlayer *pPlayer = ToBasePlayer( pWeapon->GetOwner() );
-			if ( pPlayer /*&& pPlayer->GetActiveWeapon() == pWeapon*/ )
-			{
-				SendProxyRecipients_SetOnly( pRecipients,  pPlayer->GetClientIndex() );
-				return (void*)pVarData;
-			}
-		}
-
-		return nullptr;
-	}
-	REGISTER_SEND_PROXY_NON_MODIFIED_POINTER( SendProxy_SendActiveLocalKnifeGGDataTable );
-
-// ----------------------------------------------------------------------------- //
-// CKnife tables.
-// ----------------------------------------------------------------------------- //
-
-IMPLEMENT_NETWORKCLASS_ALIASED( Knife, DT_WeaponKnife )
-
-IMPLEMENT_REFLECT_TABLE( CKnife, DT_WeaponKnife );
-
-LINK_ENTITY_TO_CLASS_ALIASED( weapon_knife, Knife );
-PRECACHE_REGISTER( weapon_knife );
-
-// ----------------------------------------------------------------------------- //
-// CKnife implementation.
-// ----------------------------------------------------------------------------- //
-
-CKnife::CKnife()
-{
-
-	m_swingLeft = true;
-
-}
-
-bool CKnife::HasPrimaryAmmo()
-{
-	return true;
-}
-
-bool CKnife::CanBeSelected()
-{
-	return true;
-}
-
-void CKnife::Precache_Impl()
-{
-	BaseClass::Precache_Impl();
-
-	PrecacheScriptSound( "Weapon_Knife.Deploy" );
-	PrecacheScriptSound( "Weapon_Knife.Slash" );
-	PrecacheScriptSound( "Weapon_Knife.Stab" );
-	PrecacheScriptSound( "Weapon_Knife.Hit" );
-	PrecacheEffect( "KnifeSlash" );
-}
-
-void CKnife::Spawn_Impl()
-{
-	m_iClip1 = -1;
-	BaseClass::Spawn_Impl();
-}
-
-//
-// Different knives seem to have a slightly different deploy timing on the animation
-// we hardcode the next attack to be consistent with any knife
-//
-static constexpr auto hardcoded_knife_deploy_time = 1.0f;
-bool CKnife::Deploy()
-{
-	// NOTE (wills): Knives no longer use model bodygroups to change their appearance 
-	// between CT and T versions. Team-specific knives now support team-specific
-	// viewmodel and world animations, so they are stored as unique models.
-	// If a knife needs to look aesthetically different between CT/T teams,
-	// add an asset_modifier block to the item definition to divert the whole model.
-
-	/*
-	// We need to set the model for the knife based on what team the player is on.
-	// We must do this after running deploy to avoid frame locking issues.
-	CCSPlayer *pPlayer = GetPlayerOwner();
-	if ( pPlayer != NULL )
-	{
-		MDLCACHE_CRITICAL_SECTION_(g_pMDLCache);
-		int bodyPartID = ( pPlayer->GetTeamNumber() == TEAM_TERRORIST ) ? 0 : 1;
-		SetBodygroup( 0 , bodyPartID );
-	}
-	*/
-	
-	if ( !BaseClass::Deploy() )
-		return false;
-
-	// Fix for different knife models having different deploy times.  If it's short,
-	// you just idle a bit before you attack.  If it's long, we animation-cancel the
-	// deploy animation and go straight into the swing/stab after a fixed amount of
-	// time.
-	if ( CBasePlayer *pOwner = ToBasePlayer( GetOwner() ) )
-		pOwner->SetNextAttack( gpGlobals->curtime + hardcoded_knife_deploy_time );
-
-	return true;
-}
-
-void CKnife::WeaponAnimation ( int iAnimation )
-{
-	/*
-	int flag;
-	#if defined( CLIENT_WEAPONS )
-		flag = FEV_NOTHOST;
-	#else
-		flag = 0;
-	#endif
-
-	PLAYBACK_EVENT_FULL( flag, pPlayer->edict(), m_usKnife,
-		0.0, (float *)&g_vecZero, (float *)&g_vecZero, 
-		0.0,
-		0.0,
-		iAnimation, 2, 3, 4 );
-	*/
-}
-
-void FindHullIntersection( const Vector &vecSrc, trace_t &tr, const Vector &mins, const Vector &maxs, CBaseEntity *pEntity )
-{
-	int			i, j, k;
-	float		distance;
-	Vector minmaxs[2] = {mins, maxs};
-	trace_t tmpTrace;
-	Vector		vecHullEnd = tr.endpos;
-	Vector		vecEnd;
-
-	distance = 1e6f;
-
-	vecHullEnd = vecSrc + ((vecHullEnd - vecSrc)*2);
-	UTIL_TraceLine( vecSrc, vecHullEnd, MASK_SOLID, pEntity, COLLISION_GROUP_NONE, &tmpTrace );
-	if ( tmpTrace.fraction < 1.0 )
-	{
-		tr = tmpTrace;
-		return;
-	}
-
-	for ( i = 0; i < 2; i++ )
-	{
-		for ( j = 0; j < 2; j++ )
-		{
-			for ( k = 0; k < 2; k++ )
-			{
-				vecEnd.x = vecHullEnd.x + minmaxs[i][0];
-				vecEnd.y = vecHullEnd.y + minmaxs[j][1];
-				vecEnd.z = vecHullEnd.z + minmaxs[k][2];
-
-				UTIL_TraceLine( vecSrc, vecEnd, MASK_SOLID, pEntity, COLLISION_GROUP_NONE, &tmpTrace );
-				if ( tmpTrace.fraction < 1.0 )
-				{
-					float thisDistance = (tmpTrace.endpos - vecSrc).Length();
-					if ( thisDistance < distance )
-					{
-						tr = tmpTrace;
-						distance = thisDistance;
-					}
-				}
-			}
-		}
-	}
-}
-
-void CKnife::PrimaryAttack()
-{
-	CCSPlayer *pPlayer = GetPlayerOwner();
-	if ( pPlayer )
-	{
-		// Move other players back to history positions based on local player's lag
-		lagcompensation->StartLagCompensation( pPlayer, LAG_COMPENSATE_HITBOXES_ALONG_RAY, pPlayer->EyePosition(), pPlayer->EyeAngles(), KNIFE_RANGE_LONG );
-		SwingOrStab( Primary_Mode );
-		lagcompensation->FinishLagCompensation( pPlayer );
-	}
-}
-
-void CKnife::SecondaryAttack()
-{
-	CCSPlayer *pPlayer = GetPlayerOwner();
-	if ( pPlayer && !pPlayer->m_bIsDefusing && !CSGameRules()->IsFreezePeriod() )
-	{
-		// Move other players back to history positions based on local player's lag
-		lagcompensation->StartLagCompensation( pPlayer, LAG_COMPENSATE_HITBOXES_ALONG_RAY, pPlayer->EyePosition(), pPlayer->EyeAngles(), KNIFE_RANGE_SHORT );
-		SwingOrStab( Secondary_Mode );
-		lagcompensation->FinishLagCompensation( pPlayer );
-	}
-}
-
-void CKnife::WeaponIdle()
-{
-	if (m_flTimeWeaponIdle > gpGlobals->curtime)
-		return;
-
-	CCSPlayer *pPlayer = GetPlayerOwner();
-	if ( !pPlayer )
-		return;
-
-	if ( pPlayer->IsShieldDrawn() )
-		 return;
-
-	SetWeaponIdleTime( gpGlobals->curtime + 20 );
-
-	// only idle if the slid isn't back
-	SendWeaponAnim( ACT_VM_IDLE );
-}
-
-// [tj] Hacky cheat code to control knife damage
-	ConVar KnifeDamageScale( side_registry(), "knife_damage_scale", "100", FCVAR_DEVELOPMENTONLY );
-
-bool CKnife::SwingOrStab( CSWeaponMode weaponMode )
-{
-	CCSPlayer *pPlayer = GetPlayerOwner();
-	if ( !pPlayer )
-		return false;
-
-	pPlayer->PlayerUsedKnife();
-
-	// bStab: false=primary, true=secondary
-	float fRange = (weaponMode == Primary_Mode) ? KNIFE_RANGE_LONG : KNIFE_RANGE_SHORT; // knife range
-	
-	Vector vForward; AngleVectors( pPlayer->EyeAngles(), &vForward );
-	Vector vecSrc	= pPlayer->Weapon_ShootPosition();
-	Vector vecEnd	= vecSrc + vForward * fRange;
-
-	trace_t tr;
-	UTIL_TraceLine( vecSrc, vecEnd, MASK_SOLID, pPlayer, COLLISION_GROUP_NONE, &tr );
-
-	//check for hitting glass - TODO - fix this hackiness, doesn't always line up with what FindHullIntersection returns
-	CTakeDamageInfo glassDamage( pPlayer, pPlayer, 42.0f, DMG_BULLET | DMG_NEVERGIB );
-	TraceAttackToTriggers( glassDamage, tr.startpos, tr.endpos, vForward );
-
-	if ( tr.fraction >= 1.0 )
-	{
-		UTIL_TraceHull( vecSrc, vecEnd, head_hull_mins, head_hull_maxs, MASK_SOLID, pPlayer, COLLISION_GROUP_NONE, &tr );
-		if ( tr.fraction < 1.0 )
-		{
-			// Calculate the point of intersection of the line (or hull) and the object we hit
-			// This is and approximation of the "best" intersection
-			CBaseEntity *pHit = tr.Ent<CBaseEntity>();
-			if ( !pHit || pHit->IsBSPModel() )
-				FindHullIntersection( vecSrc, tr, VEC_DUCK_HULL_MIN, VEC_DUCK_HULL_MAX, pPlayer );
-			vecEnd = tr.endpos;	// This is the point on the actual surface (the hull could have hit space)
-		}
-	}
-
-	bool bDidHit = tr.fraction < 1.0f;
-
-	bool bFirstSwing = (m_flNextPrimaryAttack + 0.4) < gpGlobals->curtime;
-	if ( bFirstSwing )
-	{
-		m_swingLeft = true;
-	}
-
-	float fPrimDelay, fSecDelay;
-
-	if ( weaponMode == Secondary_Mode )
-	{
-		fPrimDelay = fSecDelay = bDidHit ? 1.1f : 1.0f;
-	}
-	else // swing
-	{
-		fPrimDelay = bDidHit ? 0.5f : 0.4f;
-		fSecDelay = bDidHit ? 0.5f : 0.5f;
-	}
-
-	if ( pPlayer->HasShield() )
-	{
-		fPrimDelay += 0.7f; // 0.7 seconds slower if we carry a shield
-		fSecDelay += 0.7f;
-	}
-
-	m_flNextPrimaryAttack = gpGlobals->curtime + fPrimDelay;
-	m_flNextSecondaryAttack = gpGlobals->curtime + fSecDelay;
-	SetWeaponIdleTime( gpGlobals->curtime + 2 );
-	
-	bool bBackStab = false;
-
-	if ( bDidHit )
-	{
-		// server side damage calculations
-		CBaseEntity *pEntity = tr.Ent<CBaseEntity>();
-
-		// player "shoot" animation
-		pPlayer->SetAnimation( PLAYER_ATTACK1 );
-
-		ClearMultiDamage();
-
-		float flDamage = 0.f;	// set below
-		if ( pEntity && pEntity->IsPlayer() )
-		{
-			Vector vTragetForward;
-
-			AngleVectors( pEntity->GetAbsAngles(), &vTragetForward );
-
-			Vector2D vecLOS = (pEntity->GetAbsOrigin() - pPlayer->GetAbsOrigin()).AsVector2D();
-			Vector2DNormalize( vecLOS );
-
-			float flDot = vecLOS.Dot( vTragetForward.AsVector2D() );
-
-			//Triple the damage if we are stabbing them in the back.
-			if ( flDot > 0.475f )
-				bBackStab = true;
-		}
-
-		if ( weaponMode == Secondary_Mode )
-		{
-			if ( bBackStab )
-			{
-				flDamage = 180.0f;
-			}
-			else
-			{
-				flDamage = 65.0f;
-			}
-		}
-		else
-		{
-			if ( bBackStab )
-			{
-				flDamage = 90;
-			}
-			else if ( bFirstSwing )
-			{
-				// first swing does full damage
-				flDamage = 40;
-			}
-			else
-			{
-				// subsequent swings do less	
-				flDamage = 25;
-			}
-		}
-
-		// [tj] Hacky cheat to lower knife damage for testing
-		flDamage *= ( KnifeDamageScale.GetInt() / 100.0f );
-	
-		if ( weaponMode == Secondary_Mode )
-		{
-			SendWeaponAnim( bBackStab ? ACT_VM_SWINGHARD : ACT_VM_HITCENTER2 );
-		}
-		else // swing
-		{
-			SendWeaponAnim( bBackStab ? ACT_VM_SWINGHIT : ACT_VM_HITCENTER );
-		}
-
-		CCSPlayer::StartNewBulletGroup();
-		CTakeDamageInfo info( pPlayer, pPlayer, this, flDamage, DMG_SLASH | DMG_NEVERGIB );
-
-		CalculateMeleeDamageForce( &info, vForward, tr.endpos, 1.0f/flDamage );
-		pEntity->DispatchTraceAttack( info, vForward, &tr ); 
-		ApplyMultiDamage();
-
-		if ( tr.Ent<CBaseEntity>() )
-		{
-			CPASAttenuationFilter filter( this );
-			filter.UsePredictionRules();
-
-			if ( tr.Ent<CBaseEntity>()->IsPlayer()  )
-			{
-				EmitSound( filter, entindex(),  (weaponMode == Secondary_Mode) ? "Weapon_Knife.Stab" : "Weapon_Knife.Hit" );
-			}
-			else
-			{
-				EmitSound( filter, entindex(), "Weapon_Knife.HitWall" );
-			}
-		}
-
-		CEffectData data;
-		data.m_vOrigin = tr.endpos;
-		data.m_vStart = tr.startpos;
-		data.m_nSurfaceProp = tr.surface.surfaceProps;
-		data.m_nDamageType = DMG_SLASH;
-		data.m_nHitBox = tr.hitbox;
-		data.m_nEntIndex = tr.Ent<CBaseEntity>()->entindex();
-
-		CPASFilter filter( data.m_vOrigin );
-
-		filter.RemoveRecipient( pPlayer );
-
-		data.m_vAngles = pPlayer->GetAbsAngles();
-		data.m_fFlags = 0x1;	//IMPACT_NODECAL;
-		DispatchEffect( filter, 0.0, "KnifeSlash", data );
-	}
-	else
-	{
-		// play wiff or swish sound
-		CPASAttenuationFilter filter( this );
-		filter.UsePredictionRules();
-		EmitSound( filter, entindex(), "Weapon_Knife.Slash" );
-
-		if ( weaponMode == Secondary_Mode )
-		{
-			SendWeaponAnim( ACT_VM_MISSCENTER2 );
-		}
-		else // swing
-		{
-			SendWeaponAnim( ACT_VM_MISSCENTER );
-		}
-	}
-
-	if ( weaponMode == Secondary_Mode )
-	{
-		pPlayer->DoAnimationEvent( bBackStab ? PLAYERANIMEVENT_FIRE_GUN_SECONDARY_SPECIAL1 : PLAYERANIMEVENT_FIRE_GUN_SECONDARY );
-		m_swingLeft = true;
-	}
-	else // swing
-	{
-		// See if we are back stabbing and if we're swinging left (opt) or right.
-		pPlayer->DoAnimationEvent( bBackStab ? ( m_swingLeft ? PLAYERANIMEVENT_FIRE_GUN_PRIMARY_OPT_SPECIAL1 : PLAYERANIMEVENT_FIRE_GUN_PRIMARY_SPECIAL1 ) : ( m_swingLeft ? PLAYERANIMEVENT_FIRE_GUN_PRIMARY_OPT : PLAYERANIMEVENT_FIRE_GUN_PRIMARY) );
-		m_swingLeft = !m_swingLeft;
-	}
-
-	return bDidHit;
-}
-
-bool CKnife::CanDrop()
-{
-	return false;
-}
-
-// ----------------------------------------------------------------------------- //
-// CKnifeGG tables.
-// ----------------------------------------------------------------------------- //
-
-IMPLEMENT_NETWORKCLASS_ALIASED( KnifeGG, DT_WeaponKnifeGG )
-
-IMPLEMENT_REFLECT_TABLE( CKnifeGG, DT_WeaponKnifeGG );
-
-LINK_ENTITY_TO_CLASS_ALIASED( weapon_knifegg, KnifeGG );
-PRECACHE_REGISTER( weapon_knifegg );

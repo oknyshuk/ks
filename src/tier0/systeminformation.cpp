@@ -4,7 +4,6 @@
 import ks.core.sysinfo;
 import ks.core.types;
 import ks.platform;
-import ks.simd;
 
 // First include standard libraries
 import std;

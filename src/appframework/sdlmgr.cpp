@@ -11,7 +11,6 @@ import ks.core.cmdline;
 import ks.core.dbg;
 import ks.core.platform;
 import ks.platform;
-import ks.simd;
 import ks.tier1.convar;
 import ks.tier1.iappsystem;
 import ks.tier1.iconvar;
@@ -52,10 +51,8 @@ public:
 
 // ILauncherMgr impls.
 public:
-	bool Connect( CreateInterfaceFn factory );
+	bool Connect();
 	void Disconnect();
-
-	void *QueryInterface( const char *pInterfaceName );
 
 	// Init, shutdown
 	InitReturnVal_t Init();
@@ -72,6 +69,7 @@ public:
 
 	void SetWindowFullScreen( bool bFullScreen, int nWidth, int nHeight, bool bDesktopFriendlyFullscreen );
 	void PumpWindowsMessageLoop();
+	void KeepWindowResponsive() { SDL_PumpEvents(); }
 
 	// Not part of ILauncherMgr; used internally by CreateGameWindow()/SetWindowFullScreen().
 	void MoveWindow( int x, int y );
@@ -180,9 +178,8 @@ ILauncherMgr *g_pLauncherMgr = nullptr;
 // ILauncherMgr's methods: the one implementation is CSDLMgr.
 static CSDLMgr &Impl( ILauncherMgr *pMgr ) { return *static_cast< CSDLMgr * >( pMgr ); }
 
-bool ILauncherMgr::Connect( CreateInterfaceFn factory ) { return Impl( this ).Connect( factory ); }
+bool ILauncherMgr::Connect() { return Impl( this ).Connect(); }
 void ILauncherMgr::Disconnect() { Impl( this ).Disconnect(); }
-void *ILauncherMgr::QueryInterface( const char *pInterfaceName ) { return Impl( this ).QueryInterface( pInterfaceName ); }
 InitReturnVal_t ILauncherMgr::Init() { return Impl( this ).Init(); }
 void ILauncherMgr::Shutdown() { Impl( this ).Shutdown(); }
 bool ILauncherMgr::CreateGameWindow( const char *pTitle, bool bWindowed, int width, int height, bool bDesktopFriendlyFullscreen ) { return Impl( this ).CreateGameWindow( pTitle, bWindowed, width, height, bDesktopFriendlyFullscreen ); }
@@ -191,6 +188,7 @@ void ILauncherMgr::WindowToEngineCoords( float wx, float wy, int &ex, int &ey ) 
 void ILauncherMgr::SetCursorPosition( int x, int y ) { Impl( this ).SetCursorPosition( x, y ); }
 void ILauncherMgr::SetWindowFullScreen( bool bFullScreen, int nWidth, int nHeight, bool bDesktopFriendlyFullscreen ) { Impl( this ).SetWindowFullScreen( bFullScreen, nWidth, nHeight, bDesktopFriendlyFullscreen ); }
 void ILauncherMgr::PumpWindowsMessageLoop() { Impl( this ).PumpWindowsMessageLoop(); }
+void ILauncherMgr::KeepWindowResponsive() { Impl( this ).KeepWindowResponsive(); }
 void ILauncherMgr::DestroyGameWindow() { Impl( this ).DestroyGameWindow(); }
 void ILauncherMgr::SetApplicationIcon( const char *pchAppIconFile ) { Impl( this ).SetApplicationIcon( pchAppIconFile ); }
 void ILauncherMgr::GetMouseDelta( float &x, float &y, bool bIgnoreNextMouseDelta ) { Impl( this ).GetMouseDelta( x, y, bIgnoreNextMouseDelta ); }
@@ -391,19 +389,12 @@ InitReturnVal_t CSDLMgr::Init()
 	return INIT_OK;
 }
 
-bool CSDLMgr::Connect( CreateInterfaceFn factory )
+bool CSDLMgr::Connect()
 {
 	return true;
 }
 
 void CSDLMgr::Disconnect() { }
-
-void *CSDLMgr::QueryInterface( const char *pInterfaceName )
-{
-	if ( !V_stricmp( pInterfaceName, SDLMGR_INTERFACE_VERSION ) )
-		return this;
-	return nullptr;
-}
 
 void CSDLMgr::Shutdown()
 {

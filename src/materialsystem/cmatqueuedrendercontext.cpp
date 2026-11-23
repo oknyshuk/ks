@@ -20,7 +20,6 @@ import ks.math.vector;
 import ks.math.vector4d;
 import ks.math.vmatrix;
 import ks.platform;
-import ks.simd;
 import ks.tier1.convar;
 import ks.tier1.envelope;
 import ks.tier1.exprevaluator;
@@ -50,7 +49,7 @@ import ks.vstdlib.jobthread;
 #include "itextureinternal.h"
 
 
-#include "cmatqueuedrendercontext.h"
+#include "cmatrendercontext.h"
 #include "cmatqueuedmesh.h"
 #include "cmaterialsystem.h" // @HACKHACK
 
@@ -96,8 +95,8 @@ unsigned short CMatQueuedMesh::gm_ScratchIndexBuffer;
 //----------------------------------------------------------------------------
 // Constructor
 //----------------------------------------------------------------------------
-CMatQueuedMesh::CMatQueuedMesh( CMatQueuedRenderContext *pOwner, IMatRenderContextInternal *pHardwareContext, bool bFlexMesh )
- :	IMesh( MeshKind::QueuedMesh ),
+CMatQueuedMesh::CMatQueuedMesh( IMatRenderContext *pOwner, IMatRenderContext *pHardwareContext, bool bFlexMesh )
+ :	IMesh( QueuedVertexBufferKinds::kind_of< CMatQueuedMesh >, QueuedIndexBufferKinds::kind_of< CMatQueuedMesh > ),
 	m_pLateBoundMesh( &m_pMSTActualMesh ),
 	m_pOwner( pOwner ), 
 	m_pCallQueue( pOwner->GetCallQueueInternal() ),
@@ -307,7 +306,7 @@ void CMatQueuedMesh::MST_BuildDynamicBuffers( const MST_MeshInfo_t &info )
 
 	if ( info.m_pMaterial )
 	{
-		info.m_pMaterial->DecrementReferenceCount();
+		info.m_pMaterial->DecrementReferenceCountImmediate();
 	}
 }
 
@@ -337,7 +336,7 @@ void CMatQueuedMesh::MST_DrawModulated( const MST_DrawModulatedInfo_t &info )
 // Methods called by the main (client) thread
 //
 //-----------------------------------------------------------------------------
-bool CMatQueuedMesh::OnGetDynamicMesh( VertexFormat_t vertexFormat, unsigned flags, IMesh* pVertexOverride, IMesh* pIndexOverride, IMaterialInternal *pMaterial, int nHWSkinBoneCount )
+bool CMatQueuedMesh::OnGetDynamicMesh( VertexFormat_t vertexFormat, unsigned flags, IMesh* pVertexOverride, IMesh* pIndexOverride, IMaterial *pMaterial, int nHWSkinBoneCount )
 {
 	FreeBuffers();
 
@@ -388,17 +387,17 @@ bool CMatQueuedMesh::OnGetDynamicMesh( VertexFormat_t vertexFormat, unsigned fla
 	return true;
 }
 
-int CMatQueuedMesh::VertexCount() const
+int CMatQueuedMesh::VertexCount_Impl() const
 {
 	return m_VertexSize ? m_nVerts : 0;
 }
 
-int CMatQueuedMesh::IndexCount() const
+int CMatQueuedMesh::IndexCount_Impl() const
 {
 	return m_nIndices;
 }
 
-void CMatQueuedMesh::SetPrimitiveType( MaterialPrimitiveType_t type )
+void CMatQueuedMesh::SetPrimitiveType_Impl( MaterialPrimitiveType_t type )
 {
 	// NOTE: Have to just hold onto the type here. We might not actually
 	// have our meshes set up in the material system thread at this point
@@ -408,7 +407,7 @@ void CMatQueuedMesh::SetPrimitiveType( MaterialPrimitiveType_t type )
 //		m_pCallQueue->QueueCall( m_pLateBoundMesh, &IMesh::SetPrimitiveType, type );
 }
 
-void CMatQueuedMesh::LockMesh( int numVerts, int numIndices, MeshDesc_t& desc, MeshBuffersAllocationSettings_t *pSettings )
+void CMatQueuedMesh::LockMesh_Impl( int numVerts, int numIndices, MeshDesc_t& desc, MeshBuffersAllocationSettings_t *pSettings )
 {
 	if ( m_pVertexOverride )
 	{
@@ -463,7 +462,7 @@ void CMatQueuedMesh::LockMesh( int numVerts, int numIndices, MeshDesc_t& desc, M
 	}
 }
 
-void CMatQueuedMesh::UnlockMesh( int numVerts, int numIndices, MeshDesc_t& desc )
+void CMatQueuedMesh::UnlockMesh_Impl( int numVerts, int numIndices, MeshDesc_t& desc )
 {
 	if ( m_pVertexData && numVerts < m_nVerts )
 	{
@@ -526,7 +525,7 @@ void CMatQueuedMesh::QueueBuild( )
 //-----------------------------------------------------------------------------
 // Associates flex/color meshes with the dynamic mesh.
 //-----------------------------------------------------------------------------
-void CMatQueuedMesh::SetColorMesh( IMesh *pColorMesh, int nVertexOffset )
+void CMatQueuedMesh::SetColorMesh_Impl( IMesh *pColorMesh, int nVertexOffset )
 {
 	// This only works on the main dynamic mesh
 	contract_assert( !m_bFlexMesh );
@@ -537,7 +536,7 @@ void CMatQueuedMesh::SetColorMesh( IMesh *pColorMesh, int nVertexOffset )
 	m_pCallQueue->QueueCall( m_pLateBoundMesh, &IMesh::SetColorMesh, pColorMesh, nVertexOffset );
 }
 
-void CMatQueuedMesh::SetFlexMesh( IMesh *pMesh, int nVertexOffset )
+void CMatQueuedMesh::SetFlexMesh_Impl( IMesh *pMesh, int nVertexOffset )
 {
 	// This only works on the main dynamic mesh
 	contract_assert( !m_bFlexMesh );
@@ -548,7 +547,7 @@ void CMatQueuedMesh::SetFlexMesh( IMesh *pMesh, int nVertexOffset )
 	m_pCallQueue->QueueCall( m_pLateBoundMesh, &IMesh::SetFlexMesh, pMesh, nVertexOffset );
 }
 
-void CMatQueuedMesh::DisableFlexMesh()
+void CMatQueuedMesh::DisableFlexMesh_Impl()
 {
 	// This only works on the color mesh
 	contract_assert( !m_bFlexMesh );
@@ -559,7 +558,7 @@ void CMatQueuedMesh::DisableFlexMesh()
 	m_pCallQueue->QueueCall( m_pLateBoundMesh, &IMesh::DisableFlexMesh );
 }
 
-void CMatQueuedMesh::Draw( int firstIndex, int numIndices )
+void CMatQueuedMesh::Draw_Impl( int firstIndex, int numIndices )
 {
 	if ( ( !m_nVerts && !m_pVertexOverride ) && ( !m_nIndices && !m_pIndexOverride ) )
 	{
@@ -584,7 +583,7 @@ void CMatQueuedMesh::Draw( int firstIndex, int numIndices )
 	m_pCallQueue->QueueCall( this, &CMatQueuedMesh::MST_Draw, info );
 }
 
-void CMatQueuedMesh::DrawModulated( const Vector4D &vecDiffuseModulation, int firstIndex, int numIndices )
+void CMatQueuedMesh::DrawModulated_Impl( const Vector4D &vecDiffuseModulation, int firstIndex, int numIndices )
 {
 	if ( ( !m_nVerts && !m_pVertexOverride ) && ( !m_nIndices && !m_pIndexOverride ) )
 	{
@@ -610,7 +609,7 @@ void CMatQueuedMesh::DrawModulated( const Vector4D &vecDiffuseModulation, int fi
 	m_pCallQueue->QueueCall( this, &CMatQueuedMesh::MST_DrawModulated, info );
 }
 
-ICachedPerFrameMeshData *CMatQueuedMesh::GetCachedPerFrameMeshData()
+ICachedPerFrameMeshData *CMatQueuedMesh::GetCachedPerFrameMeshData_Impl()
 {
 	// Short-circuit if we have no vertices
 	if ( m_nVerts == 0 )
@@ -639,7 +638,7 @@ ICachedPerFrameMeshData *CMatQueuedMesh::GetCachedPerFrameMeshData()
 	return pNewPerFrameData;
 }
 
-void CMatQueuedMesh::ReconstructFromCachedPerFrameMeshData( ICachedPerFrameMeshData *pData )
+void CMatQueuedMesh::ReconstructFromCachedPerFrameMeshData_Impl( ICachedPerFrameMeshData *pData )
 {
 	CCachedPerFrameMeshData *pCachedData = (CCachedPerFrameMeshData*)pData;
 
@@ -667,7 +666,7 @@ void CMatQueuedMesh::ReconstructFromCachedPerFrameMeshData( ICachedPerFrameMeshD
 	}
 }
 
-void CMatQueuedMesh::MarkAsDrawn()
+void CMatQueuedMesh::MarkAsDrawn_Impl()
 {
 	if ( m_bCanSetAuxMeshes )
 	{
@@ -700,7 +699,7 @@ void CMatQueuedMesh::FreeBuffers()
 	m_bExternalVB = false;
 }
 
-VertexFormat_t CMatQueuedMesh::GetVertexFormat() const
+VertexFormat_t CMatQueuedMesh::GetVertexFormat_Impl() const
 {
 	return m_VertexFormat;
 }
@@ -712,8 +711,8 @@ VertexFormat_t CMatQueuedMesh::GetVertexFormat() const
 //----------------------------------------------------------------------------
 // Constructor, destructor
 //----------------------------------------------------------------------------
-CMatQueuedIndexBuffer::CMatQueuedIndexBuffer( CMatQueuedRenderContext *pOwner, IMatRenderContextInternal *pHardwareContext ) :
-	IIndexBuffer( MeshKind::QueuedIndexBuffer ),
+CMatQueuedIndexBuffer::CMatQueuedIndexBuffer( IMatRenderContext *pOwner, IMatRenderContext *pHardwareContext ) :
+	IIndexBuffer( QueuedIndexBufferKinds::kind_of< CMatQueuedIndexBuffer > ),
 	m_pOwner( pOwner ), 
 	m_pCallQueue( pOwner->GetCallQueueInternal() ),
 	m_pHardwareContext( pHardwareContext ),
@@ -741,38 +740,38 @@ const void *CMatQueuedIndexBuffer::GetIndexData() const
 	return m_pIndexData; 
 }
 
-int CMatQueuedIndexBuffer::IndexCount() const
+int CMatQueuedIndexBuffer::IndexCount_Impl() const
 {
 	return m_nIndices;
 }
 
-MaterialIndexFormat_t CMatQueuedIndexBuffer::IndexFormat() const
+MaterialIndexFormat_t CMatQueuedIndexBuffer::IndexFormat_Impl() const
 {
 	return m_nIndexFormat;
 }
 
-bool CMatQueuedIndexBuffer::IsDynamic() const
+bool CMatQueuedIndexBuffer::IsDynamic_Impl() const
 {
 	// Queued index buffers are only interesting for dynamic index buffers
 	// static ones need not use this
 	return true;
 }
 
-void CMatQueuedIndexBuffer::BeginCastBuffer( MaterialIndexFormat_t format )
+void CMatQueuedIndexBuffer::IndexBeginCastBuffer_Impl( MaterialIndexFormat_t format )
 {
 	// Recasting this buffer has the effect of causing us to not need this index data any more
 	ReleaseBuffer();
 	m_nIndexFormat = format;
 }
 
-void CMatQueuedIndexBuffer::EndCastBuffer()
+void CMatQueuedIndexBuffer::EndCastBuffer_Impl()
 {
 	ReleaseBuffer();
 	m_nIndexFormat = MATERIAL_INDEX_FORMAT_UNKNOWN;
 }
 
 // Returns the number of indices that can still be written into the buffer
-int CMatQueuedIndexBuffer::GetRoomRemaining() const
+int CMatQueuedIndexBuffer::GetRoomRemaining_Impl() const
 {
 	return m_pOwner->GetMaxIndicesToRender() - m_nIndices;
 }
@@ -838,7 +837,7 @@ void CMatQueuedIndexBuffer::ReleaseBuffer()
 	}
 }
 
-bool CMatQueuedIndexBuffer::Lock( int nMaxIndexCount, bool bAppend, IndexDesc_t &desc )
+bool CMatQueuedIndexBuffer::IndexLock_Impl( int nMaxIndexCount, bool bAppend, IndexDesc_t &desc )
 {
 	// Locking this buffer has the effect of causing us to not need this index data any more
 	ReleaseBuffer();
@@ -857,7 +856,7 @@ bool CMatQueuedIndexBuffer::Lock( int nMaxIndexCount, bool bAppend, IndexDesc_t 
 	return ( m_pIndexData != 0 );
 }
 
-void CMatQueuedIndexBuffer::Unlock( int nWrittenIndexCount, IndexDesc_t &desc )
+void CMatQueuedIndexBuffer::IndexUnlock_Impl( int nWrittenIndexCount, IndexDesc_t &desc )
 {
 	if ( m_pIndexData && nWrittenIndexCount < m_nIndices )
 	{
@@ -874,21 +873,21 @@ void CMatQueuedIndexBuffer::Unlock( int nWrittenIndexCount, IndexDesc_t &desc )
 	}
 }
 
-void CMatQueuedIndexBuffer::ModifyBegin( bool bReadOnly, int nFirstIndex, int nIndexCount, IndexDesc_t& desc )
+void CMatQueuedIndexBuffer::IndexModifyBegin_Impl( bool bReadOnly, int nFirstIndex, int nIndexCount, IndexDesc_t& desc )
 {
 	CannotSupport();
 }
 
-void CMatQueuedIndexBuffer::ModifyEnd( IndexDesc_t& desc )
+void CMatQueuedIndexBuffer::IndexModifyEnd_Impl( IndexDesc_t& desc )
 {
 	CannotSupport();
 }
 
-void CMatQueuedIndexBuffer::Spew( int nIndexCount, const IndexDesc_t &desc  )
+void CMatQueuedIndexBuffer::IndexSpew_Impl( int nIndexCount, const IndexDesc_t &desc  )
 {
 }
 
-void CMatQueuedIndexBuffer::ValidateData( int nIndexCount, const IndexDesc_t &desc )
+void CMatQueuedIndexBuffer::IndexValidateData_Impl( int nIndexCount, const IndexDesc_t &desc )
 {
 }
 
@@ -904,9 +903,9 @@ void AllocateScratchRSXMemory()
 {
 }
 
-void CMatQueuedRenderContext::Init( CMaterialSystem *pMaterialSystem, IMatRenderContextInternal *pHardwareContext )
+void IMatRenderContext::Init( CMaterialSystem *pMaterialSystem, IMatRenderContext *pHardwareContext )
 {
-	BaseClass::Init();
+	Init();
 
 	m_pMaterialSystem = pMaterialSystem;
 	m_pHardwareContext = pHardwareContext;
@@ -919,58 +918,32 @@ void CMatQueuedRenderContext::Init( CMaterialSystem *pMaterialSystem, IMatRender
 	unsigned int vertSize	= 16 * 1024 * 1024;
 	unsigned int indSize	= 16 * 1024 * 1024;
 
-	m_Vertices.Init( "CMatQueuedRenderContext::m_Vertices", vertSize, 128 * 1024 );
-	m_Indices.Init( "CMatQueuedRenderContext::m_Indices",  indSize, 128 * 1024 );
+	m_Vertices.Init( "IMatRenderContext::m_Vertices", vertSize, 128 * 1024 );
+	m_Indices.Init( "IMatRenderContext::m_Indices",  indSize, 128 * 1024 );
 }
 
 
 //-----------------------------------------------------------------------------
 // 
 //-----------------------------------------------------------------------------
-void CMatQueuedRenderContext::Shutdown()
-{
-	if ( !m_pHardwareContext )
-		return;
 
-	contract_assert( !m_pCurrentMaterial );
-
-	delete m_pQueuedMesh;
-	delete m_pQueuedFlexMesh;
-	delete m_pQueuedIndexBuffer;
-	m_pMaterialSystem = nullptr;
-	m_pHardwareContext = nullptr;
-	m_pQueuedMesh = nullptr;
-	m_pQueuedFlexMesh = nullptr;
-	m_pQueuedIndexBuffer = nullptr;
-
-	m_Vertices.Term();
-	m_Indices.Term();
-
-	BaseClass::Shutdown();
-	contract_assert( m_queue.Count() == 0 );
-}
 
 
 //-----------------------------------------------------------------------------
 // 
 //-----------------------------------------------------------------------------
-void CMatQueuedRenderContext::CompactMemory()
-{
-	BaseClass::CompactMemory();
 
-	m_Vertices.FreeAll();
-	m_Indices.FreeAll();
-}
 
 
 //-----------------------------------------------------------------------------
 // 
 //-----------------------------------------------------------------------------
-void CMatQueuedRenderContext::CycleDynamicBuffers( )
+void IMatRenderContext::CycleDynamicBuffers()
 {
+
 }
 
-void CMatQueuedRenderContext::BeginQueue( IMatRenderContextInternal *pInitialState )
+void IMatRenderContext::BeginQueue( IMatRenderContext *pInitialState )
 {
 	if ( !pInitialState )
 	{
@@ -979,7 +952,7 @@ void CMatQueuedRenderContext::BeginQueue( IMatRenderContextInternal *pInitialSta
 
 	CycleDynamicBuffers();
 
-	CMatRenderContextBase::InitializeFrom( static_cast<CMatRenderContextBase *>( pInitialState ) );
+	InitializeFrom( static_cast<IMatRenderContext *>( pInitialState ) );
 	g_pShaderAPI->GetBackBufferDimensions( m_WidthBackBuffer, m_HeightBackBuffer );
 	m_FogMode = pInitialState->GetFogMode();
 	m_nBoneCount = pInitialState->GetCurrentNumBones();
@@ -990,7 +963,7 @@ void CMatQueuedRenderContext::BeginQueue( IMatRenderContextInternal *pInitialSta
 //-----------------------------------------------------------------------------
 // 
 //-----------------------------------------------------------------------------
-void CMatQueuedRenderContext::EndQueue( bool bCallQueued )
+void IMatRenderContext::EndQueue( bool bCallQueued )
 {
 	if ( bCallQueued )
 	{
@@ -1038,63 +1011,23 @@ void CMatQueuedRenderContext::EndQueue( bool bCallQueued )
 }
 
 
-void CMatQueuedRenderContext::Bind( IMaterial *iMaterial, void *proxyData )
-{
-	if ( !iMaterial )
-	{
-		if( !g_pErrorMaterial )
-			return;
-		iMaterial = static_cast<IMaterialInternal *>( g_pErrorMaterial );
-	}
-	else
-	{
-		iMaterial = static_cast< IMaterialInternal*>( iMaterial )->GetRealTimeVersion(); //always work with the real time versions of materials internally
-	}
 
-	m_pCurrentMaterial = static_cast< IMaterialInternal*>( iMaterial );
-	m_pCurrentProxyData = proxyData;
-
-	if ( !m_pCurrentMaterial->HasQueueFriendlyProxies() )
-	{
-		// We've always gotta call the bind proxy (assuming there is one)
-		// so we can copy off the material vars at this point.
-		// However in case the material must have proxies bound on QMS then we don't call bind proxies
-		// now and rely on queued material bind to setup proxies on QMS.
-		m_pCurrentMaterial->CallBindProxy( proxyData, &m_queue );
-	}
-
-	m_queue.QueueCall( m_pHardwareContext, &IMatRenderContext::Bind, iMaterial, proxyData );
-}
 
 
 //-----------------------------------------------------------------------------
 // 
 //-----------------------------------------------------------------------------
-void CMatQueuedRenderContext::BeginRender()
-{
-	if ( ++m_iRenderDepth == 1 )
-	{
-		m_queue.QueueCall( m_pHardwareContext, &IMatRenderContext::BeginRender );
-	}
-}
+
 
 //-----------------------------------------------------------------------------
 // 
 //-----------------------------------------------------------------------------
-void CMatQueuedRenderContext::EndRender()
-{
-	// This can fail if someone holds a render context pointer over a video mode change.  Find it if you hit this.
-	contract_assert( m_pHardwareContext );
-	if ( --m_iRenderDepth == 0 )
-	{
-		m_queue.QueueCall( m_pHardwareContext, &IMatRenderContext::EndRender );
-	}
-}
+
 
 //-----------------------------------------------------------------------------
 // 
 //-----------------------------------------------------------------------------
-void CMatQueuedRenderContext::CallQueued( bool bTermAfterCall )
+void IMatRenderContext::CallQueued( bool bTermAfterCall )
 {
 	if ( mat_report_queue_status.GetBool() )
 	{
@@ -1117,7 +1050,7 @@ void CMatQueuedRenderContext::CallQueued( bool bTermAfterCall )
 //-----------------------------------------------------------------------------
 // 
 //-----------------------------------------------------------------------------
-void CMatQueuedRenderContext::FlushQueued()
+void IMatRenderContext::FlushQueued()
 {
 	m_queue.Flush();
 }
@@ -1125,468 +1058,426 @@ void CMatQueuedRenderContext::FlushQueued()
 //-----------------------------------------------------------------------------
 // 
 //-----------------------------------------------------------------------------
-ICallQueue *CMatQueuedRenderContext::GetCallQueue()
+ICallQueue * IMatRenderContext::GetCallQueue()
 {
-	return &m_queue;
-}
-
-//-----------------------------------------------------------------------------
-// 
-//-----------------------------------------------------------------------------
-void CMatQueuedRenderContext::SetRenderTargetEx( int nRenderTargetID, ITexture *pNewTarget ) 
-{
-	CMatRenderContextBase::SetRenderTargetEx( nRenderTargetID, pNewTarget );
-
-	m_queue.QueueCall( m_pHardwareContext, &IMatRenderContext::SetRenderTargetEx, nRenderTargetID, pNewTarget );
-}
-
-//-----------------------------------------------------------------------------
-// 
-//-----------------------------------------------------------------------------
-void CMatQueuedRenderContext::GetRenderTargetDimensions( int &width, int &height) const
-{
-	// Target at top of stack
-	ITexture *pTOS = m_RenderTargetStack.back().m_pRenderTargets[0];
-
-	// If top of stack isn't the back buffer, get dimensions from the texture
-	if ( pTOS != nullptr )
+	if ( IsQueued() )
 	{
-		width = pTOS->GetActualWidth();
-		height = pTOS->GetActualHeight();
+		return &m_queue;
 	}
-	else // otherwise, get them from the shader API
+	return nullptr;
+}
+
+//-----------------------------------------------------------------------------
+// 
+//-----------------------------------------------------------------------------
+
+
+//-----------------------------------------------------------------------------
+// 
+//-----------------------------------------------------------------------------
+
+
+//-----------------------------------------------------------------------------
+// 
+//-----------------------------------------------------------------------------
+
+
+//-----------------------------------------------------------------------------
+// 
+//-----------------------------------------------------------------------------
+void IMatRenderContext::SetLights( int nCount, const LightDesc_t *pLights )
+{
+	if ( IsQueued() )
+		return m_queue.QueueCall( m_pHardwareContext, &IMatRenderContext::SetLights, nCount, m_queue.CopyArray( pLights, nCount ) );
+	(g_pShaderAPI)->SetLights( nCount, pLights );
+}
+
+void IMatRenderContext::SetLightingState( const MaterialLightingState_t &state )
+{
+	if ( IsQueued() )
+		return m_queue.QueueCall( m_pHardwareContext, &IMatRenderContext::SetLightingState, RefToVal( state ) );
+	(g_pShaderAPI)->SetLightingState( state );
+}
+
+//-----------------------------------------------------------------------------
+// 
+//-----------------------------------------------------------------------------
+void IMatRenderContext::SetLightingOrigin( Vector vLightingOrigin )
+{
+	if ( IsQueued() )
+		return m_queue.QueueCall( m_pHardwareContext, &IMatRenderContext::SetLightingOrigin, vLightingOrigin );
+	(g_pShaderAPI)->SetLightingOrigin( vLightingOrigin );
+}
+
+//-----------------------------------------------------------------------------
+// 
+//-----------------------------------------------------------------------------
+void IMatRenderContext::SetAmbientLightCube( LightCube_t cube )
+{
+	if ( IsQueued() )
 	{
-		width = m_WidthBackBuffer;
-		height = m_HeightBackBuffer;
+		// FIXME: does compiler do the right thing, is envelope needed?
+		m_queue.QueueCall( m_pHardwareContext, &IMatRenderContext::SetAmbientLightCube, m_queue.CopyArray( &cube[0], 6 ) );
+		return;
 	}
-}
-
-//-----------------------------------------------------------------------------
-// 
-//-----------------------------------------------------------------------------
-void CMatQueuedRenderContext::Viewport( int x, int y, int width, int height )
-{
-	CMatRenderContextBase::Viewport( x, y, width, height );
-	m_queue.QueueCall( m_pHardwareContext, &IMatRenderContext::Viewport, x, y, width, height );
-}
-
-//-----------------------------------------------------------------------------
-// 
-//-----------------------------------------------------------------------------
-void CMatQueuedRenderContext::SetLights( int nCount, const LightDesc_t *pLights )
-{
-	m_queue.QueueCall( m_pHardwareContext, &IMatRenderContext::SetLights, nCount, m_queue.CopyArray( pLights, nCount ) );
-}
-
-void CMatQueuedRenderContext::SetLightingState( const MaterialLightingState_t &state )
-{
-	m_queue.QueueCall( m_pHardwareContext, &IMatRenderContext::SetLightingState, RefToVal( state ) );
-}
-
-//-----------------------------------------------------------------------------
-// 
-//-----------------------------------------------------------------------------
-void CMatQueuedRenderContext::SetLightingOrigin( Vector vLightingOrigin )
-{
-	m_queue.QueueCall( m_pHardwareContext, &IMatRenderContext::SetLightingOrigin, vLightingOrigin );
-}
-
-//-----------------------------------------------------------------------------
-// 
-//-----------------------------------------------------------------------------
-void CMatQueuedRenderContext::SetAmbientLightCube( LightCube_t cube )
-{
-	// FIXME: does compiler do the right thing, is envelope needed?
-	m_queue.QueueCall( m_pHardwareContext, &IMatRenderContext::SetAmbientLightCube, m_queue.CopyArray( &cube[0], 6 ) );
+	(g_pShaderAPI)->SetAmbientLightCube( cube );
 }
 
 //-----------------------------------------------------------------------------
 // Bone count
 //-----------------------------------------------------------------------------
-void CMatQueuedRenderContext::SetNumBoneWeights( int nBoneCount )
+void IMatRenderContext::SetNumBoneWeights( int nBoneCount )
 {
-	m_nBoneCount = nBoneCount;
-	m_queue.QueueCall( m_pHardwareContext, &IMatRenderContext::SetNumBoneWeights, nBoneCount );
-}
-
-int	CMatQueuedRenderContext::GetCurrentNumBones( ) const
-{
-	return m_nBoneCount;
-}
-
-
-//-----------------------------------------------------------------------------
-// 
-//-----------------------------------------------------------------------------
-void CMatQueuedRenderContext::FogMode( MaterialFogMode_t fogMode )
-{
-	m_FogMode = fogMode;
-	m_queue.QueueCall( m_pHardwareContext, &IMatRenderContext::FogMode, fogMode );
-}
-
-void CMatQueuedRenderContext::FogStart( float fStart )
-{
-	m_flFogStart = fStart;
-	m_queue.QueueCall( m_pHardwareContext, &IMatRenderContext::FogStart, fStart );
-}
-
-void CMatQueuedRenderContext::FogEnd( float fEnd )
-{
-	m_flFogEnd = fEnd;
-	m_queue.QueueCall( m_pHardwareContext, &IMatRenderContext::FogEnd, fEnd );
-}
-
-void CMatQueuedRenderContext::FogMaxDensity( float flMaxDensity )
-{
-	m_flFogMaxDensity = flMaxDensity;
-	m_queue.QueueCall( m_pHardwareContext, &IMatRenderContext::FogMaxDensity, flMaxDensity );
-}
-
-void CMatQueuedRenderContext::SetFogZ( float fogZ )
-{
-	m_flFogZ = fogZ;
-	m_queue.QueueCall( m_pHardwareContext, &IMatRenderContext::SetFogZ, fogZ );
-}
-
-MaterialFogMode_t CMatQueuedRenderContext::GetFogMode( void )
-{
-	return m_FogMode;
-}
-
-void CMatQueuedRenderContext::FogColor3f( float r, float g, float b )
-{
-	FogColor3ub( clamp( (int)(r * 255.0f), 0, 255 ), clamp( (int)(g * 255.0f), 0, 255 ), clamp( (int)(b * 255.0f), 0, 255 ) );
-}
-
-void CMatQueuedRenderContext::FogColor3fv( float const* rgb )
-{
-	FogColor3ub( clamp( (int)(rgb[0] * 255.0f), 0, 255 ), clamp( (int)(rgb[1] * 255.0f), 0, 255 ), clamp( (int)(rgb[2] * 255.0f), 0, 255 ) );
-}
-
-void CMatQueuedRenderContext::FogColor3ub( unsigned char r, unsigned char g, unsigned char b )
-{
-	m_FogColor.r = r;
-	m_FogColor.g = g;
-	m_FogColor.b = b;
-	m_queue.QueueCall( m_pHardwareContext, &IMatRenderContext::FogColor3ub, r, g, b );
-}
-
-void CMatQueuedRenderContext::FogColor3ubv( unsigned char const* rgb )
-{
-	FogColor3ub( rgb[0], rgb[1], rgb[2] );
-}
-
-void CMatQueuedRenderContext::GetFogColor( unsigned char *rgb )
-{
-	rgb[0] = m_FogColor.r;
-	rgb[1] = m_FogColor.g;
-	rgb[2] = m_FogColor.b;
-}
-
-void CMatQueuedRenderContext::GetFogDistances( float *fStart, float *fEnd, float *fFogZ )
-{
-	if( fStart )
-		*fStart = m_flFogStart;
-
-	if( fEnd )
-		*fEnd = m_flFogEnd;
-
-	if( fFogZ )
-		*fFogZ = m_flFogZ;
-}
-
-
-//-----------------------------------------------------------------------------
-// 
-//-----------------------------------------------------------------------------
-void CMatQueuedRenderContext::GetViewport( int& x, int& y, int& width, int& height ) const
-{
-	// Verify valid top of RT stack
-	contract_assert( !m_RenderTargetStack.empty() );
-
-	// Grab the top of stack
-	const RenderTargetStackElement_t& element = m_RenderTargetStack.back();
-
-	// If either dimension is negative, set to full bounds of current target
-	if ( (element.m_nViewW < 0) || (element.m_nViewH < 0) )
+	if ( IsQueued() )
 	{
-		// Viewport origin at target origin
-		x = y = 0;
+		m_nBoneCount = nBoneCount;
+		m_queue.QueueCall( m_pHardwareContext, &IMatRenderContext::SetNumBoneWeights, nBoneCount );
+		return;
+	}
+	(g_pShaderAPI)->SetNumBoneWeights( nBoneCount );
+}
 
-		// If target is back buffer
-		if ( element.m_pRenderTargets[0] == nullptr )
+int IMatRenderContext::GetCurrentNumBones() const
+{
+	if ( IsQueued() )
+	{
+		return m_nBoneCount;
+	}
+	return g_pShaderAPI->GetCurrentNumBones();
+}
+
+
+//-----------------------------------------------------------------------------
+// 
+//-----------------------------------------------------------------------------
+void IMatRenderContext::FogMode( MaterialFogMode_t fogMode )
+{
+	if ( IsQueued() )
+	{
+		m_FogMode = fogMode;
+		m_queue.QueueCall( m_pHardwareContext, &IMatRenderContext::FogMode, fogMode );
+		return;
+	}
+	g_pShaderAPI->SceneFogMode( fogMode );
+}
+
+void IMatRenderContext::FogStart( float fStart )
+{
+	if ( IsQueued() )
+	{
+		m_flFogStart = fStart;
+		m_queue.QueueCall( m_pHardwareContext, &IMatRenderContext::FogStart, fStart );
+		return;
+	}
+	(g_pShaderAPI)->FogStart( fStart );
+}
+
+void IMatRenderContext::FogEnd( float fEnd )
+{
+	if ( IsQueued() )
+	{
+		m_flFogEnd = fEnd;
+		m_queue.QueueCall( m_pHardwareContext, &IMatRenderContext::FogEnd, fEnd );
+		return;
+	}
+	(g_pShaderAPI)->FogEnd( fEnd );
+}
+
+void IMatRenderContext::FogMaxDensity( float flMaxDensity )
+{
+	if ( IsQueued() )
+	{
+		m_flFogMaxDensity = flMaxDensity;
+		m_queue.QueueCall( m_pHardwareContext, &IMatRenderContext::FogMaxDensity, flMaxDensity );
+		return;
+	}
+	g_pShaderAPI->FogMaxDensity( flMaxDensity );
+}
+
+void IMatRenderContext::SetFogZ( float fogZ )
+{
+	if ( IsQueued() )
+	{
+		m_flFogZ = fogZ;
+		m_queue.QueueCall( m_pHardwareContext, &IMatRenderContext::SetFogZ, fogZ );
+		return;
+	}
+	(g_pShaderAPI)->SetFogZ( fogZ );
+}
+
+MaterialFogMode_t IMatRenderContext::GetFogMode()
+{
+	if ( IsQueued() )
+	{
+		return m_FogMode;
+	}
+	return g_pShaderAPI->GetSceneFogMode();
+}
+
+
+
+
+
+void IMatRenderContext::FogColor3ub( unsigned char r, unsigned char g, unsigned char b )
+{
+	if ( IsQueued() )
+	{
+		m_FogColor.r = r;
+		m_FogColor.g = g;
+		m_FogColor.b = b;
+		m_queue.QueueCall( m_pHardwareContext, &IMatRenderContext::FogColor3ub, r, g, b );
+		return;
+	}
+	g_pShaderAPI->SceneFogColor3ub( r, g, b );
+}
+
+void IMatRenderContext::FogColor3ubv( unsigned char const* rgb )
+{
+	if ( IsQueued() )
+	{
+		FogColor3ub( rgb[0], rgb[1], rgb[2] );
+		return;
+	}
+	g_pShaderAPI->SceneFogColor3ub( rgb[0], rgb[1], rgb[2] );
+}
+
+void IMatRenderContext::GetFogColor( unsigned char *rgb )
+{
+	if ( IsQueued() )
+	{
+		rgb[0] = m_FogColor.r;
+		rgb[1] = m_FogColor.g;
+		rgb[2] = m_FogColor.b;
+		return;
+	}
+	g_pShaderAPI->GetSceneFogColor( rgb );
+}
+
+void IMatRenderContext::GetFogDistances( float *fStart, float *fEnd, float *fFogZ )
+{
+	if ( IsQueued() )
+	{
+		if( fStart )
+			*fStart = m_flFogStart;
+
+		if( fEnd )
+			*fEnd = m_flFogEnd;
+
+		if( fFogZ )
+			*fFogZ = m_flFogZ;
+		return;
+	}
+	(g_pShaderAPI)->GetFogDistances( fStart, fEnd, fFogZ );
+}
+
+
+//-----------------------------------------------------------------------------
+// 
+//-----------------------------------------------------------------------------
+
+
+//-----------------------------------------------------------------------------
+// 
+//-----------------------------------------------------------------------------
+void IMatRenderContext::SyncToken( const char *pToken )
+{
+	if ( IsQueued() )
+		return m_queue.QueueCall( m_pHardwareContext, &IMatRenderContext::SyncToken, m_queue.Copy( pToken ) );
+	if ( g_pShaderAPI )
+	{
+		g_pShaderAPI->SyncToken( pToken );
+	}
+}
+
+
+//-----------------------------------------------------------------------------
+// 
+//-----------------------------------------------------------------------------
+IIndexBuffer* IMatRenderContext::GetDynamicIndexBuffer()
+{
+	if ( IsQueued() )
+	{
+		return m_pQueuedIndexBuffer;
+	}
+	return (g_pShaderDevice)->GetDynamicIndexBuffer();
+}
+
+
+//-----------------------------------------------------------------------------
+// 
+//-----------------------------------------------------------------------------
+
+
+
+
+
+//-----------------------------------------------------------------------------
+// 
+//-----------------------------------------------------------------------------
+int IMatRenderContext::GetMaxVerticesToRender( IMaterial *pMaterial )
+{
+	if ( IsQueued() )
+	{
+		pMaterial = ((IMaterial *)pMaterial); //always work with the real time version of materials internally.
+
+		// Be conservative, assume no compression (in here, we don't know if the caller will used a compressed VB or not)
+		// FIXME: allow the caller to specify which compression type should be used to compute size from the vertex format
+		//        (this can vary between multiple VBs/Meshes using the same material)
+		VertexFormat_t materialFormat = pMaterial->GetVertexFormat() & ~VERTEX_FORMAT_COMPRESSED;
+		int nVertexFormatSize = g_pShaderAPI->VertexFormatSize( materialFormat );
+		if ( nVertexFormatSize == 0 )
 		{
-			width = m_WidthBackBuffer;
-			height = m_HeightBackBuffer;
+			Warning( "bad vertex size for material %s\n", pMaterial->GetName() );
+			return 65535;
 		}
-		else // if target is texture
+
+		int nDynamicVBSize = g_pShaderAPI->GetCurrentDynamicVBSize();
+		int maxVerts = nDynamicVBSize / nVertexFormatSize;
+		if ( maxVerts > 65535 )
 		{
-			width = element.m_pRenderTargets[0]->GetActualWidth();
-			height = element.m_pRenderTargets[0]->GetActualHeight();
+			maxVerts = 65535;
 		}
+		return maxVerts;
 	}
-	else // use the bounds from the stack directly
-	{
-		x = element.m_nViewX;
-		y = element.m_nViewY;
-		width = element.m_nViewW;
-		height = element.m_nViewH;
-	}
+	return (g_pShaderAPI)->GetMaxVerticesToRender( pMaterial );
 }
 
-//-----------------------------------------------------------------------------
-// 
-//-----------------------------------------------------------------------------
-void CMatQueuedRenderContext::SyncToken( const char *p )
+int IMatRenderContext::GetMaxIndicesToRender()
 {
-	m_queue.QueueCall( m_pHardwareContext, &IMatRenderContext::SyncToken, m_queue.Copy( p ) );
+	if ( IsQueued() )
+	{
+		return INDEX_BUFFER_SIZE;
+	}
+	return (g_pShaderAPI)->GetMaxIndicesToRender();
 }
 
 
 //-----------------------------------------------------------------------------
 // 
 //-----------------------------------------------------------------------------
-IIndexBuffer* CMatQueuedRenderContext::GetDynamicIndexBuffer()
+void IMatRenderContext::GetMaxToRender( IMesh *pMesh, bool bMaxUntilFlush, int *pMaxVerts, int *pMaxIndices )
 {
-	return m_pQueuedIndexBuffer;
-}
-
-
-//-----------------------------------------------------------------------------
-// 
-//-----------------------------------------------------------------------------
-IMesh* CMatQueuedRenderContext::GetDynamicMesh( bool buffered, IMesh* pVertexOverride, IMesh* pIndexOverride, IMaterial *pAutoBind )
-{
-	return GetDynamicMeshEx( 0, buffered, pVertexOverride, pIndexOverride, pAutoBind );
-}
-
-IMesh* CMatQueuedRenderContext::GetDynamicMeshEx( VertexFormat_t vertexFormat, bool bBuffered, IMesh* pVertexOverride, IMesh* pIndexOverride, IMaterial *pAutoBind )
-{
-	if( pAutoBind )
+	if ( IsQueued() )
 	{
-		Bind( pAutoBind, nullptr );
-	}
+		contract_assert( !bMaxUntilFlush );
 
-	if ( pVertexOverride && pIndexOverride )
-	{
-		// Use the new batch API
-		DebuggerBreak();
-		return nullptr;
-	}
+		int nDynamicVBSize = g_pShaderAPI->GetCurrentDynamicVBSize();
+		int nDynamicIBSize = INDEX_BUFFER_SIZE * sizeof(uint16);
 
-	if ( pVertexOverride )
-	{
-		if ( CompressionType( pVertexOverride->GetVertexFormat() ) != VERTEX_COMPRESSION_NONE )
+		*pMaxVerts = nDynamicVBSize / m_pQueuedMesh->GetVertexSize();
+		if ( *pMaxVerts > 65535 )
 		{
-			// UNDONE: support compressed dynamic meshes if needed (pro: less VB memory, con: time spent compressing)
-			DebuggerBreak();
-			return nullptr;
+			*pMaxVerts = 65535;
 		}
+		*pMaxIndices = nDynamicIBSize / sizeof(uint16);
+		return;
 	}
+	(g_pShaderAPI)->GetMaxToRender( pMesh, bMaxUntilFlush, pMaxVerts, pMaxIndices );
+}
 
-	// For anything more than 1 bone, imply the last weight from the 1 - the sum of the others.
-	int nCurrentBoneCount = GetCurrentNumBones();
-	contract_assert( nCurrentBoneCount <= 4 );
-	if ( nCurrentBoneCount > 1 )
+//-----------------------------------------------------------------------------
+// 
+//-----------------------------------------------------------------------------
+IMesh * IMatRenderContext::GetFlexMesh()
+{
+	if ( IsQueued() )
 	{
-		--nCurrentBoneCount;
+		m_pQueuedFlexMesh->OnGetDynamicMesh( 0, 0, nullptr, nullptr, nullptr, 0 );
+		return m_pQueuedFlexMesh;
 	}
-
-	m_pQueuedMesh->OnGetDynamicMesh( vertexFormat, ( bBuffered ) ? MQM_BUFFERED : 0, pVertexOverride, pIndexOverride, GetCurrentMaterialInternal(), nCurrentBoneCount );
-	return m_pQueuedMesh;
+	return (g_pShaderAPI)->GetFlexMesh();
 }
 
 
 //-----------------------------------------------------------------------------
 // 
 //-----------------------------------------------------------------------------
-int CMatQueuedRenderContext::GetMaxVerticesToRender( IMaterial *pMaterial )
-{
-	pMaterial = ((IMaterialInternal *)pMaterial)->GetRealTimeVersion(); //always work with the real time version of materials internally.
 
-	// Be conservative, assume no compression (in here, we don't know if the caller will used a compressed VB or not)
-	// FIXME: allow the caller to specify which compression type should be used to compute size from the vertex format
-	//        (this can vary between multiple VBs/Meshes using the same material)
-	VertexFormat_t materialFormat = pMaterial->GetVertexFormat() & ~VERTEX_FORMAT_COMPRESSED;
-	int nVertexFormatSize = g_pShaderAPI->VertexFormatSize( materialFormat );
-	if ( nVertexFormatSize == 0 )
+
+
+
+
+//-----------------------------------------------------------------------------
+// 
+//-----------------------------------------------------------------------------
+void IMatRenderContext::SetFlashlightState( const FlashlightState_t &state, const VMatrix &worldToTexture )
+{
+	if ( IsQueued() )
+		return m_queue.QueueCall( m_pHardwareContext, &IMatRenderContext::SetFlashlightState, RefToVal( state ), RefToVal( worldToTexture ) );
+	SetFlashlightStateEx( state, worldToTexture, nullptr );
+}
+
+//-----------------------------------------------------------------------------
+// 
+//-----------------------------------------------------------------------------
+
+
+//-----------------------------------------------------------------------------
+// 
+//-----------------------------------------------------------------------------
+void IMatRenderContext::UserClipTransform( const VMatrix &m )
+{
+	if ( IsQueued() )
+		return m_queue.QueueCall( m_pHardwareContext, &IMatRenderContext::UserClipTransform, RefToVal( m ) );
+	(g_pShaderAPI)->UserClipTransform( m );
+}
+
+//-----------------------------------------------------------------------------
+// 
+//-----------------------------------------------------------------------------
+void IMatRenderContext::GetWindowSize( int &width, int &height ) const
+{
+	if ( IsQueued() )
 	{
-		Warning( "bad vertex size for material %s\n", pMaterial->GetName() );
-		return 65535;
+		width = m_WidthBackBuffer;
+		height = m_HeightBackBuffer;
+		return;
 	}
-
-	int nDynamicVBSize = g_pShaderAPI->GetCurrentDynamicVBSize();
-	int maxVerts = nDynamicVBSize / nVertexFormatSize;
-	if ( maxVerts > 65535 )
-	{
-		maxVerts = 65535;
-	}
-	return maxVerts;
-}
-
-int CMatQueuedRenderContext::GetMaxIndicesToRender( )
-{
-	return INDEX_BUFFER_SIZE;
-}
-
-
-//-----------------------------------------------------------------------------
-// 
-//-----------------------------------------------------------------------------
-void CMatQueuedRenderContext::GetMaxToRender( IMesh *pMesh, bool bMaxUntilFlush, int *pMaxVerts, int *pMaxIndices )
-{
-	contract_assert( !bMaxUntilFlush );
-
-	int nDynamicVBSize = g_pShaderAPI->GetCurrentDynamicVBSize();
-	int nDynamicIBSize = INDEX_BUFFER_SIZE * sizeof(uint16);
-
-	*pMaxVerts = nDynamicVBSize / m_pQueuedMesh->GetVertexSize();
-	if ( *pMaxVerts > 65535 )
-	{
-		*pMaxVerts = 65535;
-	}
-	*pMaxIndices = nDynamicIBSize / sizeof(uint16);
+	(g_pShaderDevice)->GetWindowSize( width, height );
 }
 
 //-----------------------------------------------------------------------------
 // 
 //-----------------------------------------------------------------------------
-IMesh *CMatQueuedRenderContext::GetFlexMesh()
-{
-	m_pQueuedFlexMesh->OnGetDynamicMesh( 0, 0, nullptr, nullptr, nullptr, 0 );
-	return m_pQueuedFlexMesh;
-}
-
 
 //-----------------------------------------------------------------------------
 // 
 //-----------------------------------------------------------------------------
-OcclusionQueryObjectHandle_t CMatQueuedRenderContext::CreateOcclusionQueryObject()
+void IMatRenderContext::LoadBoneMatrix( int boneIndex, const matrix3x4_t& matrix )
 {
-	OcclusionQueryObjectHandle_t h = g_pOcclusionQueryMgr->CreateOcclusionQueryObject();
-	m_queue.QueueCall( g_pOcclusionQueryMgr, &COcclusionQueryMgr::OnCreateOcclusionQueryObject, h );
-	return h;
-}
-
-int CMatQueuedRenderContext::OcclusionQuery_GetNumPixelsRendered( OcclusionQueryObjectHandle_t h )
-{
-	m_queue.QueueCall( g_pOcclusionQueryMgr, &COcclusionQueryMgr::OcclusionQuery_IssueNumPixelsRenderedQuery, h );
-	return g_pOcclusionQueryMgr->OcclusionQuery_GetNumPixelsRendered( h, false );
-}
-
-
-//-----------------------------------------------------------------------------
-// 
-//-----------------------------------------------------------------------------
-void CMatQueuedRenderContext::SetFlashlightState( const FlashlightState_t &s, const VMatrix &m )
-{
-	m_queue.QueueCall( m_pHardwareContext, &IMatRenderContext::SetFlashlightState, RefToVal( s ), RefToVal( m ) );
+	if ( IsQueued() )
+		return m_queue.QueueCall( m_pHardwareContext, &IMatRenderContext::LoadBoneMatrix, boneIndex, RefToVal( matrix ) );
+	g_pShaderAPI->LoadBoneMatrix( boneIndex, matrix.Base() );
 }
 
 //-----------------------------------------------------------------------------
 // 
 //-----------------------------------------------------------------------------
-bool CMatQueuedRenderContext::EnableClipping( bool bEnable )
-{
-	m_queue.QueueCall( m_pHardwareContext, &IMatRenderContext::EnableClipping, bEnable );
-	return BaseClass::EnableClipping( bEnable );
-}
-
-//-----------------------------------------------------------------------------
-// 
-//-----------------------------------------------------------------------------
-void CMatQueuedRenderContext::UserClipTransform( const VMatrix &m )
-{
-	m_queue.QueueCall( m_pHardwareContext, &IMatRenderContext::UserClipTransform, RefToVal( m ) );
-}
-
-//-----------------------------------------------------------------------------
-// 
-//-----------------------------------------------------------------------------
-void CMatQueuedRenderContext::GetWindowSize( int &width, int &height ) const
-{
-	width = m_WidthBackBuffer;
-	height = m_HeightBackBuffer;
-}
-
-//-----------------------------------------------------------------------------
-// 
-//-----------------------------------------------------------------------------
-void CMatQueuedRenderContext::DrawScreenSpaceRectangle( 
-	IMaterial *pMaterial,
-	int destx, int desty,
-	int width, int height,
-	float src_texture_x0, float src_texture_y0,			// which texel you want to appear at
-	// destx/y
-	float src_texture_x1, float src_texture_y1,			// which texel you want to appear at
-	// destx+width-1, desty+height-1
-	int src_texture_width, int src_texture_height,		// needed for fixup
-	void *pClientRenderable,
-	int nXDice, int nYDice )							// Amount to tessellate the quad
-{
-	IMaterial *pRealTimeVersionMaterial = ((IMaterialInternal *)pMaterial)->GetRealTimeVersion();
-	pRealTimeVersionMaterial->CallBindProxy( pClientRenderable, &m_queue );
-	m_queue.QueueCall( m_pHardwareContext, &IMatRenderContext::DrawScreenSpaceRectangle, pMaterial, destx, desty, width, height, src_texture_x0, src_texture_y0, src_texture_x1, src_texture_y1,	src_texture_width, src_texture_height, pClientRenderable, nXDice, nYDice );
-}
-
-//-----------------------------------------------------------------------------
-// 
-//-----------------------------------------------------------------------------
-void CMatQueuedRenderContext::LoadBoneMatrix( int i, const matrix3x4_t &m )
-{
-	m_queue.QueueCall( m_pHardwareContext, &IMatRenderContext::LoadBoneMatrix, i, RefToVal( m ) );
-}
-
-//-----------------------------------------------------------------------------
-// 
-//-----------------------------------------------------------------------------
-void CMatQueuedRenderContext::CopyRenderTargetToTextureEx( ITexture *pTexture, int i, Rect_t *pSrc, Rect_t *pDst )
-{
-	m_queue.QueueCall( m_pHardwareContext, &IMatRenderContext::CopyRenderTargetToTextureEx, pTexture, i, ( pSrc ) ? &m_queue.Copy(*pSrc) : nullptr, ( pDst ) ? &m_queue.Copy(*pDst) : nullptr );
-}
-
-//-----------------------------------------------------------------------------
-// 
-//-----------------------------------------------------------------------------
-void CMatQueuedRenderContext::CopyTextureToRenderTargetEx( int i, ITexture *pTexture, Rect_t *pSrc, Rect_t *pDst )
-{
-	m_queue.QueueCall( m_pHardwareContext, &IMatRenderContext::CopyTextureToRenderTargetEx, i, pTexture, ks::envelope<Rect_t>(pSrc), ks::envelope<Rect_t>(pDst) );
-}
 
 
 //-----------------------------------------------------------------------------
 // 
 //-----------------------------------------------------------------------------
-bool CMatQueuedRenderContext::OnDrawMesh( IMesh *pMesh, int firstIndex, int numIndices )
-{
-	contract_assert( pMesh != m_pQueuedMesh );
-	void (IMesh::*pfnDraw)( int, int) = &IMesh::Draw; // need assignment to disambiguate overloaded function
-	m_queue.QueueCall( pMesh, pfnDraw, firstIndex, numIndices );
-	return false;
-}
+
+
 
 //-----------------------------------------------------------------------------
 // 
 //-----------------------------------------------------------------------------
-bool CMatQueuedRenderContext::OnDrawMesh( IMesh *pMesh, CPrimList *pLists, int nLists )
-{
-	CMatRenderData< CPrimList > rdPrimList( this, nLists, pLists );
-	m_queue.QueueCall( this, &CMatQueuedRenderContext::DeferredDrawPrimList, pMesh, rdPrimList.Base(), nLists );
-	return false;
-}
+
 
 //-----------------------------------------------------------------------------
 // 
 //-----------------------------------------------------------------------------
-bool CMatQueuedRenderContext::OnDrawMeshModulated( IMesh *pMesh, const Vector4D& vecDiffuseModulation, int firstIndex, int numIndices )
-{
-	contract_assert( pMesh != m_pQueuedMesh );
-	m_queue.QueueCall( pMesh, &IMesh::DrawModulated, vecDiffuseModulation, firstIndex, numIndices );
-	return false;
-}
 
 
-void CMatQueuedRenderContext::DeferredDrawPrimList( IMesh *pMesh, CPrimList *pLists, int nLists )
+//-----------------------------------------------------------------------------
+// 
+//-----------------------------------------------------------------------------
+
+
+
+void IMatRenderContext::DeferredDrawPrimList( IMesh *pMesh, CPrimList *pLists, int nLists )
 {
 	contract_assert( pMesh != m_pQueuedMesh );
 	pMesh->Draw( pLists, nLists );
@@ -1596,181 +1487,110 @@ void CMatQueuedRenderContext::DeferredDrawPrimList( IMesh *pMesh, CPrimList *pLi
 //-----------------------------------------------------------------------------
 // 
 //-----------------------------------------------------------------------------
-void CMatQueuedRenderContext::DeferredSetFlexMesh( IMesh *pStaticMesh, int nVertexOffsetInBytes )
+void IMatRenderContext::DeferredSetFlexMesh( IMesh *pStaticMesh, int nVertexOffsetInBytes )
 {
- 	pStaticMesh->SetFlexMesh( m_pQueuedFlexMesh->MST_GetActualMesh(), m_pQueuedFlexMesh->MST_GetActualVertexOffsetInBytes() );
+	pStaticMesh->SetFlexMesh( m_pQueuedFlexMesh->MST_GetActualMesh(), m_pQueuedFlexMesh->MST_GetActualVertexOffsetInBytes() );
 }
 
-bool CMatQueuedRenderContext::OnSetFlexMesh( IMesh *pStaticMesh, IMesh *pMesh, int nVertexOffsetInBytes )
+bool IMatRenderContext::OnSetFlexMesh( IMesh *pStaticMesh, IMesh *pMesh, int nVertexOffsetInBytes )
 {
-	contract_assert( pMesh == m_pQueuedFlexMesh || !pMesh );
-	if ( pMesh )
+	if ( IsQueued() )
 	{
-		m_queue.QueueCall( this, &CMatQueuedRenderContext::DeferredSetFlexMesh, pStaticMesh, nVertexOffsetInBytes );
+		contract_assert( pMesh == m_pQueuedFlexMesh || !pMesh );
+		if ( pMesh )
+		{
+			m_queue.QueueCall( this, &IMatRenderContext::DeferredSetFlexMesh, pStaticMesh, nVertexOffsetInBytes );
+		}
+		else
+		{
+			m_queue.QueueCall( pStaticMesh, &IMesh::SetFlexMesh, (IMesh *)nullptr, 0 );
+		}
+		return false;
 	}
-	else
+	return true;
+}
+
+//-----------------------------------------------------------------------------
+// 
+//-----------------------------------------------------------------------------
+bool IMatRenderContext::OnSetColorMesh( IMesh *pStaticMesh, IMesh *pMesh, int nVertexOffsetInBytes )
+{
+	if ( IsQueued() )
 	{
-		m_queue.QueueCall( pStaticMesh, &IMesh::SetFlexMesh, (IMesh *)nullptr, 0 );
+		contract_assert( pStaticMesh != m_pQueuedMesh && pStaticMesh != m_pQueuedFlexMesh );
+		m_queue.QueueCall( pStaticMesh, &IMesh::SetColorMesh, pMesh, nVertexOffsetInBytes );
+		return false;
 	}
-	return false;
+	return true;
 }
 
 //-----------------------------------------------------------------------------
 // 
 //-----------------------------------------------------------------------------
-bool CMatQueuedRenderContext::OnSetColorMesh( IMesh *pStaticMesh, IMesh *pMesh, int nVertexOffsetInBytes )
+bool IMatRenderContext::OnSetPrimitiveType( IMesh *pMesh, MaterialPrimitiveType_t type )
 {
-	contract_assert( pStaticMesh != m_pQueuedMesh && pStaticMesh != m_pQueuedFlexMesh );
-	m_queue.QueueCall( pStaticMesh, &IMesh::SetColorMesh, pMesh, nVertexOffsetInBytes );
-	return false;
-}
-
-//-----------------------------------------------------------------------------
-// 
-//-----------------------------------------------------------------------------
-bool CMatQueuedRenderContext::OnSetPrimitiveType( IMesh *pMesh, MaterialPrimitiveType_t type )
-{
-	contract_assert( pMesh != m_pQueuedMesh && pMesh != m_pQueuedFlexMesh );
-	m_queue.QueueCall( pMesh, &IMesh::SetPrimitiveType, type );
-	return false;
+	if ( IsQueued() )
+	{
+		contract_assert( pMesh != m_pQueuedMesh && pMesh != m_pQueuedFlexMesh );
+		m_queue.QueueCall( pMesh, &IMesh::SetPrimitiveType, type );
+		return false;
+	}
+	return true;
 }
 
 
 //-----------------------------------------------------------------------------
 // 
 //-----------------------------------------------------------------------------
-inline void CMatQueuedRenderContext::QueueMatrixSync()
+void IMatRenderContext::QueueMatrixSync()
 {
 	void (IMatRenderContext::*pfnLoadMatrix)( const VMatrix & ) = &IMatRenderContext::LoadMatrix; // need assignment to disambiguate overloaded function
 	m_queue.QueueCall( m_pHardwareContext, pfnLoadMatrix, RefToVal( AccessCurrentMatrix() ) );
 }
 
-void CMatQueuedRenderContext::MatrixMode( MaterialMatrixMode_t mode )
-{
-	CMatRenderContextBase::MatrixMode( mode );
-	m_queue.QueueCall( m_pHardwareContext, &IMatRenderContext::MatrixMode, mode );
-}
 
-void CMatQueuedRenderContext::PushMatrix()
-{
-	CMatRenderContextBase::PushMatrix();
-	m_queue.QueueCall( m_pHardwareContext, &IMatRenderContext::PushMatrix );
-}
 
-void CMatQueuedRenderContext::PopMatrix()
-{
-	CMatRenderContextBase::PopMatrix();
-	m_queue.QueueCall( m_pHardwareContext, &IMatRenderContext::PopMatrix );
-}
 
-void CMatQueuedRenderContext::LoadMatrix( const VMatrix& matrix )
-{
-	CMatRenderContextBase::LoadMatrix( matrix );
-	QueueMatrixSync();
-}
 
-void CMatQueuedRenderContext::LoadMatrix( const matrix3x4_t& matrix )
-{
-	CMatRenderContextBase::LoadMatrix( matrix );
-	QueueMatrixSync();
-}
 
-void CMatQueuedRenderContext::MultMatrix( const VMatrix& matrix )
-{
-	CMatRenderContextBase::MultMatrix( matrix );
-	QueueMatrixSync();
-}
 
-void CMatQueuedRenderContext::MultMatrix( const matrix3x4_t& matrix )
-{
-	CMatRenderContextBase::MultMatrix( VMatrix( matrix ) );
-	QueueMatrixSync();
-}
 
-void CMatQueuedRenderContext::MultMatrixLocal( const VMatrix& matrix )
-{
-	CMatRenderContextBase::MultMatrixLocal( matrix );
-	QueueMatrixSync();
-}
 
-void CMatQueuedRenderContext::MultMatrixLocal( const matrix3x4_t& matrix )
-{
-	CMatRenderContextBase::MultMatrixLocal( VMatrix( matrix ) );
-	QueueMatrixSync();
-}
 
-void CMatQueuedRenderContext::LoadIdentity()
-{
-	CMatRenderContextBase::LoadIdentity();
-	m_queue.QueueCall( m_pHardwareContext, &IMatRenderContext::LoadIdentity );
-}
 
-void CMatQueuedRenderContext::Ortho( double left, double top, double right, double bottom, double zNear, double zFar )
-{
-	CMatRenderContextBase::Ortho( left, top, right, bottom, zNear, zFar );
-	QueueMatrixSync();
-}
 
-void CMatQueuedRenderContext::PerspectiveX( double flFovX, double flAspect, double flZNear, double flZFar )
-{
-	CMatRenderContextBase::PerspectiveX( flFovX, flAspect, flZNear, flZFar );
-	QueueMatrixSync();
-}
 
-void CMatQueuedRenderContext::PerspectiveOffCenterX( double flFovX, double flAspect, double flZNear, double flZFar, double bottom, double top, double left, double right )
-{
-	CMatRenderContextBase::PerspectiveOffCenterX( flFovX, flAspect, flZNear, flZFar, bottom, top, left, right );
-	QueueMatrixSync();
-}
 
-void CMatQueuedRenderContext::PickMatrix( int x, int y, int nWidth, int nHeight )
-{
-	CMatRenderContextBase::PickMatrix( x, y, nWidth, nHeight );
-	QueueMatrixSync();
-}
 
-void CMatQueuedRenderContext::Rotate( float flAngle, float x, float y, float z )
-{
-	CMatRenderContextBase::Rotate( flAngle, x, y, z );
-	QueueMatrixSync();
-}
 
-void CMatQueuedRenderContext::Translate( float x, float y, float z )
-{
-	CMatRenderContextBase::Translate( x, y, z );
-	QueueMatrixSync();
-}
 
-void CMatQueuedRenderContext::Scale( float x, float y, float z )
-{
-	CMatRenderContextBase::Scale( x, y, z );
-	QueueMatrixSync();
-}
 
-void CMatQueuedRenderContext::BeginBatch( IMesh* pIndices ) 
-{
-	contract_assert( pIndices == (IMesh *)m_pQueuedMesh );
-	m_pQueuedMesh->InvalidateAuxMeshSet();
-	m_queue.QueueCall( this, &CMatQueuedRenderContext::DeferredBeginBatch );
-}
 
-void CMatQueuedRenderContext::BindBatch( IMesh* pVertices, IMaterial *pAutoBind ) 
-{
-	contract_assert( pVertices != (IMesh *)m_pQueuedMesh );
-	m_queue.QueueCall( m_pHardwareContext, &IMatRenderContext::BindBatch, pVertices, pAutoBind );
-}
 
-void CMatQueuedRenderContext::DrawBatch(MaterialPrimitiveType_t primType, int firstIndex, int numIndices )
-{
-	m_queue.QueueCall( m_pHardwareContext, &IMatRenderContext::DrawBatch, primType, firstIndex, numIndices );
-}
 
-void CMatQueuedRenderContext::EndBatch()
-{
-	m_queue.QueueCall( m_pHardwareContext, &IMatRenderContext::EndBatch );
-}
 
-void CMatQueuedRenderContext::DeferredBeginBatch( )
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+void IMatRenderContext::DeferredBeginBatch()
 {
 	m_pHardwareContext->BeginBatch( m_pQueuedMesh->MST_DetachActualMesh() );
 }
@@ -1779,7 +1599,7 @@ void CMatQueuedRenderContext::DeferredBeginBatch( )
 //-----------------------------------------------------------------------------
 // Memory allocation calls for queued mesh, et. al.
 //-----------------------------------------------------------------------------
-byte *CMatQueuedRenderContext::AllocVertices( int nVerts, int nVertexSize, bool *pExternalVB )
+byte * IMatRenderContext::AllocVertices( int nVerts, int nVertexSize, bool *pExternalVB )
 {
 	std::size_t nSizeInBytes = nVerts * nVertexSize;
 	byte *pMemory = ( byte * )Vertices().Alloc( nSizeInBytes, false );
@@ -1790,7 +1610,7 @@ byte *CMatQueuedRenderContext::AllocVertices( int nVerts, int nVertexSize, bool 
 	return pMemory;
 }
 
-byte *CMatQueuedRenderContext::AllocIndices( int nIndices, int nIndexSize, bool *pExternalIB )
+byte * IMatRenderContext::AllocIndices( int nIndices, int nIndexSize, bool *pExternalIB )
 {
 	std::size_t nSizeInBytes = nIndices * nIndexSize;
 	byte *pMemory = ( byte * )Indices().Alloc( nSizeInBytes, false );
@@ -1801,7 +1621,7 @@ byte *CMatQueuedRenderContext::AllocIndices( int nIndices, int nIndexSize, bool 
 	return pMemory;
 }
 
-byte *CMatQueuedRenderContext::ReallocVertices( byte *pVerts, int nVertsOld, int nVertsNew, int nVertexSize, bool bExternalMemory )
+byte * IMatRenderContext::ReallocVertices( byte *pVerts, int nVertsOld, int nVertsNew, int nVertexSize, bool bExternalMemory )
 {
 	contract_assert( nVertsNew <= nVertsOld );
 
@@ -1814,7 +1634,7 @@ byte *CMatQueuedRenderContext::ReallocVertices( byte *pVerts, int nVertsOld, int
 	return pVerts;
 }
 
-byte *CMatQueuedRenderContext::ReallocIndices( byte *pIndices, int nIndicesOld, int nIndicesNew, int nIndexSize, bool bExternalMemory )
+byte * IMatRenderContext::ReallocIndices( byte *pIndices, int nIndicesOld, int nIndicesNew, int nIndexSize, bool bExternalMemory )
 {
 	contract_assert( nIndicesNew <= nIndicesOld );
 	if ( nIndicesNew < nIndicesOld )
@@ -1826,12 +1646,12 @@ byte *CMatQueuedRenderContext::ReallocIndices( byte *pIndices, int nIndicesOld, 
 	return pIndices;
 }
 
-void CMatQueuedRenderContext::FreeVertices( byte *pVerts, int nVerts, int nVertexSize )
+void IMatRenderContext::FreeVertices( byte *pVerts, int nVerts, int nVertexSize )
 {
 	// free at end of call dispatch
 }
 
-void CMatQueuedRenderContext::FreeIndices( byte *pIndices, int nIndices, int nIndexSize )
+void IMatRenderContext::FreeIndices( byte *pIndices, int nIndices, int nIndexSize )
 {
 	// free at end of call dispatch
 }
@@ -1840,7 +1660,7 @@ void CMatQueuedRenderContext::FreeIndices( byte *pIndices, int nIndices, int nIn
 //------------------------------------------------------------------------------
 // Called from rendering thread, fixes up dynamic buffers
 //------------------------------------------------------------------------------
-void CMatQueuedRenderContext::DeferredDrawInstances( int nInstanceCount, const MeshInstanceData_t *pConstInstance )
+void IMatRenderContext::DeferredDrawInstances( int nInstanceCount, const MeshInstanceData_t *pConstInstance )
 {
 	MeshInstanceData_t *pInstance = const_cast<MeshInstanceData_t*>( pConstInstance );
 
@@ -1858,7 +1678,7 @@ void CMatQueuedRenderContext::DeferredDrawInstances( int nInstanceCount, const M
 		contract_assert( !instance.m_pVertexBuffer->IsDynamic() );
 		if ( !instance.m_pIndexBuffer->IsDynamic() )
 			continue;
-		
+
 		instance.m_pIndexBuffer = pDynamicIndexBuffer;
 		instance.m_nIndexOffset += nStartIndex;
 	}
@@ -1870,101 +1690,147 @@ void CMatQueuedRenderContext::DeferredDrawInstances( int nInstanceCount, const M
 //------------------------------------------------------------------------------
 // Draws instances with different meshes
 //------------------------------------------------------------------------------
-void CMatQueuedRenderContext::DrawInstances( int nInstanceCount, const MeshInstanceData_t *pInstance )
+void IMatRenderContext::DrawInstances( int nInstanceCount, const MeshInstanceData_t *pInstance )
 {
-	CMatRenderData< MeshInstanceData_t > renderData( this );
-	if ( !IsRenderData( pInstance ) )
+	if ( IsQueued() )
 	{
-		renderData.Lock( nInstanceCount );
-		std::memcpy( renderData.Base(), pInstance, nInstanceCount * sizeof(MeshInstanceData_t) );
-		pInstance = renderData.Base();
-	}
+		CMatRenderData< MeshInstanceData_t > renderData( this );
+		if ( !IsRenderData( pInstance ) )
+		{
+			renderData.Lock( nInstanceCount );
+			std::memcpy( renderData.Base(), pInstance, nInstanceCount * sizeof(MeshInstanceData_t) );
+			pInstance = renderData.Base();
+		}
 
-#ifdef _DEBUG
-	for ( int i = 0; i < nInstanceCount; ++i )
-	{
-		contract_assert( !pInstance[i].m_pPoseToWorld || IsRenderData( pInstance[i].m_pPoseToWorld ) );
-		contract_assert( !pInstance[i].m_pLightingState || IsRenderData( pInstance[i].m_pLightingState ) );
-		contract_assert( !pInstance[i].m_pBoneRemap || IsRenderData( pInstance[i].m_pBoneRemap ) );
-		contract_assert( !pInstance[i].m_pStencilState || IsRenderData( pInstance[i].m_pStencilState ) );
-	}
-#endif
+	#ifdef _DEBUG
+		for ( int i = 0; i < nInstanceCount; ++i )
+		{
+			contract_assert( !pInstance[i].m_pPoseToWorld || IsRenderData( pInstance[i].m_pPoseToWorld ) );
+			contract_assert( !pInstance[i].m_pLightingState || IsRenderData( pInstance[i].m_pLightingState ) );
+			contract_assert( !pInstance[i].m_pBoneRemap || IsRenderData( pInstance[i].m_pBoneRemap ) );
+			contract_assert( !pInstance[i].m_pStencilState || IsRenderData( pInstance[i].m_pStencilState ) );
+		}
+	#endif
 
-	m_queue.QueueCall( this, &CMatQueuedRenderContext::DeferredDrawInstances, nInstanceCount, pInstance );
+		m_queue.QueueCall( this, &IMatRenderContext::DeferredDrawInstances, nInstanceCount, pInstance );
+		return;
+	}
+	(g_pShaderAPI)->DrawInstances( nInstanceCount, pInstance );
 }
 
 
 //------------------------------------------------------------------------------
 // Color correction related methods
 //------------------------------------------------------------------------------
-ColorCorrectionHandle_t CMatQueuedRenderContext::AddLookup( const char *pName )
+ColorCorrectionHandle_t IMatRenderContext::AddLookup( const char *pName )
 {
-	MaterialLock_t hLock = m_pMaterialSystem->Lock();
-	ColorCorrectionHandle_t hCC = ColorCorrectionSystem()->AddLookup( pName );
-	m_pMaterialSystem->Unlock( hLock );
-	return hCC;
+	if ( IsQueued() )
+	{
+		MaterialLock_t hLock = m_pMaterialSystem->Lock();
+		ColorCorrectionHandle_t hCC = ColorCorrectionSystem()->AddLookup( pName );
+		m_pMaterialSystem->Unlock( hLock );
+		return hCC;
+	}
+	return (g_pColorCorrectionSystem)->AddLookup( pName );
 }
 
-bool CMatQueuedRenderContext::RemoveLookup( ColorCorrectionHandle_t handle )
+bool IMatRenderContext::RemoveLookup( ColorCorrectionHandle_t handle )
 {
-	MaterialLock_t hLock = m_pMaterialSystem->Lock();
-	bool bRemoved = ColorCorrectionSystem()->RemoveLookup( handle );
-	m_pMaterialSystem->Unlock( hLock );
-	return bRemoved;
+	if ( IsQueued() )
+	{
+		MaterialLock_t hLock = m_pMaterialSystem->Lock();
+		bool bRemoved = ColorCorrectionSystem()->RemoveLookup( handle );
+		m_pMaterialSystem->Unlock( hLock );
+		return bRemoved;
+	}
+	return (g_pColorCorrectionSystem)->RemoveLookup( handle );
 }
 
-ColorCorrectionHandle_t CMatQueuedRenderContext::FindLookup( const char *pName )
+ColorCorrectionHandle_t IMatRenderContext::FindLookup( const char *pName )
 {
-	MaterialLock_t hLock = m_pMaterialSystem->Lock();
-	ColorCorrectionHandle_t hCC = ColorCorrectionSystem()->FindLookup( pName );
-	m_pMaterialSystem->Unlock( hLock );
-	return hCC;
+	if ( IsQueued() )
+	{
+		MaterialLock_t hLock = m_pMaterialSystem->Lock();
+		ColorCorrectionHandle_t hCC = ColorCorrectionSystem()->FindLookup( pName );
+		m_pMaterialSystem->Unlock( hLock );
+		return hCC;
+	}
+	return (g_pColorCorrectionSystem)->FindLookup( pName );
 }
 
 
-void CMatQueuedRenderContext::LockLookup( ColorCorrectionHandle_t handle )
+void IMatRenderContext::LockLookup( ColorCorrectionHandle_t handle )
 {
-	MaterialLock_t hLock = m_pMaterialSystem->Lock();
-	ColorCorrectionSystem()->LockLookup( handle );
-	m_pMaterialSystem->Unlock( hLock );
+	if ( IsQueued() )
+	{
+		MaterialLock_t hLock = m_pMaterialSystem->Lock();
+		ColorCorrectionSystem()->LockLookup( handle );
+		m_pMaterialSystem->Unlock( hLock );
+		return;
+	}
+	(g_pColorCorrectionSystem)->LockLookup( handle );
 }
 
-void CMatQueuedRenderContext::LoadLookup( ColorCorrectionHandle_t handle, const char *pLookupName )
+void IMatRenderContext::LoadLookup( ColorCorrectionHandle_t handle, const char *pLookupName )
 {
-	MaterialLock_t hLock = m_pMaterialSystem->Lock();
-	ColorCorrectionSystem()->LoadLookup( handle, pLookupName );
-	m_pMaterialSystem->Unlock( hLock );
+	if ( IsQueued() )
+	{
+		MaterialLock_t hLock = m_pMaterialSystem->Lock();
+		ColorCorrectionSystem()->LoadLookup( handle, pLookupName );
+		m_pMaterialSystem->Unlock( hLock );
+		return;
+	}
+	(g_pColorCorrectionSystem)->LoadLookup( handle, pLookupName );
 }
 
-void CMatQueuedRenderContext::UnlockLookup( ColorCorrectionHandle_t handle )
+void IMatRenderContext::UnlockLookup( ColorCorrectionHandle_t handle )
 {
-	MaterialLock_t hLock = m_pMaterialSystem->Lock();
-	ColorCorrectionSystem()->UnlockLookup( handle );
-	m_pMaterialSystem->Unlock( hLock );
+	if ( IsQueued() )
+	{
+		MaterialLock_t hLock = m_pMaterialSystem->Lock();
+		ColorCorrectionSystem()->UnlockLookup( handle );
+		m_pMaterialSystem->Unlock( hLock );
+		return;
+	}
+	(g_pColorCorrectionSystem)->UnlockLookup( handle );
 }
 
 // NOTE: These are synchronous calls!  The rendering thread is stopped, the current queue is drained and the pixels are read
 // NOTE: We should also have a queued read pixels in the API for doing mid frame reads (as opposed to screenshots)
-void CMatQueuedRenderContext::ReadPixels( int x, int y, int width, int height, unsigned char *data, ImageFormat dstFormat, ITexture *pRenderTargetTexture )
+void IMatRenderContext::ReadPixels( int x, int y, int width, int height, unsigned char *data, ImageFormat dstFormat, ITexture *pRenderTargetTexture )
 {
-	MaterialLock_t hLock = m_pMaterialSystem->Lock();
-	g_pShaderAPI->ReadPixels( x, y, width, height, data, dstFormat, pRenderTargetTexture );
-	m_pMaterialSystem->Unlock( hLock );
+	if ( IsQueued() )
+	{
+		MaterialLock_t hLock = m_pMaterialSystem->Lock();
+		g_pShaderAPI->ReadPixels( x, y, width, height, data, dstFormat, pRenderTargetTexture );
+		m_pMaterialSystem->Unlock( hLock );
+		return;
+	}
+	(g_pShaderAPI)->ReadPixels( x, y, width, height, data, dstFormat, pRenderTargetTexture );
 }
 
-void CMatQueuedRenderContext::ReadPixelsAsync( int x, int y, int width, int height, unsigned char *data, ImageFormat dstFormat, ITexture *pRenderTargetTexture, CThreadEvent *pPixelsReadEvent )
+void IMatRenderContext::ReadPixelsAsync( int x, int y, int width, int height, unsigned char *data, ImageFormat dstFormat, ITexture *pRenderTargetTexture, CThreadEvent *pPixelsReadEvent )
 {
-	m_queue.QueueCall( m_pHardwareContext, &IMatRenderContext::ReadPixelsAsync, x, y, width, height, data, dstFormat, pRenderTargetTexture, pPixelsReadEvent );
+	if ( IsQueued() )
+		return m_queue.QueueCall( m_pHardwareContext, &IMatRenderContext::ReadPixelsAsync, x, y, width, height, data, dstFormat, pRenderTargetTexture, pPixelsReadEvent );
+	(g_pShaderAPI)->ReadPixelsAsync( x, y, width, height, data, dstFormat, pRenderTargetTexture, pPixelsReadEvent );
 }
 
-void CMatQueuedRenderContext::ReadPixelsAsyncGetResult( int x, int y, int width, int height, unsigned char *data, ImageFormat dstFormat, CThreadEvent *pGetResultEvent )
+void IMatRenderContext::ReadPixelsAsyncGetResult( int x, int y, int width, int height, unsigned char *data, ImageFormat dstFormat, CThreadEvent *pGetResultEvent )
 {
-	m_queue.QueueCall( m_pHardwareContext, &IMatRenderContext::ReadPixelsAsyncGetResult, x, y, width, height, data, dstFormat, pGetResultEvent );
+	if ( IsQueued() )
+		return m_queue.QueueCall( m_pHardwareContext, &IMatRenderContext::ReadPixelsAsyncGetResult, x, y, width, height, data, dstFormat, pGetResultEvent );
+	(g_pShaderAPI)->ReadPixelsAsyncGetResult( x, y, width, height, data, dstFormat, pGetResultEvent );
 }
 
-void CMatQueuedRenderContext::ReadPixelsAndStretch( Rect_t *pSrcRect, Rect_t *pDstRect, unsigned char *pBuffer, ImageFormat dstFormat, int nDstStride )
+void IMatRenderContext::ReadPixelsAndStretch( Rect_t *pSrcRect, Rect_t *pDstRect, unsigned char *pBuffer, ImageFormat dstFormat, int nDstStride )
 {
-	MaterialLock_t hLock = m_pMaterialSystem->Lock();
+	if ( IsQueued() )
+	{
+		MaterialLock_t hLock = m_pMaterialSystem->Lock();
+		g_pShaderAPI->ReadPixels( pSrcRect, pDstRect, pBuffer, dstFormat, nDstStride );
+		m_pMaterialSystem->Unlock( hLock );
+		return;
+	}
 	g_pShaderAPI->ReadPixels( pSrcRect, pDstRect, pBuffer, dstFormat, nDstStride );
-	m_pMaterialSystem->Unlock( hLock );
 }

@@ -5,7 +5,6 @@
 #include "shaderapi/shareddefs.h"
 #include <materialsystem/imaterial.h>
 import ks.platform;
-import ks.simd;
 
 //-----------------------------------------------------------------------------
 // forward declarations
@@ -111,7 +110,6 @@ enum PolygonOffsetMode_t
 //-----------------------------------------------------------------------------
 // The Shader interface versions
 //-----------------------------------------------------------------------------
-inline constexpr const char *SHADERSHADOW_INTERFACE_VERSION = "ShaderShadow010";
 
 
 //-----------------------------------------------------------------------------
@@ -119,6 +117,10 @@ inline constexpr const char *SHADERSHADOW_INTERFACE_VERSION = "ShaderShadow010";
 //-----------------------------------------------------------------------------
 class IShaderShadow
 {
+protected:
+	// Only the backend object of this program derives from it (and its members downcast to that object).
+	IShaderShadow() = default;
+
 public:
 	// Sets the default *shadow* state
 	void SetDefaultState();

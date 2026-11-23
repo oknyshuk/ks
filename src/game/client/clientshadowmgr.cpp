@@ -2,13 +2,12 @@
 // Copyright (c) 1996-2005 Valve Corporation
 
 module;
-#include <math.h>
 #include <stddef.h>
-#include <stdlib.h>
 #include "bsptreedata.h"
 #include "collisionutils.h"
 #include "edict.h"
 #include "ivrenderview.h"
+#include "iclientalphaproperty.h"
 #include "materialsystem/imaterialproxy.h"
 #include "materialsystem/imaterialvar.h"
 #include "materialsystem/imesh.h"
@@ -20,7 +19,12 @@ module;
 #include "imaterialproxydict.h"
 module ks.client;
 
+import ks.tier1.closed_set;
+import :gamesystem_kinds;
+import :clientshadowmgr;
+
 import std;
+import std.compat;
 import ks.core.basetypes;
 import ks.core.cmdline;
 import ks.core.dbg;
@@ -49,21 +53,39 @@ import ks.tier1.slot_pool;
 import ks.tier1.small_vector;
 import ks.tier1.strtools;
 import ks.tier1.vector_ops;
-import :baseentity;
-import :props;
-import :baseanimatedtextureproxy;
-import :iinput;
-import :sharedvar;
-import :util;
-import :particlemgr;
+import :animating;
+import :brush;
+import :clientmode;
+import :combat_character;
+import :core_types;
+import :cstrike15.gamerules;
+import :cstrike15.hud;
+import :cstrike15.player;
+import :cstrike15.stats;
+import :cstrike15.weapons;
+import :effects;
+import :entity;
+import :entity_core;
+import :entity_handle;
+import :entity_list;
+import :env_lighting;
+import :flex;
+import :game_system;
+import :gamerules;
+import :hud_core;
+import :particles;
+import :player;
+import :reflect_fields;
+import :render;
+import :shared_defs;
+import :vscript_glue;
+import :weapon_info;
 import :precache;
 import ks.game.shareddefs;
 import :achievements_and_stats_interface;
 import ks.game.gamemovement;
 import ks.game.mapentities_shared;
-import :noopanimcontroller;
 
-class CClientAlphaProperty;
 class CBaseAnimating;
 class CBaseEntity;
 class CBasePlayer;
@@ -162,120 +184,6 @@ ConVar r_flashlightdepthres( side_registry(), "r_flashlightdepthres", "1024" );
 // At the moment, the implementation simply allocates blocks of max 256x256
 // and each block stores an array of uniformly-sized textures
 //-----------------------------------------------------------------------------
-typedef unsigned short TextureHandle_t;
-enum
-{
-	INVALID_TEXTURE_HANDLE = (TextureHandle_t)~0
-};
-
-class CTextureAllocator
-{
-public:
-	// Initialize the allocator with something that knows how to refresh the bits
-	void			Init();
-	void			Shutdown();
-
-	// Resets the allocator
-	void			Reset();
-
-	// Deallocates everything
-	void			DeallocateAllTextures();
-
-	// Allocate, deallocate texture
-	TextureHandle_t	AllocateTexture( int w, int h );
-	void			DeallocateTexture( TextureHandle_t h );
-
-	// Mark texture as being used... (return true if re-render is needed)
-	bool			UseTexture( TextureHandle_t h, bool bWillRedraw, float flArea );
-	bool			HasValidTexture( TextureHandle_t h );
-
-	// Advance frame...
-	void			AdvanceFrame();
-
-	// Get at the location of the texture
-	void			GetTextureRect(TextureHandle_t handle, int& x, int& y, int& w, int& h );
-
-	// Get at the texture it's a part of
-	ITexture		*GetTexture();
-	
-	// Get at the total texture size.
-	void			GetTotalTextureSize( int& w, int& h );
-
-	void			DebugPrintCache( void );
-
-	void InitRenderTargets( void );
-
-private:
-	typedef unsigned short FragmentHandle_t;
-
-	enum
-	{
-		INVALID_FRAGMENT_HANDLE = (FragmentHandle_t)~0,
-		TEXTURE_PAGE_SIZE	    = 1024,
-		MAX_TEXTURE_POWER    	= 8,
-		MIN_TEXTURE_POWER	    = 4,
-		MAX_TEXTURE_SIZE	    = (1 << MAX_TEXTURE_POWER),
-		MIN_TEXTURE_SIZE	    = (1 << MIN_TEXTURE_POWER),
-		BLOCK_SIZE			    = MAX_TEXTURE_SIZE,
-		BLOCKS_PER_ROW		    = (TEXTURE_PAGE_SIZE / MAX_TEXTURE_SIZE),
-		BLOCK_COUNT			    = (BLOCKS_PER_ROW * BLOCKS_PER_ROW),
-	};
-
-	struct TextureInfo_t
-	{
-		FragmentHandle_t	m_Fragment;
-		unsigned short		m_Size;
-		unsigned short		m_Power;
-	};
-
-	struct FragmentInfo_t
-	{
-		unsigned short	m_Block;
-		unsigned short	m_Index;
-		TextureHandle_t	m_Texture;
-
-		// Makes sure we don't overflow
-		unsigned int	m_FrameUsed;
-
-		// Position in m_Cache[power].m_List; moved by splicing, so it stays valid
-		std::list< FragmentHandle_t >::iterator m_LRUPos;
-	};
-
-	struct BlockInfo_t
-	{
-		unsigned short	m_FragmentPower;
-	};
-
-	struct Cache_t
-	{
-		std::list< FragmentHandle_t >	m_List;	// LRU at the front
-	};
-
-	// Adds a block worth of fragments to the LRU
-	void AddBlockToLRU( int block );
-
-	// Mark something as being used (MRU)..
-	void MarkUsed( FragmentHandle_t fragment );
-
-	// Mark something as being unused (LRU)..
-	void MarkUnused( FragmentHandle_t fragment );
-
-	// Disconnect texture from fragment
-	void DisconnectTextureFromFragment( FragmentHandle_t f );
-
-	// Returns the size of a particular fragment
-	int	GetFragmentPower( FragmentHandle_t f ) const;
-
-	// Stores the actual texture we're writing into
-	CTextureReference	m_TexturePage;
-
-	ks::slot_pool< TextureInfo_t, TextureHandle_t >	m_Textures;
-	std::vector< FragmentInfo_t >	m_Fragments;	// never freed individually; index is the handle
-
-	Cache_t		m_Cache[MAX_TEXTURE_POWER+1]; 
-	BlockInfo_t	m_Blocks[BLOCK_COUNT];
-	unsigned int m_CurrentFrame;
-};
 
 //-----------------------------------------------------------------------------
 // Allocate/deallocate the texture page
@@ -691,399 +599,16 @@ static ConVar r_shadows_gamecontrol( side_registry(), "r_shadows_gamecontrol", "
 // Oh, and let's take a moment and notice how happy Robin and John must be 
 // owing to the lack of space between this lovely comment and the class name =)
 //-----------------------------------------------------------------------------
-class CClientShadowMgr : public IClientShadowMgr
+void CClientShadowMgr::SetShadowsDisabled( bool bDisabled )
 {
-	friend bool ClientShadowMgrAcquireShadowDepthTexture( CTextureReference *pDummyColorTexture, CTextureReference *pShadowDepthTexture );
-public:
-	CClientShadowMgr();
-
-	virtual char const *Name() { return "CCLientShadowMgr"; }
-
-	// Inherited from IClientShadowMgr
-	virtual bool Init();
-	virtual void InitRenderTargets();
-
-	virtual void PostInit() {}
-	virtual void Shutdown();
-	virtual void LevelInitPreEntity();
-	virtual void LevelInitPostEntity() {}
-	virtual void LevelShutdownPreEntity() {}
-	virtual void LevelShutdownPostEntity();
-
-	virtual bool IsPerFrame() { return true; }
-
-	virtual void PreRender() {}
-	virtual void Update( float frametime ) { }
-	virtual void PostRender() {}
-
-	virtual void OnSave() {}
-	virtual void OnRestore() {}
-	virtual void SafeRemoveIfDesired() {}
-
-	virtual void ReprojectShadows();
-
-	virtual ClientShadowHandle_t CreateShadow( ClientEntityHandle_t entity, int nEntIndex, int flags, std::bitset< MAX_SPLITSCREEN_PLAYERS > *pSplitScreenBits = nullptr );
-	virtual void DestroyShadow( ClientShadowHandle_t handle );
-
-	// Create flashlight (projected texture light source)
-	virtual ClientShadowHandle_t CreateFlashlight( const FlashlightState_t &lightState );
-	virtual void UpdateFlashlightState( ClientShadowHandle_t shadowHandle, const FlashlightState_t &lightState );
-	virtual void DestroyFlashlight( ClientShadowHandle_t shadowHandle );
-
-	// Create simple projected texture.  it is not a light or a shadow, but this system does most of the work already for it
-	virtual ClientShadowHandle_t CreateProjection( const FlashlightState_t &lightState );
-	virtual void UpdateProjectionState( ClientShadowHandle_t shadowHandle, const FlashlightState_t &lightState );
-	virtual void DestroyProjection( ClientShadowHandle_t shadowHandle );
-
-	// Update a shadow
-	virtual void UpdateProjectedTexture( ClientShadowHandle_t handle, bool force );
-
-	void ComputeBoundingSphere( IClientRenderable* pRenderable, Vector& origin, float& radius );
-
-	virtual void AddToDirtyShadowList( ClientShadowHandle_t handle, bool bForce );
-	virtual void AddToDirtyShadowList( IClientRenderable *pRenderable, bool force );
-
-	// Marks the render-to-texture shadow as needing to be re-rendered
-	virtual void MarkRenderToTextureShadowDirty( ClientShadowHandle_t handle );
-
-	// deals with shadows being added to shadow receivers
-	void AddShadowToReceiver( ClientShadowHandle_t handle,
-		IClientRenderable* pRenderable, ShadowReceiver_t type );
-
-	// deals with shadows being added to shadow receivers
-	void RemoveAllShadowsFromReceiver( IClientRenderable* pRenderable, ShadowReceiver_t type );
-
-	// Re-renders all shadow textures for shadow casters that lie in the leaf list
-	void ComputeShadowTextures( const CViewSetup &view, int leafCount, WorldListLeafData_t* pLeafList );
-
-	// Kicks off rendering into shadow depth maps (if any)
-	void ComputeShadowDepthTextures( const CViewSetup &view, bool bSetup = false );
-
-	// Kicks off rendering of volumetrics for the flashlights
-	void DrawVolumetrics( const CViewSetup &view );
-
-	void GetFrustumExtents( ClientShadowHandle_t handle, Vector &vecMin, Vector &vecMax );
-
-	// Frees shadow depth textures for use in subsequent view/frame
-	void FreeShadowDepthTextures();
-
-	// Returns the shadow texture
-	ITexture* GetShadowTexture( unsigned short h );
-
-	// Returns shadow information
-	const ShadowInfo_t& GetShadowInfo( ClientShadowHandle_t h );
-
-	// Renders the shadow texture to screen...
-	void RenderShadowTexture( int w, int h );
-
-	// Sets the shadow direction
-	virtual void SetShadowDirection( const Vector& dir );
-	const Vector &GetShadowDirection() const;
-
-	// Sets the shadow color
-	virtual void SetShadowColor( unsigned char r, unsigned char g, unsigned char b );
-	void GetShadowColor( unsigned char *r, unsigned char *g, unsigned char *b ) const;
-
-	// Sets the shadow distance
-	virtual void SetShadowDistance( float flMaxDistance );
-	float GetShadowDistance( ) const;
-
-	// Sets the screen area at which blobby shadows are always used
-	virtual void SetShadowBlobbyCutoffArea( float flMinArea );
-	float GetBlobbyCutoffArea( ) const;
-
-	// Set the darkness falloff bias
-	virtual void SetFalloffBias( ClientShadowHandle_t handle, unsigned char ucBias );
-
-	void RestoreRenderState();
-
-	// Computes a rough bounding box encompassing the volume of the shadow
-	void ComputeShadowBBox( IClientRenderable *pRenderable, ClientShadowHandle_t shadowHandle, const Vector &vecAbsCenter, float flRadius, Vector *pAbsMins, Vector *pAbsMaxs );
-
-	bool WillParentRenderBlobbyShadow( IClientRenderable *pRenderable );
-
-	// Are we the child of a shadow with render-to-texture?
-	bool ShouldUseParentShadow( IClientRenderable *pRenderable );
-
-	void SetShadowsDisabled( bool bDisabled ) 
-	{ 
-		r_shadows_gamecontrol.SetValue( bDisabled != 1 );
-	}
-
-	// Toggle shadow casting from world light sources
-	virtual void SetShadowFromWorldLightsEnabled( bool bEnable );
-	void SuppressShadowFromWorldLights( bool bSuppress );
-	bool IsShadowingFromWorldLights() const { return m_bShadowFromWorldLights && !m_bSuppressShadowFromWorldLights; }
-
-	virtual void DrawDeferredShadows( const CViewSetup &view, int leafCount, WorldListLeafData_t* pLeafList );
-
-	virtual void UpdateSplitscreenLocalPlayerShadowSkip();
-
-private:
-	enum
-	{
-		SHADOW_FLAGS_TEXTURE_DIRTY =	(CLIENT_SHADOW_FLAGS_LAST_FLAG << 1),
-		SHADOW_FLAGS_BRUSH_MODEL =		(CLIENT_SHADOW_FLAGS_LAST_FLAG << 2), 
-		SHADOW_FLAGS_USING_LOD_SHADOW = (CLIENT_SHADOW_FLAGS_LAST_FLAG << 3),
-		SHADOW_FLAGS_LIGHT_WORLD =		(CLIENT_SHADOW_FLAGS_LAST_FLAG << 4),
-	};
-
-	struct ClientShadow_t
-	{
-		ClientEntityHandle_t	m_Entity;
-		ShadowHandle_t			m_ShadowHandle;
-		ClientLeafShadowHandle_t m_ClientLeafShadowHandle;
-		unsigned short			m_Flags;
-		VMatrix					m_WorldToShadow;
-		Vector2D				m_WorldSize;
-		Vector					m_ShadowDir;
-		Vector					m_LastOrigin;
-		QAngle					m_LastAngles;
-		Vector					m_CurrentLightPos;	// When shadowing from local lights, stores the position of the currently shadowing light
-		Vector					m_TargetLightPos;	// When shadowing from local lights, stores the position of the new shadowing light
-		float					m_LightPosLerp;		// Lerp progress when going from current to target light
-		TextureHandle_t			m_ShadowTexture;
-		CTextureReference		m_ShadowDepthTexture;
-		int						m_nRenderFrame;
-		EHANDLE					m_hTargetEntity;
-
-		bool					m_bUseSplitScreenBits;
-		std::bitset< MAX_SPLITSCREEN_PLAYERS > m_SplitScreenBits;
-		int						m_nLastUpdateFrame;
-
-		// Extra info for deferred shadows.
-		// FIXME: This data is also stored in CShadowMgr in the engine.
-		int						m_FalloffBias;
-		float					m_MaxDist;
-		float					m_FalloffStart;
-		Vector2D				m_TexCoordOffset;
-		Vector2D				m_TexCoordScale;
-		VMatrix					m_WorldToTexture;
-
-		int						m_nSplitscreenOwner;
-	};
-
-private:
-	friend void DeferredShadowToggleCallback( ConVar *var, const char *pOldValue, float flOldValue );
-	friend void DeferredShadowDownsampleToggleCallback( ConVar *var, const char *pOldValue, float flOldValue );
-	friend void HalfUpdateRateCallback( ConVar *var, const char *pOldValue, float flOldValue );
-
-	// Shadow update functions
-	void UpdateStudioShadow( IClientRenderable *pRenderable, ClientShadowHandle_t handle );
-	void UpdateBrushShadow( IClientRenderable *pRenderable, ClientShadowHandle_t handle );
-	void UpdateShadow( ClientShadowHandle_t handle, bool force );
-
-	// Updates shadow cast direction when shadowing from world lights
-	void UpdateShadowDirectionFromLocalLightSource( ClientShadowHandle_t shadowHandle );
-
-	// Gets the entity whose shadow this shadow will render into
-	IClientRenderable *GetParentShadowEntity( ClientShadowHandle_t handle );
-
-	// Adds the child bounds to the bounding box
-	void AddChildBounds( matrix3x4_t &matWorldToBBox, IClientRenderable* pParent, Vector &vecMins, Vector &vecMaxs );
-
-	// Compute a bounds for the entity + children
-	void ComputeHierarchicalBounds( IClientRenderable *pRenderable, Vector &vecMins, Vector &vecMaxs );
-
-	// Builds matrices transforming from world space to shadow space
-	void BuildGeneralWorldToShadowMatrix( VMatrix& matWorldToShadow,
-		const Vector& origin, const Vector& dir, const Vector& xvec, const Vector& yvec );
-
-	void BuildWorldToShadowMatrix( VMatrix& matWorldToShadow, const Vector& origin, const Quaternion& quatOrientation );
-
-	void BuildPerspectiveWorldToFlashlightMatrix( VMatrix& matWorldToShadow, const FlashlightState_t &flashlightState );
-
-	void BuildOrthoWorldToFlashlightMatrix( VMatrix& matWorldToShadow, const FlashlightState_t &flashlightState );
-
-	// Update a shadow
-	void UpdateProjectedTextureInternal( ClientShadowHandle_t handle, bool force );
-
-	// Compute the shadow origin and attenuation start distance
-	float ComputeLocalShadowOrigin( IClientRenderable* pRenderable, 
-		const Vector& mins, const Vector& maxs, const Vector& localShadowDir, float backupFactor, Vector& origin );
-
-	// Remove a shadow from the dirty list
-	void RemoveShadowFromDirtyList( ClientShadowHandle_t handle );
-
-	// NOTE: this will ONLY return SHADOWS_NONE, SHADOWS_SIMPLE, or SHADOW_RENDER_TO_TEXTURE.
-	ShadowType_t GetActualShadowCastType( ClientShadowHandle_t handle ) const;
-	ShadowType_t GetActualShadowCastType( IClientRenderable *pRenderable ) const;
-
-	// Builds a simple blobby shadow
-	void BuildOrthoShadow( IClientRenderable* pRenderable, ClientShadowHandle_t handle, const Vector& mins, const Vector& maxs);
-
-	// Builds a more complex shadow...
-	void BuildRenderToTextureShadow( IClientRenderable* pRenderable, 
-			ClientShadowHandle_t handle, const Vector& mins, const Vector& maxs );
-
-	// Build a projected-texture flashlight
-	void BuildFlashlight( ClientShadowHandle_t handle );
-
-	// Does all the lovely stuff we need to do to have render-to-texture shadows
-	void SetupRenderToTextureShadow( ClientShadowHandle_t h );
-	void CleanUpRenderToTextureShadow( ClientShadowHandle_t h );
-
-	// Compute the extra shadow planes
-	void ComputeExtraClipPlanes( IClientRenderable* pRenderable, 
-		ClientShadowHandle_t handle, const Vector* vec, 
-		const Vector& mins, const Vector& maxs, const Vector& localShadowDir );
-
-	// Set extra clip planes related to shadows...
-	void ClearExtraClipPlanes( ClientShadowHandle_t h );
-	void AddExtraClipPlane( ClientShadowHandle_t h, const Vector& normal, float dist );
-
-	// Cull if the origin is on the wrong side of a shadow clip plane....
-	bool CullReceiver( ClientShadowHandle_t handle, IClientRenderable* pRenderable, IClientRenderable* pSourceRenderable );
-
-	bool ComputeSeparatingPlane( IClientRenderable* pRend1, IClientRenderable* pRend2, cplane_t* pPlane );
-
-	// Causes all shadows to be re-updated
-	void UpdateAllShadows();
-
-	void RemoveAllShadowDecals();
-
-	// One of these gets called with every shadow that potentially will need to re-render
-	bool DrawRenderToTextureShadow( int nSlot, unsigned short clientShadowHandle, float flArea );
-	void DrawRenderToTextureShadowLOD( int nSlot, unsigned short clientShadowHandle );
-
-	// Draws all children shadows into our own
-	bool DrawShadowHierarchy( IClientRenderable *pRenderable, const ClientShadow_t &shadow, bool bChild = false );
-
-	// Setup stage for threading
-	bool BuildSetupListForRenderToTextureShadow( unsigned short clientShadowHandle, float flArea );
-	bool BuildSetupShadowHierarchy( IClientRenderable *pRenderable, const ClientShadow_t &shadow, bool bChild = false );
-
-	// Computes + sets the render-to-texture texcoords
-	void SetRenderToTextureShadowTexCoords( ShadowHandle_t handle, int x, int y, int w, int h );
-	void SetRenderToTextureShadowTexCoords( ClientShadow_t& shadow, int x, int y, int w, int h );
-
-	// Visualization....
-	void DrawRenderToTextureDebugInfo( IClientRenderable* pRenderable, const Vector& mins, const Vector& maxs );
-
-	// Advance frame
-	void AdvanceFrame();
-
-	// Returns renderable-specific shadow info
-	float GetShadowDistance( IClientRenderable *pRenderable ) const;
-	const Vector &GetShadowDirection( IClientRenderable *pRenderable ) const;
-
-	const Vector &GetShadowDirection( ClientShadowHandle_t shadowHandle ) const;
-
-	// Initialize, shutdown render-to-texture shadows
-	void InitDepthTextureShadows();
-	void ShutdownDepthTextureShadows();
-
-	// Initialize, shutdown render-to-texture shadows
-	void InitRenderToTextureShadows();
-	void ShutdownRenderToTextureShadows();
-
-	// Initialize, shutdown deferred render-to-texture shadows
-	void InitDeferredShadows();
-	void ShutdownDeferredShadows();
-
-	void ShutdownRenderTargets( void );
-	ClientShadowHandle_t CreateProjectedTexture( ClientEntityHandle_t entity, int nEntIndex, int flags, std::bitset< MAX_SPLITSCREEN_PLAYERS > *pSplitScreenBits, bool bShareProjectedTextureBetweenSplitscreenPlayers );
-
-	// Lock down the usage of a shadow depth texture...must be unlocked use on subsequent views / frames
-	bool	LockShadowDepthTexture( CTextureReference *shadowDepthTexture, int nStartTexture );
-	void	UnlockAllShadowDepthTextures();
-
-	// Set and clear flashlight target renderable
-	void	SetFlashlightTarget( ClientShadowHandle_t shadowHandle, EHANDLE targetEntity );
-
-	// Set flashlight light world flag
-	void	SetFlashlightLightWorld( ClientShadowHandle_t shadowHandle, bool bLightWorld );
-
-	bool	IsFlashlightTarget( ClientShadowHandle_t shadowHandle, IClientRenderable *pRenderable );
-
-	// Builds a list of active shadows requiring shadow depth renders
-	int		BuildActiveShadowDepthList( const CViewSetup &viewSetup, int nMaxDepthShadows, ClientShadowHandle_t *pActiveDepthShadows, int &nNumHighRes );
-
-	// Builds a list of active flashlights
-	int		BuildActiveFlashlightList( const CViewSetup &viewSetup, int nMaxFlashlights, ClientShadowHandle_t *pActiveFlashlights );
-
-	// Sets the view's active flashlight render state
-	void	SetViewFlashlightState( int nActiveFlashlightCount, ClientShadowHandle_t* pActiveFlashlights );
-
-	// Draw flashlight wireframe using debug overlay
-	void	DrawFrustum( const Vector &vOrigin, const VMatrix &matWorldToFlashlight );
-
-	// Draw uberlight rig in wireframe using debug overlay
-	void	DrawUberlightRig( const Vector &vOrigin, const VMatrix &matWorldToFlashlight, FlashlightState_t state );
-
-	// Called from PreRender to work through the dirty shadow set
-	void	UpdateDirtyShadows();
-	void	UpdateDirtyShadowsHalfRate();
-	void	UpdateDirtyShadow( ClientShadowHandle_t handle );
-	void	FlushLeftOverDirtyShadows();
-
-	void	QueueShadowForDestruction( ClientShadowHandle_t handle );
-	void	DestroyQueuedShadows();
-
-	// Deferred RTT shadow rendering support
-	static void BuildCubeWithDegenerateEdgeQuads( CMeshBuilder& meshBuilder, const matrix3x4_t& objToWorld, const VMatrix& projToShadow, const CClientShadowMgr::ClientShadow_t& shadow );
-	bool SetupDeferredShadow( const ClientShadow_t& shadow, const Vector& camPos, matrix3x4_t* pObjToWorldMat ) const;
-	void DownsampleDepthBuffer( IMatRenderContext* pRenderContext, const VMatrix& invViewProjMat );
-	void CompositeDeferredShadows( IMatRenderContext* pRenderContext );
-	static void ComputeFalloffInfo( const ClientShadow_t& shadow, Vector* pShadowFalloffParams );
-
-private:
-	Vector	m_SimpleShadowDir;
-	color32	m_AmbientLightColor;
-	CMaterialReference m_SimpleShadow;
-	CMaterialReference m_RenderShadow;
-	CMaterialReference m_RenderModelShadow;
-	CMaterialReference m_RenderDeferredShadowMat;
-	CMaterialReference m_RenderDeferredSimpleShadowMat;
-	CTextureReference m_DummyColorTexture;
-	ks::slot_pool< ClientShadow_t, ClientShadowHandle_t >	m_Shadows;
-	CTextureAllocator m_ShadowAllocator;
-
-	bool m_RenderToTextureActive;
-	bool m_bRenderTargetNeedsClear;
-	bool m_bUpdatingDirtyShadows;
-	float m_flShadowCastDist;
-	float m_flMinShadowArea;
-
-	typedef std::set< ClientShadowHandle_t > ClientShadowHandleSet;
-	ClientShadowHandleSet	m_DirtyShadows;
-	ClientShadowHandleSet	m_DirtyShadowsLeftOver;	// shadows left over to update from previous frame
-
-	std::vector< ClientShadowHandle_t > m_TransparentShadows;
-	std::vector< ClientShadowHandle_t > m_shadowsToDestroy;
-
-	int m_nPrevFrameCount;
-
-	// These members maintain current state of depth texturing (size and global active state)
-	// If either changes in a frame, PreRender() will catch it and do the appropriate allocation, deallocation or reallocation
-	bool m_bDepthTextureActive;
-	int m_nDepthTextureResolution; // Assume square (height == width)
-	int m_nDepthTextureResolutionHigh; // Assume square (height == width)
-	int m_nLowResStart; // Place in the shadow render target where the low res shadows start
-
-	bool m_bDepthTexturesAllocated;
-	uint32 m_uiDepthTextureCache;
-	std::vector< CTextureReference > m_DepthTextureCache;
-	std::vector< bool > m_DepthTextureCacheLocks;
-	int	m_nMaxDepthTextureShadows;
-
-	bool m_bShadowFromWorldLights;
-	bool m_bSuppressShadowFromWorldLights;
-
-	friend class CVisibleShadowList;
-	friend class CVisibleShadowFrustumList;
-
-	CTextureReference m_downSampledNormals;
-	CTextureReference m_downSampledDepth;
-
-	void CalculateRenderTargetsAndSizes( void );
-};
+	r_shadows_gamecontrol.SetValue( bDisabled != 1 );
+}
 
 //-----------------------------------------------------------------------------
 // Singleton
 //-----------------------------------------------------------------------------
 static CClientShadowMgr s_ClientShadowMgr;
-IClientShadowMgr* g_pClientShadowMgr = &s_ClientShadowMgr;
+CClientShadowMgr* g_pClientShadowMgr = &s_ClientShadowMgr;
 
 //-----------------------------------------------------------------------------
 // Builds a list of potential shadows that lie within our PVS + view frustum
@@ -1095,7 +620,7 @@ struct VisibleShadowInfo_t
 	Vector					m_vecAbsCenter;
 };
 
-class CVisibleShadowList : public IClientLeafShadowEnum
+class CVisibleShadowList
 {
 public:
 
@@ -1278,7 +803,7 @@ int CVisibleShadowList::FindShadows( const CViewSetup *pView, int nLeafCount, Wo
 
 	m_ShadowsInView.clear();
 	m_BlobbyShadowsInView.clear();
-	ClientLeafSystem()->EnumerateShadowsInLeaves( nLeafCount, pLeafList, this );
+	ClientLeafSystem()->EnumerateShadowsInLeaves( nLeafCount, pLeafList, [this]( ClientShadowHandle_t h ) { EnumShadow( h ); } );
 
 	int nCount = std::ssize( m_ShadowsInView );
 	if (nCount != 0)
@@ -1315,6 +840,7 @@ CClientShadowMgr::CClientShadowMgr() :
 	m_bSuppressShadowFromWorldLights( false ),
 	m_uiDepthTextureCache( 0 )
 {
+	m_kind = GameSystemKindIds::kind_of< CClientShadowMgr >;
 
 }
 
@@ -1441,7 +967,7 @@ static void ShadowRestoreFunc( int nChangeFlags )
 //-----------------------------------------------------------------------------
 // Initialization, shutdown
 //-----------------------------------------------------------------------------
-bool CClientShadowMgr::Init() 
+bool CClientShadowMgr::Init_Impl() 
 {
 	return true;
 }
@@ -1506,7 +1032,7 @@ void CClientShadowMgr::ShutdownRenderTargets( void )
 	}
 }
 
-void CClientShadowMgr::Shutdown()
+void CClientShadowMgr::Shutdown_Impl()
 {
 	ShutdownRenderTargets();
 	m_SimpleShadow.Shutdown();
@@ -1726,7 +1252,7 @@ void CClientShadowMgr::GetShadowColor( unsigned char *r, unsigned char *g, unsig
 //-----------------------------------------------------------------------------
 // Level init... get the shadow color
 //-----------------------------------------------------------------------------
-void CClientShadowMgr::LevelInitPreEntity()
+void CClientShadowMgr::LevelInitPreEntity_Impl()
 {
 	m_bUpdatingDirtyShadows = false;
 
@@ -1755,7 +1281,7 @@ void CClientShadowMgr::LevelInitPreEntity()
 //-----------------------------------------------------------------------------
 // Clean up all shadows
 //-----------------------------------------------------------------------------
-void CClientShadowMgr::LevelShutdownPostEntity()
+void CClientShadowMgr::LevelShutdownPostEntity_Impl()
 {
 	// Paranoid code to make sure all flashlights are deactivated.
 	// This should happen in the CBasePlayer destructor, but I'm turning everything off to release the
@@ -2309,7 +1835,7 @@ ClientShadowHandle_t CClientShadowMgr::CreateShadow( ClientEntityHandle_t entity
 		contract_assert( !pRenderable->IsShadowDirty( ) );
 		pRenderable->MarkShadowDirty( true );
 
-		CClientAlphaProperty *pAlphaProperty = static_cast<CClientAlphaProperty*>( pRenderable->GetIClientUnknown()->GetClientAlphaProperty() );
+		CClientAlphaProperty *pAlphaProperty = pRenderable->GetIClientUnknown()->GetClientAlphaProperty();
 		if ( pAlphaProperty )
 		{
 			pAlphaProperty->SetShadowHandle( shadowHandle );
@@ -2447,7 +1973,7 @@ void CClientShadowMgr::DestroyShadow( ClientShadowHandle_t handle )
 	IClientRenderable *pRenderable = ClientEntityList().GetClientRenderableFromHandle( m_Shadows[handle].m_Entity );
 	if ( pRenderable )
 	{
-		CClientAlphaProperty *pAlphaProperty = static_cast<CClientAlphaProperty*>( pRenderable->GetIClientUnknown()->GetClientAlphaProperty() );
+		CClientAlphaProperty *pAlphaProperty = pRenderable->GetIClientUnknown()->GetClientAlphaProperty();
 		if ( pAlphaProperty )
 		{
 			pAlphaProperty->SetShadowHandle( CLIENTSHADOW_INVALID_HANDLE );
@@ -2815,10 +2341,10 @@ ShadowType_t CClientShadowMgr::GetActualShadowCastType( IClientRenderable *pEnt 
 //-----------------------------------------------------------------------------
 // Adds a shadow to all leaves along a ray
 //-----------------------------------------------------------------------------
-class CShadowLeafEnum : public ISpatialLeafEnumerator
+class CShadowLeafEnum
 {
 public:
-	bool EnumerateLeaf( int leaf, intp context )
+	bool EnumerateLeaf( int leaf )
 	{
 		m_LeafList.push_back( leaf );
 		return true;
@@ -2862,7 +2388,7 @@ static void BuildShadowLeafList( CShadowLeafEnum *pEnum, const Vector& origin,
 	ray.m_IsSwept = true;
 
 	ISpatialQuery* pQuery = engine->GetBSPTreeQuery();
-	pQuery->EnumerateLeavesAlongRay( ray, pEnum, 0 );
+	pQuery->EnumerateLeavesAlongRay( ray, [pEnum]( int leaf ) { return pEnum->EnumerateLeaf( leaf ); } );
 }
 
 //-----------------------------------------------------------------------------
@@ -3796,7 +3322,7 @@ static void BuildFlashlightLeafList( CShadowLeafEnum *pEnum, const Vector &vecOr
 	Vector mins, maxs;
 	CalculateAABBFromProjectionMatrix( worldToShadow, &mins, &maxs );
 	ISpatialQuery* pQuery = engine->GetBSPTreeQuery();
-	pQuery->EnumerateLeavesInBox( mins, maxs, pEnum, 0 );
+	pQuery->EnumerateLeavesInBox( mins, maxs, [pEnum]( int leaf ) { return pEnum->EnumerateLeaf( leaf ); } );
 //	pEnum->ExtractUnconnectedLeaves( vecOrigin );
 }
 
@@ -6175,20 +5701,6 @@ void CClientShadowMgr::UpdateSplitscreenLocalPlayerShadowSkip()
 //-----------------------------------------------------------------------------
 // A material proxy that resets the base texture to use the rendered shadow
 //-----------------------------------------------------------------------------
-class CShadowProxy : public IMaterialProxy
-{
-public:
-	CShadowProxy();
-	virtual ~CShadowProxy();
-	virtual bool Init( IMaterial *pMaterial, KeyValues *pKeyValues );
-	virtual void OnBind( void *pProxyData );
-	virtual void Release( void ) { delete this; }
-	virtual IMaterial *GetMaterial();
-
-private:
-	IMaterialVar* m_BaseTextureVar;
-	IMaterialVar* m_MaxFalloffAmountVar;
-};
 
 CShadowProxy::CShadowProxy()
 : m_BaseTextureVar( nullptr ),
@@ -6196,11 +5708,11 @@ CShadowProxy::CShadowProxy()
 {
 }
 
-CShadowProxy::~CShadowProxy()
+CShadowProxy::~CShadowProxy() noexcept
 {
 }
 
-bool CShadowProxy::Init( IMaterial *pMaterial, KeyValues *pKeyValues )
+bool CShadowProxy::Init_Impl( IMaterial *pMaterial, KeyValues *pKeyValues )
 {
 	bool foundVar;
 	m_BaseTextureVar = pMaterial->FindVar( "$basetexture", &foundVar, false );
@@ -6210,7 +5722,7 @@ bool CShadowProxy::Init( IMaterial *pMaterial, KeyValues *pKeyValues )
 	return foundVar;
 }
 
-void CShadowProxy::OnBind( void *pProxyData )
+void CShadowProxy::OnBind_Impl( void *pProxyData )
 {
 	unsigned short clientShadowHandle = ( unsigned short )(intp)pProxyData&0xffff;
 	ITexture* pTex = s_ClientShadowMgr.GetShadowTexture( clientShadowHandle );
@@ -6218,35 +5730,15 @@ void CShadowProxy::OnBind( void *pProxyData )
 	m_MaxFalloffAmountVar->SetFloatValue( MAX_FALLOFF_AMOUNT );
 }
 
-IMaterial *CShadowProxy::GetMaterial()
+IMaterial *CShadowProxy::GetMaterial_Impl()
 {
 	return m_BaseTextureVar->GetOwningMaterial();
 }
 
-EXPOSE_MATERIAL_PROXY( CShadowProxy, Shadow );
 
 //-----------------------------------------------------------------------------
 // A material proxy that resets the base texture to use the rendered shadow
 //-----------------------------------------------------------------------------
-class CShadowModelProxy : public IMaterialProxy
-{
-public:
-	CShadowModelProxy();
-	virtual ~CShadowModelProxy();
-	virtual bool Init( IMaterial *pMaterial, KeyValues *pKeyValues );
-	virtual void OnBind( void *pProxyData );
-	virtual void Release( void ) { delete this; }
-	virtual IMaterial *GetMaterial();
-
-private:
-	IMaterialVar* m_BaseTextureVar;
-	IMaterialVar* m_BaseTextureOffsetVar;
-	IMaterialVar* m_BaseTextureScaleVar;
-	IMaterialVar* m_BaseTextureMatrixVar;
-	IMaterialVar* m_FalloffOffsetVar;
-	IMaterialVar* m_FalloffDistanceVar;
-	IMaterialVar* m_FalloffAmountVar;
-};
 
 CShadowModelProxy::CShadowModelProxy()
 {
@@ -6259,11 +5751,11 @@ CShadowModelProxy::CShadowModelProxy()
 	m_FalloffAmountVar = nullptr;
 }
 
-CShadowModelProxy::~CShadowModelProxy()
+CShadowModelProxy::~CShadowModelProxy() noexcept
 {
 }
 
-bool CShadowModelProxy::Init( IMaterial *pMaterial, KeyValues *pKeyValues )
+bool CShadowModelProxy::Init_Impl( IMaterial *pMaterial, KeyValues *pKeyValues )
 {
 	bool foundVar;
 	m_BaseTextureVar = pMaterial->FindVar( "$basetexture", &foundVar, false );
@@ -6288,7 +5780,7 @@ bool CShadowModelProxy::Init( IMaterial *pMaterial, KeyValues *pKeyValues )
 	return foundVar;
 }
 
-void CShadowModelProxy::OnBind( void *pProxyData )
+void CShadowModelProxy::OnBind_Impl( void *pProxyData )
 {
 	unsigned short clientShadowHandle = ( unsigned short )((intp)pProxyData&0xffff);
 	ITexture* pTex = s_ClientShadowMgr.GetShadowTexture( clientShadowHandle );
@@ -6303,9 +5795,8 @@ void CShadowModelProxy::OnBind( void *pProxyData )
 	m_FalloffAmountVar->SetFloatValue( info.m_FalloffAmount );
 }
 
-IMaterial *CShadowModelProxy::GetMaterial()
+IMaterial *CShadowModelProxy::GetMaterial_Impl()
 {
 	return m_BaseTextureVar->GetOwningMaterial();
 }
 
-EXPOSE_MATERIAL_PROXY( CShadowModelProxy, ShadowModel );

@@ -12,7 +12,6 @@ import ks.math.compressed_vector;
 import ks.math.ssequaternion;
 import ks.math.vector;
 import ks.platform;
-import ks.simd;
 import ks.tier1.byte_reader;
 import ks.tier1.byte_writer;
 import ks.tier1.convar;
@@ -27,6 +26,7 @@ import ks.tier1.text_writer;
 import ks.tier1.timeutils;
 import ks.tier1.uniqueid;
 #include "materialsystem/imesh.h"
+#include "modelloader.h"
 #include "materialsystem/imaterial.h"
 #include "materialsystem/imaterialvar.h"
 #include "materialsystem/imaterialsystemhardwareconfig.h"
@@ -57,6 +57,7 @@ import ks.tier1.uniqueid;
 #include "materialsystem/itexture.h"
 #include "view.h"
 import std;
+import std.compat;
 #include "tier2/fileutils.h"
 #include "icliententity.h"
 #include "gl_drawlights.h"
@@ -93,7 +94,7 @@ static IVTex* VTex_Load( CSysModule** pModule )
 		CreateInterfaceFn factory = Sys_GetFactory( *pModule );
 		if ( factory )
 		{
-			pIVTex = ( IVTex * )factory( IVTEX_VERSION_STRING, nullptr );
+			pIVTex = IVTex::Wrap( factory( IVTEX_VERSION_STRING, nullptr ) );
 		}
 	}
 
@@ -308,12 +309,13 @@ static void TakeCubemapSnapshot( const Vector &origin, const char *pFileNameBase
 
 
 //-----------------------------------------------------------------------------
-// Interface factory for VTex
+// Interface factory for VTex. The vtex module asks for the file system by this
+// name (its external interface).
 //-----------------------------------------------------------------------------
 void* CubemapsFSFactory( const char *pName, int *pReturnCode )
 {
-
-	if ( V_stricmp( pName, FILESYSTEM_INTERFACE_VERSION ) == 0 )
+	constexpr const char *VTEX_FILESYSTEM_NAME = "VFileSystem017";
+	if ( V_stricmp( pName, VTEX_FILESYSTEM_NAME ) == 0 )
 		return g_pFileSystem;
 
 	return nullptr;
@@ -1162,7 +1164,7 @@ void R_BuildCubemapSamples( int numIterations )
 			CreateInterfaceFn factory = Sys_GetFactory( pModule );
 			if ( factory )
 			{
-				iBSPPack = ( IBSPPack * )factory( IBSPPACK_VERSION_STRING, nullptr );
+				iBSPPack = IBSPPack::Wrap( factory( IBSPPACK_VERSION_STRING, nullptr ) );
 			}
 		}
 		if( !iBSPPack )

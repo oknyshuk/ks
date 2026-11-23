@@ -10,7 +10,7 @@ import ks.math.bumpvects;
 import ks.math.mathlib;
 import ks.math.ssemath;
 
-#if defined( NV3X ) || defined( _PS3 )
+#if defined( NV3X )
 #	define HALF half
 #	define HALF2 half2
 #	define HALF3 half3

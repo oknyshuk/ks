@@ -6,7 +6,6 @@ import std;
 import ks.core.threadtools;
 import ks.core.types;
 import ks.platform;
-import ks.simd;
 import ks.tier1.iappsystem;
 import ks.tier1.createinterface;
 import ks.tier1.interfaces;
@@ -158,26 +157,41 @@ typedef void (*ShaderModeChangeCallbackFunc_t)( void );
 
 class IShaderDevice;
 
+// Callbacks bound to the derived object's non-virtual DeviceLost/DeviceReset/ScreenSizeChanged.
+// Construct with IShaderDeviceDependentObject( this ) from the derived class; it must not be
+// copied or moved (the callbacks refer to the object).
 class IShaderDeviceDependentObject
 {
 public:
-	virtual void DeviceLost( void ) = 0;
-	virtual void DeviceReset( void *pDevice, void *pPresentParameters, void *pHWnd ) = 0;
-	virtual void ScreenSizeChanged( int width, int height ) = 0;
+	template <class T>
+	explicit IShaderDeviceDependentObject( T *self ) :
+		DeviceLost( std::cw<&T::DeviceLost>, *self ),
+		DeviceReset( std::cw<&T::DeviceReset>, *self ),
+		ScreenSizeChanged( std::cw<&T::ScreenSizeChanged>, *self )
+	{
+	}
+	IShaderDeviceDependentObject( const IShaderDeviceDependentObject & ) = delete;
+	IShaderDeviceDependentObject &operator=( const IShaderDeviceDependentObject & ) = delete;
+
+	std::function_ref<void( void )> DeviceLost;
+	std::function_ref<void( void *pDevice, void *pPresentParameters, void *pHWnd )> DeviceReset;
+	std::function_ref<void( int width, int height )> ScreenSizeChanged;
 };
 
 
 //-----------------------------------------------------------------------------
 // Methods related to discovering and selecting devices
 //-----------------------------------------------------------------------------
-inline constexpr const char *SHADER_DEVICE_MGR_INTERFACE_VERSION = "ShaderDeviceMgr001";
 class IShaderDeviceMgr
 {
+protected:
+	// Only the backend object of this program derives from it (and its members downcast to that object).
+	IShaderDeviceMgr() = default;
+
 public:
 	// Connection and lifetime
-	bool Connect( CreateInterfaceFn factory );
+	bool Connect();
 	void Disconnect();
-	void *QueryInterface( const char *pInterfaceName );
 	InitReturnVal_t Init();
 	void Shutdown();
 
@@ -206,7 +220,7 @@ public:
 	// Use the returned factory to get at an IShaderDevice and an IShaderRender
 	// and any other interfaces we decide to create.
 	// A returned factory of NULL indicates the mode was not set properly.
-	CreateInterfaceFn SetMode( void *hWnd, int nAdapter, const ShaderDeviceInfo_t& mode );
+	bool SetMode( void *hWnd, int nAdapter, const ShaderDeviceInfo_t& mode );
 
 	// Installs a callback to get called 
 	void AddModeChangeCallback( ShaderModeChangeCallbackFunc_t func );
@@ -222,9 +236,12 @@ public:
 //-----------------------------------------------------------------------------
 // Methods related to control of the device
 //-----------------------------------------------------------------------------
-inline constexpr const char *SHADER_DEVICE_INTERFACE_VERSION = "ShaderDevice001";
 class IShaderDevice
 {
+protected:
+	// Only the backend object of this program derives from it (and its members downcast to that object).
+	IShaderDevice() = default;
+
 public:
 	// Releases/reloads resources when other apps want some memory
 	void ReleaseResources( bool bReleaseManagedResources = true );

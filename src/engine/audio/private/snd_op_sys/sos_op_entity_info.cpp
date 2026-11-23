@@ -11,7 +11,6 @@ import ks.math.compressed_vector;
 import ks.math.mathlib;
 import ks.math.vector;
 import ks.platform;
-import ks.simd;
 import ks.tier1.keyvalues;
 #include "sound.h"
 #include "soundservice.h"
@@ -26,6 +25,7 @@ import ks.tier1.keyvalues;
 
 #include "sos_op.h"
 #include "sos_op_entity_info.h"
+#include "sos_op_kinds.h"
 #include "icliententitylist.h"
 #include "icliententity.h"
 
@@ -62,7 +62,7 @@ SOS_REGISTER_INPUT_FLOAT( CSosOperatorEntityInfo, m_flInputEntityIndex, SO_SINGL
 SOS_END_OPERATOR_CONSTRUCTOR( CSosOperatorEntityInfo, "game_entity_info"  )
 
 
-void CSosOperatorEntityInfo::SetDefaults( void *pVoidMem ) const
+void CSosOperatorEntityInfo::SetDefaults_Impl( void *pVoidMem ) const
 {
 	CSosOperatorEntityInfo_t *pStructMem = (CSosOperatorEntityInfo_t *)pVoidMem;
 
@@ -87,7 +87,7 @@ void CSosOperatorEntityInfo::SetDefaults( void *pVoidMem ) const
 	pStructMem->m_flPrevTime = g_pSoundServices->GetHostTime();
 }
 
-void CSosOperatorEntityInfo::Execute( void *pVoidMem, channel_t *pChannel, CScratchPad *pScratchPad, CSosOperatorStack *pStack, int nOpIndex ) const
+void CSosOperatorEntityInfo::Execute_Impl( void *pVoidMem, channel_t *pChannel, CScratchPad *pScratchPad, CSosOperatorStack *pStack, int nOpIndex ) const
 {
 #ifndef DEDICATED
 	CSosOperatorEntityInfo_t *pStructMem = (CSosOperatorEntityInfo_t *)pVoidMem;
@@ -166,17 +166,17 @@ void CSosOperatorEntityInfo::Execute( void *pVoidMem, channel_t *pChannel, CScra
 
 
 
-void CSosOperatorEntityInfo::Print( void *pVoidMem, CSosOperatorStack *pStack, int nOpIndex, int nLevel ) const
+void CSosOperatorEntityInfo::Print_Impl( void *pVoidMem, CSosOperatorStack *pStack, int nOpIndex, int nLevel ) const
 {
 //	CSosOperatorEntityInfo_t *pStructMem = (CSosOperatorEntityInfo_t *)pVoidMem;
 	PrintBaseParams( pVoidMem, pStack, nOpIndex, nLevel );
 }
 
-void CSosOperatorEntityInfo::OpHelp( ) const
+void CSosOperatorEntityInfo::OpHelp_Impl( ) const
 {
 }
 
-void CSosOperatorEntityInfo::ParseKV( CSosOperatorStack *pStack, void *pVoidMem, KeyValues *pOpKeys ) const
+void CSosOperatorEntityInfo::ParseKV_Impl( CSosOperatorStack *pStack, void *pVoidMem, KeyValues *pOpKeys ) const
 {
 	CSosOperatorEntityInfo_t *pStructMem = (CSosOperatorEntityInfo_t *)pVoidMem;
 

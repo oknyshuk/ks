@@ -7,7 +7,6 @@ import std;
 import ks.core.types;
 import ks.core.vprof;
 import ks.platform;
-import ks.simd;
 import ks.tier1.checksum_crc;
 
 

@@ -4,7 +4,6 @@
 module;
 #include "client_class.h"
 #include "edict.h"
-#include "particlemgr.h"
 #include "predictable_entity.h"
 #include "reflect_predmap.h"
 #include "reflect_recvtable.h"
@@ -12,22 +11,42 @@ module;
 #include "reflect_annotations.h"
 module ks.client;
 
+
+import :entity_kinds;
 import ks.math.compressed_vector;
 import ks.math.mathlib;
 import ks.math.vector;
 import ks.platform;
-import ks.simd;
 import ks.tier1.reflect_wirevar;
-import :props;
-import :util;
-import :baseanimatedtextureproxy;
-import :iinput;
-import :baseentity;
-import :particlemgr;
+import :animating;
+import :brush;
+import :clientmode;
+import :combat_character;
+import :core_types;
+import :cstrike15.gamerules;
+import :cstrike15.hud;
+import :cstrike15.player;
+import :cstrike15.stats;
+import :cstrike15.weapons;
+import :effects;
+import :entity;
+import :entity_core;
+import :entity_handle;
+import :entity_list;
+import :env_lighting;
+import :flex;
+import :game_system;
+import :gamerules;
+import :hud_core;
+import :particles;
+import :player;
+import :reflect_fields;
+import :render;
+import :shared_defs;
+import :vscript_glue;
+import :weapon_info;
 import :precache;
-import :noopanimcontroller;
 import ks.game.shareddefs;
-import :sharedvar;
 import :achievements_and_stats_interface;
 import ks.game.mapentities_shared;
 
@@ -44,23 +63,21 @@ IMPLEMENT_REFLECT_TABLE( CBaseParticleEntity, DT_BaseParticleEntity );
 
 IMPLEMENT_REFLECT_PREDMAP( CBaseParticleEntity );
 
-REGISTER_EFFECT( CBaseParticleEntity );
-
 CBaseParticleEntity::CBaseParticleEntity( void )
 {
 	m_bSimulate = true;
 	m_nToolParticleEffectId = TOOLPARTICLESYSTEMID_INVALID;
 }
 
-CBaseParticleEntity::~CBaseParticleEntity( void )
+CBaseParticleEntity::~CBaseParticleEntity() noexcept
 {
 }
 
-void CBaseParticleEntity::Activate()
+void CBaseParticleEntity::Activate_Impl()
 {
 }	
 
-void CBaseParticleEntity::Think()
+void CBaseParticleEntity::Think_Impl()
 {
 	Remove( );
 }
@@ -79,20 +96,20 @@ void CBaseParticleEntity::SetLifetime(float lifetime)
 		SetNextThink( gpGlobals->curtime + lifetime );
 }
 
-const Vector &CBaseParticleEntity::GetSortOrigin()
+const Vector &CBaseParticleEntity::GetSortOrigin_Impl()
 {
 	// By default, we do the cheaper behavior of getting the root parent's abs origin, so we don't have to
 	// setup any bones along the way. If this screws anything up, we can always make it an option.
 	return GetRootMoveParent()->GetAbsOrigin();
 }
 
-void CBaseParticleEntity::SimulateParticles( CParticleSimulateIterator *pIterator )
+void CBaseParticleEntity::SimulateParticles_Impl( CParticleSimulateIterator *pIterator )
 {
 	// If you derive from CBaseParticleEntity, you must implement simulation and rendering.
 	contract_assert( false );
 }
 
-void CBaseParticleEntity::RenderParticles( CParticleRenderIterator *pIterator )
+void CBaseParticleEntity::RenderParticles_Impl( CParticleRenderIterator *pIterator )
 {
 	// If you derive from CBaseParticleEntity, you must implement simulation and rendering.
 	contract_assert( false );

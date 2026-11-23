@@ -2,7 +2,6 @@
 // Copyright (c) 1996-2005 Valve Corporation
 
 import ks.platform;
-import ks.simd;
 import ks.tier1.convar;
 import ks.tier1.iconvar;
 #include "BaseVSShader.h"
@@ -17,6 +16,7 @@ import std;
 	#include "unlitgeneric_vs30.inc"
 
 #include "cloak_blended_pass_helper.h"
+#include "shader_classes.h"
 
 static ConVar mat_displacementmap( "mat_displacementmap", "1", FCVAR_MATERIAL_SYSTEM_THREAD | FCVAR_CHEAT );
 
@@ -43,14 +43,14 @@ BEGIN_VS_SHADER( Modulate_DX9,
 	}
 
 	// Cloak Pass
-	void SetupVarsCloakBlendedPass( CloakBlendedPassVars_t &info )
+	void CShader::SetupVarsCloakBlendedPass( CloakBlendedPassVars_t &info )
 	{
 		info.m_nCloakFactor = CLOAKFACTOR;
 		info.m_nCloakColorTint = CLOAKCOLORTINT;
 		info.m_nRefractAmount = REFRACTAMOUNT;
 	}
 
-	bool NeedsPowerOfTwoFrameBufferTexture( IMaterialVar **params, bool bCheckSpecificToThisFrame ) const 
+	bool CShader::NeedsPowerOfTwoFrameBufferTexture_Impl( IMaterialVar **params, bool bCheckSpecificToThisFrame ) const 
 	{ 
 		if ( params[CLOAKPASSENABLED]->GetIntValue() ) // If material supports cloaking
 		{
@@ -65,7 +65,7 @@ BEGIN_VS_SHADER( Modulate_DX9,
 		return IS_FLAG2_SET( MATERIAL_VAR2_NEEDS_POWER_OF_TWO_FRAME_BUFFER_TEXTURE ); 
 	}
 
-	bool IsTranslucent( IMaterialVar **params ) const
+	bool CShader::IsTranslucent_Impl( IMaterialVar **params ) const
 	{
 		if ( params[CLOAKPASSENABLED]->GetIntValue() ) // If material supports cloaking
 		{

@@ -11,7 +11,6 @@ import ks.core.vprof;
 import ks.core.wchartypes;
 import ks.math.compressed_vector;
 import ks.platform;
-import ks.simd;
 import ks.tier1.convar;
 import ks.tier1.intern_pool;
 import ks.tier1.string_ops;
@@ -353,21 +352,35 @@ namespace ResponseRules
 
 
 
+	// A non-owning handle to an optional response filter: any object with
+	//	bool IsValidResponse( ResponseType_t type, const char *pszValue );
 	class IResponseFilter
 	{
 	public:
-		virtual bool IsValidResponse( ResponseType_t type, const char *pszValue ) = 0;
+		IResponseFilter() = default;
+		IResponseFilter( std::nullptr_t ) {}
+
+		template < class T >
+			requires ( !std::is_same_v< std::remove_cv_t< T >, IResponseFilter > )
+		IResponseFilter( T *pFilter )
+		{
+			if ( !pFilter )
+				return;
+			m_pFilter = pFilter;
+			m_pfnIsValidResponse = []( void *p, ResponseType_t type, const char *pszValue ) -> bool { return static_cast< T * >( p )->IsValidResponse( type, pszValue ); };
+		}
+
+		explicit operator bool() const { return m_pFilter != nullptr; }
+
+		bool IsValidResponse( ResponseType_t type, const char *pszValue ) const { return m_pfnIsValidResponse( m_pFilter, type, pszValue ); }
+
+	private:
+		void *m_pFilter = nullptr;
+		bool ( *m_pfnIsValidResponse )( void *, ResponseType_t, const char * ) = nullptr;
 	};
 
-	class IResponseSystem
-	{
-	public:
-		virtual ~IResponseSystem() {}
-
-		virtual bool FindBestResponse( const CriteriaSet& set, CRR_Response& response, IResponseFilter *pFilter = nullptr ) = 0;
-		virtual void GetAllResponses( std::vector< CRR_Response > *pResponses ) = 0;
-		virtual void PrecacheResponses( bool bEnable ) = 0;
-	};
+	// The response system has one implementation (response_system.h).
+	using IResponseSystem = CResponseSystem;
 
 
 

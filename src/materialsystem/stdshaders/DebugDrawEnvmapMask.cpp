@@ -5,6 +5,7 @@
 #include "debugdrawenvmapmask_vs20.inc"
 #include "debugdrawenvmapmask_ps20.inc"
 #include "debugdrawenvmapmask_ps20b.inc"
+#include "shader_classes.h"
 
 BEGIN_VS_SHADER_FLAGS( DebugDrawEnvmapMask, "Help for DebugDrawEnvmapMask", SHADER_NOT_EDITABLE )
 			  

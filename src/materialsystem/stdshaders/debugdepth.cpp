@@ -3,7 +3,6 @@
 
 import ks.math.vector4d;
 import ks.platform;
-import ks.simd;
 import ks.tier1.convar;
 import ks.tier1.iconvar;
 #include "shaderlib/cshader.h"
@@ -11,6 +10,7 @@ import std;
 #include "debugdrawdepth_vs20.inc"
 #include "debugdrawdepth_ps20.inc"
 #include "debugdrawdepth_ps20b.inc"
+#include "shader_classes.h"
 
 static ConVar mat_debugdepthmode( "mat_debugdepthmode", "0", FCVAR_MATERIAL_SYSTEM_THREAD );
 static ConVar mat_debugdepthval( "mat_debugdepthval", "128.0f", FCVAR_MATERIAL_SYSTEM_THREAD );

@@ -9,7 +9,6 @@ import ks.core.platform;
 import ks.core.vprof;
 import ks.core.wchartypes;
 import ks.platform;
-import ks.simd;
 import ks.tier1.interfaces;
 import ks.tier1.strtools;
 #include "locald3dtypes.h"
@@ -28,10 +27,10 @@ import ks.tier1.strtools;
 import std;
 #include "materialsystem/imesh.h"
 
-static constexpr auto kTextureGroupStaticIndexBufferFrame = ks::Concat( "TexGroup_frame_", TEXTURE_GROUP_STATIC_INDEX_BUFFER );
-static constexpr auto kTextureGroupStaticIndexBufferGlobal = ks::Concat( "TexGroup_global_", TEXTURE_GROUP_STATIC_INDEX_BUFFER );
-static constexpr auto kTextureGroupDynamicIndexBufferD3D = ks::Concat( "D3D: ", TEXTURE_GROUP_DYNAMIC_INDEX_BUFFER );
-static constexpr auto kTextureGroupStaticIndexBufferD3D = ks::Concat( "D3D: ", TEXTURE_GROUP_STATIC_INDEX_BUFFER );
+inline constexpr auto kTextureGroupStaticIndexBufferFrame = ks::Concat( "TexGroup_frame_", TEXTURE_GROUP_STATIC_INDEX_BUFFER );
+inline constexpr auto kTextureGroupStaticIndexBufferGlobal = ks::Concat( "TexGroup_global_", TEXTURE_GROUP_STATIC_INDEX_BUFFER );
+inline constexpr auto kTextureGroupDynamicIndexBufferD3D = ks::Concat( "D3D: ", TEXTURE_GROUP_DYNAMIC_INDEX_BUFFER );
+inline constexpr auto kTextureGroupStaticIndexBufferD3D = ks::Concat( "D3D: ", TEXTURE_GROUP_STATIC_INDEX_BUFFER );
 
 // Helper function to unbind an index buffer
 void Unbind( IDirect3DIndexBuffer9 *pIndexBuffer );
@@ -234,7 +233,7 @@ inline CIndexBuffer::CIndexBuffer( D3DDeviceWrapper *pD3D, int count,
 }
 
 
-void CIndexBuffer::Create( D3DDeviceWrapper *pD3D )
+inline void CIndexBuffer::Create( D3DDeviceWrapper *pD3D )
 {
 	D3DINDEXBUFFER_DESC desc;
 	std::memset( &desc, 0x00, sizeof( desc ) );

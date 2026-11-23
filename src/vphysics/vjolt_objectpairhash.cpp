@@ -2,17 +2,17 @@
 // Copyright 2022 Joshua Ashton and Josh Dowell (Slartibarty)
 
 
+#include "vjolt_jolt.h"
 import std;
 import ks.core.basetypes;
 import ks.platform;
-import ks.simd;
 #include "vphysics/object_hash.h"
 
-#include "vjolt_objectpairhash.h"
+#include "vphysics/object_hash.h"
 
 //-------------------------------------------------------------------------------------------------
 
-const JoltPhysicsObjectPairHash::Neighbours *JoltPhysicsObjectPairHash::Find( void *pObject ) const
+const IPhysicsObjectPairHash::Neighbours *IPhysicsObjectPairHash::Find( void *pObject ) const
 {
 	const auto it = m_Pairs.find( pObject );
 	return it != m_Pairs.end() ? &it->second : nullptr;
@@ -20,13 +20,13 @@ const JoltPhysicsObjectPairHash::Neighbours *JoltPhysicsObjectPairHash::Find( vo
 
 //-------------------------------------------------------------------------------------------------
 
-void JoltPhysicsObjectPairHash::AddObjectPair( void *pObject0, void *pObject1 )
+void IPhysicsObjectPairHash::AddObjectPair( void *pObject0, void *pObject1 )
 {
 	m_Pairs[ pObject0 ].insert( pObject1 );
 	m_Pairs[ pObject1 ].insert( pObject0 );
 }
 
-void JoltPhysicsObjectPairHash::RemoveObjectPair( void *pObject0, void *pObject1 )
+void IPhysicsObjectPairHash::RemoveObjectPair( void *pObject0, void *pObject1 )
 {
 	// Drop objects that lose their last pair, so IsObjectInHash stays a plain lookup.
 	for ( auto [ pFrom, pTo ] : { std::pair{ pObject0, pObject1 }, std::pair{ pObject1, pObject0 } } )
@@ -37,13 +37,13 @@ void JoltPhysicsObjectPairHash::RemoveObjectPair( void *pObject0, void *pObject1
 	}
 }
 
-bool JoltPhysicsObjectPairHash::IsObjectPairInHash( void *pObject0, void *pObject1 )
+bool IPhysicsObjectPairHash::IsObjectPairInHash( void *pObject0, void *pObject1 )
 {
 	const Neighbours *pNeighbours = Find( pObject0 );
 	return pNeighbours && pNeighbours->contains( pObject1 );
 }
 
-void JoltPhysicsObjectPairHash::RemoveAllPairsForObject( void *pObject0 )
+void IPhysicsObjectPairHash::RemoveAllPairsForObject( void *pObject0 )
 {
 	const auto it = m_Pairs.find( pObject0 );
 	if ( it == m_Pairs.end() )
@@ -58,20 +58,20 @@ void JoltPhysicsObjectPairHash::RemoveAllPairsForObject( void *pObject0 )
 		RemoveObjectPair( pObject0, pOther );
 }
 
-bool JoltPhysicsObjectPairHash::IsObjectInHash( void *pObject0 )
+bool IPhysicsObjectPairHash::IsObjectInHash( void *pObject0 )
 {
 	return Find( pObject0 ) != nullptr;
 }
 
 //-------------------------------------------------------------------------------------------------
 
-int JoltPhysicsObjectPairHash::GetPairCountForObject( void *pObject0 )
+int IPhysicsObjectPairHash::GetPairCountForObject( void *pObject0 )
 {
 	const Neighbours *pNeighbours = Find( pObject0 );
 	return pNeighbours ? int( pNeighbours->size() ) : 0;
 }
 
-int JoltPhysicsObjectPairHash::GetPairListForObject( void *pObject0, int nMaxCount, void **ppObjectList )
+int IPhysicsObjectPairHash::GetPairListForObject( void *pObject0, int nMaxCount, void **ppObjectList )
 {
 	const Neighbours *pNeighbours = Find( pObject0 );
 	if ( !pNeighbours )
@@ -83,4 +83,3 @@ int JoltPhysicsObjectPairHash::GetPairListForObject( void *pObject0, int nMaxCou
 }
 
 //-------------------------------------------------------------------------------------------------
-#include "facade/iphysicsobjectpairhash.inl"

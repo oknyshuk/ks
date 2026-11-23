@@ -11,7 +11,6 @@ import ks.core.tslist;
 import ks.core.types;
 import ks.core.vprof;
 import ks.platform;
-import ks.simd;
 export import ks.tier1.null_mutex;
 
 export extern "C++" {

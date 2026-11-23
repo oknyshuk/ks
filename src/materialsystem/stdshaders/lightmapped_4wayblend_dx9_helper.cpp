@@ -8,11 +8,11 @@ import ks.core.dbg;
 import ks.core.platform;
 import ks.core.types;
 import ks.platform;
-import ks.simd;
 import ks.tier1.convar;
 import ks.tier1.iconvar;
 import ks.tier1.interfaces;
 #include "lightmapped_4wayblend_dx9_helper.h"
+#include "shader_context_kinds.h"
 #include "BaseVSShader.h"
 #include "shaderlib/commandbuilder.h"
 import std;
@@ -232,7 +232,7 @@ void InitLightmapped_4WayBlend_DX9( CBaseVSShader *pShader, IMaterialVar** param
 
 		if ( nDetailBlendMode != DETAIL_BLEND_MODE_RGB_EQUALS_BASE_x_DETAILx2 && nDetailBlendMode != DETAIL_BLEND_MODE_MOD2X_SELECT_TWO_PATTERNS && nDetailBlendMode != DETAIL_BLEND_MODE_NONE )
 		{
-			Msg( "Invalid DetailBlendMode in %s, %d not supported!", pShader->GetName(), nDetailBlendMode );
+			Msg( "Invalid DetailBlendMode in %s, %d not supported!", "Lightmapped_4WayBlend", nDetailBlendMode );
 		}
 
 		if ( nDetailBlendMode != DETAIL_BLEND_MODE_NONE )
@@ -647,7 +647,7 @@ void DrawLightmapped_4WayBlend_DX9( CBaseVSShader *pShader, IMaterialVar** param
 			}
 			pContextData->m_SemiStaticCmdsOut.SetEnvMapTintPixelShaderDynamicState( 0, info.m_nEnvmapTint );
 			
-			float bumpblendfactors[ 3 ];
+			float bumpblendfactors[ 4 ] = {};
 			bumpblendfactors[ 0 ] = clamp( GetFloatParam( info.m_nTexture2BumpBlendFactor, params, 1.0f ), 0.0f, 1.0f );
 			bumpblendfactors[ 1 ] = clamp( GetFloatParam( info.m_nTexture3BumpBlendFactor, params, 1.0f ), 0.0f, 1.0f );
 			bumpblendfactors[ 2 ] = clamp( GetFloatParam( info.m_nTexture4BumpBlendFactor, params, 1.0f ), 0.0f, 1.0f );
@@ -714,7 +714,7 @@ void DrawLightmapped_4WayBlend_DX9( CBaseVSShader *pShader, IMaterialVar** param
 			}
 			pContextData->m_SemiStaticCmdsOut.SetPixelShaderConstant( 17, uvScales );
 
-			float lumblends[ 3 ];
+			float lumblends[ 4 ] = {};
 			lumblends[ 0 ] = clamp( GetFloatParam( info.m_nLumBlendFactor2, params, 1.0f ), 0.0f, 1.0f );
 			lumblends[ 1 ] = clamp( GetFloatParam( info.m_nLumBlendFactor3, params, 1.0f ), 0.0f, 1.0f );
 			lumblends[ 2 ] = clamp( GetFloatParam( info.m_nLumBlendFactor4, params, 1.0f ), 0.0f, 1.0f );
@@ -1109,4 +1109,9 @@ void DrawLightmapped_4WayBlend_DX9_FastPath( int *dynVSIdx, int *dynPSIdx, CBase
 
 	*dynVSIdx = _vshIndex.GetIndex();
 	*dynPSIdx = _pshIndex.GetIndex();
+}
+
+CLightmapped_4WayBlend_DX9_Context::CLightmapped_4WayBlend_DX9_Context() : CBasePerMaterialContextData( ShaderContextKinds::kind_of< CLightmapped_4WayBlend_DX9_Context > )
+{
+	m_pStaticCmds = nullptr;
 }

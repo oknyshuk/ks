@@ -35,17 +35,6 @@ inline constexpr auto PROTOCOL_LASTVALID = 0x02; // Last valid protocol
 inline constexpr auto CONNECTIONLESS_HEADER = 0xFFFFFFFF; // all OOB packet start with this sequence
 inline constexpr auto AUTH_KEYSIZE = 2048; // max size needed to contain an authentication key (both server and client)
 
-// each channel packet has 1 byte of FLAG bits
-inline constexpr auto PACKET_FLAG_RELIABLE = (1<<0); // packet contains subchannel stream data
-inline constexpr auto PACKET_FLAG_COMPRESSED = (1<<1); // packet is compressed
-inline constexpr auto PACKET_FLAG_ENCRYPTED = (1<<2); // packet is encrypted
-inline constexpr auto PACKET_FLAG_SPLIT = (1<<3); // packet is split
-inline constexpr auto PACKET_FLAG_CHOKED = (1<<4); // packet was choked by sender
-
-// NOTE:  Bits 5, 6, and 7 are used to specify the # of padding bits at the end of the packet!!!
-#define ENCODE_PAD_BITS( x ) ( ( x << 5 ) & 0xff )
-#define DECODE_PAD_BITS( x ) ( ( x >> 5 ) & 0xff )
-
 //
 // client to server
 //

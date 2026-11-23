@@ -2,7 +2,6 @@
 // Copyright (c) 1996-2009 Valve Corporation
 
 module;
-#include <stdlib.h>
 #include "eiface.h"
 #include "networkvar.h"
 #include "reflect.h"
@@ -12,15 +11,11 @@ module;
 #include "vphysics_interface.h"
 #include "baseentity.h"
 #include "enginecallback.h"
-#include "entity_dispatch.h"
-#include "entity_dispatch_list.h"
-#include "entity_kinds_dump.h"
 #include "reflect_datamap.h"
 #include "reflect_sendtable.h"
 #include "util.h"
 #include "gametypes.h"
 #include "igameevents.h"
-#include "gamerules_register.h"
 module ks.server;
 
 import ks.core.basetypes;
@@ -31,25 +26,43 @@ import ks.math.mathlib;
 import ks.math.vector;
 import ks.math.vmatrix;
 import ks.platform;
-import ks.simd;
 import ks.tier1.interfaces;
 import ks.tier1.reflect_wirevar;
 import ks.tier1.strtools;
-import :fish;
-import :sharedvar;
-import :vscript;
-import :baseentity;
+import :shared_defs;
+import :game_system;
+import :entity_handle;
+import :entity_io;
+import :physics;
+import :animating;
+import :flex;
+import :combat_character;
+import :breakable;
+import :brush;
+import :env;
+import :effects;
+import :tempent;
+import :logic;
 import :player;
-import :entity_dispatch;
-import :entity_kind;
-import :nav_4;
-import :entity_2;
+import :gamerules;
+import :nav;
+import :entity;
+import :sharedvar;
+import :triggers;
+import :sound;
+import :vscript_glue;
+import :weapon_info;
+import :entity_list;
+import :props;
+import :reflect_fields;
+import :phys_objects;
 import ks.game.shareddefs;
 import :cstrike15.bot.bot;
-import :entityutil;
+import :functors;
 import ks.game.gamemovement;
 import ks.game.mapentities_shared;
 import std;
+import std.compat;
 import ks.tier1.createinterface;
 import ks.core.cmdline;
 import ks.core.platform;
@@ -59,7 +72,14 @@ import ks.tier1.iconvar;
 import ks.tier1.keyvalues;
 import ks.tier1.registry;
 import :cstrike15.bot.cs_bot;
-import :cstrike15.cs_player;
+import :cstrike15.weapons;
+import :cstrike15.gamerules;
+import :cstrike15.nav;
+import :cstrike15.player;
+import :cstrike15.stats;
+import :movie_ents;
+import :entity_kinds;
+import :gamesystem_kinds;
 
 class CBaseEntity;
 struct inputdata_t;
@@ -68,90 +88,6 @@ using namespace ::ks::reflect;
 
 // Purpose: Allows movies to be played as a VGUI screen in the world
 
-class CMovieDisplay : public CBaseEntity
-{
-	[[= ks::reflect::NetTable{ .name = "DT_MovieDisplay" } ]]
-	static constexpr bool ks_class = true;
-
-public:
-
-	DECLARE_CLASS( CMovieDisplay, CBaseEntity );
-	DECLARE_DATADESC();
-	DECLARE_SERVERCLASS();
-
-	CMovieDisplay()
-		: m_bForcePrecache( false )
-	{
-	}
-
-	virtual ~CMovieDisplay();
-
-	using BaseClass::KeyValue_Impl;
-	bool KeyValue_Impl( const char *szKeyName, const char *szValue );
-
-	int  UpdateTransmitState_Impl();
-	void SetTransmit_Impl( CCheckTransmitInfo *pInfo, bool bAlways );
-
-	void Spawn_Impl( void );
-	void Precache_Impl( void );
-	void OnRestore_Impl( void );
-
-	void	ScreenVisible( bool bVisible );
-
-	void	Disable( void );
-	void	Enable( void );
-
-	[[= ks::reflect::Input{ .name = "Disable", .type = FIELD_VOID } ]] void	InputDisable( inputdata_t &inputdata );
-	[[= ks::reflect::Input{ .name = "Enable", .type = FIELD_VOID } ]] void	InputEnable( inputdata_t &inputdata );
-
-	[[= ks::reflect::Input{ .name = "SetDisplayText", .type = FIELD_STRING } ]] void	InputSetDisplayText( inputdata_t &inputdata );
-	[[= ks::reflect::Input{ .name = "TakeOverAsMaster", .type = FIELD_VOID } ]] void	InputTakeOverAsMaster( inputdata_t &inputdata );
-
-	[[= ks::reflect::Input{ .name = "SetMovie", .type = FIELD_STRING } ]] void	InputSetMovie( inputdata_t &inputdata );
-
-	[[= ks::reflect::Input{ .name = "SetUseCustomUVs", .type = FIELD_BOOLEAN } ]] void	InputSetUseCustomUVs( inputdata_t &inputdata );
-	[[= ks::reflect::Input{ .name = "SetUMin", .type = FIELD_FLOAT } ]] void	InputSetUMin( inputdata_t &inputdata );
-	[[= ks::reflect::Input{ .name = "SetVMin", .type = FIELD_FLOAT } ]] void	InputSetVMin( inputdata_t &inputdata );
-	[[= ks::reflect::Input{ .name = "SetUMax", .type = FIELD_FLOAT } ]] void	InputSetUMax( inputdata_t &inputdata );
-	[[= ks::reflect::Input{ .name = "SetVMax", .type = FIELD_FLOAT } ]] void	InputSetVMax( inputdata_t &inputdata );	
-
-private:
-
-	// Control panel
-	void GetControlPanelInfo( int nPanelIndex, const char *&pPanelName );
-	void GetControlPanelClassName( int nPanelIndex, const char *&pPanelName );
-	void SpawnControlPanels( void );
-	void RestoreControlPanels( void );
-
-private:
-	CNetworkVar( bool, m_bEnabled, [[= ks::reflect::Net{} ]] );
-	CNetworkVar( bool, m_bLooping, [[= ks::reflect::Net{} ]] [[= ks::reflect::Key{ .name = "looping" } ]] );
-	CNetworkVar( bool, m_bStretchToFill, [[= ks::reflect::Net{} ]] [[= ks::reflect::Key{ .name = "stretch" } ]] );
-	CNetworkVar( bool, m_bForcedSlave, [[= ks::reflect::Net{} ]] [[= ks::reflect::Key{ .name = "forcedslave" } ]] );
-	[[= ks::reflect::Key{ .name = "forceprecache" } ]] bool m_bForcePrecache;
-
-	CNetworkVar( bool, m_bUseCustomUVs, [[= ks::reflect::Net{} ]] );
-	CNetworkVar( float, m_flUMin, [[= ks::reflect::Net{ .bits = 32 } ]] );
-	CNetworkVar( float, m_flUMax, [[= ks::reflect::Net{ .bits = 32 } ]] );
-	CNetworkVar( float, m_flVMin, [[= ks::reflect::Net{ .bits = 32 } ]] );
-	CNetworkVar( float, m_flVMax, [[= ks::reflect::Net{ .bits = 32 } ]] );
-
-	CNetworkString( m_szDisplayText, 128 );
-
-	// Filename of the movie to play
-	CNetworkString( m_szMovieFilename, 128, [[= ks::reflect::Net{} ]] );
-	[[= ks::reflect::Key{ .name = "moviefilename" } ]] string_t	m_strMovieFilename;
-
-	// "Group" name.  Screens of the same group name will play the same movie at the same time
-	// Effectively this lets multiple screens tune to the same "channel" in the world
-	CNetworkString( m_szGroupName, 128, [[= ks::reflect::Net{} ]] );
-	[[= ks::reflect::Key{ .name = "groupname" } ]] string_t	m_strGroupName;
-
-	[[= ks::reflect::Key{ .name = "width" } ]] int			m_iScreenWidth;
-	[[= ks::reflect::Key{ .name = "height" } ]] int			m_iScreenHeight;
-
-	bool		m_bDoFullTransmit;
-};
 
 LINK_ENTITY_TO_CLASS( vgui_movie_display, CMovieDisplay );
 
@@ -438,7 +374,7 @@ MovieExplosion* MovieExplosion::CreateMovieExplosion(const Vector &pos)
 	CBaseEntity *pEnt = CreateEntityByName(MOVIEEXPLOSION_ENTITYNAME);
 	if(pEnt)
 	{
-		MovieExplosion *pEffect = dynamic_cast<MovieExplosion*>(pEnt);
+		MovieExplosion *pEffect = entity_cast<MovieExplosion>(pEnt);
 		if(pEffect && pEffect->edict())
 		{
 			pEffect->SetLocalOrigin( pos );
@@ -557,7 +493,7 @@ extern ConVar mp_verbose_changelevel_spew;
 extern ConVar sv_kick_ban_duration;
 extern ConVar mp_autokick;
 
-REGISTER_GAMERULES_CLASS( CMultiplayRules );
+static CGameRulesRegister s_GameRulesRegister_CMultiplayRules( "CMultiplayRules", &CGameRulesRegister::Create< CMultiplayRules > );
 
 ConVar mp_match_restart_delay(
 		side_registry(), "mp_match_restart_delay", 
@@ -631,7 +567,7 @@ std::vector< std::string > CMultiplayRules::m_MapList;
 
 //=========================================================
 //=========================================================
-bool CMultiplayRules::IsMultiplayer( void )
+bool CMultiplayRules::IsMultiplayer_Impl( void )
 {
 	return true;
 }
@@ -639,7 +575,7 @@ bool CMultiplayRules::IsMultiplayer( void )
 //-----------------------------------------------------------------------------
 // Purpose: 
 //-----------------------------------------------------------------------------
-int CMultiplayRules::Damage_GetTimeBased( void )
+int CMultiplayRules::Damage_GetTimeBased_Impl( void )
 {
 	int iDamage = ( DMG_PARALYZE | DMG_NERVEGAS | DMG_POISON | DMG_RADIATION | DMG_DROWNRECOVER | DMG_ACID | DMG_SLOWBURN );
 	return iDamage;
@@ -648,7 +584,7 @@ int CMultiplayRules::Damage_GetTimeBased( void )
 //-----------------------------------------------------------------------------
 // Purpose: 
 //-----------------------------------------------------------------------------
-int	CMultiplayRules::Damage_GetShouldGibCorpse( void )
+int	CMultiplayRules::Damage_GetShouldGibCorpse_Impl( void )
 {
 	int iDamage = ( DMG_CRUSH | DMG_FALL | DMG_BLAST | DMG_SONIC | DMG_CLUB );
 	return iDamage;
@@ -657,7 +593,7 @@ int	CMultiplayRules::Damage_GetShouldGibCorpse( void )
 //-----------------------------------------------------------------------------
 // Purpose: 
 //-----------------------------------------------------------------------------
-int CMultiplayRules::Damage_GetShowOnHud( void )
+int CMultiplayRules::Damage_GetShowOnHud_Impl( void )
 {
 	int iDamage = ( DMG_POISON | DMG_ACID | DMG_DROWN | DMG_BURN | DMG_SLOWBURN | DMG_NERVEGAS | DMG_RADIATION | DMG_SHOCK );
 	return iDamage;
@@ -666,7 +602,7 @@ int CMultiplayRules::Damage_GetShowOnHud( void )
 //-----------------------------------------------------------------------------
 // Purpose: 
 //-----------------------------------------------------------------------------
-int	CMultiplayRules::Damage_GetNoPhysicsForce( void )
+int	CMultiplayRules::Damage_GetNoPhysicsForce_Impl( void )
 {
 	int iTimeBasedDamage = Damage_GetTimeBased();
 	int iDamage = ( DMG_FALL | DMG_BURN | DMG_PLASMA | DMG_DROWN | iTimeBasedDamage | DMG_CRUSH | DMG_PHYSGUN | DMG_PREVENT_PHYSICS_FORCE );
@@ -676,7 +612,7 @@ int	CMultiplayRules::Damage_GetNoPhysicsForce( void )
 //-----------------------------------------------------------------------------
 // Purpose: 
 //-----------------------------------------------------------------------------
-int	CMultiplayRules::Damage_GetShouldNotBleed( void )
+int	CMultiplayRules::Damage_GetShouldNotBleed_Impl( void )
 {
 	int iDamage = ( DMG_POISON | DMG_ACID );
 	return iDamage;
@@ -687,7 +623,7 @@ int	CMultiplayRules::Damage_GetShouldNotBleed( void )
 // Input  : iDmgType - 
 // Output : Returns true on success, false on failure.
 //-----------------------------------------------------------------------------
-bool CMultiplayRules::Damage_IsTimeBased( int iDmgType )
+bool CMultiplayRules::Damage_IsTimeBased_Impl( int iDmgType )
 {
 	// Damage types that are time-based.
 	return ( ( iDmgType & ( DMG_PARALYZE | DMG_NERVEGAS | DMG_POISON | DMG_RADIATION | DMG_DROWNRECOVER | DMG_ACID | DMG_SLOWBURN ) ) != 0 );
@@ -698,7 +634,7 @@ bool CMultiplayRules::Damage_IsTimeBased( int iDmgType )
 // Input  : iDmgType - 
 // Output : Returns true on success, false on failure.
 //-----------------------------------------------------------------------------
-bool CMultiplayRules::Damage_ShouldGibCorpse( int iDmgType )
+bool CMultiplayRules::Damage_ShouldGibCorpse_Impl( int iDmgType )
 {
 	// Damage types that gib the corpse.
 	return ( ( iDmgType & ( DMG_CRUSH | DMG_FALL | DMG_BLAST | DMG_SONIC | DMG_CLUB ) ) != 0 );
@@ -709,7 +645,7 @@ bool CMultiplayRules::Damage_ShouldGibCorpse( int iDmgType )
 // Input  : iDmgType - 
 // Output : Returns true on success, false on failure.
 //-----------------------------------------------------------------------------
-bool CMultiplayRules::Damage_ShowOnHUD( int iDmgType )
+bool CMultiplayRules::Damage_ShowOnHUD_Impl( int iDmgType )
 {
 	// Damage types that have client HUD art.
 	return ( ( iDmgType & ( DMG_POISON | DMG_ACID | DMG_DROWN | DMG_BURN | DMG_SLOWBURN | DMG_NERVEGAS | DMG_RADIATION | DMG_SHOCK ) ) != 0 );
@@ -720,7 +656,7 @@ bool CMultiplayRules::Damage_ShowOnHUD( int iDmgType )
 // Input  : iDmgType - 
 // Output : Returns true on success, false on failure.
 //-----------------------------------------------------------------------------
-bool CMultiplayRules::Damage_NoPhysicsForce( int iDmgType )
+bool CMultiplayRules::Damage_NoPhysicsForce_Impl( int iDmgType )
 {
 	// Damage types that don't have to supply a physics force & position.
 	int iTimeBasedDamage = Damage_GetTimeBased();
@@ -732,7 +668,7 @@ bool CMultiplayRules::Damage_NoPhysicsForce( int iDmgType )
 // Input  : iDmgType - 
 // Output : Returns true on success, false on failure.
 //-----------------------------------------------------------------------------
-bool CMultiplayRules::Damage_ShouldNotBleed( int iDmgType )
+bool CMultiplayRules::Damage_ShouldNotBleed_Impl( int iDmgType )
 {
 	// Damage types that don't make the player bleed.
 	return ( ( iDmgType & ( DMG_POISON | DMG_ACID ) ) != 0 );
@@ -743,6 +679,7 @@ bool CMultiplayRules::Damage_ShouldNotBleed( int iDmgType )
 //*********************************************************
 CMultiplayRules::CMultiplayRules()
 {
+	m_kind = GameSystemKinds::kind_of< CMultiplayRules >;
 	// before we exec ANY cfg files or apply any convars, go through the bspconvar whitelist and set all convars in that list to their default value
 	KeyValues::AutoDelete pKV_wl( "convars" );
 	if ( pKV_wl->LoadFromFile( g_pFullFileSystem, "bspconvar_whitelist.txt", "GAME" ) )
@@ -811,10 +748,10 @@ CMultiplayRules::CMultiplayRules()
 
 	//=========================================================
 	//=========================================================
-	void CMultiplayRules::RefreshSkillData( bool forceUpdate )
+	void CMultiplayRules::RefreshSkillData_Impl( bool forceUpdate )
 	{
 	// load all default values
-		BaseClass::RefreshSkillData( forceUpdate );
+		BaseClass::RefreshSkillData_Impl( forceUpdate );
 
 	// override some values for multiplay.
 
@@ -833,9 +770,9 @@ CMultiplayRules::CMultiplayRules()
 	//
 	//  Code placed in here is likely to NEVER be called
 	//=========================================================
-	void CMultiplayRules::Think ( void )
+	void CMultiplayRules::Think_Impl ( void )
 	{
-		BaseClass::Think();
+		BaseClass::Think_Impl();
 		
 		///// Check game rules /////
 
@@ -872,21 +809,21 @@ CMultiplayRules::CMultiplayRules()
 
 	//=========================================================
 	//=========================================================
-	bool CMultiplayRules::IsDeathmatch( void )
+	bool CMultiplayRules::IsDeathmatch_Impl( void )
 	{
 		return true;
 	}
 
 	//=========================================================
 	//=========================================================
-	bool CMultiplayRules::IsCoOp( void )
+	bool CMultiplayRules::IsCoOp_Impl( void )
 	{
 		return false;
 	}
 
 	//=========================================================
 	//=========================================================
-	bool CMultiplayRules::FShouldSwitchWeapon( CBasePlayer *pPlayer, CBaseCombatWeapon *pWeapon )
+	bool CMultiplayRules::FShouldSwitchWeapon_Impl( CBasePlayer *pPlayer, CBaseCombatWeapon *pWeapon )
 	{
 		if ( !pPlayer->Weapon_CanSwitchTo( pWeapon ) )
 		{
@@ -924,7 +861,7 @@ CMultiplayRules::CMultiplayRules()
 	// Purpose: Returns the weapon in the player's inventory that would be better than
 	//			the given weapon.
 	//-----------------------------------------------------------------------------
-	CBaseCombatWeapon *CMultiplayRules::GetNextBestWeapon( CBaseCombatCharacter *pPlayer, CBaseCombatWeapon *pCurrentWeapon )
+	CBaseCombatWeapon *CMultiplayRules::GetNextBestWeapon_Impl( CBaseCombatCharacter *pPlayer, CBaseCombatWeapon *pCurrentWeapon )
 	{
 		CBaseCombatWeapon *pCheck;
 		CBaseCombatWeapon *pBest;// this will be used in the event that we don't find a weapon in the same category.
@@ -995,7 +932,7 @@ CMultiplayRules::CMultiplayRules()
 	// Purpose: 
 	// Output : Returns true on success, false on failure.
 	//-----------------------------------------------------------------------------
-	bool CMultiplayRules::SwitchToNextBestWeapon( CBaseCombatCharacter *pPlayer, CBaseCombatWeapon *pCurrentWeapon )
+	bool CMultiplayRules::SwitchToNextBestWeapon_Impl( CBaseCombatCharacter *pPlayer, CBaseCombatWeapon *pCurrentWeapon )
 	{
 		CBaseCombatWeapon *pWeapon = GetNextBestWeapon( pPlayer, pCurrentWeapon );
 
@@ -1007,7 +944,7 @@ CMultiplayRules::CMultiplayRules()
 
 	//=========================================================
 	//=========================================================
-	bool CMultiplayRules::ClientConnected( edict_t *pEntity, const char *pszName, const char *pszAddress, char *reject, int maxrejectlen )
+	bool CMultiplayRules::ClientConnected_Impl( edict_t *pEntity, const char *pszName, const char *pszAddress, char *reject, int maxrejectlen )
 	{
 		GetVoiceGameMgr()->ClientConnected( pEntity );
 
@@ -1022,13 +959,13 @@ CMultiplayRules::CMultiplayRules()
 		return true;
 	}
 
-	void CMultiplayRules::InitHUD( CBasePlayer *pl )
+	void CMultiplayRules::InitHUD_Impl( CBasePlayer *pl )
 	{
 	} 
 
 	//=========================================================
 	//=========================================================
-	void CMultiplayRules::ClientDisconnected( edict_t *pClient )
+	void CMultiplayRules::ClientDisconnected_Impl( edict_t *pClient )
 	{
 		if ( pClient )
 		{
@@ -1050,7 +987,7 @@ CMultiplayRules::CMultiplayRules()
 
 	//=========================================================
 	//=========================================================
-	float CMultiplayRules::FlPlayerFallDamage( CBasePlayer *pPlayer )
+	float CMultiplayRules::FlPlayerFallDamage_Impl( CBasePlayer *pPlayer )
 	{
 		int iFallDamage = (int)falldamage.GetFloat();
 
@@ -1069,21 +1006,21 @@ CMultiplayRules::CMultiplayRules()
 
 	//=========================================================
 	//=========================================================
-	bool CMultiplayRules::AllowDamage( CBaseEntity *pVictim, const CTakeDamageInfo &info )
+	bool CMultiplayRules::AllowDamage_Impl( CBaseEntity *pVictim, const CTakeDamageInfo &info )
 	{
 		return true;
 	}
 
 	//=========================================================
 	//=========================================================
-	bool CMultiplayRules::FPlayerCanTakeDamage( CBasePlayer *pPlayer, CBaseEntity *pAttacker )
+	bool CMultiplayRules::FPlayerCanTakeDamage_Impl( CBasePlayer *pPlayer, CBaseEntity *pAttacker )
 	{
 		return true;
 	}
 
 	//=========================================================
 	//=========================================================
-	void CMultiplayRules::PlayerThink( CBasePlayer *pPlayer )
+	void CMultiplayRules::PlayerThink_Impl( CBasePlayer *pPlayer )
 	{
 		if ( g_fGameOver )
 		{
@@ -1096,7 +1033,7 @@ CMultiplayRules::CMultiplayRules()
 
 	//=========================================================
 	//=========================================================
-	void CMultiplayRules::PlayerSpawn( CBasePlayer *pPlayer )
+	void CMultiplayRules::PlayerSpawn_Impl( CBasePlayer *pPlayer )
 	{
 		bool		addDefault;
 		CBaseEntity	*pWeaponEntity = nullptr;
@@ -1114,19 +1051,19 @@ CMultiplayRules::CMultiplayRules()
 
 	//=========================================================
 	//=========================================================
-	bool CMultiplayRules::FPlayerCanRespawn( CBasePlayer *pPlayer )
+	bool CMultiplayRules::FPlayerCanRespawn_Impl( CBasePlayer *pPlayer )
 	{
 		return true;
 	}
 
 	//=========================================================
 	//=========================================================
-	float CMultiplayRules::FlPlayerSpawnTime( CBasePlayer *pPlayer )
+	float CMultiplayRules::FlPlayerSpawnTime_Impl( CBasePlayer *pPlayer )
 	{
 		return gpGlobals->curtime;//now!
 	}
 
-	bool CMultiplayRules::AllowAutoTargetCrosshair( void )
+	bool CMultiplayRules::AllowAutoTargetCrosshair_Impl( void )
 	{
 		return ( aimcrosshair.GetInt() != 0 );
 	}
@@ -1135,7 +1072,7 @@ CMultiplayRules::CMultiplayRules()
 	// IPointsForKill - how many points awarded to anyone
 	// that kills this player?
 	//=========================================================
-	int CMultiplayRules::IPointsForKill( CBasePlayer *pAttacker, CBasePlayer *pKilled )
+	int CMultiplayRules::IPointsForKill_Impl( CBasePlayer *pAttacker, CBasePlayer *pKilled )
 	{
 		return 1;
 	}
@@ -1149,24 +1086,6 @@ CMultiplayRules::CMultiplayRules()
 		{
 			if ( pKiller->Classify() == CLASS_PLAYER )
 				return (CBasePlayer*)pKiller;
-
-			// Killing entity might be specifying a scorer player
-			IScorer *pScorerInterface = dynamic_cast<IScorer*>( pKiller );
-			if ( pScorerInterface )
-			{
-				CBasePlayer *pPlayer = pScorerInterface->GetScorer();
-				if ( pPlayer )
-					return pPlayer;
-			}
-
-			// Inflicting entity might be specifying a scoring player
-			pScorerInterface = dynamic_cast<IScorer*>( pInflictor );
-			if ( pScorerInterface )
-			{
-				CBasePlayer *pPlayer = pScorerInterface->GetScorer();
-				if ( pPlayer )
-					return pPlayer;
-			}
 		}
 
 		return nullptr;
@@ -1184,7 +1103,7 @@ CMultiplayRules::CMultiplayRules()
 	//=========================================================
 	// PlayerKilled - someone/something killed this player
 	//=========================================================
-	void CMultiplayRules::PlayerKilled( CBasePlayer *pVictim, const CTakeDamageInfo &info )
+	void CMultiplayRules::PlayerKilled_Impl( CBasePlayer *pVictim, const CTakeDamageInfo &info )
 	{
 
 		// Find the killer & the scorer
@@ -1248,7 +1167,7 @@ CMultiplayRules::CMultiplayRules()
 	//=========================================================
 	// Deathnotice. 
 	//=========================================================
-	void CMultiplayRules::DeathNotice( CBasePlayer *pVictim, const CTakeDamageInfo &info )
+	void CMultiplayRules::DeathNotice_Impl( CBasePlayer *pVictim, const CTakeDamageInfo &info )
 	{
 		// Work out what killed the player, and send a message to all clients about it
 		const char *killer_weapon_name = "world";		// by default, the player is killed by the world
@@ -1325,7 +1244,7 @@ CMultiplayRules::CMultiplayRules()
 
 	}
 
-	bool CMultiplayRules::OnReplayPrompt( CBasePlayer *pVictim, CBasePlayer *pScorer )
+	bool CMultiplayRules::OnReplayPrompt_Impl( CBasePlayer *pVictim, CBasePlayer *pScorer )
 	{
 		if( !spec_replay_bot.GetBool() && pScorer && pScorer->IsBot() )
 		{
@@ -1343,7 +1262,7 @@ CMultiplayRules::CMultiplayRules()
 	// FlWeaponRespawnTime - what is the time in the future
 	// at which this weapon may spawn?
 	//=========================================================
-	float CMultiplayRules::FlWeaponRespawnTime( CBaseCombatWeapon *pWeapon )
+	float CMultiplayRules::FlWeaponRespawnTime_Impl( CBaseCombatWeapon *pWeapon )
 	{
 		if ( weaponstay.GetInt() > 0 )
 		{
@@ -1366,7 +1285,7 @@ CMultiplayRules::CMultiplayRules()
 	// now,  otherwise it returns the time at which it can try
 	// to spawn again.
 	//=========================================================
-	float CMultiplayRules::FlWeaponTryRespawn( CBaseCombatWeapon *pWeapon )
+	float CMultiplayRules::FlWeaponTryRespawn_Impl( CBaseCombatWeapon *pWeapon )
 	{
 		if ( pWeapon && (pWeapon->GetWeaponFlags() & ITEM_FLAG_LIMITINWORLD) )
 		{
@@ -1384,7 +1303,7 @@ CMultiplayRules::CMultiplayRules()
 	// VecWeaponRespawnSpot - where should this weapon spawn?
 	// Some game variations may choose to randomize spawn locations
 	//=========================================================
-	Vector CMultiplayRules::VecWeaponRespawnSpot( CBaseCombatWeapon *pWeapon )
+	Vector CMultiplayRules::VecWeaponRespawnSpot_Impl( CBaseCombatWeapon *pWeapon )
 	{
 		return pWeapon->GetAbsOrigin();
 	}
@@ -1393,7 +1312,7 @@ CMultiplayRules::CMultiplayRules()
 	// WeaponShouldRespawn - any conditions inhibiting the
 	// respawning of this weapon?
 	//=========================================================
-	int CMultiplayRules::WeaponShouldRespawn( CBaseCombatWeapon *pWeapon )
+	int CMultiplayRules::WeaponShouldRespawn_Impl( CBaseCombatWeapon *pWeapon )
 	{
 		if ( pWeapon->HasSpawnFlags( SF_NORESPAWN ) )
 		{
@@ -1407,12 +1326,12 @@ CMultiplayRules::CMultiplayRules()
 	// CanHaveWeapon - returns false if the player is not allowed
 	// to pick up this weapon
 	//=========================================================
-	bool CMultiplayRules::CanHavePlayerItem( CBasePlayer *pPlayer, CBaseCombatWeapon *pItem )
+	bool CMultiplayRules::CanHavePlayerItem_Impl( CBasePlayer *pPlayer, CBaseCombatWeapon *pItem )
 	{
 		if ( weaponstay.GetInt() > 0 )
 		{
 			if ( pItem->GetWeaponFlags() & ITEM_FLAG_LIMITINWORLD )
-				return BaseClass::CanHavePlayerItem( pPlayer, pItem );
+				return BaseClass::CanHavePlayerItem_Impl( pPlayer, pItem );
 
 			// check if the player already has this weapon
 			for ( int i = 0 ; i < pPlayer->WeaponCount() ; i++ )
@@ -1424,25 +1343,25 @@ CMultiplayRules::CMultiplayRules()
 			}
 		}
 
-		return BaseClass::CanHavePlayerItem( pPlayer, pItem );
+		return BaseClass::CanHavePlayerItem_Impl( pPlayer, pItem );
 	}
 
 	//=========================================================
 	//=========================================================
-	bool CMultiplayRules::CanHaveItem( CBasePlayer *pPlayer, CItem *pItem )
+	bool CMultiplayRules::CanHaveItem_Impl( CBasePlayer *pPlayer, CItem *pItem )
 	{
 		return true;
 	}
 
 	//=========================================================
 	//=========================================================
-	void CMultiplayRules::PlayerGotItem( CBasePlayer *pPlayer, CItem *pItem )
+	void CMultiplayRules::PlayerGotItem_Impl( CBasePlayer *pPlayer, CItem *pItem )
 	{
 	}
 
 	//=========================================================
 	//=========================================================
-	int CMultiplayRules::ItemShouldRespawn( CItem *pItem )
+	int CMultiplayRules::ItemShouldRespawn_Impl( CItem *pItem )
 	{
 		if ( pItem->HasSpawnFlags( SF_NORESPAWN ) )
 		{
@@ -1455,7 +1374,7 @@ CMultiplayRules::CMultiplayRules()
 	//=========================================================
 	// At what time in the future may this Item respawn?
 	//=========================================================
-	float CMultiplayRules::FlItemRespawnTime( CItem *pItem )
+	float CMultiplayRules::FlItemRespawnTime_Impl( CItem *pItem )
 	{
 		return gpGlobals->curtime + ITEM_RESPAWN_TIME;
 	}
@@ -1464,7 +1383,7 @@ CMultiplayRules::CMultiplayRules()
 	// Where should this item respawn?
 	// Some game variations may choose to randomize spawn locations
 	//=========================================================
-	Vector CMultiplayRules::VecItemRespawnSpot( CItem *pItem )
+	Vector CMultiplayRules::VecItemRespawnSpot_Impl( CItem *pItem )
 	{
 		return pItem->GetAbsOrigin();
 	}
@@ -1472,20 +1391,20 @@ CMultiplayRules::CMultiplayRules()
 	//=========================================================
 	// What angles should this item use to respawn?
 	//=========================================================
-	QAngle CMultiplayRules::VecItemRespawnAngles( CItem *pItem )
+	QAngle CMultiplayRules::VecItemRespawnAngles_Impl( CItem *pItem )
 	{
 		return pItem->GetAbsAngles();
 	}
 
 	//=========================================================
 	//=========================================================
-	void CMultiplayRules::PlayerGotAmmo( CBaseCombatCharacter *pPlayer, char *szName, int iCount )
+	void CMultiplayRules::PlayerGotAmmo_Impl( CBaseCombatCharacter *pPlayer, char *szName, int iCount )
 	{
 	}
 
 	//=========================================================
 	//=========================================================
-	bool CMultiplayRules::IsAllowedToSpawn( CBaseEntity *pEntity )
+	bool CMultiplayRules::IsAllowedToSpawn_Impl( CBaseEntity *pEntity )
 	{
 	//	if ( pEntity->GetFlags() & FL_NPC )
 	//		return false;
@@ -1495,33 +1414,33 @@ CMultiplayRules::CMultiplayRules()
 
 	//=========================================================
 	//=========================================================
-	float CMultiplayRules::FlHealthChargerRechargeTime( void )
+	float CMultiplayRules::FlHealthChargerRechargeTime_Impl( void )
 	{
 		return 60;
 	}
 
-	float CMultiplayRules::FlHEVChargerRechargeTime( void )
+	float CMultiplayRules::FlHEVChargerRechargeTime_Impl( void )
 	{
 		return 30;
 	}
 
 	//=========================================================
 	//=========================================================
-	int CMultiplayRules::DeadPlayerWeapons( CBasePlayer *pPlayer )
+	int CMultiplayRules::DeadPlayerWeapons_Impl( CBasePlayer *pPlayer )
 	{
 		return GR_PLR_DROP_GUN_ACTIVE;
 	}
 
 	//=========================================================
 	//=========================================================
-	int CMultiplayRules::DeadPlayerAmmo( CBasePlayer *pPlayer )
+	int CMultiplayRules::DeadPlayerAmmo_Impl( CBasePlayer *pPlayer )
 	{
 		return GR_PLR_DROP_AMMO_ACTIVE;
 	}
 
-	CBaseEntity *CMultiplayRules::GetPlayerSpawnSpot( CBasePlayer *pPlayer )
+	CBaseEntity *CMultiplayRules::GetPlayerSpawnSpot_Impl( CBasePlayer *pPlayer )
 	{
-		CBaseEntity *pentSpawnSpot = BaseClass::GetPlayerSpawnSpot( pPlayer );	
+		CBaseEntity *pentSpawnSpot = BaseClass::GetPlayerSpawnSpot_Impl( pPlayer );	
 
 	//!! replace this with an Event
 	/*
@@ -1536,18 +1455,18 @@ CMultiplayRules::CMultiplayRules()
 
 	//=========================================================
 	//=========================================================
-	bool CMultiplayRules::PlayerCanHearChat( CBasePlayer *pListener, CBasePlayer *pSpeaker, bool bTeamOnly )
+	bool CMultiplayRules::PlayerCanHearChat_Impl( CBasePlayer *pListener, CBasePlayer *pSpeaker, bool bTeamOnly )
 	{
 		return !bTeamOnly || PlayerRelationship( pListener, pSpeaker ) == GR_TEAMMATE;
 	}
 
-	int CMultiplayRules::PlayerRelationship( CBaseEntity *pPlayer, CBaseEntity *pTarget )
+	int CMultiplayRules::PlayerRelationship_Impl( CBaseEntity *pPlayer, CBaseEntity *pTarget )
 	{
 		// half life deathmatch has only enemies
 		return GR_NOTTEAMMATE;
 	}
 
-	bool CMultiplayRules::PlayFootstepSounds( CBasePlayer *pl )
+	bool CMultiplayRules::PlayFootstepSounds_Impl( CBasePlayer *pl )
 	{
 		if ( footsteps.GetInt() == 0 )
 			return false;
@@ -1558,14 +1477,14 @@ CMultiplayRules::CMultiplayRules()
 		return false;
 	}
 
-	bool CMultiplayRules::FAllowFlashlight( void ) 
+	bool CMultiplayRules::FAllowFlashlight_Impl( void ) 
 	{ 
 		return flashlight.GetInt() != 0; 
 	}
 
 	//=========================================================
 	//=========================================================
-	bool CMultiplayRules::FAllowNPCs( void )
+	bool CMultiplayRules::FAllowNPCs_Impl( void )
 	{
 		return true; // E3 hack
 		return ( allowNPCs.GetInt() != 0 );
@@ -1873,7 +1792,7 @@ CMultiplayRules::CMultiplayRules()
 		}
 	}
 
-	bool CMultiplayRules::ClientCommand( CBaseEntity *pEdict, const CCommand &args )
+	bool CMultiplayRules::ClientCommand_Impl( CBaseEntity *pEdict, const CCommand &args )
 	{
 		CBasePlayer *pPlayer = ToBasePlayer( pEdict );
 
@@ -1883,7 +1802,7 @@ CMultiplayRules::CMultiplayRules()
 			if ( args.ArgC() < 3 )
 				return true;
 
-			CBaseMultiplayerPlayer *pMultiPlayerPlayer = dynamic_cast< CBaseMultiplayerPlayer * >( pPlayer );
+			CBaseMultiplayerPlayer *pMultiPlayerPlayer = entity_cast<CBaseMultiplayerPlayer>( pPlayer );
 
 			if ( pMultiPlayerPlayer )
 			{
@@ -1896,7 +1815,7 @@ CMultiplayRules::CMultiplayRules()
 			return true;
 		}
 
-		return BaseClass::ClientCommand( pEdict, args );
+		return BaseClass::ClientCommand_Impl( pEdict, args );
 
 	}
 
@@ -2003,9 +1922,9 @@ CMultiplayRules::CMultiplayRules()
 		}
 	}
 
-	void CMultiplayRules::GetTaggedConVarList( KeyValues *pCvarTagList )
+	void CMultiplayRules::GetTaggedConVarList_Impl( KeyValues *pCvarTagList )
 	{
-		BaseClass::GetTaggedConVarList( pCvarTagList );
+		BaseClass::GetTaggedConVarList_Impl( pCvarTagList );
 
 		KeyValues *pGravity = new KeyValues( "sv_gravity" );
 		pGravity->SetString( "convar", "sv_gravity" );

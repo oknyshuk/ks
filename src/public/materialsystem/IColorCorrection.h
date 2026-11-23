@@ -4,17 +4,21 @@
 
 import ks.core.basetypes;
 import ks.platform;
-import ks.simd;
 import ks.tier1.interfaces;
 import std;
 #include "bitmap/imageformat.h"
 
 typedef std::uintptr_t ColorCorrectionHandle_t;
 struct ShaderColorCorrectionInfo_t;
+struct ColorCorrectionLookup_t;
 
 class IColorCorrectionSystem
 {
 public:
+	IColorCorrectionSystem() = default;
+	IColorCorrectionSystem( const IColorCorrectionSystem & ) = delete;
+	IColorCorrectionSystem &operator=( const IColorCorrectionSystem & ) = delete;
+
 	void Init();
 	void Shutdown();
 
@@ -65,4 +69,17 @@ public:
 	void OnProceduralRegenComplete( ColorCorrectionHandle_t handle );
 
 	ColorCorrectionHandle_t FindLookup( const char *pName );
+
+protected:
+	std::vector< ColorCorrectionLookup_t * > m_ColorCorrectionList;
+    ColorCorrectionHandle_t m_DefaultColorCorrectionHandle;
+	ColorCorrectionHandle_t m_UnnamedColorCorrectionHandle;
+	float m_DefaultColorCorrectionWeight;
+	bool m_bEnabled;
+
+	void SortLookups();
+	ColorCorrectionLookup_t *FindLookup( ColorCorrectionHandle_t handle );
+	ColorCorrectionHandle_t GetLookupHandle( const char *pName );
+	void SetLookupPtr( ColorCorrectionLookup_t *lookup, RGBX5551_t inColor, color24 outColor );
+	void GetNormalizedWeights( float *pDefaultWeight, float *pLookupWeights );
 };

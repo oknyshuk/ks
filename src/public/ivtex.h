@@ -4,18 +4,25 @@
 
 import std;
 import ks.platform;
-import ks.simd;
 import ks.tier1.createinterface;
 import ks.tier1.interfaces;
 
+// The texture compiler. It lives in the external "vtex_dll" module, so its ABI is a vtable that
+// only adapters/vtex/ knows; the engine uses this concrete wrapper.
 class IVTex
 {
 public:
+	// Wraps what the vtex module's factory returned (null in, null out)
+	static IVTex *Wrap( void *pAbiObject );
+
 	// For use by command-line tools
-	virtual int VTex( int argc, char **argv ) = 0;
+	int VTex( int argc, char **argv );
 
 	// For use by engine
-	virtual int VTex( CreateInterfaceFn filesystemFactory, const char *pGameDir, int argc, const char **argv ) = 0;
+	int VTex( CreateInterfaceFn filesystemFactory, const char *pGameDir, int argc, const char **argv );
+
+private:
+	void *m_pAbi = nullptr;
 };
 
 inline constexpr const char *IVTEX_VERSION_STRING = "VTEX_003";

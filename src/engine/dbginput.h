@@ -4,7 +4,6 @@
 
 import ks.core.threadtools;
 import ks.platform;
-import ks.simd;
 import std;
 
 class CDebugInputThread: public CThread

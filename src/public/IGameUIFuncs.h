@@ -4,7 +4,6 @@
 
 import ks.core.platform;
 import ks.platform;
-import ks.simd;
 #include "inputsystem/ButtonCode.h"
 
 class IGameUIFuncs
@@ -16,6 +15,7 @@ public:
 	void		GetVideoModes( struct vmode_s **liststart, int *count );
 	void		SetFriendsID( uint friendsID, const char *friendsName );
 	void		GetDesktopResolution( int &width, int &height );
+
+public:
 };
 
-inline constexpr const char *VENGINE_GAMEUIFUNCS_VERSION = "VENGINE_GAMEUIFUNCS_VERSION005";

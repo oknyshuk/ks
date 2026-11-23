@@ -2,11 +2,7 @@
 // Copyright (c) 1996-2008 Valve Corporation
 
 module;
-#include <stdlib.h>
 #include <stddef.h>
-#include <math.h>
-#include <time.h>
-#include <string.h>
 #include "client_class.h"
 #include "model_types.h"
 #include "reflect_recvtable.h"
@@ -23,11 +19,10 @@ module;
 #include "cdll_client_int.h"
 #include "cdll_int.h"
 #include "eiface.h"
-#include "igameresources.h"
 #include "localize/ilocalize.h"
 #include "rocketui/rocketui.h"
-#include "reflect_predmap.h"
 #include "GameUI/IGameUI.h"
+#include "reflect_predmap.h"
 #include "igameevents.h"
 #include "baseentity.h"
 #include "bone_setup.h"
@@ -36,27 +31,50 @@ module;
 #include "iclientnetworkable.h"
 #include "posedebugger.h"
 module ks.client;
+import :gamesystem_kinds;
+import :physicsprop;
 
+
+import :entity_kinds;
 import ks.core.basetypes;
 import ks.platform;
-import ks.simd;
 import ks.tier1.convar;
 import ks.tier1.createinterface;
 import ks.tier1.reflect_wirevar;
 import ks.tier1.registry;
-import :props;
-import :baseanimatedtextureproxy;
-import :iinput;
-import :sharedvar;
-import :util;
+import :animating;
+import :brush;
+import :clientmode;
+import :combat_character;
+import :core_types;
+import :cstrike15.gamerules;
+import :cstrike15.hud;
+import :cstrike15.player;
+import :cstrike15.stats;
+import :cstrike15.weapons;
+import :effects;
+import :entity;
+import :entity_core;
+import :entity_handle;
+import :entity_list;
+import :env_lighting;
+import :flex;
+import :game_system;
+import :gamerules;
+import :hud_core;
+import :particles;
+import :player;
+import :reflect_fields;
+import :render;
+import :shared_defs;
+import :vscript_glue;
+import :weapon_info;
 import :precache;
-import :noopanimcontroller;
 import ks.game.shareddefs;
 import :achievements_and_stats_interface;
-import :baseentity;
 import ks.game.gamemovement;
-import :particlemgr;
 import std;
+import std.compat;
 import ks.math.compressed_vector;
 import ks.math.vector;
 import ks.game.mapentities_shared;
@@ -77,8 +95,6 @@ import ks.tier1.iconvar;
 import ks.tier1.map_ops;
 import ks.tier1.playerid;
 import ks.vstdlib.vstrtools;
-import :cstrike15.cs_player;
-import :cstrike15.cs_shareddefs;
 import ks.core.types;
 import ks.core.threadtools;
 
@@ -88,6 +104,7 @@ struct ClientModelRenderInfo_t;
 using namespace ::ks::reflect;
 
 IMPLEMENT_REFLECT_CLIENTCLASS( CPhysicsProp, DT_PhysicsProp, CPhysicsProp )
+IMPLEMENT_REFLECT_CLIENTCLASS( CWaterBullet, DT_WaterBullet, CWaterBullet )
 
 // We discard VVD data on consoles to save memory, so we cannot compute static lighting for models at run-time:
 ConVar r_PhysPropStaticLighting( side_registry(), "r_PhysPropStaticLighting", "0" ); // Disabled for CS:GO on the PC
@@ -112,19 +129,19 @@ CPhysicsProp::CPhysicsProp( void )
 //-----------------------------------------------------------------------------
 // Purpose: 
 //-----------------------------------------------------------------------------
-CPhysicsProp::~CPhysicsProp( void )
+CPhysicsProp::~CPhysicsProp() noexcept
 {
 }
 
-void CPhysicsProp::OnPreDataChanged( DataUpdateType_t updateType )
+void CPhysicsProp::OnPreDataChanged_Impl( DataUpdateType_t updateType )
 {
 }
 
 // Used to indicate if we can use the static lighting baking
 //-----------------------------------------------------------------------------
-void CPhysicsProp::OnDataChanged( DataUpdateType_t type )
+void CPhysicsProp::OnDataChanged_Impl( DataUpdateType_t type )
 {
-	BaseClass::OnDataChanged( type );
+	BaseClass::OnDataChanged_Impl( type );
 
 	m_bCanUseStaticLighting = modelinfo->UsesStaticLighting( GetModel() );
 	if ( m_bCanUseStaticLighting )
@@ -137,11 +154,11 @@ void CPhysicsProp::OnDataChanged( DataUpdateType_t type )
 //-----------------------------------------------------------------------------
 // Hooks for the fast model rendering path
 //-----------------------------------------------------------------------------
-IClientModelRenderable*	CPhysicsProp::GetClientModelRenderable()
+IClientModelRenderable*	CPhysicsProp::GetClientModelRenderable_Impl()
 {
 	// Can't do this debug mode through the fast path since it uses 
 	// color modulation, which we don't support yet.
-	if ( !BaseClass::GetClientModelRenderable() )
+	if ( !BaseClass::GetClientModelRenderable_Impl() )
 		return nullptr;
 
 	if ( ( m_bAwakeLastTime != m_bAwake ) && r_visualizeproplightcaching.GetBool() )
@@ -153,7 +170,7 @@ IClientModelRenderable*	CPhysicsProp::GetClientModelRenderable()
 	return this;
 }
 
-bool CPhysicsProp::GetRenderData( void *pData, ModelDataCategory_t nCategory )
+bool CPhysicsProp::GetRenderData_Impl( void *pData, ModelDataCategory_t nCategory )
 {
 	switch ( nCategory )
 	{
@@ -183,7 +200,7 @@ bool CPhysicsProp::GetRenderData( void *pData, ModelDataCategory_t nCategory )
 		return true;
 
 	default:
-		return BaseClass::GetRenderData( pData, nCategory );
+		return BaseClass::GetRenderData_Impl( pData, nCategory );
 	}
 }
 
@@ -192,7 +209,7 @@ bool CPhysicsProp::GetRenderData( void *pData, ModelDataCategory_t nCategory )
 // Purpose: Draws the object
 // Input  : flags - 
 //-----------------------------------------------------------------------------
-bool CPhysicsProp::OnInternalDrawModel( ClientModelRenderInfo_t *pInfo )
+bool CPhysicsProp::OnInternalDrawModel_Impl( ClientModelRenderInfo_t *pInfo )
 {
 	if ( !m_bCanUseStaticLighting || !r_PhysPropStaticLighting.GetBool() )
 		return true;
@@ -239,28 +256,6 @@ using namespace ::ks::reflect;
 //-----------------------------------------------------------------------------
 // Purpose: 
 //-----------------------------------------------------------------------------
-class CPhysMagnet : public CBaseAnimating
-{
-	[[= ks::reflect::NetTable{ .name = "DT_PhysMagnet" } ]]
-	static constexpr bool ks_class = true;
-
-	DECLARE_CLASS( CPhysMagnet, CBaseAnimating );
-public:
-	DECLARE_CLIENTCLASS();
-
-	CPhysMagnet();
-	virtual	~CPhysMagnet();
-
-	void	PostDataUpdate( DataUpdateType_t updateType );
-	bool	GetShadowCastDirection( Vector *pDirection, ShadowType_t shadowType ) const;
-	
-public:
-	// Data received from the server
-	std::vector< int > m_aAttachedObjectsFromServer;
-
-	// Private list of entities on the magnet
-	std::vector< EHANDLE > m_aAttachedObjects;
-};
 
 //-----------------------------------------------------------------------------
 // Purpose: RecvProxy that converts the Magnet's attached object entindexes to handles
@@ -291,16 +286,16 @@ CPhysMagnet::CPhysMagnet()
 //-----------------------------------------------------------------------------
 // Purpose: 
 //-----------------------------------------------------------------------------
-CPhysMagnet::~CPhysMagnet()
+CPhysMagnet::~CPhysMagnet() noexcept
 {
 }
 
 //-----------------------------------------------------------------------------
 // Purpose: 
 //-----------------------------------------------------------------------------
-void CPhysMagnet::PostDataUpdate( DataUpdateType_t updateType )
+void CPhysMagnet::PostDataUpdate_Impl( DataUpdateType_t updateType )
 {
-	BaseClass::PostDataUpdate( updateType );
+	BaseClass::PostDataUpdate_Impl( updateType );
 
 	/*
 	// First, detect any entities removed from the magnet and restore their shadows
@@ -339,7 +334,7 @@ void CPhysMagnet::PostDataUpdate( DataUpdateType_t updateType )
 //-----------------------------------------------------------------------------
 // Purpose: Return a per-entity shadow cast direction
 //-----------------------------------------------------------------------------
-bool CPhysMagnet::GetShadowCastDirection( Vector *pDirection, ShadowType_t shadowType ) const
+bool CPhysMagnet::GetShadowCastDirection_Impl( Vector *pDirection, ShadowType_t shadowType ) const
 {
 	// Magnets shadow is more vertical than others
 	//Vector vecDown = g_pClientShadowMgr->GetShadowDirection() - Vector(0,0,1);
@@ -373,7 +368,7 @@ static int PropBreakablePrecacheAll( int modelIndex )
 
 CPhysPropClientside *CPhysPropClientside::CreateNew( bool bForce )
 {
-	return new CPhysPropClientside();
+	return NewEntity< CPhysPropClientside >(  );
 }
 
 CPhysPropClientside::CPhysPropClientside()
@@ -385,13 +380,13 @@ CPhysPropClientside::CPhysPropClientside()
 	m_flTouchDelta = 0;
 }
 
-CPhysPropClientside::~CPhysPropClientside()
+CPhysPropClientside::~CPhysPropClientside() noexcept
 {
 	PhysCleanupFrictionSounds( this );
 	VPhysicsDestroyObject();
 }
 
-void CPhysPropClientside::SetPhysicsMode(int iMode)
+void CPhysPropClientside::SetPhysicsMode_Impl(int iMode)
 {
 	if ( m_iPhysicsMode == PHYSICS_MULTIPLAYER_AUTODETECT )
 		m_iPhysicsMode = iMode;
@@ -400,7 +395,7 @@ void CPhysPropClientside::SetPhysicsMode(int iMode)
 //-----------------------------------------------------------------------------
 // Should we collide?
 //-----------------------------------------------------------------------------
-bool CPhysPropClientside::KeyValue( const char *szKeyName, const char *szValue )
+bool CPhysPropClientside::KeyValue_Impl( const char *szKeyName, const char *szValue )
 {
 	if (FStrEq(szKeyName, "physdamagescale"))
 	{
@@ -447,7 +442,7 @@ bool CPhysPropClientside::KeyValue( const char *szKeyName, const char *szValue )
 
 	else
 	{
-		if ( !BaseClass::KeyValue( szKeyName, szValue ) )
+		if ( !BaseClass::KeyValue_Impl( szKeyName, szValue ) )
 		{
 			// key hasn't been handled
 			return false;
@@ -461,7 +456,7 @@ bool CPhysPropClientside::KeyValue( const char *szKeyName, const char *szValue )
 // Purpose: 
 // Input  : *pOther - 
 //-----------------------------------------------------------------------------
-void CPhysPropClientside::StartTouch( CBaseEntity *pOther )
+void CPhysPropClientside::StartTouch_Impl( CBaseEntity *pOther )
 {
 	// Limit the amount of times we can bounce
 	if ( m_flTouchDelta < gpGlobals->curtime )
@@ -470,7 +465,7 @@ void CPhysPropClientside::StartTouch( CBaseEntity *pOther )
 		m_flTouchDelta = gpGlobals->curtime + 0.1f;
 	}
 
-	BaseClass::StartTouch( pOther );
+	BaseClass::StartTouch_Impl( pOther );
 }
 
 //-----------------------------------------------------------------------------
@@ -502,7 +497,7 @@ void CPhysPropClientside::DestroyAll()
 	CBaseEntity *pEnt;
 	while ( (pEnt = iterator.Next()) != nullptr )	
 	{
-		CPhysPropClientside *pProp = dynamic_cast<CPhysPropClientside *>(pEnt);
+		CPhysPropClientside *pProp = entity_cast<CPhysPropClientside>(pEnt);
 		if ( pProp )
 		{
 			pProp->Release();
@@ -628,7 +623,7 @@ bool CPhysPropClientside::Initialize()
 	return true;
 }
 
-void CPhysPropClientside::Spawn()
+void CPhysPropClientside::Spawn_Impl()
 {
 	// Initialize damage modifiers. Must be done before baseclass spawn.
 	m_flDmgModBullet = 1.0;
@@ -636,7 +631,7 @@ void CPhysPropClientside::Spawn()
 	m_flDmgModExplosive = 1.0;
 	m_flDmgModFire = 1.0;
 
-	BaseClass::Spawn();
+	BaseClass::Spawn_Impl();
 
 	// we don't really precache models here, just checking how many we have:
 	m_iNumBreakableChunks = PropBreakablePrecacheAll( GetModelIndex() );
@@ -663,7 +658,7 @@ void CPhysPropClientside::Spawn()
 	}
 }
 
-void CPhysPropClientside::OnTakeDamage( int iDamage ) // very simple version
+void CPhysPropClientside::OnTakeDamage_Impl( int iDamage ) // very simple version
 {
 	if ( m_takedamage == DAMAGE_NO )
 		return;
@@ -676,7 +671,7 @@ void CPhysPropClientside::OnTakeDamage( int iDamage ) // very simple version
 	}
 }
 
-float CPhysPropClientside::GetMass()
+float CPhysPropClientside::GetMass_Impl()
 {
 	if ( VPhysicsGetObject() )
 	{
@@ -686,7 +681,7 @@ float CPhysPropClientside::GetMass()
 	return 0.0f;
 }
 
-bool CPhysPropClientside::IsAsleep()
+bool CPhysPropClientside::IsAsleep_Impl()
 {
 	if ( VPhysicsGetObject() )
 	{
@@ -699,7 +694,7 @@ bool CPhysPropClientside::IsAsleep()
 //-----------------------------------------------------------------------------
 // Purpose: 
 //-----------------------------------------------------------------------------
-void CPhysPropClientside::ClientThink( void )
+void CPhysPropClientside::ClientThink_Impl( void )
 {
 	if ( m_fDeathTime < 0 )
 	{
@@ -831,7 +826,7 @@ void CPhysPropClientside::Clone( Vector &velocity )
 	}
 }
 
-void CPhysPropClientside::ImpactTrace( trace_t *pTrace, int iDamageType, const char *pCustomImpactName )
+void CPhysPropClientside::ImpactTrace_Impl( trace_t *pTrace, int iDamageType, const char *pCustomImpactName )
 {
 	CVProfScope _( "CPhysPropClientside::ImpactTrace", 1, VPROF_BUDGETGROUP_OTHER_UNACCOUNTED, false, 0 );
 	IPhysicsObject *pPhysicsObject = VPhysicsGetObject();
@@ -992,11 +987,11 @@ void CPhysPropClientside::ParseAllEntities(const char *pMapData)
 
 CBaseAnimating *BreakModelCreate_Ragdoll( CBaseEntity *pOwnerEnt, breakmodel_t *pModel, const Vector &position, const QAngle &angles, const Vector &velocity, const AngularImpulse &angVelocity )
 {
-	CBaseAnimating *pOwner = dynamic_cast<CBaseAnimating *>( pOwnerEnt );
+	CBaseAnimating *pOwner = entity_cast<CBaseAnimating>( pOwnerEnt );
 	if ( !pOwner )
 		return nullptr;
 
-	CClientRagdoll *pRagdoll = new CClientRagdoll( false );
+	CClientRagdoll *pRagdoll = NewEntity< CClientRagdoll >(  false  );
 	if ( pRagdoll == nullptr )
 		return nullptr;
 
@@ -1120,7 +1115,7 @@ CBaseEntity *BreakModelCreateSingle( CBaseEntity *pOwner, breakmodel_t *pModel, 
 		return nullptr;
 
 	// UNDONE: Allow .qc to override spawnflags for child pieces
-	CPhysPropClientside *pBreakableOwner = dynamic_cast<CPhysPropClientside *>(pOwner);
+	CPhysPropClientside *pBreakableOwner = entity_cast<CPhysPropClientside>(pOwner);
 
 	// Inherit the base object's damage modifiers
 	if ( pBreakableOwner )
@@ -1349,29 +1344,6 @@ float PixelVisibility_DrawProxy( IMatRenderContext *pRenderContext, OcclusionQue
 	return ratio;
 }
 
-class CPixelVisSet
-{
-public:
-	void Init( const pixelvis_queryparams_t &params );
-	void MarkActive();
-	bool IsActive();
-	CPixelVisSet()
-	{
-		frameIssued = 0;
-		serial = 0;
-		sizeIsScreenSpace = false;
-	}
-
-public:
-	float			proxySize;
-	float			proxyAspect;
-	float			fadeTimeInv;
-	std::vector<unsigned short> queryList;	// indices into CPixelVisibilitySystem::m_queryList
-	unsigned short	serial;
-	bool			sizeIsScreenSpace;
-private:
-	int				frameIssued;
-};
 
 void CPixelVisSet::Init( const pixelvis_queryparams_t &params )
 {
@@ -1401,51 +1373,6 @@ bool CPixelVisSet::IsActive()
 	return (gpGlobals->framecount - frameIssued) > 1 ? false : true;
 }
 
-class CPixelVisibilityQuery
-{
-public:
-	CPixelVisibilityQuery();
-	~CPixelVisibilityQuery();
-	bool IsValid();
-	bool IsForView( int nPlayerSlot, int viewID );
-	bool IsActive();
-	float GetFractionVisible( float fadeTimeInv );
-	void IssueQuery( IMatRenderContext *pRenderContext, float proxySize, float proxyAspect, IMaterial *pMaterial, bool sizeIsScreenSpace );
-	void IssueCountingQuery( IMatRenderContext *pRenderContext, float proxySize, float proxyAspect, IMaterial *pMaterial, bool sizeIsScreenSpace );
-	void ResetOcclusionQueries();
-	void SetView( int nPlayerSlot, int viewID ) 
-	{
-		// This is necessary since player slot is stored in 2 bits
-		static_assert( MAX_SPLITSCREEN_PLAYERS <= 4 );
-
-		contract_assert( nPlayerSlot >= 0 && nPlayerSlot < MAX_SPLITSCREEN_PLAYERS );
-		m_viewID = viewID;	
-		m_brightnessTarget = 0.0f;
-		m_clipFraction = 1.0f;
-		m_frameIssued = -1;
-		m_failed = false;
-		m_wasQueriedThisFrame = false;
-		m_hasValidQueryResults = false;
-		m_nPlayerSlot = nPlayerSlot;
-	}
-
-public:
-	Vector							m_origin;
-	int								m_frameIssued;
-private:
-	float							m_brightnessTarget;
-	float							m_clipFraction;
-	OcclusionQueryObjectHandle_t	m_queryHandle;
-	OcclusionQueryObjectHandle_t	m_queryHandleCount;
-	unsigned short					m_wasQueriedThisFrame : 1;
-	unsigned short					m_failed : 1;
-	unsigned short					m_hasValidQueryResults : 1;
-	unsigned short					m_nPlayerSlot : 2;
-	unsigned short					m_pad : 11;
-	unsigned short					m_viewID;
-
-	friend void PixelVisibility_ShiftVisibilityViews( int nPlayerSlot, int iSourceViewID, int iDestViewID ); //need direct access to private data to make shifting smooth
-};
 
 CPixelVisibilityQuery::CPixelVisibilityQuery()
 {
@@ -1455,7 +1382,7 @@ CPixelVisibilityQuery::CPixelVisibilityQuery()
 	m_queryHandleCount = pRenderContext->CreateOcclusionQueryObject();
 }
 
-CPixelVisibilityQuery::~CPixelVisibilityQuery()
+CPixelVisibilityQuery::~CPixelVisibilityQuery() noexcept
 {
 	CMatRenderContextPtr pRenderContext( materials );
 	if ( m_queryHandle != INVALID_OCCLUSION_QUERY_OBJECT_HANDLE )
@@ -1629,69 +1556,22 @@ void CPixelVisibilityQuery::IssueCountingQuery( IMatRenderContext *pRenderContex
 }
 
 //Precache the effects
-PRECACHE_REGISTER_BEGIN( GLOBAL, PrecacheOcclusionProxy )
+PRECACHE_REGISTER_BEGIN( CLIENTGLOBAL, PrecacheOcclusionProxy )
 PRECACHE( MATERIAL, "engine/occlusionproxy" )
 PRECACHE( MATERIAL, "engine/occlusionproxy_countdraw" )
 PRECACHE_REGISTER_END()
 
-class CPixelVisibilitySystem : public CAutoGameSystem
-{
-public:
-	
-	// GameSystem: Level init, shutdown
-	virtual void LevelInitPreEntity();
-	virtual void LevelShutdownPostEntity();
-
-	// locals
-	CPixelVisibilitySystem();
-	float GetFractionVisible( const pixelvis_queryparams_t &params, pixelvis_handle_t *queryHandle );
-	void EndView();
-	void EndScene();
-	unsigned short FindQueryForView( CPixelVisSet *pSet, int nPlayerSlot, int viewID );
-	unsigned short FindOrCreateQueryForView( CPixelVisSet *pSet, int nPlayerSlot, int viewID );
-
-	void DeleteUnusedQueries( CPixelVisSet *pSet, bool bDeleteAll );
-	void DeleteUnusedSets( bool bDeleteAll );
-	void ShowQueries( bool show );
-	unsigned short AllocQuery();
-	unsigned short AllocSet();
-	static constexpr unsigned short INVALID_QUERY = 0xFFFF;
-	CPixelVisSet *FindOrCreatePixelVisSet( const pixelvis_queryparams_t &params, pixelvis_handle_t *queryHandle );
-	bool SupportsOcclusion() { return m_hwCanTestGlows; }
-	void DebugInfo()
-	{
-		Msg("Pixel vis system using %d sets total (%d in free list), %d queries total (%d in free list)\n", 
-			(int)m_setList.size(), (int)m_freeSetsList.size(), (int)m_queryList.size(), (int)m_freeQueriesList.size() );
-	}
-
-private:
-	void FreeActiveSet( size_t activeIndex );
-
-	// Pools never shrink before level shutdown: queries keep their occlusion query objects, sets their serials.
-	// Deques so elements never move; an index is a node.
-	std::deque< CPixelVisSet >	m_setList;
-	std::deque< CPixelVisibilityQuery > m_queryList;
-	std::vector< unsigned short > m_freeQueriesList;
-	std::vector< unsigned short > m_activeSetsList;
-	std::vector< unsigned short > m_freeSetsList;
-
-	IMaterial	*m_pProxyMaterial;
-	IMaterial	*m_pDrawMaterial;
-	bool		m_hwCanTestGlows;
-	bool		m_drawQueries;
-
-	friend void PixelVisibility_ShiftVisibilityViews( int nPlayerSlot, int iSourceViewID, int iDestViewID ); //need direct access to private data to make shifting smooth
-};
 
 static CPixelVisibilitySystem g_PixelVisibilitySystem;
 
 CPixelVisibilitySystem::CPixelVisibilitySystem() : CAutoGameSystem( "CPixelVisibilitySystem" )
 {
+	m_kind = GameSystemKindIds::kind_of< CPixelVisibilitySystem >;
 	m_hwCanTestGlows = true;
 	m_drawQueries = false;
 }
 // Level init, shutdown
-void CPixelVisibilitySystem::LevelInitPreEntity()
+void CPixelVisibilitySystem::LevelInitPreEntity_Impl()
 {
 	m_hwCanTestGlows = r_dopixelvisibility.GetBool();
 	if ( m_hwCanTestGlows )
@@ -1715,7 +1595,7 @@ void CPixelVisibilitySystem::LevelInitPreEntity()
 	m_pDrawMaterial->IncrementReferenceCount();
 }
 
-void CPixelVisibilitySystem::LevelShutdownPostEntity()
+void CPixelVisibilitySystem::LevelShutdownPostEntity_Impl()
 {
 	m_pProxyMaterial->DecrementReferenceCount();
 	m_pProxyMaterial = nullptr;
@@ -1930,21 +1810,6 @@ void PixelvisDrawChanged( ConVar *pPixelvisVar, const char *pOld, float flOldVal
 	g_PixelVisibilitySystem.ShowQueries( var.GetBool() );
 }
 
-class CTraceFilterGlow : public CTraceFilterSimple
-{
-public:
-	DECLARE_CLASS( CTraceFilterGlow, CTraceFilterSimple );
-	
-	CTraceFilterGlow( const IHandleEntity *passentity, int collisionGroup ) : CTraceFilterSimple(passentity, collisionGroup) {}
-	virtual bool ShouldHitEntity( IHandleEntity *pHandleEntity, int contentsMask )
-	{
-		IClientUnknown *pUnk = (IClientUnknown*)pHandleEntity;
-		ICollideable *pCollide = pUnk->GetCollideable();
-		if ( pCollide->GetSolid() != SOLID_VPHYSICS && pCollide->GetSolid() != SOLID_BSP )
-			return false;
-		return BaseClass::ShouldHitEntity( pHandleEntity, contentsMask );
-	}
-};
 float GlowSightDistance( const Vector &glowOrigin, bool bShouldTrace )
 {
 	float dist = (glowOrigin - CurrentViewOrigin()).Length();
@@ -2096,7 +1961,7 @@ COcclusionQuerySet::COcclusionQuerySet( void )
 	}
 }
 
-COcclusionQuerySet::~COcclusionQuerySet( void )
+COcclusionQuerySet::~COcclusionQuerySet() noexcept
 {
 	int iIndex;
 	for( iIndex = 0; iIndex != std::ssize( s_OcclusionQueries ); ++iIndex )
@@ -2269,7 +2134,6 @@ class CBaseEntity;
 
 using namespace ::ks::reflect;
 
-#define	NUM_CHILD_FLAMES	6
 static constexpr auto CHILD_SPREAD = 40;
 
 //==================================================
@@ -2280,82 +2144,9 @@ static constexpr auto CHILD_SPREAD = 40;
 #define	bitsFIRESMOKE_NONE				0x00000000
 #define	bitsFIRESMOKE_ACTIVE			0x00000001
 
-class CPlasmaSprite : public CSprite
-{
-	DECLARE_CLASS( CPlasmaSprite, CSprite );
 
-public:
-	Vector	m_vecMoveDir;
-};
 
-void RecvProxy_PlasmaScale( const CRecvProxyData *pData, void *pStruct, void *pOut );
 
-void RecvProxy_PlasmaScaleTime( const CRecvProxyData *pData, void *pStruct, void *pOut );
-
-class CPlasma : public CBaseEntity
-{
-	[[= ks::reflect::NetTable{ .name = "DT_Plasma" } ]]
-	static constexpr bool ks_class = true;
-
-public:
-	DECLARE_CLIENTCLASS();
-	DECLARE_CLASS( CPlasma, CBaseEntity );
-
-	CPlasma();
-	~CPlasma();
-
-	bool	Simulate( void );
-
-protected:
-	void	Update( void );
-	void	UpdateAnimation( void );
-	void	UpdateScale( void );
-	void	UpdateFlames( void );
-	void	AddFlames( void );
-	void	Start( void );
-	
-	float	GetFlickerScale( void );
-
-//CBaseEntity
-public:
-
-	virtual void	OnDataChanged( DataUpdateType_t updateType );
-	virtual bool	ShouldDraw();
-
-//From the server
-public:
-	[[= ks::reflect::Net{} ]] float	m_flStartScale;
-	[[= ks::reflect::Net{} ]] [[= ks::reflect::Proxy<RecvProxy_PlasmaScale, ks::reflect::WireSide::Recv>{} ]] float	m_flScale;
-	[[= ks::reflect::Net{} ]] [[= ks::reflect::Proxy<RecvProxy_PlasmaScaleTime, ks::reflect::WireSide::Recv>{} ]] float	m_flScaleTime;
-	[[= ks::reflect::Net{} ]] int		m_nFlags;
-	[[= ks::reflect::Net{} ]] int		m_nPlasmaModelIndex;
-	[[= ks::reflect::Net{} ]] int		m_nPlasmaModelIndex2;
-	[[= ks::reflect::Net{} ]] int		m_nGlowModelIndex;
-
-//Client-side only
-public:
-	float	m_flScaleRegister;
-	float	m_flScaleStart;
-	float	m_flScaleEnd;
-	float	m_flScaleTimeStart;
-	float	m_flScaleTimeEnd;
-
-	VPlane	m_planeClip;
-	bool	m_bClipTested;
-
-protected:
-	CPlasmaSprite		m_entFlames[NUM_CHILD_FLAMES];
-	float				m_entFlameScales[NUM_CHILD_FLAMES];
-
-	CSprite			m_entGlow;
-	float				m_flGlowScale;
-
-	TimedEvent			m_tParticleSpawn;
-	TimedEvent			m_tDecalSpawn;
-
-private:
-	CPlasma( const CPlasma & );
-};
 
 //-----------------------------------------------------------------------------
 // Purpose: 
@@ -2420,6 +2211,8 @@ IMPLEMENT_REFLECT_CLIENTCLASS( CPlasma, DT_Plasma, CPlasma )
 //==================================================
 
 CPlasma::CPlasma()
+	: m_entFlames( embedded_entities< CPlasmaSprite, NUM_CHILD_FLAMES >() )
+	, m_entGlow( embedded_entity_kind< CSprite > )
 {
 	//Server-side
 	m_flStartScale		= 0.0f;
@@ -2449,7 +2242,7 @@ CPlasma::CPlasma()
 	AddToEntityList(ENTITY_LIST_SIMULATE);
 }
 
-CPlasma::~CPlasma()
+CPlasma::~CPlasma() noexcept
 {
 }
 
@@ -2471,7 +2264,7 @@ float CPlasma::GetFlickerScale( void )
 //-----------------------------------------------------------------------------
 // Purpose: 
 //-----------------------------------------------------------------------------
-bool CPlasma::Simulate( void )
+bool CPlasma::Simulate_Impl( void )
 {
 	//Only do this if we're active
 	if ( ( m_nFlags & bitsFIRESMOKE_ACTIVE ) == false )
@@ -2527,9 +2320,9 @@ void CPlasma::AddFlames( void )
 // Purpose: 
 // Input  : bnewentity - 
 //-----------------------------------------------------------------------------
-void CPlasma::OnDataChanged( DataUpdateType_t updateType )
+void CPlasma::OnDataChanged_Impl( DataUpdateType_t updateType )
 {
-	CBaseEntity::OnDataChanged( updateType );
+	CBaseEntity::OnDataChanged_Impl( updateType );
 
 	if ( updateType == DATA_UPDATE_CREATED )
 	{
@@ -2546,7 +2339,7 @@ void CPlasma::OnDataChanged( DataUpdateType_t updateType )
 // Purpose: 
 // Output : Returns true on success, false on failure.
 //-----------------------------------------------------------------------------
-bool CPlasma::ShouldDraw()
+bool CPlasma::ShouldDraw_Impl()
 {
 	return true;
 }
@@ -2765,12 +2558,13 @@ IMPLEMENT_REFLECT_PREDMAP( CPlayerResource );
 
 CPlayerResource *g_PR;
 
-IGameResources * GameResources( void ) { return g_PR; }
+CPlayerResource * GameResources( void ) { return g_PR; }
 
 //-----------------------------------------------------------------------------
 // Purpose: 
 //-----------------------------------------------------------------------------
 CPlayerResource::CPlayerResource()
+	: IShaderDeviceDependentObject( this )
 {
 	for ( int i=0; i<std::size( m_szName ); ++i )
 	{
@@ -2801,17 +2595,17 @@ CPlayerResource::CPlayerResource()
 //-----------------------------------------------------------------------------
 // Purpose: 
 //-----------------------------------------------------------------------------
-CPlayerResource::~CPlayerResource()
+CPlayerResource::~CPlayerResource() noexcept
 {
     g_pRocketUI->RemoveDeviceDependentObject( this );
     g_PR = nullptr;
 }
 
-void CPlayerResource::OnDataChanged(DataUpdateType_t updateType)
+void CPlayerResource::OnDataChanged_Impl(DataUpdateType_t updateType)
 {
 	UpdateXuids();
 
-	BaseClass::OnDataChanged( updateType );
+	BaseClass::OnDataChanged_Impl( updateType );
 	if ( updateType == DATA_UPDATE_CREATED )
 	{
 		SetNextClientThink( gpGlobals->curtime + PLAYER_RESOURCE_THINK_INTERVAL );
@@ -2884,10 +2678,10 @@ void CPlayerResource::UpdateAsLocalizedFakePlayerName( int slot, char const *pch
 		symName = s_mapLocalizedNames.emplace( pchPlayerName, strComposite.Access() ).first;
 	}
 
-	m_szName[ slot ] = symName->second.c_str();
+	m_szName[ slot ] = MAKE_STRING( symName->second.c_str() );
 }
 
-void CPlayerResource::UpdatePlayerName( int slot )
+void CPlayerResource::UpdatePlayerName_Impl( int slot )
 {
 	if ( slot < 1 || slot > MAX_PLAYERS )
 	{
@@ -2908,15 +2702,15 @@ void CPlayerResource::UpdatePlayerName( int slot )
 		}
 	}
 
-	if ( !m_szName[slot] || V_stricmp( m_szName[slot], pchPlayerName ) )
+	if ( !m_szName[slot] || V_stricmp( STRING( m_szName[slot] ), pchPlayerName ) )
 	{
 		m_szName[slot] = AllocPooledString( pchPlayerName );
 	}
 }
 
-void CPlayerResource::ClientThink()
+void CPlayerResource::ClientThink_Impl()
 {
-	BaseClass::ClientThink();
+	BaseClass::ClientThink_Impl();
 
 	for ( int i = 1; i <= gpGlobals->maxClients; ++i )
 	{
@@ -3061,7 +2855,7 @@ void EnsureStaticPlayerNamesReinitialized()
 //-----------------------------------------------------------------------------
 // Purpose: 
 //-----------------------------------------------------------------------------
-const char *CPlayerResource::GetPlayerName( int iIndex )
+const char *CPlayerResource::GetPlayerNameByIndex_Impl( int iIndex )
 {
 	if ( cl_names_debug.GetInt() )
 		return PLAYER_DEBUG_NAME;
@@ -3076,7 +2870,7 @@ const char *CPlayerResource::GetPlayerName( int iIndex )
 		return PLAYER_UNCONNECTED_NAME;
 
 	// X360TBD: Network - figure out why the name isn't set
-	if ( !m_szName[ iIndex ] || !V_stricmp( m_szName[ iIndex ], PLAYER_UNCONNECTED_NAME ) )
+	if ( !m_szName[ iIndex ] || !V_stricmp( STRING( m_szName[ iIndex ] ), PLAYER_UNCONNECTED_NAME ) )
 	{
 		// If you get a full "reset" uncompressed update from server, then you can have NULLNAME show up in the scoreboard
 		UpdatePlayerName( iIndex );
@@ -3101,7 +2895,7 @@ const char *CPlayerResource::GetPlayerName( int iIndex )
 	}
 
 	// This gets updated in ClientThink, so it could be up to 1 second out of date, oh well.
-	return m_szName[iIndex] ? m_szName[iIndex] : "";
+	return STRING( m_szName[iIndex] );
 }
 
 bool CPlayerResource::IsAlive(int iIndex )
@@ -3353,31 +3147,7 @@ void CPlayerResource::DeviceReset( void *pDevice, void *pPresentParameters, void
 #undef PLAYER_DEBUG_NAME
 #undef STATIC_PLAYER_NAME_UTF8_ARRAY_LOCALIZED
 
-// See interface.h/.cpp for specifics:  basically this ensures that we actually Sys_UnloadModule the dll and that we don't call Sys_LoadModule 
-//  over and over again.
-static CDllDemandLoader g_GameUI( "gameui" );
 
-void BonusMapChallengeUpdate( const char *pchFileName, const char *pchMapName, const char *pchChallengeName, int iBest )
-{
-	CreateInterfaceFn gameUIFactory = g_GameUI.GetFactory();
-	if ( gameUIFactory )
-	{
-		IGameUI *pGameUI = (IGameUI *) gameUIFactory(GAMEUI_INTERFACE_VERSION, nullptr );
-		if ( pGameUI )
-		{
-			int piNumMedals[ 3 ] = {0};
-
-			IGameEvent *event = gameeventmanager->CreateEvent( "challenge_map_complete" );
-			if ( event )
-			{
-				event->SetInt( "numbronze", piNumMedals[ 0 ] );
-				event->SetInt( "numsilver", piNumMedals[ 1 ] );
-				event->SetInt( "numgold", piNumMedals[ 2 ] );
-				gameeventmanager->FireEvent( event );
-			}
-		}	
-	}
-}
 
 void BonusMapChallengeNames( char *pchFileName, char *pchMapName, char *pchChallengeName )
 {
@@ -3393,8 +3163,8 @@ using namespace ::ks::reflect;
 
 IMPLEMENT_REFLECT_CLIENTCLASS( CPointCamera, DT_PointCamera, CPointCamera )
 
-CEntityClassList<CPointCamera> g_PointCameraList;
 template<> CPointCamera *CEntityClassList<CPointCamera>::m_pClassList = nullptr;
+CEntityClassList<CPointCamera> g_PointCameraList;
 
 CPointCamera* GetPointCameraList()
 {
@@ -3409,12 +3179,12 @@ CPointCamera::CPointCamera()
 	g_PointCameraList.Insert( this );
 }
 
-CPointCamera::~CPointCamera()
+CPointCamera::~CPointCamera() noexcept
 {
 	g_PointCameraList.Remove( this );
 }
 
-bool CPointCamera::ShouldDraw()
+bool CPointCamera::ShouldDraw_Impl()
 {
 	return false;
 }
@@ -3461,9 +3231,9 @@ bool CPointCamera::IsActive()
 	return m_bActive;
 }
 
-void CPointCamera::GetToolRecordingState( KeyValues *msg )
+void CPointCamera::GetToolRecordingState_Impl( KeyValues *msg )
 {
-	BaseClass::GetToolRecordingState( msg );
+	BaseClass::GetToolRecordingState_Impl( msg );
 
 	unsigned char r, g, b;
 	static MonitorRecordingState_t state;
@@ -3490,7 +3260,7 @@ using namespace ::ks::reflect;
 
 IMPLEMENT_REFLECT_CLIENTCLASS( CPoseController, DT_PoseController, CPoseController )
 
-void CPoseController::Spawn( void )
+void CPoseController::Spawn_Impl( void )
 {
 	SetThink( &CPoseController::ClientThink );
 	SetNextClientThink( CLIENT_THINK_ALWAYS );
@@ -3498,12 +3268,12 @@ void CPoseController::Spawn( void )
 	m_fCurrentFMod = 0.0f;
 	m_PoseTransitionValue.Init( 0.0f, 0.0f, 0.0f );
 
-	BaseClass::Spawn();
+	BaseClass::Spawn_Impl();
 }
 
-void CPoseController::OnDataChanged( DataUpdateType_t updateType )
+void CPoseController::OnDataChanged_Impl( DataUpdateType_t updateType )
 {
-	BaseClass::OnDataChanged( updateType );
+	BaseClass::OnDataChanged_Impl( updateType );
 
 	if ( updateType == DATA_UPDATE_CREATED )
 	{
@@ -3544,7 +3314,7 @@ void CPoseController::OnDataChanged( DataUpdateType_t updateType )
 	}
 }
 
-void CPoseController::ClientThink( void )
+void CPoseController::ClientThink_Impl( void )
 {
 	UpdateModulation();
 
@@ -3665,7 +3435,7 @@ void CPoseController::SetCurrentPose( float fCurrentPoseValue )
 	for ( int iPropNum = 0; iPropNum < MAX_POSE_CONTROLLED_PROPS; ++iPropNum )
 	{
 		// Control each model's pose parameter
-		CBaseAnimating *pProp = dynamic_cast<CBaseAnimating*>( m_hProps[ iPropNum ].Get() );
+		CBaseAnimating *pProp = entity_cast<CBaseAnimating>( m_hProps[ iPropNum ].Get() );
 
 		if ( pProp )
 		{
@@ -3696,11 +3466,11 @@ static ConVar ui_posedebug_fade_out_time( side_registry(), "ui_posedebug_fade_ou
 //
 //////////////////////////////////////////////////////////////////////////
 
-class CPoseDebuggerStub : public IPoseDebugger
+class CPoseDebuggerStub
 {
 public:
-	virtual void StartBlending( IClientNetworkable *pEntity, const CStudioHdr *pStudioHdr ) { }
-	virtual void AccumulatePose(
+	void StartBlending( IClientNetworkable *pEntity, const CStudioHdr *pStudioHdr ) { }
+	void AccumulatePose(
 		const CStudioHdr *pStudioHdr,
 		CIKContext *pIKContext,
 		Vector pos[], 
@@ -3715,7 +3485,7 @@ public:
 };
 
 static CPoseDebuggerStub s_PoseDebuggerStub;
-IPoseDebugger *g_pPoseDebugger = &s_PoseDebuggerStub;
+IPoseDebugger g_pPoseDebugger = &s_PoseDebuggerStub;
 
 //////////////////////////////////////////////////////////////////////////
 //
@@ -3953,7 +3723,7 @@ void ModelPoseDebugInfo::PrintPendingInfoText( int &rnPosPrint )
 	m_iCurrentText = std::ssize( m_arrTxt );
 }
 
-class CPoseDebuggerImpl : public IPoseDebugger
+class CPoseDebuggerImpl
 {
 public:
 	CPoseDebuggerImpl();
@@ -3965,8 +3735,8 @@ public:
 	bool IsModelShown( int iEntNum ) const;
 
 public:
-	virtual void StartBlending( IClientNetworkable *pEntity, const CStudioHdr *pStudioHdr );
-	virtual void AccumulatePose(
+	void StartBlending( IClientNetworkable *pEntity, const CStudioHdr *pStudioHdr );
+	void AccumulatePose(
 		const CStudioHdr *pStudioHdr,
 		CIKContext *pIKContext,
 		Vector pos[], 
@@ -4005,7 +3775,7 @@ CPoseDebuggerImpl::CPoseDebuggerImpl() :
 	m_uiMaskShowModels.set();
 }
 
-CPoseDebuggerImpl::~CPoseDebuggerImpl()
+CPoseDebuggerImpl::~CPoseDebuggerImpl() noexcept
 {
 	// g_pPoseDebugger = &s_PoseDebuggerStub;
 }
@@ -4262,7 +4032,7 @@ CPostProcessController::CPostProcessController( void )
 }
 
 //-----------------------------------------------------------------------------
-CPostProcessController::~CPostProcessController( void )
+CPostProcessController::~CPostProcessController() noexcept
 {
 	if ( ms_pMasterController == this )
 	{
@@ -4270,12 +4040,18 @@ CPostProcessController::~CPostProcessController( void )
 	}
 }
 
-void CPostProcessController::PostDataUpdate( DataUpdateType_t updateType )
+void CPostProcessController::PostDataUpdate_Impl( DataUpdateType_t updateType )
 {
-	BaseClass::PostDataUpdate( updateType );
+	BaseClass::PostDataUpdate_Impl( updateType );
 
 	if ( m_bMaster )
 	{
 		ms_pMasterController = this;
 	}
+}
+
+// the former virtuals of CPhysPropClientside, dispatched over the entity kinds (entity_kinds.cppm)
+auto CPhysPropClientside::OnTakeDamage( int iDamage ) -> void
+{
+	return EntityKinds::dispatch< ^^CPhysPropClientside::OnTakeDamage_Impl >( this, m_kind, iDamage );
 }

@@ -2,8 +2,6 @@
 // Copyright (c) 1996-2005 Valve Corporation
 
 module;
-#include <math.h>
-#include <stdlib.h>
 #include "eiface.h"
 #include "game/client/viewport_panel_names.h"
 #include "igameevents.h"
@@ -13,6 +11,7 @@ module;
 module ks.server;
 
 import std;
+import std.compat;
 import ks.core.basetypes;
 import ks.core.dbg;
 import ks.core.platform;
@@ -23,7 +22,6 @@ import ks.math.ssemath;
 import ks.math.vector;
 import ks.math.vector2d;
 import ks.platform;
-import ks.simd;
 import ks.tier1.convar;
 import ks.tier1.iconvar;
 import ks.tier1.createinterface;
@@ -32,18 +30,38 @@ import ks.tier1.keyvalues;
 import ks.tier1.reflect_wirevar;
 import ks.tier1.registry;
 import ks.tier1.vector_ops;
-import :vscript;
-import :fish;
-import :sharedvar;
-import :baseentity;
+import :shared_defs;
+import :vscript_glue;
+import :game_system;
+import :weapon_info;
+import :entity_list;
+import :physics;
+import :animating;
+import :combat_character;
+import :breakable;
+import :props;
+import :triggers;
+import :env;
+import :effects;
+import :logic;
 import :player;
-import :nav_4;
+import :gamerules;
+import :entity_handle;
+import :entity_io;
+import :flex;
+import :brush;
+import :tempent;
+import :nav;
+import :entity;
+import :sharedvar;
+import :sound;
+import :reflect_fields;
+import :phys_objects;
 import ks.game.shareddefs;
 import :cstrike15.bot.bot;
-import :entityutil;
+import :functors;
 import ks.game.gamemovement;
 import ks.game.mapentities_shared;
-import :entity_2;
 
 class CBaseEntity;
 class CBasePlayer;

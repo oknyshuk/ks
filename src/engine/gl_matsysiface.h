@@ -11,7 +11,6 @@ import ks.math.compressed_vector;
 import ks.math.vector;
 import ks.math.vector2d;
 import ks.platform;
-import ks.simd;
 import ks.tier1.convar;
 import ks.tier1.interfaces;
 #include "ivrenderview.h"
@@ -205,15 +204,6 @@ void ForceMatSysRestore();
 //-----------------------------------------------------------------------------
 // Methods associated with getting surface data
 //-----------------------------------------------------------------------------
-struct SurfaceCtx_t
-{
-	int m_LightmapSize[2];
-	int m_LightmapPageSize[2];
-	float m_BumpSTexCoordOffset;
-	Vector2D m_Offset;
-	Vector2D m_Scale;
-};
-
 // Compute a context necessary for creating vertex data
 void SurfSetupSurfaceContext( SurfaceCtx_t& ctx, SurfaceHandle_t surfID );
 

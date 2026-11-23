@@ -1,6 +1,0 @@
-// SPDX-License-Identifier: MIT
-// Copyright (c) 2026 oknyshuk
-//
-// Forwarders of the IEngineSound class: kind-based dispatch to CEngineSoundServer / CEngineSoundClient.
-// Included by EngineSound.cpp.
-

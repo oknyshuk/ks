@@ -9,6 +9,7 @@ import std;
 #include "cs_grass_ps20.inc"
 #include "cs_grass_ps20b.inc"
 #include "cs_grass_ps30.inc"
+#include "shader_classes.h"
 import ks.tier1.convar;
 import ks.tier1.iconvar;
 import ks.tier1.interfaces;
@@ -40,7 +41,7 @@ BEGIN_VS_SHADER( Grass, "Help for Grass" )
 #define SHADER_USE_VERTEX_COLOR		1
 #define SHADER_USE_CONSTANT_COLOR	2
 
-	void SetCSGrassCommonShadowState( unsigned int shaderFlags, IMaterialVar **params )
+	void CShader::SetCSGrassCommonShadowState( unsigned int shaderFlags, IMaterialVar **params )
 	{
 		IShaderShadow *pShaderShadow = s_pShaderShadow;
 		pShaderShadow->EnableTexture( SHADER_SAMPLER0, true );
@@ -98,7 +99,7 @@ BEGIN_VS_SHADER( Grass, "Help for Grass" )
 
 	}
 
-	void SetCSGrassCommonDynamicState( unsigned int shaderFlags )
+	void CShader::SetCSGrassCommonDynamicState( unsigned int shaderFlags )
 	{
 		IShaderDynamicAPI *pShaderAPI = s_pShaderAPI;
 

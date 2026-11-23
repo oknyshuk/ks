@@ -38,27 +38,13 @@ import ks.vstdlib.jobthread;
 #include "server.h"
 #include "edict.h"
 #include "gl_model_private.h"
+#include "modelloader.h"
 #include "vphysics_interface.h"
 #include "client_class.h"
 #include "debugoverlay.h"
 #include "collisionutils.h"
 #include "vphysics/virtualmesh.h"
 
-//-----------------------------------------------------------------------------
-// Various statistics to gather
-//-----------------------------------------------------------------------------
-enum
-{
-	TRACE_STAT_COUNTER_TRACERAY = 0,
-	TRACE_STAT_COUNTER_POINTCONTENTS,
-	TRACE_STAT_COUNTER_ENUMERATE,
-	NUM_TRACE_STAT_COUNTER
-};
-
-
-//-----------------------------------------------------------------------------
-// Used to visualize raycasts going on
-//-----------------------------------------------------------------------------
 #ifdef _DEBUG
 
 ConVar debugrayenable( "debugrayenable", "0", 0, "Use this to enable ray testing.  To reset: bind \"F1\" \"clearalloverlays; debugrayreset  0; host_framerate 66.66666667\"" );
@@ -68,198 +54,28 @@ static std::vector< Ray_t > s_FrameRays;
 #endif
 
 
-class CAsyncOcclusionQuery;
-
-
-//-----------------------------------------------------------------------------
-// Implementation of IEngineTrace
-//-----------------------------------------------------------------------------
-class CEngineTrace : public IEngineTrace
-{
-public:
-	explicit CEngineTrace( kind_t kind ) : IEngineTrace( kind )
-	{
-		m_nOcclusionTestsSuspended = 0;
-	}
-	// Returns the contents mask at a particular world-space position
-	int		GetPointContents( const Vector &vecAbsPosition, int contentsMask, IHandleEntity** ppEntity );
-	int		GetPointContents_WorldOnly( const Vector &vecAbsPosition, int contentsMask );
-	int		GetPointContents_Collideable( ICollideable *pCollide, const Vector &vecAbsPosition );
-
-	// Traces a ray against a particular edict
-	void	ClipRayToEntity( const Ray_t &ray, unsigned int fMask, IHandleEntity *pEntity, trace_t *pTrace );
-
-	// A version that simply accepts a ray (can work as a traceline or tracehull)
-	void	TraceRay( const Ray_t &ray, unsigned int fMask, ITraceFilter *pTraceFilter, trace_t *pTrace );
-
-	// A version that sets up the leaf and entity lists and allows you to pass those in for collision.
-	void	SetupLeafAndEntityListRay( const Ray_t &ray, ITraceListData *pTraceData );
-	void    SetupLeafAndEntityListBox( const Vector &vecBoxMin, const Vector &vecBoxMax, ITraceListData *pTraceData );
-	void	TraceRayAgainstLeafAndEntityList( const Ray_t &ray, ITraceListData *pTraceData, unsigned int fMask, ITraceFilter *pTraceFilter, trace_t *pTrace );
-
-	// A version that sweeps a collideable through the world
-	// abs start + abs end represents the collision origins you want to sweep the collideable through
-	// vecAngles represents the collision angles of the collideable during the sweep
-	void	SweepCollideable( ICollideable *pCollide, const Vector &vecAbsStart, const Vector &vecAbsEnd, 
-		const QAngle &vecAngles, unsigned int fMask, ITraceFilter *pTraceFilter, trace_t *pTrace );
-
-	// Enumerates over all entities along a ray
-	// If triggers == true, it enumerates all triggers along a ray
-	void	EnumerateEntities( const Ray_t &ray, bool triggers, IEntityEnumerator *pEnumerator );
-
-	// Same thing, but enumerate entitys within a box
-	void	EnumerateEntities( const Vector &vecAbsMins, const Vector &vecAbsMaxs, IEntityEnumerator *pEnumerator );
-
-	// Different versions for client + server: dispatched on the kind (see the end of this file)
-	ICollideable *HandleEntityToCollideable( IHandleEntity *pHandleEntity );
-	ICollideable *GetWorldCollideable();
-	const char *GetDebugName( IHandleEntity *pHandleEntity );
-	void SetTraceEntity( ICollideable *pCollideable, trace_t *pTrace );
-	ICollideable *GetCollideable( IHandleEntity *pEntity );
-	int SpatialPartitionMask() const;
-	int SpatialPartitionTriggerMask() const;
-
-	// Traces a ray against a particular edict
-	void ClipRayToCollideable( const Ray_t &ray, unsigned int fMask, ICollideable *pEntity, trace_t *pTrace );
-
-	// HACKHACK: Temp
-	int GetStatByIndex( int index, bool bClear );
-
-	//finds brushes in an AABB, prone to some false positives
-	void GetBrushesInAABB( const Vector &vMins, const Vector &vMaxs, CBrushQuery &BrushQuery, int iContentsMask, int cmodelIndex );
-	void GetBrushesInCollideable( ICollideable *pCollideable, CBrushQuery &BrushQuery );
-
-	//Creates a CPhysCollide out of all displacements wholly or partially contained in the specified AABB
-	CPhysCollide* GetCollidableFromDisplacementsInAABB( const Vector& vMins, const Vector& vMaxs );
-	int GetMeshesFromDisplacementsInAABB( const Vector& vMins, const Vector& vMaxs, virtualmeshlist_t *pOutputMeshes, int iMaxOutputMeshes );
-
-	// gets the number of displacements in the world
-	int GetNumDisplacements( );
-
-	// gets a specific diplacement mesh
-	void GetDisplacementMesh( int nIndex, virtualmeshlist_t *pMeshTriList );
-
-	//retrieve brush planes and contents, returns zero if the brush doesn't exist, 
-	//returns positive number of sides filled out if the array can hold them all, negative number of slots needed to hold info if the array is too small
-	int GetBrushInfo( int iBrush, int &ContentsOut, BrushSideInfo_t *pBrushSideInfoOut, int iBrushSideInfoArraySize );
-
-	bool PointOutsideWorld( const Vector &ptTest ); //Tests a point to see if it's outside any playable area
-
-
-	// Walks bsp to find the leaf containing the specified point
-	int GetLeafContainingPoint( const Vector &ptTest );
-
-	ITraceListData *AllocTraceListData() { return new CTraceListData; }
-	void FreeTraceListData(ITraceListData *pTraceListData) { delete pTraceListData; }
-
-	/// Used only in debugging: get/set/clear/increment the trace debug counter. See comment below for details.
-	int GetSetDebugTraceCounter( int value, DebugTraceCounterBehavior_t behavior );
-
-	bool IsFullyOccluded( int nOcclusionKey, const AABB_t &aabb1, const AABB_t &aabb2, const Vector &vShadow );
-	void SuspendOcclusionTests(){ m_nOcclusionTestsSuspended++; }
-	void ResumeOcclusionTests();
-	void FlushOcclusionQueries();
-public:
-	// FIXME: Different versions for client + server. Eventually we need to make these go away
-
-	// Figure out point contents for entities at a particular position
-	int EntityContents( const Vector &vecAbsPosition );
-
-	// Should we perform the custom raytest?
-	bool ShouldPerformCustomRayTest( const Ray_t& ray, ICollideable *pCollideable ) const;
-
-	// Performs the custom raycast
-	bool ClipRayToCustom( const Ray_t& ray, unsigned int fMask, ICollideable *pCollideable, trace_t* pTrace );
-
-	// Perform vphysics trace
-	bool ClipRayToVPhysics( const Ray_t &ray, unsigned int fMask, ICollideable *pCollideable, studiohdr_t *pStudioHdr, trace_t *pTrace );
-
-	// Perform hitbox trace
-	bool ClipRayToHitboxes( const Ray_t& ray, unsigned int fMask, ICollideable *pCollideable, trace_t* pTrace );
-
-	// Perform bsp trace
-	bool ClipRayToBSP( const Ray_t &ray, unsigned int fMask, ICollideable *pCollideable, trace_t *pTrace );
-
-	// bbox
-	bool ClipRayToBBox( const Ray_t &ray, unsigned int fMask, ICollideable *pCollideable, trace_t *pTrace );
-
-	// OBB
-	bool ClipRayToOBB( const Ray_t &ray, unsigned int fMask, ICollideable *pEntity, trace_t *pTrace );
-
-	// Clips a trace to another trace
-	bool ClipTraceToTrace( trace_t &clipTrace, trace_t *pFinalTrace );
-public:
-	int m_traceStatCounters[NUM_TRACE_STAT_COUNTER];
-	int m_nOcclusionTestsSuspended;
-	// Note: occlusion key MUST be evenly distributed for this to work well. Fortunately, it's just player ids, they're distributed perfectly well
-	std::unordered_map< int, CAsyncOcclusionQuery* > m_OcclusionQueryMap; // std::hash<int> is the identity
-
-	friend void RayBench( const CCommand &args );
-	friend void RayBatchBench( const CCommand &args );
-};
-
 extern void FlushOcclusionQueries();
 
-class CEngineTraceServer : public CEngineTrace
-{
-public:
-	CEngineTraceServer() : CEngineTrace( kind_t::server ) {}
-public:
-	ICollideable *HandleEntityToCollideable( IHandleEntity *pEnt );
-	const char *GetDebugName( IHandleEntity *pHandleEntity );
-	void SetTraceEntity( ICollideable *pCollideable, trace_t *pTrace );
-	int SpatialPartitionMask() const;
-	int SpatialPartitionTriggerMask() const;
-	ICollideable *GetWorldCollideable();
-	friend void RayBench( const CCommand &args );
-	friend void RayBatchBench( const CCommand &args );
-public:
-	// IEngineTrace
-	ICollideable *GetCollideable( IHandleEntity *pEntity );
-};
+//-----------------------------------------------------------------------------
+// Expose IVEngineServer to the game + client DLLs
+//-----------------------------------------------------------------------------
+static IEngineTrace s_EngineTraceServer{ IEngineTrace::kind_t::server };
+#include "engine_entry.h"
+IEngineTrace &ks::eng::trace_server() { return s_EngineTraceServer; }
 
-#ifndef DEDICATED
-class CEngineTraceClient : public CEngineTrace
-{
-public:
-	CEngineTraceClient() : CEngineTrace( kind_t::client ) {}
-public:
-	ICollideable *HandleEntityToCollideable( IHandleEntity *pEnt );
-	const char *GetDebugName( IHandleEntity *pHandleEntity );
-	void SetTraceEntity( ICollideable *pCollideable, trace_t *pTrace );
-	int SpatialPartitionMask() const;
-	int SpatialPartitionTriggerMask() const;
-	ICollideable *GetWorldCollideable();
-public:
-	// IEngineTrace
-	ICollideable *GetCollideable( IHandleEntity *pEntity );
-};
-#endif
+static IEngineTrace s_EngineTraceClient{ IEngineTrace::kind_t::client };
+IEngineTrace &ks::eng::trace_client() { return s_EngineTraceClient; }
 
 //-----------------------------------------------------------------------------
-// Expose CVEngineServer to the game + client DLLs
-//-----------------------------------------------------------------------------
-static CEngineTraceServer	s_EngineTraceServer;
-static InterfaceReg s_Reg_CEngineTraceServer_IEngineTrace( []() -> void * { return static_cast<IEngineTrace *>( &s_EngineTraceServer ); }, INTERFACEVERSION_ENGINETRACE_SERVER );;
-
-#ifndef DEDICATED
-static CEngineTraceClient	s_EngineTraceClient;
-static InterfaceReg s_Reg_CEngineTraceClient_IEngineTrace( []() -> void * { return static_cast<IEngineTrace *>( &s_EngineTraceClient ); }, INTERFACEVERSION_ENGINETRACE_CLIENT );;
-#endif
-
-//-----------------------------------------------------------------------------
-// Expose CVEngineServer to the engine.
+// Expose IVEngineServer to the engine.
 //-----------------------------------------------------------------------------
 IEngineTrace *g_pEngineTraceServer = &s_EngineTraceServer;
-#ifndef DEDICATED
 IEngineTrace *g_pEngineTraceClient = &s_EngineTraceClient;
-#endif
 
 //-----------------------------------------------------------------------------
 // Client-server neutral method of getting at collideables
 //-----------------------------------------------------------------------------
-#ifndef DEDICATED
-ICollideable *CEngineTraceClient::GetCollideable( IHandleEntity *pEntity )
+static ICollideable *cl_GetCollideable( IHandleEntity *pEntity )
 {
 	contract_assert( pEntity );
 
@@ -270,9 +86,8 @@ ICollideable *CEngineTraceClient::GetCollideable( IHandleEntity *pEntity )
 	IClientUnknown *pUnk = entitylist->GetClientUnknownFromHandle( pEntity->GetRefEHandle() );
 	return pUnk->GetCollideable(); 
 }
-#endif
 
-ICollideable *CEngineTraceServer::GetCollideable( IHandleEntity *pEntity )
+static ICollideable *sv_GetCollideable( IHandleEntity *pEntity )
 {
 	contract_assert( pEntity );
 
@@ -288,38 +103,14 @@ ICollideable *CEngineTraceServer::GetCollideable( IHandleEntity *pEntity )
 //-----------------------------------------------------------------------------
 // Spatial partition masks for iteration
 //-----------------------------------------------------------------------------
-#ifndef DEDICATED
-int CEngineTraceClient::SpatialPartitionMask() const
-{
-	return PARTITION_CLIENT_SOLID_EDICTS;
-}
-#endif
-
-int CEngineTraceServer::SpatialPartitionMask() const
-{
-	return PARTITION_ENGINE_SOLID_EDICTS;
-}
-
-#ifndef DEDICATED
-int CEngineTraceClient::SpatialPartitionTriggerMask() const
-{
-	return PARTITION_CLIENT_TRIGGER_ENTITIES;
-}
-#endif
-
-int CEngineTraceServer::SpatialPartitionTriggerMask() const
-{
-	return PARTITION_ENGINE_TRIGGER_EDICTS;
-}
-
 
 //-----------------------------------------------------------------------------
 // Spatial partition enumerator looking for entities that we may lie within
 //-----------------------------------------------------------------------------
-class CPointContentsEnum : public IPartitionEnumerator
+class CPointContentsEnum
 {
 public:
-	CPointContentsEnum( CEngineTrace *pEngineTrace, const Vector &pos, int contentsMask ) : m_Contents(CONTENTS_EMPTY), m_validMask(contentsMask)
+	CPointContentsEnum( IEngineTrace *pEngineTrace, const Vector &pos, int contentsMask ) : m_Contents(CONTENTS_EMPTY), m_validMask(contentsMask)
 	{
 		m_pEngineTrace = pEngineTrace;
 		m_Pos = pos; 
@@ -327,7 +118,7 @@ public:
 	}
 
 	static inline bool TestEntity( 
-		CEngineTrace *pEngineTrace,
+		IEngineTrace *pEngineTrace,
 		ICollideable *pCollide, 
 		const Vector &vPos, 
 		int validMask,
@@ -413,7 +204,7 @@ public:
 	ICollideable *m_pCollide;
 
 private:
-	CEngineTrace *m_pEngineTrace;
+	IEngineTrace *m_pEngineTrace;
 	Vector m_Pos;
 	int m_validMask;
 };
@@ -422,7 +213,7 @@ private:
 //-----------------------------------------------------------------------------
 // Returns the world contents
 //-----------------------------------------------------------------------------
-int	CEngineTrace::GetPointContents_WorldOnly( const Vector &vecAbsPosition, int contentsMask )
+int	IEngineTrace::GetPointContents_WorldOnly( const Vector &vecAbsPosition, int contentsMask )
 {
 	int nContents = CM_PointContents( vecAbsPosition, 0, contentsMask );
 
@@ -433,7 +224,7 @@ int	CEngineTrace::GetPointContents_WorldOnly( const Vector &vecAbsPosition, int 
 //-----------------------------------------------------------------------------
 // Returns the contents mask at a particular world-space position
 //-----------------------------------------------------------------------------
-int	CEngineTrace::GetPointContents( const Vector &vecAbsPosition, int contentsMask, IHandleEntity** ppEntity )
+int	IEngineTrace::GetPointContents( const Vector &vecAbsPosition, int contentsMask, IHandleEntity** ppEntity )
 {
 	CVProfScope _( "CEngineTrace_GetPointContents", 1, VPROF_BUDGETGROUP_OTHER_UNACCOUNTED, false, 0 );
 //	VPROF_BUDGET( "CEngineTrace_GetPointContents", "CEngineTrace_GetPointContents" );
@@ -469,7 +260,7 @@ int	CEngineTrace::GetPointContents( const Vector &vecAbsPosition, int contentsMa
 }
 
 
-int CEngineTrace::GetPointContents_Collideable( ICollideable *pCollide, const Vector &vecAbsPosition )
+int IEngineTrace::GetPointContents_Collideable( ICollideable *pCollide, const Vector &vecAbsPosition )
 {
 	int contents = CONTENTS_EMPTY;
 	ICollideable *pDummy = nullptr;
@@ -481,7 +272,7 @@ int CEngineTrace::GetPointContents_Collideable( ICollideable *pCollide, const Ve
 //-----------------------------------------------------------------------------
 // Should we perform the custom raytest?
 //-----------------------------------------------------------------------------
-inline bool CEngineTrace::ShouldPerformCustomRayTest( const Ray_t& ray, ICollideable *pCollideable ) const
+inline bool IEngineTrace::ShouldPerformCustomRayTest( const Ray_t& ray, ICollideable *pCollideable ) const
 {
 	// No model? The entity's got its own collision detector maybe
 	// Does the entity force box or ray tests to go through its code?
@@ -494,7 +285,7 @@ inline bool CEngineTrace::ShouldPerformCustomRayTest( const Ray_t& ray, ICollide
 //-----------------------------------------------------------------------------
 // Performs the custom raycast
 //-----------------------------------------------------------------------------
-bool CEngineTrace::ClipRayToCustom( const Ray_t& ray, unsigned int fMask, ICollideable *pCollideable, trace_t* pTrace )
+bool IEngineTrace::ClipRayToCustom( const Ray_t& ray, unsigned int fMask, ICollideable *pCollideable, trace_t* pTrace )
 {
 	if ( pCollideable->TestCollision( ray, fMask, *pTrace ))
 	{
@@ -508,7 +299,7 @@ bool CEngineTrace::ClipRayToCustom( const Ray_t& ray, unsigned int fMask, IColli
 //-----------------------------------------------------------------------------
 // Performs the hitbox raycast, returns true if the hitbox test was made
 //-----------------------------------------------------------------------------
-bool CEngineTrace::ClipRayToHitboxes( const Ray_t& ray, unsigned int fMask, ICollideable *pCollideable, trace_t* pTrace )
+bool IEngineTrace::ClipRayToHitboxes( const Ray_t& ray, unsigned int fMask, ICollideable *pCollideable, trace_t* pTrace )
 {
 	trace_t hitboxTrace;
 	CM_ClearTrace( &hitboxTrace );
@@ -565,7 +356,7 @@ bool CEngineTrace::ClipRayToHitboxes( const Ray_t& ray, unsigned int fMask, ICol
 	return true;
 }
 
-int CEngineTrace::GetStatByIndex( int index, bool bClear )
+int IEngineTrace::GetStatByIndex( int index, bool bClear )
 {
 	if ( index >= NUM_TRACE_STAT_COUNTER )
 		return 0;
@@ -599,7 +390,7 @@ public:
 	}
 };
 
-void CEngineTrace::GetBrushesInAABB( const Vector &vMins, const Vector &vMaxs, CBrushQuery &BrushQuery, int nContentsMask, int nCModelIndex )
+void IEngineTrace::GetBrushesInAABB( const Vector &vMins, const Vector &vMaxs, CBrushQuery &BrushQuery, int nContentsMask, int nCModelIndex )
 {
 	ks::ScratchArena<> scratch;
 	BrushQuery.ReleasePrivateData();
@@ -714,7 +505,7 @@ static void GetBrushesInCollideable_r( CCollisionBSPData *pBSPData, TraceCounter
 	}
 }
 
-void CEngineTrace::GetBrushesInCollideable( ICollideable *pCollideable, CBrushQuery &BrushQuery )
+void IEngineTrace::GetBrushesInCollideable( ICollideable *pCollideable, CBrushQuery &BrushQuery )
 {
 	BrushQuery.ReleasePrivateData();
 
@@ -782,7 +573,7 @@ void CEngineTrace::GetBrushesInCollideable( ICollideable *pCollideable, CBrushQu
 // Output : CPhysCollide* the collision mesh created from all the displacements partially contained in the specified box
 //					Note: We're not clipping to the box. Collidable may be larger than the box provided.
 //-----------------------------------------------------------------------------
-CPhysCollide* CEngineTrace::GetCollidableFromDisplacementsInAABB( const Vector& vMins, const Vector& vMaxs )
+CPhysCollide* IEngineTrace::GetCollidableFromDisplacementsInAABB( const Vector& vMins, const Vector& vMaxs )
 {
 	ks::ScratchArena<> scratch;
 	CCollisionBSPData *pBSPData = GetCollisionBSPData();
@@ -902,7 +693,7 @@ CPhysCollide* CEngineTrace::GetCollidableFromDisplacementsInAABB( const Vector& 
 //			iMaxOutputMeshes - The array size of pOutputMeshes
 // Output : Number of meshes written to pOutputMeshes
 //-----------------------------------------------------------------------------
-int CEngineTrace::GetMeshesFromDisplacementsInAABB( const Vector& vMins, const Vector& vMaxs, virtualmeshlist_t *pOutputMeshes, int iMaxOutputMeshes )
+int IEngineTrace::GetMeshesFromDisplacementsInAABB( const Vector& vMins, const Vector& vMaxs, virtualmeshlist_t *pOutputMeshes, int iMaxOutputMeshes )
 {
 	ks::ScratchArena<> scratch;
 	int iMeshesWritten = 0;
@@ -980,19 +771,19 @@ static void disp_list_all_collideable( const CCommand &args )
 
 
 
-int CEngineTrace::GetNumDisplacements( )
+int IEngineTrace::GetNumDisplacements( )
 {
 	return g_DispCollTreeCount;
 }
 
 
-void CEngineTrace::GetDisplacementMesh( int nIndex, virtualmeshlist_t *pMeshTriList )
+void IEngineTrace::GetDisplacementMesh( int nIndex, virtualmeshlist_t *pMeshTriList )
 {
 	g_pDispCollTrees[ nIndex ].GetVirtualMeshList( pMeshTriList );
 }
 
 
-int CEngineTrace::GetBrushInfo( int iBrush, int &ContentsOut, BrushSideInfo_t *pBrushSideInfoOut, int iBrushSideInfoArraySize )
+int IEngineTrace::GetBrushInfo( int iBrush, int &ContentsOut, BrushSideInfo_t *pBrushSideInfoOut, int iBrushSideInfoArraySize )
 {
 	CCollisionBSPData *pBSPData = GetCollisionBSPData();
 
@@ -1048,7 +839,7 @@ int CEngineTrace::GetBrushInfo( int iBrush, int &ContentsOut, BrushSideInfo_t *p
 }
 
 //Tests a point to see if it's outside any playable area
-bool CEngineTrace::PointOutsideWorld( const Vector &ptTest )
+bool IEngineTrace::PointOutsideWorld( const Vector &ptTest )
 {
 	int iLeaf = CM_PointLeafnum( ptTest );
 	contract_assert( iLeaf >= 0 );
@@ -1066,7 +857,7 @@ bool CEngineTrace::PointOutsideWorld( const Vector &ptTest )
 // Input  : &vPos - Returns the leaf which contains this point
 // Output : int - The handle to the leaf
 //-----------------------------------------------------------------------------
-int CEngineTrace::GetLeafContainingPoint( const Vector &vPos )
+int IEngineTrace::GetLeafContainingPoint( const Vector &vPos )
 {
 	return CM_PointLeafnum( vPos );
 }
@@ -1076,14 +867,14 @@ int CEngineTrace::GetLeafContainingPoint( const Vector &vPos )
 //-----------------------------------------------------------------------------
 // Convex info for studio + brush models
 //-----------------------------------------------------------------------------
-class CBrushConvexInfo : public IConvexInfo
+class CBrushConvexInfo
 {
 public:
 	CBrushConvexInfo()
 	{
 		m_pBSPData = GetCollisionBSPData();
 	}
-	virtual unsigned int GetContents( int convexGameData )
+	unsigned int operator()( int convexGameData )
 	{
 		return m_pBSPData->map_brushes[convexGameData].contents;
 	}
@@ -1092,7 +883,7 @@ private:
 	CCollisionBSPData *m_pBSPData;
 };
 
-class CStudioConvexInfo : public IConvexInfo
+class CStudioConvexInfo
 {
 public:
 	CStudioConvexInfo( studiohdr_t *pStudioHdr )
@@ -1100,7 +891,7 @@ public:
 		m_pStudioHdr = pStudioHdr;
 	}
 
-	virtual unsigned int GetContents( int convexGameData )
+	unsigned int operator()( int convexGameData )
 	{
 		if ( convexGameData == 0 )
 		{
@@ -1120,7 +911,7 @@ private:
 //-----------------------------------------------------------------------------
 // Perform vphysics trace
 //-----------------------------------------------------------------------------
-bool CEngineTrace::ClipRayToVPhysics( const Ray_t &ray, unsigned int fMask, ICollideable *pEntity, studiohdr_t *pStudioHdr, trace_t *pTrace )
+bool IEngineTrace::ClipRayToVPhysics( const Ray_t &ray, unsigned int fMask, ICollideable *pEntity, studiohdr_t *pStudioHdr, trace_t *pTrace )
 {
 	if ( pEntity->GetSolid() != SOLID_VPHYSICS )
 		return false;
@@ -1149,14 +940,15 @@ bool CEngineTrace::ClipRayToVPhysics( const Ray_t &ray, unsigned int fMask, ICol
 			}
 		}
 		Vector vecMins = pEntity->OBBMins( ), vecMaxs = pEntity->OBBMaxs();
-		Warning("CEngineTrace::ClipRayToVPhysics : no model; bbox {%g,%g,%g}-{%g,%g,%g}\n", vecMins.x,vecMins.y,vecMins.z, vecMaxs.x,vecMaxs.y,vecMaxs.z) ;
+		Warning("IEngineTrace::ClipRayToVPhysics : no model; bbox {%g,%g,%g}-{%g,%g,%g}\n", vecMins.x,vecMins.y,vecMins.z, vecMaxs.x,vecMaxs.y,vecMaxs.z) ;
 		return false;
 	}						  
 
 
 	if ( pStudioHdr )
 	{
-		CStudioConvexInfo studioConvex( pStudioHdr );
+		CStudioConvexInfo studioConvexInfo( pStudioHdr );
+		ConvexContentsFn studioConvex( studioConvexInfo );
 		vcollide_t *pCollide = g_pMDLCache->GetVCollide( pModel->studio );
 		if ( pCollide && pCollide->solidCount )
 		{
@@ -1185,9 +977,10 @@ bool CEngineTrace::ClipRayToVPhysics( const Ray_t &ray, unsigned int fMask, ICol
 
 			if ( pCollide && pCollide->solidCount )
 			{
-				CBrushConvexInfo brushConvex;
+				CBrushConvexInfo brushConvexInfo;
+				ConvexContentsFn brushConvex( brushConvexInfo );
 
-				IConvexInfo *pConvexInfo = (pModel->type) == mod_brush ? &brushConvex : nullptr;
+				const ConvexContentsFn *pConvexInfo = (pModel->type) == mod_brush ? &brushConvex : nullptr;
 				physcollision->TraceBox( 
 					ray,
 					fMask,
@@ -1208,7 +1001,7 @@ bool CEngineTrace::ClipRayToVPhysics( const Ray_t &ray, unsigned int fMask, ICol
 //-----------------------------------------------------------------------------
 // Perform bsp trace
 //-----------------------------------------------------------------------------
-bool CEngineTrace::ClipRayToBSP( const Ray_t &ray, unsigned int fMask, ICollideable *pEntity, trace_t *pTrace )
+bool IEngineTrace::ClipRayToBSP( const Ray_t &ray, unsigned int fMask, ICollideable *pEntity, trace_t *pTrace )
 {
 	int nModelIndex = pEntity->GetCollisionModelIndex();
 	cmodel_t *pCModel = CM_InlineModelNumber( nModelIndex - 1 );
@@ -1220,7 +1013,7 @@ bool CEngineTrace::ClipRayToBSP( const Ray_t &ray, unsigned int fMask, ICollidea
 
 
 // NOTE: Switched over to SIMD ray/box test since there is a bug we haven't hunted down yet in the scalar version
-bool CEngineTrace::ClipRayToBBox( const Ray_t &ray, unsigned int fMask, ICollideable *pEntity, trace_t *pTrace )
+bool IEngineTrace::ClipRayToBBox( const Ray_t &ray, unsigned int fMask, ICollideable *pEntity, trace_t *pTrace )
 {
 	extern bool IntersectRayWithBox( const Ray_t &ray, const VectorAligned &inInvDelta, const VectorAligned &inBoxMins, const VectorAligned &inBoxMaxs, trace_t *__restrict__ pTrace );
 
@@ -1289,7 +1082,7 @@ bool CEngineTrace::ClipRayToBBox( const Ray_t &ray, unsigned int fMask, ICollide
 	return true;
 }
 
-bool CEngineTrace::ClipRayToOBB( const Ray_t &ray, unsigned int fMask, ICollideable *pEntity, trace_t *pTrace )
+bool IEngineTrace::ClipRayToOBB( const Ray_t &ray, unsigned int fMask, ICollideable *pEntity, trace_t *pTrace )
 {
 	if ( pEntity->GetSolid() != SOLID_OBB )
 		return false;
@@ -1305,8 +1098,7 @@ bool CEngineTrace::ClipRayToOBB( const Ray_t &ray, unsigned int fMask, ICollidea
 //-----------------------------------------------------------------------------
 // Main entry point for clipping rays to entities
 //-----------------------------------------------------------------------------
-#ifndef DEDICATED
-void CEngineTraceClient::SetTraceEntity( ICollideable *pCollideable, trace_t *pTrace )
+static void cl_SetTraceEntity( ICollideable *pCollideable, trace_t *pTrace )
 {
 	if ( !pTrace->DidHit() )
 		return;
@@ -1331,9 +1123,8 @@ void CEngineTraceClient::SetTraceEntity( ICollideable *pCollideable, trace_t *pT
 		pTrace->hitbox = StaticPropMgr()->GetStaticPropIndex( pUnk ) + 1;
 	}
 }
-#endif
 
-void CEngineTraceServer::SetTraceEntity( ICollideable *pCollideable, trace_t *pTrace )
+static void sv_SetTraceEntity( ICollideable *pCollideable, trace_t *pTrace )
 {
 	if ( !pTrace->DidHit() )
 		return;
@@ -1355,7 +1146,7 @@ void CEngineTraceServer::SetTraceEntity( ICollideable *pCollideable, trace_t *pT
 //-----------------------------------------------------------------------------
 // Traces a ray against a particular edict
 //-----------------------------------------------------------------------------
-void CEngineTrace::ClipRayToCollideable( const Ray_t &ray, unsigned int fMask, ICollideable *pEntity, trace_t *pTrace )
+void IEngineTrace::ClipRayToCollideable( const Ray_t &ray, unsigned int fMask, ICollideable *pEntity, trace_t *pTrace )
 {
 	CM_ClearTrace( pTrace );
 	VectorAdd( ray.m_Start, ray.m_StartOffset, pTrace->startpos );
@@ -1457,7 +1248,7 @@ void CEngineTrace::ClipRayToCollideable( const Ray_t &ray, unsigned int fMask, I
 //-----------------------------------------------------------------------------
 // Main entry point for clipping rays to entities
 //-----------------------------------------------------------------------------
-void CEngineTrace::ClipRayToEntity( const Ray_t &ray, unsigned int fMask, IHandleEntity *pEntity, trace_t *pTrace )
+void IEngineTrace::ClipRayToEntity( const Ray_t &ray, unsigned int fMask, IHandleEntity *pEntity, trace_t *pTrace )
 {
 	ClipRayToCollideable( ray, fMask, GetCollideable(pEntity), pTrace );
 }
@@ -1466,7 +1257,7 @@ void CEngineTrace::ClipRayToEntity( const Ray_t &ray, unsigned int fMask, IHandl
 //-----------------------------------------------------------------------------
 // Grabs all entities along a ray
 //-----------------------------------------------------------------------------
-class CEntitiesAlongRay : public IPartitionEnumerator
+class CEntitiesAlongRay
 {
 public:
 	CEntitiesAlongRay( ) {}
@@ -1485,7 +1276,7 @@ public:
 	std::vector< IHandleEntity * >	m_EntityHandles;
 };
 
-class CEntityListAlongRay : public IPartitionEnumerator
+class CEntityListAlongRay
 {
 public:
 
@@ -1529,7 +1320,7 @@ public:
 // Makes sure the final trace is clipped to the clip trace
 // Returns true if clipping occurred
 //-----------------------------------------------------------------------------
-bool CEngineTrace::ClipTraceToTrace( trace_t &clipTrace, trace_t *pFinalTrace )
+bool IEngineTrace::ClipTraceToTrace( trace_t &clipTrace, trace_t *pFinalTrace )
 {
 	if (clipTrace.allsolid || clipTrace.startsolid || (clipTrace.fraction < pFinalTrace->fraction))
 	{
@@ -1575,7 +1366,7 @@ inline bool ShouldTestStaticProp( IHandleEntity *pHandleEntity )
 //-----------------------------------------------------------------------------
 // Converts a user id to a collideable + username
 //-----------------------------------------------------------------------------
-ICollideable *CEngineTraceServer::HandleEntityToCollideable( IHandleEntity *pHandleEntity )
+static ICollideable *sv_HandleEntityToCollideable( IHandleEntity *pHandleEntity )
 {
 	ICollideable *pCollideable = nullptr;
 	if ( ShouldTestStaticProp( pHandleEntity ) )
@@ -1593,7 +1384,7 @@ ICollideable *CEngineTraceServer::HandleEntityToCollideable( IHandleEntity *pHan
 	return pCollideable;
 }
 
-const char *CEngineTraceServer::GetDebugName( IHandleEntity *pHandleEntity )
+static const char *sv_GetDebugName( IHandleEntity *pHandleEntity )
 {
 	if ( ShouldTestStaticProp( pHandleEntity ) && StaticPropMgr()->IsStaticProp(pHandleEntity) )
 		return "static prop";
@@ -1605,8 +1396,7 @@ const char *CEngineTraceServer::GetDebugName( IHandleEntity *pHandleEntity )
 	return pServerUnknown->GetNetworkable()->GetClassName();
 }
 
-#ifndef DEDICATED
-ICollideable *CEngineTraceClient::HandleEntityToCollideable( IHandleEntity *pHandleEntity )
+static ICollideable *cl_HandleEntityToCollideable( IHandleEntity *pHandleEntity )
 {
 	ICollideable *pCollideable = nullptr;
 	if ( ShouldTestStaticProp( pHandleEntity ) )
@@ -1624,7 +1414,7 @@ ICollideable *CEngineTraceClient::HandleEntityToCollideable( IHandleEntity *pHan
 	return pCollideable;
 }
 
-const char *CEngineTraceClient::GetDebugName( IHandleEntity *pHandleEntity )
+static const char *cl_GetDebugName( IHandleEntity *pHandleEntity )
 {
 	if ( ShouldTestStaticProp( pHandleEntity ) && StaticPropMgr()->IsStaticProp(pHandleEntity) )
 		return "static prop";
@@ -1638,21 +1428,18 @@ const char *CEngineTraceClient::GetDebugName( IHandleEntity *pHandleEntity )
 		return pNetwork->GetClientClass()->m_pNetworkName;
 	return "client entity";
 }
-#endif
 
 //-----------------------------------------------------------------------------
 // Returns the world collideable for trace setting
 //-----------------------------------------------------------------------------
-#ifndef DEDICATED
-ICollideable *CEngineTraceClient::GetWorldCollideable()
+static ICollideable *cl_GetWorldCollideable()
 {
 	IClientEntity *pUnk = entitylist->GetClientEntity( 0 );
 	contract_assert( pUnk );
 	return pUnk ? pUnk->GetCollideable() : nullptr;
 }
-#endif
 
-ICollideable *CEngineTraceServer::GetWorldCollideable()
+static ICollideable *sv_GetWorldCollideable()
 {
 	if (!sv.edicts)
 		return nullptr;
@@ -1665,7 +1452,7 @@ ICollideable *CEngineTraceServer::GetWorldCollideable()
 //-----------------------------------------------------------------------------
 void EngineTraceRenderRayCasts()
 {
-#if defined _DEBUG && !defined DEDICATED
+#if defined _DEBUG
 	if( debugrayenable.GetBool() && std::ssize( s_FrameRays ) > debugraylimit.GetInt() && !debugrayreset.GetInt() )
 	{
 		Warning( "m_FrameRays.Count() == %d\n", std::ssize( s_FrameRays ) );
@@ -1784,7 +1571,7 @@ IterationRetval_t CTraceListData::EnumElement( IHandleEntity *pHandleEntity )
 //-----------------------------------------------------------------------------
 // Purpose:
 //-----------------------------------------------------------------------------
-void CEngineTrace::SetupLeafAndEntityListRay( const Ray_t &ray, ITraceListData *pTraceData )
+void IEngineTrace::SetupLeafAndEntityListRay( const Ray_t &ray, ITraceListData *pTraceData )
 {
 	Vector mins, maxs;
 	ComputeRayBounds( ray, mins, maxs );
@@ -1794,7 +1581,7 @@ void CEngineTrace::SetupLeafAndEntityListRay( const Ray_t &ray, ITraceListData *
 //-----------------------------------------------------------------------------
 // Purpose: Gives an AABB and returns a leaf and entity list.
 //-----------------------------------------------------------------------------
-void CEngineTrace::SetupLeafAndEntityListBox( const Vector &vecBoxMin, const Vector &vecBoxMax, ITraceListData *pTraceData )
+void IEngineTrace::SetupLeafAndEntityListBox( const Vector &vecBoxMin, const Vector &vecBoxMax, ITraceListData *pTraceData )
 {
 	CVProfScope _( "SetupLeafAndEntityListBox", 1, VPROF_BUDGETGROUP_OTHER_UNACCOUNTED, false, 0 );
 	CTraceListData &traceData = *static_cast<CTraceListData *>(pTraceData);
@@ -1818,8 +1605,8 @@ void CEngineTrace::SetupLeafAndEntityListBox( const Vector &vecBoxMin, const Vec
 // Purpose:
 // NOTE: the fMask is redundant with the stuff below, what do I want to do???
 //-----------------------------------------------------------------------------
-void CEngineTrace::TraceRayAgainstLeafAndEntityList( const Ray_t &ray, ITraceListData *pTraceData,
-										             unsigned int fMask, ITraceFilter *pTraceFilter, trace_t *pTrace )
+void IEngineTrace::TraceRayAgainstLeafAndEntityList( const Ray_t &ray, ITraceListData *pTraceData,
+										             unsigned int fMask, TraceFilterView pTraceFilter, trace_t *pTrace )
 {
 	CVProfScope _( "TraceRayAgainstLeafAndEntityList", 1, VPROF_BUDGETGROUP_OTHER_UNACCOUNTED, false, 0 );
 	CTraceListData &traceData = *static_cast<CTraceListData *>(pTraceData);
@@ -1830,15 +1617,9 @@ void CEngineTrace::TraceRayAgainstLeafAndEntityList( const Ray_t &ray, ITraceLis
 		TraceRay( ray, fMask, pTraceFilter, pTrace );
 		return;
 	}
-	// Make sure we have some kind of trace filter.
-	CTraceFilterHitAll traceFilter;
-	if ( !pTraceFilter )
-	{
-		pTraceFilter = &traceFilter;
-	}
 
 	// Collide with the world.
-	if ( pTraceFilter->GetTraceType() != TRACE_ENTITIES_ONLY )
+	if ( pTraceFilter.GetTraceType() != TRACE_ENTITIES_ONLY )
 	{
 		ICollideable *pCollide = GetWorldCollideable();
 
@@ -1846,7 +1627,7 @@ void CEngineTrace::TraceRayAgainstLeafAndEntityList( const Ray_t &ray, ITraceLis
 		SetTraceEntity( pCollide, pTrace );
 
 		// Blocked by the world or early out because we only are tracing against the world.
-		if ( ( pTrace->fraction == 0 ) || ( pTraceFilter->GetTraceType() == TRACE_WORLD_ONLY ) )
+		if ( ( pTrace->fraction == 0 ) || ( pTraceFilter.GetTraceType() == TRACE_WORLD_ONLY ) )
 			return;
 	}
 	else
@@ -1890,8 +1671,8 @@ void CEngineTrace::TraceRayAgainstLeafAndEntityList( const Ray_t &ray, ITraceLis
 	}
 
 	// Collide with entities.
-	bool bNoStaticProps = pTraceFilter->GetTraceType() == TRACE_ENTITIES_ONLY;
-	bool bFilterStaticProps = pTraceFilter->GetTraceType() == TRACE_EVERYTHING_FILTER_PROPS;
+	bool bNoStaticProps = pTraceFilter.GetTraceType() == TRACE_ENTITIES_ONLY;
+	bool bFilterStaticProps = pTraceFilter.GetTraceType() == TRACE_EVERYTHING_FILTER_PROPS;
 
 	trace_t trace;
 	Vector mins, maxs;
@@ -1904,7 +1685,7 @@ void CEngineTrace::TraceRayAgainstLeafAndEntityList( const Ray_t &ray, ITraceLis
 			ICollideable *pCollideable = traceData.m_staticPropList[iProp].pCollideable;
 			if ( bFilterStaticProps )
 			{
-				if ( !pTraceFilter->ShouldHitEntity( pHandleEntity, fMask ) )
+				if ( !pTraceFilter.ShouldHitEntity( pHandleEntity, fMask ) )
 					continue;
 			}
 			pCollideable->WorldSpaceSurroundingBounds( &mins, &maxs );
@@ -1921,7 +1702,7 @@ void CEngineTrace::TraceRayAgainstLeafAndEntityList( const Ray_t &ray, ITraceLis
 	{
 		IHandleEntity *pHandleEntity = traceData.m_entityList[iEntity].pEntity;
 		ICollideable *pCollideable = traceData.m_entityList[iEntity].pCollideable;
-		if ( !pTraceFilter->ShouldHitEntity( pHandleEntity, fMask ) )
+		if ( !pTraceFilter.ShouldHitEntity( pHandleEntity, fMask ) )
 			continue;
 
 		pCollideable->WorldSpaceSurroundingBounds( &mins, &maxs );
@@ -2353,7 +2134,7 @@ JobStatus_t	COcclusionQueryWork::Run()
 
 
 
-void CEngineTrace::FlushOcclusionQueries()
+void IEngineTrace::FlushOcclusionQueries()
 {
 	// cancel all queries in flight: take them away from the jobs consuming them
 	{
@@ -2389,13 +2170,11 @@ void CEngineTrace::FlushOcclusionQueries()
 void FlushOcclusionQueries()
 {
 	s_EngineTraceServer.FlushOcclusionQueries();
-#ifndef DEDICATED
 	s_EngineTraceClient.FlushOcclusionQueries();
-#endif
 }
 
 
-void CEngineTrace::ResumeOcclusionTests()
+void IEngineTrace::ResumeOcclusionTests()
 {
 	if ( !--m_nOcclusionTestsSuspended && !s_occlusionQueries.empty() )
 	{
@@ -2407,7 +2186,7 @@ void CEngineTrace::ResumeOcclusionTests()
 
 
 
-bool CEngineTrace::IsFullyOccluded( int nOcclusionKey, const AABB_t &aabb0, const AABB_t &aabb1, const Vector &vShadow )
+bool IEngineTrace::IsFullyOccluded( int nOcclusionKey, const AABB_t &aabb0, const AABB_t &aabb1, const Vector &vShadow )
 {
 	s_occlusionStats.nTotalCalls++;
 	if ( !occlusion_test_async.GetInt() || nOcclusionKey < 0 )
@@ -2484,12 +2263,12 @@ bool CEngineTrace::IsFullyOccluded( int nOcclusionKey, const AABB_t &aabb0, cons
 //-----------------------------------------------------------------------------
 // A version that simply accepts a ray (can work as a traceline or tracehull)
 //-----------------------------------------------------------------------------
-void CEngineTrace::TraceRay( const Ray_t &ray, unsigned int fMask, ITraceFilter *pTraceFilter, trace_t *pTrace )
+void IEngineTrace::TraceRay( const Ray_t &ray, unsigned int fMask, TraceFilterView pTraceFilter, trace_t *pTrace )
 {	
 	// check ray extents for bugs
 	contract_assert( ray.m_Extents.x >=0 && ray.m_Extents.y >= 0 && ray.m_Extents.z >= 0 );
 
-#if defined _DEBUG && !defined DEDICATED
+#if defined _DEBUG
 	if( debugrayenable.GetBool() )
 	{
 		s_FrameRays.push_back( ray );
@@ -2498,18 +2277,13 @@ void CEngineTrace::TraceRay( const Ray_t &ray, unsigned int fMask, ITraceFilter 
 
 	VProfIncrementCounter<"TraceRay">( 1 );
 	m_traceStatCounters[TRACE_STAT_COUNTER_TRACERAY]++;
-//	VPROF_BUDGET( "CEngineTrace::TraceRay", "Ray/Hull Trace" );
+//	VPROF_BUDGET( "IEngineTrace::TraceRay", "Ray/Hull Trace" );
 	
-	CTraceFilterHitAll traceFilter;
-	if ( !pTraceFilter )
-	{
-		pTraceFilter = &traceFilter;
-	}
 
 	CM_ClearTrace( pTrace );
 
 	// Collide with the world.
-	if ( pTraceFilter->GetTraceType() != TRACE_ENTITIES_ONLY )
+	if ( pTraceFilter.GetTraceType() != TRACE_ENTITIES_ONLY )
 	{
 		ICollideable *pCollide = GetWorldCollideable();
 		contract_assert( pCollide );
@@ -2532,7 +2306,7 @@ void CEngineTrace::TraceRay( const Ray_t &ray, unsigned int fMask, ITraceFilter 
 			return;
 
 		// Early out if we only trace against the world
-		if ( pTraceFilter->GetTraceType() == TRACE_WORLD_ONLY )
+		if ( pTraceFilter.GetTraceType() == TRACE_WORLD_ONLY )
 			return;
 	}
 	else
@@ -2581,8 +2355,8 @@ void CEngineTrace::TraceRay( const Ray_t &ray, unsigned int fMask, ITraceFilter 
 	enumerator.Reset();
 	SpatialPartition()->EnumerateElementsAlongRay( SpatialPartitionMask(), entityRay, false, &enumerator );
 
-	bool bNoStaticProps = pTraceFilter->GetTraceType() == TRACE_ENTITIES_ONLY;
-	bool bFilterStaticProps = pTraceFilter->GetTraceType() == TRACE_EVERYTHING_FILTER_PROPS;
+	bool bNoStaticProps = pTraceFilter.GetTraceType() == TRACE_ENTITIES_ONLY;
+	bool bFilterStaticProps = pTraceFilter.GetTraceType() == TRACE_EVERYTHING_FILTER_PROPS;
 
 	trace_t tr;
 	ICollideable *pCollideable;
@@ -2603,7 +2377,7 @@ void CEngineTrace::TraceRay( const Ray_t &ray, unsigned int fMask, ITraceFilter 
 
 		if ( !StaticPropMgr()->IsStaticProp( pHandleEntity ) )
 		{
-			if ( !pTraceFilter->ShouldHitEntity( pHandleEntity, fMask ) )
+			if ( !pTraceFilter.ShouldHitEntity( pHandleEntity, fMask ) )
 				continue;
 		}
 		else
@@ -2616,7 +2390,7 @@ void CEngineTrace::TraceRay( const Ray_t &ray, unsigned int fMask, ITraceFilter 
 
 			if ( bFilterStaticProps )
 			{
-				if ( !pTraceFilter->ShouldHitEntity( pHandleEntity, fMask ) )
+				if ( !pTraceFilter.ShouldHitEntity( pHandleEntity, fMask ) )
 					continue;
 			}
 		}
@@ -2662,9 +2436,9 @@ void CEngineTrace::TraceRay( const Ray_t &ray, unsigned int fMask, ITraceFilter 
 //-----------------------------------------------------------------------------
 // A version that sweeps a collideable through the world
 //-----------------------------------------------------------------------------
-void CEngineTrace::SweepCollideable( ICollideable *pCollide, 
+void IEngineTrace::SweepCollideable( ICollideable *pCollide, 
 		const Vector &vecAbsStart, const Vector &vecAbsEnd, const QAngle &vecAngles,
-		unsigned int fMask, ITraceFilter *pTraceFilter, trace_t *pTrace )
+		unsigned int fMask, TraceFilterView pTraceFilter, trace_t *pTrace )
 {
 	Ray_t ray;
 	contract_assert( vecAngles == vec3_angle );
@@ -2680,71 +2454,45 @@ void CEngineTrace::SweepCollideable( ICollideable *pCollide,
 //-----------------------------------------------------------------------------
 // Lets clients know about all edicts along a ray
 //-----------------------------------------------------------------------------
-class CEnumerationFilter : public IPartitionEnumerator
-{
-public:
-	CEnumerationFilter( CEngineTrace *pEngineTrace, IEntityEnumerator* pEnumerator ) : 
-		m_pEngineTrace(pEngineTrace), m_pEnumerator(pEnumerator) {}
-
-	IterationRetval_t EnumElement( IHandleEntity *pHandleEntity )
-	{
-		// Don't enumerate static props
-		if ( StaticPropMgr()->IsStaticProp( pHandleEntity ) )
-			return ITERATION_CONTINUE;
-
-		if ( !m_pEnumerator->EnumEntity( pHandleEntity ) )
-		{
-			return ITERATION_STOP;
-		}
-
-		return ITERATION_CONTINUE;
-	}
-
-private:
-	IEntityEnumerator* m_pEnumerator;
-	CEngineTrace *m_pEngineTrace;
-};
-
-
-//-----------------------------------------------------------------------------
-// Enumerates over all entities along a ray
-// If triggers == true, it enumerates all triggers along a ray
-//-----------------------------------------------------------------------------
-void CEngineTrace::EnumerateEntities( const Ray_t &ray, bool bTriggers, IEntityEnumerator *pEnumerator )
+void IEngineTrace::EnumerateEntities( const Ray_t &ray, bool bTriggers, std::function_ref< bool( IHandleEntity * ) > fn )
 {
 	m_traceStatCounters[TRACE_STAT_COUNTER_ENUMERATE]++;
 	// FIXME: If we store CBaseHandles directly in the spatial partition, this method
 	// basically becomes obsolete. The spatial partition can be queried directly.
-	CEnumerationFilter enumerator( this, pEnumerator );
+	// Don't enumerate static props
+	auto enumerator = [&]( IHandleEntity *pHandleEntity ) -> IterationRetval_t
+	{
+		if ( StaticPropMgr()->IsStaticProp( pHandleEntity ) )
+			return ITERATION_CONTINUE;
+		return fn( pHandleEntity ) ? ITERATION_CONTINUE : ITERATION_STOP;
+	};
 
 	int fMask = !bTriggers ? SpatialPartitionMask() : SpatialPartitionTriggerMask();
 
 	// NOTE: Triggers currently don't exist on the client
 	if (fMask)
 	{
-		SpatialPartition()->EnumerateElementsAlongRay( fMask, ray, false, &enumerator );
+		SpatialPartition()->EnumerateElementsAlongRay( fMask, ray, false, PartitionEnumFn( enumerator ) );
 	}
 }
 
-
-//-----------------------------------------------------------------------------
-// Lets clients know about all entities in a box
-//-----------------------------------------------------------------------------
-void CEngineTrace::EnumerateEntities( const Vector &vecAbsMins, const Vector &vecAbsMaxs, IEntityEnumerator *pEnumerator )
+void IEngineTrace::EnumerateEntities( const Vector &vecAbsMins, const Vector &vecAbsMaxs, std::function_ref< bool( IHandleEntity * ) > fn )
 {
 	m_traceStatCounters[TRACE_STAT_COUNTER_ENUMERATE]++;
-	// FIXME: If we store CBaseHandles directly in the spatial partition, this method
-	// basically becomes obsolete. The spatial partition can be queried directly.
-	CEnumerationFilter enumerator( this, pEnumerator );
+	auto enumerator = [&]( IHandleEntity *pHandleEntity ) -> IterationRetval_t
+	{
+		if ( StaticPropMgr()->IsStaticProp( pHandleEntity ) )
+			return ITERATION_CONTINUE;
+		return fn( pHandleEntity ) ? ITERATION_CONTINUE : ITERATION_STOP;
+	};
 	SpatialPartition()->EnumerateElementsInBox( SpatialPartitionMask(),
-		vecAbsMins, vecAbsMaxs, false, &enumerator );
+		vecAbsMins, vecAbsMaxs, false, PartitionEnumFn( enumerator ) );
 }
 
-
-class CEntList : public IEntityEnumerator
+class CEntList
 {
 public:
-	virtual bool EnumEntity( IHandleEntity *pHandleEntity )
+	bool EnumEntity( IHandleEntity *pHandleEntity )
 	{
 		IServerUnknown *pNetEntity = static_cast<IServerUnknown*>(pHandleEntity);
 		ICollideable *pCollide = pNetEntity->GetCollideable();
@@ -2774,7 +2522,7 @@ public:
 #include "engine/thinktracecounter.h"
 
 /// Used only in debugging: get/set/clear/increment the trace debug counter. See comment below for details.
-int CEngineTrace::GetSetDebugTraceCounter( int value, DebugTraceCounterBehavior_t behavior )
+int IEngineTrace::GetSetDebugTraceCounter( int value, DebugTraceCounterBehavior_t behavior )
 {
 	extern thread_local int g_DebugTracesRemainingBeforeTrap;
 	if ( DEBUG_THINK_TRACE_COUNTER_ALLOWED() )
@@ -2839,11 +2587,9 @@ static void test_sweepaabb( const CCommand &args )
 			return;
 
 		QAngle test( 0, 45, 0 );
-	#ifndef DEDICATED
 		CDebugOverlay::AddBoxOverlay( pCollide->GetCollisionOrigin(),
 			pCollide->OBBMins(), pCollide->OBBMaxs(),
 			test /*pCollide->GetCollisionAngles()*/, 0, 0, 255, 128, 5.0f );
-	#endif
 
 		VectorMA( MainViewOrigin(), 200.0f, MainViewForward(), endPoint );
 		ray.Init( vecStartPoint, endPoint, Vector( -10, -20, -10 ), Vector( 30, 30, 20 ) );
@@ -2856,67 +2602,55 @@ static void test_sweepaabb( const CCommand &args )
 		r = bIntersect ? 255 : 0;
 		g = bIntersect ? 0 : 255;
 
-	#ifndef DEDICATED
 		CDebugOverlay::AddSweptBoxOverlay( tr.startpos, tr.endpos,
 			Vector( -10, -20, -10 ), Vector( 30, 30, 20 ), vec3_angle, r, g, b, a, 5.0 );
-	#endif
 	}
 
 
 #endif
 
-
 //-----------------------------------------------------------------------------
-// Calls of the shared implementation to the server / client specific one
+// Server / client specific parts
 //-----------------------------------------------------------------------------
-ICollideable *CEngineTrace::HandleEntityToCollideable( IHandleEntity *pHandleEntity )
+ICollideable *IEngineTrace::HandleEntityToCollideable( IHandleEntity *pHandleEntity )
 {
-	if ( m_kind == kind_t::server )
-		return static_cast<CEngineTraceServer *>( this )->HandleEntityToCollideable( pHandleEntity );
-	return static_cast<CEngineTraceClient *>( this )->HandleEntityToCollideable( pHandleEntity );
+	return m_kind == kind_t::server ? sv_HandleEntityToCollideable( pHandleEntity ) : cl_HandleEntityToCollideable( pHandleEntity );
 }
 
-ICollideable *CEngineTrace::GetWorldCollideable()
+ICollideable *IEngineTrace::GetWorldCollideable()
 {
-	if ( m_kind == kind_t::server )
-		return static_cast<CEngineTraceServer *>( this )->GetWorldCollideable();
-	return static_cast<CEngineTraceClient *>( this )->GetWorldCollideable();
+	return m_kind == kind_t::server ? sv_GetWorldCollideable() : cl_GetWorldCollideable();
 }
 
-const char *CEngineTrace::GetDebugName( IHandleEntity *pHandleEntity )
+const char *IEngineTrace::GetDebugName( IHandleEntity *pHandleEntity )
 {
-	if ( m_kind == kind_t::server )
-		return static_cast<CEngineTraceServer *>( this )->GetDebugName( pHandleEntity );
-	return static_cast<CEngineTraceClient *>( this )->GetDebugName( pHandleEntity );
+	return m_kind == kind_t::server ? sv_GetDebugName( pHandleEntity ) : cl_GetDebugName( pHandleEntity );
 }
 
-void CEngineTrace::SetTraceEntity( ICollideable *pCollideable, trace_t *pTrace )
+void IEngineTrace::SetTraceEntity( ICollideable *pCollideable, trace_t *pTrace )
 {
-	if ( m_kind == kind_t::server )
-		static_cast<CEngineTraceServer *>( this )->SetTraceEntity( pCollideable, pTrace );
-	else
-		static_cast<CEngineTraceClient *>( this )->SetTraceEntity( pCollideable, pTrace );
+	m_kind == kind_t::server ? sv_SetTraceEntity( pCollideable, pTrace ) : cl_SetTraceEntity( pCollideable, pTrace );
 }
 
-ICollideable *CEngineTrace::GetCollideable( IHandleEntity *pEntity )
+ICollideable *IEngineTrace::GetCollideable( IHandleEntity *pEntity )
 {
-	if ( m_kind == kind_t::server )
-		return static_cast<CEngineTraceServer *>( this )->GetCollideable( pEntity );
-	return static_cast<CEngineTraceClient *>( this )->GetCollideable( pEntity );
+	return m_kind == kind_t::server ? sv_GetCollideable( pEntity ) : cl_GetCollideable( pEntity );
 }
 
-int CEngineTrace::SpatialPartitionMask() const
+int IEngineTrace::SpatialPartitionMask() const
 {
-	if ( m_kind == kind_t::server )
-		return static_cast<const CEngineTraceServer *>( this )->SpatialPartitionMask();
-	return static_cast<const CEngineTraceClient *>( this )->SpatialPartitionMask();
+	return m_kind == kind_t::server ? PARTITION_ENGINE_SOLID_EDICTS : PARTITION_CLIENT_SOLID_EDICTS;
 }
 
-int CEngineTrace::SpatialPartitionTriggerMask() const
+int IEngineTrace::SpatialPartitionTriggerMask() const
 {
-	if ( m_kind == kind_t::server )
-		return static_cast<const CEngineTraceServer *>( this )->SpatialPartitionTriggerMask();
-	return static_cast<const CEngineTraceClient *>( this )->SpatialPartitionTriggerMask();
+	return m_kind == kind_t::server ? PARTITION_ENGINE_TRIGGER_EDICTS : PARTITION_CLIENT_TRIGGER_ENTITIES;
 }
 
-#include "facade/iEngineTrace.inl"
+ITraceListData *IEngineTrace::AllocTraceListData() { return new CTraceListData; }
+void IEngineTrace::FreeTraceListData( ITraceListData *pTraceListData ) { delete static_cast<CTraceListData *>( pTraceListData ); }
+
+void ITraceListData::Reset() { static_cast<CTraceListData *>( this )->Reset(); }
+bool ITraceListData::IsEmpty() { return static_cast<CTraceListData *>( this )->IsEmpty(); }
+bool ITraceListData::CanTraceRay( const Ray_t &ray ) { return static_cast<CTraceListData *>( this )->CanTraceRay( ray ); }
+void IEngineTrace::SuspendOcclusionTests() { m_nOcclusionTestsSuspended++; }

@@ -12,7 +12,6 @@ import ks.math.mathlib;
 import ks.math.vector;
 import ks.math.vector2d;
 import ks.platform;
-import ks.simd;
 #include "bspfile.h"
 #ifdef ENGINE_DLL
 #include "zone.h"
@@ -329,21 +328,6 @@ void UpdateAllFaceLightmapExtents();
 // Gets at an interface for the tree for enumeration of leaves in volumes.
 //-----------------------------------------------------------------------------
 ISpatialQuery* ToolBSPTree();
-
-class IBSPNodeEnumerator
-{
-public:
-	// call back with a node and a context
-	virtual bool EnumerateNode( int node, Ray_t const& ray, float f, intp context ) = 0;
-
-	// call back with a leaf and a context
-	virtual bool EnumerateLeaf( int leaf, Ray_t const& ray, float start, float end, intp context ) = 0;
-};
-
-//-----------------------------------------------------------------------------
-// Enumerates nodes + leafs in front to back order...
-//-----------------------------------------------------------------------------
-bool EnumerateNodesAlongRay( Ray_t const& ray, IBSPNodeEnumerator* pEnum, intp context );
 
 
 //-----------------------------------------------------------------------------

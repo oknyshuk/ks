@@ -11,6 +11,7 @@
 #endif
 
 import std;
+import ks.tier1.closed_set;
 import ks.core.basetypes;
 import ks.core.color;
 import ks.core.platform;
@@ -47,7 +48,6 @@ import ks.tier1.utlsoacontainer;
 #include "trace.h"
 #include "raytrace.h"
 #include "materialsystem/imesh.h"
-#include "particles/particle_operator_list.h"
 
 //-----------------------------------------------------------------------------
 // Forward declarations
@@ -870,16 +870,16 @@ class IParticleOperatorDefinition
 {
 public:
 	// the definition of a built-in operator class
-	IParticleOperatorDefinition( ParticleOperatorKind kind, const char *pFactoryName, ParticleOperatorId_t id, bool bIsObsolete,
+	IParticleOperatorDefinition( std::uint16_t kind, const char *pFactoryName, ParticleOperatorId_t id, bool bIsObsolete,
 								 DmxElementUnpackStructure_t *const *ppUnpackParams )
-		: m_Kind( kind ), m_Group( ParticleOperatorGroupOf( kind ) ), m_bCreatable( true ),
+		: m_Kind( kind ), m_bCreatable( true ),
 		  m_pFactoryName( pFactoryName ), m_Id( id ), m_bIsObsolete( bIsObsolete ), m_ppUnpackParams( ppUnpackParams )
 	{
 	}
 
 	// the faked definition of the editor's child entry: it only has an unpack structure
 	explicit IParticleOperatorDefinition( DmxElementUnpackStructure_t *const *ppUnpackParams )
-		: m_Kind( ParticleOperatorKind() ), m_Group( ParticleOperatorGroup() ), m_bCreatable( false ),
+		: m_Kind( 0 ), m_bCreatable( false ),
 		  m_pFactoryName( nullptr ), m_Id( OPERATOR_GENERIC ), m_bIsObsolete( false ), m_ppUnpackParams( ppUnpackParams )
 	{
 	}
@@ -890,16 +890,14 @@ public:
 	ParticleOperatorId_t GetId() const { return m_Id; }
 	// Editor won't display obsolete operators
 	bool IsObsolete() const { return m_bIsObsolete; }
-	ParticleOperatorKind GetKind() const { return m_Kind; }
-	ParticleOperatorGroup GetGroup() const { return m_Group; }
+	std::uint16_t GetKind() const { return m_Kind; }
 
 	[[gnu::always_inline]] inline void RecordExecutionTime( float flETime )
 	{
 	}
 
 private:
-	ParticleOperatorKind m_Kind;
-	ParticleOperatorGroup m_Group;
+	std::uint16_t m_Kind;	// ParticleOperatorKinds (particle_operator_kinds.h)
 	bool m_bCreatable;
 	const char *m_pFactoryName;
 	ParticleOperatorId_t m_Id;
@@ -920,15 +918,48 @@ public:
 	void operator delete( void *pData );
 	void operator delete( void* p, int nBlockUse, const char *pFileName, int nLine );
 
-	// The entry points. CParticleOperatorInstance is not polymorphic: each of these runs the operator's
-	// own member of that name, selected by the operator's kind (ParticleOps, below), so calling one
-	// through a CParticleOperatorInstance pointer is always right. The defaults an operator class gets when
-	// it does not define an entry are the <entry>_Default members further down; they are protected.
-#define KS_PARTICLE_OP_DECLARE_DISPATCHER( Ret, Name, Const, Params, Args ) \
-	Ret Name Params Const;
-	KS_PARTICLE_OP_ENTRIES( KS_PARTICLE_OP_DECLARE_DISPATCHER )
-#undef KS_PARTICLE_OP_DECLARE_DISPATCHER
-	// (GetWrittenAttributes() and GetReadAttributes() have no default: every operator defines them)
+	// The entry points. CParticleOperatorInstance is not polymorphic: each entry dispatches on the operator's kind to
+	// the nearest <entry>_Impl (particles.cpp). The <entry>_Impl members further down are the defaults.
+	void InitParams( CParticleSystemDefinition *pDef );
+	std::size_t GetRequiredContextBytes() const;
+	void InitializeContextData( CParticleCollection *pParticles, void *pContext ) const;
+	uint32 GetWrittenAttributes() const;
+	uint32 GetReadAttributes() const;
+	uint64 GetReadControlPointMask() const;
+	uint32 GetFilter() const;
+	uint64 GetNonPositionalControlPointMask() const;
+	uint32 GetReadInitialAttributes() const;
+	void Operate( CParticleCollection *pParticles, float flOpStrength, void *pContext ) const;
+	void PostSimulate( CParticleCollection *pParticles, void *pContext ) const;
+	void Render( IMatRenderContext *pRenderContext, CParticleCollection *pParticles, const Vector4D &vecDiffuseModulation, void *pContext, int nViewRecursionDepth ) const;
+	bool IsBatchable() const;
+	bool IsOrderImportant() const;
+	bool ShouldRun( bool bApplyingParentKillList ) const;
+	void RenderUnsorted( CParticleCollection *pParticles, void *pContext, IMatRenderContext *pRenderContext, CMeshBuilder &meshBuilder, int nVertexOffset, int nFirstParticle, int nParticleCount ) const;
+	int GetParticlesToRender( CParticleCollection *pParticles, void *pContext, int nFirstParticle, int nRemainingVertices, int nRemainingIndices, int *pVertsUsed, int *pIndicesUsed ) const;
+	uint32 Emit( CParticleCollection *pParticles, float flOpCurStrength, void *pContext ) const;
+	void StopEmission( CParticleCollection *pParticles, void *pContext, bool bInfiniteOnly ) const;
+	void StartEmission( CParticleCollection *pParticles, void *pContext, bool bInfiniteOnly ) const;
+	void Restart( CParticleCollection *pParticles, void *pContext );
+	void InitParticleSystem( CParticleCollection *pParticles, void *pContext ) const;
+	void AddForces( FourVectors *AccumulatedForces, CParticleCollection *pParticles, int nBlocks, float flCurStrength, void *pContext ) const;
+	void SetupConstraintPerFrameData( CParticleCollection *pParticles, void *pContext ) const;
+	bool EnforceConstraint( int nStartBlock, int nNumBlocks, CParticleCollection *pParticles, void *pContext, int nNumValidParticlesInLastChunk ) const;
+	bool IsFinalConstaint() const;
+	bool InitMultipleOverride();
+	bool IsScrubSafe();
+	void InitNewParticlesScalar( CParticleCollection *pParticles, int nFirstParticle, int n_particles, int attribute_write_mask, void *pContext ) const;
+	void InitNewParticlesBlock( CParticleCollection *pParticles, int start_block, int n_blocks, int attribute_write_mask, void *pContext ) const;
+	bool MayCreateMoreParticles( CParticleCollection const *pParticles, void *pContext ) const;
+	bool ShouldRunBeforeEmitters() const;
+	void SkipToTime( float flTime, CParticleCollection *pParticles, void *pContext ) const;
+	void RenderDebug( CParticleCollection *pParticles ) const;
+	void Precache();
+	void Uncache();
+
+	// every operator defines these
+	uint32 GetWrittenAttributes_Impl() const = delete;
+	uint32 GetReadAttributes_Impl() const = delete;
 
 	// splits particle initialization up into scalar and block sections, callingt he right code
 	void InitNewParticles( CParticleCollection *pParticles, int nFirstParticle, int n_particles, int attribute_write_mask , void *pContext) const;
@@ -990,78 +1021,80 @@ public:
 
 
 protected:
-	// What an operator class inherits for an entry point it does not define (the dispatch picks it; see
-	// ParticleOps). They are named apart from the entry points on purpose.
+	template < std::meta::info, const auto & > friend struct ks::closed_set;
+	friend void DestroyParticleOperator( CParticleOperatorInstance *pOp );
+
+	// What an operator class inherits for an entry point it does not define.
 
 	// unpack structure will be applied by creator. add extra initialization needed here
-	void InitParams_Default( CParticleSystemDefinition *pDef )
+	void InitParams_Impl( CParticleSystemDefinition *pDef )
 	{
 	}
 
-	std::size_t GetRequiredContextBytes_Default( ) const 
-	{
-		return 0;
-	}
-
-	void InitializeContextData_Default( CParticleCollection *pParticles, void *pContext ) const
-	{
-	}
-
-	uint64 GetReadControlPointMask_Default() const
+	std::size_t GetRequiredContextBytes_Impl( ) const 
 	{
 		return 0;
 	}
 
-	uint32 GetFilter_Default( void ) const;
+	void InitializeContextData_Impl( CParticleCollection *pParticles, void *pContext ) const
+	{
+	}
+
+	uint64 GetReadControlPointMask_Impl() const
+	{
+		return 0;
+	}
+
+	uint32 GetFilter_Impl( void ) const;
 
 	// these control points are NOT positions or matrices (ie don't try to transform them)
-	uint64 GetNonPositionalControlPointMask_Default() const
+	uint64 GetNonPositionalControlPointMask_Impl() const
 	{
 		return 0;
 	}
 
 	//  Used when an operator needs to read the attributes of a particle at spawn time
-	uint32 GetReadInitialAttributes_Default( void ) const
+	uint32 GetReadInitialAttributes_Impl( void ) const
 	{
 		return 0;
 	}
 
 	// a particle simulator does this
-	void Operate_Default( CParticleCollection *pParticles, float flOpStrength, void *pContext ) const
+	void Operate_Impl( CParticleCollection *pParticles, float flOpStrength, void *pContext ) const
 	{
 	}
 
-	void PostSimulate_Default( CParticleCollection *pParticles, void *pContext ) const
+	void PostSimulate_Impl( CParticleCollection *pParticles, void *pContext ) const
 	{
 	}
 
 	// a renderer overrides this
-	void Render_Default( IMatRenderContext *pRenderContext, 
+	void Render_Impl( IMatRenderContext *pRenderContext, 
 						 CParticleCollection *pParticles, const Vector4D &vecDiffuseModulation, void *pContext, int nViewRecursionDepth ) const
 	{
 	}
 
-	bool IsBatchable_Default() const
+	bool IsBatchable_Impl() const
 	{
 		return true;
 	}
 
-	bool IsOrderImportant_Default() const
+	bool IsOrderImportant_Impl() const
 	{
 		return false;
 	}
 
-	bool ShouldRun_Default( bool bApplyingParentKillList ) const
+	bool ShouldRun_Impl( bool bApplyingParentKillList ) const
 	{
 		return !bApplyingParentKillList;
 	}
 
-	void RenderUnsorted_Default( CParticleCollection *pParticles, void *pContext, IMatRenderContext *pRenderContext, CMeshBuilder &meshBuilder, int nVertexOffset, int nFirstParticle, int nParticleCount ) const
+	void RenderUnsorted_Impl( CParticleCollection *pParticles, void *pContext, IMatRenderContext *pRenderContext, CMeshBuilder &meshBuilder, int nVertexOffset, int nFirstParticle, int nParticleCount ) const
 	{
 	}
 
 	// Returns the number of verts + indices to render
-	int GetParticlesToRender_Default( CParticleCollection *pParticles, void *pContext, int nFirstParticle, int nRemainingVertices, int nRemainingIndices, int *pVertsUsed, int *pIndicesUsed ) const
+	int GetParticlesToRender_Impl( CParticleCollection *pParticles, void *pContext, int nFirstParticle, int nRemainingVertices, int nRemainingIndices, int *pVertsUsed, int *pIndicesUsed ) const
 	{
 		*pVertsUsed = 0;
 		*pIndicesUsed = 0;
@@ -1069,30 +1102,30 @@ protected:
 	}
 
 	// emitters over-ride this. Return a mask of what fields you initted
-	uint32 Emit_Default( CParticleCollection *pParticles, float flOpCurStrength,
+	uint32 Emit_Impl( CParticleCollection *pParticles, float flOpCurStrength,
 						 void *pContext ) const
 	{
 		return 0;
 	}
 
 	// emitters over-ride this. 
-	void StopEmission_Default( CParticleCollection *pParticles, void *pContext, bool bInfiniteOnly ) const
+	void StopEmission_Impl( CParticleCollection *pParticles, void *pContext, bool bInfiniteOnly ) const
 	{
 	}
 
-	void StartEmission_Default( CParticleCollection *pParticles, void *pContext, bool bInfiniteOnly ) const
+	void StartEmission_Impl( CParticleCollection *pParticles, void *pContext, bool bInfiniteOnly ) const
 	{
 	}
 
-	void Restart_Default( CParticleCollection *pParticles, void *pContext ) {}
+	void Restart_Impl( CParticleCollection *pParticles, void *pContext ) {}
 
 	// initters over-ride this
-	void InitParticleSystem_Default( CParticleCollection *pParticles, void *pContext ) const
+	void InitParticleSystem_Impl( CParticleCollection *pParticles, void *pContext ) const
 	{
 	}
 
 	// a force generator does this. It accumulates in the force array
-	void AddForces_Default( FourVectors *AccumulatedForces, 
+	void AddForces_Impl( FourVectors *AccumulatedForces, 
 							CParticleCollection *pParticles,
 							int nBlocks,
 							float flCurStrength,
@@ -1102,13 +1135,13 @@ protected:
 
 	// this is called for each constarint every frame. It can set up data like nearby world traces,
 	// etc
-	void SetupConstraintPerFrameData_Default( CParticleCollection *pParticles,
+	void SetupConstraintPerFrameData_Impl( CParticleCollection *pParticles,
 											  void *pContext ) const
 	{
 	}
 
 	// a constraint overrides this. It shold return a true if it did anything
-	bool EnforceConstraint_Default( int nStartBlock,
+	bool EnforceConstraint_Impl( int nStartBlock,
 									int nNumBlocks,
 									CParticleCollection *pParticles,
 									void *pContext, 
@@ -1118,54 +1151,54 @@ protected:
 	}
 
 	// should the constraint be run only once after all other constraints?
-	bool IsFinalConstaint_Default( void ) const
+	bool IsFinalConstaint_Impl( void ) const
 	{
 		return false;
 	}
 
 	// determines if a mask needs to be initialized multiple times. 
-	bool InitMultipleOverride_Default()
+	bool InitMultipleOverride_Impl()
 	{
 		return false;
 	}
 
 	// Indicates if this initializer is scrub-safe (initializers don't use random numbers, for example)
-	bool IsScrubSafe_Default()
+	bool IsScrubSafe_Impl()
 	{
 		return false;
 	}
 
 	// particle-initters over-ride this
-	void InitNewParticlesScalar_Default( CParticleCollection *pParticles, int nFirstParticle, int n_particles, int attribute_write_mask, void *pContext ) const
+	void InitNewParticlesScalar_Impl( CParticleCollection *pParticles, int nFirstParticle, int n_particles, int attribute_write_mask, void *pContext ) const
 	{
 	}
 
 	// init new particles in blocks of 4. initters that have sse smarts should over ride this. the scalar particle initter will still be cllaed for head/tail.
-	void InitNewParticlesBlock_Default( CParticleCollection *pParticles, int start_block, int n_blocks, int attribute_write_mask, void *pContext ) const;
+	void InitNewParticlesBlock_Impl( CParticleCollection *pParticles, int start_block, int n_blocks, int attribute_write_mask, void *pContext ) const;
 
 	// this function is queried to determine if a particle system is over and doen with. A particle
 	// system is done with when it has noparticles and no operators intend to create any more
-	bool MayCreateMoreParticles_Default( CParticleCollection const *pParticles, void *pContext ) const
+	bool MayCreateMoreParticles_Impl( CParticleCollection const *pParticles, void *pContext ) const
 	{
 		return false;
 	}
 
-	bool ShouldRunBeforeEmitters_Default( void ) const
+	bool ShouldRunBeforeEmitters_Impl( void ) const
 	{
 		return false;
 	}
 
 	// Called when the SFM wants to skip forward in time
-	void SkipToTime_Default( float flTime, CParticleCollection *pParticles, void *pContext ) const {}
+	void SkipToTime_Impl( float flTime, CParticleCollection *pParticles, void *pContext ) const {}
 
 	// Used for editing + debugging to visualize the operator in 3D
-	void RenderDebug_Default( CParticleCollection *pParticles ) const {}
+	void RenderDebug_Impl( CParticleCollection *pParticles ) const {}
 
-	void Precache_Default( void )
+	void Precache_Impl( void )
 	{
 	}
 
-	void Uncache_Default( void )
+	void Uncache_Impl( void )
 	{
 	}
 
@@ -1190,17 +1223,14 @@ private:
 	friend class CParticleSystemDefinition;
 	friend class CParticleSystemMgr;
 	friend class IParticleOperatorDefinition;
-	friend struct ParticleOps;
 
 	const IParticleOperatorDefinition *m_pDef;
-	// which of the closed set of operator classes this is: what ParticleOps dispatches on
-	ParticleOperatorKind m_Kind;
-	ParticleOperatorGroup m_Group;
+	// which of the closed set of operator classes this is: what the entry points dispatch on
+	std::uint16_t m_Kind;
 	void SetDefinition( const IParticleOperatorDefinition * pDef, const DmObjectId_t &id )
 	{
 		m_pDef = pDef;
 		m_Kind = pDef->GetKind();
-		m_Group = pDef->GetGroup();
 		CopyUniqueId( id, &m_Id );
 	}
 
@@ -1213,7 +1243,7 @@ class CParticleInitializerOperatorInstance : public CParticleOperatorInstance
 {
 public:
 
-	bool ShouldRun( bool bApplyingParentKillList ) const
+	bool ShouldRun_Impl( bool bApplyingParentKillList ) const
 	{
 		return ( !bApplyingParentKillList ) || m_bRunForParentApplyKillList;
 	}
@@ -1237,7 +1267,7 @@ template < class T >
 class CParticleOperatorDefinition : public IParticleOperatorDefinition
 {
 public:
-	CParticleOperatorDefinition( ParticleOperatorKind kind, const char *pFactoryName, ParticleOperatorId_t id, bool bIsObsolete )
+	CParticleOperatorDefinition( std::uint16_t kind, const char *pFactoryName, ParticleOperatorId_t id, bool bIsObsolete )
 		: IParticleOperatorDefinition( kind, pFactoryName, id, bIsObsolete, &m_pUnpackParams )
 	{
 	}
@@ -1246,84 +1276,11 @@ private:
 	static DmxElementUnpackStructure_t *m_pUnpackParams;
 };
 
-//-----------------------------------------------------------------------------
-// Dispatch over the closed set of particle operators
-//
-// Every operator class is a ParticleOperatorKind (particle_operator_list.h). The operators are not
-// virtual: the entry points of CParticleOperatorInstance (Operate, Emit, Render, ...) switch on the
-// group (the source file that defines the class) and then on the kind, and call the class' member of
-// that name. A class that does not define an entry gets the CParticleOperatorInstance::<entry>_Default
-// instead (detected by the member name resolving to the base's own dispatcher); the defaults are
-// protected and named apart, so no call through a base pointer can reach one by accident. The group
-// switch exists so that each group's classes are only visible in the one translation unit that defines
-// them (particle_operator_dispatch.inl is included at the end of each).
-//
-// ParticleOps is the implementation of that: only CParticleOperatorInstance calls into it (plus the
-// create/destroy functions, which are public).
-//-----------------------------------------------------------------------------
-struct ParticleOps
-{
-	// construction and destruction of an instance of a kind
-	static CParticleOperatorInstance *Create( ParticleOperatorKind kind );
-	static void Destroy( CParticleOperatorInstance *pOp );
+// Construction and destruction of an operator of a kind (particles.cpp)
+CParticleOperatorInstance *CreateParticleOperator( std::uint16_t kind );
+void DestroyParticleOperator( CParticleOperatorInstance *pOp );
 
-private:
-	friend class CParticleOperatorInstance;
-
-#define KS_PARTICLE_OP_DECLARE_ENTRY( Ret, Name, Const, Params, Args ) \
-	static Ret Name( KS_PARTICLE_OP_SIGNATURE( Const, KS_PARTICLE_OP_UNPAREN Params ) ); \
-	static Ret Name##_Constraints( KS_PARTICLE_OP_SIGNATURE( Const, KS_PARTICLE_OP_UNPAREN Params ) ); \
-	static Ret Name##_Initializers( KS_PARTICLE_OP_SIGNATURE( Const, KS_PARTICLE_OP_UNPAREN Params ) ); \
-	static Ret Name##_Emitters( KS_PARTICLE_OP_SIGNATURE( Const, KS_PARTICLE_OP_UNPAREN Params ) ); \
-	static Ret Name##_Forces( KS_PARTICLE_OP_SIGNATURE( Const, KS_PARTICLE_OP_UNPAREN Params ) ); \
-	static Ret Name##_Operators( KS_PARTICLE_OP_SIGNATURE( Const, KS_PARTICLE_OP_UNPAREN Params ) ); \
-	static Ret Name##_Renderers( KS_PARTICLE_OP_SIGNATURE( Const, KS_PARTICLE_OP_UNPAREN Params ) ); \
-	/* the call of the entry on an operator class: its own member, or else the base's default */ \
-	template < class Op > static Ret Name##_Call( KS_PARTICLE_OP_SIGNATURE( Const, KS_PARTICLE_OP_UNPAREN Params ) );
-	KS_PARTICLE_OP_ENTRIES( KS_PARTICLE_OP_DECLARE_ENTRY )
-#undef KS_PARTICLE_OP_DECLARE_ENTRY
-
-	static CParticleOperatorInstance *Create_Constraints( ParticleOperatorKind kind );
-	static CParticleOperatorInstance *Create_Initializers( ParticleOperatorKind kind );
-	static CParticleOperatorInstance *Create_Emitters( ParticleOperatorKind kind );
-	static CParticleOperatorInstance *Create_Forces( ParticleOperatorKind kind );
-	static CParticleOperatorInstance *Create_Operators( ParticleOperatorKind kind );
-	static CParticleOperatorInstance *Create_Renderers( ParticleOperatorKind kind );
-	static void Destroy_Constraints( CParticleOperatorInstance *pOp );
-	static void Destroy_Initializers( CParticleOperatorInstance *pOp );
-	static void Destroy_Emitters( CParticleOperatorInstance *pOp );
-	static void Destroy_Forces( CParticleOperatorInstance *pOp );
-	static void Destroy_Operators( CParticleOperatorInstance *pOp );
-	static void Destroy_Renderers( CParticleOperatorInstance *pOp );
-};
-
-// The entry points of CParticleOperatorInstance
-#define KS_PARTICLE_OP_THIS_ARGS( ... ) this __VA_OPT__( , ) __VA_ARGS__
-#define KS_PARTICLE_OP_DEFINE_DISPATCHER( Ret, Name, Const, Params, Args ) \
-	inline Ret CParticleOperatorInstance::Name Params Const \
-	{ \
-		return ParticleOps::Name( KS_PARTICLE_OP_THIS_ARGS Args ); \
-	}
-KS_PARTICLE_OP_ENTRIES( KS_PARTICLE_OP_DEFINE_DISPATCHER )
-#undef KS_PARTICLE_OP_DEFINE_DISPATCHER
-#undef KS_PARTICLE_OP_THIS_ARGS
-
-// The call of an entry on operator class Op: the member Op defines, or else (when the name only finds
-// the dispatcher of CParticleOperatorInstance) the default. An entry without a default (see the list)
-// that an operator does not define does not compile.
-#define KS_PARTICLE_OP_DEFINE_CALL( Ret, Name, Const, Params, Args ) \
-	template < class Op > Ret ParticleOps::Name##_Call( KS_PARTICLE_OP_SIGNATURE( Const, KS_PARTICLE_OP_UNPAREN Params ) ) \
-	{ \
-		Const Op *pThis = static_cast< Const Op * >( pOp ); \
-		if constexpr ( std::is_same_v< decltype( &Op::Name ), decltype( &CParticleOperatorInstance::Name ) > ) \
-			return pThis->Name##_Default Args; \
-		else \
-			return pThis->Name Args; \
-	}
-KS_PARTICLE_OP_ENTRIES( KS_PARTICLE_OP_DEFINE_CALL )
-#undef KS_PARTICLE_OP_DEFINE_CALL
-
-inline uint32 CParticleOperatorInstance::GetFilter_Default( void ) const
+inline uint32 CParticleOperatorInstance::GetFilter_Impl( void ) const
 {
 	uint32 filter = 0;
 	uint32 wrAttrib = GetWrittenAttributes();
@@ -1364,7 +1321,7 @@ inline uint32 CParticleOperatorInstance::GetFilter_Default( void ) const
 	return filter;
 }
 
-inline void CParticleOperatorInstance::InitNewParticlesBlock_Default( CParticleCollection *pParticles, int start_block, int n_blocks, int attribute_write_mask, void *pContext ) const
+inline void CParticleOperatorInstance::InitNewParticlesBlock_Impl( CParticleCollection *pParticles, int start_block, int n_blocks, int attribute_write_mask, void *pContext ) const
 {
 	// default behaviour is to call the scalar one 4x times
 	InitNewParticlesScalar( pParticles, 4*start_block, 4*n_blocks, attribute_write_mask, pContext );
@@ -1372,19 +1329,19 @@ inline void CParticleOperatorInstance::InitNewParticlesBlock_Default( CParticleC
 
 inline void CParticleOperatorDeleter::operator()( CParticleOperatorInstance *pOp ) const
 {
-	ParticleOps::Destroy( pOp );
+	DestroyParticleOperator( pOp );
 }
 
 #define DECLARE_PARTICLE_OPERATOR( _className )				\
 	DECLARE_DMXELEMENT_UNPACK()								\
 	friend class CParticleOperatorDefinition<_className >;	\
-	friend struct ParticleOps
+	template < std::meta::info, const auto & > friend struct ks::closed_set
 
 #define DEFINE_PARTICLE_OPERATOR( _className, _operatorName, _id )	\
-	static CParticleOperatorDefinition<_className> s_##_className##Factory( ParticleOperatorKind::_className, _operatorName, _id, false )
+	static CParticleOperatorDefinition<_className> s_##_className##Factory( ParticleOperatorKinds::kind_of< _className >, _operatorName, _id, false )
 
 #define DEFINE_PARTICLE_OPERATOR_OBSOLETE( _className, _operatorName, _id )	\
-	static CParticleOperatorDefinition<_className> s_##_className##Factory( ParticleOperatorKind::_className, _operatorName, _id, true )
+	static CParticleOperatorDefinition<_className> s_##_className##Factory( ParticleOperatorKinds::kind_of< _className >, _operatorName, _id, true )
 
 #define BEGIN_PARTICLE_OPERATOR_UNPACK( _className )										\
 	BEGIN_DMXELEMENT_UNPACK( _className )													\
@@ -2685,9 +2642,9 @@ inline void CParticleCollection::SetControlPointOrientation( int nWhichPoint, co
 	contract_assert( ( nWhichPoint >= 0) && ( nWhichPoint < MAX_PARTICLE_CONTROL_POINTS ) );
 
 	// check perpendicular
-	contract_assert( fabs( DotProduct( forward, up ) ) <= 0.1f );
-	contract_assert( fabs( DotProduct( forward, right ) ) <= 0.1f );
-	contract_assert( fabs( DotProduct( right, up ) ) <= 0.1f );
+	contract_assert( std::fabs( DotProduct( forward, up ) ) <= 0.1f );
+	contract_assert( std::fabs( DotProduct( forward, right ) ) <= 0.1f );
+	contract_assert( std::fabs( DotProduct( right, up ) ) <= 0.1f );
 
 	if ( nWhichPoint < m_nNumControlPointsAllocated ) 
 	{

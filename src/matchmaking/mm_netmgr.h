@@ -17,8 +17,8 @@ public:
 
 public:
 	void Update();
-	void SendPacket( KeyValues *msg, char const *szAddress = nullptr, INetSupport::NetworkSocket_t eSock
-		= INetSupport::NS_SOCK_CLIENT
+	void SendPacket( KeyValues *msg, char const *szAddress = nullptr, CNetSupport::NetworkSocket_t eSock
+		= CNetSupport::NS_SOCK_CLIENT
 		);
 	KeyValues * UnpackPacket( netpacket_t *packet );
 

@@ -5,6 +5,7 @@
 #include "BlurFilter_vs20.inc"
 #include "BlurFilter_ps20.inc"
 #include "BlurFilter_ps20b.inc"
+#include "shader_classes.h"
 
 BEGIN_VS_SHADER_FLAGS( BlurFilterX, "Help for BlurFilterX", SHADER_NOT_EDITABLE )
 	

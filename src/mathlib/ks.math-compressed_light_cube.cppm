@@ -6,7 +6,6 @@ export module ks.math.compressed_light_cube;
 
 import std;
 import ks.platform;
-import ks.simd;
 export import ks.math.mathlib;
 
 export extern "C++" {

@@ -5,8 +5,9 @@
 import ks.math.compressed_vector;
 import ks.math.vector;
 import ks.platform;
-import ks.simd;
 import std;
+import ks.core.basetypes;
+import ks.tier1.byte_reader;
 #include "basehandle.h"
 
 //-----------------------------------------------------------------------------
@@ -17,17 +18,20 @@ struct Ray_t;
 class IClientRenderable;
 class CGameTrace;
 typedef CGameTrace trace_t;
-class IVPhysicsKeyHandler;
+#include "vcollide_parse.h"
 class IPhysicsEnvironment;
 class ICollideable;
 struct RenderableInstance_t;
+struct model_t;
+struct StaticPropLeafLump_t;
+class CStaticProp;
+struct LightCacheHandle_t__;
+using LightCacheHandle_t = LightCacheHandle_t__ *;
 
 
 //-----------------------------------------------------------------------------
 // Interface versions for static props
 //-----------------------------------------------------------------------------
-inline constexpr const char *INTERFACEVERSION_STATICPROPMGR_CLIENT = "StaticPropMgrClient005";
-inline constexpr const char *INTERFACEVERSION_STATICPROPMGR_SERVER = "StaticPropMgrServer002";
 
 
 //-----------------------------------------------------------------------------
@@ -37,7 +41,7 @@ class IStaticPropMgr
 {
 public:
 	// Create physics representations of props
-	void	CreateVPhysicsRepresentations( IPhysicsEnvironment *physenv, IVPhysicsKeyHandler *pDefaults, void *pGameData );
+	void	CreateVPhysicsRepresentations( IPhysicsEnvironment *physenv, IVPhysicsKeyHandler pDefaults, void *pGameData );
 
 	// Purpose: Trace a ray against the specified static Prop. Returns point of intersection in trace_t
 	void	TraceRayAgainstStaticProp( const Ray_t& ray, int staticPropIndex, trace_t& tr );
@@ -72,6 +76,61 @@ public:
 
 	// Returns the lighting origins of a number of static props
 	void GetLightingOrigins( Vector *pLightingOrigins, int nOriginStride, int nCount, IClientRenderable **ppRenderable, int nRenderableStride ); 
+
+	// Engine-internal
+	IStaticPropMgr();
+	~IStaticPropMgr();
+	IStaticPropMgr( const IStaticPropMgr& ) = delete;
+	IStaticPropMgr& operator=( const IStaticPropMgr& ) = delete;
+
+	bool Init();
+	void Shutdown();
+	void LevelInit();
+	void LevelInitClient();
+	void LevelShutdown();
+	void LevelShutdownClient();
+	bool IsPropInPVS( IHandleEntity *pHandleEntity, const byte *pVis ) const;
+	void DisableCSMRenderingForStaticProp( int staticPropIndex );
+	ICollideable *GetStaticProp( IHandleEntity *pHandleEntity );
+	void RecomputeStaticLighting( );
+	LightCacheHandle_t GetLightCacheHandleForStaticProp( IHandleEntity *pHandleEntity );
+	bool IsStaticProp_Inline( IHandleEntity *pHandleEntity ) const;
+	int GetStaticPropIndex( IHandleEntity *pHandleEntity ) const;
+	void ConfigureSystemLevel( int nCPULevel, int nGPULevel );
+	void RestoreStaticProps();
+
+	const Vector &ViewOrigin() const { return m_vecLastViewOrigin; }
+
+	void DrawStaticProps_Slow( IClientRenderable **pProps, const RenderableInstance_t *pInstances, int count, bool bShadowDepth, bool drawVCollideWireframe );
+	void DrawStaticProps_Fast( IClientRenderable **pProps, const RenderableInstance_t *pInstances, int count, bool bShadowDepth );
+	void DrawStaticProps_FastPipeline( IClientRenderable **pProps, const RenderableInstance_t *pInstances, int count, bool bShadowDepth );
+
+	void OutputLevelStats( void );
+	void PrecacheLighting();
+	void UpdatePropVisibility( int nCPULevel, int nGPULevel );
+
+	int HandleEntityToIndex( IHandleEntity *pHandleEntity ) const;
+
+private:
+	// Methods associated with unserializing static props
+	void UnserializeModelDict( ks::byte_reader& buf );
+	void UnserializeLeafList( ks::byte_reader& buf );
+	void UnserializeModels( ks::byte_reader& buf );
+	void UnserializeStaticProps();
+
+	// The list of all static props (CStaticProp is defined in staticpropmgr.cpp, where these are used)
+	std::vector< model_t * >			m_StaticPropDict;
+	std::vector< CStaticProp >		m_StaticProps;	// sized once per level; see CStaticProp
+	std::vector< StaticPropLeafLump_t > m_StaticPropLeaves;
+
+	bool							m_bLevelInitialized;
+	bool							m_bClientInitialized;
+	Vector							m_vecLastViewOrigin;
+	float							m_flLastViewFactor;
+
+	int								m_nLastCPULevel;
+	int								m_nLastGPULevel;
+
 };
 
 // One object serves both sides of the engine: the client and the server game code use the same class.

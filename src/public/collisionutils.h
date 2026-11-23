@@ -194,8 +194,8 @@ bool IsBoxIntersectingSphereExtents( const Vector& boxCenter, const Vector& boxH
 											 const fltx4& f4Center, const fltx4& f4RadiusSq )
 {
 	// See Graphics Gems, box-sphere intersection
-	fltx4 f4Mins = LoadUnalignedSIMD( &boxMin.x );
-	fltx4 f4Maxs = LoadUnalignedSIMD( &boxMax.x );
+	fltx4 f4Mins = LoadVector3SIMD( boxMin );
+	fltx4 f4Maxs = LoadVector3SIMD( boxMax );
 	fltx4 f4MinDelta = SubSIMD( f4Mins, f4Center );
 	fltx4 f4MaxDelta = SubSIMD( f4Center, f4Maxs );
 	f4MinDelta = MaxSIMD( f4MinDelta, Four_Zeros );

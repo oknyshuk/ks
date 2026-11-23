@@ -1,13 +1,6 @@
 // SPDX-License-Identifier: LicenseRef-Valve-Source-1-SDK
 // Copyright (c) 1996-2005 Valve Corporation
 
-#if defined(CLIENT_DLL)
-#elif defined(GAME_DLL)
-#endif
-#if defined(CLIENT_DLL)
-import std;
-#elif defined(GAME_DLL)
-#endif
 #include "studio.h"
 #include "datacache/idatacache.h"
 #include "datacache/imdlcache.h"
@@ -27,7 +20,6 @@ import ks.math.mathlib;
 import ks.math.ssemath;
 import ks.math.vector4d;
 import ks.platform;
-import ks.simd;
 import ks.tier1.buffer_strider;
 import ks.tier1.convar;
 import ks.tier1.iconvar;
@@ -1858,13 +1850,6 @@ void CStudioHdr::CActivityToSequenceMapping::Initialize( const CStudioHdr * __re
 	for ( int i = 0 ; i < NumSeq ; ++i )
 	{
 		const mstudioseqdesc_t &seqdesc = ((CStudioHdr *)pstudiohdr)->pSeqdesc( i );
-#if defined(SERVER_DLL) || defined(CLIENT_DLL) || defined(GAME_DLL)
-		if (!(seqdesc.flags & STUDIO_ACTIVITY))
-		{
-			// AssertMsg2( false, "Sequence %d on studiohdr %s didn't have its activity initialized!", i, pstudiohdr->pszName() );
-			SetActivityForSequence( (CStudioHdr *)pstudiohdr, i );
-		}
-#endif
 
 		// is there an activity associated with this sequence?
 		if (seqdesc.activity >= 0)
@@ -2106,31 +2091,13 @@ void CStudioHdr::CActivityToSequenceMapping::ReleaseMapping( CActivityToSequence
 
 void CStudioHdr::CActivityToSequenceMapping::ResetMappings()
 {
-	for ( auto &[pStudioHdr, entry] : g_StudioHdrToActivityMaps )
-	{
-		if ( entry.nRefs != 0 )
-		{
-			// Still referenced: leak it rather than leave its users dangling.
-			(void)entry.pMap.release();
-			Msg( "****************************************************************\n" );
-			Msg( "****************************************************************\n" );
-			Msg( "*************  DO NOT IGNORE ME  *******************************\n" );
-			Msg( "****************************************************************\n" );
-			Msg( "****************************************************************\n" );
-			Warning( "Studio activity sequence mapping leak! (%s, %d)\n", entry.name, entry.nRefs );
-			Msg( "****************************************************************\n" );
-			Msg( "****************************************************************\n" );
-			Msg( "****************************************************************\n" );
-			Msg( "****************************************************************\n" );
-			Msg( "****************************************************************\n" );
-		}
-	}
-	g_StudioHdrToActivityMaps.clear();
+	// The map is shared by everything in the process: a listen server's server and client each
+	// reset it at their own level shutdown, while the other side's entities can still be alive.
+	// Drop only what nothing uses. A mapping still referenced stays registered, so the entity
+	// holding it can release it later (and it is freed with the next reset after that).
+	std::scoped_lock lock( g_StudioHdrToActivityMapsLock );
+	std::erase_if( g_StudioHdrToActivityMaps, []( const auto &kv ) { return kv.second.nRefs == 0; } );
 }
-
-
-
-
 
 //-----------------------------------------------------------------------------
 //	
@@ -2167,63 +2134,9 @@ int CStudioHdr::LookupSequence( const char *pszName )
 
 CSoftbody * CStudioHdr::InitSoftbody( CSoftbodyEnvironment *pSoftbodyEnvironment )
 {
-#if defined( CLIENT_DLL ) || defined( ENABLE_STUDIO_SOFTBODY )
-
-	if ( m_pSoftbody )
-	{
-		ExecuteOnce( [&]{ Warning( "InitSoftbody is called with Softbody already existing. This pattern is suspicious and will not work if skeleton has changed, please show Sergiy a repro.\n" ); } );
-		return m_pSoftbody;
-	}
-
-	if ( m_pStudioHdr->studiohdr2index )
-	{
-		const studiohdr2_t *pHdr2 = m_pStudioHdr->pStudioHdr2();
-		if ( const PhysFeModelDesc_t *pFeModelDesc = pHdr2->m_pFeModel.GetPtr() )
-		{
-			uint numCtrlNames = pFeModelDesc->m_CtrlName.Count();
-			CBufferStrider feModelData( MemAlloc_AllocAlignedUnattributed( sizeof( CFeModel ) + sizeof( CSoftbody ) + sizeof( char* ) * numCtrlNames, 16 ) );
-			CFeModel *pFeModel = feModelData.Stride<CFeModel>();
-			m_pSoftbody = feModelData.Stride< CSoftbody >();
-			Construct( m_pSoftbody );
-#ifdef _DEBUG
-			if ( softbody_debug.GetInt() )
-			{
-				const char *pSubstr = softbody_debug_substr.GetString();
-				Msg( "InitSoftbody%s %s %p\n", ( *pSubstr && V_stristr( name(), pSubstr ) ) ? "!":"", name(), m_pSoftbody );
-			}
-#endif
-			char **pCtrlNames = feModelData.Stride< char* >( numCtrlNames );
-			Clone( pFeModelDesc, 0, pCtrlNames, pFeModel );
-			int numModelBones = numbones();
-
-			m_pSoftbody->Init( pSoftbodyEnvironment, pFeModel, numModelBones );
-			for ( uint nCtrl = 0; nCtrl < pFeModel->m_nCtrlCount; ++nCtrl )
-			{
-				int nModelBone = Studio_BoneIndexByName( this, pFeModel->m_pCtrlName[ nCtrl ] );
-				m_pSoftbody->BindModelBoneToCtrl( nModelBone, nCtrl );
-				//m_pStudioHdr->setBoneFlags( nModelBone, BONE_ALWAYS_PROCEDURAL );
-				//const_cast< mstudiobone_t* >( m_pStudioHdr->pBone( nModelBone ) )->proctype = STUDIO_PROC_SOFTBODY;						
-			}
-		}
-	}
-#endif
 	return m_pSoftbody;
 }
 
 void CStudioHdr::FreeSoftbody()
 {
-#if defined( CLIENT_DLL ) || defined( ENABLE_STUDIO_SOFTBODY )
-	if ( m_pSoftbody )
-	{
-#ifdef _DEBUG
-		if ( softbody_debug.GetInt() )
-			Msg("FreeSoftbody %s %p\n", name(), m_pSoftbody);
-#endif
-		CFeModel *pFeModel = m_pSoftbody->GetFeModel();
-		m_pSoftbody->Shutdown();
-		contract_assert( pFeModel );
-		MemAlloc_FreeAligned( pFeModel );
-		m_pSoftbody = nullptr;
-	}
-#endif
 }

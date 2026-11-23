@@ -2,8 +2,6 @@
 // Copyright (c) 1996-2005 Valve Corporation
 
 module;
-#include <math.h>
-#include <string.h>
 #include "eiface.h"
 #include "networkvar.h"
 #include "cmodel.h"
@@ -14,9 +12,6 @@ module;
 #include "server_class.h"
 #include "studio.h"
 #include "baseentity.h"
-#include "entity_dispatch.h"
-#include "entity_dispatch_list.h"
-#include "entity_kinds_dump.h"
 #include "reflect_sendtable.h"
 #include "util.h"
 #include "reflect.h"
@@ -33,30 +28,48 @@ import ks.core.types;
 import ks.math.compressed_vector;
 import ks.math.vector;
 import ks.platform;
-import ks.simd;
 import ks.tier1.convar;
 import ks.tier1.createinterface;
 import ks.tier1.interfaces;
 import ks.tier1.reflect_wirevar;
 import ks.tier1.registry;
-import :vscript;
-import :fish;
-import :sharedvar;
-import :baseentity;
+import :shared_defs;
+import :vscript_glue;
+import :game_system;
+import :weapon_info;
+import :entity_list;
+import :physics;
+import :animating;
+import :combat_character;
+import :breakable;
+import :props;
+import :triggers;
+import :env;
+import :effects;
+import :logic;
 import :player;
-import :nav_4;
+import :gamerules;
+import :entity_handle;
+import :entity_io;
+import :flex;
+import :brush;
+import :tempent;
+import :nav;
+import :entity;
+import :sharedvar;
+import :sound;
+import :reflect_fields;
+import :phys_objects;
 import ks.game.shareddefs;
 import :cstrike15.bot.bot;
-import :entityutil;
+import :functors;
 import ks.game.gamemovement;
 import ks.game.mapentities_shared;
-import :entity_2;
 import std;
+import std.compat;
 import ks.core.basetypes;
 import ks.math.mathlib;
 import ks.tier1.iconvar;
-import :entity_dispatch;
-import :entity_kind;
 import ks.core.dbg;
 import ks.core.platform;
 import ks.tier1.strtools;
@@ -66,6 +79,10 @@ import ks.math.vector2d;
 import ks.math.vmatrix;
 import ks.core.vprof;
 import ks.tier1.fmtstr;
+import :ndebugoverlay_ents;
+import :entity_kinds;
+import :gamesystem_kinds;
+import :pushaway_kinds;
 
 class CBaseEntity;
 struct OverlayLine_t;
@@ -277,7 +294,7 @@ bool IsPushAwayEntity( CBaseEntity *pEnt )
 		// Try backing away from doors that are currently rotating, to prevent blocking them
 		if ( FClassnameIs( pEnt, "func_door_rotating" ) )
 		{
-			CBaseDoor *door = dynamic_cast<CBaseDoor *>(pEnt);
+			CBaseDoor *door = entity_cast<CBaseDoor>(pEnt);
 			if ( !door )
 			{
 				return false;
@@ -290,7 +307,7 @@ bool IsPushAwayEntity( CBaseEntity *pEnt )
 		}
 		else if ( FClassnameIs( pEnt, "prop_door_rotating" ) )
 		{
-			CBasePropDoor *door = dynamic_cast<CBasePropDoor *>(pEnt);
+			CBasePropDoor *door = entity_cast<CBasePropDoor>(pEnt);
 			if ( !door )
 			{
 				return false;
@@ -351,7 +368,7 @@ bool IsBreakableEntity( CBaseEntity *pEnt )
 	if ( pEnt->m_iHealth > 200 )
 		return false;
 
-	IMultiplayerPhysics *pPhysicsInterface = dynamic_cast< IMultiplayerPhysics * >( pEnt );
+	IMultiplayerPhysics *pPhysicsInterface = mixin_cast<IMultiplayerPhysics>( pEnt );
 	if ( pPhysicsInterface )
 	{
 		if ( pPhysicsInterface->GetMultiplayerPhysicsMode() != PHYSICS_MULTIPLAYER_SOLID )
@@ -377,7 +394,7 @@ bool IsBreakableEntity( CBaseEntity *pEnt )
 		}
 	}
 
-	IBreakableWithPropData *pBreakableInterface = dynamic_cast< IBreakableWithPropData * >( pEnt );
+	IBreakableWithPropData *pBreakableInterface = mixin_cast<IBreakableWithPropData>( pEnt );
 	if ( pBreakableInterface )
 	{
 		// Bullets don't damage it - ignore
@@ -389,7 +406,7 @@ bool IsBreakableEntity( CBaseEntity *pEnt )
 
 // what the shit is this
 /*
-	CBreakableProp *pProp = dynamic_cast< CBreakableProp * >( pEnt );
+	CBreakableProp *pProp = entity_cast<CBreakableProp>( pEnt );
 	if ( pProp )
 	{
 		// It takes a large amount of damage to even scratch it - ignore
@@ -454,7 +471,7 @@ void AvoidPushawayProps( CBaseCombatCharacter *pPlayer, CUserCmd *pCmd )
 	for ( int i=0; i < nEnts; i++ )
 	{
 		// Don't respond to this entity on the client unless it has PHYSICS_MULTIPLAYER_FULL set.
-		IMultiplayerPhysics *pInterface = dynamic_cast<IMultiplayerPhysics*>( props[i] );
+		IMultiplayerPhysics *pInterface = mixin_cast<IMultiplayerPhysics>( props[i] );
 		if ( pInterface && pInterface->GetMultiplayerPhysicsMode() != PHYSICS_MULTIPLAYER_SOLID )
 			continue;
 
@@ -533,7 +550,7 @@ void PerformObstaclePushaway( CBaseCombatCharacter *pPushingEntity )
 	{
 		// If this entity uas PHYSICS_MULTIPLAYER_FULL set (ie: it's not just debris), and we're moving too slow, don't push it away.
 		// Instead, let the client bounce off it. This allows players to get close to and duck behind things without knocking them over.
-		IMultiplayerPhysics *pInterface = dynamic_cast<IMultiplayerPhysics*>( props[i] );
+		IMultiplayerPhysics *pInterface = mixin_cast<IMultiplayerPhysics>( props[i] );
 
 		if ( pInterface && pInterface->GetMultiplayerPhysicsMode() == PHYSICS_MULTIPLAYER_SOLID )
 		{
@@ -559,14 +576,27 @@ void PerformObstaclePushaway( CBaseCombatCharacter *pPushingEntity )
 	}
 }
 
+IterationRetval_t CPushAwayEnumerator::EnumElement( IHandleEntity *pHandleEntity ) { return PushAwayKinds::dispatch< ^^CPushAwayEnumerator::EnumElement_Impl >( this, m_kind, pHandleEntity ); }
+
+CBotBreakableEnumerator::CBotBreakableEnumerator(CBaseEntity **ents, int nMaxEnts) : CPushAwayEnumerator(ents, nMaxEnts)
+{
+	m_kind = PushAwayKinds::kind_of< CBotBreakableEnumerator >;
+}
+
+CBotDoorEnumerator::CBotDoorEnumerator(CBaseEntity **ents, int nMaxEnts) : CPushAwayEnumerator(ents, nMaxEnts)
+{
+	m_kind = PushAwayKinds::kind_of< CBotDoorEnumerator >;
+}
+
 CPushAwayEnumerator::CPushAwayEnumerator(CBaseEntity **ents, int nMaxEnts)
 {
+	m_kind = PushAwayKinds::kind_of< CPushAwayEnumerator >;
 	m_nAlreadyHit = 0;
 	m_AlreadyHit = ents;
 	m_nMaxHits = nMaxEnts;
 }
 
-IterationRetval_t CBotBreakableEnumerator::EnumElement( IHandleEntity *pHandleEntity)
+IterationRetval_t CBotBreakableEnumerator::EnumElement_Impl( IHandleEntity *pHandleEntity)
 {
 	CBaseEntity *pEnt = gEntList.GetBaseEntity( pHandleEntity->GetRefEHandle() );
 
@@ -588,7 +618,7 @@ IterationRetval_t CBotBreakableEnumerator::EnumElement( IHandleEntity *pHandleEn
 	return ITERATION_CONTINUE;
 }
 
-IterationRetval_t CBotDoorEnumerator::EnumElement( IHandleEntity *pHandleEntity)
+IterationRetval_t CBotDoorEnumerator::EnumElement_Impl( IHandleEntity *pHandleEntity)
 {
 	CBaseEntity *pEnt = gEntList.GetBaseEntity( pHandleEntity->GetRefEHandle() );
 
@@ -602,7 +632,7 @@ IterationRetval_t CBotDoorEnumerator::EnumElement( IHandleEntity *pHandleEntity)
 
 	if ( FClassnameIs( pEnt, "func_door*" ) )
 	{
-		CBaseDoor *door = dynamic_cast<CBaseDoor *>(pEnt);
+		CBaseDoor *door = entity_cast<CBaseDoor>(pEnt);
 		if ( !door )
 		{
 			return ITERATION_CONTINUE;
@@ -615,7 +645,7 @@ IterationRetval_t CBotDoorEnumerator::EnumElement( IHandleEntity *pHandleEntity)
 	}
 	else if ( FClassnameIs( pEnt, "prop_door*" ) )
 	{
-		CBasePropDoor *door = dynamic_cast<CBasePropDoor *>(pEnt);
+		CBasePropDoor *door = entity_cast<CBasePropDoor>(pEnt);
 		if ( !door )
 		{
 			return ITERATION_CONTINUE;
@@ -1340,33 +1370,9 @@ using namespace ::ks::reflect;
 
 // Purpose: Used to create a path that can be followed by NPCs and trains.
 
-class CPathCorner : public CPointEntity
-{
-	DECLARE_CLASS( CPathCorner, CPointEntity );
-public:
-
-	void	Spawn_Impl( );
-	float	GetDelay_Impl( void ) { return m_flWait; }
-	int		DrawDebugTextOverlays_Impl(void);
-	void	DrawDebugGeometryOverlays_Impl(void);
-
-	// Input handlers	
-	[[= ks::reflect::Input{ .name = "SetNextPathCorner", .type = FIELD_STRING } ]] void InputSetNextPathCorner( inputdata_t &inputdata );
-	[[= ks::reflect::Input{ .name = "InPass", .type = FIELD_VOID } ]] void InputInPass( inputdata_t &inputdata );
-
-	DECLARE_DATADESC();
-
-private:
-	[[= ks::reflect::Key{ .name = "wait" } ]] float			m_flWait;
-	[[= ks::reflect::Key{ .name = "OnPass" } ]] COutputEvent	m_OnPass;
-};
 
 LINK_ENTITY_TO_CLASS( path_corner, CPathCorner );
 
-class CPathCornerCrash : public CPathCorner
-{
-	DECLARE_CLASS( CPathCornerCrash, CPathCorner );
-};
 
 LINK_ENTITY_TO_CLASS( path_corner_crash, CPathCornerCrash );
 
@@ -1526,7 +1532,7 @@ void CPathTrack::Link( void  )
 		}
 		else if ( pTarget )
 		{
-			m_pnext = dynamic_cast<CPathTrack*>( pTarget );
+			m_pnext = entity_cast<CPathTrack>( pTarget );
 
 			if ( m_pnext )		// If no next pointer, this is the end of a path
 			{
@@ -1545,7 +1551,7 @@ void CPathTrack::Link( void  )
 		pTarget = gEntList.FindEntityByName( nullptr, m_altName );
 		if ( pTarget )
 		{
-			m_paltpath = dynamic_cast<CPathTrack*>( pTarget );
+			m_paltpath = entity_cast<CPathTrack>( pTarget );
 			m_paltpath->SetPrevious( this );
 		}
 	}
@@ -1968,26 +1974,6 @@ class CPhysThruster;
 // Purpose: This class only implements the IMotionEvent-specific behavior
 //			It keeps track of the forces so they can be integrated
 //-----------------------------------------------------------------------------
-class CConstantForceController : public IMotionEvent
-{
-	DECLARE_SIMPLE_DATADESC();
-
-public:
-	void Init( IMotionEvent::simresult_e controlType ) 
-	{ 
-		m_controlType = controlType;
-	}
-
-	void SetConstantForce( const Vector &linear, const AngularImpulse &angular );
-	void ScaleConstantForce( float scale );
-	
-	IMotionEvent::simresult_e Simulate( IPhysicsMotionController *pController, IPhysicsObject *pObject, float deltaTime, Vector &linear, AngularImpulse &angular );
-	IMotionEvent::simresult_e	m_controlType;
-	Vector			m_linear;
-	AngularImpulse	m_angular;
-	Vector			m_linearSave;
-	AngularImpulse	m_angularSave;
-};
 
 IMPLEMENT_REFLECT_DATAMAP_SIMPLE( CConstantForceController )
 
@@ -2019,50 +2005,6 @@ IMotionEvent::simresult_e CConstantForceController::Simulate( IPhysicsMotionCont
 // Purpose: This is a general entity that has a force/motion controller that 
 //			simply integrates a constant linear/angular acceleration
 //-----------------------------------------------------------------------------
-class CPhysForce : public CPointEntity
-{
-public:
-	DECLARE_CLASS( CPhysForce, CPointEntity );
-
-	CPhysForce();
-	~CPhysForce();
-
-	DECLARE_DATADESC();
-
-	void OnRestore_Impl( );
-	void Spawn_Impl( void );
-	void Activate_Impl( void );
-
-	void ForceOn( void );
-	void ForceOff( void );
-	void ActivateForce( void );
-	void SetAttachedObject( EHANDLE hObject ) { m_attachedObject = hObject; }
-
-	// Input handlers
-	[[= ks::reflect::Input{ .name = "Activate", .type = FIELD_VOID } ]] void InputActivate( inputdata_t &inputdata );
-	[[= ks::reflect::Input{ .name = "Deactivate", .type = FIELD_VOID } ]] void InputDeactivate( inputdata_t &inputdata );
-	[[= ks::reflect::Input{ .name = "scale", .type = FIELD_FLOAT } ]] void InputForceScale( inputdata_t &inputdata );
-
-	void SaveForce( void );
-	void ScaleForce( float scale );
-
-	// MUST IMPLEMENT THIS IN DERIVED CLASS
-	virtual void SetupForces( IPhysicsObject *pPhys, Vector &linear, AngularImpulse &angular ) = 0;
-
-	// optional
-	virtual void OnActivate( void ) {}
-
-protected:	
-	IPhysicsMotionController	*m_pController;
-
-	[[= ks::reflect::Key{ .name = "attach1" } ]] string_t		m_nameAttach;
-	[[= ks::reflect::Key{ .name = "force" } ]] float			m_force;
-	[[= ks::reflect::Key{ .name = "forcetime" } ]] float			m_forceTime;
-	EHANDLE			m_attachedObject;
-	bool			m_wasRestored;
-
-	CConstantForceController m_integrator;
-};
 
 IMPLEMENT_REFLECT_DATAMAP( CPhysForce )
 
@@ -2224,19 +2166,6 @@ void CPhysForce::ScaleForce( float scale )
 // Purpose: A rocket-engine/thruster based on the force controller above
 //			Calculate the force (and optional torque) that the engine would create
 //-----------------------------------------------------------------------------
-class CPhysThruster : public CPhysForce
-{
-	DECLARE_CLASS( CPhysThruster, CPhysForce );
-public:
-
-	virtual void OnActivate( void );
-	virtual void SetupForces( IPhysicsObject *pPhys, Vector &linear, AngularImpulse &angular );
-
-private:
-	friend CBaseEntity *CreatePhysThruster( const Vector &vecOrigin, const QAngle &vecAngles, CBaseEntity *pOwner, float flForce, float flForcetime, bool bActive, int nFlags );
-	
-	Vector			m_localOrigin;
-};
 
 LINK_ENTITY_TO_CLASS( phys_thruster, CPhysThruster );
 
@@ -2261,7 +2190,7 @@ CBaseEntity *CreatePhysThruster( const Vector &vecOrigin, const QAngle &vecAngle
 	return pThruster;
 }
 
-void CPhysThruster::OnActivate( void )
+void CPhysThruster::OnActivate_Impl( void )
 {
 	if ( m_attachedObject != nullptr )
 	{
@@ -2296,7 +2225,7 @@ void CalculateVelocityOffsetLocal( IPhysicsObject *pPhys, const Vector &forceLoc
 	pPhys->WorldToLocalVector( &outVelLocal, velWorld );
 }
 
-void CPhysThruster::SetupForces( IPhysicsObject *pPhys, Vector &linear, AngularImpulse &angular )
+void CPhysThruster::SetupForces_Impl( IPhysicsObject *pPhys, Vector &linear, AngularImpulse &angular )
 {
 	Vector thrustVector;
 	AngleVectors( GetLocalAngles(), &thrustVector );
@@ -2334,16 +2263,6 @@ void CPhysThruster::SetupForces( IPhysicsObject *pPhys, Vector &linear, AngularI
 //-----------------------------------------------------------------------------
 // Purpose: A controllable motor - exerts torque
 //-----------------------------------------------------------------------------
-class CPhysTorque : public CPhysForce
-{
-	DECLARE_CLASS( CPhysTorque, CPhysForce );
-public:
-	DECLARE_DATADESC();
-	void Spawn_Impl( void );
-	virtual void SetupForces( IPhysicsObject *pPhys, Vector &linear, AngularImpulse &angular );
-private:	
-	[[= ks::reflect::Key{ .name = "axis" } ]] Vector m_axis;
-};
 
 IMPLEMENT_REFLECT_DATAMAP( CPhysTorque )
 
@@ -2361,7 +2280,7 @@ void CPhysTorque::Spawn_Impl( void )
 	BaseClass::Spawn_Impl();
 }
 
-void CPhysTorque::SetupForces( IPhysicsObject *pPhys, Vector &linear, AngularImpulse &angular )
+void CPhysTorque::SetupForces_Impl( IPhysicsObject *pPhys, Vector &linear, AngularImpulse &angular )
 {
 	// clear out force
 	linear.Init();
@@ -2381,22 +2300,6 @@ void CPhysTorque::SetupForces( IPhysicsObject *pPhys, Vector &linear, AngularImp
 // Purpose: This class only implements the IMotionEvent-specific behavior
 //			It keeps track of the forces so they can be integrated
 //-----------------------------------------------------------------------------
-class CMotorController : public IMotionEvent
-{
-	DECLARE_SIMPLE_DATADESC();
-
-public:
-	IMotionEvent::simresult_e Simulate( IPhysicsMotionController *pController, IPhysicsObject *pObject, float deltaTime, Vector &linear, AngularImpulse &angular );
-	float		m_speed;
-	float		m_maxTorque;
-	[[= ks::reflect::Key{ .name = "axis" } ]] Vector		m_axis;
-	[[= ks::reflect::Key{ .name = "inertiafactor" } ]] float		m_inertiaFactor;
-
-	float		m_lastSpeed;
-	float		m_lastAcceleration;
-	float		m_lastForce;
-	float		m_restistanceDamping;
-};
 
 IMPLEMENT_REFLECT_DATAMAP_SIMPLE( CMotorController )
 
@@ -2480,38 +2383,6 @@ static constexpr auto SF_MOTOR_HINGE = 0x0004; // motor also acts as a hinge con
 // NOTE: THIS DOESN'T WORK YET
 static constexpr auto SF_MOTOR_LOCAL = 0x0008; // Maintain local relationship with the attached object
 
-class CPhysMotor : public CLogicalEntity
-{
-	DECLARE_CLASS( CPhysMotor, CLogicalEntity );
-public:
-	~CPhysMotor();
-	DECLARE_DATADESC();
-	void Spawn_Impl( void );
-	void Activate_Impl( void );
-	void Think_Impl( void );
-
-	void TurnOn( void );
-	void TargetSpeedChanged( void );
-	void OnRestore_Impl();
-
-	[[= ks::reflect::Input{ .name = "SetSpeed", .type = FIELD_FLOAT } ]] void InputSetTargetSpeed( inputdata_t &inputdata );
-	[[= ks::reflect::Input{ .name = "TurnOn", .type = FIELD_VOID } ]] void InputTurnOn( inputdata_t &inputdata );
-	[[= ks::reflect::Input{ .name = "TurnOff", .type = FIELD_VOID } ]] void InputTurnOff( inputdata_t &inputdata );
-	void CalculateAcceleration();
-
-	[[= ks::reflect::Key{ .name = "attach1" } ]] string_t	m_nameAttach;
-	EHANDLE		m_attachedObject;
-	[[= ks::reflect::Key{ .name = "spinup" } ]] float		m_spinUp;
-	[[= ks::reflect::Key{ .name = "addangaccel" } ]] float		m_additionalAcceleration;
-	float		m_angularAcceleration;
-	float		m_lastTime;
-	// FIXME: can we remove m_flSpeed from CBaseEntity?
-	//float m_flSpeed;
-
-	IPhysicsConstraint	*m_pHinge;
-	IPhysicsMotionController *m_pController;
-	CMotorController m_motor;
-};
 
 IMPLEMENT_REFLECT_DATAMAP( CPhysMotor )
 
@@ -2714,47 +2585,6 @@ void CPhysMotor::Think_Impl( void )
 // KEEPUPRIGHT CONTROLLER
 //======================================================================================
 
-class CKeepUpright : public CPointEntity, public IMotionEvent
-{
-	DECLARE_CLASS( CKeepUpright, CPointEntity );
-public:
-	DECLARE_DATADESC();
-
-	CKeepUpright();
-	~CKeepUpright();
-	void Spawn_Impl();
-	void Activate_Impl();
-
-	// IMotionEvent
-	virtual simresult_e	Simulate( IPhysicsMotionController *pController, IPhysicsObject *pObject, float deltaTime, Vector &linear, AngularImpulse &angular );
-
-	// Inputs
-	[[= ks::reflect::Input{ .name = "TurnOn", .type = FIELD_VOID } ]] void InputTurnOn( inputdata_t &inputdata )
-	{
-		m_bActive = true;
-	}
-	[[= ks::reflect::Input{ .name = "TurnOff", .type = FIELD_VOID } ]] void InputTurnOff( inputdata_t &inputdata )
-	{
-		m_bActive = false;
-	}
-
-	[[= ks::reflect::Input{ .name = "SetAngularLimit", .type = FIELD_FLOAT } ]] void InputSetAngularLimit( inputdata_t &inputdata )
-	{
-		m_angularLimit = inputdata.value.Float();
-	}
-
-private:	
-	friend CBaseEntity *CreateKeepUpright( const Vector &vecOrigin, const QAngle &vecAngles, CBaseEntity *pOwner, float flAngularLimit, bool bActive );
-
-	Vector						m_worldGoalAxis;
-	Vector						m_localTestAxis;
-	IPhysicsMotionController	*m_pController;
-	[[= ks::reflect::Key{ .name = "attach1" } ]] string_t					m_nameAttach;
-	EHANDLE						m_attachedObject;
-	[[= ks::reflect::Key{ .name = "angularlimit" } ]] float						m_angularLimit;
-	bool						m_bActive;
-	bool						m_bDampAllRotation;
-};
 
 static constexpr auto SF_KEEPUPRIGHT_START_INACTIVE = 0x0001;
 
@@ -2825,7 +2655,7 @@ void CKeepUpright::Activate_Impl()
 		// detect it using the hack of angular limit == 150, attached to a vehicle
 		// Fixing it in the code is the simplest course of action presently
 
-		m_pController = physenv->CreateMotionController( (IMotionEvent *)this );
+		m_pController = physenv->CreateMotionController( this );
 		m_pController->AttachObject( pPhys, false );
 	}
 	else
@@ -2914,8 +2744,6 @@ AngularImpulse ComputeRotSpeedToAlignAxes( const Vector &testAxis, const Vector 
 	return angular * len;
 }
 
-KS_ENTITY_ABSTRACT_KIND( CPhysForce )
-
 class CBaseAnimating;
 class CBaseEntity;
 struct inputdata_t;
@@ -2929,124 +2757,23 @@ using namespace ::ks::reflect;
 #if HINGE_NOTIFY
 #endif
 
-static constexpr auto SF_CONSTRAINT_DISABLE_COLLISION = 0x0001;
 static constexpr auto SF_SLIDE_LIMIT_ENDS = 0x0002;
 static constexpr auto SF_PULLEY_RIGID = 0x0002;
 static constexpr auto SF_LENGTH_RIGID = 0x0002;
 static constexpr auto SF_RAGDOLL_FREEMOVEMENT = 0x0002;
-static constexpr auto SF_CONSTRAINT_START_INACTIVE = 0x0004;
-static constexpr auto SF_CONSTRAINT_ASSUME_WORLD_GEOMETRY = 0x0008;
-static constexpr auto SF_CONSTRAINT_NO_CONNECT_UNTIL_ACTIVATED = 0x0010; // Will only check the two attached entities at activation
 
 ConVar    g_debug_constraint_sounds	  ( side_registry(), "g_debug_constraint_sounds", "0", FCVAR_CHEAT, "Enable debug printing about constraint sounds.");
 
-struct hl_constraint_info_t
-{
-	hl_constraint_info_t() 
-	{ 
-		pObjects[0] = pObjects[1] = nullptr;
-		pGroup = nullptr;
-		anchorPosition[0].Init();
-		anchorPosition[1].Init();
-		swapped = false; 
-		massScale[0] = massScale[1] = 1.0f;
-	}
-	Vector			anchorPosition[2];
-	IPhysicsObject	*pObjects[2];
-	IPhysicsConstraintGroup *pGroup;
-	float			massScale[2];
-	bool			swapped;
-};
 
-struct constraint_anchor_t
-{
-	Vector		localOrigin;
-	EHANDLE		hEntity;
-	int			parentAttachment;
-	string_t	name;
-	float		massScale;
-};
 
-class CAnchorList : public CAutoGameSystem
-{
-public:
-	CAnchorList( char const *name ) : CAutoGameSystem( name )
-	{
-	}
-	void LevelShutdownPostEntity() 
-	{
-		m_list.clear(); m_list.shrink_to_fit();
-	}
 
-	void AddToList( CBaseEntity *pEntity, float massScale )
-	{
-		int index = std::ssize( m_list ); m_list.emplace_back();
-		constraint_anchor_t *pAnchor = &m_list[index];
+CAnchorList g_AnchorList( "CAnchorList" );
 
-		pAnchor->hEntity = pEntity->GetParent();
-		pAnchor->parentAttachment = pEntity->GetParentAttachment();
-		pAnchor->name = pEntity->GetEntityName();
-		pAnchor->localOrigin = pEntity->GetLocalOrigin();
-		pAnchor->massScale = massScale;
-	}
-
-	constraint_anchor_t *Find( string_t name )
-	{
-		for ( int i = std::ssize( m_list )-1; i >=0; i-- )
-		{
-			if ( FStrEq( STRING(m_list[i].name), STRING(name) ) )
-			{
-				return &m_list[i];
-			}
-		}
-		return nullptr;
-	}
-
-private:
-	std::vector< constraint_anchor_t >	m_list;
-};
-
-static CAnchorList g_AnchorList( "CAnchorList" );
-
-class CConstraintAnchor : public CPointEntity
-{
-	DECLARE_CLASS( CConstraintAnchor, CPointEntity );
-public:
-	CConstraintAnchor()
-	{
-		m_massScale = 1.0f;
-	}
-	void Spawn_Impl( void )
-	{
-		if ( GetParent() )
-		{
-			g_AnchorList.AddToList( this, m_massScale );
-			UTIL_Remove( this );
-		}
-	}
-	DECLARE_DATADESC();
-
-	[[= ks::reflect::Key{ .name = "massScale" } ]] float m_massScale;
-};
 
 IMPLEMENT_REFLECT_DATAMAP( CConstraintAnchor )
 
 LINK_ENTITY_TO_CLASS( info_constraint_anchor, CConstraintAnchor );
 
-class CPhysConstraintSystem : public CLogicalEntity
-{
-	DECLARE_CLASS( CPhysConstraintSystem, CLogicalEntity );
-public:
-
-	void Spawn_Impl();
-	~CPhysConstraintSystem();
-	IPhysicsConstraintGroup *GetVPhysicsGroup() { return m_pMachine; }
-
-	DECLARE_DATADESC();
-private:
-	IPhysicsConstraintGroup *m_pMachine;
-	[[= ks::reflect::Key{ .name = "additionaliterations" } ]] int						m_additionalIterations;
-};
 
 IMPLEMENT_REFLECT_DATAMAP( CPhysConstraintSystem )
 
@@ -3126,7 +2853,7 @@ static void DrawPhysicsBounds( IPhysicsObject *pObject, int r, int g, int b, int
 	NDebugOverlay::BoxAngles( pos, mins, maxs, angles, r, g, b, a, 0 );
 }
 
-static void DrawConstraintObjectsAxes(CBaseEntity *pConstraintEntity, IPhysicsConstraint *pConstraint)
+void DrawConstraintObjectsAxes(CBaseEntity *pConstraintEntity, IPhysicsConstraint *pConstraint)
 {
 	if ( !pConstraint || !pConstraintEntity )
 		return;
@@ -3161,194 +2888,6 @@ static void DrawConstraintObjectsAxes(CBaseEntity *pConstraintEntity, IPhysicsCo
 	}
 }
 
-class CPhysConstraint : public CLogicalEntity
-{
-	DECLARE_CLASS( CPhysConstraint, CLogicalEntity );
-public:
-
-	CPhysConstraint();
-	~CPhysConstraint();
-
-	DECLARE_DATADESC();
-
-	void Spawn_Impl( void );
-	void Precache_Impl( void );
-	void Activate_Impl( void );
-
-	void ClearStaticFlag( IPhysicsObject *pObj )
-	{
-		if ( !pObj )
-			return;
-		PhysClearGameFlags( pObj, FVPHYSICS_CONSTRAINT_STATIC );
-	}
-
-	virtual void Deactivate()
-	{
-		if ( !m_pConstraint )
-			return;
-		m_pConstraint->Deactivate();
-		ClearStaticFlag( m_pConstraint->GetReferenceObject() );
-		ClearStaticFlag( m_pConstraint->GetAttachedObject() );
-		if ( m_spawnflags & SF_CONSTRAINT_DISABLE_COLLISION )
-		{
-			// constraint may be getting deactivated because an object got deleted, so check them here.
-			IPhysicsObject *pRef = m_pConstraint->GetReferenceObject();
-			IPhysicsObject *pAtt = m_pConstraint->GetAttachedObject();
-			if ( pRef && pAtt )
-			{
-				PhysEnableEntityCollisions( pRef, pAtt );
-			}
-		}
-	}
-
-	void OnBreak( void )
-	{
-		Deactivate();
-		if ( m_breakSound != NULL_STRING )
-		{
-			CBroadcastRecipientFilter filter;
-
-			Vector origin = GetAbsOrigin();
-			Vector refPos = origin, attachPos = origin;
-
-			IPhysicsObject *pRef = m_pConstraint->GetReferenceObject();
-			if ( pRef && (pRef != g_PhysWorldObject) )
-			{
-				pRef->GetPosition( &refPos, nullptr );
-				attachPos = refPos;
-			}
-			IPhysicsObject *pAttach = m_pConstraint->GetAttachedObject();
-			if ( pAttach && (pAttach != g_PhysWorldObject) )
-			{
-				pAttach->GetPosition( &attachPos, nullptr );
-				if ( !pRef || (pRef == g_PhysWorldObject) )
-				{
-					refPos = attachPos;
-				}
-			}
-			
-			VectorAdd( refPos, attachPos, origin );
-			origin *= 0.5f;
-
-			EmitSound_t ep;
-			ep.m_nChannel = CHAN_STATIC;
-			ep.m_pSoundName = STRING(m_breakSound);
-			ep.m_flVolume = VOL_NORM;
-			ep.m_SoundLevel = ATTN_TO_SNDLVL( ATTN_STATIC );
-			ep.m_pOrigin = &origin;
-
-			EmitSound( filter, entindex(), ep );
-		}
-		m_OnBreak.FireOutput( this, this );
-		// queue this up to be deleted at the end of physics 
-		// The Deactivate() call should make sure we don't get more of these callbacks.
-		PhysCallbackRemove( this->NetworkProp() );
-	}
-
-	[[= ks::reflect::Input{ .name = "Break", .type = FIELD_VOID } ]]
-	void InputBreak( inputdata_t &inputdata )
-	{
-		if ( m_pConstraint ) 
-			m_pConstraint->Deactivate();
-		
-		OnBreak();
-	}
-
-	[[= ks::reflect::Input{ .name = "ConstraintBroken", .type = FIELD_VOID } ]]
-	void InputOnBreak( inputdata_t &inputdata )
-	{
-		OnBreak();
-	}
-
-	[[= ks::reflect::Input{ .name = "TurnOn", .type = FIELD_VOID } ]]
-	void InputTurnOn( inputdata_t &inputdata )
-	{
-		if ( HasSpawnFlags( SF_CONSTRAINT_NO_CONNECT_UNTIL_ACTIVATED ) )
-		{
-			ActivateConstraint();
-		}
-
-		if ( !m_pConstraint || !m_pConstraint->GetReferenceObject() || !m_pConstraint->GetAttachedObject() )
-			return;
-
-		m_pConstraint->Activate();
-		m_pConstraint->GetReferenceObject()->Wake();
-		m_pConstraint->GetAttachedObject()->Wake();
-	}
-
-	[[= ks::reflect::Input{ .name = "TurnOff", .type = FIELD_VOID } ]]
-	void InputTurnOff( inputdata_t &inputdata )
-	{
-		Deactivate();
-	}
-
-	int DrawDebugTextOverlays_Impl()
-	{
-		int pos = BaseClass::DrawDebugTextOverlays_Impl();
-		if ( m_pConstraint && (m_debugOverlays & OVERLAY_TEXT_BIT) )
-		{
-			constraint_breakableparams_t params;
-			V_memset(&params,0,sizeof(params));
-			m_pConstraint->GetConstraintParams( &params );
-			
-			if ( (params.bodyMassScale[0] != 1.0f && params.bodyMassScale[0] != 0.0f) || (params.bodyMassScale[1] != 1.0f && params.bodyMassScale[1] != 0.0f) )
-			{
-				CFmtStr str("mass ratio %.4f:%.4f\n", params.bodyMassScale[0], params.bodyMassScale[1] );
-				NDebugOverlay::EntityTextAtPosition( GetAbsOrigin(), pos, str.Access(), 0, 255, 255, 0, 255 );
-			}
-			pos++;
-		}
-		return pos;
-	}
-
-	void DrawDebugGeometryOverlays_Impl()
-	{
-		if ( m_debugOverlays & (OVERLAY_BBOX_BIT|OVERLAY_PIVOT_BIT|OVERLAY_ABSBOX_BIT) )
-		{
-			DrawConstraintObjectsAxes(this, m_pConstraint);
-		}
-		BaseClass::DrawDebugGeometryOverlays_Impl();
-	}
-
-	void GetBreakParams( constraint_breakableparams_t &params, const hl_constraint_info_t &info )
-	{
-		params.Defaults();
-		params.forceLimit = lbs2kg(m_forceLimit);
-		params.torqueLimit = lbs2kg(m_torqueLimit);
-		params.isActive = HasSpawnFlags( SF_CONSTRAINT_START_INACTIVE ) ? false : true;
-		params.bodyMassScale[0] = info.massScale[0];
-		params.bodyMassScale[1] = info.massScale[1];
-	}
-
-	// the notify system calls this on the constrained entities - used to detect & follow teleports
-	void NotifySystemEvent_Impl( CBaseEntity *pNotify, notify_system_event_t eventType, const notify_system_event_params_t &params );
-	
-	// gets called at setup time on first init and restore
-	virtual void OnConstraintSetup( hl_constraint_info_t &info ); 
-
-	// return the internal constraint object (used by sound gadgets)
-	inline IPhysicsConstraint *GetPhysConstraint() { return m_pConstraint; }
-
-protected:	
-	void GetConstraintObjects( hl_constraint_info_t &info );
-	void SetupTeleportationHandling( hl_constraint_info_t &info );
-	bool ActivateConstraint( void );
-	virtual IPhysicsConstraint *CreateConstraint( IPhysicsConstraintGroup *pGroup, const hl_constraint_info_t &info ) = 0;
-
-	IPhysicsConstraint	*m_pConstraint;
-
-	// These are "template" values used to construct the hinge
-	[[= ks::reflect::Key{ .name = "attach1" } ]] string_t		m_nameAttach1;
-	[[= ks::reflect::Key{ .name = "attach2" } ]] string_t		m_nameAttach2;
-	[[= ks::reflect::As{ FIELD_SOUNDNAME } ]] [[= ks::reflect::Key{ .name = "breaksound" } ]] string_t		m_breakSound;
-	[[= ks::reflect::Key{ .name = "constraintsystem" } ]] string_t		m_nameSystem;
-	[[= ks::reflect::Key{ .name = "forcelimit" } ]] float			m_forceLimit;
-	[[= ks::reflect::Key{ .name = "torquelimit" } ]] float			m_torqueLimit;
-	unsigned int	m_teleportTick;
-	[[= ks::reflect::Key{ .name = "teleportfollowdistance" } ]] float			m_minTeleportDistance;
-
-	[[= ks::reflect::Key{ .name = "OnBreak" } ]] COutputEvent	m_OnBreak;
-};
 
 IMPLEMENT_REFLECT_DATAMAP( CPhysConstraint )
 
@@ -3388,7 +2927,7 @@ void CPhysConstraint::Spawn_Impl( void )
 // physics_debug_entity toggles the constraint system for an object using this
 bool GetConstraintAttachments( CBaseEntity *pEntity, CBaseEntity *pAttachOut[2], IPhysicsObject *pAttachVPhysics[2] )
 {
-	CPhysConstraint *pConstraintEntity = dynamic_cast<CPhysConstraint *>(pEntity);
+	CPhysConstraint *pConstraintEntity = entity_cast<CPhysConstraint>(pEntity);
 	if ( pConstraintEntity )
 	{
 		IPhysicsConstraint *pConstraint = pConstraintEntity->GetPhysConstraint();
@@ -3408,7 +2947,7 @@ bool GetConstraintAttachments( CBaseEntity *pEntity, CBaseEntity *pAttachOut[2],
 
 void DebugConstraint(CBaseEntity *pEntity)
 {
-	CPhysConstraint *pConstraintEntity = dynamic_cast<CPhysConstraint *>(pEntity);
+	CPhysConstraint *pConstraintEntity = entity_cast<CPhysConstraint>(pEntity);
 	if ( pConstraintEntity )
 	{
 		IPhysicsConstraint *pConstraint = pConstraintEntity->GetPhysConstraint();
@@ -3466,7 +3005,7 @@ void FindPhysicsAnchor( string_t name, hl_constraint_info_t &info, int index, CB
 	}
 }
 
-void CPhysConstraint::OnConstraintSetup( hl_constraint_info_t &info )
+void CPhysConstraint::OnConstraintSetup_Impl( hl_constraint_info_t &info )
 {
 	if ( info.pObjects[0] && info.pObjects[1] )
 	{
@@ -3558,7 +3097,7 @@ IPhysicsConstraintGroup *GetConstraintGroup( string_t systemName )
 
 	if ( pMachine )
 	{
-		CPhysConstraintSystem *pGroup = dynamic_cast<CPhysConstraintSystem *>(pMachine);
+		CPhysConstraintSystem *pGroup = entity_cast<CPhysConstraintSystem>(pMachine);
 		if ( pGroup )
 		{
 			return pGroup->GetVPhysicsGroup();
@@ -3635,175 +3174,6 @@ void CPhysConstraint::NotifySystemEvent_Impl( CBaseEntity *pNotify, notify_syste
 	PhysTeleportConstrainedEntity( pNotify, m_pConstraint->GetReferenceObject(), m_pConstraint->GetAttachedObject(), params.pTeleport->prevOrigin, params.pTeleport->prevAngles, params.pTeleport->physicsRotate );
 }
 
-class CPhysHinge : public CPhysConstraint, public IVPhysicsWatcher
-{
-	[[= ks::reflect::KeyFrom<"m_hinge.worldAxisDirection", ks::reflect::Key{ .name = "hingeaxis" } >{} ]]
-	static constexpr bool ks_class = true;
-
-	DECLARE_CLASS( CPhysHinge, CPhysConstraint );
-
-public:
-	void Spawn_Impl( void );
-	IPhysicsConstraint *CreateConstraint( IPhysicsConstraintGroup *pGroup, const hl_constraint_info_t &info )
-	{
-		if ( m_hinge.worldAxisDirection == vec3_origin )
-		{
-			DevMsg("ERROR: Hinge with bad data!!!\n" );
-			return nullptr;
-		}
-		GetBreakParams( m_hinge.constraint, info );
-		m_hinge.constraint.strength = 1.0;
-		// BUGBUG: These numbers are very hard to edit
-		// Scale by 1000 to make things easier
-		// CONSIDER: Unify the units of torque around something other 
-		// than HL units (kg * in^2 / s ^2)
-		m_hinge.hingeAxis.SetAxisFriction( 0, 0, m_hingeFriction * 1000 );
-
-		int hingeAxis = 0;
-		if ( IsWorldHinge( info, &hingeAxis ) )
-		{
-			info.pObjects[1]->BecomeHinged( hingeAxis );
-		}
-		else
-		{
-			RemoveSpawnFlags( SF_CONSTRAINT_ASSUME_WORLD_GEOMETRY );
-		}
-
-		return physenv->CreateHingeConstraint( info.pObjects[0], info.pObjects[1], pGroup, m_hinge );
-	}
-
-	void DrawDebugGeometryOverlays_Impl()
-	{
-		if ( m_debugOverlays & (OVERLAY_BBOX_BIT|OVERLAY_PIVOT_BIT|OVERLAY_ABSBOX_BIT) )
-		{
-			NDebugOverlay::Line(m_hinge.worldPosition, m_hinge.worldPosition + 48 * m_hinge.worldAxisDirection, 0, 255, 0, false, 0 );
-		}
-		BaseClass::DrawDebugGeometryOverlays_Impl();
-	}
-
-	[[= ks::reflect::Input{ .name = "SetAngularVelocity", .type = FIELD_FLOAT } ]]
-	void InputSetVelocity( inputdata_t &inputdata )
-	{
-		if ( !m_pConstraint || !m_pConstraint->GetReferenceObject() || !m_pConstraint->GetAttachedObject() )
-			return;
-	
-		float speed = inputdata.value.Float();
-		float massLoad = 1;
-		int numMasses = 0;
-		if ( m_pConstraint->GetReferenceObject()->IsMoveable() )
-		{
-			massLoad = m_pConstraint->GetReferenceObject()->GetInertia().Length();
-			numMasses++;
-			m_pConstraint->GetReferenceObject()->Wake();
-		}
-		if ( m_pConstraint->GetAttachedObject()->IsMoveable() )
-		{
-			massLoad += m_pConstraint->GetAttachedObject()->GetInertia().Length();
-			numMasses++;
-			m_pConstraint->GetAttachedObject()->Wake();
-		}
-		if ( numMasses > 0 )
-		{
-			massLoad /= (float)numMasses;
-		}
-		
-		float loadscale = m_systemLoadScale != 0 ? m_systemLoadScale : 1;
-		m_pConstraint->SetAngularMotor( speed, speed * loadscale * massLoad * loadscale * (1.0/TICK_INTERVAL) );
-	}
-
-	[[= ks::reflect::Input{ .name = "SetHingeFriction", .type = FIELD_FLOAT } ]]
-	void InputSetHingeFriction( inputdata_t &inputdata )
-	{
-		m_hingeFriction = inputdata.value.Float();
-		Msg("Setting hinge friction to %f\n", m_hingeFriction );
-		m_hinge.hingeAxis.SetAxisFriction( 0, 0, m_hingeFriction * 1000 );
-	}
-
-	virtual void Deactivate()
-	{
-		if ( HasSpawnFlags( SF_CONSTRAINT_ASSUME_WORLD_GEOMETRY ) )
-		{
-			if ( m_pConstraint && m_pConstraint->GetAttachedObject() )
-			{
-				// NOTE: RemoveHinged() is always safe
-				m_pConstraint->GetAttachedObject()->RemoveHinged();
-			}
-		}
-
-		BaseClass::Deactivate();
-	}
-	
-	void NotifyVPhysicsStateChanged( IPhysicsObject *pPhysics, CBaseEntity *pEntity, bool bAwake )
-	{
-#if HINGE_NOTIFY
-		contract_assert( m_pConstraint );
-		if (!m_pConstraint) 
-			return;
-
-		// if something woke up, start thinking. If everything is asleep, stop thinking.
-		if ( bAwake )
-		{
-			// Did something wake up when I was not thinking?
-			if ( GetNextThink() == TICK_NEVER_THINK )
-			{
-				m_soundInfo.StartThinking(this, 
-					VelocitySampler::GetRelativeAngularVelocity(m_pConstraint->GetAttachedObject(), m_pConstraint->GetReferenceObject()) ,
-					m_hinge.worldAxisDirection
-					);
-
-				SetThink(&CPhysHinge::SoundThink);
-				SetNextThink(gpGlobals->curtime + m_soundInfo.getThinkRate());
-			}
-		}
-		else
-		{
-			// Is everything asleep? If so, stop thinking.
-			if ( GetNextThink() != TICK_NEVER_THINK				&&
-				m_pConstraint->GetAttachedObject()->IsAsleep() &&
-				m_pConstraint->GetReferenceObject()->IsAsleep() )
-			{
-				m_soundInfo.StopThinking(this);
-				SetNextThink(TICK_NEVER_THINK);
-			}
-		}
-#endif
-	}
-
-#if HINGE_NOTIFY
-	virtual void OnConstraintSetup( hl_constraint_info_t &info )
-	{
-		CBaseEntity *pEntity0 = info.pObjects[0] ? static_cast<CBaseEntity *>(info.pObjects[0]->GetGameData()) : nullptr;
-		if ( pEntity0 && !info.pObjects[0]->IsStatic()  )
-		{
-			WatchVPhysicsStateChanges( this, pEntity0 );
-		}
-		CBaseEntity *pEntity1 = info.pObjects[1] ? static_cast<CBaseEntity *>(info.pObjects[1]->GetGameData()) : nullptr;
-		if ( pEntity1 && !info.pObjects[1]->IsStatic()  )
-		{
-			WatchVPhysicsStateChanges( this, pEntity1 );
-		}
-		BaseClass::OnConstraintSetup(info);
-	}
-
-	void SoundThink( void );
-	// void Spawn( void );
-	void Activate( void );
-	void Precache( void );
-#endif
-
-	DECLARE_DATADESC();
-
-#if HINGE_NOTIFY
-protected:
-	ConstraintSoundInfo m_soundInfo;
-#endif
-
-private:
-	constraint_hingeparams_t m_hinge;
-	[[= ks::reflect::Key{ .name = "hingefriction" } ]] float m_hingeFriction;
-	[[= ks::reflect::Key{ .name = "systemloadscale" } ]] float	m_systemLoadScale;
-	bool IsWorldHinge( const hl_constraint_info_t &info, int *pAxisOut );
-};
 
 IMPLEMENT_REFLECT_DATAMAP( CPhysHinge )
 
@@ -3930,153 +3300,15 @@ void CPhysHinge::SoundThink( void )
 }
 #endif
 
-class CPhysBallSocket : public CPhysConstraint
-{
-public:
-	DECLARE_CLASS( CPhysBallSocket, CPhysConstraint );
-
-	IPhysicsConstraint *CreateConstraint( IPhysicsConstraintGroup *pGroup, const hl_constraint_info_t &info )
-	{
-		constraint_ballsocketparams_t ballsocket;
-	
-		ballsocket.Defaults();
-		
-		for ( int i = 0; i < 2; i++ )
-		{
-			info.pObjects[i]->WorldToLocal( &ballsocket.constraintPosition[i], GetAbsOrigin() );
-		}
-		GetBreakParams( ballsocket.constraint, info );
-		ballsocket.constraint.torqueLimit = 0;
-
-		return physenv->CreateBallsocketConstraint( info.pObjects[0], info.pObjects[1], pGroup, ballsocket );
-	}
-};
 
 LINK_ENTITY_TO_CLASS( phys_ballsocket, CPhysBallSocket );
 
-class CPhysSlideConstraint : public CPhysConstraint, public IVPhysicsWatcher
-{
-public:
-	DECLARE_CLASS( CPhysSlideConstraint, CPhysConstraint );
-
-	DECLARE_DATADESC();
-	IPhysicsConstraint *CreateConstraint( IPhysicsConstraintGroup *pGroup, const hl_constraint_info_t &info );
-	[[= ks::reflect::Input{ .name = "SetVelocity", .type = FIELD_FLOAT } ]]
-	void InputSetVelocity( inputdata_t &inputdata )
-	{
-		if ( !m_pConstraint || !m_pConstraint->GetReferenceObject() || !m_pConstraint->GetAttachedObject() )
-			return;
-
-		float speed = inputdata.value.Float();
-		float massLoad = 1;
-		int numMasses = 0;
-		if ( m_pConstraint->GetReferenceObject()->IsMoveable() )
-		{
-			massLoad = m_pConstraint->GetReferenceObject()->GetMass();
-			numMasses++;
-			m_pConstraint->GetReferenceObject()->Wake();
-		}
-		if ( m_pConstraint->GetAttachedObject()->IsMoveable() )
-		{
-			massLoad += m_pConstraint->GetAttachedObject()->GetMass();
-			numMasses++;
-			m_pConstraint->GetAttachedObject()->Wake();
-		}
-		if ( numMasses > 0 )
-		{
-			massLoad /= (float)numMasses;
-		}
-		float loadscale = m_systemLoadScale != 0 ? m_systemLoadScale : 1;
-		m_pConstraint->SetLinearMotor( speed, speed * loadscale * massLoad * (1.0/TICK_INTERVAL) );
-	}
-
-	void DrawDebugGeometryOverlays_Impl()
-	{
-		if ( m_debugOverlays & (OVERLAY_BBOX_BIT|OVERLAY_PIVOT_BIT|OVERLAY_ABSBOX_BIT) )
-		{
-			NDebugOverlay::Box( GetAbsOrigin(), -Vector(8,8,8), Vector(8,8,8), 0, 255, 0, 0, 0 );
-			NDebugOverlay::Box( m_axisEnd, -Vector(4,4,4), Vector(4,4,4), 0, 0, 255, 0, 0 );
-			NDebugOverlay::Line( GetAbsOrigin(), m_axisEnd, 255, 255, 0, false, 0 );
-		}
-		BaseClass::DrawDebugGeometryOverlays_Impl();
-	}
-
-	void NotifyVPhysicsStateChanged( IPhysicsObject *pPhysics, CBaseEntity *pEntity, bool bAwake )
-	{
-#if HINGE_NOTIFY
-		contract_assert( m_pConstraint );
-		if (!m_pConstraint) 
-			return;
-
-		// if something woke up, start thinking. If everything is asleep, stop thinking.
-		if ( bAwake )
-		{
-			// Did something wake up when I was not thinking?
-			if ( GetNextThink() == TICK_NEVER_THINK )
-			{
-				Vector axisDirection = m_axisEnd - GetAbsOrigin();
-				VectorNormalize( axisDirection );
-				UTIL_SnapDirectionToAxis( axisDirection );
-
-				m_soundInfo.StartThinking(this, 
-					VelocitySampler::GetRelativeVelocity(m_pConstraint->GetAttachedObject(), m_pConstraint->GetReferenceObject()),
-					axisDirection
-					);
-				SetThink(&CPhysSlideConstraint::SoundThink);
-				SetNextThink(gpGlobals->curtime + m_soundInfo.getThinkRate());
-			}
-		}
-		else
-		{
-			// Is everything asleep? If so, stop thinking.
-			if ( GetNextThink() != TICK_NEVER_THINK				&&
-				 m_pConstraint->GetAttachedObject()->IsAsleep() &&
-				 m_pConstraint->GetReferenceObject()->IsAsleep() )
-			{
-				m_soundInfo.StopThinking(this);
-				SetNextThink(TICK_NEVER_THINK);
-			}
-		}
-#endif
-	}
-
-#if HINGE_NOTIFY
-	virtual void OnConstraintSetup( hl_constraint_info_t &info )
-	{
-		CBaseEntity *pEntity0 = info.pObjects[0] ? static_cast<CBaseEntity *>(info.pObjects[0]->GetGameData()) : nullptr;
-		if ( pEntity0 && !info.pObjects[0]->IsStatic()  )
-		{
-			WatchVPhysicsStateChanges( this, pEntity0 );
-		}
-		CBaseEntity *pEntity1 = info.pObjects[1] ? static_cast<CBaseEntity *>(info.pObjects[1]->GetGameData()) : nullptr;
-		if ( pEntity1 && !info.pObjects[1]->IsStatic()  )
-		{
-			WatchVPhysicsStateChanges( this, pEntity1 );
-		}
-		BaseClass::OnConstraintSetup(info);
-	}
-
-	void SoundThink( void );
-	// void Spawn( void );
-	void Activate( void );
-	void Precache( void );
-#endif
-
-	[[= ks::reflect::As{ FIELD_POSITION_VECTOR } ]] [[= ks::reflect::Key{ .name = "slideaxis" } ]] Vector	m_axisEnd;
-	[[= ks::reflect::Key{ .name = "slidefriction" } ]] float	m_slideFriction;
-	[[= ks::reflect::Key{ .name = "systemloadscale" } ]] float	m_systemLoadScale;
-
-#if HINGE_NOTIFY
-protected:
-	ConstraintSoundInfo m_soundInfo;
-#endif
-};
 
 LINK_ENTITY_TO_CLASS( phys_slideconstraint, CPhysSlideConstraint );
 
 IMPLEMENT_REFLECT_DATAMAP( CPhysSlideConstraint )
 
-IPhysicsConstraint *CPhysSlideConstraint::CreateConstraint( IPhysicsConstraintGroup *pGroup, const hl_constraint_info_t &info )
+IPhysicsConstraint *CPhysSlideConstraint::CreateConstraint_Impl( IPhysicsConstraintGroup *pGroup, const hl_constraint_info_t &info )
 {
 	constraint_slidingparams_t sliding;
 	sliding.Defaults();
@@ -4175,53 +3407,13 @@ void CPhysSlideConstraint::Precache_Impl()
 //-----------------------------------------------------------------------------
 // Purpose: Fixed breakable constraint
 //-----------------------------------------------------------------------------
-class CPhysFixed : public CPhysConstraint
-{
-	DECLARE_CLASS( CPhysFixed, CPhysConstraint );
-public:
-	IPhysicsConstraint *CreateConstraint( IPhysicsConstraintGroup *pGroup, const hl_constraint_info_t &info );
-	
-	// just for debugging - move to the position of the reference entity
-	void MoveToRefPosition()
-	{
-		if ( m_pConstraint )
-		{
-			matrix3x4_t xformRef;
-			m_pConstraint->GetConstraintTransform( &xformRef, nullptr );
-			IPhysicsObject *pObj = m_pConstraint->GetReferenceObject();
-			if ( pObj && pObj->IsMoveable() )
-			{
-				Vector pos, posWorld;
-				MatrixPosition( xformRef, pos );
-				pObj->LocalToWorld(&posWorld, pos);
-				SetAbsOrigin(posWorld);
-			}
-		}
-	}
-	int DrawDebugTextOverlays_Impl()
-	{
-		if ( m_debugOverlays & OVERLAY_TEXT_BIT )
-		{
-			MoveToRefPosition();
-		}
-		return BaseClass::DrawDebugTextOverlays_Impl();
-	}
-	void DrawDebugGeometryOverlays_Impl()
-	{
-		if ( m_debugOverlays & (OVERLAY_BBOX_BIT|OVERLAY_PIVOT_BIT|OVERLAY_ABSBOX_BIT) )
-		{
-			MoveToRefPosition();
-		}
-		BaseClass::DrawDebugGeometryOverlays_Impl();
-	}
-};
 
 LINK_ENTITY_TO_CLASS( phys_constraint, CPhysFixed );
 
 //-----------------------------------------------------------------------------
 // Purpose: Activate/create the constraint
 //-----------------------------------------------------------------------------
-IPhysicsConstraint *CPhysFixed::CreateConstraint( IPhysicsConstraintGroup *pGroup, const hl_constraint_info_t &info )
+IPhysicsConstraint *CPhysFixed::CreateConstraint_Impl( IPhysicsConstraintGroup *pGroup, const hl_constraint_info_t &info )
 {
 	constraint_fixedparams_t fixed;
 	fixed.Defaults();
@@ -4240,49 +3432,6 @@ IPhysicsConstraint *CPhysFixed::CreateConstraint( IPhysicsConstraintGroup *pGrou
 //-----------------------------------------------------------------------------
 // Purpose: Breakable pulley w/ropes constraint
 //-----------------------------------------------------------------------------
-class CPhysPulley : public CPhysConstraint
-{
-	DECLARE_CLASS( CPhysPulley, CPhysConstraint );
-public:
-	DECLARE_DATADESC();
-
-	void DrawDebugGeometryOverlays_Impl()
-	{
-		if ( m_debugOverlays & (OVERLAY_BBOX_BIT|OVERLAY_PIVOT_BIT|OVERLAY_ABSBOX_BIT) )
-		{
-			Vector origin = GetAbsOrigin();
-			Vector refPos = origin, attachPos = origin;
-			IPhysicsObject *pRef = m_pConstraint->GetReferenceObject();
-			if ( pRef )
-			{
-				matrix3x4_t matrix;
-				pRef->GetPositionMatrix( &matrix );
-				VectorTransform( m_offset[0], matrix, refPos );
-			}
-			IPhysicsObject *pAttach = m_pConstraint->GetAttachedObject();
-			if ( pAttach )
-			{
-				matrix3x4_t matrix;
-				pAttach->GetPositionMatrix( &matrix );
-				VectorTransform( m_offset[1], matrix, attachPos );
-			}
-			NDebugOverlay::Line( refPos, origin, 0, 255, 0, false, 0 );
-			NDebugOverlay::Line( origin, m_position2, 128, 128, 128, false, 0 );
-			NDebugOverlay::Line( m_position2, attachPos, 0, 255, 0, false, 0 );
-			NDebugOverlay::Box( origin, -Vector(8,8,8), Vector(8,8,8), 128, 255, 128, 32, 0 );
-			NDebugOverlay::Box( m_position2, -Vector(8,8,8), Vector(8,8,8), 255, 128, 128, 32, 0 );
-		}
-		BaseClass::DrawDebugGeometryOverlays_Impl();
-	}
-
-	IPhysicsConstraint *CreateConstraint( IPhysicsConstraintGroup *pGroup, const hl_constraint_info_t &info );
-
-private:
-	[[= ks::reflect::As{ FIELD_POSITION_VECTOR } ]] [[= ks::reflect::Key{ .name = "position2" } ]] Vector		m_position2;
-	Vector		m_offset[2];
-	[[= ks::reflect::Key{ .name = "addlength" } ]] float		m_addLength;
-	[[= ks::reflect::Key{ .name = "gearratio" } ]] float		m_gearRatio;
-};
 
 IMPLEMENT_REFLECT_DATAMAP( CPhysPulley )
 
@@ -4291,7 +3440,7 @@ LINK_ENTITY_TO_CLASS( phys_pulleyconstraint, CPhysPulley );
 //-----------------------------------------------------------------------------
 // Purpose: Activate/create the constraint
 //-----------------------------------------------------------------------------
-IPhysicsConstraint *CPhysPulley::CreateConstraint( IPhysicsConstraintGroup *pGroup, const hl_constraint_info_t &info )
+IPhysicsConstraint *CPhysPulley::CreateConstraint_Impl( IPhysicsConstraintGroup *pGroup, const hl_constraint_info_t &info )
 {
 	constraint_pulleyparams_t pulley;
 	pulley.Defaults();
@@ -4332,58 +3481,6 @@ IPhysicsConstraint *CPhysPulley::CreateConstraint( IPhysicsConstraintGroup *pGro
 //-----------------------------------------------------------------------------
 // Purpose: Breakable rope/length constraint
 //-----------------------------------------------------------------------------
-class CPhysLength : public CPhysConstraint
-{
-	DECLARE_CLASS( CPhysLength, CPhysConstraint );
-public:
-	DECLARE_DATADESC();
-
-	void DrawDebugGeometryOverlays_Impl()
-	{
-		if ( m_debugOverlays & (OVERLAY_BBOX_BIT|OVERLAY_PIVOT_BIT|OVERLAY_ABSBOX_BIT) )
-		{
-			Vector origin = GetAbsOrigin();
-			Vector refPos = origin, attachPos = origin;
-			IPhysicsObject *pRef = m_pConstraint->GetReferenceObject();
-			if ( pRef )
-			{
-				matrix3x4_t matrix;
-				pRef->GetPositionMatrix( &matrix );
-				VectorTransform( m_offset[0], matrix, refPos );
-			}
-			IPhysicsObject *pAttach = m_pConstraint->GetAttachedObject();
-			if ( pAttach )
-			{
-				matrix3x4_t matrix;
-				pAttach->GetPositionMatrix( &matrix );
-				VectorTransform( m_offset[1], matrix, attachPos );
-			}
-			Vector dir = attachPos - refPos;
-
-			float len = VectorNormalize(dir);
-			if ( len > m_totalLength )
-			{
-				Vector mid = refPos + dir * m_totalLength;
-				NDebugOverlay::Line( refPos, mid, 0, 255, 0, false, 0 );
-				NDebugOverlay::Line( mid, attachPos, 255, 0, 0, false, 0 );
-			}
-			else
-			{
-				NDebugOverlay::Line( refPos, attachPos, 0, 255, 0, false, 0 );
-			}
-		}
-		BaseClass::DrawDebugGeometryOverlays_Impl();
-	}
-
-	IPhysicsConstraint *CreateConstraint( IPhysicsConstraintGroup *pGroup, const hl_constraint_info_t &info );
-
-private:
-	Vector		m_offset[2];
-	[[= ks::reflect::As{ FIELD_POSITION_VECTOR } ]] [[= ks::reflect::Key{ .name = "attachpoint" } ]] Vector		m_vecAttach;
-	[[= ks::reflect::Key{ .name = "addlength" } ]] float		m_addLength;
-	[[= ks::reflect::Key{ .name = "minlength" } ]] float		m_minLength;
-	float		m_totalLength;
-};
 
 IMPLEMENT_REFLECT_DATAMAP( CPhysLength )
 
@@ -4392,7 +3489,7 @@ LINK_ENTITY_TO_CLASS( phys_lengthconstraint, CPhysLength );
 //-----------------------------------------------------------------------------
 // Purpose: Activate/create the constraint
 //-----------------------------------------------------------------------------
-IPhysicsConstraint *CPhysLength::CreateConstraint( IPhysicsConstraintGroup *pGroup, const hl_constraint_info_t &info )
+IPhysicsConstraint *CPhysLength::CreateConstraint_Impl( IPhysicsConstraintGroup *pGroup, const hl_constraint_info_t &info )
 {
 	constraint_lengthparams_t length;
 	length.Defaults();
@@ -4421,26 +3518,6 @@ IPhysicsConstraint *CPhysLength::CreateConstraint( IPhysicsConstraintGroup *pGro
 //-----------------------------------------------------------------------------
 // Purpose: Limited ballsocket constraint with toggle-able translation constraints
 //-----------------------------------------------------------------------------
-class CRagdollConstraint : public CPhysConstraint
-{
-	DECLARE_CLASS( CRagdollConstraint, CPhysConstraint );
-public:
-	DECLARE_DATADESC();
-
-	IPhysicsConstraint *CreateConstraint( IPhysicsConstraintGroup *pGroup, const hl_constraint_info_t &info );
-
-private:
-	[[= ks::reflect::Key{ .name = "xmin" } ]] float		m_xmin;	// constraint limits in degrees
-	[[= ks::reflect::Key{ .name = "xmax" } ]] float		m_xmax;
-	[[= ks::reflect::Key{ .name = "ymin" } ]] float		m_ymin;
-	[[= ks::reflect::Key{ .name = "ymax" } ]] float		m_ymax;
-	[[= ks::reflect::Key{ .name = "zmin" } ]] float		m_zmin;
-	[[= ks::reflect::Key{ .name = "zmax" } ]] float		m_zmax;
-
-	[[= ks::reflect::Key{ .name = "xfriction" } ]] float		m_xfriction;
-	[[= ks::reflect::Key{ .name = "yfriction" } ]] float		m_yfriction;
-	[[= ks::reflect::Key{ .name = "zfriction" } ]] float		m_zfriction;
-};
 
 IMPLEMENT_REFLECT_DATAMAP( CRagdollConstraint )
 
@@ -4449,7 +3526,7 @@ LINK_ENTITY_TO_CLASS( phys_ragdollconstraint, CRagdollConstraint );
 //-----------------------------------------------------------------------------
 // Purpose: Activate/create the constraint
 //-----------------------------------------------------------------------------
-IPhysicsConstraint *CRagdollConstraint::CreateConstraint( IPhysicsConstraintGroup *pGroup, const hl_constraint_info_t &info )
+IPhysicsConstraint *CRagdollConstraint::CreateConstraint_Impl( IPhysicsConstraintGroup *pGroup, const hl_constraint_info_t &info )
 {
 	constraint_ragdollparams_t ragdoll;
 	ragdoll.Defaults();
@@ -4477,31 +3554,26 @@ IPhysicsConstraint *CRagdollConstraint::CreateConstraint( IPhysicsConstraintGrou
 	return physenv->CreateRagdollConstraint( info.pObjects[0], info.pObjects[1], pGroup, ragdoll );
 }
 
-class CPhysConstraintEvents : public IPhysicsConstraintEvent
+static void PhysConstraintBroken( IPhysicsConstraint *pConstraint )
 {
-	void ConstraintBroken( IPhysicsConstraint *pConstraint )
+	CBaseEntity *pEntity = (CBaseEntity *)pConstraint->GetGameData();
+	if ( pEntity )
 	{
-		CBaseEntity *pEntity = (CBaseEntity *)pConstraint->GetGameData();
-		if ( pEntity )
+		//Msg("Constraint broken %s\n", pEntity->GetDebugName() );
+		if ( CPhysMagnet *pMagnet = entity_cast<CPhysMagnet>( pEntity ) )
 		{
-			IPhysicsConstraintEvent *pConstraintEvent = dynamic_cast<IPhysicsConstraintEvent*>( pEntity );
-			//Msg("Constraint broken %s\n", pEntity->GetDebugName() );
-			if ( pConstraintEvent )
-			{
-				pConstraintEvent->ConstraintBroken( pConstraint );
-			}
-			else
-			{
-				variant_t emptyVariant;
-				pEntity->AcceptInput( "ConstraintBroken", nullptr, nullptr, emptyVariant, 0 );
-			}
+			pMagnet->ConstraintBroken( pConstraint );
+		}
+		else
+		{
+			variant_t emptyVariant;
+			pEntity->AcceptInput( "ConstraintBroken", nullptr, nullptr, emptyVariant, 0 );
 		}
 	}
-};
+}
 
-static CPhysConstraintEvents constraintevents;
 // registered in physics.cpp
-IPhysicsConstraintEvent *g_pConstraintEvents = &constraintevents;
+void ( *g_pConstraintEvents )( IPhysicsConstraint * ) = &PhysConstraintBroken;
 
 #if HINGE_NOTIFY
 //-----------------------------------------------------------------------------
@@ -4728,6 +3800,45 @@ void ConstraintSoundInfo::DeleteAllSounds()
 
 #endif
 
-KS_ENTITY_ABSTRACT_KIND( CPhysConstraint )
-
 #undef HINGE_NOTIFY
+
+
+CPathCorner::~CPathCorner() = default;
+CPathCornerCrash::~CPathCornerCrash() = default;
+CPhysThruster::~CPhysThruster() = default;
+CPhysTorque::~CPhysTorque() = default;
+CConstraintAnchor::~CConstraintAnchor() = default;
+CPhysHinge::~CPhysHinge() = default;
+CPhysBallSocket::~CPhysBallSocket() = default;
+CPhysSlideConstraint::~CPhysSlideConstraint() = default;
+CPhysFixed::~CPhysFixed() = default;
+CPhysPulley::~CPhysPulley() = default;
+CPhysLength::~CPhysLength() = default;
+CRagdollConstraint::~CRagdollConstraint() = default;
+
+CAnchorList::CAnchorList( char const *name) : CAutoGameSystem( name )
+{
+	m_kind = GameSystemKindIds::kind_of< CAnchorList >;
+}
+
+void CPhysForce::SetupForces( IPhysicsObject *pPhys, Vector &linear, AngularImpulse &angular ) { return EntityKinds::dispatch< ^^CPhysForce::SetupForces_Impl >( this, m_kind, pPhys, linear, angular ); }
+IPhysicsConstraint *CPhysConstraint::CreateConstraint( IPhysicsConstraintGroup *pGroup, const hl_constraint_info_t &info ) { return EntityKinds::dispatch< ^^CPhysConstraint::CreateConstraint_Impl >( this, m_kind, pGroup, info ); }
+
+// the former virtuals of CKeepUpright, dispatched over the entity kinds (entity_kinds.cppm)
+
+// the former virtuals of CPhysConstraint, dispatched over the entity kinds (entity_kinds.cppm)
+auto CPhysConstraint::Deactivate(  ) -> void
+{
+	return EntityKinds::dispatch< ^^CPhysConstraint::Deactivate_Impl >( this, m_kind );
+}
+
+auto CPhysConstraint::OnConstraintSetup( hl_constraint_info_t &info ) -> void
+{
+	return EntityKinds::dispatch< ^^CPhysConstraint::OnConstraintSetup_Impl >( this, m_kind, info );
+}
+
+// the former virtuals of CPhysForce, dispatched over the entity kinds (entity_kinds.cppm)
+auto CPhysForce::OnActivate(  ) -> void
+{
+	return EntityKinds::dispatch< ^^CPhysForce::OnActivate_Impl >( this, m_kind );
+}

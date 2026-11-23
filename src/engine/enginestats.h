@@ -5,7 +5,6 @@
 import std;
 import ks.core.platform;
 import ks.platform;
-import ks.simd;
 #include "sysexternal.h"
 #include "filesystem.h" // FileHandle_t define
 

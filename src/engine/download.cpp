@@ -25,7 +25,6 @@ import ks.core.platform;
 import ks.core.threadtools;
 import ks.core.vprof;
 import ks.platform;
-import ks.simd;
 import ks.tier1.convar;
 import ks.tier1.interfaces;
 import ks.tier1.keyvalues;
@@ -36,6 +35,7 @@ import ks.tier1.strtools;
 #include "client.h"
 
 import std;
+import std.compat;
 #include "filesystem.h"
 #include "server.h"
 #include "engineui.h"
@@ -567,7 +567,7 @@ void DownloadManager::MarkMapAsDownloadedFromServer( const char *serverMapName )
 //--------------------------------------------------------------------------------------------------------------
 void DownloadManager::Queue( const char *baseURL, const char *gamePath )
 {
-	if ( !CNetChan::IsValidFileForTransfer( gamePath ) )
+	if ( !INetChannel::IsValidFileForTransfer( gamePath ) )
 		return;
 
 	bool bAsHTTP = false;

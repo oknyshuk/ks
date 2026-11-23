@@ -5,10 +5,10 @@
 
 import ks.core.basetypes;
 import ks.platform;
-import ks.simd;
 #include "BaseVSShader.h"
 import std;
 #include "lightmapped_4wayblend_dx9_helper.h"
+#include "shader_classes.h"
 
 static Lightmapped_4WayBlend_DX9_Vars_t s_info;
 
@@ -91,7 +91,7 @@ BEGIN_VS_SHADER( Lightmapped_4WayBlend,
 
 END_SHADER_PARAMS
 
-	void SetupVars( Lightmapped_4WayBlend_DX9_Vars_t& info )
+	void CShader::SetupVars( Lightmapped_4WayBlend_DX9_Vars_t& info )
 	{
 		info.m_nBaseTexture = BASETEXTURE;
 		info.m_nBaseTextureFrame = FRAME;
@@ -193,8 +193,7 @@ END_SHADER_PARAMS
 		DrawLightmapped_4WayBlend_DX9( this, params, pShaderAPI, pShaderShadow, s_info, pContextDataPtr );
 	}
 
-	void ExecuteFastPath( int *dynVSIdx, int *dynPSIdx,  IMaterialVar** params, IShaderDynamicAPI * pShaderAPI, 
-		VertexCompressionType_t vertexCompression, CBasePerMaterialContextData **pContextDataPtr, BOOL bCSMEnabled )
+	void CShader::ExecuteFastPath_Impl( int *dynVSIdx, int *dynPSIdx, IMaterialVar** params, IShaderDynamicAPI * pShaderAPI, VertexCompressionType_t vertexCompression, CBasePerMaterialContextData **pContextDataPtr, BOOL bCSMEnabled )
 	{
 		*dynVSIdx = -1;
 		*dynPSIdx = -1;

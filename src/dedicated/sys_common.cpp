@@ -7,7 +7,6 @@ import ks.core.cmdline;
 import ks.core.platform;
 import ks.core.vprof;
 import ks.platform;
-import ks.simd;
 import ks.tier1.iappsystem;
 import ks.tier1.createinterface;
 import ks.tier1.strtools;
@@ -54,23 +53,6 @@ void ProcessConsoleInput( void )
 }
 
 
-class CDedicatedExports : public CBaseAppSystem<IDedicatedExports>
-{
-public:
-	virtual void Sys_Printf( const char *text )
-	{
-		if ( sys )
-		{
-			sys->Printf( "%s", text );
-		}
-	}
-
-	virtual void RunServer( void );
-	virtual bool IsGuiDedicatedServer();
-};
-
-
-
 void PerformCommandLineSubstitutions( int nIndex )
 {
 	// modify the command line, replacing all occurrences of ## with nIndex
@@ -111,7 +93,7 @@ void PerformCommandLineSubstitutions( int nIndex )
 }
 
 // linux uses the implementation in sys_subproc
-void CDedicatedExports::RunServer( void )
+void DedicatedExports_RunServer()
 {
 	// check for forking
 	char const *pForkParam = CommandLine()->ParmValue( "-fork" );
@@ -129,13 +111,18 @@ void CDedicatedExports::RunServer( void )
 	}
 }
 
-bool CDedicatedExports::IsGuiDedicatedServer()
+bool DedicatedExports_IsGuiDedicatedServer()
 {
 	return false;
 }
 
-static CDedicatedExports s_Singleton_CDedicatedExports;
-static InterfaceReg s_Reg_CDedicatedExports_IDedicatedExports( []() -> void * { return static_cast<IDedicatedExports *>( &s_Singleton_CDedicatedExports ); }, VENGINE_DEDICATEDEXPORTS_API_VERSION );;
+void DedicatedExports_Sys_Printf( const char *text )
+{
+	if ( sys )
+	{
+		sys->Printf( "%s", text );
+	}
+}
 
 int Sys_GetExecutableName( char *out )
 {

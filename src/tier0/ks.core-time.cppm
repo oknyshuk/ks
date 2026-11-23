@@ -65,6 +65,10 @@ public:
 export class CFastTimer
 {
 public:
+	// user-provided, so it is defined once here instead of being synthesized by every importer
+	// (GCC 17 streams an implicit constructor from each CMI that used it and trips on the duplicate)
+						CFastTimer();
+
 	// These functions are fast to call and should be called from your sampling code.
 	void				Start();
 	void				End();
@@ -213,6 +217,8 @@ inline double CCycleCount::GetSeconds() const
 // -------------------------------------------------------------------------- // 
 // CFastTimer inlines.
 // -------------------------------------------------------------------------- // 
+inline CFastTimer::CFastTimer() = default;
+
 inline void CFastTimer::Start()
 {
 	m_Duration.Sample();

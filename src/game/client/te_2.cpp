@@ -2,9 +2,6 @@
 // Copyright (c) 1996-2005 Valve Corporation
 
 module;
-#include <math.h>
-#include <stdlib.h>
-#include <time.h>
 #include "dlight.h"
 #include "edict.h"
 #include "engine/IEngineSound.h"
@@ -28,8 +25,14 @@ module;
 #include "imaterialproxydict.h"
 #include "const.h"
 module ks.client;
+import :particle_effect_kinds;
+import :tempent_kinds;
+import :te_2;
 
+
+import :entity_kinds;
 import std;
+import std.compat;
 import ks.core.basetypes;
 import ks.core.cmdline;
 import ks.core.dbg;
@@ -43,7 +46,6 @@ import ks.math.ssemath;
 import ks.math.vector;
 import ks.math.vector2d;
 import ks.platform;
-import ks.simd;
 import ks.tier1.convar;
 import ks.tier1.exprevaluator;
 import ks.tier1.fixed_pool;
@@ -52,19 +54,39 @@ import ks.tier1.createinterface;
 import ks.tier1.intrusive_ptr;
 import ks.tier1.reflect_wirevar;
 import ks.tier1.registry;
-import :props;
-import :iinput;
-import :baseanimatedtextureproxy;
-import :baseentity;
-import :sharedvar;
-import :util;
-import :particlemgr;
+import :animating;
+import :brush;
+import :clientmode;
+import :combat_character;
+import :core_types;
+import :cstrike15.gamerules;
+import :cstrike15.hud;
+import :cstrike15.player;
+import :cstrike15.stats;
+import :cstrike15.weapons;
+import :effects;
+import :entity;
+import :entity_core;
+import :entity_handle;
+import :entity_list;
+import :env_lighting;
+import :flex;
+import :game_system;
+import :gamerules;
+import :hud_core;
+import :particles;
+import :player;
+import :reflect_fields;
+import :render;
+import :shared_defs;
+import :vscript_glue;
+import :weapon_info;
+import ks.game.entity_cast;
 import :precache;
 import ks.game.shareddefs;
 import :achievements_and_stats_interface;
 import ks.game.gamemovement;
 import ks.game.mapentities_shared;
-import :noopanimcontroller;
 import ks.core.color;
 import ks.core.wchartypes;
 import ks.tier1.keyvalues;
@@ -74,8 +96,6 @@ import ks.tier1.interfaces;
 import ks.tier1.strtools;
 import ks.vstdlib.callqueue;
 import ks.vstdlib.jobthread;
-import :cstrike15.cs_player;
-import :cstrike15.cs_shareddefs;
 import :cstrike15.cs_player_shared;
 import :econ.econ_item_schema_minimal;
 
@@ -94,7 +114,7 @@ static constexpr auto TENT_WIND_ACCEL = 50;
 color24 white24 = {255, 255, 255};
 
 //Precache the effects
-PRECACHE_REGISTER_BEGIN( GLOBAL, PrecacheEffectMuzzleFlash )
+PRECACHE_REGISTER_BEGIN( CLIENTGLOBAL, PrecacheEffectMuzzleFlash )
 
 	PRECACHE( MATERIAL, "effects/muzzleflash1" )
 	PRECACHE( MATERIAL, "effects/muzzleflash2" )
@@ -114,7 +134,7 @@ ConVar cl_fasttempentcollision( side_registry(), "cl_fasttempentcollision", "5" 
 // Temp entity interface
 static CTempEnts g_TempEnts;
 // Expose to rest of the client .dll
-ITempEnts *tempents = ( ITempEnts * )&g_TempEnts;
+CTempEnts *tempents = ( CTempEnts * )&g_TempEnts;
 
 CLocalTempEntity::CLocalTempEntity()
 {
@@ -213,7 +233,7 @@ int CLocalTempEntity::DrawStudioModel( int flags )
 // Purpose: 
 // Input  : flags - 
 //-----------------------------------------------------------------------------
-int	CLocalTempEntity::DrawModel( int flags, const RenderableInstance_t &instance )
+int	CLocalTempEntity::DrawModel_Impl( int flags, const RenderableInstance_t &instance )
 {
 	int drawn = 0;
 
@@ -515,7 +535,7 @@ bool CLocalTempEntity::Frame( float frametime, int framenumber )
 
 				if ( pClient )
 				{
-					CBasePlayer *pPlayer = dynamic_cast<CBasePlayer*>(pClient);
+					CBasePlayer *pPlayer = entity_cast< CBasePlayer >( EntityCast< CBaseEntity >( pClient->GetIClientUnknown()->GetBaseEntity() ) );
 					if( pPlayer )
 					{
 						data.m_nDamageType = pPlayer->GetTeamNumber();
@@ -773,7 +793,7 @@ CTempEnts::CTempEnts( void ) :
 //-----------------------------------------------------------------------------
 // Purpose: 
 //-----------------------------------------------------------------------------
-CTempEnts::~CTempEnts( void )
+CTempEnts::~CTempEnts() noexcept
 {
 	m_TempEntsPool.clear();
 	m_TempEnts.clear();
@@ -1111,7 +1131,7 @@ void CTempEnts::PhysicsProp( int modelindex, int skin, const Vector& pos, const 
 		return;
 	}
 
-	pEntity->SetModelName( modelinfo->GetModelName(model) );
+	pEntity->SetModelName( AllocPooledString( modelinfo->GetModelName(model) ) );
 	pEntity->SetSkin( skin );
 	pEntity->SetAbsOrigin( pos );
 	pEntity->SetAbsAngles( angles );
@@ -1893,7 +1913,12 @@ CLocalTempEntity *CTempEnts::TempEntAlloc()
 	if ( (int)m_TempEnts.size() >= MAX_TEMP_ENTITIES )
 		return nullptr;
 
+	// Pool-built, so not through NewEntity: the kind_stamps give it its kind, the mixins are stamped here.
 	CLocalTempEntity *pTemp = m_TempEntsPool.alloc_zero();
+	if ( !pTemp )
+		return nullptr;
+	contract_assert( pTemp->m_kind == EntityKindIds::kind_of< CLocalTempEntity > );
+	StampEntityMixinKinds( pTemp );
 	return pTemp;
 }
 
@@ -3076,27 +3101,6 @@ using namespace ::ks::reflect;
 //-----------------------------------------------------------------------------
 // Purpose: User Tracer TE
 //-----------------------------------------------------------------------------
-class CTEMuzzleFlash : public CBaseTempEntity
-{
-	[[= ks::reflect::NetTable{ .name = "DT_TEMuzzleFlash" } ]]
-	static constexpr bool ks_class = true;
-
-public:
-	DECLARE_CLASS( CTEMuzzleFlash, CBaseTempEntity );
-	
-	DECLARE_CLIENTCLASS();
-
-					CTEMuzzleFlash( void );
-	virtual			~CTEMuzzleFlash( void );
-
-	virtual void	PostDataUpdate( DataUpdateType_t updateType );
-
-public:
-	[[= ks::reflect::Net{} ]] Vector		m_vecOrigin;
-	[[= ks::reflect::Net{} ]] QAngle		m_vecAngles;
-	[[= ks::reflect::Net{} ]] float		m_flScale;
-	[[= ks::reflect::Net{} ]] int			m_nType;
-};
 
 //-----------------------------------------------------------------------------
 // Purpose: 
@@ -3112,14 +3116,14 @@ CTEMuzzleFlash::CTEMuzzleFlash( void )
 //-----------------------------------------------------------------------------
 // Purpose: 
 //-----------------------------------------------------------------------------
-CTEMuzzleFlash::~CTEMuzzleFlash( void )
+CTEMuzzleFlash::~CTEMuzzleFlash() noexcept
 {
 }
 
 //-----------------------------------------------------------------------------
 // Purpose: 
 //-----------------------------------------------------------------------------
-void CTEMuzzleFlash::PostDataUpdate( DataUpdateType_t updateType )
+void CTEMuzzleFlash::PostDataUpdate_Impl( DataUpdateType_t updateType )
 {
 	CVProfScope _( "CTEMuzzleFlash::PostDataUpdate", 1, VPROF_BUDGETGROUP_OTHER_UNACCOUNTED, false, 0 );
 
@@ -3211,13 +3215,13 @@ CTEParticleRenderer::CTEParticleRenderer( const char *pDebugName ) :
 	m_MaterialHandle = INVALID_MATERIAL_HANDLE;
 }
 
-CTEParticleRenderer::~CTEParticleRenderer()
+CTEParticleRenderer::~CTEParticleRenderer() noexcept
 {
 }
 
 ks::intrusive_ptr<CTEParticleRenderer> CTEParticleRenderer::Create( const char *pDebugName, const Vector &vOrigin )
 {
-	CTEParticleRenderer *pRet = new CTEParticleRenderer( pDebugName );
+	CTEParticleRenderer *pRet = StampParticleKind( new CTEParticleRenderer( pDebugName ) );
 	if( pRet )
 	{
 		pRet->SetDynamicallyAllocated( true );
@@ -3243,7 +3247,7 @@ StandardParticle_t* CTEParticleRenderer::AddParticle()
 	return pParticle;
 }
 
-void CTEParticleRenderer::RenderParticles( CParticleRenderIterator *pIterator )
+void CTEParticleRenderer::RenderParticles_Impl( CParticleRenderIterator *pIterator )
 {
 	const StandardParticle_t *pParticle = (const StandardParticle_t*)pIterator->GetFirst();
 	while ( pParticle )
@@ -3265,7 +3269,7 @@ void CTEParticleRenderer::RenderParticles( CParticleRenderIterator *pIterator )
 	}
 }
 
-void CTEParticleRenderer::SimulateParticles( CParticleSimulateIterator *pIterator )
+void CTEParticleRenderer::SimulateParticles_Impl( CParticleSimulateIterator *pIterator )
 {
 	StandardParticle_t *pParticle = (StandardParticle_t*)pIterator->GetFirst();
 	while ( pParticle )
@@ -3422,30 +3426,6 @@ using namespace ::ks::reflect;
 //-----------------------------------------------------------------------------
 // Purpose: Breakable Model TE
 //-----------------------------------------------------------------------------
-class CTEPhysicsProp : public CBaseTempEntity
-{
-	[[= ks::reflect::NetTable{ .name = "DT_TEPhysicsProp" } ]]
-	static constexpr bool ks_class = true;
-
-public:
-	DECLARE_CLASS( CTEPhysicsProp, CBaseTempEntity );
-	DECLARE_CLIENTCLASS();
-
-					CTEPhysicsProp( void );
-	virtual			~CTEPhysicsProp( void );
-
-	virtual void	PostDataUpdate( DataUpdateType_t updateType );
-
-public:
-	[[= ks::reflect::Net{} ]] Vector			m_vecOrigin;
-	[[= ks::reflect::Net{ .index = 2 } ]] [[= ks::reflect::Net{ .index = 1 } ]] [[= ks::reflect::Net{ .index = 0 } ]] QAngle			m_angRotation;
-	[[= ks::reflect::Net{} ]] Vector			m_vecVelocity;
-	[[= ks::reflect::Net{} ]] int				m_nModelIndex;
-	[[= ks::reflect::Net{} ]] int				m_nSkin;
-	[[= ks::reflect::Net{} ]] int				m_nFlags;
-	[[= ks::reflect::Net{} ]] int				m_nEffects;
-	[[= ks::reflect::Net{} ]] [[= ks::reflect::Proxy<RecvProxy_Int32ToColor32>{} ]] color32			m_clrRender;
-};
 
 //-----------------------------------------------------------------------------
 // Networking
@@ -3472,7 +3452,7 @@ CTEPhysicsProp::CTEPhysicsProp( void )
 //-----------------------------------------------------------------------------
 // Purpose: 
 //-----------------------------------------------------------------------------
-CTEPhysicsProp::~CTEPhysicsProp( void )
+CTEPhysicsProp::~CTEPhysicsProp() noexcept
 {
 }
 
@@ -3488,7 +3468,7 @@ void TE_PhysicsProp( IRecipientFilter& filter, float delay,
 //-----------------------------------------------------------------------------
 // Purpose: 
 //-----------------------------------------------------------------------------
-void CTEPhysicsProp::PostDataUpdate( DataUpdateType_t updateType )
+void CTEPhysicsProp::PostDataUpdate_Impl( DataUpdateType_t updateType )
 {
 	CVProfScope _( "CTEPhysicsProp::PostDataUpdate", 1, VPROF_BUDGETGROUP_OTHER_UNACCOUNTED, false, 0 );
 
@@ -3536,7 +3516,7 @@ class CEconItemView;
 
 using namespace ::ks::reflect;
 
-PRECACHE_REGISTER_BEGIN( GLOBAL, PrecachePlayerDecal )
+PRECACHE_REGISTER_BEGIN( CLIENTGLOBAL, PrecachePlayerDecal )
 PRECACHE( MATERIAL, "decals/playerlogo01" )
 PRECACHE_REGISTER_END()
 
@@ -3545,30 +3525,6 @@ void QcCreatePreviewDecal( uint32 nStickerKitDefinition, uint32 nTintID, const t
 //-----------------------------------------------------------------------------
 // Purpose: Player Decal TE
 //-----------------------------------------------------------------------------
-class CTEPlayerDecal : public CBaseTempEntity
-{
-	[[= ks::reflect::NetTable{ .name = "DT_TEPlayerDecal" } ]]
-	static constexpr bool ks_class = true;
-
-public:
-	DECLARE_CLASS( CTEPlayerDecal, CBaseTempEntity );
-	DECLARE_CLIENTCLASS();
-
-					CTEPlayerDecal( void );
-	virtual			~CTEPlayerDecal( void );
-
-	virtual void	PostDataUpdate( DataUpdateType_t updateType );
-
-	virtual void	Precache( void );
-
-public:
-	[[= ks::reflect::Net{} ]] int				m_nPlayer;
-	[[= ks::reflect::Net{} ]] Vector			m_vecOrigin;
-	[[= ks::reflect::Net{} ]] Vector			m_vecStart;
-	[[= ks::reflect::Net{} ]] Vector			m_vecRight;
-	[[= ks::reflect::Net{} ]] int				m_nEntity;
-	[[= ks::reflect::Net{} ]] int				m_nHitbox;
-};
 
 int g_nPlayerLogoProxyForPreviewKey = ( 8 << 24 ) | 0x1FFFF; // used for preview (model panel and in-game)
 // there's a rendering batching approach that uses only low 16-bits of the proxy data for splitting decals into batches, this is sufficient for now, but
@@ -3582,13 +3538,6 @@ inline int MakeKey( int nUniqueId )
 // This whole thing exists so we can shunt data from the main thread to the material thread. 
 // We will queue calls to create decal data and DeleteDecalData so that the material thread doesn't
 // have to grab a mutex to examine s_mapUniqueId2DecalData.
-struct DecalData_t
-{
-	ITexture* m_pTex;
-	int m_nRarity;
-	int m_nTintID;
-	float m_flCreationTime;
-};
 static std::map< int, DecalData_t > s_mapUniqueId2DecalData;
 
 void CreateDecalData( int nKey, ITexture* pTex, int nRarity, int nTintID, float flCreateTime )
@@ -3668,83 +3617,6 @@ void OnPlayerDecalsLevelShutdown()
 	s_mapPlayerDecalsUniqueIDsRecreating.clear();
 }
 
-class CFEPlayerDecal : public CBaseEntity
-{
-	[[= ks::reflect::NetTable{ .name = "DT_FEPlayerDecal" } ]]
-	static constexpr bool ks_class = true;
-
-public:
-	DECLARE_CLASS( CFEPlayerDecal, CBaseEntity );
-	DECLARE_CLIENTCLASS();
-
-	CFEPlayerDecal( void ) {
-		m_nUniqueID = 0;
-		m_unAccountID = 0;
-		m_unTraceID = 0;
-		m_rtGcTime = 0;
-		m_vecEndPos.Init();
-		m_vecStart.Init();
-		m_vecRight.Init();
-		m_vecNormal.Init();
-		m_nPlayer = 0;
-		m_nEntity = 0;
-		m_nHitbox = 0;
-		m_nTintID = 0;
-		m_flCreationTime = 0;
-		m_nVersion = 0;
-		V_memset( m_ubSignature, 0, sizeof( m_ubSignature ) );
-
-		m_bDecalReadyToApplyToWorld = false;
-	}
-	virtual			~CFEPlayerDecal( void )
-	{
-		CMatRenderContextPtr pRenderContext( g_pMaterialSystem );
-		ICallQueue* pCQ = pRenderContext->GetCallQueue();
-		if ( pCQ )
-			pCQ->QueueCall( DeleteDecalData, MakeKey( m_nUniqueID ) );
-		else
-			DeleteDecalData( MakeKey( m_nUniqueID ) );
-
-		if ( m_nUniqueID )
-		{
-
-			contract_assert( !s_mapPlayerDecalsUniqueIDsToApply.contains( m_nUniqueID ) ||
-				( s_mapPlayerDecalsUniqueIDsToApply.at( m_nUniqueID ) == this ) );
-			s_mapPlayerDecalsUniqueIDsToApply.erase( m_nUniqueID );
-
-			contract_assert( s_mapPlayerDecalsUniqueIDsAll.contains( m_nUniqueID ) &&
-				( s_mapPlayerDecalsUniqueIDsAll.at( m_nUniqueID ) == this ) );
-			s_mapPlayerDecalsUniqueIDsAll.erase( m_nUniqueID );
-		}
-	}
-
-	virtual void	PostDataUpdate( DataUpdateType_t updateType );
-	virtual void SetDestroyedOnRecreateEntities( void ) override;
-	
-	bool BMakeDecalReadyToApplyToWorld();
-	void ApplyDecalDataToWorld();
-	void MakeDecalReady( int nKey );
-
-public:
-	[[= ks::reflect::Net{} ]] int m_nUniqueID;
-	[[= ks::reflect::Net{} ]] uint32 m_unAccountID;
-	[[= ks::reflect::Net{} ]] uint32 m_unTraceID;
-	[[= ks::reflect::Net{} ]] uint32 m_rtGcTime;
-	[[= ks::reflect::Net{} ]] Vector m_vecEndPos;
-	[[= ks::reflect::Net{} ]] Vector m_vecStart;
-	[[= ks::reflect::Net{} ]] Vector m_vecRight;
-	[[= ks::reflect::Net{} ]] Vector m_vecNormal;
-	[[= ks::reflect::Net{} ]] int m_nPlayer;
-	[[= ks::reflect::Net{} ]] int m_nEntity;
-	[[= ks::reflect::Net{} ]] int m_nHitbox;
-	[[= ks::reflect::Net{} ]] int m_nTintID;
-	[[= ks::reflect::Net{} ]] float m_flCreationTime;
-	[[= ks::reflect::Net{} ]] uint8 m_nVersion;
-	[[= ks::reflect::Net{} ]] uint8 m_ubSignature[ PLAYERDECALS_SIGNATURE_BYTELEN ];
-
-private:
-	bool m_bDecalReadyToApplyToWorld;
-};
 
 //-----------------------------------------------------------------------------
 // Purpose: 
@@ -3762,14 +3634,14 @@ CTEPlayerDecal::CTEPlayerDecal( void )
 //-----------------------------------------------------------------------------
 // Purpose: 
 //-----------------------------------------------------------------------------
-CTEPlayerDecal::~CTEPlayerDecal( void )
+CTEPlayerDecal::~CTEPlayerDecal() noexcept
 {
 }
 
 //-----------------------------------------------------------------------------
 // Purpose: 
 //-----------------------------------------------------------------------------
-void CTEPlayerDecal::Precache( void )
+void CTEPlayerDecal::Precache_Impl( void )
 {
 }
 
@@ -3800,9 +3672,9 @@ void TE_PlayerDecal( IRecipientFilter& filter, float delay,
 	}
 }
 
-void CFEPlayerDecal::SetDestroyedOnRecreateEntities()
+void CFEPlayerDecal::SetDestroyedOnRecreateEntities_Impl()
 {
-	BaseClass::SetDestroyedOnRecreateEntities();
+	BaseClass::SetDestroyedOnRecreateEntities_Impl();
 
 	if ( m_nUniqueID )
 	{	// Remeber that we are going to be recreating this decal entity
@@ -3811,7 +3683,7 @@ void CFEPlayerDecal::SetDestroyedOnRecreateEntities()
 	}
 }
 
-void CFEPlayerDecal::PostDataUpdate( DataUpdateType_t updateType )
+void CFEPlayerDecal::PostDataUpdate_Impl( DataUpdateType_t updateType )
 {
 	if ( m_nUniqueID )
 	{
@@ -4054,7 +3926,7 @@ void CFEPlayerDecal::MakeDecalReady( int nKey )
 // Purpose: 
 // Input  : bool - 
 //-----------------------------------------------------------------------------
-void CTEPlayerDecal::PostDataUpdate( DataUpdateType_t updateType )
+void CTEPlayerDecal::PostDataUpdate_Impl( DataUpdateType_t updateType )
 {
 	CVProfScope _( "CTEPlayerDecal::PostDataUpdate", 1, VPROF_BUDGETGROUP_OTHER_UNACCOUNTED, false, 0 );
 
@@ -4073,39 +3945,6 @@ IMPLEMENT_REFLECT_CLIENTCLASS( CFEPlayerDecal, DT_FEPlayerDecal, CFEPlayerDecal 
 //-----------------------------------------------------------------------------
 // Purpose: material proxy
 //-----------------------------------------------------------------------------
-class CPlayerLogoProxy : public IMaterialProxy
-{
-public:
-	CPlayerLogoProxy();
-
-	virtual bool Init( IMaterial* pMaterial, KeyValues *pKeyValues );
-	virtual void OnBind( void *pC_BaseEntity );
-	virtual void Release()
-	{
-		if ( m_pDefaultTexture )
-		{
-			m_pDefaultTexture->DecrementReferenceCount();
-		}
-
-		delete this;
-	}
-
-	virtual IMaterial *GetMaterial();
-
-	virtual bool CanBeCalledAsync() const { return true; }
-
-protected:
-	virtual void OnLogoBindInternal( const DecalData_t& decalData, bool bPreviewMaterial );
-	bool m_bInspectInModelPreviewWindow;
-	bool m_bVertexLitMaterial;
-
-private:
-	IMaterialVar *m_pAlphaVar;
-	IMaterialVar *m_pColorVar;
-	IMaterialVar *m_pDetailBlendFactorVar;
-	IMaterialVar *m_pBaseTextureVar;
-	ITexture *m_pDefaultTexture;
-};
 
 CPlayerLogoProxy::CPlayerLogoProxy()
 {
@@ -4118,7 +3957,7 @@ CPlayerLogoProxy::CPlayerLogoProxy()
 	m_pDefaultTexture = nullptr;
 }
 
-bool CPlayerLogoProxy::Init( IMaterial *pMaterial, KeyValues *pKeyValues )
+bool CPlayerLogoProxy::Init_Impl( IMaterial *pMaterial, KeyValues *pKeyValues )
 {
 	bool found = false;
 
@@ -4156,7 +3995,7 @@ bool CPlayerLogoProxy::Init( IMaterial *pMaterial, KeyValues *pKeyValues )
 	return true;
 }
 
-void CPlayerLogoProxy::OnBind( void *pC_BaseEntity )
+void CPlayerLogoProxy::OnBind_Impl( void *pC_BaseEntity )
 {
 	if ( !pC_BaseEntity )
 		return; // dummy bind from mesh init
@@ -4249,27 +4088,13 @@ void CPlayerLogoProxy::OnLogoBindInternal( const DecalData_t& decalData, bool bP
 	m_pDetailBlendFactorVar->SetFloatValue( flDetailBlendFactor );
 }
 
-IMaterial *CPlayerLogoProxy::GetMaterial()
+IMaterial *CPlayerLogoProxy::GetMaterial_Impl()
 {
 	return m_pBaseTextureVar->GetOwningMaterial();
 }
 
-EXPOSE_MATERIAL_PROXY( CPlayerLogoProxy, PlayerLogo );
 
-class CPlayerLogoProxyForModelWeaponPreviewPanel : public CPlayerLogoProxy
-{
-public:
-	CPlayerLogoProxyForModelWeaponPreviewPanel()
-	{
-		m_bInspectInModelPreviewWindow = true;
-	}
-	virtual void OnBind( void *pC_BaseEntity ) override
-	{
-		CPlayerLogoProxy::OnBind( ( void * ) ( intp ) g_nPlayerLogoProxyForPreviewKey );
-	}
-};
 
-EXPOSE_MATERIAL_PROXY( CPlayerLogoProxyForModelWeaponPreviewPanel, PlayerLogoModelPreview );
 
 class CBaseEntity;
 
@@ -4281,28 +4106,6 @@ using namespace ::ks::reflect;
 //-----------------------------------------------------------------------------
 // Purpose: Projected Decal TE
 //-----------------------------------------------------------------------------
-class CTEProjectedDecal : public CBaseTempEntity
-{
-	[[= ks::reflect::NetTable{ .name = "DT_TEProjectedDecal" } ]]
-	static constexpr bool ks_class = true;
-
-public:
-	DECLARE_CLASS( CTEProjectedDecal, CBaseTempEntity );
-	DECLARE_CLIENTCLASS();
-
-					CTEProjectedDecal( void );
-	virtual			~CTEProjectedDecal( void );
-
-	virtual void	PostDataUpdate( DataUpdateType_t updateType );
-
-	virtual void	Precache( void );
-
-public:
-	[[= ks::reflect::Net{} ]] Vector			m_vecOrigin;
-	[[= ks::reflect::Net{ .enc = ks::reflect::WireEnc::QAngles } ]] QAngle			m_angRotation;
-	[[= ks::reflect::Net{} ]] float			m_flDistance;
-	[[= ks::reflect::Net{} ]] int				m_nIndex;
-};
 
 //-----------------------------------------------------------------------------
 // Networking
@@ -4323,14 +4126,14 @@ CTEProjectedDecal::CTEProjectedDecal( void )
 //-----------------------------------------------------------------------------
 // Purpose: 
 //-----------------------------------------------------------------------------
-CTEProjectedDecal::~CTEProjectedDecal( void )
+CTEProjectedDecal::~CTEProjectedDecal() noexcept
 {
 }
 
 //-----------------------------------------------------------------------------
 // Purpose: 
 //-----------------------------------------------------------------------------
-void CTEProjectedDecal::Precache( void )
+void CTEProjectedDecal::Precache_Impl( void )
 {
 }
 
@@ -4374,7 +4177,7 @@ void TE_ProjectDecal( IRecipientFilter& filter, float delay,
 //-----------------------------------------------------------------------------
 // Purpose: 
 //-----------------------------------------------------------------------------
-void CTEProjectedDecal::PostDataUpdate( DataUpdateType_t updateType )
+void CTEProjectedDecal::PostDataUpdate_Impl( DataUpdateType_t updateType )
 {
 	CVProfScope _( "CTEProjectedDecal::PostDataUpdate", 1, VPROF_BUDGETGROUP_OTHER_UNACCOUNTED, false, 0 );
 
@@ -4408,23 +4211,6 @@ using namespace ::ks::reflect;
 //-----------------------------------------------------------------------------
 // Purpose: Show Line TE
 //-----------------------------------------------------------------------------
-class CTEShowLine : public CTEParticleSystem
-{
-	[[= ks::reflect::NetTable{ .name = "DT_TEShowLine" } ]]
-	static constexpr bool ks_class = true;
-
-public:
-	DECLARE_CLASS( CTEShowLine, CTEParticleSystem );
-	DECLARE_CLIENTCLASS();
-
-					CTEShowLine( void );
-	virtual			~CTEShowLine( void );
-
-	virtual void	PostDataUpdate( DataUpdateType_t updateType );
-
-public:
-	[[= ks::reflect::Net{} ]] Vector			m_vecEnd;
-};
 
 //-----------------------------------------------------------------------------
 // Purpose: 
@@ -4437,7 +4223,7 @@ CTEShowLine::CTEShowLine( void )
 //-----------------------------------------------------------------------------
 // Purpose: 
 //-----------------------------------------------------------------------------
-CTEShowLine::~CTEShowLine( void )
+CTEShowLine::~CTEShowLine() noexcept
 {
 }
 
@@ -4445,7 +4231,7 @@ CTEShowLine::~CTEShowLine( void )
 // Purpose: 
 // Input  : bool - 
 //-----------------------------------------------------------------------------
-void CTEShowLine::PostDataUpdate( DataUpdateType_t updateType )
+void CTEShowLine::PostDataUpdate_Impl( DataUpdateType_t updateType )
 {
 	Vector		vec;
 	float		len;
@@ -4503,26 +4289,6 @@ using namespace ::ks::reflect;
 //-----------------------------------------------------------------------------
 // Purpose: Smoke TE
 //-----------------------------------------------------------------------------
-class CTESmoke : public CBaseTempEntity
-{
-	[[= ks::reflect::NetTable{ .name = "DT_TESmoke" } ]]
-	static constexpr bool ks_class = true;
-
-public:
-	DECLARE_CLASS( CTESmoke, CBaseTempEntity );
-	DECLARE_CLIENTCLASS();
-
-					CTESmoke( void );
-	virtual			~CTESmoke( void );
-
-	virtual void	PostDataUpdate( DataUpdateType_t updateType );
-
-public:
-	[[= ks::reflect::Net{} ]] Vector			m_vecOrigin;
-	[[= ks::reflect::Net{} ]] int				m_nModelIndex;
-	[[= ks::reflect::Net{} ]] float			m_fScale;
-	[[= ks::reflect::Net{} ]] int				m_nFrameRate;
-};
 
 //-----------------------------------------------------------------------------
 // Purpose: 
@@ -4538,14 +4304,14 @@ CTESmoke::CTESmoke( void )
 //-----------------------------------------------------------------------------
 // Purpose: 
 //-----------------------------------------------------------------------------
-CTESmoke::~CTESmoke( void )
+CTESmoke::~CTESmoke() noexcept
 {
 }
 
 //-----------------------------------------------------------------------------
 // Purpose: 
 //-----------------------------------------------------------------------------
-void CTESmoke::PostDataUpdate( DataUpdateType_t updateType )
+void CTESmoke::PostDataUpdate_Impl( DataUpdateType_t updateType )
 {
 	CVProfScope _( "CTESmoke::PostDataUpdate", 1, VPROF_BUDGETGROUP_OTHER_UNACCOUNTED, false, 0 );
 
@@ -4567,25 +4333,6 @@ using namespace ::ks::reflect;
 //-----------------------------------------------------------------------------
 // Purpose: Sparks TE
 //-----------------------------------------------------------------------------
-class CTESparks : public CTEParticleSystem
-{
-	[[= ks::reflect::NetTable{ .name = "DT_TESparks" } ]]
-	static constexpr bool ks_class = true;
-
-public:
-	DECLARE_CLASS( CTESparks, CTEParticleSystem );
-	DECLARE_CLIENTCLASS();
-
-					CTESparks( void );
-	virtual			~CTESparks( void );
-
-	virtual void	PostDataUpdate( DataUpdateType_t updateType );
-	virtual void	Precache( void );
-
-	[[= ks::reflect::Net{} ]] int m_nMagnitude;
-	[[= ks::reflect::Net{} ]] int m_nTrailLength;
-	[[= ks::reflect::Net{} ]] Vector m_vecDir;
-};
 
 //-----------------------------------------------------------------------------
 // Purpose: 
@@ -4597,18 +4344,18 @@ CTESparks::CTESparks( void )
 //-----------------------------------------------------------------------------
 // Purpose: 
 //-----------------------------------------------------------------------------
-CTESparks::~CTESparks( void )
+CTESparks::~CTESparks() noexcept
 {
 }
 
-void CTESparks::Precache( void )
+void CTESparks::Precache_Impl( void )
 {
 }
 
 //-----------------------------------------------------------------------------
 // Purpose: 
 //-----------------------------------------------------------------------------
-void CTESparks::PostDataUpdate( DataUpdateType_t updateType )
+void CTESparks::PostDataUpdate_Impl( DataUpdateType_t updateType )
 {
 	g_pEffects->Sparks( m_vecOrigin, m_nMagnitude, m_nTrailLength, &m_vecDir );
 }
@@ -4626,26 +4373,6 @@ using namespace ::ks::reflect;
 //-----------------------------------------------------------------------------
 // Purpose: Sprite TE
 //-----------------------------------------------------------------------------
-class CTESprite : public CBaseTempEntity
-{
-	[[= ks::reflect::NetTable{ .name = "DT_TESprite" } ]]
-	static constexpr bool ks_class = true;
-
-public:
-	DECLARE_CLASS( CTESprite, CBaseTempEntity );
-	DECLARE_CLIENTCLASS();
-
-					CTESprite( void );
-	virtual			~CTESprite( void );
-
-	virtual void	PostDataUpdate( DataUpdateType_t updateType );
-
-public:
-	[[= ks::reflect::Net{} ]] Vector			m_vecOrigin;
-	[[= ks::reflect::Net{} ]] int				m_nModelIndex;
-	[[= ks::reflect::Net{} ]] float			m_fScale;
-	[[= ks::reflect::Net{} ]] int				m_nBrightness;
-};
 
 //-----------------------------------------------------------------------------
 // Networking
@@ -4666,14 +4393,14 @@ CTESprite::CTESprite( void )
 //-----------------------------------------------------------------------------
 // Purpose: 
 //-----------------------------------------------------------------------------
-CTESprite::~CTESprite( void )
+CTESprite::~CTESprite() noexcept
 {
 }
 
 //-----------------------------------------------------------------------------
 // Purpose: 
 //-----------------------------------------------------------------------------
-void CTESprite::PostDataUpdate( DataUpdateType_t updateType )
+void CTESprite::PostDataUpdate_Impl( DataUpdateType_t updateType )
 {
 	CVProfScope _( "CTESprite::PostDataUpdate", 1, VPROF_BUDGETGROUP_OTHER_UNACCOUNTED, false, 0 );
 
@@ -4707,28 +4434,6 @@ using namespace ::ks::reflect;
 //-----------------------------------------------------------------------------
 // Purpose: Sprite Spray TE
 //-----------------------------------------------------------------------------
-class CTESpriteSpray : public CBaseTempEntity
-{
-	[[= ks::reflect::NetTable{ .name = "DT_TESpriteSpray" } ]]
-	static constexpr bool ks_class = true;
-
-public:
-	DECLARE_CLASS( CTESpriteSpray, CBaseTempEntity );
-	DECLARE_CLIENTCLASS();
-
-					CTESpriteSpray( void );
-	virtual			~CTESpriteSpray( void );
-
-	virtual void	PostDataUpdate( DataUpdateType_t updateType );
-
-public:
-	[[= ks::reflect::Net{} ]] Vector			m_vecOrigin;
-	[[= ks::reflect::Net{} ]] Vector			m_vecDirection;
-	[[= ks::reflect::Net{} ]] int				m_nModelIndex;
-	[[= ks::reflect::Net{} ]] int				m_nSpeed;
-	[[= ks::reflect::Net{} ]] float			m_fNoise;
-	[[= ks::reflect::Net{} ]] int				m_nCount;
-};
 
 //-----------------------------------------------------------------------------
 // Networking 
@@ -4751,14 +4456,14 @@ CTESpriteSpray::CTESpriteSpray( void )
 //-----------------------------------------------------------------------------
 // Purpose: 
 //-----------------------------------------------------------------------------
-CTESpriteSpray::~CTESpriteSpray( void )
+CTESpriteSpray::~CTESpriteSpray() noexcept
 {
 }
 
 //-----------------------------------------------------------------------------
 // Purpose: 
 //-----------------------------------------------------------------------------
-void CTESpriteSpray::PostDataUpdate( DataUpdateType_t updateType )
+void CTESpriteSpray::PostDataUpdate_Impl( DataUpdateType_t updateType )
 {
 	CVProfScope _( "CTESpriteSpray::PostDataUpdate", 1, VPROF_BUDGETGROUP_OTHER_UNACCOUNTED, false, 0 );
 
@@ -4796,26 +4501,6 @@ using namespace ::ks::reflect;
 //-----------------------------------------------------------------------------
 // Purpose: World Decal TE
 //-----------------------------------------------------------------------------
-class CTEWorldDecal : public CBaseTempEntity
-{
-	[[= ks::reflect::NetTable{ .name = "DT_TEWorldDecal" } ]]
-	static constexpr bool ks_class = true;
-
-public:
-	DECLARE_CLASS( CTEWorldDecal, CBaseTempEntity );
-	DECLARE_CLIENTCLASS();
-
-					CTEWorldDecal( void );
-	virtual			~CTEWorldDecal( void );
-
-	virtual void	PostDataUpdate( DataUpdateType_t updateType );
-
-	virtual void	Precache( void );
-
-public:
-	[[= ks::reflect::Net{} ]] Vector			m_vecOrigin;
-	[[= ks::reflect::Net{} ]] int				m_nIndex;
-};
 
 //-----------------------------------------------------------------------------
 // Networking 
@@ -4831,21 +4516,21 @@ CTEWorldDecal::CTEWorldDecal( void )
 	m_nIndex = 0;
 }
 
-CTEWorldDecal::~CTEWorldDecal( void )
+CTEWorldDecal::~CTEWorldDecal() noexcept
 {
 }
 
 //-----------------------------------------------------------------------------
 // Purpose: 
 //-----------------------------------------------------------------------------
-void CTEWorldDecal::Precache( void )
+void CTEWorldDecal::Precache_Impl( void )
 {
 }
 
 //-----------------------------------------------------------------------------
 // Purpose: 
 //-----------------------------------------------------------------------------
-void CTEWorldDecal::PostDataUpdate( DataUpdateType_t updateType )
+void CTEWorldDecal::PostDataUpdate_Impl( DataUpdateType_t updateType )
 {
 	CVProfScope _( "CTEWorldDecal::PostDataUpdate", 1, VPROF_BUDGETGROUP_OTHER_UNACCOUNTED, false, 0 );
 
@@ -4883,4 +4568,26 @@ void TE_WorldDecal( IRecipientFilter& filter, float delay, KeyValues *pKeyValues
 	const char *pDecalName = pKeyValues->GetString( "decalname" );
 
 	TE_WorldDecal( filter, 0.0f, &vecOrigin, effects->Draw_DecalIndexFromName( (char*)pDecalName ) );
+}
+
+CFEPlayerDecal::~CFEPlayerDecal() noexcept
+{
+	CMatRenderContextPtr pRenderContext( g_pMaterialSystem );
+	ICallQueue* pCQ = pRenderContext->GetCallQueue();
+	if ( pCQ )
+		pCQ->QueueCall( DeleteDecalData, MakeKey( m_nUniqueID ) );
+	else
+		DeleteDecalData( MakeKey( m_nUniqueID ) );
+
+	if ( m_nUniqueID )
+	{
+
+		contract_assert( !s_mapPlayerDecalsUniqueIDsToApply.contains( m_nUniqueID ) ||
+			( s_mapPlayerDecalsUniqueIDsToApply.at( m_nUniqueID ) == this ) );
+		s_mapPlayerDecalsUniqueIDsToApply.erase( m_nUniqueID );
+
+		contract_assert( s_mapPlayerDecalsUniqueIDsAll.contains( m_nUniqueID ) &&
+			( s_mapPlayerDecalsUniqueIDsAll.at( m_nUniqueID ) == this ) );
+		s_mapPlayerDecalsUniqueIDsAll.erase( m_nUniqueID );
+	}
 }

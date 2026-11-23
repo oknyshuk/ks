@@ -3,9 +3,10 @@
 
 module;
 
+#include <stdio.h> // ::stdin/::stdout/::stderr: C globals std.compat does not export
+
 #include <dlfcn.h>
 #include <limits.h>
-#include <stdio.h>
 #include <strings.h>
 #include <sys/stat.h>
 #include <sys/types.h>
@@ -15,6 +16,7 @@ module;
 export module ks.core.platform;
 
 import std;
+import std.compat;
 
 export import ks.core.types;
 export import ks.core.wchartypes;
@@ -24,14 +26,6 @@ export using ::stdout;
 export using ::stderr;
 
 export extern "C++" {
-
-inline constexpr bool IsPlatformPosix() { return true; }
-inline constexpr bool IsPlatformLinux() { return true; }
-inline constexpr bool IsPlatformOSX() { return false; }
-
-inline constexpr bool IsLinux() { return IsPlatformLinux(); }
-inline constexpr bool IsOSX() { return IsPlatformOSX(); }
-inline constexpr bool IsPosix() { return IsPlatformPosix(); }
 
 inline constexpr bool IsDebug() { return false; }
 inline constexpr bool IsRetail() { return false; }
@@ -65,7 +59,7 @@ inline constexpr T ALIGN_VALUE( T val, A alignment ) { return ( val + alignment 
 //-----------------------------------------------------------------------------
 // Used to break into the debugger
 //-----------------------------------------------------------------------------
-inline void DebuggerBreak() { __asm__( "int $0x3;" ); }
+inline void DebuggerBreak() { __asm__( "int3" ); }
 
 [[gnu::always_inline]] inline float fsel(float fComparand, float fValGE, float fLT)
 {

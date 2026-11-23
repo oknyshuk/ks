@@ -5,6 +5,7 @@
 
 #include "BaseVSShader.h"
 #include "weapondecal_dx9_helper.h"
+#include "shader_classes.h"
 
 DEFINE_FALLBACK_SHADER( WeaponDecal, WeaponDecal_dx9 )
 
@@ -55,7 +56,7 @@ DEFINE_FALLBACK_SHADER( WeaponDecal, WeaponDecal_dx9 )
 	SHADER_PARAM( DESATBASETINT, SHADER_PARAM_TYPE_FLOAT, "0", "Desaturate basemap and affect tint" )
 	END_SHADER_PARAMS
 
-	void SetupVarsWeaponDecal( WeaponDecalVars_t &info )
+	void CShader::SetupVarsWeaponDecal( WeaponDecalVars_t &info )
 {
 	info.m_nBaseTexture = BASETEXTURE;
 	info.m_nBaseTextureTransform = BASETEXTURETRANSFORM;

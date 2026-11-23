@@ -3,7 +3,6 @@
 
 import ks.math.vmatrix;
 import ks.platform;
-import ks.simd;
 import ks.tier1.convar;
 import ks.tier1.iconvar;
 #include "BaseVSShader.h"
@@ -18,6 +17,7 @@ import std;
 #include "worldtwotextureblend_ps20b.inc"
 
 #include "shaderapifast.h"
+#include "shader_classes.h"
 
 static ConVar r_shader_srgbread( "r_shader_srgbread", "0", FCVAR_MATERIAL_SYSTEM_THREAD, "1 = use shader srgb texture reads, 0 = use HW" );
 
@@ -151,8 +151,7 @@ END_SHADER_PARAMS
 		SET_FLAGS2( MATERIAL_VAR2_NEEDS_TANGENT_SPACES );
 	}
 
-	void DrawPass( IMaterialVar** params, IShaderDynamicAPI *pShaderAPI,
-		IShaderShadow* pShaderShadow, bool hasFlashlight, VertexCompressionType_t vertexCompression )
+	void CShader::DrawPass( IMaterialVar** params, IShaderDynamicAPI *pShaderAPI, IShaderShadow* pShaderShadow, bool hasFlashlight, VertexCompressionType_t vertexCompression )
 	{
 		bool bSinglePassFlashlight = false;
 		bool hasBump = params[BUMPMAP]->IsTexture();

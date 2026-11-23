@@ -2,8 +2,6 @@
 // Copyright (c) 1996-2007 Valve Corporation
 
 module;
-#include <string.h>
-#include <math.h>
 #include "dt_send.h"
 #include "edict.h"
 #include "networkvar.h"
@@ -18,9 +16,6 @@ module;
 #include "studio.h"
 #include "vphysics_interface.h"
 #include "baseentity.h"
-#include "entity_dispatch.h"
-#include "entity_dispatch_list.h"
-#include "entity_kinds_dump.h"
 #include "util.h"
 #include "server_class.h"
 #include "worldsize.h"
@@ -33,32 +28,50 @@ module;
 module ks.server;
 
 import std;
+import std.compat;
 import ks.core.vprof;
 import ks.math.compressed_vector;
 import ks.math.vector;
 import ks.platform;
-import ks.simd;
 import ks.tier1.interfaces;
 import ks.tier1.reflect_wirevar;
 import ks.tier1.vector_ops;
+import :shared_defs;
+import :game_system;
+import :entity_io;
+import :entity;
 import :sharedvar;
-import :vscript;
-import :fish;
-import :baseentity;
+import :physics;
+import :animating;
+import :combat_character;
+import :triggers;
+import :env;
+import :effects;
+import :sound;
+import :tempent;
+import :logic;
+import :gamerules;
+import :vscript_glue;
+import :weapon_info;
+import :entity_list;
+import :breakable;
+import :props;
 import :player;
-import :nav_4;
-import :entity_2;
+import :entity_handle;
+import :flex;
+import :brush;
+import :nav;
+import :reflect_fields;
+import :phys_objects;
 import ks.game.shareddefs;
 import :cstrike15.bot.bot;
-import :entityutil;
+import :functors;
 import ks.game.gamemovement;
 import ks.game.mapentities_shared;
 import ks.tier1.convar;
 import ks.tier1.createinterface;
 import ks.tier1.keyvalues;
 import ks.tier1.registry;
-import :entity_dispatch;
-import :entity_kind;
 import ks.tier1.strtools;
 import ks.core.cmdline;
 import ks.core.dbg;
@@ -73,7 +86,14 @@ import ks.tier1.iconvar;
 import ks.math.vector2d;
 import ks.core.threadtools;
 import ks.game.postprocess_shared;
-import :cstrike15.cs_player;
+import :cstrike15.weapons;
+import :cstrike15.gamerules;
+import :cstrike15.nav;
+import :cstrike15.player;
+import :cstrike15.stats;
+import :playerlocaldata_ents;
+import :entity_kinds;
+import :gamesystem_kinds;
 
 class CBaseEntity;
 class CBasePlayer;
@@ -88,6 +108,8 @@ IMPLEMENT_REFLECT_TABLE( CPlayerLocalData, DT_Local );
 
 IMPLEMENT_REFLECT_DATAMAP_SIMPLE( fogplayerparams_t )
 
+fogplayerparams_t::~fogplayerparams_t() = default;
+
 IMPLEMENT_REFLECT_DATAMAP_SIMPLE( fogparams_t )
 
 IMPLEMENT_REFLECT_DATAMAP_SIMPLE( sky3dparams_t )
@@ -101,7 +123,7 @@ IMPLEMENT_REFLECT_DATAMAP_SIMPLE( CPlayerLocalData )
 //-----------------------------------------------------------------------------
 CPlayerLocalData::CPlayerLocalData()
 {
-	m_pfnStateChanged = []( CPlayerLocalMoveCore *pCore, void *pVar ) {
+	CPlayerLocalMoveCore::m_pfnStateChanged = []( CPlayerLocalMoveCore *pCore, void *pVar ) {
 		CPlayerLocalData *pThis = static_cast<CPlayerLocalData *>( pCore );
 		if ( pVar ) pThis->NetworkStateChanged( pVar );
 		else pThis->NetworkStateChanged();
@@ -172,7 +194,7 @@ void CPlayerLocalData::UpdateAreaBits( CBasePlayer *pl, unsigned char chAreaPort
 
 	int nDWords = sizeof( tempBits ) >> 2;
 
-	static_assert( sizeof( tempBits ) >= sizeof( ((CPlayerLocalData*)0)->m_chAreaBits ) );
+	static_assert( sizeof( tempBits ) >= sizeof( CPlayerLocalData::m_chAreaBits.m_Value ) );
 
 	int i;
 	int area = engine->GetArea( origin );
@@ -272,14 +294,13 @@ void UpdateAllClientData( void )
 //-----------------------------------------------------------------------------
 // Purpose: An implementation 
 //-----------------------------------------------------------------------------
-class CPluginHelpersCheck : public IPluginHelpersCheck
+class CPluginHelpersCheck
 {
 public:
-	virtual bool CreateMessage( const char *plugin, edict_t *pEntity, DIALOG_TYPE type, KeyValues *data );
+	bool CreateMessage( const char *plugin, edict_t *pEntity, DIALOG_TYPE type, KeyValues *data );
 };
 
 CPluginHelpersCheck s_PluginCheck;
-static InterfaceReg s_Reg_CPluginHelpersCheck_IPluginHelpersCheck( side_registry(), []() -> void * { return static_cast<IPluginHelpersCheck *>( &s_PluginCheck ); }, INTERFACEVERSION_PLUGINHELPERSCHECK );;
 
 bool CPluginHelpersCheck::CreateMessage( const char *plugin, edict_t *pEntity, DIALOG_TYPE type, KeyValues *data )
 {
@@ -287,34 +308,23 @@ bool CPluginHelpersCheck::CreateMessage( const char *plugin, edict_t *pEntity, D
 	return true;
 }
 
+extern "C++" {
+
+bool IPluginHelpersCheck::CreateMessage( const char *plugin, edict_t *pEntity, DIALOG_TYPE type, KeyValues *data )
+{
+	return s_PluginCheck.CreateMessage( plugin, pEntity, type, data );
+}
+
+}
+
 struct inputdata_t;
 
 using namespace ::ks::reflect;
 
-// See interface.h/.cpp for specifics:  basically this ensures that we actually Sys_UnloadModule the dll and that we don't call Sys_LoadModule 
-//  over and over again.
-static CDllDemandLoader g_GameUI( "gameui" );
 
 //-----------------------------------------------------------------------------
 // Purpose: 
 //-----------------------------------------------------------------------------
-class CPointBonusMapsAccessor : public CPointEntity
-{
-public:
-	DECLARE_CLASS( CPointBonusMapsAccessor, CPointEntity );
-	DECLARE_DATADESC();
-
-	 void	Activate_Impl( void );
-
-	[[= ks::reflect::Input{ .name = "Unlock", .type = FIELD_VOID } ]] void InputUnlock( inputdata_t& inputdata );
-	[[= ks::reflect::Input{ .name = "Complete", .type = FIELD_VOID } ]] void InputComplete( inputdata_t& inputdata );
-	[[= ks::reflect::Input{ .name = "Save", .type = FIELD_VOID } ]] void InputSave( inputdata_t& inputdata );
-
-private:
-	[[= ks::reflect::Key{ .name = "filename" } ]] string_t	m_String_tFileName;
-	[[= ks::reflect::Key{ .name = "mapname" } ]] string_t	m_String_tMapName;
-	IGameUI		*m_pGameUI;
-};
 
 IMPLEMENT_REFLECT_DATAMAP( CPointBonusMapsAccessor )
 
@@ -324,11 +334,8 @@ void CPointBonusMapsAccessor::Activate_Impl( void )
 {
 	BaseClass::Activate_Impl();
 
-	CreateInterfaceFn gameUIFactory = g_GameUI.GetFactory();
-	if ( gameUIFactory )
-	{
-		m_pGameUI = (IGameUI *) gameUIFactory(GAMEUI_INTERFACE_VERSION, nullptr );
-	}
+	// There is no GameUI module the server can reach, so the accessor has no UI.
+	m_pGameUI = nullptr;
 }
 
 void CPointBonusMapsAccessor::InputUnlock( inputdata_t& inputdata )
@@ -354,27 +361,6 @@ void CPointBonusMapsAccessor::InputSave( inputdata_t& inputdata )
 {
 }
 
-void BonusMapChallengeUpdate( const char *pchFileName, const char *pchMapName, const char *pchChallengeName, int iBest )
-{
-	CreateInterfaceFn gameUIFactory = g_GameUI.GetFactory();
-	if ( gameUIFactory )
-	{
-		IGameUI *pGameUI = (IGameUI *) gameUIFactory(GAMEUI_INTERFACE_VERSION, nullptr );
-		if ( pGameUI )
-		{
-			int piNumMedals[ 3 ] = {0};
-
-			IGameEvent *event = gameeventmanager->CreateEvent( "challenge_map_complete" );
-			if ( event )
-			{
-				event->SetInt( "numbronze", piNumMedals[ 0 ] );
-				event->SetInt( "numsilver", piNumMedals[ 1 ] );
-				event->SetInt( "numgold", piNumMedals[ 2 ] );
-				gameeventmanager->FireEvent( event );
-			}
-		}	
-	}
-}
 
 void BonusMapChallengeNames( char *pchFileName, char *pchMapName, char *pchChallengeName )
 {
@@ -398,8 +384,8 @@ static constexpr auto SF_CAMERA_START_OFF = 0x01;
 // UNDONE: Share properly with the client code!!!
 static constexpr auto POINT_CAMERA_MSG_SETACTIVE = 1;
 
-CEntityClassList<CPointCamera> g_PointCameraList;
 template <> CPointCamera *CEntityClassList<CPointCamera>::m_pClassList = nullptr;
+CEntityClassList<CPointCamera> g_PointCameraList;
 
 CPointCamera* GetPointCameraList()
 {
@@ -638,24 +624,6 @@ static constexpr auto DEVSHOT_INTERVAL = 5; // Time between each devshot camera 
 // Purpose: A camera entity that's used by the -makedevshots system to take
 //			dev screenshots everytime the map is checked into source control.
 //-----------------------------------------------------------------------------
-class CPointDevShotCamera : public CBaseEntity
-{
-	DECLARE_CLASS( CPointDevShotCamera, CBaseEntity );
-public:
-	DECLARE_DATADESC();
-
-	void Spawn_Impl( void );
-	void DevShotThink_Setup( void );
-	void DevShotThink_TakeShot( void );
-	void DevShotThink_PostShot( void );
-
-	// Always transmit to clients so they know where to move the view to
-	int UpdateTransmitState_Impl();
-
-private:
-	[[= ks::reflect::Key{ .name = "cameraname" } ]] string_t	m_iszCameraName;
-	[[= ks::reflect::Key{ .name = "FOV" } ]] int			m_iFOV;
-};
 
 IMPLEMENT_REFLECT_DATAMAP( CPointDevShotCamera )
 
@@ -766,93 +734,6 @@ void CPointDevShotCamera::DevShotThink_PostShot( void )
 //-----------------------------------------------------------------------------
 // Purpose: Game system to detect maps without cameras in them, and move on
 //-----------------------------------------------------------------------------
-class CDevShotSystem : public CAutoGameSystemPerFrame
-{
-public:
-
-	CDevShotSystem( char const *name ) : CAutoGameSystemPerFrame( name )
-	{
-	}
-
-	virtual void LevelInitPreEntity()
-	{
-		m_bIssuedNextMapCommand = false;
-		g_iDevShotCameraCount = 0;
-		m_bParsedMapFile = false;
-	}
-
-	virtual void SafeRemoveIfDesired( void )
-	{
-		// If we're not making devshots, remove this system immediately
-		if ( !CommandLine()->FindParm("-makedevshots") )
-		{
-			Remove( this );
-			return;
-		}
-	}
-
-	virtual void FrameUpdatePostEntityThink( void )
-	{
-		// Wait until we're all spawned in
-		if ( gpGlobals->curtime < 5 )
-			return;
-
-		if ( m_bIssuedNextMapCommand )
-			return;
-
-		if ( !m_bParsedMapFile )
-		{
-			m_bParsedMapFile = true;
-
-			// See if we've got a camera file to import cameras from
-			char szFullName[512];
-			V_snprintf(szFullName,sizeof(szFullName), "maps/%s.txt", STRING( gpGlobals->mapname ));
-			KeyValues *pkvMapCameras = new KeyValues( "MapCameras" );
-			if ( pkvMapCameras->LoadFromFile( filesystem, szFullName, "MOD" ) )
-			{
-				Warning( "Devshots: Loading point_devshot_camera positions from %s. \n", szFullName );
-
-				// Get each camera, and add it to our list
-				KeyValues *pkvCamera = pkvMapCameras->GetFirstSubKey();
-				while ( pkvCamera )
-				{
-					// Get camera name
-					const char *pCameraName = pkvCamera->GetName();
-
-					// Make a camera, and move it to the position specified
-					CPointDevShotCamera	*pCamera = (CPointDevShotCamera*)CreateEntityByName( "point_devshot_camera" );
-					contract_assert( pCamera );
-					pCamera->KeyValue( "cameraname", pCameraName );
-					pCamera->KeyValue( "origin", pkvCamera->GetString( "origin", "0 0 0" ) );
-					pCamera->KeyValue( "angles", pkvCamera->GetString( "angles", "0 0 0" ) );
-					pCamera->KeyValue( "FOV", pkvCamera->GetString( "FOV", "75" ) );
-					DispatchSpawn( pCamera );
-					pCamera->Activate();
-
-					// Move to next camera
-					pkvCamera = pkvCamera->GetNextKey();
-				}
-			}
-
-			if ( !g_iDevShotCameraCount )
-			{
-				Warning( "Devshots: No point_devshot_camera in %s. Moving to next map.\n", STRING( gpGlobals->mapname ) );
-
-				CBasePlayer *pPlayer = UTIL_GetLocalPlayerOrListenServerHost();
-				if ( pPlayer )
-				{
-					engine->ClientCommand( pPlayer->edict(), "devshots_nextmap" );
-					m_bIssuedNextMapCommand = true;
-					return;
-				}
-			}
-		}
-	}
-
-private:
-	bool	m_bIssuedNextMapCommand;
-	bool	m_bParsedMapFile;
-};
 
 CDevShotSystem	DevShotSystem( "CDevShotSystem" );
 
@@ -869,27 +750,6 @@ static constexpr auto SF_TELEPORT_TO_SPAWN_POS = 0x00000001;
 //-----------------------------------------------------------------------------
 // Purpose: 
 //-----------------------------------------------------------------------------
-class CPointPlayerMoveConstraint : public CBaseEntity
-{
-	DECLARE_CLASS( CPointPlayerMoveConstraint, CBaseEntity );
-public:
-	DECLARE_DATADESC();
-
-	int		UpdateTransmitState_Impl( void );
-	void	Activate_Impl( void );
-	void	ConstraintThink( void );
-
-	[[= ks::reflect::Input{ .name = "TurnOn", .type = FIELD_VOID } ]] void	InputTurnOn( inputdata_t &inputdata );
-	[[= ks::reflect::Input{ .name = "TurnOff", .type = FIELD_VOID } ]] void	InputTurnOff( inputdata_t &inputdata );
-
-private:
-	[[= ks::reflect::Key{ .name = "radius" } ]] float				m_flRadius;	
-	[[= ks::reflect::Key{ .name = "width" } ]] float				m_flConstraintWidth;
-	[[= ks::reflect::Key{ .name = "speedfactor" } ]] float				m_flSpeedFactor;
-	float				m_flRadiusSquared;	
-	std::vector< EHANDLE >	m_hConstrainedPlayers;
-	[[= ks::reflect::Key{ .name = "OnConstraintBroken" } ]] COutputEvent		m_OnConstraintBroken;
-};
 
 LINK_ENTITY_TO_CLASS( point_playermoveconstraint, CPointPlayerMoveConstraint );
 
@@ -1052,10 +912,10 @@ void CPoseController::BuildPropList( void )
 
 	while ( pEnt && iPropNum < MAX_POSE_CONTROLLED_PROPS )
 	{
-		CBaseAnimating *pProp = dynamic_cast<CBaseAnimating*>( pEnt );
+		CBaseAnimating *pProp = entity_cast<CBaseAnimating>( pEnt );
 		if ( pProp )
 		{
-			CDynamicProp *pDynamicProp = dynamic_cast<CDynamicProp*>( pProp );
+			CDynamicProp *pDynamicProp = entity_cast<CDynamicProp>( pProp );
 			if ( pDynamicProp )
 				pDynamicProp->PropSetSequence( 0 );
 
@@ -1091,7 +951,7 @@ void CPoseController::BuildPoseIndexList( void )
 {
 	for ( int iPropNum = 0; iPropNum < MAX_POSE_CONTROLLED_PROPS; ++iPropNum )
 	{
-		CBaseAnimating *pProp = dynamic_cast<CBaseAnimating*>( m_hProps[ iPropNum ].Get() );
+		CBaseAnimating *pProp = entity_cast<CBaseAnimating>( m_hProps[ iPropNum ].Get() );
 
 		if ( pProp )
 		{
@@ -1275,7 +1135,7 @@ void CPoseController::SetCurrentPose( float fCurrentPoseValue )
 	for ( int iPropNum = 0; iPropNum < MAX_POSE_CONTROLLED_PROPS; ++iPropNum )
 	{
 		// Control each model's pose parameter
-		CBaseAnimating *pProp = dynamic_cast<CBaseAnimating*>( m_hProps[ iPropNum ].Get() );
+		CBaseAnimating *pProp = entity_cast<CBaseAnimating>( m_hProps[ iPropNum ].Get() );
 
 		if ( pProp )
 		{
@@ -1300,62 +1160,6 @@ static constexpr auto SF_SPOTLIGHT_NO_DYNAMIC_LIGHT = 0x2;
 //-----------------------------------------------------------------------------
 // Purpose: 
 //-----------------------------------------------------------------------------
-class CPointSpotlight : public CPointEntity
-{
-	DECLARE_CLASS( CPointSpotlight, CPointEntity );
-public:
-	DECLARE_DATADESC();
-
-	CPointSpotlight();
-
-	void	Precache_Impl(void);
-	void	Spawn_Impl(void);
-	void Activate_Impl();
-
-	void OnEntityEvent_Impl( EntityEvent_t event, void *pEventData );
-
-private:
-	public: int 	UpdateTransmitState_Impl();
-	private:
-	void	SpotlightThink(void);
-	void	SpotlightUpdate(void);
-	Vector	SpotlightCurrentPos(void);
-	void	SpotlightCreate(void);
-	void	SpotlightDestroy(void);
-
-	// ------------------------------
-	//  Inputs
-	// ------------------------------
-	[[= ks::reflect::Input{ .name = "LightOn", .type = FIELD_VOID } ]] void InputLightOn( inputdata_t &inputdata );
-	[[= ks::reflect::Input{ .name = "LightOff", .type = FIELD_VOID } ]] void InputLightOff( inputdata_t &inputdata );
-	[[= ks::reflect::Input{ .name = "SetColor", .type = FIELD_COLOR32 } ]] void InputSetColor( inputdata_t &inputdata );
-	[[= ks::reflect::Input{ .name = "ForceUpdate", .type = FIELD_VOID } ]] void InputForceUpdate( inputdata_t &inputdata );
-
-	// Creates the efficient spotlight 
-	void CreateEfficientSpotlight();
-
-	// Computes render info for a spotlight
-	void ComputeRenderInfo();
-
-private:
-	bool	m_bSpotlightOn;
-	bool	m_bEfficientSpotlight;
-	Vector	m_vSpotlightTargetPos;
-	Vector	m_vSpotlightCurrentPos;
-	Vector	m_vSpotlightDir;
-	int		m_nHaloSprite;
-	CHandle<CBeam>			m_hSpotlight;
-	CHandle<CSpotlightEnd>	m_hSpotlightTarget;
-	
-	[[= ks::reflect::Key{ .name = "SpotlightLength" } ]] float	m_flSpotlightMaxLength;
-	float	m_flSpotlightCurLength;
-	[[= ks::reflect::Key{ .name = "SpotlightWidth" } ]] float	m_flSpotlightGoalWidth;
-	[[= ks::reflect::Key{ .name = "HDRColorScale" } ]] float	m_flHDRColorScale;
-
-public:
-	[[= ks::reflect::Key{ .name = "OnLightOn" } ]] COutputEvent m_OnOn;     ///< output fires when turned on
-	[[= ks::reflect::Key{ .name = "OnLightOff" } ]] COutputEvent m_OnOff;    ///< output fires when turned off
-};
 
 IMPLEMENT_REFLECT_DATAMAP( CPointSpotlight )
 
@@ -1928,47 +1732,6 @@ IMPLEMENT_REFLECT_DATAMAP( CPointTemplate )
 //-----------------------------------------------------------------------------
 // Purpose: A simple system to help precache point_template entities ... ywb
 //-----------------------------------------------------------------------------
-class CPointTemplatePrecacher : public CAutoGameSystem
-{
-public:
-
-	CPointTemplatePrecacher( char const *name ) : CAutoGameSystem( name )
-	{
-	}
-
-	void AddToPrecache( CPointTemplate *ent )
-	{
-		m_Ents.push_back( ent );
-	}
-
-	virtual void LevelInitPreEntity()
-	{
-		m_Ents.clear();
-	}
-
-	virtual void Shutdown()
-	{
-		m_Ents.clear();
-	}
-
-	void Precache()
-	{
-		int c = std::ssize( m_Ents );
-		for ( int i = 0 ; i < c; ++i )
-		{
-			CPointTemplate *ent = m_Ents[ i ].Get();
-			if ( ent )
-			{
-				ent->PerformPrecache();
-			}
-		}
-
-		m_Ents.clear();
-	}
-private:
-
-	std::vector< CHandle< CPointTemplate > >	m_Ents;
-};
 
 CPointTemplatePrecacher g_PointTemplatePrecacher( "CPointTemplatePrecacher" );
 
@@ -2389,55 +2152,6 @@ enum
 
 ConVar g_debug_angularsensor( side_registry(), "g_debug_angularsensor", "0", FCVAR_CHEAT );
 
-class CPointAngularVelocitySensor : public CPointEntity
-{
-	DECLARE_CLASS( CPointAngularVelocitySensor, CPointEntity );
-
-public:
-
-	CPointAngularVelocitySensor();
-	void Activate_Impl(void);
-	void Spawn_Impl(void);
-	void Think_Impl(void);
-
-private:
-
-	float SampleAngularVelocity(CBaseEntity *pEntity);
-	int CompareToThreshold(CBaseEntity *pEntity, float flThreshold, bool bFireVelocityOutput);
-	void FireCompareOutput(int nCompareResult, CBaseEntity *pActivator);
-	void DrawDebugLines( void );
-
-	// Input handlers
-	[[= ks::reflect::Input{ .name = "Test", .type = FIELD_VOID } ]] void InputTest( inputdata_t &inputdata );
-	[[= ks::reflect::Input{ .name = "TestWithInterval", .type = FIELD_VOID } ]] void InputTestWithInterval( inputdata_t &inputdata );
-
-	EHANDLE m_hTargetEntity;				// Entity whose angles are being monitored.
-	[[= ks::reflect::Key{ .name = "threshold" } ]] float m_flThreshold;					// The threshold angular velocity that we are looking for.
-	int m_nLastCompareResult;				// The comparison result from our last measurement, expressed as -1, 0, or 1
-	int m_nLastFireResult;					// The last result for which we fire the output.
-	
-	float m_flFireTime;
-	[[= ks::reflect::Key{ .name = "fireinterval" } ]] float m_flFireInterval;
-	float m_flLastAngVelocity;
-	
-	QAngle m_lastOrientation;
-
-	[[= ks::reflect::Key{ .name = "axis" } ]] Vector m_vecAxis;
-	[[= ks::reflect::Key{ .name = "usehelper" } ]] bool m_bUseHelper;
-
-	// Outputs
-	[[= ks::reflect::Key{ .name = "AngularVelocity" } ]] COutputFloat m_AngularVelocity;
-
-	// Compare the target's angular velocity to the threshold velocity and fire the appropriate output.
-	// These outputs are filtered by m_flFireInterval to ignore excessive oscillations.
-	[[= ks::reflect::Key{ .name = "OnLessThan" } ]] COutputEvent m_OnLessThan;
-	[[= ks::reflect::Key{ .name = "OnLessThanOrEqualTo" } ]] COutputEvent m_OnLessThanOrEqualTo;		
-	[[= ks::reflect::Key{ .name = "OnGreaterThan" } ]] COutputEvent m_OnGreaterThan;			
-	[[= ks::reflect::Key{ .name = "OnGreaterThanOrEqualTo" } ]] COutputEvent m_OnGreaterThanOrEqualTo;
-	[[= ks::reflect::Key{ .name = "OnEqualTo" } ]] COutputEvent m_OnEqualTo;
-
-	DECLARE_DATADESC();
-};
 
 LINK_ENTITY_TO_CLASS(point_angularvelocitysensor, CPointAngularVelocitySensor);
 
@@ -2711,33 +2425,6 @@ void CPointAngularVelocitySensor::FireCompareOutput( int nCompareResult, CBaseEn
 //
 // ============================================================================
 
-class CPointVelocitySensor : public CPointEntity
-{
-	DECLARE_CLASS( CPointVelocitySensor, CPointEntity );
-
-public:
-
-	void Spawn_Impl();
-	void Activate_Impl( void );
-	void Think_Impl( void );
-
-private:
-
-	void SampleVelocity( void );
-
-	EHANDLE m_hTargetEntity;				// Entity whose angles are being monitored.
-	[[= ks::reflect::Key{ .name = "axis" } ]] Vector	m_vecAxis;						// Axis along which to measure the speed.
-	[[= ks::reflect::Key{ .name = "enabled" } ]] bool	m_bEnabled;						// Whether we're measuring or not
-
-	// Outputs
-	float m_fPrevVelocity; // stores velocity from last frame, so we only write the output if it has changed
-	[[= ks::reflect::Key{ .name = "Velocity" } ]] COutputFloat m_Velocity;
-
-	[[= ks::reflect::Input{ .name = "Enable", .type = FIELD_VOID } ]] void	InputEnable( inputdata_t &inputdata );
-	[[= ks::reflect::Input{ .name = "Disable", .type = FIELD_VOID } ]] void	InputDisable( inputdata_t &inputdata );
-
-	DECLARE_DATADESC();
-};
 
 LINK_ENTITY_TO_CLASS( point_velocitysensor, CPointVelocitySensor );
 
@@ -2855,52 +2542,6 @@ using namespace ::ks::reflect;
 
 static constexpr auto SF_USE_TARGET_FACING = (1<<0); // Use the target entity's direction instead of position
 
-class CPointAngleSensor : public CPointEntity
-{
-	DECLARE_CLASS(CPointAngleSensor, CPointEntity);
-public:
-
-	using BaseClass::KeyValue_Impl;
-	bool KeyValue_Impl(const char *szKeyName, const char *szValue);
-	void Activate_Impl(void);
-	void Spawn_Impl(void);
-	void Think_Impl(void);
-
-	int DrawDebugTextOverlays_Impl(void);
-
-protected:
-
-	void Enable();
-	void Disable();
-
-	// Input handlers
-	[[= ks::reflect::Input{ .name = "Enable", .type = FIELD_VOID } ]] void InputEnable(inputdata_t &inputdata);
-	[[= ks::reflect::Input{ .name = "Disable", .type = FIELD_VOID } ]] void InputDisable(inputdata_t &inputdata);
-	[[= ks::reflect::Input{ .name = "Toggle", .type = FIELD_VOID } ]] void InputToggle(inputdata_t &inputdata);
-	[[= ks::reflect::Input{ .name = "Test", .type = FIELD_VOID } ]] void InputTest(inputdata_t &inputdata);
-	[[= ks::reflect::Input{ .name = "SetTargetEntity", .type = FIELD_STRING } ]] void InputSetTargetEntity(inputdata_t &inputdata);
-
-	bool IsFacingWithinTolerance(CBaseEntity *pEntity, CBaseEntity *pTarget, float flTolerance, float *pflDot = nullptr);
-
-	[[= ks::reflect::Key{ .name = "StartDisabled" } ]] bool m_bDisabled;				// When disabled, we do not think or fire outputs.
-	[[= ks::reflect::Key{ .name = "lookatname" } ]] string_t m_nLookAtName;			// Name of the entity that the target must point at to fire the OnTrue output.
-
-	EHANDLE m_hTargetEntity;		// Entity whose angles are being monitored.
-	EHANDLE m_hLookAtEntity;		// Entity that the target must look at to fire the OnTrue output.
-
-	[[= ks::reflect::Key{ .name = "duration" } ]] float m_flDuration;				// Time in seconds for which the entity must point at the target.
-	float m_flDotTolerance;			// Degrees of error allowed to satisfy the condition, expressed as a dot product.
-	float m_flFacingTime;			// The time at which the target entity pointed at the lookat entity.
-	bool m_bFired;					// Latches the output so it only fires once per true.
-
-	// Outputs
-	[[= ks::reflect::Key{ .name = "OnFacingLookat" } ]] COutputEvent	m_OnFacingLookat;		// Fired when the target points at the lookat entity.
-	[[= ks::reflect::Key{ .name = "OnNotFacingLookat" } ]] COutputEvent	m_OnNotFacingLookat;	// Fired in response to a Test input if the target is not looking at the lookat entity.
-	[[= ks::reflect::Key{ .name = "TargetDir" } ]] COutputVector	m_TargetDir;
-	[[= ks::reflect::Key{ .name = "FacingPercentage" } ]] COutputFloat	m_FacingPercentage;	// Normalize value representing how close the entity is to facing directly at the target
-
-	DECLARE_DATADESC();
-};
 
 LINK_ENTITY_TO_CLASS(point_anglesensor, CPointAngleSensor);
 
@@ -3192,36 +2833,6 @@ int CPointAngleSensor::DrawDebugTextOverlays_Impl(void)
 
 static constexpr auto SF_PROXIMITY_TEST_AGAINST_AXIS = (1<<0);
 
-class CPointProximitySensor : public CPointEntity
-{
-	DECLARE_CLASS( CPointProximitySensor, CPointEntity );
-
-public:
-
-	void Activate_Impl( void );
-
-protected:
-
-	public: void Think_Impl( void );
-	protected:
-	void Enable( void );
-	void Disable( void );
-
-	// Input handlers
-	[[= ks::reflect::Input{ .name = "Enable", .type = FIELD_VOID } ]] void InputEnable(inputdata_t &inputdata);
-	[[= ks::reflect::Input{ .name = "Disable", .type = FIELD_VOID } ]] void InputDisable(inputdata_t &inputdata);
-	[[= ks::reflect::Input{ .name = "Toggle", .type = FIELD_VOID } ]] void InputToggle(inputdata_t &inputdata);
-	[[= ks::reflect::Input{ .name = "SetTargetEntity", .type = FIELD_STRING } ]] void InputSetTargetEntity(inputdata_t &inputdata);
-
-private:
-
-	[[= ks::reflect::Key{ .name = "StartDisabled" } ]] bool	m_bDisabled;			// When disabled, we do not think or fire outputs.
-	EHANDLE m_hTargetEntity;		// Entity whose angles are being monitored.
-
-	[[= ks::reflect::Key{ .name = "Distance" } ]] COutputFloat	m_Distance;
-
-	DECLARE_DATADESC();
-};
 
 LINK_ENTITY_TO_CLASS( point_proximity_sensor, CPointProximitySensor );
 
@@ -3354,30 +2965,6 @@ using namespace ::ks::reflect;
 
 static const int SF_PHURT_START_ON			= 1;
 
-class CPointHurt : public CPointEntity
-{
-	DECLARE_CLASS( CPointHurt, CPointEntity );
-
-public:
-	void	Spawn_Impl( void );
-	void	Precache_Impl( void );
-	void	HurtThink( void );
-
-	// Input handlers
-	[[= ks::reflect::Input{ .name = "TurnOn", .type = FIELD_VOID } ]] void InputTurnOn(inputdata_t &inputdata);
-	[[= ks::reflect::Input{ .name = "TurnOff", .type = FIELD_VOID } ]] void InputTurnOff(inputdata_t &inputdata);
-	[[= ks::reflect::Input{ .name = "Toggle", .type = FIELD_VOID } ]] void InputToggle(inputdata_t &inputdata);
-	[[= ks::reflect::Input{ .name = "Hurt", .type = FIELD_VOID } ]] void InputHurt(inputdata_t &inputdata);
-	
-	DECLARE_DATADESC();
-
-	[[= ks::reflect::Key{ .name = "Damage" } ]] int			m_nDamage;
-	[[= ks::reflect::Key{ .name = "DamageType" } ]] int			m_bitsDamageType;
-	[[= ks::reflect::Key{ .name = "DamageRadius" } ]] float		m_flRadius;
-	[[= ks::reflect::Key{ .name = "DamageDelay" } ]] float		m_flDelay;
-	[[= ks::reflect::Key{ .name = "DamageTarget" } ]] string_t	m_strTarget;
-	EHANDLE		m_pActivator;
-};
 
 IMPLEMENT_REFLECT_DATAMAP( CPointHurt )
 
@@ -3510,31 +3097,6 @@ using namespace ::ks::reflect;
 
 static constexpr auto SF_TELEPORT_INTO_DUCK = 0x00000002; ///< episodic only: player should be ducked after this teleport
 
-class CPointTeleport : public CBaseEntity
-{
-	DECLARE_CLASS( CPointTeleport, CBaseEntity );
-public:
-	void	Activate_Impl( void );
-
-	[[= ks::reflect::Input{ .name = "Teleport", .type = FIELD_VOID } ]] void InputTeleport( inputdata_t &inputdata );
-	[[= ks::reflect::Input{ .name = "TeleportEntity", .type = FIELD_STRING } ]] void InputTeleportEntity( inputdata_t &inputdata );
-	[[= ks::reflect::Input{ .name = "TeleportToCurrentPos", .type = FIELD_VOID } ]] void InputTeleportToCurrentPos( inputdata_t &inputdata );
-
-	int	ObjectCaps_Impl( void )
-	{ 
-		return (BaseClass::ObjectCaps_Impl() & ~FCAP_ACROSS_TRANSITION); 
-	}
-
-private:
-	
-	void	DoTeleport( inputdata_t &inputdata, const Vector &vecOrigin, const QAngle &angRotation, bool bOverrideTarget = false );
-	bool	EntityMayTeleport( CBaseEntity *pTarget );
-
-	Vector m_vSaveOrigin;
-	QAngle m_vSaveAngles;
-
-	DECLARE_DATADESC();
-};
 
 LINK_ENTITY_TO_CLASS( point_teleport, CPointTeleport );
 
@@ -3684,7 +3246,6 @@ IMPLEMENT_REFLECT_DATAMAP( CPostProcessController )
 IMPLEMENT_REFLECT_SERVERCLASS( CPostProcessController, DT_PostProcessController )
 
 CPostProcessController::CPostProcessController()
-:	m_bMaster( false )
 {	
 }
 
@@ -3773,7 +3334,7 @@ void CPostProcessController::InputSetFilmGrainStrength( inputdata_t &inputdata )
 //-----------------------------------------------------------------------------
 // Purpose: Clear out the PostProcess controller.
 //-----------------------------------------------------------------------------
-void CPostProcessSystem::LevelInitPreEntity( void )
+void CPostProcessSystem::LevelInitPreEntity_Impl( void )
 {
 	m_hMasterController = nullptr;
 	ListenForGameEvent( "round_start" );
@@ -3789,7 +3350,7 @@ void CPostProcessSystem::InitMasterController( void )
 
 	do
 	{
-		pPostProcessController = dynamic_cast<CPostProcessController*>( gEntList.FindEntityByClassname( pPostProcessController, "postprocess_controller" ) );
+		pPostProcessController = entity_cast<CPostProcessController>( gEntList.FindEntityByClassname( pPostProcessController, "postprocess_controller" ) );
 		if ( pPostProcessController )
 		{
 			if ( m_hMasterController.Get() == nullptr )
@@ -3819,7 +3380,7 @@ void CPostProcessSystem::FireGameEvent( IGameEvent *pEvent )
 // Purpose: On level load find the master PostProcess controller.  If no controller is 
 //			set as Master, use the first PostProcess controller found.
 //-----------------------------------------------------------------------------
-void CPostProcessSystem::LevelInitPostEntity( void )
+void CPostProcessSystem::LevelInitPostEntity_Impl( void )
 {
 	InitMasterController();
 
@@ -3884,7 +3445,7 @@ static auto s_CacheResource = []( PrecacheResourceType_t nType, const char *pNam
 };
 PrecacheHandler_t g_PrecacheHandler( s_CacheResource );
 
-bool CPrecacheRegister::Init()
+bool CPrecacheRegister::Init_Impl()
 { 
 	return true; 
 }
@@ -3892,15 +3453,15 @@ bool CPrecacheRegister::Init()
 //-----------------------------------------------------------------------------
 // Level startup, shutdown
 //-----------------------------------------------------------------------------
-void CPrecacheRegister::LevelInitPreEntity()
+void CPrecacheRegister::LevelInitPreEntity_Impl()
 {
 	COM_TimestampedLog( "LevelInitPreEntity - PreCache - Start" );
-	g_pPrecacheSystem->Cache( g_PrecacheHandler, GLOBAL, nullptr, true, RESOURCE_LIST_INVALID, false );
+	g_pPrecacheSystem->Cache( g_PrecacheHandler, SERVERGLOBAL, nullptr, true, RESOURCE_LIST_INVALID, false );
 	COM_TimestampedLog( "LevelInitPreEntity - PreCache - Finish" );
 
 }
 
-void CPrecacheRegister::LevelShutdownPostEntity()
+void CPrecacheRegister::LevelShutdownPostEntity_Impl()
 {
 	// FIXME: How to uncache all resources cached during the course of the level?
 	g_pPrecacheSystem->UncacheAll( g_PrecacheHandler );
@@ -4186,11 +3747,11 @@ CPredictedViewModel::~CPredictedViewModel()
 //-----------------------------------------------------------------------------
 // Purpose:  Adds head bob for off hand models
 //-----------------------------------------------------------------------------
-void CPredictedViewModel::AddViewModelBob( CBasePlayer *owner, Vector& eyePosition, QAngle& eyeAngles )
+void CPredictedViewModel::AddViewModelBob_Impl( CBasePlayer *owner, Vector& eyePosition, QAngle& eyeAngles )
 {
 }
 
-void CPredictedViewModel::CalcViewModelLag( Vector& origin, QAngle& angles, QAngle& /*original_angles*/ )
+void CPredictedViewModel::CalcViewModelLag_Impl( Vector& origin, QAngle& angles, QAngle& /*original_angles*/ )
 {
 }
 
@@ -4199,7 +3760,7 @@ void CPredictedViewModel::ApplyViewModelPitchAndDip( CBasePlayer *owner, Vector&
 	//orients and moves weapon to provide visual feedback on weapon accuracy and player motion (like jumping and landing)
 }
 
-void CPredictedViewModel::CalcViewModelView( CBasePlayer *owner, const Vector& eyePosition, const QAngle& eyeAngles )
+void CPredictedViewModel::CalcViewModelView_Impl( CBasePlayer *owner, const Vector& eyePosition, const QAngle& eyeAngles )
 {
 
 	CWeaponCSBase *pWeapon = ( CWeaponCSBase * )GetOwningWeapon();
@@ -4220,30 +3781,6 @@ struct inputdata_t;
 
 using namespace ::ks::reflect;
 
-class CProp_Hallucination : public CBaseAnimating
-{
-	[[= ks::reflect::NetTable{ .name = "DT_Prop_Hallucination" } ]]
-	static constexpr bool ks_class = true;
-
-public:
-	DECLARE_CLASS( CProp_Hallucination, CBaseAnimating );
-	DECLARE_SERVERCLASS();
-	DECLARE_DATADESC();
-
-	CProp_Hallucination( void );
-	void Precache_Impl( void );
-	void Spawn_Impl( void );
-	int DrawDebugTextOverlays_Impl( void );
-	[[= ks::reflect::Input{ .name = "Enable", .type = FIELD_VOID } ]] void InputEnable( inputdata_t &inputdata );
-	[[= ks::reflect::Input{ .name = "Disable", .type = FIELD_VOID } ]] void InputDisable( inputdata_t &inputdata );
-	[[= ks::reflect::Input{ .name = "SetVisibleTime", .type = FIELD_FLOAT } ]] void InputSetVisibleTime( inputdata_t &inputdata );
-	[[= ks::reflect::Input{ .name = "SetRechargeTime", .type = FIELD_FLOAT } ]] void InputSetRechargeTime( inputdata_t &inputdata );
-
-	CNetworkVar( bool, m_bEnabled, [[= ks::reflect::Net{} ]] );
-	[[= ks::reflect::Key{ .name = "EnabledChance" } ]] float m_fStartEnabledChance; //0.0 - 100.0% chance that this hallucination will start enabled
-	CNetworkVar( float, m_fVisibleTime, [[= ks::reflect::Net{ .bits = 32 } ]] [[= ks::reflect::Key{ .name = "VisibleTime" } ]] ); //how long in seconds this hallucination can remain on screen from first sighting
-	CNetworkVar( float, m_fRechargeTime, [[= ks::reflect::Net{ .bits = 32 } ]] [[= ks::reflect::Key{ .name = "RechargeTime" } ]] ); //how long in seconds it takes the hallucination to recharge before becoming visible again. 0 to disable
-};
 
 IMPLEMENT_REFLECT_DATAMAP( CProp_Hallucination )
 
@@ -4318,4 +3855,42 @@ int CProp_Hallucination::DrawDebugTextOverlays_Impl()
 	}
 	
 	return text_offset;
+}
+
+
+CPointBonusMapsAccessor::~CPointBonusMapsAccessor() = default;
+CPointDevShotCamera::~CPointDevShotCamera() = default;
+CPointPlayerMoveConstraint::~CPointPlayerMoveConstraint() = default;
+CPointSpotlight::~CPointSpotlight() = default;
+CPointAngularVelocitySensor::~CPointAngularVelocitySensor() = default;
+CPointVelocitySensor::~CPointVelocitySensor() = default;
+CPointAngleSensor::~CPointAngleSensor() = default;
+CPointProximitySensor::~CPointProximitySensor() = default;
+CPointHurt::~CPointHurt() = default;
+CPointTeleport::~CPointTeleport() = default;
+CProp_Hallucination::~CProp_Hallucination() = default;
+
+CDevShotSystem::~CDevShotSystem() = default;
+CPointTemplatePrecacher::~CPointTemplatePrecacher() = default;
+
+CDevShotSystem::CDevShotSystem( char const *name) : CAutoGameSystemPerFrame( name )
+{
+	m_kind = GameSystemKindIds::kind_of< CDevShotSystem >;
+}
+
+CPointTemplatePrecacher::CPointTemplatePrecacher( char const *name) : CAutoGameSystem( name )
+{
+	m_kind = GameSystemKindIds::kind_of< CPointTemplatePrecacher >;
+}
+
+CPostProcessSystem::CPostProcessSystem( char const *name) : CAutoGameSystem( name )
+{
+	m_kind = GameSystemKindIds::kind_of< CPostProcessSystem >;
+		m_hMasterController = nullptr;
+	
+}
+
+CPrecacheRegister::CPrecacheRegister()
+{
+	m_kind = GameSystemKindIds::kind_of< CPrecacheRegister >;
 }

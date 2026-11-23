@@ -4,13 +4,12 @@
 
 import std;
 import ks.platform;
-import ks.simd;
 import ks.tier1.createinterface;
 
 //-----------------------------------------------------------------------------
 // Purpose: Exports a set of functions for the GameUI interface to interact with the game client
 //-----------------------------------------------------------------------------
-class IGameClientExports : public IBaseInterface
+class IGameClientExports
 {
 public:
 	// ingame voice manipulation

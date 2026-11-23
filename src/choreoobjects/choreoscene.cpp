@@ -11,7 +11,6 @@ import ks.core.vprof;
 import ks.core.wchartypes;
 import ks.math.ssequaternion;
 import ks.platform;
-import ks.simd;
 import ks.tier1.byte_reader;
 import ks.tier1.byte_writer;
 import ks.tier1.convar;
@@ -47,7 +46,7 @@ bool	CChoreoScene::s_bEditingDisabled = false;
 //-----------------------------------------------------------------------------
 CChoreoScene *ChoreoLoadScene( 	
 	char const *filename,
-	IChoreoEventCallback *callback, 
+	IChoreoEventCallback callback, 
 	ISceneTokenProcessor *tokenizer,
 	void ( *pfn ) ( const char *fmt, ... ) )
 {
@@ -110,7 +109,7 @@ void CChoreoScene::choreoprintf( int level, const char *fmt, ... )
 //-----------------------------------------------------------------------------
 // Purpose: 
 //-----------------------------------------------------------------------------
-CChoreoScene::CChoreoScene( IChoreoEventCallback *callback )
+CChoreoScene::CChoreoScene( IChoreoEventCallback callback )
 {
 	Init( callback );
 }
@@ -223,7 +222,7 @@ CChoreoScene& CChoreoScene::operator=( const CChoreoScene& src )
 //-----------------------------------------------------------------------------
 // Purpose: 
 //-----------------------------------------------------------------------------
-void CChoreoScene::Init( IChoreoEventCallback *callback )
+void CChoreoScene::Init( IChoreoEventCallback callback )
 {
 	m_flPrecomputedStopTime = 0.0f;
 	m_pTokenizer			= nullptr;
@@ -306,7 +305,7 @@ bool CChoreoScene::ShouldIgnorePhonemes() const
 // Purpose: 
 // Input  : *callback - 
 //-----------------------------------------------------------------------------
-void CChoreoScene::SetEventCallbackInterface( IChoreoEventCallback *callback )
+void CChoreoScene::SetEventCallbackInterface( IChoreoEventCallback callback )
 {
 	m_pIChoreoEventCallback = callback;
 }
@@ -557,7 +556,7 @@ void CChoreoScene::ParseSceneRamp( ISceneTokenProcessor *tokenizer, CChoreoScene
 	scene->m_SceneRamp.Parse( tokenizer, scene );
 }
 
-void CCurveData::Parse( ISceneTokenProcessor *tokenizer, ICurveDataAccessor *data )
+void CCurveData::Parse( ISceneTokenProcessor *tokenizer, CCurveDataAccessor data )
 {
 	Clear();
 
@@ -3692,7 +3691,7 @@ bool CChoreoScene::HasEventsOfType( CChoreoEvent::EVENTTYPE type ) const
 	return m_bitvecHasEventOfType[type];
 }
 
-// ICurveDataAccessor method
+// CCurveDataAccessor method
 bool CChoreoScene::CurveHasEndTime()
 {
 	return true;

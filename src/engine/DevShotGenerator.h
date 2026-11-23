@@ -3,7 +3,6 @@
 // Copyright (c) 1996-2003 Valve Corporation
 
 import ks.platform;
-import ks.simd;
 #include "filesystem.h"
 import std;
 #include "MapReslistGenerator.h"

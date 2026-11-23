@@ -2,6 +2,7 @@
 // Copyright (c) Valve Corporation
 
 import std;
+import std.compat;
 
 
 
@@ -9,7 +10,6 @@ import ks.core.color;
 import ks.core.logging;
 import ks.math.ssemath;
 import ks.platform;
-import ks.simd;
 import ks.tier1.keyvalues;
 #include "sound.h"
 #include "soundservice.h"
@@ -24,6 +24,7 @@ import ks.tier1.keyvalues;
 
 #include "sos_op.h"
 #include "sos_op_filters.h"
+#include "sos_op_kinds.h"
 #include "icliententity.h"
 
 extern Color OpColor;
@@ -46,7 +47,7 @@ SOS_REGISTER_INPUT_FLOAT( CSosOperatorFloatFilter, m_flInputMaxVel, SO_SINGLE, "
 SOS_END_OPERATOR_CONSTRUCTOR( CSosOperatorFloatFilter, "math_float_filter"  )
 
 
-void CSosOperatorFloatFilter::SetDefaults( void *pVoidMem ) const
+void CSosOperatorFloatFilter::SetDefaults_Impl( void *pVoidMem ) const
 {
 	CSosOperatorFloatFilter_t *pStructMem = (CSosOperatorFloatFilter_t *)pVoidMem;
 
@@ -57,7 +58,7 @@ void CSosOperatorFloatFilter::SetDefaults( void *pVoidMem ) const
 	pStructMem->m_flPrevTime = -1.0;
 }
 
-void CSosOperatorFloatFilter::Execute( void *pVoidMem, channel_t *pChannel, CScratchPad *pScratchPad, CSosOperatorStack *pStack, int nOpIndex ) const
+void CSosOperatorFloatFilter::Execute_Impl( void *pVoidMem, channel_t *pChannel, CScratchPad *pScratchPad, CSosOperatorStack *pStack, int nOpIndex ) const
 {
 #ifndef DEDICATED
 	CSosOperatorFloatFilter_t *pStructMem = (CSosOperatorFloatFilter_t *)pVoidMem;
@@ -104,17 +105,17 @@ void CSosOperatorFloatFilter::Execute( void *pVoidMem, channel_t *pChannel, CScr
 
 
 
-void CSosOperatorFloatFilter::Print( void *pVoidMem, CSosOperatorStack *pStack, int nOpIndex, int nLevel ) const
+void CSosOperatorFloatFilter::Print_Impl( void *pVoidMem, CSosOperatorStack *pStack, int nOpIndex, int nLevel ) const
 {
 //	CSosOperatorFloatFilter_t *pStructMem = (CSosOperatorFloatFilter_t *)pVoidMem;
 	PrintBaseParams( pVoidMem, pStack, nOpIndex, nLevel );
 }
 
-void CSosOperatorFloatFilter::OpHelp( ) const
+void CSosOperatorFloatFilter::OpHelp_Impl( ) const
 {
 }
 
-void CSosOperatorFloatFilter::ParseKV( CSosOperatorStack *pStack, void *pVoidMem, KeyValues *pOpKeys ) const
+void CSosOperatorFloatFilter::ParseKV_Impl( CSosOperatorStack *pStack, void *pVoidMem, KeyValues *pOpKeys ) const
 {
 	CSosOperatorFloatFilter_t *pStructMem = (CSosOperatorFloatFilter_t *)pVoidMem;
 

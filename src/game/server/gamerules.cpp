@@ -3,7 +3,6 @@
 // Copyright (c) Valve Corporation
 
 module;
-#include <math.h>
 #include "eiface.h"
 #include "igameevents.h"
 #include "irecipientfilter.h"
@@ -23,9 +22,6 @@ module;
 #include "studio.h"
 #include "vphysics_interface.h"
 #include "baseentity.h"
-#include "entity_dispatch.h"
-#include "entity_dispatch_list.h"
-#include "entity_kinds_dump.h"
 #include "reflect_datamap.h"
 #include "edict.h"
 #include "filesystem.h"
@@ -35,6 +31,7 @@ module;
 module ks.server;
 
 import std;
+import std.compat;
 import ks.core.basetypes;
 import ks.core.dbg;
 import ks.core.vprof;
@@ -43,7 +40,6 @@ import ks.math.mathlib;
 import ks.math.ssemath;
 import ks.math.vector;
 import ks.platform;
-import ks.simd;
 import ks.tier1.convar;
 import ks.tier1.iconvar;
 import ks.tier1.createinterface;
@@ -51,16 +47,36 @@ import ks.tier1.interfaces;
 import ks.tier1.reflect_wirevar;
 import ks.tier1.registry;
 import ks.tier1.strtools;
-import :vscript;
+import :shared_defs;
+import :vscript_glue;
+import :game_system;
+import :weapon_info;
+import :entity_list;
+import :physics;
+import :animating;
+import :combat_character;
+import :breakable;
+import :props;
+import :triggers;
+import :env;
+import :effects;
+import :logic;
 import :player;
-import :fish;
+import :gamerules;
+import :entity;
+import :flex;
+import :sound;
+import :tempent;
+import :entity_handle;
+import :entity_io;
+import :brush;
+import :nav;
 import :sharedvar;
-import :baseentity;
-import :nav_4;
-import :entity_2;
+import :reflect_fields;
+import :phys_objects;
 import ks.game.shareddefs;
 import :cstrike15.bot.bot;
-import :entityutil;
+import :functors;
 import ks.game.gamemovement;
 import ks.game.mapentities_shared;
 import ks.tier1.keyvalues;
@@ -68,8 +84,6 @@ import ks.math.polyhedron;
 import ks.tier1.map_ops;
 import ks.core.random;
 import ks.tier1.vector_ops;
-import :entity_dispatch;
-import :entity_kind;
 import ks.core.memalloc;
 import ks.core.platform;
 import ks.core.scratcharena;
@@ -82,6 +96,9 @@ import ks.tier1.uniqueid;
 import ks.core.tslist;
 import ks.core.time;
 import ks.tier1.icvar;
+import :gamerules_ents;
+import :entity_kinds;
+import :gamesystem_kinds;
 
 class CAmmoDef;
 class CBaseCombatCharacter;
@@ -168,8 +185,9 @@ extern bool	g_fGameOver;
 //-----------------------------------------------------------------------------
 CGameRules::CGameRules() : CAutoGameSystemPerFrame( "CGameRules" )
 {
+	m_kind = GameSystemKinds::kind_of< CGameRules >;
+	// g_pGameRules is published by CGameRulesRegister::Create once the most derived constructor is done.
 	contract_assert( !g_pGameRules );
-	g_pGameRules = this;
 
 	GetVoiceGameMgr()->Init( g_pVoiceGameMgrHelper, gpGlobals->maxClients );
 	ClearMultiDamage();
@@ -178,7 +196,7 @@ CGameRules::CGameRules() : CAutoGameSystemPerFrame( "CGameRules" )
 //-----------------------------------------------------------------------------
 // Precache game-specific resources
 //-----------------------------------------------------------------------------
-void CGameRules::Precache( void ) 
+void CGameRules::Precache_Impl( void ) 
 {
 	// Used by particle property
 	PrecacheEffect( "ParticleEffect" );
@@ -228,7 +246,7 @@ bool CGameRules::CanHaveAmmo( CBaseCombatCharacter *pPlayer, const char *szName 
 
 //=========================================================
 //=========================================================
-CBaseEntity *CGameRules::GetPlayerSpawnSpot( CBasePlayer *pPlayer )
+CBaseEntity *CGameRules::GetPlayerSpawnSpot_Impl( CBasePlayer *pPlayer )
 {
 	CBaseEntity *pSpawnSpot = pPlayer->EntSelectSpawnPoint();
 	contract_assert( pSpawnSpot );
@@ -247,7 +265,7 @@ CBaseEntity *CGameRules::GetPlayerSpawnSpot( CBasePlayer *pPlayer )
 }
 
 // checks if the spot is clear of players
-bool CGameRules::IsSpawnPointValid( CBaseEntity *pSpot, CBasePlayer *pPlayer  )
+bool CGameRules::IsSpawnPointValid_Impl( CBaseEntity *pSpot, CBasePlayer *pPlayer  )
 {
 	CBaseEntity *ent = nullptr;
 
@@ -268,7 +286,7 @@ bool CGameRules::IsSpawnPointValid( CBaseEntity *pSpot, CBasePlayer *pPlayer  )
 
 //=========================================================
 //=========================================================
-bool CGameRules::CanHavePlayerItem( CBasePlayer *pPlayer, CBaseCombatWeapon *pWeapon )
+bool CGameRules::CanHavePlayerItem_Impl( CBasePlayer *pPlayer, CBaseCombatWeapon *pWeapon )
 {
 /*
 	if ( pWeapon->m_pszAmmo1 )
@@ -299,7 +317,7 @@ bool CGameRules::CanHavePlayerItem( CBasePlayer *pPlayer, CBaseCombatWeapon *pWe
 //=========================================================
 // load the SkillData struct with the proper values based on the skill level.
 //=========================================================
-void CGameRules::RefreshSkillData ( bool forceUpdate )
+void CGameRules::RefreshSkillData_Impl ( bool forceUpdate )
 {
 	if ( !forceUpdate )
 	{
@@ -346,7 +364,7 @@ bool IsExplosionTraceBlocked( trace_t *ptr )
 // Default implementation of radius damage
 //-----------------------------------------------------------------------------
 static constexpr auto ROBUST_RADIUS_PROBE_DIST = 16.0f; // If a solid surface blocks the explosion, this is how far to creep along the surface looking for another way to the target
-void CGameRules::RadiusDamage( const CTakeDamageInfo &info, const Vector &vecSrcIn, float flRadius, int iClassIgnore, CBaseEntity *pEntityIgnore )
+void CGameRules::RadiusDamage_Impl( const CTakeDamageInfo &info, const Vector &vecSrcIn, float flRadius, int iClassIgnore, CBaseEntity *pEntityIgnore )
 {
 	const int MASK_RADIUS_DAMAGE = MASK_SHOT&(~CONTENTS_HITBOX);
 	CBaseEntity *pEntity = nullptr;
@@ -564,7 +582,7 @@ void CGameRules::RadiusDamage( const CTakeDamageInfo &info, const Vector &vecSrc
 	}
 }
 
-bool CGameRules::ClientCommand( CBaseEntity *pEdict, const CCommand &args )
+bool CGameRules::ClientCommand_Impl( CBaseEntity *pEdict, const CCommand &args )
 {
 	if( pEdict->IsPlayer() )
 	{
@@ -575,7 +593,7 @@ bool CGameRules::ClientCommand( CBaseEntity *pEdict, const CCommand &args )
 	return false;
 }
 
-void CGameRules::FrameUpdatePostEntityThink()
+void CGameRules::FrameUpdatePostEntityThink_Impl()
 {
 	CVProfScope _( "CGameRules::FrameUpdatePostEntityThink", 1, VPROF_BUDGETGROUP_OTHER_UNACCOUNTED, false, 0 );
 	Think();
@@ -584,7 +602,7 @@ void CGameRules::FrameUpdatePostEntityThink()
 // Hook into the convar from the engine
 ConVar skill( side_registry(), "skill", "1", FCVAR_ARCHIVE );
 
-void CGameRules::Think()
+void CGameRules::Think_Impl()
 {
 	GetVoiceGameMgr()->Update( gpGlobals->frametime );
 
@@ -594,7 +612,7 @@ void CGameRules::Think()
 //-----------------------------------------------------------------------------
 // Purpose: Called at the end of GameFrame (i.e. after all game logic has run this frame)
 //-----------------------------------------------------------------------------
-void CGameRules::EndGameFrame( void )
+void CGameRules::EndGameFrame_Impl( void )
 {
 	// If you hit this assert, it means something called AddMultiDamage() and didn't ApplyMultiDamage().
 	// The g_MultiDamage.m_hAttacker & g_MultiDamage.m_hInflictor should give help you figure out the culprit.
@@ -619,7 +637,7 @@ float CGameRules::WeaponTraceEntity( CBaseEntity *pEntity, const Vector &vecStar
 	return 1.0f;
 }
 
-void CGameRules::CreateStandardEntities()
+void CGameRules::CreateStandardEntities_Impl()
 {
 	g_pPlayerResource = (CPlayerResource*)CBaseEntity::Create( "player_manager", vec3_origin, vec3_angle );
 	g_pPlayerResource->AddEFlags( EFL_KEEP_ON_RECREATE_ENTITIES );
@@ -653,24 +671,24 @@ CGameRules::~CGameRules()
 	g_pGameRules = nullptr;
 }
 
-bool CGameRules::Init()
+bool CGameRules::Init_Impl()
 {
 	RefreshSkillData( true );
 
 	return true;
 }
 
-bool CGameRules::SwitchToNextBestWeapon( CBaseCombatCharacter *pPlayer, CBaseCombatWeapon *pCurrentWeapon )
+bool CGameRules::SwitchToNextBestWeapon_Impl( CBaseCombatCharacter *pPlayer, CBaseCombatWeapon *pCurrentWeapon )
 {
 	return false;
 }
 
-CBaseCombatWeapon *CGameRules::GetNextBestWeapon( CBaseCombatCharacter *pPlayer, CBaseCombatWeapon *pCurrentWeapon )
+CBaseCombatWeapon *CGameRules::GetNextBestWeapon_Impl( CBaseCombatCharacter *pPlayer, CBaseCombatWeapon *pCurrentWeapon )
 {
 	return nullptr;
 }
 
-bool CGameRules::ShouldCollide( int collisionGroup0, int collisionGroup1 )
+bool CGameRules::ShouldCollide_Impl( int collisionGroup0, int collisionGroup1 )
 {
 	if ( collisionGroup0 > collisionGroup1 )
 	{
@@ -782,7 +800,7 @@ bool CGameRules::ShouldCollide( int collisionGroup0, int collisionGroup1 )
 	return true;
 }
 
-const CViewVectors* CGameRules::GetViewVectors() const
+const CViewVectors* CGameRules::GetViewVectors_Impl() const
 {
 	return &g_DefaultViewVectors;
 }
@@ -812,7 +830,7 @@ float CGameRules::GetAmmoDamage( CBaseEntity *pAttacker, CBaseEntity *pVictim, i
 	return flDamage;
 }
 
-const char *CGameRules::GetChatPrefix( bool bTeamOnly, CBasePlayer *pPlayer )
+const char *CGameRules::GetChatPrefix_Impl( bool bTeamOnly, CBasePlayer *pPlayer )
 {
 	if ( pPlayer && pPlayer->IsAlive() == false )
 	{
@@ -825,7 +843,7 @@ const char *CGameRules::GetChatPrefix( bool bTeamOnly, CBasePlayer *pPlayer )
 	return "";
 }
 
-void CGameRules::ClientSettingsChanged( CBasePlayer *pPlayer )
+void CGameRules::ClientSettingsChanged_Impl( CBasePlayer *pPlayer )
 {
 	const char *pszName = engine->GetClientConVarValue( pPlayer->entindex(), "name" );
 
@@ -930,8 +948,7 @@ inline constexpr const char *GAMERULES_STRINGTABLE_NAME = "GameRulesCreation";
 	void CreateGameRulesObject( const char *pClassName )
 	{
 		// Delete the old game rules object.
-		delete g_pGameRules;
-		g_pGameRules = nullptr;
+		DestroyGameRules();
 
 		// Create a new game rules object.
 		CGameRulesRegister *pReg = CGameRulesRegister::FindByName( pClassName );
@@ -961,76 +978,6 @@ using namespace ::ks::reflect;
 //-----------------------------------------------------------------------------
 // Purpose: The actual storage for pooled per-level strings
 //-----------------------------------------------------------------------------
-class CGameStringPool : public CBaseGameSystem
-{
-	virtual char const *Name() { return "CGameStringPool"; }
-
-	virtual void LevelShutdownPostEntity() 
-	{
-		FreeAll();
-		PurgeDeferredDeleteList();
-		CGameString::IncrementSerialNumber();
-	}
-
-public:
-	// Case-insensitive; keeps the first spelling. string_t holds the returned pointer, which a node set keeps stable.
-	const char *Allocate( const char *pszValue )
-	{
-		auto it = m_Strings.find( std::string_view( pszValue ) );
-		if ( it == m_Strings.end() )
-			it = m_Strings.emplace( pszValue ).first;
-		return it->c_str();
-	}
-
-	const char *Find( const char *pszValue )
-	{
-		if ( !pszValue )
-			return nullptr;
-		auto it = m_Strings.find( std::string_view( pszValue ) );
-		return it == m_Strings.end() ? nullptr : it->c_str();
-	}
-
-	void FreeAll()
-	{
-		m_Strings.clear();
-	}
-
-	void PurgeDeferredDeleteList()
-	{
-		m_DeferredDeleteList.clear(); m_DeferredDeleteList.shrink_to_fit();
-	}
-
-	void Dump( void )
-	{
-		std::vector< const char * > sorted;
-		for ( const std::string &s : m_Strings )
-			sorted.push_back( s.c_str() );
-		std::sort( sorted.begin(), sorted.end(), ks::cstr_iless() );
-		for ( int i = 0; i < std::ssize( sorted ); i++ )
-		{
-			DevMsg( "  %d (0x%p) : %s\n", i, sorted[i], sorted[i] );
-		}
-		DevMsg( "\n" );
-		DevMsg( "Size:  %d items\n", (int)m_Strings.size() );
-	}
-
-	// Existing string_t's may still point at the string, so it stays allocated until level shutdown.
-	void Remove( const char *pszValue )
-	{
-		if ( !pszValue )
-			return;
-		auto it = m_Strings.find( std::string_view( pszValue ) );
-		if ( it != m_Strings.end() )
-		{
-			m_DeferredDeleteList.push_back( m_Strings.extract( it ) );
-		}
-	}
-
-private:
-	using StringSet_t = std::unordered_set< std::string, ks::ihash, ks::iequal >;
-	StringSet_t m_Strings;
-	std::vector< StringSet_t::node_type > m_DeferredDeleteList;
-};
 
 static CGameStringPool g_GameStringPool;
 
@@ -1064,7 +1011,6 @@ void RemovePooledString( const char *pszValue )
 
 int CGameString::gm_iSerialNumber = 1;
 
-#if !defined(CLIENT_DLL) && !defined( GC )
 //------------------------------------------------------------------------------
 // Purpose: 
 //------------------------------------------------------------------------------
@@ -1076,7 +1022,6 @@ void CC_DumpGameStringTable( void )
 	g_GameStringPool.Dump();
 }
 static ConCommand dumpgamestringtable(side_registry(), "dumpgamestringtable", CC_DumpGameStringTable, "Dump the contents of the game string table to the console.", FCVAR_CHEAT);
-#endif
 
 CGameString::~CGameString()
 {
@@ -1178,41 +1123,10 @@ using namespace ::ks::reflect;
 //=========================================================
 //=========================================================
 class CGameWeaponManager;
-static std::vector< CGameWeaponManager * > g_Managers;
+std::vector< CGameWeaponManager * > g_Managers;
 
 //=========================================================
 //=========================================================
-class CGameWeaponManager : public CBaseEntity
-{
-	DECLARE_CLASS( CGameWeaponManager, CBaseEntity );
-	DECLARE_DATADESC();
-
-public:
-	void Spawn_Impl();
-	CGameWeaponManager()
-	{
-		m_flAmmoMod = 1.0f;
-		m_bExpectingWeapon = false;
-		g_Managers.push_back( this );
-	}
-
-	~CGameWeaponManager()
-	{
-		ks::erase_first( g_Managers, this );
-	}
-
-	void Think_Impl();
-	[[= ks::reflect::Input{ .name = "SetMaxPieces", .type = FIELD_INTEGER } ]] void InputSetMaxPieces( inputdata_t &inputdata );
-	[[= ks::reflect::Input{ .name = "SetAmmoModifier", .type = FIELD_FLOAT } ]] void InputSetAmmoModifier( inputdata_t &inputdata );
-
-	[[= ks::reflect::Key{ .name = "weaponname" } ]] string_t	m_iszWeaponName;
-	[[= ks::reflect::Key{ .name = "maxpieces" } ]] int			m_iMaxPieces;
-	[[= ks::reflect::Key{ .name = "ammomod" } ]] float		m_flAmmoMod;
-	bool		m_bExpectingWeapon;
-
-	std::vector< EHANDLE > m_ManagedNonWeapons;
-
-};
 
 IMPLEMENT_REFLECT_DATAMAP( CGameWeaponManager )
 
@@ -1755,7 +1669,7 @@ void CGib::WaitTillLand ( void )
 
 		if ( GetSprite() )
 		{
-			CSprite *pSprite = dynamic_cast<CSprite*>( GetSprite() );
+			CSprite *pSprite = entity_cast<CSprite>( GetSprite() );
 
 			if ( pSprite )
 			{
@@ -1769,7 +1683,7 @@ void CGib::WaitTillLand ( void )
 
 		if ( GetFlame() )
 		{
-			CEntityFlame *pFlame = dynamic_cast< CEntityFlame*>( GetFlame() );
+			CEntityFlame *pFlame = entity_cast<CEntityFlame>( GetFlame() );
 
 			if ( pFlame )
 			{
@@ -1822,7 +1736,7 @@ void CGib::DieThink ( void )
 {
 	if ( GetSprite() )
 	{
-		CSprite *pSprite = dynamic_cast<CSprite*>( GetSprite() );
+		CSprite *pSprite = entity_cast<CSprite>( GetSprite() );
 
 		if ( pSprite )
 		{
@@ -1832,7 +1746,7 @@ void CGib::DieThink ( void )
 
 	if ( GetFlame() )
 	{
-		CEntityFlame *pFlame = dynamic_cast< CEntityFlame*>( GetFlame() );
+		CEntityFlame *pFlame = entity_cast<CEntityFlame>( GetFlame() );
 
 		if ( pFlame )
 		{
@@ -1876,7 +1790,7 @@ void CGib::SetPhysicsAttacker( CBasePlayer *pEntity, float flTime )
 //-----------------------------------------------------------------------------
 // Purpose: Keep track of physgun influence
 //-----------------------------------------------------------------------------
-void CGib::OnPhysGunPickup( CBasePlayer *pPhysGunUser, PhysGunPickup_t reason )
+void CGib::OnPhysGunPickup_Impl( CBasePlayer *pPhysGunUser, PhysGunPickup_t reason )
 {
 	SetPhysicsAttacker( pPhysGunUser, gpGlobals->curtime );
 }
@@ -1884,7 +1798,7 @@ void CGib::OnPhysGunPickup( CBasePlayer *pPhysGunUser, PhysGunPickup_t reason )
 //-----------------------------------------------------------------------------
 // Purpose: 
 //-----------------------------------------------------------------------------
-void CGib::OnPhysGunDrop( CBasePlayer *pPhysGunUser, PhysGunDrop_t Reason )
+void CGib::OnPhysGunDrop_Impl( CBasePlayer *pPhysGunUser, PhysGunDrop_t Reason )
 {
 	SetPhysicsAttacker( pPhysGunUser, gpGlobals->curtime );
 }
@@ -2319,6 +2233,7 @@ void CGlobalEvent::ClearDirty( )
 
 CGlobalEventLog::CGlobalEventLog( )
 {
+	m_kind = GameSystemKindIds::kind_of< CGlobalEventLog >;
 	m_nNextID = 1;
 }
 
@@ -2415,12 +2330,12 @@ void CGlobalEventLog::SendUpdate( )
 	m_TempEvents.clear(); m_TempEvents.shrink_to_fit();
 }
 
-void CGlobalEventLog::PostInit( )
+void CGlobalEventLog::PostInit_Impl( )
 {
 	m_pGlobalEvents[ GLOBAL_EVENT_NPCS ] = CreateEvent( "NPCs", true );
 }
 
-void CGlobalEventLog::FrameUpdatePostEntityThink( )
+void CGlobalEventLog::FrameUpdatePostEntityThink_Impl( )
 {
 	SendUpdate();
 }
@@ -2444,147 +2359,7 @@ bool			g_fGameOver = false;
 
 using namespace ::ks::reflect;
 
-struct globalentity_t
-{
-	DECLARE_SIMPLE_DATADESC();
 
-	// Views into CGlobalState::m_nameList.
-	std::string_view	name;
-	std::string_view	levelName;
-	GLOBALESTATE	state;
-	int				counter;
-};
-
-class CGlobalState : public CAutoGameSystem
-{
-public:
-	CGlobalState( char const *name ) : CAutoGameSystem( name ), m_disableStateUpdates(false)
-	{
-	}
-
-	// IGameSystem
-	virtual void LevelShutdownPreEntity() 
-	{
-		// don't allow state updates during shutdowns
-		contract_assert( !m_disableStateUpdates );
-		m_disableStateUpdates = true;
-	}
-	
-	virtual void LevelShutdownPostEntity() 
-	{
-		contract_assert( m_disableStateUpdates );
-		m_disableStateUpdates = false;
-	}
-
-	void EnableStateUpdates( bool bEnable )
-	{
-		m_disableStateUpdates = !bEnable;
-	}
-
-	void SetState( int globalIndex, GLOBALESTATE state )
-	{
-		if ( m_disableStateUpdates || !ks::is_valid_index( m_list, globalIndex ) )
-			return;
-		m_list[globalIndex].state = state;
-	}
-
-	GLOBALESTATE GetState( int globalIndex )
-	{
-		if ( !ks::is_valid_index( m_list, globalIndex ) )
-			return GLOBAL_OFF;
-		return m_list[globalIndex].state;
-	}
-
-	void SetCounter( int globalIndex, int counter )
-	{
-		if ( m_disableStateUpdates || !ks::is_valid_index( m_list, globalIndex ) )
-			return;
-		m_list[globalIndex].counter = counter;
-	}
-
-	int AddToCounter( int globalIndex, int delta )
-	{
-		if ( m_disableStateUpdates || !ks::is_valid_index( m_list, globalIndex ) )
-			return 0;
-		return ( m_list[globalIndex].counter += delta );
-	}
-
-	int GetCounter( int globalIndex )
-	{
-		if ( !ks::is_valid_index( m_list, globalIndex ) )
-			return 0;
-		return m_list[globalIndex].counter;
-	}
-
-	void SetMap( int globalIndex, string_t mapname )
-	{
-		if ( !ks::is_valid_index( m_list, globalIndex ) )
-			return;
-		m_list[globalIndex].levelName = m_nameList.intern( STRING(mapname) );
-	}
-
-	const char *GetMap( int globalIndex )
-	{
-		if ( !ks::is_valid_index( m_list, globalIndex ) )
-			return nullptr;
-		return m_list[globalIndex].levelName.data();
-	}
-
-	const char *GetName( int globalIndex )
-	{
-		if ( !ks::is_valid_index( m_list, globalIndex ) )
-			return nullptr;
-		return m_list[globalIndex].name.data();
-	}
-
-	int GetIndex( const char *pGlobalname )
-	{
-		std::string_view symName = m_nameList.find( pGlobalname );
-
-		if ( symName.data() )
-		{
-			for ( int i = std::ssize( m_list ) - 1; i >= 0; --i )
-			{
-				// Same pool, so identity is equality.
-				if ( m_list[i].name.data() == symName.data() )
-					return i;
-			}
-		}
-
-		return -1;
-	}
-
-	int AddEntity( const char *pGlobalname, const char *pMapName, GLOBALESTATE state )
-	{
-		globalentity_t entity;
-		entity.name = m_nameList.intern( pGlobalname );
-		entity.levelName = m_nameList.intern( pMapName );
-		entity.state = state;
-
-		int index = GetIndex( entity.name.data() );
-		if ( index >= 0 )
-			return index;
-		m_list.push_back( entity ); return (int)std::ssize( m_list ) - 1;
-	}
-
-	int GetNumGlobals( void )
-	{
-		return std::ssize( m_list );
-	}
-
-	void			Reset( void );
-	DECLARE_SIMPLE_DATADESC();
-
-//#ifdef _DEBUG
-	void			DumpGlobals( void );
-//#endif
-
-public:
-	ks::intern_pool	m_nameList;
-private:
-	bool			m_disableStateUpdates;
-	std::vector< globalentity_t > m_list;
-};
 
 static CGlobalState gGlobalState( "CGlobalState" );
 
@@ -2746,44 +2521,6 @@ using namespace ::ks::reflect;
 
 static constexpr auto FGUNTARGET_START_ON = 0x0001;
 
-class CGunTarget : public CBaseToggle
-{
-	DECLARE_CLASS( CGunTarget, CBaseToggle );
-
-public:
-
-	void Spawn_Impl( void );
-	void Activate_Impl( void );
-	bool CreateVPhysics_Impl( void );
-
-	int BloodColor_Impl( void ) { return DONT_BLEED; }
-
-	Class_T Classify_Impl( void ) { return CLASS_NONE; }
-	int OnTakeDamage_Impl( const CTakeDamageInfo &info );
-	Vector BodyTarget_Impl( const Vector &posSrc, bool bNoisy = true ) { return GetAbsOrigin(); }
-
-	// Input handlers
-	[[= ks::reflect::Input{ .name = "Start", .type = FIELD_VOID } ]] void InputStart( inputdata_t &inputdata );
-	[[= ks::reflect::Input{ .name = "Stop", .type = FIELD_VOID } ]] void InputStop( inputdata_t &inputdata );
-	[[= ks::reflect::Input{ .name = "Toggle", .type = FIELD_VOID } ]] void InputToggle( inputdata_t &inputdata );
-
-	DECLARE_DATADESC();
-
-protected:
-
-	void Next( void );
-	void Start( void );
-	void Wait( void );
-	void Stop( void );
-
-private:
-
-	bool			m_on;
-	EHANDLE			m_hTargetEnt;
-
-	// Outputs
-	[[= ks::reflect::Key{ .name = "OnDeath" } ]] COutputEvent	m_OnDeath;
-};
 
 LINK_ENTITY_TO_CLASS( func_guntarget, CGunTarget );
 
@@ -3689,4 +3426,18 @@ void HintClear( void )
 }
 ConCommand sv_clearhinthistory( side_registry(), "sv_clearhinthistory", HintClear, "Clear memory of server side hints displayed to the player." );
 
-KS_ENTITY_ABSTRACT_KIND( CGameRulesProxy )
+
+CGunTarget::~CGunTarget() = default;
+
+CGameStringPool::~CGameStringPool() = default;
+CGlobalState::~CGlobalState() = default;
+
+CGameStringPool::CGameStringPool()
+{
+	m_kind = GameSystemKindIds::kind_of< CGameStringPool >;
+}
+
+CGlobalState::CGlobalState( char const *name) : CAutoGameSystem( name ), m_disableStateUpdates(false)
+{
+	m_kind = GameSystemKindIds::kind_of< CGlobalState >;
+}

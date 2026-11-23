@@ -3,7 +3,7 @@
 // Copyright (c) 1996-2005 Valve Corporation
 
 #include "gl_model_private.h"
-#include "idispinfo.h"
+#include "disp_handles.h"
 import ks.core.basetypes;
 import ks.math.compressed_vector;
 import ks.math.vector;

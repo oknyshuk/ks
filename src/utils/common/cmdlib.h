@@ -10,7 +10,6 @@ import ks.core.platform;
 import ks.core.vprof;
 import ks.core.wchartypes;
 import ks.platform;
-import ks.simd;
 import ks.tier1.icvar;
 import ks.tier1.createinterface;
 import ks.tier1.interfaces;
@@ -35,7 +34,7 @@ char* CmdLib_FGets( char *pOut, int outSize, FileHandle_t hFile );
 // but doesn't actually printf the output.
 extern bool g_bSuppressPrintfOutput;
 
-extern IBaseFileSystem *g_pFileSystem;
+extern IFileSystem *g_pFileSystem;
 
 // These call right into the functions in filesystem_tools.h
 void				CmdLib_InitFileSystem( const char *pFilename, int maxMemoryUsage = 0 );
@@ -99,27 +98,6 @@ void CmdLib_Cleanup();
 // entrypoint if chaining spew functions
 unsigned short SetConsoleTextColor( int red, int green, int blue, int intensity );
 void RestoreConsoleTextColor( unsigned short color );
-
-class CCmdLibStandardLoggingListener : public ILoggingListener
-{
-public:
-	virtual void Log( const LoggingContext_t *pContext, const tchar *pMessage );
-};
-
-class CCmdLibFileLoggingListener : public ILoggingListener
-{
-public:
-	CCmdLibFileLoggingListener();
-	virtual void Log( const LoggingContext_t *pContext, const tchar *pMessage );
-	void Open( char const *pFilename );
-	void Close();
-
-private:
-	FileHandle_t m_pLogFile;
-};
-
-extern CCmdLibStandardLoggingListener g_CmdLibOutputLoggingListener;
-extern CCmdLibFileLoggingListener g_CmdLibFileLoggingListener;
 
 char *COM_Parse (char *data);
 

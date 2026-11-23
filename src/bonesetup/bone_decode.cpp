@@ -10,7 +10,6 @@ import ks.math.ssemath;
 import ks.math.ssequaternion;
 import ks.math.vector;
 import ks.platform;
-import ks.simd;
 import ks.tier1.interfaces;
 import ks.tier1.strtools;
 #include "bone_setup.h"
@@ -21,9 +20,6 @@ import std;
 #include "vphysics_interface.h"
 #include "datacache/idatacache.h"
 
-#ifdef CLIENT_DLL
-	#include "posedebugger.h"
-#endif
 
 #include "bone_utils.h"
 

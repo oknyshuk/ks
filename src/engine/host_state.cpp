@@ -13,12 +13,12 @@ import ks.math.compressed_vector;
 import ks.math.mathlib;
 import ks.math.vector;
 import ks.platform;
-import ks.simd;
 import ks.tier1.convar;
 import ks.tier1.interfaces;
 import ks.tier1.keyvalues;
 import ks.tier1.strtools;
 #include "host_state.h"
+#include "modelloader.h"
 #include "eiface.h"
 #include "quakedef.h"
 #include "server.h"
@@ -32,6 +32,7 @@ import ks.tier1.strtools;
 #include "host_jmp.h"
 #include "cdll_engine_int.h"
 import std;
+import std.compat;
 #include "filesystem_engine.h"
 #include "iengine.h"
 #include "snd_audio_source.h"
@@ -471,7 +472,7 @@ static bool IsClientActive()
 
     for ( int i = 0; i < sv.GetClientCount(); i++ )
     {
-		CGameClient *pClient = sv.Client( i );
+		CBaseClient *pClient = sv.Client( i );
 		if ( pClient->IsActive() )
 		{
 			return true;
@@ -493,7 +494,7 @@ static bool IsClientConnected()
 
     for ( int i = 0; i < sv.GetClientCount(); i++ )
     {
-		CGameClient *pClient = sv.Client( i );
+		CBaseClient *pClient = sv.Client( i );
 		if ( pClient->IsConnected() )
 			return true;
     }

@@ -65,7 +65,7 @@ struct VS_OUTPUT
 #endif
 
 #ifndef PIXELSHADER
-	#if !defined( _X360 ) && !defined( SHADER_MODEL_VS_3_0 )
+	#if !defined( SHADER_MODEL_VS_3_0 )
 		float fog : FOG;
 	#endif
 #endif

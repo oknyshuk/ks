@@ -4,9 +4,6 @@
 // Copyright (c) Valve Corporation
 
 module;
-#include <stdio.h>
-#include <time.h>
-#include <math.h>
 #include "collisionutils.h"
 #include "edict.h"
 #include "engine/IEngineSound.h"
@@ -37,11 +34,42 @@ module;
 #include "mathlib/camera.h"
 module ks.client;
 
+import ks.tier1.closed_set;
+import :gamesystem_kinds;
+import :clientsideeffects;
+
+
+import :entity_kinds;
 import ks.core.dbg;
 import ks.core.vprof;
 import ks.platform;
-import ks.simd;
-import :iinput;
+import :animating;
+import :brush;
+import :clientmode;
+import :combat_character;
+import :core_types;
+import :cstrike15.gamerules;
+import :cstrike15.hud;
+import :cstrike15.player;
+import :cstrike15.stats;
+import :cstrike15.weapons;
+import :effects;
+import :entity;
+import :entity_core;
+import :entity_handle;
+import :entity_list;
+import :env_lighting;
+import :flex;
+import :game_system;
+import :gamerules;
+import :hud_core;
+import :particles;
+import :player;
+import :reflect_fields;
+import :render;
+import :shared_defs;
+import :vscript_glue;
+import :weapon_info;
 import ks.core.basetypes;
 import ks.math.compressed_vector;
 import ks.math.mathlib;
@@ -50,19 +78,13 @@ import ks.tier1.convar;
 import ks.tier1.createinterface;
 import ks.tier1.reflect_wirevar;
 import ks.tier1.registry;
-import :props;
-import :baseanimatedtextureproxy;
-import :baseentity;
-import :sharedvar;
-import :util;
-import :particlemgr;
 import :precache;
 import ks.game.shareddefs;
 import :achievements_and_stats_interface;
 import ks.game.gamemovement;
 import ks.game.mapentities_shared;
-import :noopanimcontroller;
 import std;
+import std.compat;
 import ks.core.types;
 import ks.tier1.iconvar;
 import ks.tier1.interfaces;
@@ -121,7 +143,7 @@ CClientSideEffect::CClientSideEffect( const char *name )
 //-----------------------------------------------------------------------------
 // Purpose: Destroy effect
 //-----------------------------------------------------------------------------
-CClientSideEffect::~CClientSideEffect( void )
+CClientSideEffect::~CClientSideEffect() noexcept
 {
 }
 
@@ -138,7 +160,7 @@ const char *CClientSideEffect::GetName( void )
 // Purpose: Is effect still active?
 // Output : Returns true on success, false on failure.
 //-----------------------------------------------------------------------------
-bool CClientSideEffect::IsActive( void )
+bool CClientSideEffect::IsActive_Impl( void )
 {
 	return m_bActive;
 }
@@ -146,41 +168,56 @@ bool CClientSideEffect::IsActive( void )
 //-----------------------------------------------------------------------------
 // Purpose: Mark effect for destruction
 //-----------------------------------------------------------------------------
-void CClientSideEffect::Destroy( void )
+void CClientSideEffect::Destroy_Impl( void )
 {
 	m_bActive = false;
 }
 
-static constexpr auto MAX_EFFECTS = 256;
+// The closed set of client side effect classes: the classes FX_Add* and FX_PlayerTracer create.
+static constexpr std::meta::info kClientSideEffects[] = { ^^CFXDiscreetLine, ^^CFXLine, ^^CFXQuad, ^^CFXStaticLine };
+using ClientSideEffectKinds = ks::closed_set< ^^CClientSideEffect, kClientSideEffects >;
 
-//-----------------------------------------------------------------------------
-// Purpose: Implements effects list interface
-//-----------------------------------------------------------------------------
-class CEffectsList : public IEffectsList
+void CClientSideEffect::Draw( double frametime )
 {
-public:
-					CEffectsList( void );
-	virtual			~CEffectsList( void );
+	ClientSideEffectKinds::dispatch< ^^CClientSideEffect::Draw_Impl >( this, m_kind, frametime );
+}
 
-	//	Add an effect to the effects list
-	void			AddEffect( CClientSideEffect *effect );
-	// Remove the specified effect
-	// Draw/update all effects in the current list
-	void			DrawEffects( double frametime );
-	// Flush out all effects from the list
-	void			Flush( void );
-private:
-	void			RemoveEffect( int effectIndex );
-	// Current number of effects
-	int				m_nEffects;
-	// Pointers to current effects
-	CClientSideEffect *m_rgEffects[ MAX_EFFECTS ];
-};
+bool CClientSideEffect::IsActive( void )
+{
+	return ClientSideEffectKinds::dispatch< ^^CClientSideEffect::IsActive_Impl >( this, m_kind );
+}
+
+void CClientSideEffect::Destroy( void )
+{
+	ClientSideEffectKinds::dispatch< ^^CClientSideEffect::Destroy_Impl >( this, m_kind );
+}
+
+// Creates an effect of class T and gives it its kind.
+template < class T, class... Args >
+static T *NewClientSideEffect( Args &&...args )
+{
+	T *p = new T( std::forward< Args >( args )... );
+	p->m_kind = ClientSideEffectKinds::kind_of< T >;
+	return p;
+}
+
+// Deletes an effect as its own class (the destructors are not virtual).
+static void DeleteClientSideEffect( CClientSideEffect *pEffect )
+{
+	ClientSideEffectKinds::visit( pEffect->m_kind, [pEffect]< class T >()
+	{
+		if constexpr ( std::is_same_v< T, CClientSideEffect > )
+			std::unreachable();
+		else
+			delete static_cast< T * >( pEffect );
+	} );
+}
+
 
 // Implements effects list and exposes interface
 static CEffectsList g_EffectsList;
 // Public interface
-IEffectsList *clienteffects = ( IEffectsList * )&g_EffectsList;
+CEffectsList *clienteffects = &g_EffectsList;
 
 //-----------------------------------------------------------------------------
 // Purpose: 
@@ -192,7 +229,7 @@ CEffectsList::CEffectsList( void )
 //-----------------------------------------------------------------------------
 // Purpose: 
 //-----------------------------------------------------------------------------
-CEffectsList::~CEffectsList( void )
+CEffectsList::~CEffectsList() noexcept
 {
 }
 
@@ -235,7 +272,7 @@ void CEffectsList::RemoveEffect( int effectIndex )
 
 	pEffect->Destroy();
 
-	delete pEffect;	//FIXME: Yes, no?
+	DeleteClientSideEffect( pEffect );
 }
 
 //-----------------------------------------------------------------------------
@@ -296,7 +333,7 @@ using namespace ::ks::reflect;
 
 //FIXME: All these functions will be moved out to FX_Main.CPP or a individual folder
 
-PRECACHE_REGISTER_BEGIN( GLOBAL, PrecacheEffectsTest )
+PRECACHE_REGISTER_BEGIN( CLIENTGLOBAL, PrecacheEffectsTest )
 PRECACHE( MATERIAL, "effects/spark" )
 PRECACHE( MATERIAL, "effects/gunshiptracer" )
 PRECACHE( MATERIAL, "effects/bluespark" )
@@ -308,7 +345,7 @@ PRECACHE_REGISTER_END()
 //-----------------------------------------------------------------------------
 void FX_AddLine( const FXLineData_t &data )
 {
-	CFXLine *t = new CFXLine( "Line", data );
+	CFXLine *t = NewClientSideEffect< CFXLine >( "Line", data );
 	contract_assert( t );
 
 	//Throw it into the list
@@ -323,7 +360,7 @@ FX_AddStaticLine
 
 void FX_AddStaticLine( const Vector& start, const Vector& end, float scale, float life, const char *materialName, unsigned char flags )
 {
-	CFXStaticLine	*t = new CFXStaticLine( "StaticLine", start, end, scale, life, materialName, flags );
+	CFXStaticLine	*t = NewClientSideEffect< CFXStaticLine >( "StaticLine", start, end, scale, life, materialName, flags );
 	contract_assert( t );
 
 	//Throw it into the list
@@ -338,7 +375,7 @@ FX_AddDiscreetLine
 
 void FX_AddDiscreetLine( const Vector& start, const Vector& direction, float velocity, float length, float clipLength, float scale, float life, const char *shader )
 {
-	CFXDiscreetLine	*t = new CFXDiscreetLine( "Line", start, direction, velocity, length, clipLength, scale, life, shader );
+	CFXDiscreetLine	*t = NewClientSideEffect< CFXDiscreetLine >( "Line", start, direction, velocity, length, clipLength, scale, life, shader );
 	contract_assert( t );
 
 	//Throw it into the list
@@ -350,7 +387,7 @@ void FX_AddDiscreetLine( const Vector& start, const Vector& direction, float vel
 //-----------------------------------------------------------------------------
 void FX_AddQuad( const FXQuadData_t &data )
 {
-	CFXQuad *quad = new CFXQuad( data );
+	CFXQuad *quad = NewClientSideEffect< CFXQuad >( data );
 
 	contract_assert( quad != nullptr );
 
@@ -435,7 +472,7 @@ void FX_PlayerTracer( Vector& start, Vector& end )
 	//materialName = ( random->RandomInt( 0, 1 ) ) ? "effects/tracer_middle" : "effects/tracer_middle2";
 	materialName = "effects/spark";
 
-	t = new CFXStaticLine( "Tracer", dStart, dEnd, random_valve->RandomFloat( 0.5f, 0.75f ), 0.01f, materialName, 0 );
+	t = NewClientSideEffect< CFXStaticLine >( "Tracer", dStart, dEnd, random_valve->RandomFloat( 0.5f, 0.75f ), 0.01f, materialName, 0 );
 	contract_assert( t );
 
 	//Throw it into the list
@@ -452,20 +489,6 @@ static constexpr auto TRACER_MAX_HEAR_DIST = (6*12);
 static constexpr auto TRACER_SOUND_TIME_MIN = 0.1f;
 static constexpr auto TRACER_SOUND_TIME_MAX = 0.1f;
 
-class CBulletWhizTimer : public CAutoGameSystem
-{
-public:
-	CBulletWhizTimer( char const *name ) : CAutoGameSystem( name )
-	{
-	}
-
-	void LevelInitPreEntity()
-	{
-		m_nextWhizTime = 0;
-	}
-
-	float	m_nextWhizTime;
-};
 
 // Client-side tracking for whiz noises
 CBulletWhizTimer g_BulletWhiz( "CBulletWhizTimer" );
@@ -1314,48 +1337,6 @@ using namespace ::ks::reflect;
 //-----------------------------------------------------------------------------
 // KD tree query callbacks
 //-----------------------------------------------------------------------------
-class CDirtySpatialPartitionEntityList : public CAutoGameSystem, public IPartitionQueryCallback
-{
-public:
-	CDirtySpatialPartitionEntityList( char const *name );
-
-	// Members of IGameSystem
-	virtual bool Init();
-	virtual void Shutdown();
-	virtual void LevelShutdownPostEntity();
-
-	// Members of IPartitionQueryCallback
-	virtual void OnPreQuery( SpatialPartitionListMask_t listMask );
-	virtual void OnPostQuery( SpatialPartitionListMask_t listMask );
-
-	void AddEntity( CBaseEntity *pEntity );
-	
-	~CDirtySpatialPartitionEntityList();
-	void LockPartitionForRead()
-	{
-		int nThreadId = g_nThreadID;
-		if ( m_nReadLockCount[nThreadId] == 0 )
-		{
-			m_partitionMutex.lock_shared();
-		}
-		m_nReadLockCount[nThreadId]++;
-	}
-	void UnlockPartitionForRead()
-	{
-		int nThreadId = g_nThreadID;
-		m_nReadLockCount[nThreadId]--;
-		if ( m_nReadLockCount[nThreadId] == 0 )
-		{
-			m_partitionMutex.unlock_shared();
-		}
-	}
-
-private:
-	CTSListWithFreeList<CBaseHandle> m_DirtyEntities;
-	std::shared_mutex	 m_partitionMutex;
-	int			 m_partitionWriteId;
-	int m_nReadLockCount[MAX_THREADS_SUPPORTED];
-};
 
 //-----------------------------------------------------------------------------
 // Singleton instance
@@ -1378,6 +1359,7 @@ void UpdateDirtySpatialPartitionEntities()
 //-----------------------------------------------------------------------------
 CDirtySpatialPartitionEntityList::CDirtySpatialPartitionEntityList( char const *name ) : CAutoGameSystem( name )
 {
+	m_kind = GameSystemKindIds::kind_of< CDirtySpatialPartitionEntityList >;
 	m_DirtyEntities.Purge();
 	std::memset( m_nReadLockCount, 0, sizeof( m_nReadLockCount ) );
 }
@@ -1385,7 +1367,7 @@ CDirtySpatialPartitionEntityList::CDirtySpatialPartitionEntityList( char const *
 //-----------------------------------------------------------------------------
 // Purpose: Deconstructor.
 //-----------------------------------------------------------------------------
-CDirtySpatialPartitionEntityList::~CDirtySpatialPartitionEntityList()
+CDirtySpatialPartitionEntityList::~CDirtySpatialPartitionEntityList() noexcept
 {
 	m_DirtyEntities.Purge();
 }
@@ -1393,13 +1375,13 @@ CDirtySpatialPartitionEntityList::~CDirtySpatialPartitionEntityList()
 //-----------------------------------------------------------------------------
 // Initialization, shutdown
 //-----------------------------------------------------------------------------
-bool CDirtySpatialPartitionEntityList::Init()
+bool CDirtySpatialPartitionEntityList::Init_Impl()
 {
 	::partition->InstallQueryCallback( this );
 	return true;
 }
 
-void CDirtySpatialPartitionEntityList::Shutdown()
+void CDirtySpatialPartitionEntityList::Shutdown_Impl()
 {
 	::partition->RemoveQueryCallback( this );
 }
@@ -1415,7 +1397,7 @@ void CDirtySpatialPartitionEntityList::AddEntity( CBaseEntity *pEntity )
 //-----------------------------------------------------------------------------
 // Members of IGameSystem
 //-----------------------------------------------------------------------------
-void CDirtySpatialPartitionEntityList::LevelShutdownPostEntity()
+void CDirtySpatialPartitionEntityList::LevelShutdownPostEntity_Impl()
 {
 	m_DirtyEntities.RemoveAll();
 }
@@ -1570,11 +1552,12 @@ IMPLEMENT_REFLECT_TABLE( CCollisionProperty, DT_CollisionProperty );
 //-----------------------------------------------------------------------------
 CCollisionProperty::CCollisionProperty()
 {
+	m_collideableKind = CollideableKind::Client;
 	m_Partition = PARTITION_INVALID_HANDLE;
 	Init( nullptr );
 }
 
-CCollisionProperty::~CCollisionProperty()
+CCollisionProperty::~CCollisionProperty() noexcept
 {
 	DestroyPartitionHandle();
 }
@@ -2741,7 +2724,7 @@ CColorCorrection::CColorCorrection()
 	}
 }
 
-CColorCorrection::~CColorCorrection()
+CColorCorrection::~CColorCorrection() noexcept
 {
 	g_pColorCorrectionMgr->RemoveColorCorrectionEntity( this, m_CCHandle );
 }
@@ -2756,9 +2739,9 @@ bool CColorCorrection::IsClientSide() const
 // Input   :
 // Output  :
 //------------------------------------------------------------------------------
-void CColorCorrection::OnDataChanged(DataUpdateType_t updateType)
+void CColorCorrection::OnDataChanged_Impl(DataUpdateType_t updateType)
 {
-	BaseClass::OnDataChanged( updateType );
+	BaseClass::OnDataChanged_Impl( updateType );
 
 	if ( updateType == DATA_UPDATE_CREATED )
 	{
@@ -2778,7 +2761,7 @@ void CColorCorrection::OnDataChanged(DataUpdateType_t updateType)
 //------------------------------------------------------------------------------
 // We don't draw...
 //------------------------------------------------------------------------------
-bool CColorCorrection::ShouldDraw()
+bool CColorCorrection::ShouldDraw_Impl()
 {
 	return false;
 }
@@ -2920,7 +2903,7 @@ void UpdateColorCorrectionEntities( CBasePlayer *pPlayer, float ccScale, CColorC
 
 class CBasePlayer;
 class CColorCorrection;
-class IClientMode;
+class ClientModeShared;
 
 using namespace ::ks::reflect;
 
@@ -2942,6 +2925,7 @@ static std::vector< CColorCorrectionVolume * > g_ColorCorrectionVolumeList;
 //------------------------------------------------------------------------------
 CColorCorrectionMgr::CColorCorrectionMgr()
 {
+	m_kind = GameSystemKindIds::kind_of< CColorCorrectionMgr >;
 	m_nActiveWeightCount = 0;
 }
 
@@ -2953,6 +2937,12 @@ ClientCCHandle_t CColorCorrectionMgr::AddColorCorrection( const char *pName, con
 	if ( !pFileName )
 	{
 		pFileName = pName;
+	}
+
+	// Entities placed without a lookup file (e.g. an unconfigured color_correction) have nothing to load
+	if ( !pFileName[0] )
+	{
+		return INVALID_CLIENT_CCHANDLE;
 	}
 
 	CMatRenderContextPtr pRenderContext( g_pMaterialSystem );
@@ -3110,7 +3100,7 @@ void CColorCorrectionMgr::UpdateColorCorrection()
 {
 	ResetColorCorrectionWeights();
 	CBasePlayer *pPlayer = CBasePlayer::GetLocalPlayer();
-	IClientMode *pClientMode = GetClientMode();
+	ClientModeShared *pClientMode = GetClientMode();
 
 	contract_assert( pClientMode );
 	if ( !pPlayer || !pClientMode )
@@ -3140,41 +3130,6 @@ using namespace ::ks::reflect;
 //------------------------------------------------------------------------------
 // Purpose : Shadow control entity
 //------------------------------------------------------------------------------
-class CColorCorrectionVolume : public CBaseTrigger
-{
-	[[= ks::reflect::NetTable{ .name = "DT_ColorCorrectionVolume" } ]]
-	static constexpr bool ks_class = true;
-
-public:
-	DECLARE_CLASS( CColorCorrectionVolume, CBaseTrigger );
-	DECLARE_CLIENTCLASS();
-	DECLARE_PREDICTABLE();
-
-	CColorCorrectionVolume();
-	virtual ~CColorCorrectionVolume();
-
-	void OnDataChanged(DataUpdateType_t updateType);
-	bool ShouldDraw();
-
-	void Update( CBasePlayer *pPlayer, float ccScale );
-
-	void StartTouch( CBaseEntity *pOther );
-	void EndTouch( CBaseEntity *pOther );
-
-private:
-	float	m_LastEnterWeight;
-	float	m_LastEnterTime;
-
-	float	m_LastExitWeight;
-	float	m_LastExitTime;
-	[[= ks::reflect::Net{} ]] bool	m_bEnabled;
-	[[= ks::reflect::Net{} ]] float	m_MaxWeight;
-	[[= ks::reflect::Net{} ]] float	m_FadeDuration;
-	[[= ks::reflect::Net{} ]] [[= ks::reflect::Pred{ .flags = FTYPEDESC_INSENDTABLE } ]] float	m_Weight;
-	[[= ks::reflect::Net{} ]] char	m_lookupFilename[MAX_PATH];
-
-	ClientCCHandle_t m_CCHandle;
-};
 
 IMPLEMENT_REFLECT_CLIENTCLASS( CColorCorrectionVolume, DT_ColorCorrectionVolume, CColorCorrectionVolume )
 
@@ -3188,7 +3143,7 @@ CColorCorrectionVolume::CColorCorrectionVolume()
 	m_CCHandle = INVALID_CLIENT_CCHANDLE;
 }
 
-CColorCorrectionVolume::~CColorCorrectionVolume()
+CColorCorrectionVolume::~CColorCorrectionVolume() noexcept
 {
 	g_pColorCorrectionMgr->RemoveColorCorrectionVolume( this, m_CCHandle );
 }
@@ -3198,9 +3153,9 @@ CColorCorrectionVolume::~CColorCorrectionVolume()
 // Input   :
 // Output  :
 //------------------------------------------------------------------------------
-void CColorCorrectionVolume::OnDataChanged(DataUpdateType_t updateType)
+void CColorCorrectionVolume::OnDataChanged_Impl(DataUpdateType_t updateType)
 {
-	BaseClass::OnDataChanged( updateType );
+	BaseClass::OnDataChanged_Impl( updateType );
 
 	if ( updateType == DATA_UPDATE_CREATED )
 	{
@@ -3223,20 +3178,20 @@ void CColorCorrectionVolume::OnDataChanged(DataUpdateType_t updateType)
 //------------------------------------------------------------------------------
 // We don't draw...
 //------------------------------------------------------------------------------
-bool CColorCorrectionVolume::ShouldDraw()
+bool CColorCorrectionVolume::ShouldDraw_Impl()
 {
 	return false;
 }
 
 //--------------------------------------------------------------------------------------------------------
-void CColorCorrectionVolume::StartTouch( CBaseEntity *pEntity )
+void CColorCorrectionVolume::StartTouch_Impl( CBaseEntity *pEntity )
 {
 	m_LastEnterTime = gpGlobals->curtime;
 	m_LastEnterWeight = m_Weight;
 }
 
 //--------------------------------------------------------------------------------------------------------
-void CColorCorrectionVolume::EndTouch( CBaseEntity *pEntity )
+void CColorCorrectionVolume::EndTouch_Impl( CBaseEntity *pEntity )
 {
 	m_LastExitTime = gpGlobals->curtime;
 	m_LastExitWeight = m_Weight;
@@ -3313,92 +3268,7 @@ using namespace ::ks::reflect;
 
 // identifier was truncated to '255' characters in the debug information
 
-class CConVarMaterialProxy: public IMaterialProxy
-{
-public:
-	CConVarMaterialProxy()
-	: m_pResult( nullptr ),
-	  m_conVarRef( "", true )
-	{
-	}
 
-	virtual ~CConVarMaterialProxy()
-	{
-	}
-
-	virtual bool Init( IMaterial *pMaterial, KeyValues *pKeyValues )
-	{
-		const char *pResult = pKeyValues->GetString( "resultVar" );
-		if ( !pResult )
-			return false;
-
-		bool found;
-		m_pResult = pMaterial->FindVar( pResult, &found );
-		if ( !found )
-		{
-			m_pResult = nullptr;
-			return false;
-		}
-
-		if ( !V_stricmp( pResult, "$alpha" ) )
-		{
-			pMaterial->SetMaterialVarFlag( MATERIAL_VAR_ALPHA_MODIFIED_BY_PROXY, true );
-		}
-
-		pResult = pKeyValues->GetString( "convar" );
-		if( !pResult )
-		{
-			return false;
-		}
-
-		m_conVarRef.Init( pResult, false );
-		if ( !m_conVarRef.IsValid() )
-		{
-			return false;
-		}
-
-		return true;
-	}
-
-	virtual void OnBind( void* )
-	{
-		switch( m_pResult->GetType() )
-		{
-		case MATERIAL_VAR_TYPE_VECTOR:
-			{
-				float f = m_conVarRef.GetFloat();
-				Vector4D vec( f, f, f, f );
-				m_pResult->SetVecValue( vec.Base(), m_pResult->VectorSize() );
-			}
-			break;
-
-		case MATERIAL_VAR_TYPE_INT:
-			m_pResult->SetIntValue( m_conVarRef.GetInt() );
-			break;
-
-		case MATERIAL_VAR_TYPE_FLOAT:
-		default:
-			m_pResult->SetFloatValue( m_conVarRef.GetFloat() );
-			break;
-		}
-	}
-
-	virtual IMaterial *GetMaterial()
-	{
-		return m_pResult->GetOwningMaterial();
-	}
-
-	virtual void Release()
-	{
-		delete this;
-	}
-
-protected:
-	IMaterialVar *m_pResult;
-	ConVarRef m_conVarRef;
-};
-
-EXPOSE_MATERIAL_PROXY( CConVarMaterialProxy, ConVar );
 
 class CBaseAnimating;
 
@@ -3415,10 +3285,11 @@ CCSCustomMaterialSwapManager g_CSCustomMaterialSwapManager;
 
 CCSCustomMaterialSwapManager::CCSCustomMaterialSwapManager()
 {
+	m_kind = GameSystemKindIds::kind_of< CCSCustomMaterialSwapManager >;
 	m_pPendingSwaps.reserve( 4 );
 }
 
-CCSCustomMaterialSwapManager::~CCSCustomMaterialSwapManager()
+CCSCustomMaterialSwapManager::~CCSCustomMaterialSwapManager() noexcept
 {	
 	ClearAllPendingSwaps();
 }
@@ -3429,13 +3300,13 @@ bool ProcessCustomMaterialSwapManager()
 	return g_CSCustomMaterialSwapManager.Process();
 }
 
-bool CCSCustomMaterialSwapManager::Init()
+bool CCSCustomMaterialSwapManager::Init_Impl()
 {
 	g_pMaterialSystem->AddEndFramePriorToNextContextFunc( ::ProcessCustomMaterialSwapManager );
 	return true;
 }
 
-void CCSCustomMaterialSwapManager::Shutdown()
+void CCSCustomMaterialSwapManager::Shutdown_Impl()
 {
 	g_pMaterialSystem->RemoveEndFramePriorToNextContextFunc( ::ProcessCustomMaterialSwapManager );
 	ClearAllPendingSwaps();
@@ -3607,7 +3478,7 @@ CCSMParallelSplit::CCSMParallelSplit() :
 	V_memset( &m_lightState, 0, sizeof( m_lightState ) );
 }
 
-CCSMParallelSplit::~CCSMParallelSplit()
+CCSMParallelSplit::~CCSMParallelSplit() noexcept
 {
 }
 
@@ -4394,131 +4265,9 @@ using namespace ::ks::reflect;
 
 // identifier was truncated to '255' characters in the debug information
 
-class CCycleMaterialProxy: public CEntityMaterialProxy
+
+
+CBulletWhizTimer::CBulletWhizTimer( char const *name ) : CAutoGameSystem( name )
 {
-public:
-	CCycleMaterialProxy()
-	{
-		m_pMaterial = nullptr;
-		m_pResult = nullptr;
-		m_bEaseIn = false;
-		m_bEaseOut = false;
-		m_fStart = 0.0f;
-		m_fEnd = 1.0f;
-	}
-	virtual ~CCycleMaterialProxy()
-	{
-	}
-	virtual bool Init( IMaterial *pMaterial, KeyValues *pKeyValues )
-	{
-		m_pMaterial = pMaterial;
-
-		const char *pResult = pKeyValues->GetString( "resultVar", nullptr  );
-		if ( !pResult )
-			return false;
-
-		bool found;
-		m_pResult = m_pMaterial->FindVar( pResult, &found );
-		if ( !found )
-		{
-			m_pResult = nullptr;
-			return false;
-		}
-
-		if ( !V_stricmp( pResult, "$alpha" ) )
-		{
-			pMaterial->SetMaterialVarFlag( MATERIAL_VAR_ALPHA_MODIFIED_BY_PROXY, true );
-		}
-
-		pResult = pKeyValues->GetString( "easein", nullptr );
-		if( pResult && V_atoi( pResult ) != 0 )
-		{
-			m_bEaseIn = true;
-		}
-
-		pResult = pKeyValues->GetString( "easeout", nullptr );
-		if( pResult && V_atoi( pResult ) != 0 )
-		{
-			m_bEaseOut = true;
-		}
-
-		pResult = pKeyValues->GetString( "start", nullptr );
-		if( pResult )
-		{
-			m_fStart = V_atof( pResult );
-		}
-
-		pResult = pKeyValues->GetString( "end", nullptr );
-		if( pResult )
-		{
-			m_fEnd = V_atof( pResult );
-		}
-
-		return true;
-	}
-	virtual void OnBind( CBaseEntity *pC_BaseEntity )
-	{
-		CBaseAnimating *pBaseAnimating = pC_BaseEntity ? pC_BaseEntity->GetBaseAnimating() : nullptr;
-		if ( pBaseAnimating )
-		{
-			float fCycle = pBaseAnimating->GetCycle();
-			float f = RemapValClamped( fCycle, m_fStart, m_fEnd, 0.0f, 1.0f );
-			if ( m_bEaseIn && m_bEaseOut )
-			{
-				f = SimpleSpline( f );
-			}
-			else if ( m_bEaseIn )
-			{
-				f = std::sin( std::numbers::pi * f * 0.5f );
-			}
-			else if ( m_bEaseOut )
-			{
-				f = 1.0f - std::sin( std::numbers::pi * f * 0.5f + 0.5f * std::numbers::pi );
-			}
-			
-			MaterialVarType_t resultType;
-			int vecSize;
-			ComputeResultType( resultType, vecSize );
-
-			switch( resultType )
-			{
-			case MATERIAL_VAR_TYPE_VECTOR:
-				{
-					Vector4D vec( f, f, f, f );
-					m_pResult->SetVecValue( vec.Base(), vecSize );
-				}
-				break;
-
-			case MATERIAL_VAR_TYPE_FLOAT:
-			case MATERIAL_VAR_TYPE_INT:
-			default:
-				m_pResult->SetFloatValue( f );
-				break;
-			}
-		}
-	}
-	virtual IMaterial *GetMaterial()
-	{
-		return m_pMaterial;
-	}
-
-	void ComputeResultType( MaterialVarType_t& resultType, int& vecSize )
-	{
-		vecSize = 1;
-		resultType = m_pResult->GetType();
-		if (resultType == MATERIAL_VAR_TYPE_VECTOR)
-		{
-			vecSize = m_pResult->VectorSize();
-		}
-	}
-
-protected:
-	IMaterial *m_pMaterial;
-	IMaterialVar *m_pResult;
-	bool m_bEaseIn;
-	bool m_bEaseOut;
-	float m_fStart;
-	float m_fEnd;
-};
-
-EXPOSE_MATERIAL_PROXY( CCycleMaterialProxy, Cycle );
+	m_kind = GameSystemKindIds::kind_of< CBulletWhizTimer >;
+}

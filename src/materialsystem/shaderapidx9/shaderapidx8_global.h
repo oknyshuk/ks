@@ -4,7 +4,6 @@
 
 import std;
 import ks.platform;
-import ks.simd;
 import ks.tier1.interfaces;
 #include "shaderapi_global.h"
 #include "tier2/tier2.h"
@@ -33,7 +32,7 @@ IDirect3D9 *D3D();
 //-----------------------------------------------------------------------------
 // Forward declarations
 //-----------------------------------------------------------------------------
-class IShaderUtil;
+class IMaterialSystem;
 class IVertexBufferDX8;
 class IShaderShadowDX8;
 class IMeshMgr;

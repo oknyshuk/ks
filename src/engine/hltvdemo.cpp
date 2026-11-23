@@ -9,11 +9,11 @@ import ks.core.platform;
 import ks.core.random;
 import ks.core.wchartypes;
 import ks.platform;
-import ks.simd;
 import ks.tier1.bitbuf;
 import ks.tier1.iconvar;
 import ks.tier1.strtools;
 import std;
+import std.compat;
 #include "hltvdemo.h"
 #include "hltvserver.h"
 #include "demo.h"
@@ -26,13 +26,13 @@ import std;
 #include "server.h"
 
 
-extern CNetworkStringTableContainer *networkStringTableContainerServer;
+extern INetworkStringTableContainer *networkStringTableContainerServer;
 
 //////////////////////////////////////////////////////////////////////
 // Construction/Destruction
 //////////////////////////////////////////////////////////////////////
 
-CHLTVDemoRecorder::CHLTVDemoRecorder(CHLTVServer *pHltvServer) :IDemoRecorder( recorder_kind_t::hltv ), hltv( pHltvServer )
+CHLTVDemoRecorder::CHLTVDemoRecorder(CHLTVServer *pHltvServer) : hltv( pHltvServer )
 {
 	m_bIsRecording = false;
 }
@@ -489,8 +489,19 @@ void CHLTVDemoRecorder::RecordMessages(bf_read &data, int bits)
 	
 	if ( bits>0 )
 	{
+		// One netchannel packet can carry more than a demo packet holds: split it.
+		if ( bits + 8 > m_MessageData.GetNumBitsLeft() )
+		{
+			WriteMessages( dem_packet, m_MessageData );
+			m_MessageData.Reset();
+		}
+		if ( bits + 8 > m_MessageData.GetNumBitsLeft() )
+		{
+			Warning( "CHLTVDemoRecorder::RecordMessages: %d bits don't fit a demo packet, skipped\n", bits );
+			return;
+		}
+
 		m_MessageData.WriteBitsFromBuffer( &data, bits );
-		contract_assert( !m_MessageData.IsOverflowed() );
 	}
 }
 

@@ -7,45 +7,58 @@ module;
 #include "reflect_annotations.h"
 #include "vphysics_interface.h"
 #include "engine/ivmodelinfo.h"
+// headers the original (pre-split) context of these declarations included
+#include "activitylist.h"
+#include "animation.h"
+#include "bittools.h"
+#include "worldsize.h"
+#include "shareddefs.h"
+#include "engine/IEngineSound.h"
+#include "engine/IEngineTrace.h"
+#include "iclientalphaproperty.h"
+#include "icliententity.h"
+#include "irecipientfilter.h"
+#include "mouthinfo.h"
+#include "networkvar.h"
+#include "soundinfo.h"
+#include "toolframework/itoolentity.h"
+#include "utils/common/scriplib.h"
+#include "vcollide_parse.h"
+#include "vscript/ivscript.h"
+#include "baseentity.h"
+#include "cdll_client_int.h"
+#include "predictable_entity.h"
+#include "vscript_game.h"
+#include "ispatialpartition.h"
+#include "view_shared.h"
+#include "materialsystem/MaterialSystemUtil.h"
+#include "entity_mixins.h"
+
 module ks.client:entitydatainstantiator;
 
 import std;
+import ks.tier1.closed_set;
 import ks.core.basetypes;
 import ks.platform;
-import ks.simd;
 import ks.tier1.strtools;
-import :cstrike15.cs_player;
-import :particlemgr;
 import ks.math.compressed_vector;
 import ks.math.mathlib;
 import ks.math.vector;
 import ks.tier1.intrusive_ptr;
 import ks.tier1.reflect_wirevar;
-import :baseentity;
 import ks.tier1.tracked_ref;
+import :entity_core;
+import :particles;
 
-class CBaseEntity;
 
 // This is the hash key type, but it could just as easily be and int or void *
 
 //-----------------------------------------------------------------------------
-// Purpose: 
-//-----------------------------------------------------------------------------
-class IEntityDataInstantiator
-{
-public:
-	virtual ~IEntityDataInstantiator() {};
-
-	virtual void *GetDataObject( const CBaseEntity *instance ) = 0;
-	virtual void *CreateDataObject( const CBaseEntity *instance ) = 0;
-	virtual void DestroyDataObject( const CBaseEntity *instance ) = 0;
-};
-
-//-----------------------------------------------------------------------------
-// Purpose: 
+// Purpose: The data objects of type T attached to entities. CDataObjectAccessSystem (physics.cppm)
+// holds one per data type, in a std::variant over the types.
 //-----------------------------------------------------------------------------
 template <class T>
-class CEntityDataInstantiator : public IEntityDataInstantiator
+class CEntityDataInstantiator
 {
 public:
 	CEntityDataInstantiator()
@@ -53,7 +66,7 @@ public:
 		m_HashTable.reserve( 64 );
 	}
 
-	virtual void *GetDataObject( const CBaseEntity *instance )
+	void *GetDataObject( const CBaseEntity *instance )
 	{
 		auto it = m_HashTable.find( instance );
 		if ( it != m_HashTable.end() )
@@ -64,7 +77,7 @@ public:
 		return nullptr;
 	}
 
-	virtual void *CreateDataObject( const CBaseEntity *instance )
+	void *CreateDataObject( const CBaseEntity *instance )
 	{
 		// Create it if not already present
 		auto [it, bInserted] = m_HashTable.try_emplace( instance );
@@ -80,7 +93,7 @@ public:
 		return (void *)it->second.get();
 	}
 
-	virtual void DestroyDataObject( const CBaseEntity *instance )
+	void DestroyDataObject( const CBaseEntity *instance )
 	{
 		m_HashTable.erase( instance );
 	}
@@ -89,7 +102,6 @@ private:
 	std::unordered_map< const CBaseEntity *, std::unique_ptr< T > > m_HashTable;
 };
 
-class CBaseEntity;
 
 using namespace ::ks::reflect;
 
@@ -98,6 +110,7 @@ using namespace ::ks::reflect;
 //-----------------------------------------------------------------------------
 class CEntityDissolve : public CBaseEntity, public IMotionEvent
 {
+	[[no_unique_address]] ks::kind_stamp< CEntityDissolve > m_kindStamp{ this };
 	[[= ks::reflect::NetTable{ .name = "DT_EntityDissolve" } ]]
 	static constexpr bool ks_class = true;
 
@@ -106,20 +119,24 @@ public:
 	DECLARE_CLASS( CEntityDissolve, CBaseEntity );
 
 	CEntityDissolve( void );
+	// gcc ice: define out of line (dummyproxy.cpp). An implicit destructor instantiates
+	// ~ks::intrusive_ptr<CSimpleEmitter> here, and GCC 17 then writes a module record its lazy reader
+	// cannot load ("failed to read compiled module cluster").
+	~CEntityDissolve() noexcept;
 
 	// Inherited from CBaseEntity
-	virtual void	GetRenderBounds( Vector& theMins, Vector& theMaxs );
-	virtual int		DrawModel( int flags, const RenderableInstance_t &instance );
-	virtual bool	ShouldDraw() { return true; }
-	virtual void	OnDataChanged( DataUpdateType_t updateType );
-	virtual void	UpdateOnRemove( void );
+	void	GetRenderBounds_Impl( Vector& theMins, Vector& theMaxs );
+	int		DrawModel_Impl( int flags, const RenderableInstance_t &instance );
+	bool	ShouldDraw_Impl() { return true; }
+	void	OnDataChanged_Impl( DataUpdateType_t updateType );
+	void	UpdateOnRemove_Impl( void );
 
 	// Inherited from IMotionEvent
-	virtual simresult_e	Simulate( IPhysicsMotionController *pController, IPhysicsObject *pObject, float deltaTime, Vector &linear, AngularImpulse &angular );
+	simresult_e	Simulate( IPhysicsMotionController *pController, IPhysicsObject *pObject, float deltaTime, Vector &linear, AngularImpulse &angular );
 	
 	void			SetupEmitter( void );
 
-	void			ClientThink( void );
+	void			ClientThink_Impl( void );
 
 	void			SetServerLinkState( bool state ) { m_bLinkedToServerEnt = state; }
 
@@ -159,8 +176,6 @@ private:
 	IPhysicsMotionController	*m_pController;
 };
 
-class CNewParticleEffect;
-class CBaseEntity;
 
 using namespace ::ks::reflect;
 
@@ -171,6 +186,7 @@ using namespace ::ks::reflect;
 
 class CEntityFlame : public CBaseEntity
 {
+	[[no_unique_address]] ks::kind_stamp< CEntityFlame > m_kindStamp{ this };
 	[[= ks::reflect::NetTable{ .name = "DT_EntityFlame" } ]]
 	static constexpr bool ks_class = true;
 
@@ -179,12 +195,12 @@ public:
 	DECLARE_CLASS( CEntityFlame, CBaseEntity );
 
 	CEntityFlame( void );
-	virtual ~CEntityFlame( void );
+	~CEntityFlame() noexcept;
 
-	virtual bool	Simulate( void );
-	virtual void	UpdateOnRemove( void );
-	virtual void	OnDataChanged( DataUpdateType_t updateType );
-	virtual void	ClientThink( void );
+	bool	Simulate_Impl( void );
+	void	UpdateOnRemove_Impl( void );
+	void	OnDataChanged_Impl( DataUpdateType_t updateType );
+	void	ClientThink_Impl( void );
 
 	[[= ks::reflect::Net{} ]] EHANDLE	m_hEntAttached;		// The entity that we are burning (attached to).
 
@@ -197,7 +213,6 @@ private:
 	[[= ks::reflect::Net{} ]] bool				m_bCheapEffect;
 };
 
-class CBaseEntity;
 
 using namespace ::ks::reflect;
 
@@ -211,6 +226,13 @@ struct EntityFreezingHitboxBlobData_t
 //-----------------------------------------------------------------------------
 class CEntityFreezing : public CBaseEntity
 {
+	[[no_unique_address]] ks::kind_stamp< CEntityFreezing > m_kindStamp{ this };
+public:
+	// Out of line (special_members.cpp): GCC ICEs (assert_definition, import_export_decl) declaring the
+	// implicit special members of a module class lazily, e.g. under members_of() in the reflection emitters.
+	CEntityFreezing();
+	~CEntityFreezing() noexcept;
+private:
 	[[= ks::reflect::NetTable{ .name = "DT_EntityFreezing" } ]]
 	static constexpr bool ks_class = true;
 
@@ -218,13 +240,13 @@ public:
 	DECLARE_CLIENTCLASS();
 	DECLARE_CLASS( CEntityFreezing, CBaseEntity );
 
-	virtual void	GetRenderBounds( Vector& theMins, Vector& theMaxs );
-	virtual RenderableTranslucencyType_t ComputeTranslucencyType( );
-	virtual int		DrawModel( int flags, const RenderableInstance_t &instance );
-	virtual bool	ShouldDraw() { return true; }
-	virtual void	OnDataChanged( DataUpdateType_t updateType );
+	void	GetRenderBounds_Impl( Vector& theMins, Vector& theMaxs );
+	RenderableTranslucencyType_t ComputeTranslucencyType_Impl( );
+	int		DrawModel_Impl( int flags, const RenderableInstance_t &instance );
+	bool	ShouldDraw_Impl() { return true; }
+	void	OnDataChanged_Impl( DataUpdateType_t updateType );
 
-	void			ClientThink( void );
+	void			ClientThink_Impl( void );
 
 private:
 	[[= ks::reflect::Net{} ]] Vector	m_vFreezingOrigin;

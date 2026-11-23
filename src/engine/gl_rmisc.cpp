@@ -11,12 +11,12 @@ import ks.core.types;
 import ks.core.vprof;
 import ks.core.wchartypes;
 import ks.platform;
-import ks.simd;
 import ks.tier1.convar;
 import ks.tier1.iconvar;
 import ks.tier1.interfaces;
 import ks.tier1.strtools;
 #include "materialsystem/imesh.h"
+#include "modelloader.h"
 #include "materialsystem/imaterial.h"
 #include "materialsystem/imaterialsystemhardwareconfig.h"
 #include "materialsystem/materialsystem_config.h"

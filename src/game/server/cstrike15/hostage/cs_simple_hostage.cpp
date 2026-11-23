@@ -15,18 +15,15 @@ module;
 #include "vscript/ivscript.h"
 #include "../../ai_criteria.h"
 #include "../../baseentity.h"
-#include "../../entity_dispatch.h"
-#include "../../entity_dispatch_list.h"
-#include "../../entity_kinds_dump.h"
 #include "../../reflect_datamap.h"
 #include "../../reflect_sendtable.h"
 #include "shareddefs.h"
 #include "../../util.h"
 #include "../../vscript_game.h"
-#include "../../vscript_shared.h"
 module ks.server;
 
 import std;
+import :improv_kinds;
 import ks.core.basetypes;
 import ks.core.dbg;
 import ks.core.random;
@@ -40,7 +37,6 @@ import ks.math.mathlib;
 import ks.math.vector;
 import ks.math.vector2d;
 import ks.platform;
-import ks.simd;
 import ks.tier1.convar;
 import ks.tier1.exprevaluator;
 import ks.tier1.iconvar;
@@ -50,30 +46,51 @@ import ks.tier1.reflect_wirevar;
 import ks.tier1.registry;
 import ks.tier1.strtools;
 import ks.tier1.vector_ops;
-import :fish;
-import :vscript;
-import ks.game.ai_activity;
+import :shared_defs;
+import :game_system;
+import :entity_handle;
+import :entity_io;
+import :physics;
+import :animating;
+import :flex;
+import :combat_character;
+import :breakable;
+import :brush;
+import :env;
+import :effects;
+import :tempent;
+import :logic;
 import :player;
+import :gamerules;
+import :nav;
+import :vscript_glue;
+import :weapon_info;
+import :entity_list;
+import :props;
+import :triggers;
+import ks.game.ai_activity;
+import :entity;
+import :sound;
 import :sharedvar;
-import :baseentity;
+import :reflect_fields;
 import :cstrike15.Effects.chicken;
 import :cstrike15.bot.bot;
-import :cstrike15.cs_player;
-import :cstrike15.cs_player_2;
-import :cstrike15.cs_playeranimstate;
+import :cstrike15.weapons;
+import :cstrike15.gamerules;
+import :cstrike15.nav;
+import :cstrike15.player;
+import :cstrike15.stats;
 import :cstrike15.hostage.cs_simple_hostage;
-import :nav_4;
-import :entity_dispatch;
-import :entity_kind;
-import :entity_2;
+import :phys_objects;
 import ks.game.shareddefs;
 import :cstrike15.bot.cs_bot;
 import :econ.econ_item_schema_minimal;
-import :entityutil;
+import :functors;
 import ks.game.gamemovement;
 import ks.game.mapentities_shared;
+import :entity_kinds;
 
-class CAI_Expresser;
+class CMultiplayer_Expresser;
 class CBaseEntity;
 class CCSPlayer;
 class CConfigurationForHighPriorityUseEntity_t;
@@ -134,7 +151,7 @@ ConVar mp_hostages_spawn_force_positions( side_registry(), "mp_hostages_spawn_fo
 ConVar mp_hostages_run_speed_modifier( side_registry(), "mp_hostages_run_speed_modifier", "1.0", FCVAR_REPLICATED | FCVAR_RELEASE, "Default is 1.0, slow down hostages by setting this to < 1.0.", true, 0.1, true, 1.5 );
 
 LINK_ENTITY_TO_CLASS( hostage_carriable_prop, CHostageCarriableProp );
-PRECACHE_REGISTER( hostage_carriable_prop );
+PRECACHE_REGISTER( SERVERGLOBAL, hostage_carriable_prop );
 
 IMPLEMENT_REFLECT_SERVERCLASS( CHostageCarriableProp, DT_HostageCarriableProp )
 
@@ -151,9 +168,11 @@ void SendProxy_CropFlagsToPlayerFlagBitsLength( const SendProp *pProp, const voi
 
 Vector DropToGround( CBaseEntity *pMainEnt, const Vector &vPos, const Vector &vMins, const Vector &vMaxs );
 
-BEGIN_ENT_SCRIPTDESC( CHostage, CBaseEntity, "hostage_carriable_prop" )
+BEGIN_SCRIPTDESC( CHostage, CBaseEntity, "hostage_carriable_prop" )
 DEFINE_SCRIPTFUNC_NAMED( IsBeingCarried, "IsBeingCarried", "Get whether the hostage is currently being carried or not" )
 END_SCRIPTDESC()
+
+ScriptClassDesc_t *CHostage::GetScriptDesc_Impl() { return ::GetScriptDesc( this ); }
 
 //-----------------------------------------------------------------------------------------------------
 LINK_ENTITY_TO_CLASS( info_hostage_spawn, CHostage );
@@ -170,7 +189,7 @@ std::vector< CHostage * > g_Hostages;
 static CountdownTimer announceTimer;		// used to stop "hostage rescued" announcements from stepping on each other
 
 //-----------------------------------------------------------------------------------------------------
-CHostage::CHostage() : CImprovLocomotor( CImprovLocomotor::Kind::Hostage )
+CHostage::CHostage() : CImprovLocomotor( ImprovKinds::kind_of< CHostage > )
 {
 	if ( std::ssize( g_Hostages ) < MAX_HOSTAGES )
 	{
@@ -205,7 +224,7 @@ CHostage::~CHostage()
 //-----------------------------------------------------------------------------
 // Purpose:
 //-----------------------------------------------------------------------------
-CAI_Expresser *CHostage::CreateExpresser( void )
+CMultiplayer_Expresser *CHostage::CreateExpresser( void )
 {
 	m_pExpresser = new CMultiplayer_Expresser( this );
 	if ( !m_pExpresser)
@@ -215,12 +234,12 @@ CAI_Expresser *CHostage::CreateExpresser( void )
 	return m_pExpresser;
 }
 
-CWeaponCSBase* CHostage::CSAnim_GetActiveWeapon()
+CWeaponCSBase* CHostage::CSAnim_GetActiveWeapon_Impl()
 {
 	return nullptr;
 }
 
-bool CHostage::CSAnim_CanMove()
+bool CHostage::CSAnim_CanMove_Impl()
 {
 	return true;
 }
@@ -452,7 +471,7 @@ void CHostage::ModifyOrAppendCriteria_Impl( AI_CriteriaSet& set )
 }
 
 //-----------------------------------------------------------------------------------------------------
-int CHostage::OnTakeDamage_Alive( const CTakeDamageInfo &info )
+int CHostage::OnTakeDamage_Alive_Impl( const CTakeDamageInfo &info )
 {
 	float actualDamage = std::min<std::common_type_t<float, int>>( info.GetDamage(), GetHealth() );
 
@@ -460,7 +479,7 @@ int CHostage::OnTakeDamage_Alive( const CTakeDamageInfo &info )
 	if ( hostage_is_silent.GetBool() == false )
 	{
 		AIConcept_t conc( "Pain" );
-		GetExpresser()->Speak( conc );
+		GetExpresser()->SpeakWithoutFollowup( conc );
 	}
 
 	CCSPlayer *player = ToCSPlayer( info.GetAttacker() );
@@ -492,7 +511,7 @@ int CHostage::OnTakeDamage_Alive( const CTakeDamageInfo &info )
 		player->AddAccountAward( PlayerCashAward::DAMAGE_HOSTAGE, CSGameRules()->PlayerCashAwardValue( PlayerCashAward::DAMAGE_HOSTAGE ) * (int)actualDamage );
 	}
 
-	return ( mp_hostages_takedamage.GetBool() ? BaseClass::OnTakeDamage_Alive( info ) : 1 );
+	return ( mp_hostages_takedamage.GetBool() ? BaseClass::OnTakeDamage_Alive_Impl( info ) : 1 );
 }
 
 //-----------------------------------------------------------------------------------------------------
@@ -720,10 +739,10 @@ void CHostage::HostageRescueZoneTouch( inputdata_t &inputdata )
 		}
 
 		// MVP hook
-		class CSimpleHostageRescueMVP : public CCSGameRules::ICalculateEndOfRoundMVPHook_t
+		class CSimpleHostageRescueMVP
 		{
 		public:
-			virtual CCSPlayer* CalculateEndOfRoundMVP() override
+			CCSPlayer* operator()()
 			{
 				if( player->HasControlledBotThisRound() )
 				{ // [dkorus] if we controlled a bot this round, use standard MVP conditions
@@ -740,7 +759,7 @@ void CHostage::HostageRescueZoneTouch( inputdata_t &inputdata )
 		mvpHook.player = player;
 
 		if ( !roundWasAlreadyOver && player )
-			CSGameRules()->m_pfnCalculateEndOfRoundMVPHook = &mvpHook;
+			CSGameRules()->m_pfnCalculateEndOfRoundMVPHook.emplace( mvpHook );
 
 		//
 		// Check match win conditions and if round is now won award achievements
@@ -788,7 +807,7 @@ void CHostage::HostageRescueZoneTouch( inputdata_t &inputdata )
 		}
 
 		if ( !roundWasAlreadyOver && player )
-			CSGameRules()->m_pfnCalculateEndOfRoundMVPHook = nullptr;
+			CSGameRules()->m_pfnCalculateEndOfRoundMVPHook.reset();
 
 		bool bWinningRescueEvent = !roundWasAlreadyOver && ( CSGameRules()->m_iRoundWinStatus != WINNER_NONE );
 		if ( player )
@@ -1056,7 +1075,7 @@ void CHostage::AvoidPhysicsProps( void )
 	for ( int i=0; i < nEnts; i++ )
 	{
 		// Don't respond to this entity on the client unless it has PHYSICS_MULTIPLAYER_FULL set.
-		IMultiplayerPhysics *pInterface = dynamic_cast<IMultiplayerPhysics*>( props[i] );
+		IMultiplayerPhysics *pInterface = mixin_cast<IMultiplayerPhysics>( props[i] );
 		if ( pInterface && pInterface->GetMultiplayerPhysicsMode() != PHYSICS_MULTIPLAYER_SOLID )
 			continue;
 
@@ -1422,7 +1441,7 @@ void CHostage::Follow( CCSPlayer *leader )
 		if ( hostage_is_silent.GetBool() == false )
 		{
 			AIConcept_t conc( "StartFollowing" );
-			GetExpresser()->Speak( conc, "leaderteam:CT" );
+			GetExpresser()->SpeakWithoutFollowup( conc, "leaderteam:CT" );
 		}
 
 		// emit hostage_follows event
@@ -1633,7 +1652,7 @@ void CHostage::SetHostageStartFollowingPlayer( CCSPlayer *pPlayer )
 		{
 			// say something
 			AIConcept_t conc( "StopFollowing" );
-			GetExpresser()->Speak( conc, "leaderteam:CT" );
+			GetExpresser()->SpeakWithoutFollowup( conc, "leaderteam:CT" );
 		}
 	}
 	else
@@ -1706,7 +1725,7 @@ void CHostage::DropHostage( Vector vecPosition, bool bIsRescued )
 		if ( hostage_is_silent.GetBool() == false )
 		{
 			AIConcept_t conc( "StopFollowing" );
-			GetExpresser()->Speak( conc, "leaderteam:CT" );
+			GetExpresser()->SpeakWithoutFollowup( conc, "leaderteam:CT" );
 		}
 
 		m_nHostageState = k_EHostageStates_GettingDropped;
@@ -1754,7 +1773,7 @@ void CHostage::FaceTowards( const Vector &target, float deltaT )
 //-----------------------------------------------------------------------------------------------------
 //-----------------------------------------------------------------------------------------------------
 
-const Vector &CHostage::GetCentroid( void ) const
+const Vector &CHostage::GetCentroid_Impl( void ) const
 {
 	static Vector centroid;
 
@@ -1768,7 +1787,7 @@ const Vector &CHostage::GetCentroid( void ) const
 /**
  * Return position of "feet" - point below centroid of improv at feet level
  */
-const Vector &CHostage::GetFeet( void ) const
+const Vector &CHostage::GetFeet_Impl( void ) const
 {
 	static Vector feet;
 
@@ -1778,7 +1797,7 @@ const Vector &CHostage::GetFeet( void ) const
 }
 
 //-----------------------------------------------------------------------------------------------------
-const Vector &CHostage::GetEyes( void ) const
+const Vector &CHostage::GetEyes_Impl( void ) const
 {
 	static Vector eyes;
 
@@ -1791,13 +1810,13 @@ const Vector &CHostage::GetEyes( void ) const
 /**
  * Return direction of movement
  */
-float CHostage::GetMoveAngle( void ) const
+float CHostage::GetMoveAngle_Impl( void ) const
 {
 	return GetAbsAngles().y;
 }
 
 //-----------------------------------------------------------------------------------------------------
-CNavArea *CHostage::GetLastKnownArea( void ) const
+CNavArea *CHostage::GetLastKnownArea_Impl( void ) const
 {
 	return m_lastKnownArea;
 }
@@ -1806,7 +1825,7 @@ CNavArea *CHostage::GetLastKnownArea( void ) const
 /**
  * Find "simple" ground height, treating current nav area as part of the floo
  */
-bool CHostage::GetSimpleGroundHeightWithFloor( const Vector &pos, float *height, Vector *normal )
+bool CHostage::GetSimpleGroundHeightWithFloor_Impl( const Vector &pos, float *height, Vector *normal )
 {
 	if (TheNavMesh->GetSimpleGroundHeight( pos, height, normal ))
 	{
@@ -1823,7 +1842,7 @@ bool CHostage::GetSimpleGroundHeightWithFloor( const Vector &pos, float *height,
 }
 
 //-----------------------------------------------------------------------------------------------------
-void CHostage::Crouch( void )
+void CHostage::Crouch_Impl( void )
 {
 	m_isCrouching = true;
 }
@@ -1832,13 +1851,13 @@ void CHostage::Crouch( void )
 /**
  * un-crouch
  */
-void CHostage::StandUp( void )
+void CHostage::StandUp_Impl( void )
 {
 	m_isCrouching = false;
 }
 
 //-----------------------------------------------------------------------------------------------------
-bool CHostage::IsCrouching( void ) const
+bool CHostage::IsCrouching_Impl( void ) const
 {
 	return m_isCrouching;
 }
@@ -1847,10 +1866,10 @@ bool CHostage::IsCrouching( void ) const
 /**
  * Initiate a jump
  */
-void CHostage::Jump( void )
+void CHostage::Jump_Impl( void )
 {
 	// don't jump if the nav disallows it
-	CNavArea *myArea = GetLastKnownArea();
+	CNavArea *myArea = CBaseCombatCharacter::GetLastKnownArea_Impl();
 	if ( myArea && myArea->HasAttributes( NAV_MESH_NO_JUMP ) )
 		return;
 
@@ -1869,7 +1888,7 @@ void CHostage::Jump( void )
 }
 
 //-----------------------------------------------------------------------------------------------------
-bool CHostage::IsJumping( void ) const
+bool CHostage::IsJumping_Impl( void ) const
 {
 	return !m_jumpTimer.IsElapsed();
 }
@@ -1878,7 +1897,7 @@ bool CHostage::IsJumping( void ) const
 /**
  * Set movement speed to running
  */
-void CHostage::Run( void )
+void CHostage::Run_Impl( void )
 {
 	m_isRunning = true;
 }
@@ -1887,13 +1906,13 @@ void CHostage::Run( void )
 /**
  * Set movement speed to walking
  */
-void CHostage::Walk( void )
+void CHostage::Walk_Impl( void )
 {
 	m_isRunning = false;
 }
 
 //-----------------------------------------------------------------------------------------------------
-bool CHostage::IsRunning( void ) const
+bool CHostage::IsRunning_Impl( void ) const
 {
 	return m_isRunning;
 }
@@ -1902,7 +1921,7 @@ bool CHostage::IsRunning( void ) const
 /**
  * Invoked when a ladder is encountered while following a path
  */
-void CHostage::StartLadder( const CNavLadder *ladder, NavTraverseType how, const Vector &approachPos, const Vector &departPos )
+void CHostage::StartLadder_Impl( const CNavLadder *ladder, NavTraverseType how, const Vector &approachPos, const Vector &departPos )
 {
 }
 
@@ -1910,13 +1929,13 @@ void CHostage::StartLadder( const CNavLadder *ladder, NavTraverseType how, const
 /**
  * Traverse given ladder
  */
-bool CHostage::TraverseLadder( const CNavLadder *ladder, NavTraverseType how, const Vector &approachPos, const Vector &departPos, float deltaT )
+bool CHostage::TraverseLadder_Impl( const CNavLadder *ladder, NavTraverseType how, const Vector &approachPos, const Vector &departPos, float deltaT )
 {
 	return false;
 }
 
 //-----------------------------------------------------------------------------------------------------
-bool CHostage::IsUsingLadder( void ) const
+bool CHostage::IsUsingLadder_Impl( void ) const
 {
 	return false;
 }
@@ -1925,7 +1944,7 @@ bool CHostage::IsUsingLadder( void ) const
 /**
  * Move Hostage directly toward "pathGoal", causing Hostage to track the current path.
  */
-void CHostage::TrackPath( const Vector &pathGoal, float deltaT )
+void CHostage::TrackPath_Impl( const Vector &pathGoal, float deltaT )
 {
 	// face in the direction of our motion
 	FaceTowards( GetAbsOrigin() + 10.0f * m_vel, deltaT );
@@ -1957,7 +1976,7 @@ void CHostage::TrackPath( const Vector &pathGoal, float deltaT )
 /**
  * Invoked when an improv reaches its MoveTo goal
  */
-void CHostage::OnMoveToSuccess( const Vector &goal )
+void CHostage::OnMoveToSuccess_Impl( const Vector &goal )
 {
 }
 
@@ -1965,7 +1984,7 @@ void CHostage::OnMoveToSuccess( const Vector &goal )
 /**
  * Invoked when an improv fails to reach a MoveTo goal
  */
-void CHostage::OnMoveToFailure( const Vector &goal, MoveToFailureType reason )
+void CHostage::OnMoveToFailure_Impl( const Vector &goal, MoveToFailureType reason )
 {
 }
 
@@ -1975,207 +1994,45 @@ unsigned int CHostage::PhysicsSolidMaskForEntity_Impl() const
 }
 
 //--------------------------------------------------------------------------------------------------------------
-// CImprovLocomotor methods: forward to the concrete class (CHostage or CChicken) according to the Kind
+// CImprovLocomotor methods: dispatch over ImprovKinds to the M_Impl of CHostage or CChicken
 //
 
-const Vector & CImprovLocomotor::GetCentroid( void ) const
-{
-	switch ( m_improvKind )
-	{
-	case Kind::Hostage:	return static_cast< const CHostage * >( this )->GetCentroid();
-	case Kind::Chicken:	return static_cast< const CChicken * >( this )->GetCentroid();
-	}
+const Vector & CImprovLocomotor::GetCentroid( void ) const { return ImprovKinds::dispatch< ^^CImprovLocomotor::GetCentroid_Impl >( this, m_improvKind ); }
 
-	std::unreachable();
-}
+const Vector & CImprovLocomotor::GetFeet( void ) const { return ImprovKinds::dispatch< ^^CImprovLocomotor::GetFeet_Impl >( this, m_improvKind ); }
 
-const Vector & CImprovLocomotor::GetFeet( void ) const
-{
-	switch ( m_improvKind )
-	{
-	case Kind::Hostage:	return static_cast< const CHostage * >( this )->GetFeet();
-	case Kind::Chicken:	return static_cast< const CChicken * >( this )->GetFeet();
-	}
+const Vector & CImprovLocomotor::GetEyes( void ) const { return ImprovKinds::dispatch< ^^CImprovLocomotor::GetEyes_Impl >( this, m_improvKind ); }
 
-	std::unreachable();
-}
+float CImprovLocomotor::GetMoveAngle( void ) const { return ImprovKinds::dispatch< ^^CImprovLocomotor::GetMoveAngle_Impl >( this, m_improvKind ); }
 
-const Vector & CImprovLocomotor::GetEyes( void ) const
-{
-	switch ( m_improvKind )
-	{
-	case Kind::Hostage:	return static_cast< const CHostage * >( this )->GetEyes();
-	case Kind::Chicken:	return static_cast< const CChicken * >( this )->GetEyes();
-	}
+CNavArea * CImprovLocomotor::GetLastKnownArea( void ) const { return ImprovKinds::dispatch< ^^CImprovLocomotor::GetLastKnownArea_Impl >( this, m_improvKind ); }
 
-	std::unreachable();
-}
+bool CImprovLocomotor::GetSimpleGroundHeightWithFloor( const Vector &pos, float *height, Vector *normal ) { return ImprovKinds::dispatch< ^^CImprovLocomotor::GetSimpleGroundHeightWithFloor_Impl >( this, m_improvKind, pos, height, normal ); }
 
-float CImprovLocomotor::GetMoveAngle( void ) const
-{
-	switch ( m_improvKind )
-	{
-	case Kind::Hostage:	return static_cast< const CHostage * >( this )->GetMoveAngle();
-	case Kind::Chicken:	return static_cast< const CChicken * >( this )->GetMoveAngle();
-	}
+void CImprovLocomotor::Crouch( void ) { ImprovKinds::dispatch< ^^CImprovLocomotor::Crouch_Impl >( this, m_improvKind ); }
 
-	std::unreachable();
-}
+void CImprovLocomotor::StandUp( void ) { ImprovKinds::dispatch< ^^CImprovLocomotor::StandUp_Impl >( this, m_improvKind ); }
 
-CNavArea * CImprovLocomotor::GetLastKnownArea( void ) const
-{
-	switch ( m_improvKind )
-	{
-	case Kind::Hostage:	return static_cast< const CHostage * >( this )->GetLastKnownArea();
-	case Kind::Chicken:	return static_cast< const CChicken * >( this )->GetLastKnownArea();
-	}
+bool CImprovLocomotor::IsCrouching( void ) const { return ImprovKinds::dispatch< ^^CImprovLocomotor::IsCrouching_Impl >( this, m_improvKind ); }
 
-	std::unreachable();
-}
+void CImprovLocomotor::Jump( void ) { ImprovKinds::dispatch< ^^CImprovLocomotor::Jump_Impl >( this, m_improvKind ); }
 
-bool CImprovLocomotor::GetSimpleGroundHeightWithFloor( const Vector &pos, float *height, Vector *normal )
-{
-	switch ( m_improvKind )
-	{
-	case Kind::Hostage:	return static_cast< CHostage * >( this )->GetSimpleGroundHeightWithFloor( pos, height, normal );
-	case Kind::Chicken:	return static_cast< CChicken * >( this )->GetSimpleGroundHeightWithFloor( pos, height, normal );
-	}
+bool CImprovLocomotor::IsJumping( void ) const { return ImprovKinds::dispatch< ^^CImprovLocomotor::IsJumping_Impl >( this, m_improvKind ); }
 
-	std::unreachable();
-}
+void CImprovLocomotor::Run( void ) { ImprovKinds::dispatch< ^^CImprovLocomotor::Run_Impl >( this, m_improvKind ); }
 
-void CImprovLocomotor::Crouch( void )
-{
-	switch ( m_improvKind )
-	{
-	case Kind::Hostage:	static_cast< CHostage * >( this )->Crouch();	break;
-	case Kind::Chicken:	static_cast< CChicken * >( this )->Crouch();	break;
-	}
-}
+void CImprovLocomotor::Walk( void ) { ImprovKinds::dispatch< ^^CImprovLocomotor::Walk_Impl >( this, m_improvKind ); }
 
-void CImprovLocomotor::StandUp( void )
-{
-	switch ( m_improvKind )
-	{
-	case Kind::Hostage:	static_cast< CHostage * >( this )->StandUp();	break;
-	case Kind::Chicken:	static_cast< CChicken * >( this )->StandUp();	break;
-	}
-}
+bool CImprovLocomotor::IsRunning( void ) const { return ImprovKinds::dispatch< ^^CImprovLocomotor::IsRunning_Impl >( this, m_improvKind ); }
 
-bool CImprovLocomotor::IsCrouching( void ) const
-{
-	switch ( m_improvKind )
-	{
-	case Kind::Hostage:	return static_cast< const CHostage * >( this )->IsCrouching();
-	case Kind::Chicken:	return static_cast< const CChicken * >( this )->IsCrouching();
-	}
+void CImprovLocomotor::StartLadder( const CNavLadder *ladder, NavTraverseType how, const Vector &approachPos, const Vector &departPos ) { ImprovKinds::dispatch< ^^CImprovLocomotor::StartLadder_Impl >( this, m_improvKind, ladder, how, approachPos, departPos ); }
 
-	std::unreachable();
-}
+bool CImprovLocomotor::TraverseLadder( const CNavLadder *ladder, NavTraverseType how, const Vector &approachPos, const Vector &departPos, float deltaT ) { return ImprovKinds::dispatch< ^^CImprovLocomotor::TraverseLadder_Impl >( this, m_improvKind, ladder, how, approachPos, departPos, deltaT ); }
 
-void CImprovLocomotor::Jump( void )
-{
-	switch ( m_improvKind )
-	{
-	case Kind::Hostage:	static_cast< CHostage * >( this )->Jump();	break;
-	case Kind::Chicken:	static_cast< CChicken * >( this )->Jump();	break;
-	}
-}
+bool CImprovLocomotor::IsUsingLadder( void ) const { return ImprovKinds::dispatch< ^^CImprovLocomotor::IsUsingLadder_Impl >( this, m_improvKind ); }
 
-bool CImprovLocomotor::IsJumping( void ) const
-{
-	switch ( m_improvKind )
-	{
-	case Kind::Hostage:	return static_cast< const CHostage * >( this )->IsJumping();
-	case Kind::Chicken:	return static_cast< const CChicken * >( this )->IsJumping();
-	}
+void CImprovLocomotor::TrackPath( const Vector &pathGoal, float deltaT ) { ImprovKinds::dispatch< ^^CImprovLocomotor::TrackPath_Impl >( this, m_improvKind, pathGoal, deltaT ); }
 
-	std::unreachable();
-}
+void CImprovLocomotor::OnMoveToSuccess( const Vector &goal ) { ImprovKinds::dispatch< ^^CImprovLocomotor::OnMoveToSuccess_Impl >( this, m_improvKind, goal ); }
 
-void CImprovLocomotor::Run( void )
-{
-	switch ( m_improvKind )
-	{
-	case Kind::Hostage:	static_cast< CHostage * >( this )->Run();	break;
-	case Kind::Chicken:	static_cast< CChicken * >( this )->Run();	break;
-	}
-}
-
-void CImprovLocomotor::Walk( void )
-{
-	switch ( m_improvKind )
-	{
-	case Kind::Hostage:	static_cast< CHostage * >( this )->Walk();	break;
-	case Kind::Chicken:	static_cast< CChicken * >( this )->Walk();	break;
-	}
-}
-
-bool CImprovLocomotor::IsRunning( void ) const
-{
-	switch ( m_improvKind )
-	{
-	case Kind::Hostage:	return static_cast< const CHostage * >( this )->IsRunning();
-	case Kind::Chicken:	return static_cast< const CChicken * >( this )->IsRunning();
-	}
-
-	std::unreachable();
-}
-
-void CImprovLocomotor::StartLadder( const CNavLadder *ladder, NavTraverseType how, const Vector &approachPos, const Vector &departPos )
-{
-	switch ( m_improvKind )
-	{
-	case Kind::Hostage:	static_cast< CHostage * >( this )->StartLadder( ladder, how, approachPos, departPos );	break;
-	case Kind::Chicken:	static_cast< CChicken * >( this )->StartLadder( ladder, how, approachPos, departPos );	break;
-	}
-}
-
-bool CImprovLocomotor::TraverseLadder( const CNavLadder *ladder, NavTraverseType how, const Vector &approachPos, const Vector &departPos, float deltaT )
-{
-	switch ( m_improvKind )
-	{
-	case Kind::Hostage:	return static_cast< CHostage * >( this )->TraverseLadder( ladder, how, approachPos, departPos, deltaT );
-	case Kind::Chicken:	return static_cast< CChicken * >( this )->TraverseLadder( ladder, how, approachPos, departPos, deltaT );
-	}
-
-	std::unreachable();
-}
-
-bool CImprovLocomotor::IsUsingLadder( void ) const
-{
-	switch ( m_improvKind )
-	{
-	case Kind::Hostage:	return static_cast< const CHostage * >( this )->IsUsingLadder();
-	case Kind::Chicken:	return static_cast< const CChicken * >( this )->IsUsingLadder();
-	}
-
-	std::unreachable();
-}
-
-void CImprovLocomotor::TrackPath( const Vector &pathGoal, float deltaT )
-{
-	switch ( m_improvKind )
-	{
-	case Kind::Hostage:	static_cast< CHostage * >( this )->TrackPath( pathGoal, deltaT );	break;
-	case Kind::Chicken:	static_cast< CChicken * >( this )->TrackPath( pathGoal, deltaT );	break;
-	}
-}
-
-void CImprovLocomotor::OnMoveToSuccess( const Vector &goal )
-{
-	switch ( m_improvKind )
-	{
-	case Kind::Hostage:	static_cast< CHostage * >( this )->OnMoveToSuccess( goal );	break;
-	case Kind::Chicken:	static_cast< CChicken * >( this )->OnMoveToSuccess( goal );	break;
-	}
-}
-
-void CImprovLocomotor::OnMoveToFailure( const Vector &goal, MoveToFailureType reason )
-{
-	switch ( m_improvKind )
-	{
-	case Kind::Hostage:	static_cast< CHostage * >( this )->OnMoveToFailure( goal, reason );	break;
-	case Kind::Chicken:	static_cast< CChicken * >( this )->OnMoveToFailure( goal, reason );	break;
-	}
-}
+void CImprovLocomotor::OnMoveToFailure( const Vector &goal, MoveToFailureType reason ) { ImprovKinds::dispatch< ^^CImprovLocomotor::OnMoveToFailure_Impl >( this, m_improvKind, goal, reason ); }

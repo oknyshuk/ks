@@ -5,11 +5,11 @@
 #include "client.h"
 import ks.tier1.createinterface;
 
- 	static CNetworkStringTableContainer s_NetworkStringTableClient;
-	CNetworkStringTableContainer *networkStringTableContainerClient = &s_NetworkStringTableClient;
+ 	static INetworkStringTableContainer s_NetworkStringTableClient;
+	INetworkStringTableContainer *networkStringTableContainerClient = &s_NetworkStringTableClient;
 
-	// Expose to client .dll
-	static InterfaceReg s_Reg_CNetworkStringTableContainer_INetworkStringTableContainer( []() -> void * { return static_cast<INetworkStringTableContainer *>( &s_NetworkStringTableClient ); }, INTERFACENAME_NETWORKSTRINGTABLECLIENT );;
+#include "engine_entry.h"
+INetworkStringTableContainer &ks::eng::string_tables_client() { return s_NetworkStringTableClient; }
 
 //-----------------------------------------------------------------------------
 // Purpose: 

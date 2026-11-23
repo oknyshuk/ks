@@ -13,7 +13,7 @@ import ks.core.vprof;
 		return 1;                                                                                \
 	}();                                                                                         \
 	static ServerClass g_##className##_ClassReg( #className, &tableName::g_SendTable );           \
-	ServerClass *className::GetServerClass() { return &g_##className##_ClassReg; }                \
+	ServerClass *className::GetServerClass_Impl() { return &g_##className##_ClassReg; }                \
 	SendTable *className::m_pClassSendTable = &tableName::g_SendTable;                             \
 	int className::YouForgotToImplementOrDeclareServerClass() { return 0; }
 #define IMPLEMENT_REFLECT_TABLE_IN( className, tableName )                                        \

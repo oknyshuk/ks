@@ -4,7 +4,7 @@
 
 import std;
 #include "BaseVSShader.h"
-#include "shaderlib/commandbuilder.h"
+#include "shader_contexts.h"
 import ks.core.basetypes;
 import ks.core.types;
 
@@ -124,36 +124,6 @@ struct LightmappedGeneric_DX9_Vars_t
 	int m_nLayerEdgeNormal;
 };
 
-class CLightmappedGeneric_DX9_Context : public CBasePerMaterialContextData
-{
-public:
-	uint8 *m_pStaticCmds;
-	CCommandBufferBuilder< CFixedCommandStorageBuffer< 900 > > m_SemiStaticCmdsOut;
-
-	bool m_bVertexShaderFastPath;
-	bool m_bPixelShaderFastPath;
-	bool m_bFullyOpaque;
-	bool m_bFullyOpaqueWithoutAlphaTest;
-
-	void ResetStaticCmds( void )
-	{
-		if ( m_pStaticCmds )
-		{
-			delete[] m_pStaticCmds;
-			m_pStaticCmds = nullptr;
-		}
-	}
-
-	CLightmappedGeneric_DX9_Context( void )
-	{
-		m_pStaticCmds = nullptr;
-	}
-
-	~CLightmappedGeneric_DX9_Context( void )
-	{
-		ResetStaticCmds();
-	}
-};
 
 void InitParamsLightmappedGeneric_DX9( CBaseVSShader *pShader, IMaterialVar** params, const char *pMaterialName, LightmappedGeneric_DX9_Vars_t &info );
 void InitLightmappedGeneric_DX9( CBaseVSShader *pShader, IMaterialVar** params, LightmappedGeneric_DX9_Vars_t &info );

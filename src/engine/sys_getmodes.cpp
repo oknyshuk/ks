@@ -1,6 +1,7 @@
 // SPDX-License-Identifier: LicenseRef-Valve-Source-1-SDK
 // Copyright (c) 1996-2005 Valve Corporation
 
+#include "togl/d3d9_prelude.h"
 import ks.core.basetypes;
 import ks.core.cmdline;
 import ks.core.dbg;
@@ -11,7 +12,6 @@ import ks.core.wchartypes;
 import ks.math.compressed_vector;
 import ks.math.vector;
 import ks.platform;
-import ks.simd;
 import ks.tier1.byte_reader;
 import ks.tier1.byte_writer;
 import ks.tier1.interfaces;
@@ -21,13 +21,11 @@ import ks.tier1.strtools;
 import ks.tier1.timeutils;
 import ks.tier1.uniqueid;
 
-typedef void *HDC;
-
 import ks.desktop;
-import ks.jpeg;
 #include "appframework/ilaunchermgr.h"
 
 import std;
+import std.compat;
 #include "sysexternal.h"
 #include "cmd.h"
 #include "modelloader.h"
@@ -73,151 +71,10 @@ static void PFMWrite( float *pFloatImage, const char *pFilename, int width, int 
 //-----------------------------------------------------------------------------
 // Purpose: Functionality shared by all video modes
 //-----------------------------------------------------------------------------
-class CVideoMode_Common : public IVideoMode
-{
-public:
-						CVideoMode_Common( void );
-	~CVideoMode_Common( void );
-	bool Init(  );
-
-
-	// Methods of IVideoMode
-	bool		InitBase( );
-	void Shutdown( void );
-
-	void		ShutdownBase( void );
-	vmode_t		*GetMode( int num );
-	int			GetModeCount( void );
-	bool		IsWindowedMode( void ) const;
-	bool		NoWindowBorder() const;
-	void		UpdateWindowPosition( void );
-	void RestoreVideo( void );
-
-	void		RestoreVideoBase( void );
-	void ReleaseVideo( void );
-
-	void		ReleaseVideoBase( void );
-	void		DrawNullBackground( void *hdc, int w, int h );
-	void		InvalidateWindow();
-	void		DrawStartupGraphic();
-	bool		CreateGameWindow( int nWidth, int nHeight, bool bWindowed, bool bNoWindowBorder );
-	int			GetModeWidth( void ) const;
-	int			GetModeHeight( void ) const;
-	bool		SyncToActualWindowSize();
-	void		OnWindowSizeChanged( int nNewWidth, int nNewHeight );
-	const vrect_t &GetClientViewRect( ) const;
-	void		SetClientViewRect( const vrect_t &viewRect );
-	void		MarkClientViewRectDirty();
-	void		TakeSnapshotTGA( const char *pFileName );
-	void		TakeSnapshotTGARect( const char *pFilename, int x, int y, int w, int h, int resampleWidth, int resampleHeight, bool bPFM, CubeMapFaceIndex_t faceIndex );
-	void		WriteMovieFrame( const MovieInfo_t& info );
-	void		TakeSnapshotJPEG( const char *pFileName, int quality );
-	bool		TakeSnapshotJPEGToBuffer( ks::byte_writer& buf, int quality );
-public:
-	bool				GetInitialized( ) const;
-	void				SetInitialized( bool init );
-	void				AdjustWindow( int nWidth, int nHeight, int nBPP, bool bWindowed, bool bNoWindowBorder );
-	void				ResetCurrentModeForNewResolution( int width, int height, bool bWindowed, bool bNoWindowBorder );
-	int					GetModeBPP( ) const { return 32; }
-	void				DrawStartupVideo();
-	void				ComputeStartupGraphicName( char *pBuf, int nBufLen );
-
-	// Finds the video mode in the list of video modes
-	int					FindVideoMode( int nDesiredWidth, int nDesiredHeight, bool bWindowed );
-
-	// Purpose: Returns the optimal refresh rate for the specified mode
-	int					GetRefreshRateForMode( const vmode_t *pMode );
-
-	// Inline accessors
-	vmode_t&			DefaultVideoMode();
-	vmode_t&			RequestedWindowVideoMode();
-
-public:
-    // Purpose: Loads the startup graphic
-    bool                SetupStartupGraphic();
-    void                CenterEngineWindow(void *hWndCenter, int width, int height);
-    void                DrawStartupGraphic( HWND window );
-    void                BlitGraphicToHDC(HDC hdc, byte *rgba, int imageWidth, int imageHeight, int x0, int y0, int x1, int y1);
-    void                BlitGraphicToHDCWithAlpha(HDC hdc, byte *rgba, int imageWidth, int imageHeight, int x0, int y0, int x1, int y1);
-    IVTFTexture         *LoadVTF( const char *szFileName );
-    void                RecomputeClientViewRect();
-    void ReleaseFullScreen( void );
-
-
-    // Overridden by derived classes
-    void        ReleaseFullScreenBase( void );
-    void ChangeDisplaySettingsToFullscreen( int nWidth, int nHeight, int nBPP, bool bDesktopFriendlyFullscreen );
-
-    void        ChangeDisplaySettingsToFullscreenBase( int nWidth, int nHeight, int nBPP, bool bDesktopFriendlyFullscreen );
-    void ReadScreenPixels( int x, int y, int w, int h, void *pBuffer, ImageFormat format );
-
-    void        ReadScreenPixelsBase( int x, int y, int w, int h, void *pBuffer, ImageFormat format );
-
-    // PFM screenshot methods
-    ITexture *GetBuildCubemaps16BitTexture( void );
-    ITexture *GetFullFrameFB0( void );
-
-    void BlitHiLoScreenBuffersTo16Bit( void );
-    void TakeSnapshotPFMRect( const char *pFilename, int x, int y, int w, int h, int resampleWidth, int resampleHeight, CubeMapFaceIndex_t faceIndex );
-
-public:
-	enum
-	{
-		MAX_MODE_LIST =	512
-	};
-
-	enum
-	{
-		VIDEO_MODE_DEFAULT = -1,
-		VIDEO_MODE_REQUESTED_WINDOW_SIZE = -2,
-		CUSTOM_VIDEO_MODES = 2
-	};
-
-	// Master mode list
-	int					m_nNumModes;
-	vmode_t				m_rgModeList[MAX_MODE_LIST];
-	vmode_t				m_nCustomModeList[CUSTOM_VIDEO_MODES];
-	bool				m_bInitialized;
- 	bool				m_bPlayedStartupVideo;
-
-	// Renderable surface information
-	int					m_nModeWidth;
-	int					m_nModeHeight;
-	int					m_nRenderWidth;
-	int					m_nRenderHeight;
- 	bool				m_bWindowed;
-	bool				m_bNoWindowBorder;
-	bool				m_bSetModeOnce;
-
-	// Client view rectangle
-	vrect_t				m_ClientViewRect;
-	bool				m_bClientViewRectDirty;
-
-	// loading image
-	IVTFTexture			*m_pBackgroundTexture;
-	IVTFTexture			*m_pLoadingTexture;
-	IVTFTexture			*m_pTitleTexture;
-};
-
-
-//-----------------------------------------------------------------------------
-// Inline accessors
-//-----------------------------------------------------------------------------
-inline vmode_t& CVideoMode_Common::DefaultVideoMode()
-{
-    return m_nCustomModeList[ - VIDEO_MODE_DEFAULT - 1 ];
-}
-
-inline vmode_t& CVideoMode_Common::RequestedWindowVideoMode()
-{
-    return m_nCustomModeList[ - VIDEO_MODE_REQUESTED_WINDOW_SIZE - 1 ];
-}
-
-
 //-----------------------------------------------------------------------------
 // Purpose:
 //-----------------------------------------------------------------------------
-CVideoMode_Common::CVideoMode_Common( void )
+IVideoMode::IVideoMode()
 {
     m_nNumModes    = 0;
     m_bInitialized = false;
@@ -254,16 +111,9 @@ CVideoMode_Common::CVideoMode_Common( void )
 
 //-----------------------------------------------------------------------------
 // Purpose:
-//-----------------------------------------------------------------------------
-CVideoMode_Common::~CVideoMode_Common( void )
-{
-}
-
-//-----------------------------------------------------------------------------
-// Purpose:
 // Output : Returns true on success, false on failure.
 //-----------------------------------------------------------------------------
-bool CVideoMode_Common::GetInitialized( void ) const
+bool IVideoMode::GetInitialized( void ) const
 {
     return m_bInitialized;
 }
@@ -272,7 +122,7 @@ bool CVideoMode_Common::GetInitialized( void ) const
 // Purpose:
 // Input  : init -
 //-----------------------------------------------------------------------------
-void CVideoMode_Common::SetInitialized( bool init )
+void IVideoMode::SetInitialized( bool init )
 {
     m_bInitialized = init;
 }
@@ -281,12 +131,12 @@ void CVideoMode_Common::SetInitialized( bool init )
 // Purpose:
 // Output : Returns true on success, false on failure.
 //-----------------------------------------------------------------------------
-bool CVideoMode_Common::IsWindowedMode( void ) const
+bool IVideoMode::IsWindowedMode( void ) const
 {
 	return m_bWindowed;
 }
 
-bool CVideoMode_Common::NoWindowBorder() const
+bool IVideoMode::NoWindowBorder() const
 {
 	return m_bNoWindowBorder;
 }
@@ -297,12 +147,12 @@ bool CVideoMode_Common::NoWindowBorder() const
 // These return the cached internal values to maintain consistency with
 // panel sizing and OnScreenSizeChanged comparisons.
 //-----------------------------------------------------------------------------
-int CVideoMode_Common::GetModeWidth( void ) const
+int IVideoMode::GetModeWidth( void ) const
 {
     return m_nModeWidth;
 }
 
-int CVideoMode_Common::GetModeHeight( void ) const
+int IVideoMode::GetModeHeight( void ) const
 {
     return m_nModeHeight;
 }
@@ -314,7 +164,7 @@ int CVideoMode_Common::GetModeHeight( void ) const
 // and the window can move between displays with different resolutions.
 // Returns true if values changed.
 //-----------------------------------------------------------------------------
-bool CVideoMode_Common::SyncToActualWindowSize()
+bool IVideoMode::SyncToActualWindowSize()
 {
     if ( !g_pLauncherMgr )
         return false;
@@ -348,7 +198,7 @@ bool CVideoMode_Common::SyncToActualWindowSize()
 // Called when the window size changes at runtime (e.g., moving between displays).
 // Triggers a full mode change to resize backbuffer and update all systems.
 //-----------------------------------------------------------------------------
-void CVideoMode_Common::OnWindowSizeChanged( int nNewWidth, int nNewHeight )
+void IVideoMode::OnWindowSizeChanged( int nNewWidth, int nNewHeight )
 {
     if ( nNewWidth <= 0 || nNewHeight <= 0 )
         return;
@@ -370,7 +220,7 @@ void CVideoMode_Common::OnWindowSizeChanged( int nNewWidth, int nNewHeight )
 //-----------------------------------------------------------------------------
 // Returns the enumerated video mode
 //-----------------------------------------------------------------------------
-vmode_t *CVideoMode_Common::GetMode( int num )
+vmode_t *IVideoMode::GetMode( int num )
 {
     if ( num < 0 )
         return &m_nCustomModeList[-num - 1];
@@ -385,7 +235,7 @@ vmode_t *CVideoMode_Common::GetMode( int num )
 //-----------------------------------------------------------------------------
 // Returns the number of fullscreen video modes
 //-----------------------------------------------------------------------------
-int CVideoMode_Common::GetModeCount( void )
+int IVideoMode::GetModeCount( void )
 {
     return m_nNumModes;
 }
@@ -431,7 +281,7 @@ static int VideoModeCompare( const void *arg1, const void *arg2 )
 //-----------------------------------------------------------------------------
 // Purpose:
 //-----------------------------------------------------------------------------
-bool CVideoMode_Common::InitBase( )
+bool IVideoMode::InitBase( )
 {
     return true;
 }
@@ -440,7 +290,7 @@ bool CVideoMode_Common::InitBase( )
 //-----------------------------------------------------------------------------
 // Finds the video mode in the list of video modes
 //-----------------------------------------------------------------------------
-int CVideoMode_Common::FindVideoMode( int nDesiredWidth, int nDesiredHeight, bool bWindowed )
+int IVideoMode::FindVideoMode( int nDesiredWidth, int nDesiredHeight, bool bWindowed )
 {
 
 	// If we want to scale the 3D portion of the game and leave the UI at the same res, then
@@ -496,7 +346,7 @@ int CVideoMode_Common::FindVideoMode( int nDesiredWidth, int nDesiredHeight, boo
 //-----------------------------------------------------------------------------
 // Choose the actual video mode based on the available modes
 //-----------------------------------------------------------------------------
-void CVideoMode_Common::ResetCurrentModeForNewResolution( int nWidth, int nHeight, bool bWindowed, bool bNoWindowBorder )
+void IVideoMode::ResetCurrentModeForNewResolution( int nWidth, int nHeight, bool bWindowed, bool bNoWindowBorder )
 {
 	// Fill in vid structure for the mode
 	int nFoundMode = FindVideoMode( nWidth, nHeight, bWindowed );
@@ -519,9 +369,9 @@ void CVideoMode_Common::ResetCurrentModeForNewResolution( int nWidth, int nHeigh
 //-----------------------------------------------------------------------------
 // Creates the game window, plays the startup movie
 //-----------------------------------------------------------------------------
-bool CVideoMode_Common::CreateGameWindow( int nWidth, int nHeight, bool bWindowed, bool bNoWindowBorder )
+bool IVideoMode::CreateGameWindow( int nWidth, int nHeight, bool bWindowed, bool bNoWindowBorder )
 {
-    COM_TimestampedLog( "CVideoMode_Common::Init  CreateGameWindow" );
+    COM_TimestampedLog( "IVideoMode::Init  CreateGameWindow" );
 
     // This allows you to have a window of any size.
     // Requires you to set both width and height for the window and
@@ -588,7 +438,7 @@ bool CVideoMode_Common::CreateGameWindow( int nWidth, int nHeight, bool bWindowe
 //-----------------------------------------------------------------------------
 // Purpose: loads a vtf
 //-----------------------------------------------------------------------------
-IVTFTexture *CVideoMode_Common::LoadVTF( const char *szFileName )
+IVTFTexture *IVideoMode::LoadVTF( const char *szFileName )
 {
     auto data = g_pFileSystem->ReadFile( szFileName, nullptr );
     if ( !data )
@@ -608,7 +458,7 @@ IVTFTexture *CVideoMode_Common::LoadVTF( const char *szFileName )
 //-----------------------------------------------------------------------------
 // Computes the startup graphic name
 //-----------------------------------------------------------------------------
-void CVideoMode_Common::ComputeStartupGraphicName( char *pBuf, int nBufLen )
+void IVideoMode::ComputeStartupGraphicName( char *pBuf, int nBufLen )
 {
 	// get the image to load
 	char startupName[MAX_PATH];
@@ -616,9 +466,9 @@ void CVideoMode_Common::ComputeStartupGraphicName( char *pBuf, int nBufLen )
 	V_snprintf( pBuf, nBufLen, "materials/%s.vtf", startupName );
 }
 
-bool CVideoMode_Common::SetupStartupGraphic()
+bool IVideoMode::SetupStartupGraphic()
 {
-	COM_TimestampedLog( "CVideoMode_Common::Init  SetupStartupGraphic" );
+	COM_TimestampedLog( "IVideoMode::Init  SetupStartupGraphic" );
 
 	char startupName[MAX_PATH];
 	ComputeStartupGraphicName( startupName, sizeof( startupName ) );
@@ -656,7 +506,7 @@ bool CVideoMode_Common::SetupStartupGraphic()
 //-----------------------------------------------------------------------------
 // Purpose: Renders the startup video into the HWND
 //-----------------------------------------------------------------------------
-void CVideoMode_Common::DrawStartupVideo()
+void IVideoMode::DrawStartupVideo()
 {
 
     // render an avi, if we have one
@@ -671,7 +521,7 @@ void CVideoMode_Common::DrawStartupVideo()
 //-----------------------------------------------------------------------------
 // Purpose: Renders the startup graphic into the HWND
 //-----------------------------------------------------------------------------
-void CVideoMode_Common::DrawStartupGraphic()
+void IVideoMode::DrawStartupGraphic()
 {
 
 	if ( !SetupStartupGraphic() )
@@ -811,16 +661,16 @@ void CVideoMode_Common::DrawStartupGraphic()
 //-----------------------------------------------------------------------------
 // Purpose: Blits an image to the loading window hdc
 //-----------------------------------------------------------------------------
-void CVideoMode_Common::BlitGraphicToHDCWithAlpha(HDC hdc, byte *rgba, int imageWidth, int imageHeight, int x0, int y0, int x1, int y1)
+void IVideoMode::BlitGraphicToHDCWithAlpha(void *hdc, byte *rgba, int imageWidth, int imageHeight, int x0, int y0, int x1, int y1)
 {
     contract_assert( !"Impl me" );
 }
 
-void CVideoMode_Common::InvalidateWindow()
+void IVideoMode::InvalidateWindow()
 {
 }
 
-void CVideoMode_Common::DrawNullBackground( void *hHDC, int w, int h )
+void IVideoMode::DrawNullBackground( void *hHDC, int w, int h )
 {
 }
 
@@ -872,7 +722,7 @@ typedef GUID UUID;
 //-----------------------------------------------------------------------------
 // Purpose: Blits an image to the loading window hdc
 //-----------------------------------------------------------------------------
-void CVideoMode_Common::BlitGraphicToHDC(HDC hdc, byte *rgba, int imageWidth, int imageHeight, int x0, int y0, int x1, int y1)
+void IVideoMode::BlitGraphicToHDC(void *hdc, byte *rgba, int imageWidth, int imageHeight, int x0, int y0, int x1, int y1)
 {
 
     contract_assert( !"Impl me" );
@@ -881,7 +731,7 @@ void CVideoMode_Common::BlitGraphicToHDC(HDC hdc, byte *rgba, int imageWidth, in
 //-----------------------------------------------------------------------------
 // Purpose: This is called in response to a WM_MOVE message
 //-----------------------------------------------------------------------------
-void CVideoMode_Common::UpdateWindowPosition( void )
+void IVideoMode::UpdateWindowPosition( void )
 {
     int x, y, w, h;
 
@@ -892,11 +742,11 @@ void CVideoMode_Common::UpdateWindowPosition( void )
     // esp. in Resizing window mode.
 }
 
-void CVideoMode_Common::ChangeDisplaySettingsToFullscreenBase( int nWidth, int nHeight, int nBPP, bool bDesktopFriendlyFullscreen )
+void IVideoMode::ChangeDisplaySettingsToFullscreenBase( int nWidth, int nHeight, int nBPP, bool bDesktopFriendlyFullscreen )
 {
 }
 
-void CVideoMode_Common::ReleaseFullScreenBase( void )
+void IVideoMode::ReleaseFullScreenBase( void )
 {
 }
 
@@ -904,7 +754,7 @@ void CVideoMode_Common::ReleaseFullScreenBase( void )
 //-----------------------------------------------------------------------------
 // Purpose: Returns the optimal refresh rate for the specified mode
 //-----------------------------------------------------------------------------
-int CVideoMode_Common::GetRefreshRateForMode( const vmode_t *pMode )
+int IVideoMode::GetRefreshRateForMode( const vmode_t *pMode )
 {
     int nRefreshRate = pMode->refreshRate;
 
@@ -923,7 +773,7 @@ int CVideoMode_Common::GetRefreshRateForMode( const vmode_t *pMode )
 // Input  : *mode -
 // Output : Returns true on success, false on failure.
 //-----------------------------------------------------------------------------
-void CVideoMode_Common::AdjustWindow( int nWidth, int nHeight, int nBPP, bool bWindowed, bool bNoWindowBorder )
+void IVideoMode::AdjustWindow( int nWidth, int nHeight, int nBPP, bool bWindowed, bool bNoWindowBorder )
 {
 
     if ( g_bTextMode )
@@ -980,7 +830,7 @@ void CVideoMode_Common::AdjustWindow( int nWidth, int nHeight, int nBPP, bool bW
 //-----------------------------------------------------------------------------
 // Purpose:
 //-----------------------------------------------------------------------------
-void CVideoMode_Common::ShutdownBase( void )
+void IVideoMode::ShutdownBase( void )
 {
     ReleaseFullScreen();
     game->DestroyGameWindow();
@@ -995,13 +845,13 @@ void CVideoMode_Common::ShutdownBase( void )
 //-----------------------------------------------------------------------------
 // Gets/sets the client view rectangle
 //-----------------------------------------------------------------------------
-const vrect_t &CVideoMode_Common::GetClientViewRect( ) const
+const vrect_t &IVideoMode::GetClientViewRect( ) const
 {
-    const_cast<CVideoMode_Common*>(this)->RecomputeClientViewRect();
+    const_cast<IVideoMode*>(this)->RecomputeClientViewRect();
     return m_ClientViewRect;
 }
 
-void CVideoMode_Common::SetClientViewRect( const vrect_t &viewRect )
+void IVideoMode::SetClientViewRect( const vrect_t &viewRect )
 {
     m_ClientViewRect = viewRect;
 }
@@ -1010,12 +860,12 @@ void CVideoMode_Common::SetClientViewRect( const vrect_t &viewRect )
 //-----------------------------------------------------------------------------
 // Marks the client view rect dirty
 //-----------------------------------------------------------------------------
-void CVideoMode_Common::MarkClientViewRectDirty()
+void IVideoMode::MarkClientViewRectDirty()
 {
     m_bClientViewRectDirty = true;
 }
 
-void CVideoMode_Common::RecomputeClientViewRect()
+void IVideoMode::RecomputeClientViewRect()
 {
     if ( !InEditMode() )
     {
@@ -1050,7 +900,7 @@ void CVideoMode_Common::RecomputeClientViewRect()
 //          height -
 // Output : static void
 //-----------------------------------------------------------------------------
-void CVideoMode_Common::CenterEngineWindow( void *hWndCenter, int width, int height)
+void IVideoMode::CenterEngineWindow( void *hWndCenter, int width, int height)
 {
     int     CenterX, CenterY;
 
@@ -1098,11 +948,11 @@ void CVideoMode_Common::CenterEngineWindow( void *hWndCenter, int width, int hei
 //-----------------------------------------------------------------------------
 // Handle alt-tab
 //-----------------------------------------------------------------------------
-void CVideoMode_Common::RestoreVideoBase( void )
+void IVideoMode::RestoreVideoBase( void )
 {
 }
 
-void CVideoMode_Common::ReleaseVideoBase( void )
+void IVideoMode::ReleaseVideoBase( void )
 {
 }
 
@@ -1110,7 +960,7 @@ void CVideoMode_Common::ReleaseVideoBase( void )
 //-----------------------------------------------------------------------------
 // Read screen pixels
 //-----------------------------------------------------------------------------
-void CVideoMode_Common::ReadScreenPixelsBase( int x, int y, int w, int h, void *pBuffer, ImageFormat format )
+void IVideoMode::ReadScreenPixelsBase( int x, int y, int w, int h, void *pBuffer, ImageFormat format )
 {
     int nBytes = ImageLoader::GetMemRequired( w, h, 1, format, false );
     std::memset( pBuffer, 0, nBytes );
@@ -1119,7 +969,7 @@ void CVideoMode_Common::ReadScreenPixelsBase( int x, int y, int w, int h, void *
 //-----------------------------------------------------------------------------
 // Purpose: Write vid.buffer out as a .tga file
 //-----------------------------------------------------------------------------
-void CVideoMode_Common::TakeSnapshotTGA( const char *pFilename )
+void IVideoMode::TakeSnapshotTGA( const char *pFilename )
 {
     // bitmap bits
     uint8 *pImage = new uint8[ GetModeWidth() * 3 * GetModeHeight() ];
@@ -1146,17 +996,17 @@ void CVideoMode_Common::TakeSnapshotTGA( const char *pFilename )
 //-----------------------------------------------------------------------------
 // PFM screenshot helpers
 //-----------------------------------------------------------------------------
-ITexture *CVideoMode_Common::GetBuildCubemaps16BitTexture( void )
+ITexture *IVideoMode::GetBuildCubemaps16BitTexture( void )
 {
     return materials->FindTexture( "_rt_BuildCubemaps16bit", TEXTURE_GROUP_RENDER_TARGET );
 }
 
-ITexture *CVideoMode_Common::GetFullFrameFB0( void )
+ITexture *IVideoMode::GetFullFrameFB0( void )
 {
     return materials->FindTexture( "_rt_FullFrameFB", TEXTURE_GROUP_RENDER_TARGET );
 }
 
-void CVideoMode_Common::BlitHiLoScreenBuffersTo16Bit( void )
+void IVideoMode::BlitHiLoScreenBuffersTo16Bit( void )
 {
 
     IMaterial *pHDRCombineMaterial = materials->FindMaterial( "dev/hdrcombineto16bit", TEXTURE_GROUP_OTHER, true );
@@ -1232,7 +1082,7 @@ void GetCubemapOffset( CubeMapFaceIndex_t faceIndex, int &x, int &y, int &faceDi
 //-----------------------------------------------------------------------------
 // Takes a snapshot to PFM
 //-----------------------------------------------------------------------------
-void CVideoMode_Common::TakeSnapshotPFMRect( const char *pFilename, int x, int y, int w, int h, int resampleWidth, int resampleHeight, CubeMapFaceIndex_t faceIndex )
+void IVideoMode::TakeSnapshotPFMRect( const char *pFilename, int x, int y, int w, int h, int resampleWidth, int resampleHeight, CubeMapFaceIndex_t faceIndex )
 {
 
     if ( g_pMaterialSystemHardwareConfig->GetHDRType() == HDR_TYPE_NONE )
@@ -1309,7 +1159,7 @@ void CVideoMode_Common::TakeSnapshotPFMRect( const char *pFilename, int x, int y
 //-----------------------------------------------------------------------------
 // Takes a snapshot
 //-----------------------------------------------------------------------------
-void CVideoMode_Common::TakeSnapshotTGARect( const char *pFilename, int x, int y, int w, int h, int resampleWidth, int resampleHeight, bool bPFM, CubeMapFaceIndex_t faceIndex )
+void IVideoMode::TakeSnapshotTGARect( const char *pFilename, int x, int y, int w, int h, int resampleWidth, int resampleHeight, bool bPFM, CubeMapFaceIndex_t faceIndex )
 {
 
     if ( bPFM )
@@ -1370,20 +1220,10 @@ void CVideoMode_Common::TakeSnapshotTGARect( const char *pFilename, int x, int y
 //          *data -
 // Output : static void
 //-----------------------------------------------------------------------------
-static void VID_ProcessMovieFrame( const MovieInfo_t& info, bool jpeg, const char *filename, int width, int height, byte *data )
+static void VID_ProcessMovieFrame( const char *filename, int width, int height, byte *data )
 {
     ks::byte_writer outBuf;
-    bool bSuccess = false;
-    if ( jpeg )
-    {
-        bSuccess = videomode->TakeSnapshotJPEGToBuffer( outBuf, info.jpeg_quality );
-    }
-    else
-    {
-        bSuccess = TGAWriter::WriteToBuffer( data, outBuf, width, height, IMAGE_FORMAT_BGR888, IMAGE_FORMAT_RGB888 );
-    }
-
-    if ( bSuccess )
+    if ( TGAWriter::WriteToBuffer( data, outBuf, width, height, IMAGE_FORMAT_BGR888, IMAGE_FORMAT_RGB888 ) )
     {
         if ( !g_pFileSystem->WriteFile( filename, nullptr, outBuf.bytes() ) )
         {
@@ -1397,7 +1237,7 @@ static void VID_ProcessMovieFrame( const MovieInfo_t& info, bool jpeg, const cha
 // Purpose: Store current frame to numbered .bmp file
 // Input  : *pFilename -
 //-----------------------------------------------------------------------------
-void CVideoMode_Common::WriteMovieFrame( const MovieInfo_t& info )
+void IVideoMode::WriteMovieFrame( const MovieInfo_t& info )
 {
     char const *pMovieName = info.moviename;
     int nMovieFrame = info.movieframe;
@@ -1425,119 +1265,27 @@ void CVideoMode_Common::WriteMovieFrame( const MovieInfo_t& info )
     // Store frame to disk
     if ( info.DoTga() )
     {
-        VID_ProcessMovieFrame( info, false, va( "%s%04d.tga", pMovieName, nMovieFrame ),
-            GetModeWidth(), GetModeHeight(), (unsigned char*)hp );
-    }
-
-    if ( info.DoJpg() )
-    {
-        VID_ProcessMovieFrame( info, true, va( "%s%04d.jpg", pMovieName, nMovieFrame ),
+        VID_ProcessMovieFrame( va( "%s%04d.tga", pMovieName, nMovieFrame ),
             GetModeWidth(), GetModeHeight(), (unsigned char*)hp );
     }
 
     delete[] hp;
 }
 
-bool CVideoMode_Common::TakeSnapshotJPEGToBuffer( ks::byte_writer& buf, int quality )
-{
-    if ( g_LostVideoMemory )
-        return false;
-
-    // Allocate space for bits
-    std::vector< uint8 > image( static_cast< std::size_t >( GetModeWidth() ) * 3 * GetModeHeight() );
-
-    // Get Bits from the material system
-    ReadScreenPixels( 0, 0, GetModeWidth(), GetModeHeight(), image.data(), IMAGE_FORMAT_RGB888 );
-
-    bool bEncoded = ks::jpeg::encode( image.data(), GetModeWidth(), GetModeHeight(), clamp( quality, 1, 100 ),
-        []( const void *pBytes, unsigned long nSize, void *pContext )
-        {
-            static_cast< ks::byte_writer * >( pContext )->write_bytes( pBytes, nSize );
-        }, &buf );
-
-    if ( !bEncoded )
-        Warning( "%s\n", ks::jpeg::last_error() );
-
-    return bEncoded;
-}
-
-//-----------------------------------------------------------------------------
-// Purpose: Write vid.buffer out as a .jpg file
-// Input  : *pFilename -
-//-----------------------------------------------------------------------------
-void CVideoMode_Common::TakeSnapshotJPEG( const char *pFilename, int quality )
-{
-    contract_assert( pFilename );
-
-    // Output buffer
-    ks::byte_writer buf;
-    TakeSnapshotJPEGToBuffer( buf, quality );
-
-    int finalSize = 0;
-    FileHandle_t fh = g_pFileSystem->Open( pFilename, "wb" );
-    if ( FILESYSTEM_INVALID_HANDLE != fh )
-    {
-        g_pFileSystem->Write( buf.data(), int( buf.tell() ), fh );
-        finalSize = g_pFileSystem->Tell( fh );
-        g_pFileSystem->Close( fh );
-    }
-
-// Show info to console.
-    char orig[ 64 ];
-    char final[ 64 ];
-    V_strncpy( orig, V_pretifymem( GetModeWidth() * 3 * GetModeHeight(), 2 ), sizeof( orig ) );
-    V_strncpy( final, V_pretifymem( finalSize, 2 ), sizeof( final ) );
-
-    Msg( "Wrote '%s':  %s (%dx%d) compresssed (quality %i) to %s\n",
-        pFilename, orig, GetModeWidth(), GetModeHeight(), quality, final );
-
-}
 
 //-----------------------------------------------------------------------------
 // The version of the VideoMode class for the material system
 //-----------------------------------------------------------------------------
-class CVideoMode_MaterialSystem: public CVideoMode_Common
+static void VideoMode_AdjustForModeChange()
 {
-public:
-    typedef CVideoMode_Common BaseClass;
-
-    CVideoMode_MaterialSystem( );
-
-    bool        Init( );
-    void        Shutdown( void );
-    void        SetGameWindow( void *hWnd );
-	bool		SetMode( int nWidth, int nHeight, bool bWindowed, bool bNoWindowBorder );
-    void        ReleaseVideo( void );
-    void        RestoreVideo( void );
-    void        AdjustForModeChange( void );
-    void        ReadScreenPixels( int x, int y, int w, int h, void *pBuffer, ImageFormat format );
-
-public:
-    void        ReleaseFullScreen( void );
-    void        ChangeDisplaySettingsToFullscreen( int nWidth, int nHeight, int nBPP, bool bDesktopFriendlyFullscreen );
-};
-
-#include "facade/ivideomode.inl"
-
-
-static void VideoMode_AdjustForModeChange( void )
-{
-    ( ( CVideoMode_MaterialSystem * )videomode )->AdjustForModeChange();
-}
-
-
-//-----------------------------------------------------------------------------
-// Constructor, destructor
-//-----------------------------------------------------------------------------
-CVideoMode_MaterialSystem::CVideoMode_MaterialSystem( )
-{
+    videomode->AdjustForModeChange();
 }
 
 
 //-----------------------------------------------------------------------------
 // Initialization
 //-----------------------------------------------------------------------------
-bool CVideoMode_MaterialSystem::Init( )
+bool IVideoMode::Init( )
 {
     m_bSetModeOnce = false;
     m_bPlayedStartupVideo = false;
@@ -1620,17 +1368,17 @@ bool CVideoMode_MaterialSystem::Init( )
 }
 
 
-void CVideoMode_MaterialSystem::Shutdown()
+void IVideoMode::Shutdown()
 {
     materials->RemoveModeChangeCallBack( &VideoMode_AdjustForModeChange );
-    BaseClass::ShutdownBase();
+    ShutdownBase();
 }
 
 
 //-----------------------------------------------------------------------------
 // Sets the video mode
 //-----------------------------------------------------------------------------
-bool CVideoMode_MaterialSystem::SetMode( int nWidth, int nHeight, bool bWindowed, bool bNoWindowBorder )
+bool IVideoMode::SetMode( int nWidth, int nHeight, bool bWindowed, bool bNoWindowBorder )
 {
 	extern void S_ClearBuffer();
 
@@ -1693,7 +1441,7 @@ bool CVideoMode_MaterialSystem::SetMode( int nWidth, int nHeight, bool bWindowed
 //-----------------------------------------------------------------------------
 // Called by the material system when mode changes after a call to OverrideConfig
 //-----------------------------------------------------------------------------
-void CVideoMode_MaterialSystem::AdjustForModeChange( void )
+void IVideoMode::AdjustForModeChange( void )
 {
     if ( InEditMode() )
         return;
@@ -1730,7 +1478,7 @@ void CVideoMode_MaterialSystem::AdjustForModeChange( void )
 //-----------------------------------------------------------------------------
 // Sets the game window in editor mode
 //-----------------------------------------------------------------------------
-void CVideoMode_MaterialSystem::SetGameWindow( void *hWnd )
+void IVideoMode::SetGameWindow( void *hWnd )
 {
     if ( hWnd == nullptr )
     {
@@ -1758,7 +1506,7 @@ void CVideoMode_MaterialSystem::SetGameWindow( void *hWnd )
 //-----------------------------------------------------------------------------
 // Called when we lose the video buffer (alt-tab)
 //-----------------------------------------------------------------------------
-void CVideoMode_MaterialSystem::ReleaseVideo( void )
+void IVideoMode::ReleaseVideo( void )
 {
 
     if ( IsWindowedMode() )
@@ -1771,7 +1519,7 @@ void CVideoMode_MaterialSystem::ReleaseVideo( void )
 //-----------------------------------------------------------------------------
 // Purpose:
 //-----------------------------------------------------------------------------
-void CVideoMode_MaterialSystem::RestoreVideo( void )
+void IVideoMode::RestoreVideo( void )
 {
 
     if ( IsWindowedMode() )
@@ -1788,7 +1536,7 @@ void CVideoMode_MaterialSystem::RestoreVideo( void )
 //-----------------------------------------------------------------------------
 // Purpose:
 //-----------------------------------------------------------------------------
-void CVideoMode_MaterialSystem::ReleaseFullScreen( void )
+void IVideoMode::ReleaseFullScreen( void )
 {
 
     if ( IsWindowedMode() )
@@ -1802,7 +1550,7 @@ void CVideoMode_MaterialSystem::ReleaseFullScreen( void )
 //-----------------------------------------------------------------------------
 // Purpose: Use Change Display Settings to go Full Screen
 //-----------------------------------------------------------------------------
-void CVideoMode_MaterialSystem::ChangeDisplaySettingsToFullscreen( int nWidth, int nHeight, int nBPP, bool bDesktopFriendlyFullscreen )
+void IVideoMode::ChangeDisplaySettingsToFullscreen( int nWidth, int nHeight, int nBPP, bool bDesktopFriendlyFullscreen )
 {
 
     if ( IsWindowedMode() )
@@ -1811,7 +1559,7 @@ void CVideoMode_MaterialSystem::ChangeDisplaySettingsToFullscreen( int nWidth, i
 	g_pLauncherMgr->SetWindowFullScreen( true, nWidth, nHeight, bDesktopFriendlyFullscreen );
 }
 
-void CVideoMode_MaterialSystem::ReadScreenPixels( int x, int y, int w, int h, void *pBuffer, ImageFormat format )
+void IVideoMode::ReadScreenPixels( int x, int y, int w, int h, void *pBuffer, ImageFormat format )
 {
     if ( !g_LostVideoMemory )
     {
@@ -1852,7 +1600,7 @@ IVideoMode *videomode = ( IVideoMode * )nullptr;
 
 void VideoMode_Create( )
 {
-    videomode = new CVideoMode_MaterialSystem;
+    videomode = new IVideoMode;
     contract_assert( videomode );
 }
 
@@ -1860,8 +1608,7 @@ void VideoMode_Destroy()
 {
     if ( videomode )
     {
-        CVideoMode_MaterialSystem *pVideoMode_MS = static_cast<CVideoMode_MaterialSystem*>(videomode);
-        delete pVideoMode_MS;
+        delete videomode;
         videomode = nullptr;
     }
 }

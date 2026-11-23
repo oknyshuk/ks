@@ -7,7 +7,6 @@ export module ks.tier1.refcount;
 import std;
 import ks.core.vprof;
 import ks.platform;
-import ks.simd;
 
 export extern "C++" {
 

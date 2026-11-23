@@ -6,7 +6,6 @@ import ks.core.dbg;
 import ks.core.types;
 import ks.core.vprof;
 import ks.platform;
-import ks.simd;
 import ks.tier1.bitbuf;
 #include "dt_common.h"
 #include "dt_recv_eng.h"
@@ -235,7 +234,7 @@ class CSendTablePrecalc
 {
 public:
 						CSendTablePrecalc();
-	virtual				~CSendTablePrecalc();
+	~CSendTablePrecalc();
 
 	// This function builds the flat property array given a SendTable.
 	bool				SetupFlatPropertyArray();

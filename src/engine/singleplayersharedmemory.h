@@ -4,10 +4,9 @@
 
 import std;
 import ks.platform;
-import ks.simd;
 #include "ispsharedmemory.h"
 
-class CSPSharedMemory;
+class ISPSharedMemory;
 
 class CSPSharedMemoryManager
 {
@@ -16,8 +15,8 @@ public:
 	~CSPSharedMemoryManager( void );
 
 private:
-	std::vector< CSPSharedMemory * > m_SharedSpaces;
-	friend class CSPSharedMemory;
+	std::vector< ISPSharedMemory * > m_SharedSpaces;
+	friend class ISPSharedMemory;
 };
 
 extern CSPSharedMemoryManager *g_pSinglePlayerSharedMemoryManager;

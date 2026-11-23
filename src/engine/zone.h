@@ -4,7 +4,6 @@
 
 import std;
 import ks.platform;
-import ks.simd;
 
 void Memory_Init (void);
 void Memory_Shutdown( void );

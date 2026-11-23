@@ -10,8 +10,8 @@ import ks.tier1.keyvalues;
 
 LINK_MATCHMAKING_LIB();
 
-static CMatchTitle g_MatchTitle;
-CMatchTitle *g_pMatchTitle = &g_MatchTitle;
+static IMatchTitle g_MatchTitle;
+IMatchTitle *g_pMatchTitle = &g_MatchTitle;
 
 IMatchTitle *g_pIMatchTitle = g_pMatchTitle;
 

@@ -9,19 +9,14 @@ import ks.math.vector;
 // Only care about this stuff in game/client .dlls
 
 class [[= ks::reflect::NetTable{ .name = "DT_PlayerState", .base = false } ]]
-      CPlayerState
+      CPlayerState : public CEmbeddedNetworkVar
 {
 public:
 	DECLARE_CLASS_NOBASE( CPlayerState );
-	DECLARE_EMBEDDED_NETWORKVAR();
-	
-	// This virtual method is necessary to generate a vtable in all cases
-	// (DECLARE_PREDICTABLE will generate a vtable also)!
-	virtual ~CPlayerState() {}
 
 	// true if the player is dead
-	CNetworkVar( bool, deadflag, [[= ks::reflect::Pred{ .flags = FTYPEDESC_INSENDTABLE } ]]
-	                             [[= ks::reflect::Net{ .bits = 1, .flags = SPROP_UNSIGNED } ]] );	
+	[[= ks::reflect::Pred{ .flags = FTYPEDESC_INSENDTABLE } ]]
+	                             [[= ks::reflect::Net{ .bits = 1, .flags = SPROP_UNSIGNED } ]] ks::net::var< bool > deadflag{ this };	
 	// Viewing angle (player only)
 	QAngle		v_angle;		
 	

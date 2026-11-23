@@ -3,9 +3,7 @@
 // Copyright (c) Valve Corporation
 
 module;
-#include <string.h>
 #include <stdarg.h>
-#include <math.h>
 #include <stdint.h>
 #include "edict.h"
 #include "engine/ishadowmgr.h"
@@ -22,14 +20,20 @@ module;
 #include "reflect_recvtable.h"
 #include "declare_class.h"
 #include "reflect_annotations.h"
-#include "gamerules_register.h"
 #include "tier2/fileutils.h"
 #include "cmodel.h"
 #include "ihandleentity.h"
 #include "ispatialpartition.h"
 module ks.client;
 
+import ks.tier1.closed_set;
+import :gamesystem_kinds;
+import :modelrendersystem;
+
+
+import :entity_kinds;
 import std;
+import std.compat;
 import ks.core.basetypes;
 import ks.core.dbg;
 import ks.core.platform;
@@ -43,7 +47,6 @@ import ks.math.mathlib;
 import ks.math.vector;
 import ks.math.vmatrix;
 import ks.platform;
-import ks.simd;
 import ks.tier1.convar;
 import ks.tier1.exprevaluator;
 import ks.tier1.iconvar;
@@ -52,24 +55,42 @@ import ks.tier1.interfaces;
 import ks.tier1.memstack;
 import ks.tier1.reflect_wirevar;
 import ks.tier1.registry;
-import :props;
-import :baseanimatedtextureproxy;
-import :baseentity;
-import :util;
-import :particlemgr;
+import :animating;
+import :brush;
+import :clientmode;
+import :combat_character;
+import :core_types;
+import :cstrike15.gamerules;
+import :cstrike15.hud;
+import :cstrike15.player;
+import :cstrike15.stats;
+import :cstrike15.weapons;
+import :effects;
+import :entity;
+import :entity_core;
+import :entity_handle;
+import :entity_list;
+import :env_lighting;
+import :flex;
+import :game_system;
+import :gamerules;
+import :hud_core;
+import :particles;
+import :player;
+import :reflect_fields;
+import :render;
+import :shared_defs;
+import :vscript_glue;
+import :weapon_info;
 import :precache;
 import :achievements_and_stats_interface;
-import :iinput;
-import :sharedvar;
 import ks.game.mapentities_shared;
 import ks.game.shareddefs;
-import :noopanimcontroller;
 import ks.tier1.strtools;
 import ks.game.gamemovement;
 import ks.tier1.bitbuf;
 import ks.tier1.keyvalues;
 import ks.vstdlib.vstrtools;
-import :cstrike15.cs_shareddefs;
 import :econ.econ_item_schema_minimal;
 import ks.tier1.intrusive_list;
 import ks.tier1.intrusive_ptr;
@@ -98,155 +119,24 @@ extern ConVar r_fastzreject;
 //-----------------------------------------------------------------------------
 // The client leaf system
 //-----------------------------------------------------------------------------
-class CModelRenderSystem : public CAutoGameSystem, public IModelRenderSystem
-{
-	// Methods of IModelRenderSystem
-public:
-	virtual void DrawModels( ModelRenderSystemData_t *pEntities, int nCount, ModelRenderMode_t renderMode, bool bShadowDepthIncludeTranslucentMaterials = false );
-	virtual void DrawBrushModels( ModelRenderSystemData_t *pModels, int nCount, ModelRenderMode_t renderMode );
-	virtual void ComputeTranslucentRenderData( ModelRenderSystemData_t *pModels, int nCount, TranslucentInstanceRenderData_t *pRenderData, TranslucentTempData_t *pTempData );
-	virtual void CleanupTranslucentTempData( TranslucentTempData_t *pTempData );
-	virtual IMaterial *GetFastPathColorMaterial() { return m_DebugMaterial; }
-
-	// Methods of IGameSystem
-public:
-	virtual void LevelInitPostEntity();
-	virtual void LevelShutdownPreEntity();
-
-	// Other public methods
-public:
-	CModelRenderSystem();
-	virtual ~CModelRenderSystem();
-
-private:
-	struct ModelListNode_t
-	{
-		ModelRenderSystemData_t m_Entry;
-		int32 m_nInitialListIndex : 24;
-		uint32 m_bBoneMerge : 1;
-		int32 m_nLOD : 7;
-		ShaderStencilState_t *m_pStencilState;
-		ModelListNode_t *m_pNext;
-	};
-
-	struct RenderModelInfo_t : public StudioArrayInstanceData_t
-	{
-		ModelRenderSystemData_t m_Entry;
-		ModelInstanceHandle_t m_hInstance;
-		matrix3x4a_t* m_pBoneToWorld;
-		uint32 m_nInitialListIndex : 24;
-		uint32 m_bSetupBonesOnly : 1;
-		uint32 m_bBoneMerge : 1;
-	};
-						   
-	struct ModelListByType_t : public StudioModelArrayInfo_t
-	{
-		RenderableLightingModel_t m_nLightingModel;
-		const model_t *m_pModel;
-		ModelListNode_t *m_pFirstNode;
-		int m_nCount;
-		int m_nSetupBoneCount;
-		uint32 m_nParentDepth : 31;
-		uint32 m_bWantsStencil : 1;
-		RenderModelInfo_t *m_pRenderModels;
-		ModelListByType_t *m_pNextLightingModel;
-
-		// speed up std::sort by implementing these
-		ModelListByType_t &operator=( const ModelListByType_t &rhs )
-		{
-			memcpy( this, &rhs, sizeof( ModelListByType_t ) );
-			return *this;
-		}
-
-		ModelListByType_t() {}
-
-		ModelListByType_t( const ModelListByType_t &rhs )
-		{
-			memcpy( this, &rhs, sizeof( ModelListByType_t ) );
-		}
-	};
-
-	struct BrushModelList_t
-	{
-		ModelRenderSystemData_t m_Entry;
-		uint32 m_nParentDepth : 31;
-		uint32 m_bWantsStencil : 1;
-		BrushArrayInstanceData_t *m_pInstanceData;
-
-		BrushModelList_t() {}
-	};
-
-	struct LightingList_t
-	{
-		ModelListByType_t *m_pFirstModel;
-		int m_nCount;
-		int m_nTotalModelCount;
-	};
-
-private:
-	int BucketModelsByMDL( ModelListByType_t *pModelList, ModelListNode_t *pModelListNodes, ModelRenderSystemData_t *pEntities, int nCount, ModelRenderMode_t renderMode, int *pModelsRenderingStencilCountOut );
-	uint AddModelToLists( int &nModelTypeCount, ModelListByType_t *pModelList, int &nModelNodeCount, ModelListNode_t *pModelListNodes, int nDataIndex, ModelRenderSystemData_t &data, ModelRenderMode_t renderMode );
-	void SortBucketsByDependency( int nModelTypeCount, ModelListByType_t *pModelList, LightingList_t *pLightingList ); 
-	void ComputeModelLODs( int nModelTypeCount, ModelListByType_t *pModelList, ModelListNode_t *pModelListNode, ModelRenderMode_t renderMode );
-	void SlamModelLODs( int nLOD, int nModelTypeCount, ModelListByType_t *pModelList, ModelListNode_t *pModelListNode );
-	void SortModels( RenderModelInfo_t *pSortedModelListNode, int nListTotal, int nModelTypeCount, ModelListByType_t *pModelList, ModelListNode_t *pModelListNode );
-	static bool SortLessFunc( const RenderModelInfo_t &left, const RenderModelInfo_t &right );
-	void SetupBones( int nModelTypeCount, ModelListByType_t *pModelList );
-	void SetupFlexes( int nModelTypeCount, ModelListByType_t *pModelList );
-	void ComputeLightingOrigin( ModelListByType_t &list, LightingQuery_t *pLightingQuery, int nQueryStride );
-	int SetupLighting( LightingList_t *pLightingList, int nModelTypeCount, ModelListByType_t *pModelList, DataCacheHandle_t *pColorMeshHandles, ModelRenderMode_t renderMode );
-	void RenderModels( StudioModelArrayInfo2_t *pInfo, int nModelTypeCount, ModelListByType_t *pModelList, int nTotalModelCount, ModelRenderMode_t renderMode, bool bShadowDepthIncludeTranslucentMaterials = false );
-	void SetupTranslucentData( int nModelTypeCount, ModelListByType_t *pModelList, int nTotalModelCount, TranslucentInstanceRenderData_t *pRenderData );
-	void SetupFlashlightsAndDecals( StudioModelArrayInfo2_t *pInfo, int nModelTypeCount, ModelListByType_t *pModelList, int nTotalModelCount, RenderModelInfo_t *pModelInfo, ModelRenderMode_t renderMode );
-	void SetupPerInstanceColorModulation( int nModelTypeCount, ModelListByType_t *pModelList );
-	void DebugDrawLightingOrigin( const ModelListByType_t &list, const RenderModelInfo_t &model );
-	int BuildLightingList( ModelListByType_t **ppLists, unsigned char *pFlags, int *pTotalModels, const LightingList_t &lightingList );
-	int SetupStaticPropLighting( LightingList_t &lightingList, DataCacheHandle_t *pColorMeshHandles );
-	void SetupStandardLighting( LightingList_t &lightingList );
-	int SetupPhysicsPropLighting( LightingList_t &lightingList, DataCacheHandle_t *pColorMeshHandles );
-
-	void HookUpStaticLightingState( int nCount, ModelListByType_t **ppLists, unsigned char *pFlags, ITexture **ppEnvCubemap, MaterialLightingState_t *pLightingState, MaterialLightingState_t *pDecalLightingState, ColorMeshInfo_t **ppColorMeshInfo );
-	void RenderDebugOverlays( int nModelTypeCount, ModelListByType_t *pModelList, ModelRenderMode_t renderMode );
-	void RenderVCollideDebugOverlay( int nModelTypeCount, ModelListByType_t *pModelList );
-	void RenderBBoxDebugOverlay( int nModelTypeCount, ModelListByType_t *pModelList );
-	int ComputeParentDepth( CBaseEntity *pEnt );
-	static bool DependencySortLessFunc( const ModelListByType_t &left, const ModelListByType_t &right );
-	static bool StencilSortLessFunc( const ModelListByType_t &left, const ModelListByType_t &right );
-
-	// Methods related to fastpath brush model rendering
-	void AddBrushModelToList( int nInitialListIndex, ModelRenderSystemData_t &data, ModelRenderMode_t renderMode,
-		BrushArrayInstanceData_t &instance, matrix3x4a_t &brushToWorld );
-	void SetupPerInstanceColorModulation( int nCount, ModelRenderSystemData_t *pModels, BrushArrayInstanceData_t *pInstanceData, ModelRenderMode_t renderMode );
-
-	CMemoryStack m_BoneToWorld;
-	CTextureReference m_DefaultCubemap;
-	CMaterialReference m_DebugMaterial;
-	CMaterialReference m_ShadowBuild;
-	IMatRenderContext *m_pRenderContext;
-
-	int m_nColorMeshHandles;
-	int m_nModelTypeCount;
-	int m_nTotalModelCount;
-	bool m_bShadowDepth;
-	bool m_bHasInstanceData;
-};
 
 //-----------------------------------------------------------------------------
 // Singleton accessor
 //-----------------------------------------------------------------------------
 static CModelRenderSystem s_ModelRenderSystem;
-IModelRenderSystem *g_pModelRenderSystem = &s_ModelRenderSystem;
+CModelRenderSystem *g_pModelRenderSystem = &s_ModelRenderSystem;
 
 //-----------------------------------------------------------------------------
 // Constructor, destructor
 //-----------------------------------------------------------------------------
 CModelRenderSystem::CModelRenderSystem()
 {
+	m_kind = GameSystemKindIds::kind_of< CModelRenderSystem >;
 	m_bHasInstanceData = false;
 	m_BoneToWorld.Init( "CModelRenderSystem::m_BoneToWorld", 1 * 1024 * 1024, 32 * 1024, 0, 32 );
 }
 
-CModelRenderSystem::~CModelRenderSystem()
+CModelRenderSystem::~CModelRenderSystem() noexcept
 {
 	m_BoneToWorld.Term();
 }
@@ -254,14 +144,14 @@ CModelRenderSystem::~CModelRenderSystem()
 //-----------------------------------------------------------------------------
 // Level init, shutdown
 //-----------------------------------------------------------------------------
-void CModelRenderSystem::LevelInitPostEntity()
+void CModelRenderSystem::LevelInitPostEntity_Impl()
 {
 	m_DefaultCubemap.Init( "engine/defaultcubemap", TEXTURE_GROUP_CUBE_MAP );
 	m_DebugMaterial.Init( "debug/debugempty", TEXTURE_GROUP_OTHER );
 	m_ShadowBuild.Init( "engine/shadowbuild", TEXTURE_GROUP_OTHER );
 }
 
-void CModelRenderSystem::LevelShutdownPreEntity()
+void CModelRenderSystem::LevelShutdownPreEntity_Impl()
 {
 	m_DefaultCubemap.Shutdown();
 	m_DebugMaterial.Shutdown();
@@ -1254,7 +1144,8 @@ void CModelRenderSystem::RenderVCollideDebugOverlay( int nModelTypeCount, ModelL
 		for ( int j = 0; j < list.m_nCount; ++j )
 		{
 			IClientRenderable *pRenderable = list.m_pRenderModels[j].m_Entry.m_pRenderable;
-			CBaseAnimating *pAnim = dynamic_cast< CBaseAnimating * >( pRenderable );
+			CBaseAnimating *pAnim = entity_cast< CBaseAnimating >(
+				EntityCast< CBaseEntity >( pRenderable->GetIClientUnknown()->GetBaseEntity() ) );
 			if ( pAnim && pAnim->IsRagdoll() )
 			{
 				pAnim->m_pRagdoll->DrawWireframe();
@@ -1635,32 +1526,32 @@ using namespace ::ks::reflect;
 
 extern CMoveData *g_pMoveData;
 
-class CMoveHelperClient : public IMoveHelper
+class CMoveHelperClient
 {
 public:
 					CMoveHelperClient( void );
-	virtual			~CMoveHelperClient( void );
+	~CMoveHelperClient( void );
 
 	char const*		GetName( EntityHandle_t handle ) const;
 
 	// touch lists
-	virtual void	ResetTouchList( void );
-	virtual bool	AddToTouched( const trace_t& tr, const Vector& impactvelocity );
-	virtual void	ProcessImpacts( void );
+	void	ResetTouchList( void );
+	bool	AddToTouched( const trace_t& tr, const Vector& impactvelocity );
+	void	ProcessImpacts( void );
 
 	// Numbered line printf
-	virtual void	Con_NPrintf( int idx, char const* fmt, ... );
+	void	Con_NPrintf( int idx, char const* fmt, ... );
 		
-	virtual bool	PlayerFallingDamage(void);
-	virtual void	PlayerSetAnimation( PLAYER_ANIM eAnim );
+	bool	PlayerFallingDamage(void);
+	void	PlayerSetAnimation( PLAYER_ANIM eAnim );
 
 	// These have separate server vs client impementations
-	virtual void	StartSound( const Vector& origin, int channel, char const* sample, float volume, soundlevel_t soundlevel, int fFlags, int pitch );
-	virtual void	StartSound( const Vector& origin, const char *soundname ); 
-	virtual void	PlaybackEventFull( int flags, int clientindex, unsigned short eventindex, float delay, Vector& origin, Vector& angles, float fparam1, float fparam2, int iparam1, int iparam2, int bparam1, int bparam2 );
-	virtual IPhysicsSurfaceProps *GetSurfaceProps( void );
+	void	StartSound( const Vector& origin, int channel, char const* sample, float volume, soundlevel_t soundlevel, int fFlags, int pitch );
+	void	StartSound( const Vector& origin, const char *soundname ); 
+	void	PlaybackEventFull( int flags, int clientindex, unsigned short eventindex, float delay, Vector& origin, Vector& angles, float fparam1, float fparam2, int iparam1, int iparam2, int bparam1, int bparam2 );
+	IPhysicsSurfaceProps *GetSurfaceProps( void );
 
-	virtual bool IsWorldEntity( const CBaseHandle &handle );
+	bool IsWorldEntity( const CBaseHandle &handle );
 
 	void			SetHost( CEntityCore *host );
 
@@ -1692,6 +1583,25 @@ private:
 
 
 static CMoveHelperClient s_MoveHelperClient;
+static IMoveHelper s_MoveHelperHandle( MoveHelperSide::Client );
+extern "C++" {
+namespace ks_mh_client {
+	char const* GetName( EntityHandle_t handle ) { return s_MoveHelperClient.GetName( handle ); }
+	void SetHost( CEntityCore *host ) { s_MoveHelperClient.SetHost( host ); }
+	void ResetTouchList() { s_MoveHelperClient.ResetTouchList(); }
+	bool AddToTouched( const CGameTrace& tr, const Vector& v ) { return s_MoveHelperClient.AddToTouched( tr, v ); }
+	void ProcessImpacts() { s_MoveHelperClient.ProcessImpacts(); }
+	void Con_NPrintf( int idx, const char *msg ) { s_MoveHelperClient.Con_NPrintf( idx, "%s", msg ); }
+	void StartSound( const Vector& origin, int channel, char const* sample, float volume, soundlevel_t soundlevel, int fFlags, int pitch ) { s_MoveHelperClient.StartSound( origin, channel, sample, volume, soundlevel, fFlags, pitch ); }
+	void StartSound2( const Vector& origin, const char *soundname ) { s_MoveHelperClient.StartSound( origin, soundname ); }
+	void PlaybackEventFull( int flags, int clientindex, unsigned short eventindex, float delay, Vector& origin, Vector& angles, float fparam1, float fparam2, int iparam1, int iparam2, int bparam1, int bparam2 ) { s_MoveHelperClient.PlaybackEventFull( flags, clientindex, eventindex, delay, origin, angles, fparam1, fparam2, iparam1, iparam2, bparam1, bparam2 ); }
+	bool PlayerFallingDamage() { return s_MoveHelperClient.PlayerFallingDamage(); }
+	void PlayerSetAnimation( PLAYER_ANIM a ) { s_MoveHelperClient.PlayerSetAnimation( a ); }
+	IPhysicsSurfaceProps *GetSurfaceProps() { return s_MoveHelperClient.GetSurfaceProps(); }
+	bool IsWorldEntity( const CBaseHandle &h ) { return s_MoveHelperClient.IsWorldEntity( h ); }
+}
+}
+
 
 //-----------------------------------------------------------------------------
 // Constructor 
@@ -1699,10 +1609,10 @@ static CMoveHelperClient s_MoveHelperClient;
 CMoveHelperClient::CMoveHelperClient( void )
 {
 	m_pHost = 0;
-	g_pMoveHelper = this;
+	g_pMoveHelper = &s_MoveHelperHandle;
 }
 
-CMoveHelperClient::~CMoveHelperClient( void )
+CMoveHelperClient::~CMoveHelperClient() noexcept
 {
 	g_pMoveHelper = nullptr;
 }
@@ -1957,20 +1867,20 @@ CMovieDisplay::CMovieDisplay()
 {
 }
 
-CMovieDisplay::~CMovieDisplay()
+CMovieDisplay::~CMovieDisplay() noexcept
 {
 }
 
 //-----------------------------------------------------------------------------
 // Purpose: Recieve a message from the server
 //-----------------------------------------------------------------------------
-void CMovieDisplay::ReceiveMessage( int classID, bf_read &msg )
+void CMovieDisplay::ReceiveMessage_Impl( int classID, bf_read &msg )
 {
 	// Make sure our IDs match
 	if ( classID != GetClientClass()->m_ClassID )
 	{
 		// Message is for subclass
-		BaseClass::ReceiveMessage( classID, msg );
+		BaseClass::ReceiveMessage_Impl( classID, msg );
 		return;
 	}
 
@@ -1989,62 +1899,13 @@ using namespace ::ks::reflect;
 // ------------------------------------------------------------------------- //
 // Definitions
 // ------------------------------------------------------------------------- //
-static constexpr auto NUM_MOVIEEXPLOSION_EMITTERS = 50;
 static constexpr auto EXPLOSION_EMITTER_LIFETIME = 3;
 static constexpr auto EMITTED_PARTICLE_LIFETIME = 1;
 
 // ------------------------------------------------------------------------- //
 // Classes
 // ------------------------------------------------------------------------- //
-class MovieExplosionEmitter
-{
-public:
-	Vector		m_Pos;
-	Vector		m_Velocity;
-	float		m_Lifetime;
-	TimedEvent	m_ParticleSpawn;
-};
 
-class CMovieExplosion : public CBaseParticleEntity, public IPrototypeAppEffect
-{
-	[[= ks::reflect::NetTable{ .name = "DT_MovieExplosion" } ]]
-	static constexpr bool ks_class = true;
-
-public:
-	DECLARE_CLASS( CMovieExplosion, CBaseParticleEntity );
-	DECLARE_CLIENTCLASS();
-
-					CMovieExplosion();
-					~CMovieExplosion();
-
-// CBaseEntity.
-public:
-	virtual void	OnDataChanged(DataUpdateType_t updateType);
-
-// IPrototypeAppEffect.
-public:
-	virtual void	Start(CParticleMgr *pParticleMgr, IPrototypeArgAccess *pArgs);
-
-// IParticleEffect.
-public:
-	virtual void	Update(float fTimeDelta);
-	virtual void RenderParticles( CParticleRenderIterator *pIterator );
-	virtual void SimulateParticles( CParticleSimulateIterator *pIterator );
-
-public:
-	MovieExplosionEmitter	m_Emitters[NUM_MOVIEEXPLOSION_EMITTERS];
-	float					m_EmitterLifetime;
-
-	CParticleMgr			*m_pParticleMgr;
-	PMaterialHandle			m_iFireballMaterial;
-
-	// Setup for temporary usage in SimulateAndRender.
-	float					m_EmitterAlpha;
-
-private:
-					CMovieExplosion( const CMovieExplosion & );
-
-};
 
 // Expose to the particle app.
 
@@ -2058,15 +1919,15 @@ CMovieExplosion::CMovieExplosion()
 	m_pParticleMgr = nullptr;
 }
 
-CMovieExplosion::~CMovieExplosion()
+CMovieExplosion::~CMovieExplosion() noexcept
 {
 	if(m_pParticleMgr)
 		m_pParticleMgr->RemoveEffect( &m_ParticleEffect );
 }
 
-void CMovieExplosion::OnDataChanged(DataUpdateType_t updateType)
+void CMovieExplosion::OnDataChanged_Impl(DataUpdateType_t updateType)
 {
-	CBaseEntity::OnDataChanged(updateType);
+	CBaseEntity::OnDataChanged_Impl(updateType);
 
 	if(updateType == DATA_UPDATE_CREATED)
 	{
@@ -2074,7 +1935,7 @@ void CMovieExplosion::OnDataChanged(DataUpdateType_t updateType)
 	}
 }
 
-void CMovieExplosion::Start(CParticleMgr *pParticleMgr, IPrototypeArgAccess *pArgs)
+void CMovieExplosion::Start_Impl(CParticleMgr *pParticleMgr, IPrototypeArgAccess *pArgs)
 {
 	if(!pParticleMgr->AddEffect(&m_ParticleEffect, this))
 		return;
@@ -2098,7 +1959,7 @@ void CMovieExplosion::Start(CParticleMgr *pParticleMgr, IPrototypeArgAccess *pAr
 	m_pParticleMgr = pParticleMgr;
 }
 
-void CMovieExplosion::Update(float fTimeDelta)
+void CMovieExplosion::Update_Impl(float fTimeDelta)
 {
 	if(!m_pParticleMgr)
 		return;
@@ -2132,7 +1993,7 @@ void CMovieExplosion::Update(float fTimeDelta)
 	}
 }
 
-void CMovieExplosion::RenderParticles( CParticleRenderIterator *pIterator )
+void CMovieExplosion::RenderParticles_Impl( CParticleRenderIterator *pIterator )
 {
 	const StandardParticle_t *pParticle = (const StandardParticle_t*)pIterator->GetFirst();
 	while ( pParticle )
@@ -2158,7 +2019,7 @@ void CMovieExplosion::RenderParticles( CParticleRenderIterator *pIterator )
 	}
 }
 
-void CMovieExplosion::SimulateParticles( CParticleSimulateIterator *pIterator )
+void CMovieExplosion::SimulateParticles_Impl( CParticleSimulateIterator *pIterator )
 {
 	StandardParticle_t *pParticle = (StandardParticle_t*)pIterator->GetFirst();
 	while ( pParticle )
@@ -2274,7 +2135,7 @@ extern ConVar mp_verbose_changelevel_spew;
 extern ConVar sv_kick_ban_duration;
 extern ConVar mp_autokick;
 
-REGISTER_GAMERULES_CLASS( CMultiplayRules );
+static CGameRulesRegister s_GameRulesRegister_CMultiplayRules( "CMultiplayRules", &CGameRulesRegister::Create< CMultiplayRules > );
 
 ConVar mp_match_restart_delay(
 		side_registry(), "mp_match_restart_delay", 
@@ -2304,7 +2165,7 @@ ConVar nextlevel( side_registry(), "nextlevel",
 
 //=========================================================
 //=========================================================
-bool CMultiplayRules::IsMultiplayer( void )
+bool CMultiplayRules::IsMultiplayer_Impl( void )
 {
 	return true;
 }
@@ -2312,7 +2173,7 @@ bool CMultiplayRules::IsMultiplayer( void )
 //-----------------------------------------------------------------------------
 // Purpose: 
 //-----------------------------------------------------------------------------
-int CMultiplayRules::Damage_GetTimeBased( void )
+int CMultiplayRules::Damage_GetTimeBased_Impl( void )
 {
 	int iDamage = ( DMG_PARALYZE | DMG_NERVEGAS | DMG_POISON | DMG_RADIATION | DMG_DROWNRECOVER | DMG_ACID | DMG_SLOWBURN );
 	return iDamage;
@@ -2321,7 +2182,7 @@ int CMultiplayRules::Damage_GetTimeBased( void )
 //-----------------------------------------------------------------------------
 // Purpose: 
 //-----------------------------------------------------------------------------
-int	CMultiplayRules::Damage_GetShouldGibCorpse( void )
+int	CMultiplayRules::Damage_GetShouldGibCorpse_Impl( void )
 {
 	int iDamage = ( DMG_CRUSH | DMG_FALL | DMG_BLAST | DMG_SONIC | DMG_CLUB );
 	return iDamage;
@@ -2330,7 +2191,7 @@ int	CMultiplayRules::Damage_GetShouldGibCorpse( void )
 //-----------------------------------------------------------------------------
 // Purpose: 
 //-----------------------------------------------------------------------------
-int CMultiplayRules::Damage_GetShowOnHud( void )
+int CMultiplayRules::Damage_GetShowOnHud_Impl( void )
 {
 	int iDamage = ( DMG_POISON | DMG_ACID | DMG_DROWN | DMG_BURN | DMG_SLOWBURN | DMG_NERVEGAS | DMG_RADIATION | DMG_SHOCK );
 	return iDamage;
@@ -2339,7 +2200,7 @@ int CMultiplayRules::Damage_GetShowOnHud( void )
 //-----------------------------------------------------------------------------
 // Purpose: 
 //-----------------------------------------------------------------------------
-int	CMultiplayRules::Damage_GetNoPhysicsForce( void )
+int	CMultiplayRules::Damage_GetNoPhysicsForce_Impl( void )
 {
 	int iTimeBasedDamage = Damage_GetTimeBased();
 	int iDamage = ( DMG_FALL | DMG_BURN | DMG_PLASMA | DMG_DROWN | iTimeBasedDamage | DMG_CRUSH | DMG_PHYSGUN | DMG_PREVENT_PHYSICS_FORCE );
@@ -2349,7 +2210,7 @@ int	CMultiplayRules::Damage_GetNoPhysicsForce( void )
 //-----------------------------------------------------------------------------
 // Purpose: 
 //-----------------------------------------------------------------------------
-int	CMultiplayRules::Damage_GetShouldNotBleed( void )
+int	CMultiplayRules::Damage_GetShouldNotBleed_Impl( void )
 {
 	int iDamage = ( DMG_POISON | DMG_ACID );
 	return iDamage;
@@ -2360,7 +2221,7 @@ int	CMultiplayRules::Damage_GetShouldNotBleed( void )
 // Input  : iDmgType - 
 // Output : Returns true on success, false on failure.
 //-----------------------------------------------------------------------------
-bool CMultiplayRules::Damage_IsTimeBased( int iDmgType )
+bool CMultiplayRules::Damage_IsTimeBased_Impl( int iDmgType )
 {
 	// Damage types that are time-based.
 	return ( ( iDmgType & ( DMG_PARALYZE | DMG_NERVEGAS | DMG_POISON | DMG_RADIATION | DMG_DROWNRECOVER | DMG_ACID | DMG_SLOWBURN ) ) != 0 );
@@ -2371,7 +2232,7 @@ bool CMultiplayRules::Damage_IsTimeBased( int iDmgType )
 // Input  : iDmgType - 
 // Output : Returns true on success, false on failure.
 //-----------------------------------------------------------------------------
-bool CMultiplayRules::Damage_ShouldGibCorpse( int iDmgType )
+bool CMultiplayRules::Damage_ShouldGibCorpse_Impl( int iDmgType )
 {
 	// Damage types that gib the corpse.
 	return ( ( iDmgType & ( DMG_CRUSH | DMG_FALL | DMG_BLAST | DMG_SONIC | DMG_CLUB ) ) != 0 );
@@ -2382,7 +2243,7 @@ bool CMultiplayRules::Damage_ShouldGibCorpse( int iDmgType )
 // Input  : iDmgType - 
 // Output : Returns true on success, false on failure.
 //-----------------------------------------------------------------------------
-bool CMultiplayRules::Damage_ShowOnHUD( int iDmgType )
+bool CMultiplayRules::Damage_ShowOnHUD_Impl( int iDmgType )
 {
 	// Damage types that have client HUD art.
 	return ( ( iDmgType & ( DMG_POISON | DMG_ACID | DMG_DROWN | DMG_BURN | DMG_SLOWBURN | DMG_NERVEGAS | DMG_RADIATION | DMG_SHOCK ) ) != 0 );
@@ -2393,7 +2254,7 @@ bool CMultiplayRules::Damage_ShowOnHUD( int iDmgType )
 // Input  : iDmgType - 
 // Output : Returns true on success, false on failure.
 //-----------------------------------------------------------------------------
-bool CMultiplayRules::Damage_NoPhysicsForce( int iDmgType )
+bool CMultiplayRules::Damage_NoPhysicsForce_Impl( int iDmgType )
 {
 	// Damage types that don't have to supply a physics force & position.
 	int iTimeBasedDamage = Damage_GetTimeBased();
@@ -2405,7 +2266,7 @@ bool CMultiplayRules::Damage_NoPhysicsForce( int iDmgType )
 // Input  : iDmgType - 
 // Output : Returns true on success, false on failure.
 //-----------------------------------------------------------------------------
-bool CMultiplayRules::Damage_ShouldNotBleed( int iDmgType )
+bool CMultiplayRules::Damage_ShouldNotBleed_Impl( int iDmgType )
 {
 	// Damage types that don't make the player bleed.
 	return ( ( iDmgType & ( DMG_POISON | DMG_ACID ) ) != 0 );
@@ -2416,6 +2277,7 @@ bool CMultiplayRules::Damage_ShouldNotBleed( int iDmgType )
 //*********************************************************
 CMultiplayRules::CMultiplayRules()
 {
+	m_kind = GameSystemKindIds::kind_of< CMultiplayRules >;
 
 	LoadVoiceCommandScript();
 }
@@ -2536,12 +2398,12 @@ IGameSystem *MumbleSystem()
 	return &g_MumbleSystem;
 }
 
-bool CMumbleSystem::Init()
+bool CMumbleSystem::Init_Impl()
 {
 	return true;
 }
 
-void CMumbleSystem::LevelInitPostEntity()
+void CMumbleSystem::LevelInitPostEntity_Impl()
 {
 	if ( g_pMumbleMemory )
 		return;
@@ -2558,7 +2420,7 @@ void CMumbleSystem::LevelInitPostEntity()
 	g_pMumbleMemory = (MumbleSharedMemory_t *)ks::platform::shared_memory_data( g_pMumbleMapping );
 }
 
-void CMumbleSystem::LevelShutdownPreEntity()
+void CMumbleSystem::LevelShutdownPreEntity_Impl()
 {
 	if ( g_pMumbleMemory )
 	{
@@ -2576,7 +2438,7 @@ void VectorToMumbleFloatArray( const Vector &vec, float *rgfl )
 	rgfl[2] = vec.y; // Z is into the screen
 }
 
-void CMumbleSystem::PostRender()
+void CMumbleSystem::PostRender_Impl()
 {
 	if ( !g_pMumbleMemory || !sv_mumble_positionalaudio.GetBool() )
 		return;
@@ -2836,7 +2698,7 @@ bool IsBreakableEntity( CBaseEntity *pEnt )
 	if ( pEnt->m_iHealth > 200 )
 		return false;
 
-	IMultiplayerPhysics *pPhysicsInterface = dynamic_cast< IMultiplayerPhysics * >( pEnt );
+	IMultiplayerPhysics *pPhysicsInterface = mixin_cast<IMultiplayerPhysics>( pEnt );
 	if ( pPhysicsInterface )
 	{
 		if ( pPhysicsInterface->GetMultiplayerPhysicsMode() != PHYSICS_MULTIPLAYER_SOLID )
@@ -2862,7 +2724,7 @@ bool IsBreakableEntity( CBaseEntity *pEnt )
 		}
 	}
 
-	IBreakableWithPropData *pBreakableInterface = dynamic_cast< IBreakableWithPropData * >( pEnt );
+	IBreakableWithPropData *pBreakableInterface = mixin_cast<IBreakableWithPropData>( pEnt );
 	if ( pBreakableInterface )
 	{
 		// Bullets don't damage it - ignore
@@ -2874,7 +2736,7 @@ bool IsBreakableEntity( CBaseEntity *pEnt )
 
 // what the shit is this
 /*
-	CBreakableProp *pProp = dynamic_cast< CBreakableProp * >( pEnt );
+	CBreakableProp *pProp = entity_cast<CBreakableProp>( pEnt );
 	if ( pProp )
 	{
 		// It takes a large amount of damage to even scratch it - ignore
@@ -2939,7 +2801,7 @@ void AvoidPushawayProps( CBaseCombatCharacter *pPlayer, CUserCmd *pCmd )
 	for ( int i=0; i < nEnts; i++ )
 	{
 		// Don't respond to this entity on the client unless it has PHYSICS_MULTIPLAYER_FULL set.
-		IMultiplayerPhysics *pInterface = dynamic_cast<IMultiplayerPhysics*>( props[i] );
+		IMultiplayerPhysics *pInterface = mixin_cast<IMultiplayerPhysics>( props[i] );
 		if ( pInterface && pInterface->GetMultiplayerPhysicsMode() != PHYSICS_MULTIPLAYER_SOLID )
 			continue;
 
@@ -3013,7 +2875,7 @@ void PerformObstaclePushaway( CBaseCombatCharacter *pPushingEntity )
 		return;
 
 	// if sv_pushaway_clientside is 1, only local player can push them
-	CBasePlayer *pPlayer = pPushingEntity->IsPlayer() ? (dynamic_cast< CBasePlayer * >(pPushingEntity)) : nullptr;
+	CBasePlayer *pPlayer = pPushingEntity->IsPlayer() ? (entity_cast<CBasePlayer>(pPushingEntity)) : nullptr;
 	if ( (sv_pushaway_clientside.GetInt() == 1) && (!pPlayer || !CBasePlayer::IsLocalPlayer( pPlayer )) )
 		return;
 
@@ -3023,7 +2885,7 @@ void PerformObstaclePushaway( CBaseCombatCharacter *pPushingEntity )
 	{
 		// If this entity uas PHYSICS_MULTIPLAYER_FULL set (ie: it's not just debris), and we're moving too slow, don't push it away.
 		// Instead, let the client bounce off it. This allows players to get close to and duck behind things without knocking them over.
-		IMultiplayerPhysics *pInterface = dynamic_cast<IMultiplayerPhysics*>( props[i] );
+		IMultiplayerPhysics *pInterface = mixin_cast<IMultiplayerPhysics>( props[i] );
 
 		if ( pInterface && pInterface->GetMultiplayerPhysicsMode() == PHYSICS_MULTIPLAYER_SOLID )
 		{
@@ -3055,3 +2917,12 @@ CPushAwayEnumerator::CPushAwayEnumerator(CBaseEntity **ents, int nMaxEnts)
 	m_AlreadyHit = ents;
 	m_nMaxHits = nMaxEnts;
 }
+
+
+
+
+CMumbleSystem::CMumbleSystem()
+{
+	m_kind = GameSystemKindIds::kind_of< CMumbleSystem >;
+}
+

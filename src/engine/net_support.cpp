@@ -18,7 +18,6 @@ import ks.core.threadtools;
 import ks.core.types;
 import ks.tier1.bitbuf;
 import ks.tier1.iappsystem;
-import ks.tier1.createinterface;
 import ks.tier1.interfaces;
 import ks.tier1.keyvalues;
 import ks.tier1.netadr;
@@ -26,100 +25,18 @@ import ks.tier1.ns_address;
 import ks.tier1.strtools;
 import ks.tier1.tier1;
 
-CNetSupportImpl::CNetSupportImpl()
-{
-	;
-}
-
-CNetSupportImpl::~CNetSupportImpl()
-{
-	;
-}
-
-static CNetSupportImpl g_NetSupport;
-static InterfaceReg s_Reg_CNetSupportImpl_INetSupport( []() -> void * { return static_cast<INetSupport *>( &g_NetSupport ); }, INETSUPPORT_VERSION_STRING );;
-
-//
-// IAppSystem implementation
-//
-
-static CreateInterfaceFn s_pfnDelegateFactory;
-static void * InternalFactory( const char *pName, int *pReturnCode )
-{
-	if ( pReturnCode )
-	{
-		*pReturnCode = IFACE_OK;
-	}
-
-	// Try to get interface via delegate
-	if ( void *pInterface = s_pfnDelegateFactory ? s_pfnDelegateFactory( pName, pReturnCode ) : nullptr )
-	{
-		return pInterface;
-	}
-
-	// Try to get internal interface
-	if ( void *pInterface = Sys_GetFactoryThis()( pName, pReturnCode ) )
-	{
-		return pInterface;
-	}
-
-	// Failed
-	if ( pReturnCode )
-	{
-		*pReturnCode = IFACE_FAILED;
-	}
-	return nullptr;	
-}
-
-bool CNetSupportImpl::Connect( CreateInterfaceFn factory )
-{
-	contract_assert( !s_pfnDelegateFactory );
-
-	s_pfnDelegateFactory = factory;
-
-	CreateInterfaceFn ourFactory = InternalFactory;
-	ConnectTier1Libraries( &ourFactory, 1 );
-	ConnectTier2Libraries( &ourFactory, 1 );
-
-	s_pfnDelegateFactory = nullptr;
-
-	return true;
-}
-
-void CNetSupportImpl::Disconnect()
-{
-	DisconnectTier2Libraries();
-	DisconnectTier1Libraries();
-}
-
-void * CNetSupportImpl::QueryInterface( const char *pInterfaceName )
-{
-	if ( !V_stricmp( pInterfaceName, INETSUPPORT_VERSION_STRING ) )
-		return static_cast< INetSupport * >( this );
-
-	return nullptr;
-}
-
-InitReturnVal_t CNetSupportImpl::Init()
-{
-	return INIT_OK;
-}
-
-void CNetSupportImpl::Shutdown()
-{
-	return;
-}
+CNetSupport g_NetSupport;
 
 //
 // Net support implementation
 //
 
-int CNetSupportImpl::GetEngineBuildNumber()
+int CNetSupport::GetEngineBuildNumber()
 {
 	return GetHostVersion();
 }
 
-void CNetSupportImpl::GetServerInfo( ServerInfo_t *pServerInfo )
+void CNetSupport::GetServerInfo( ServerInfo_t *pServerInfo )
 {
 	if ( !pServerInfo )
 		return;
@@ -161,7 +78,7 @@ void CNetSupportImpl::GetServerInfo( ServerInfo_t *pServerInfo )
 	pServerInfo->m_numHumanPlayers = sv.GetNumHumanPlayers();
 }
 
-void CNetSupportImpl::GetClientInfo( ClientInfo_t *pClientInfo )
+void CNetSupport::GetClientInfo( ClientInfo_t *pClientInfo )
 {
 #ifndef DEDICATED
 	if ( !pClientInfo )
@@ -196,21 +113,21 @@ void CNetSupportImpl::GetClientInfo( ClientInfo_t *pClientInfo )
 #endif
 }
 
-void CNetSupportImpl::UpdateClientReservation( uint64 uiReservation, uint64 uiMachineIdHost )
+void CNetSupport::UpdateClientReservation( uint64 uiReservation, uint64 uiMachineIdHost )
 {
 #ifndef DEDICATED
 	GetBaseLocalClient().SetServerReservationCookie( uiReservation );
 #endif
 }
 
-void CNetSupportImpl::UpdateServerReservation( uint64 uiReservation )
+void CNetSupport::UpdateServerReservation( uint64 uiReservation )
 {
 	sv.SetReservationCookie( uiReservation, "netsupport" );
 }
 
 
 
-void CNetSupportImpl::ReserveServer(
+void CNetSupport::ReserveServer(
 	const ns_address &netAdrPublic, const ns_address &netAdrPrivate, uint64 nServerReservationCookie,
 	KeyValues *pKVGameSettings,
 	IMatchAsyncOperationCallback *pCallback, IMatchAsyncOperation **ppAsyncOperation )
@@ -224,7 +141,7 @@ void CNetSupportImpl::ReserveServer(
 #endif
 }
 
-bool CNetSupportImpl::CheckServerReservation(
+bool CNetSupport::CheckServerReservation(
 	const ns_address &netAdrPublic, uint64 nServerReservationCookie, uint32 uiReservationStage,
 	IMatchAsyncOperationCallback *pCallback, IMatchAsyncOperation **ppAsyncOperation )
 {
@@ -237,7 +154,7 @@ bool CNetSupportImpl::CheckServerReservation(
 #endif
 }
 
-bool CNetSupportImpl::ServerPing( const ns_address &netAdrPublic, 
+bool CNetSupport::ServerPing( const ns_address &netAdrPublic, 
 	IMatchAsyncOperationCallback *pCallback, IMatchAsyncOperation **ppAsyncOperation )
 {
 #ifndef DEDICATED
@@ -249,7 +166,7 @@ bool CNetSupportImpl::ServerPing( const ns_address &netAdrPublic,
 }
 
 // When client event is fired
-void CNetSupportImpl::OnMatchEvent( KeyValues *pEvent )
+void CNetSupport::OnMatchEvent( KeyValues *pEvent )
 {
 #ifndef DEDICATED
 	GetBaseLocalClient().OnEvent( pEvent );
@@ -257,11 +174,9 @@ void CNetSupportImpl::OnMatchEvent( KeyValues *pEvent )
 }
 
 // Send a network packet
-int CNetSupportImpl::SendPacket (
+int CNetSupport::SendPacket (
 	INetChannel *chan, int sock,  const netadr_t &to,
-	const void *data, int length,
-	bf_write *pVoicePayload /*= NULL*/,
-	bool bUseCompression /*= false*/ )
+	const void *data, int length )
 {
 	netadr_t inetAddr( to );
 	if ( !inetAddr.GetPort() && inetAddr.GetType() == NA_BROADCAST )
@@ -269,6 +184,6 @@ int CNetSupportImpl::SendPacket (
 		inetAddr.SetPort( PORT_SERVER );
 	}
 
-	return NET_SendPacket( chan, sock, inetAddr, ( const unsigned char * ) data, length, pVoicePayload, bUseCompression );
+	return NET_SendPacket( chan, sock, inetAddr, ( const unsigned char * ) data, length );
 }
 

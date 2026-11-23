@@ -3,6 +3,9 @@
 
 module;
 
+#include <stdio.h> // FILE/fileno_unlocked, a GNU extension
+#include <stdlib.h> // setenv/unsetenv are POSIX extensions, not ISO C
+
 #include <ctype.h>
 #include <iconv.h>
 #include <dirent.h>
@@ -14,31 +17,28 @@ module;
 #include <pthread.h>
 #include <sched.h>
 #include <signal.h>
-#include <stdlib.h>
 #include <sys/types.h>
 #include <arpa/inet.h>
 #include <netdb.h>
 #include <netinet/in.h>
 #include <netinet/tcp.h>
 #include <poll.h>
-#include <stdio.h>
 #include <strings.h>
 #include <sys/file.h>
 #include <sys/ioctl.h>
 #include <termios.h>
 #include <sys/wait.h>
 #include <pwd.h>
-#include <string.h>
 #include <sys/select.h>
 #include <sys/time.h>
 #include <sys/socket.h>
 #include <sys/stat.h>
-#include <time.h>
 #include <unistd.h>
 
 
 
 module ks.platform;
+import std.compat;
 
 struct ks::platform::mapping
 {

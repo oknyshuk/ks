@@ -112,7 +112,7 @@ inline constexpr int MAX_LOGGING_LISTENER_COUNT = 16;
 // An invalid color set on a channel to imply that it should use
 // a device-dependent default color where applicable.
 //-----------------------------------------------------------------------------
-inline const Color UNSPECIFIED_LOGGING_COLOR( 0, 0, 0, 0 );
+extern const Color UNSPECIFIED_LOGGING_COLOR;
 
 //-----------------------------------------------------------------------------
 // An ID returned by the logging system to refer to a logging channel.

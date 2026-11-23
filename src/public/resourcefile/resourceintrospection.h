@@ -407,18 +407,18 @@ class CResourceIntrospectionTraversal
 public:
 	CResourceIntrospectionTraversal( const CResourceIntrospection *pResIntro = nullptr );
 
-	virtual void TraverseStruct( const void *pStruct, const CResourceStructIntrospection *pStructIntro );
+	void TraverseStruct( const void *pStruct, const CResourceStructIntrospection *pStructIntro );
 
 protected:
-	virtual void TraverseField( const void *pField, const CResourceFieldIntrospection *pFieldIntro, ResourceFieldType_t fieldType, int nTypeChainIndex );
-	virtual void TraverseRootField( const void *pField, const CResourceFieldIntrospection *pFieldIntro );
+	void TraverseField( const void *pField, const CResourceFieldIntrospection *pFieldIntro, ResourceFieldType_t fieldType, int nTypeChainIndex );
+	void TraverseRootField( const void *pField, const CResourceFieldIntrospection *pFieldIntro );
 
 	// Simple overridable methods
-	virtual bool VisitField( const void *pFieldInstance, const CResourceFieldIntrospection *pFieldIntro, int nTypeChainIndex ) { return true; }
-	virtual void PostVisitField( const void *pFieldInstance, const CResourceFieldIntrospection *pFieldIntro, int nTypeChainIndex ) { }
-	virtual bool VisitRootField( const void *pFieldInstance, const CResourceFieldIntrospection *pFieldIntro ) { return true; }
-	virtual bool VisitStruct( const void *pStruct, const CResourceStructIntrospection *pStructIntro ) { return true; }
-	virtual bool VisitEnum( const void *pEnum, const CResourceEnumIntrospection *pEnumIntro ) { return true; }
+	bool VisitField( const void *pFieldInstance, const CResourceFieldIntrospection *pFieldIntro, int nTypeChainIndex ) { return true; }
+	void PostVisitField( const void *pFieldInstance, const CResourceFieldIntrospection *pFieldIntro, int nTypeChainIndex ) { }
+	bool VisitRootField( const void *pFieldInstance, const CResourceFieldIntrospection *pFieldIntro ) { return true; }
+	bool VisitStruct( const void *pStruct, const CResourceStructIntrospection *pStructIntro ) { return true; }
+	bool VisitEnum( const void *pEnum, const CResourceEnumIntrospection *pEnumIntro ) { return true; }
 
 	bool m_bTraverseDiskLayout; // as opposed to memory layout
 	const CResourceIntrospection *m_pResIntro;

@@ -11,7 +11,6 @@ import ks.math.compressed_vector;
 import ks.math.mathlib;
 import ks.math.vector;
 import ks.platform;
-import ks.simd;
 export import ks.tier1.rangecheckedvar;
 export import ks.tier1.lerp_functions;
 export import ks.tier1.convar;
@@ -136,34 +135,6 @@ inline QAngle ExtrapolateInterpolatedVarType( const QAngle &oldVal, const QAngle
 {
 	return Lerp<QAngle>( 1.0f + flExtrapolationAmount * divisor, oldVal, newVal );
 }
-
-// -------------------------------------------------------------------------------------------------------------- //
-// IInterpolatedVar interface.
-// -------------------------------------------------------------------------------------------------------------- //
-
-class IInterpolatedVar
-{
-public:
-	virtual		 ~IInterpolatedVar() = default;
-
-	virtual void Setup( void *pValue, int type ) = 0;
-	virtual void SetInterpolationAmount( float seconds ) = 0;
-	
-	// Returns true if the new value is different from the prior most recent value.
-	virtual void NoteLastNetworkedValue() = 0;
-	virtual bool NoteChanged( float flCurrentTime, float flChangeTime, bool bUpdateLastNetworkedValue ) = 0;
-	virtual void Reset( float flCurrentTime ) = 0;
-	
-	// Returns 1 if the value will always be the same if currentTime is always increasing.
-	virtual int Interpolate( float currentTime ) = 0;
-	
-	virtual int	 GetType() const = 0;
-	virtual void RestoreToLastNetworked() = 0;
-	virtual void Copy( IInterpolatedVar *pSrc ) = 0;
-
-	virtual const char *GetDebugName() = 0;
-	virtual void SetDebugName( const char* pName )	= 0;
-};
 
 template< typename Type, bool IS_ARRAY >
 struct CInterpolatedVarEntryBase
@@ -304,7 +275,7 @@ public:
 		m_growSize = 16;
 		EnsureCapacity(startSize);
 	}
-	~CSimpleRingBuffer()
+	~CSimpleRingBuffer() noexcept
 	{
 		delete[] m_pElements;
 		m_pElements = nullptr;
@@ -442,17 +413,17 @@ private:
 };
 
 // -------------------------------------------------------------------------------------------------------------- //
-// CInterpolatedVarArrayBase - the main implementation of IInterpolatedVar.
+// CInterpolatedVarArrayBase - the history and interpolation of one networked variable.
 // -------------------------------------------------------------------------------------------------------------- //
 
 template< typename Type, bool IS_ARRAY>
-class CInterpolatedVarArrayBase : public IInterpolatedVar
+class CInterpolatedVarArrayBase
 {
 public:
 	friend class CInterpolatedVarPrivate;
 
 	CInterpolatedVarArrayBase( const char *pDebugName="no debug name" );
-	virtual ~CInterpolatedVarArrayBase();
+	~CInterpolatedVarArrayBase() noexcept;
 
 	// Owns its history and buffers; Copy() is the deep copy.
 	CInterpolatedVarArrayBase( const CInterpolatedVarArrayBase & ) = delete;
@@ -461,23 +432,22 @@ public:
 	CInterpolatedVarArrayBase &operator=( CInterpolatedVarArrayBase &&src ) noexcept;
 
 	
-	// IInterpolatedVar overrides.
 public:
 	
-	virtual void Setup( void *pValue, int type );
-	virtual void SetInterpolationAmount( float seconds );
-	virtual void NoteLastNetworkedValue();
-	virtual bool NoteChanged( float flCurrentTime, float flChangeTime, bool bUpdateLastNetworkedValue );
-	virtual void Reset( float flCurrentTime );
-	virtual int Interpolate( float currentTime );
-	virtual int GetType() const;
-	virtual void RestoreToLastNetworked();
-	virtual void Copy( IInterpolatedVar *pInSrc );
-	virtual const char *GetDebugName() { return m_pDebugName; }
+	void Setup( void *pValue, int type );
+	void SetInterpolationAmount( float seconds );
+	void NoteLastNetworkedValue();
+	bool NoteChanged( float flCurrentTime, float flChangeTime, bool bUpdateLastNetworkedValue );
+	void Reset( float flCurrentTime );
+	int Interpolate( float currentTime );
+	int GetType() const;
+	void RestoreToLastNetworked();
+	void Copy( const CInterpolatedVarArrayBase &src );
+	const char *GetDebugName() const { return m_pDebugName; }
 
 public:
 
-	// Just like the IInterpolatedVar functions, but you can specify an interpolation amount.
+	// Just like the functions above, but you can specify an interpolation amount.
 	bool NoteChanged( float flCurrentTime, float flChangeTime, float interpolation_amount, bool bUpdateLastNetworkedValue );
 	int Interpolate( float currentTime, float interpolation_amount );
 
@@ -606,7 +576,7 @@ inline CInterpolatedVarArrayBase<Type, IS_ARRAY>::CInterpolatedVarArrayBase( con
 }
 
 template< typename Type, bool IS_ARRAY >
-inline CInterpolatedVarArrayBase<Type, IS_ARRAY>::~CInterpolatedVarArrayBase()
+inline CInterpolatedVarArrayBase<Type, IS_ARRAY>::~CInterpolatedVarArrayBase() noexcept
 {
 	ClearHistory();
 	delete [] m_bLooping;
@@ -1155,11 +1125,11 @@ inline int CInterpolatedVarArrayBase<Type, IS_ARRAY>::Interpolate( float current
 }
 
 template< typename Type, bool IS_ARRAY >
-inline void CInterpolatedVarArrayBase<Type, IS_ARRAY>::Copy( IInterpolatedVar *pInSrc )
+inline void CInterpolatedVarArrayBase<Type, IS_ARRAY>::Copy( const CInterpolatedVarArrayBase &src )
 {
-	CInterpolatedVarArrayBase<Type, IS_ARRAY> *pSrc = dynamic_cast< CInterpolatedVarArrayBase<Type, IS_ARRAY>* >( pInSrc );
+	const CInterpolatedVarArrayBase *pSrc = &src;
 
-	if ( !pSrc || pSrc->m_nMaxCount != m_nMaxCount )
+	if ( pSrc->m_nMaxCount != m_nMaxCount )
 	{
 		contract_assert( false );
 		return;
@@ -1184,7 +1154,7 @@ inline void CInterpolatedVarArrayBase<Type, IS_ARRAY>::Copy( IInterpolatedVar *p
 		int newslot = m_VarHistory.AddToTail();
 
 		CInterpolatedVarEntry *dest = &m_VarHistory[newslot];
-		CInterpolatedVarEntry *src	= &pSrc->m_VarHistory[i];
+		const CInterpolatedVarEntry *src	= &pSrc->m_VarHistory[i];
 		dest->NewEntry( src->GetValue(), m_nMaxCount, src->flChangeTime );
 	}
 }
@@ -1555,6 +1525,9 @@ public:
 	{
 		CInterpolatedVarArrayBase< Type, true >::SetMaxCount( 0.0f, COUNT );
 	}
+	~CInterpolatedVarArray() noexcept = default;
+	CInterpolatedVarArray( CInterpolatedVarArray && ) noexcept = default;
+	CInterpolatedVarArray &operator=( CInterpolatedVarArray && ) noexcept = default;
 };
 
 // -------------------------------------------------------------------------------------------------------------- //
@@ -1570,6 +1543,57 @@ public:
 	{
 		CInterpolatedVarArrayBase< Type, false >::SetMaxCount( 0.0f, 1 );
 	}
+	~CInterpolatedVar() noexcept = default;
+	CInterpolatedVar( CInterpolatedVar && ) noexcept = default;
+	CInterpolatedVar &operator=( CInterpolatedVar && ) noexcept = default;
+};
+
+// A borrowed reference to one of a closed set of interpolated variables (the instantiations
+// of CInterpolatedVarArrayBase a side uses), dispatched by std::visit.
+template< class... Vars >
+class InterpolatedVarRef
+{
+public:
+	InterpolatedVarRef() = default;
+	template< class V > requires ( std::is_convertible_v< V *, Vars * > || ... )
+	InterpolatedVarRef( V *p ) : m_p( p ) {}
+
+	bool operator==( const InterpolatedVarRef & ) const = default;
+
+	void Setup( void *pValue, int type ) { Visit( [&]( auto *v ) { v->Setup( pValue, type ); } ); }
+	void SetInterpolationAmount( float seconds ) { Visit( [&]( auto *v ) { v->SetInterpolationAmount( seconds ); } ); }
+	void NoteLastNetworkedValue() { Visit( []( auto *v ) { v->NoteLastNetworkedValue(); } ); }
+	bool NoteChanged( float flCurrentTime, float flChangeTime, bool bUpdateLastNetworkedValue )
+	{
+		return Visit( [&]( auto *v ) { return v->NoteChanged( flCurrentTime, flChangeTime, bUpdateLastNetworkedValue ); } );
+	}
+	void Reset( float flCurrentTime ) { Visit( [&]( auto *v ) { v->Reset( flCurrentTime ); } ); }
+	int Interpolate( float currentTime ) { return Visit( [&]( auto *v ) { return v->Interpolate( currentTime ); } ); }
+	int GetType() const { return Visit( []( auto *v ) { return v->GetType(); } ); }
+	void RestoreToLastNetworked() { Visit( []( auto *v ) { v->RestoreToLastNetworked(); } ); }
+	const char *GetDebugName() const { return Visit( []( auto *v ) { return v->GetDebugName(); } ); }
+	void SetDebugName( const char *pName ) { Visit( [&]( auto *v ) { v->SetDebugName( pName ); } ); }
+
+	// Deep copy from a variable of the same instantiation.
+	void Copy( const InterpolatedVarRef &src )
+	{
+		Visit( [&]( auto *v )
+		{
+			auto *pSrc = std::get_if< std::remove_pointer_t< decltype( v ) > * >( &src.m_p );
+			if ( !pSrc )
+			{
+				contract_assert( false );
+				return;
+			}
+			v->Copy( **pSrc );
+		} );
+	}
+
+private:
+	template< class F >
+	decltype( auto ) Visit( F &&f ) const { return std::visit( std::forward< F >( f ), m_p ); }
+
+	std::variant< Vars *... > m_p;
 };
 
 }

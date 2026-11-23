@@ -7,7 +7,6 @@ import ks.core.basetypes;
 import ks.core.dbg;
 import ks.core.wchartypes;
 import ks.platform;
-import ks.simd;
 import ks.tier1.byte_reader;
 import ks.tier1.byte_writer;
 import ks.tier1.convar;
@@ -29,14 +28,13 @@ inline constexpr auto UTL_CACHE_SYSTEM_VERSION = 2;
 
 inline constexpr auto CACHED_FILE_DATA_UNDEFINED_DISKINFO = (int)-2;
 
-// Cacheable types must derive from this and implement the appropriate methods...
-class IBaseCacheInfo
+// What a cacheable type must implement...
+template < class T >
+concept CacheInfo = requires( T &info, ks::byte_writer &out, ks::byte_reader &in, char const *filename )
 {
-public:
-	virtual void Save( ks::byte_writer &buf ) = 0;
-	virtual void Restore( ks::byte_reader &buf ) = 0;
-
-	virtual void Rebuild( char const *filename ) = 0;
+	info.Save( out );
+	info.Restore( in );
+	info.Rebuild( filename );
 };
 
 typedef unsigned int (*PFNCOMPUTECACHEMETACHECKSUM)( void );
@@ -75,7 +73,7 @@ public:
 		contract_assert( !m_sRepositoryFileName.empty() );
 	}
 
-	virtual ~CCachedFileData()
+	~CCachedFileData()
 	{
 		m_Elements.clear();
 		m_ElementIndex.clear();
@@ -127,9 +125,9 @@ public:
 
 		// I suppose we could do an assignment operator, but this should save/restore the data element just fine for
 		//  tool purposes
-		((IBaseCacheInfo *)src)->Save( buf );
+		src->Save( buf );
 		ks::byte_reader reader = buf.reader();
-		((IBaseCacheInfo *)dest)->Restore( reader );
+		dest->Restore( reader );
 
 		e.fileinfo = fileinfo;
 		if ( ( e.fileinfo == -1 ) &&
@@ -484,7 +482,7 @@ void CCachedFileData<T>::InitSmallBuffer( FileHandle_t& fh, int fileSize, bool& 
 
 					contract_assert( data );
 
-					((IBaseCacheInfo *)data)->Restore( buf );
+					data->Restore( buf );
 				}
 			}
 			else
@@ -582,7 +580,7 @@ void CCachedFileData<T>::InitLargeBuffer( FileHandle_t& fh, bool& deleteFile )
 
 					contract_assert( data );
 
-					((IBaseCacheInfo *)data)->Restore( buf );
+					data->Restore( buf );
 				}
 			}
 			else
@@ -746,7 +744,7 @@ void CCachedFileData<T>::Save()
 
 			contract_assert( data );
 
-			((IBaseCacheInfo *)data)->Save( buf );
+			data->Save( buf );
 
 			int bufsize = (int)buf.size();
 			g_pFullFileSystem->Write( &bufsize, sizeof( bufsize ), fh );
@@ -947,12 +945,13 @@ T *CCachedFileData<T>::RebuildItem( const char *filename )
 template <class T>
 void CCachedFileData<T>::RebuildCache( char const *filename, T *data )
 {
+	static_assert( CacheInfo< T > );
 	contract_assert( !m_bReadOnly );
 
 	// Recache item, mark self as dirty
 	SetDirty( true );
 
-	((IBaseCacheInfo *)data)->Rebuild( filename );
+	data->Rebuild( filename );
 }
 
 template <class T>

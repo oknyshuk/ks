@@ -4,7 +4,6 @@
 
 import ks.core.basetypes;
 import ks.platform;
-import ks.simd;
 import ks.tier1.icvar;
 import std;
 

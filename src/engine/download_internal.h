@@ -12,7 +12,6 @@
 import ks.core.platform;
 import ks.core.types;
 import ks.platform;
-import ks.simd;
 
 //--------------------------------------------------------------------------------------------------------------
 /**

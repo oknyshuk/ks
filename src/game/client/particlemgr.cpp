@@ -2,17 +2,14 @@
 // Copyright (c) 1996-2006 Valve Corporation
 
 module;
-#include <stdlib.h>
-#include <string.h>
-#include <math.h>
 #include "edict.h"
 #include "engine/IClientLeafSystem.h"
+#include "ivrenderview.h"
 #include "iclientrenderable.h"
 #include "model_types.h"
 #include "particles/particles.h"
 #include "view_shared.h"
 #include "cdll_client_int.h"
-#include "particlemgr.h"
 #include "datacache/iresourceaccesscontrol.h"
 #include "declare_class.h"
 #include "materialsystem/imaterial.h"
@@ -25,8 +22,14 @@ module;
 #include "const.h"
 #include "reflect_recvtable.h"
 module ks.client;
+import :particle_effect_kinds;
+import :gamesystem_kinds;
+import :particlemgr_ents;
 
+
+import :entity_kinds;
 import std;
+import std.compat;
 import ks.core.basetypes;
 import ks.core.dbg;
 import ks.core.memalloc;
@@ -53,20 +56,37 @@ import ks.tier1.registry;
 import ks.tier1.small_vector;
 import ks.tier1.vector_ops;
 import ks.vstdlib.jobthread;
-import :props;
-import :baseanimatedtextureproxy;
-import :iinput;
-import :baseentity;
-import :util;
-import :particlemgr;
-import :cstrike15.cs_player;
+import :animating;
+import :brush;
+import :clientmode;
+import :combat_character;
+import :core_types;
+import :cstrike15.gamerules;
+import :cstrike15.hud;
+import :cstrike15.player;
+import :cstrike15.stats;
+import :cstrike15.weapons;
+import :effects;
+import :entity;
+import :entity_core;
+import :entity_handle;
+import :entity_list;
+import :env_lighting;
+import :flex;
+import :game_system;
+import :gamerules;
+import :hud_core;
+import :particles;
+import :player;
+import :reflect_fields;
+import :render;
+import :shared_defs;
+import :vscript_glue;
+import :weapon_info;
 import :precache;
 import ks.game.shareddefs;
 import :achievements_and_stats_interface;
-import :sharedvar;
-import :cstrike15.cs_shareddefs;
 import ks.game.mapentities_shared;
-import :noopanimcontroller;
 import ks.tier1.intrusive_list;
 import ks.tier1.intrusive_ptr;
 import ks.game.entity_cast;
@@ -91,7 +111,6 @@ class CParticleSimulateIterator;
 class CParticleSubTexture;
 class CParticleSubTextureGroup;
 class CBaseEntity;
-class IClientParticleListener;
 class IParticleEffect;
 struct Particle;
 class ParticleDraw;
@@ -142,7 +161,7 @@ CParticleSubTextureGroup::CParticleSubTextureGroup()
 	m_pPageMaterial = nullptr;
 }
 
-CParticleSubTextureGroup::~CParticleSubTextureGroup()
+CParticleSubTextureGroup::~CParticleSubTextureGroup() noexcept
 {
 }
 
@@ -174,6 +193,7 @@ CEffectMaterial::CEffectMaterial()
 //-----------------------------------------------------------------------------
 CParticleEffectBinding::CParticleEffectBinding()
 {
+	SetObjKind( ClientObjKind::ParticleBinding );
 	m_pParticleMgr = nullptr;
 	m_pSim = nullptr;
 
@@ -206,7 +226,7 @@ CParticleEffectBinding::CParticleEffectBinding()
 	memset( m_EffectMaterialHash, 0, sizeof( m_EffectMaterialHash ) );
 }
 
-CParticleEffectBinding::~CParticleEffectBinding()
+CParticleEffectBinding::~CParticleEffectBinding() noexcept
 {
 	if( m_pParticleMgr )
 		m_pParticleMgr->RemoveEffect( this );
@@ -974,7 +994,7 @@ CParticleMgr::CParticleMgr()
 	m_nCurrentParticlesAllocated = 0;
 }
 
-CParticleMgr::~CParticleMgr()
+CParticleMgr::~CParticleMgr() noexcept
 {
 	Term(false);
 }
@@ -1094,57 +1114,6 @@ bool CParticleMgr::ShouldRenderParticleSystems() const
 }
 
 //-----------------------------------------------------------------------------
-// add a class that gets notified of entity events
-//-----------------------------------------------------------------------------
-void CParticleMgr::AddEffectListener( IClientParticleListener *pListener )
-{
-	int i = ks::find_index( m_effectListeners, pListener );
-	if ( !ks::is_valid_index( m_effectListeners, i ) )
-	{
-		m_effectListeners.push_back( pListener );
-	}
-}
-
-void CParticleMgr::RemoveEffectListener( IClientParticleListener *pListener )
-{
-	int i = ks::find_index( m_effectListeners, pListener );
-	if ( ks::is_valid_index( m_effectListeners, i ) )
-	{
-		m_effectListeners.erase( m_effectListeners.begin() + i );
-	}
-}
-
-//-----------------------------------------------------------------------------
-// registers effects classes, and create instances of these effects classes
-//-----------------------------------------------------------------------------
-
-void CParticleMgr::RegisterEffect( const char *pEffectType, CreateParticleEffectFN func )
-{
-	contract_assert( !m_effectFactories.contains( pEffectType ) );
-
-	m_effectFactories.emplace( pEffectType, func );
-}
-
-IParticleEffect *CParticleMgr::CreateEffect( const char *pEffectType )
-{
-	auto it = m_effectFactories.find( pEffectType );
-	if ( it == m_effectFactories.end() )
-	{
-		Msg( "CParticleMgr::CreateEffect: factory not found for effect '%s'\n", pEffectType );
-		return nullptr;
-	}
-
-	CreateParticleEffectFN func = it->second;
-	if ( func == nullptr )
-	{
-		Msg( "CParticleMgr::CreateEffect: NULL factory for effect '%s'\n", pEffectType );
-		return nullptr;
-	}
-
-	return func();
-}
-
-//-----------------------------------------------------------------------------
 // Adds and removes effects from our global list
 //-----------------------------------------------------------------------------
 void CParticleMgr::AddEffect( CNewParticleEffect *pEffect )
@@ -1180,13 +1149,6 @@ bool CParticleMgr::AddEffect( CParticleEffectBinding *pEffect, IParticleEffect *
 
 	pEffect->m_ListIndex = m_Effects.insert( m_Effects.end(), pEffect );
 
-	// notify listeners
-	int nListeners = std::ssize( m_effectListeners );
-	for ( int i = 0; i < nListeners; ++i )
-	{
-		m_effectListeners[ i ]->OnParticleEffectAdded( pSim );
-	}
-
 	return true;
 }
 
@@ -1203,13 +1165,6 @@ void CParticleMgr::RemoveEffect( CParticleEffectBinding *pEffect )
 	// Don't call RemoveEffect while inside an IParticleEffect's Update() function.
 	// Return false from the Update function instead.
 	contract_assert( !m_bUpdatingEffects );
-
-	// notify listeners
-	int nListeners = std::ssize( m_effectListeners );
-	for ( int i = 0; i < nListeners; ++i )
-	{
-		m_effectListeners[ i ]->OnParticleEffectRemoved( pEffect->m_pSim );
-	}
 
 	// Take it out of the leaf system.
 	ClientLeafSystem()->RemoveRenderable( pEffect->m_hRenderHandle );
@@ -2091,7 +2046,7 @@ CNonDrawingParticleSystem *CParticleMgr::CreateNonDrawingEffect( const char *pEf
 	return pNew;
 }
 
-CNonDrawingParticleSystem::~CNonDrawingParticleSystem( void )
+CNonDrawingParticleSystem::~CNonDrawingParticleSystem() noexcept
 {
 	ParticleMgr()->m_NonDrawingParticleSystems.erase( this );
 	delete m_pSystem;
@@ -2176,56 +2131,6 @@ static ks::intrusive_ptr<CEmberEffect> g_pEmberSingleton[2];
 static ks::intrusive_ptr<CFireSmokeEffect> g_pFireSmokeSingleton[2];
 static ks::intrusive_ptr<CFireParticle> g_pFireSingleton[2];
 
-class CEZParticleInit : public CAutoGameSystem
-{
-public:
-	CEZParticleInit() : CAutoGameSystem( "CEZParticleInit" )
-	{
-	}
-
-	template< class T >
-	ks::intrusive_ptr<T> InitSingleton( ks::intrusive_ptr<T> pEmitter )
-	{
-		if ( !pEmitter )
-		{
-			Error( "InitSingleton: pEmitter is NULL" );
-		}
-	
-		pEmitter->GetBinding().SetDrawThruLeafSystem( false );				// Draw in DrawSingletons instead.
-		pEmitter->SetSortOrigin( Vector( 0, 0, 0 ) );
-
-		// Since we draw manually in DrawSingletons, we don't care about
-		// the bbox, so don't waste cycles inserting it into the leaf system
-		// when it's not going to draw through that anyway.
-		// (TODO: SetDrawThruLeafSystem(false) should trigger this automatically
-		// in CParticleMgr).
-		pEmitter->GetBinding().SetBBox( Vector( 0, 0, 0 ), Vector( 0, 0, 0 ) );
-		return pEmitter;
-	}
-
-	virtual void LevelInitPreEntity()
-	{
-		g_pSimpleSingleton[0] = InitSingleton( CSimpleEmitter::Create( "Simple Particle Singleton" ) );
-		g_pSimpleSingleton[1] = InitSingleton( CSimpleEmitter::Create( "Simple Particle Singleton [sky]" ) );
-		
-		g_pEmberSingleton[0] = InitSingleton( CEmberEffect::Create( "Ember Particle Singleton" ) );
-		g_pEmberSingleton[1] = InitSingleton( CEmberEffect::Create( "Ember Particle Singleton [sky]" ) );
-		
-		g_pFireSmokeSingleton[0] = InitSingleton( CFireSmokeEffect::Create( "Fire Smoke Particle Singleton" ) );
-		g_pFireSmokeSingleton[1] = InitSingleton( CFireSmokeEffect::Create( "Fire Smoke Particle Singleton [sky]" ) );
-		
-		g_pFireSingleton[0] = InitSingleton( CFireParticle::Create( "Fire Particle Singleton" ) );
-		g_pFireSingleton[1] = InitSingleton( CFireParticle::Create( "Fire Particle Singleton [sky]" ) );
-	}
-
-	virtual void LevelShutdownPreEntity()
-	{
-		g_pSimpleSingleton[0] = g_pSimpleSingleton[1] = nullptr;
-		g_pEmberSingleton[0] = g_pEmberSingleton[1] = nullptr;
-		g_pFireSmokeSingleton[0] = g_pFireSmokeSingleton[1] = nullptr;
-		g_pFireSingleton[0] = g_pFireSingleton[1] = nullptr;
-	}
-};
 
 static CEZParticleInit g_EZParticleInit;
 
@@ -2338,7 +2243,7 @@ const matrix3x4_t& CLocalSpaceEmitter::GetTransformMatrix() const
 ks::intrusive_ptr<CLocalSpaceEmitter> CLocalSpaceEmitter::Create( const char *pDebugName, 
 	ClientEntityHandle_t hEntity, int nAttachment, int fFlags )
 {
-	CLocalSpaceEmitter *pRet = new CLocalSpaceEmitter( pDebugName );
+	CLocalSpaceEmitter *pRet = StampParticleKind( new CLocalSpaceEmitter( pDebugName ) );
 	pRet->SetDynamicallyAllocated( true );
 	pRet->m_hEntity = hEntity;
 	pRet->m_nAttachment = nAttachment;
@@ -2352,14 +2257,14 @@ ks::intrusive_ptr<CLocalSpaceEmitter> CLocalSpaceEmitter::Create( const char *pD
 //-----------------------------------------------------------------------------
 // Purpose: Used to build the transformation matrix for this frame
 //-----------------------------------------------------------------------------
-void CLocalSpaceEmitter::Update( float flTimeDelta )
+void CLocalSpaceEmitter::Update_Impl( float flTimeDelta )
 {
 	SetupTransformMatrix();
 }
 
 extern void FormatViewModelAttachment( CBasePlayer *pPlayer, Vector &vOrigin, bool bInverse );
 
-void CLocalSpaceEmitter::SimulateParticles( CParticleSimulateIterator *pIterator )
+void CLocalSpaceEmitter::SimulateParticles_Impl( CParticleSimulateIterator *pIterator )
 {
 	float timeDelta = pIterator->GetTimeDelta();
 
@@ -2384,7 +2289,7 @@ void CLocalSpaceEmitter::SimulateParticles( CParticleSimulateIterator *pIterator
 	}
 }
 
-void CLocalSpaceEmitter::RenderParticles( CParticleRenderIterator *pIterator )
+void CLocalSpaceEmitter::RenderParticles_Impl( CParticleRenderIterator *pIterator )
 {
 	const matrix3x4_t &mLocalToWorld = GetTransformMatrix();
 	const VMatrix &mModelView = ParticleMgr()->GetModelView();
@@ -2477,6 +2382,7 @@ ConVar cl_particles_show_controlpoints( side_registry(), "cl_particles_show_cont
 //-----------------------------------------------------------------------------
 CNewParticleEffect::CNewParticleEffect( CBaseEntity *pOwner, CParticleSystemDefinition *pEffect )
 {
+	SetObjKind( ClientObjKind::NewParticleEffect );
 	m_hOwner = pOwner;
 	if ( g_pResourceAccessControl )
 	{
@@ -2491,6 +2397,7 @@ CNewParticleEffect::CNewParticleEffect( CBaseEntity *pOwner, CParticleSystemDefi
 
 CNewParticleEffect::CNewParticleEffect( CBaseEntity *pOwner, const char* pEffectName )
 {
+	SetObjKind( ClientObjKind::NewParticleEffect );
 	m_hOwner = pOwner;
 	if ( g_pResourceAccessControl )
 	{
@@ -2505,6 +2412,7 @@ CNewParticleEffect::CNewParticleEffect( CBaseEntity *pOwner, const char* pEffect
 
 CNewParticleEffect::CNewParticleEffect( CBaseEntity *pOwner, int nPrecacheIndex )
 {
+	SetObjKind( ClientObjKind::NewParticleEffect );
 	m_hOwner = pOwner;
 	CParticleSystemDefinition* pDef = g_pParticleSystemMgr->FindPrecachedParticleSystem( nPrecacheIndex );
 	if ( g_pResourceAccessControl )
@@ -2558,7 +2466,7 @@ CNewParticleEffect *CNewParticleEffect::CreateOrAggregate( CBaseEntity *pOwner, 
 	if ( ! pAggregateTarget )
 	{
 		// we need a new one
-		pAggregateTarget = new CNewParticleEffect( pOwner, pDef );
+		pAggregateTarget = StampParticleKind( new CNewParticleEffect( pOwner, pDef ) );
 		pAggregateTarget->SetDrawOnlyForSplitScreenUser( nSplitScreenSlot );
 		pAggregateTarget->SetDynamicallyAllocated( true );
 	}
@@ -2655,7 +2563,7 @@ void CNewParticleEffect::Construct()
 	RecordCreation();
 }
 
-CNewParticleEffect::~CNewParticleEffect(void)
+CNewParticleEffect::~CNewParticleEffect() noexcept
 {
 
 	m_bAllocated = false;
@@ -2693,7 +2601,7 @@ void CNewParticleEffect::Release()
 	}
 }
 
-void CNewParticleEffect::NotifyRemove()
+void CNewParticleEffect::NotifyRemove_Impl()
 {
 	if ( m_bAllocated )
 	{
@@ -2816,7 +2724,7 @@ void CNewParticleEffect::SetControlPointRightVector( int nWhichPoint, const Vect
 //-----------------------------------------------------------------------------
 // Called when the particle effect is about to update
 //-----------------------------------------------------------------------------
-void CNewParticleEffect::Update( float flTimeDelta )
+void CNewParticleEffect::Update_Impl( float flTimeDelta )
 {
 	if ( m_hOwner )
 	{
@@ -3125,7 +3033,7 @@ void CNewParticleEffect::SetSortOrigin( const Vector &vSortOrigin )
 	m_vSortOrigin = vSortOrigin;
 }
 
-const Vector &CNewParticleEffect::GetSortOrigin( void )
+const Vector &CNewParticleEffect::GetSortOrigin_Impl( void )
 {
 	return m_vSortOrigin;
 }
@@ -3167,7 +3075,7 @@ Particle* CNewParticleEffect::AddParticle( unsigned int particleSize, PMaterialH
 	return nullptr;
 }
 
-const char *CNewParticleEffect::GetEffectName()
+const char *CNewParticleEffect::GetEffectName_Impl()
 {
 	return GetName();
 }
@@ -3239,7 +3147,7 @@ void CNewParticleEffect::MarkShouldPerformCullCheck( bool bEnable )
 
 CNewParticleEffect *CNewParticleEffect::Create( CBaseEntity *pOwner, const char *pParticleSystemName, const char *pDebugName )
 {
-	CNewParticleEffect *pRet = new CNewParticleEffect( pOwner, pParticleSystemName );
+	CNewParticleEffect *pRet = StampParticleKind( new CNewParticleEffect( pOwner, pParticleSystemName ) );
 	pRet->m_pDebugName = pDebugName;
 	pRet->SetDynamicallyAllocated( true );
 	return pRet;
@@ -3247,7 +3155,7 @@ CNewParticleEffect *CNewParticleEffect::Create( CBaseEntity *pOwner, const char 
 
 CNewParticleEffect *CNewParticleEffect::Create( CBaseEntity *pOwner, CParticleSystemDefinition *pDef, const char *pDebugName )
 {
-	CNewParticleEffect *pRet = new CNewParticleEffect( pOwner, pDef );
+	CNewParticleEffect *pRet = StampParticleKind( new CNewParticleEffect( pOwner, pDef ) );
 	pRet->m_pDebugName = pDebugName;
 	pRet->SetDynamicallyAllocated( true );
 	return pRet;
@@ -3255,7 +3163,7 @@ CNewParticleEffect *CNewParticleEffect::Create( CBaseEntity *pOwner, CParticleSy
 
 CNewParticleEffect *CNewParticleEffect::CreatePrecached( CBaseEntity *pOwner, int nPrecacheIndex, const char *pDebugName )
 {
-	CNewParticleEffect *pRet = new CNewParticleEffect( pOwner, nPrecacheIndex );
+	CNewParticleEffect *pRet = StampParticleKind( new CNewParticleEffect( pOwner, nPrecacheIndex ) );
 	pRet->m_pDebugName = pDebugName;
 	pRet->SetDynamicallyAllocated( true );
 	return pRet;
@@ -3296,7 +3204,7 @@ CParticleEffect::CParticleEffect( const char *pName )
 //-----------------------------------------------------------------------------
 // Purpose: Destructor
 //-----------------------------------------------------------------------------
-CParticleEffect::~CParticleEffect( void )
+CParticleEffect::~CParticleEffect() noexcept
 {
 	// HACKHACK: Prevent re-entering the destructor, clear m_Flags.
 	// For some reason we'll get a callback into NotifyRemove() after being deleted!
@@ -3349,13 +3257,13 @@ void CParticleEffect::Release()
 // Purpose: 
 // Input  : &vSortOrigin - 
 //-----------------------------------------------------------------------------
-const Vector &CParticleEffect::GetSortOrigin()
+const Vector &CParticleEffect::GetSortOrigin_Impl()
 {
 	contract_assert( m_vSortOrigin.IsValid() );
 	return m_vSortOrigin;
 }
 
-const char *CParticleEffect::GetEffectName()
+const char *CParticleEffect::GetEffectName_Impl()
 {
 	return m_pDebugName;
 }
@@ -3364,7 +3272,7 @@ const char *CParticleEffect::GetEffectName()
 // Purpose: 
 // Input  : pParticle - 
 //-----------------------------------------------------------------------------
-void CParticleEffect::NotifyDestroyParticle( Particle* pParticle )
+void CParticleEffect::NotifyDestroyParticle_Impl( Particle* pParticle )
 {
 	// Go away if we're released and there are no more particles.
 	if( m_ParticleEffect.GetNumActiveParticles() == 0 && IsReleased() && (m_Flags & FLAG_ALLOCATED) && !(m_Flags & FLAG_DONT_REMOVE) )
@@ -3373,18 +3281,18 @@ void CParticleEffect::NotifyDestroyParticle( Particle* pParticle )
 	}
 }
 
-void CParticleEffect::Update( float flTimeDelta )
+void CParticleEffect::Update_Impl( float flTimeDelta )
 {
 }
 
 //-----------------------------------------------------------------------------
 // Purpose: 
 //-----------------------------------------------------------------------------
-void CParticleEffect::NotifyRemove()
+void CParticleEffect::NotifyRemove_Impl()
 {
 	if( m_Flags & FLAG_ALLOCATED )
 	{
-		delete this;
+		DeleteThis();
 	}
 }
 
@@ -3443,8 +3351,6 @@ Particle *CParticleEffect::AddParticle( unsigned int particleSize, PMaterialHand
 // Purpose: Constructor
 //-----------------------------------------------------------------------------
 
-REGISTER_EFFECT_USING_CREATE( CSimpleEmitter );
-
 CSimpleEmitter::CSimpleEmitter( const char *pDebugName ) : CParticleEffect( pDebugName )
 {
 	m_flNearClipMin	= 16.0f;
@@ -3452,13 +3358,13 @@ CSimpleEmitter::CSimpleEmitter( const char *pDebugName ) : CParticleEffect( pDeb
 	m_nSplitScreenPlayerSlot = -1;
 }
 
-CSimpleEmitter::~CSimpleEmitter()
+CSimpleEmitter::~CSimpleEmitter() noexcept
 {
 }
 
 ks::intrusive_ptr<CSimpleEmitter> CSimpleEmitter::Create( const char *pDebugName )
 {
-	CSimpleEmitter *pRet = new CSimpleEmitter( pDebugName );
+	CSimpleEmitter *pRet = StampParticleKind( new CSimpleEmitter( pDebugName ) );
 	pRet->SetDynamicallyAllocated( true );
 	return pRet;
 }
@@ -3503,7 +3409,7 @@ SimpleParticle*	CSimpleEmitter::AddSimpleParticle(
 // Input  : fTimeDelta - 
 // Output : float
 //-----------------------------------------------------------------------------
-float CSimpleEmitter::UpdateAlpha( const SimpleParticle *pParticle )
+float CSimpleEmitter::UpdateAlpha_Impl( const SimpleParticle *pParticle )
 {
 	return (pParticle->m_uchStartAlpha/255.0f) + ( (float)(pParticle->m_uchEndAlpha/255.0f) - (float)(pParticle->m_uchStartAlpha/255.0f) ) * (pParticle->m_flLifetime / pParticle->m_flDieTime);
 }
@@ -3526,7 +3432,7 @@ float CSimpleEmitter::UpdateScale( const SimpleParticle *pParticle )
 
 static constexpr auto WIND_ACCEL = 50;
 
-void CSimpleEmitter::UpdateVelocity( SimpleParticle *pParticle, float timeDelta )
+void CSimpleEmitter::UpdateVelocity_Impl( SimpleParticle *pParticle, float timeDelta )
 {
 	if (pParticle->m_iFlags & SIMPLE_PARTICLE_FLAG_WINDBLOWN)
 	{
@@ -3560,7 +3466,7 @@ void CSimpleEmitter::UpdateVelocity( SimpleParticle *pParticle, float timeDelta 
 // Input  : fTimeDelta - 
 // Output : float
 //-----------------------------------------------------------------------------
-float CSimpleEmitter::UpdateRoll( SimpleParticle *pParticle, float timeDelta )
+float CSimpleEmitter::UpdateRoll_Impl( SimpleParticle *pParticle, float timeDelta )
 {
 	pParticle->m_flRoll += pParticle->m_flRollDelta * timeDelta;
 
@@ -3572,7 +3478,7 @@ float CSimpleEmitter::UpdateRoll( SimpleParticle *pParticle, float timeDelta )
 // Input  : *pParticle - 
 //			timeDelta - 
 //-----------------------------------------------------------------------------
-Vector CSimpleEmitter::UpdateColor( const SimpleParticle *pParticle )
+Vector CSimpleEmitter::UpdateColor_Impl( const SimpleParticle *pParticle )
 {
 	static Vector	cColor;
 
@@ -3583,7 +3489,7 @@ Vector CSimpleEmitter::UpdateColor( const SimpleParticle *pParticle )
 	return cColor;
 }
 
-void CSimpleEmitter::SimulateParticles( CParticleSimulateIterator *pIterator )
+void CSimpleEmitter::SimulateParticles_Impl( CParticleSimulateIterator *pIterator )
 {
 	float timeDelta = pIterator->GetTimeDelta();
 
@@ -3605,7 +3511,7 @@ void CSimpleEmitter::SimulateParticles( CParticleSimulateIterator *pIterator )
 	}
 }
 
-void CSimpleEmitter::RenderParticles( CParticleRenderIterator *pIterator )
+void CSimpleEmitter::RenderParticles_Impl( CParticleRenderIterator *pIterator )
 {
 	ASSERT_LOCAL_PLAYER_RESOLVABLE();
 	if ( m_nSplitScreenPlayerSlot != -1 && m_nSplitScreenPlayerSlot != GET_ACTIVE_SPLITSCREEN_SLOT() )
@@ -3658,12 +3564,12 @@ CEmberEffect::CEmberEffect( const char *pDebugName ) : CSimpleEmitter( pDebugNam
 
 ks::intrusive_ptr<CEmberEffect> CEmberEffect::Create( const char *pDebugName )
 {
-	CEmberEffect *pRet = new CEmberEffect( pDebugName );
+	CEmberEffect *pRet = StampParticleKind( new CEmberEffect( pDebugName ) );
 	pRet->SetDynamicallyAllocated( true );
 	return pRet;
 }
 
-void CEmberEffect::UpdateVelocity( SimpleParticle *pParticle, float timeDelta )
+void CEmberEffect::UpdateVelocity_Impl( SimpleParticle *pParticle, float timeDelta )
 {
 	float	speed = VectorNormalize( pParticle->m_vecVelocity );
 	Vector	offset;
@@ -3683,7 +3589,7 @@ void CEmberEffect::UpdateVelocity( SimpleParticle *pParticle, float timeDelta )
 // Input  : *pParticle - 
 //			timeDelta - 
 //-----------------------------------------------------------------------------
-Vector CEmberEffect::UpdateColor( const SimpleParticle *pParticle )
+Vector CEmberEffect::UpdateColor_Impl( const SimpleParticle *pParticle )
 {
 	Vector	color;
 	float	ramp = 1.0f - ( pParticle->m_flLifetime / pParticle->m_flDieTime );
@@ -3707,12 +3613,12 @@ CFireSmokeEffect::CFireSmokeEffect( const char *pDebugName ) : CSimpleEmitter( p
 
 ks::intrusive_ptr<CFireSmokeEffect> CFireSmokeEffect::Create( const char *pDebugName )
 {
-	CFireSmokeEffect *pRet = new CFireSmokeEffect( pDebugName );
+	CFireSmokeEffect *pRet = StampParticleKind( new CFireSmokeEffect( pDebugName ) );
 	pRet->SetDynamicallyAllocated( true );
 	return pRet;
 }
 
-float CFireSmokeEffect::UpdateAlpha( const SimpleParticle *pParticle )
+float CFireSmokeEffect::UpdateAlpha_Impl( const SimpleParticle *pParticle )
 {
 	return ( ((float)pParticle->m_uchStartAlpha/255.0f) * std::sin( std::numbers::pi * (pParticle->m_flLifetime / pParticle->m_flDieTime) ) );
 }
@@ -3722,7 +3628,7 @@ float CFireSmokeEffect::UpdateAlpha( const SimpleParticle *pParticle )
 // Input  : *pParticle - 
 //			timeDelta - 
 //-----------------------------------------------------------------------------
-void CFireSmokeEffect::UpdateVelocity( SimpleParticle *pParticle, float timeDelta )
+void CFireSmokeEffect::UpdateVelocity_Impl( SimpleParticle *pParticle, float timeDelta )
 {
 }
 
@@ -3738,12 +3644,12 @@ CFireParticle::CFireParticle( const char *pDebugName ) : CSimpleEmitter( pDebugN
 
 ks::intrusive_ptr<CFireParticle> CFireParticle::Create( const char *pDebugName )
 {
-	CFireParticle *pRet = new CFireParticle( pDebugName );
+	CFireParticle *pRet = StampParticleKind( new CFireParticle( pDebugName ) );
 	pRet->SetDynamicallyAllocated( true );
 	return pRet;
 }
 
-Vector CFireParticle::UpdateColor( const SimpleParticle *pParticle )
+Vector CFireParticle::UpdateColor_Impl( const SimpleParticle *pParticle )
 {
 	for ( int i = 0; i < 3; i++ )
 	{
@@ -3751,7 +3657,7 @@ Vector CFireParticle::UpdateColor( const SimpleParticle *pParticle )
 		//pParticle->m_uchColor[i] = std::max( 0, pParticle->m_uchColor[i]-2 );
 	}
 
-	return CSimpleEmitter::UpdateColor( pParticle );
+	return CSimpleEmitter::UpdateColor_Impl( pParticle );
 }
 
 int CParticleEffect::GetToolParticleEffectId() const
@@ -5009,13 +4915,14 @@ static ConCommand perfvisualbenchmark_abort(side_registry(), "perfvisualbenchmar
 
 CPerfVisualBenchmark::CPerfVisualBenchmark()
 {
+	m_kind = GameSystemKindIds::kind_of< CPerfVisualBenchmark >;
 }
 
-CPerfVisualBenchmark::~CPerfVisualBenchmark()
+CPerfVisualBenchmark::~CPerfVisualBenchmark() noexcept
 {
 }
 
-bool CPerfVisualBenchmark::Init()
+bool CPerfVisualBenchmark::Init_Impl()
 {
 	RunInfo_t runInfo;
 	
@@ -5198,7 +5105,7 @@ void CPerfVisualBenchmark::Stop()
 	engine->ClientCmd_Unrestricted("toggleconsole");
 }
 
-void CPerfVisualBenchmark::PreRender( )
+void CPerfVisualBenchmark::PreRender_Impl( )
 {
 	if (!m_bIsOn)
 		return;
@@ -5279,13 +5186,85 @@ CPhysBox::CPhysBox()
 //-----------------------------------------------------------------------------
 // Should this object cast shadows?
 //-----------------------------------------------------------------------------
-ShadowType_t CPhysBox::ShadowCastType()
+ShadowType_t CPhysBox::ShadowCastType_Impl()
 {
 	if (IsEffectActive(EF_NODRAW | EF_NOSHADOW))
 		return SHADOWS_NONE;
 	return SHADOWS_RENDER_TO_TEXTURE;
 }
 
-CPhysBox::~CPhysBox()
+CPhysBox::~CPhysBox() noexcept
 {
+}
+
+CEZParticleInit::CEZParticleInit() : CAutoGameSystem( "CEZParticleInit" )
+{
+	m_kind = GameSystemKindIds::kind_of< CEZParticleInit >;
+}
+
+void CEZParticleInit::LevelInitPreEntity_Impl()
+{
+	g_pSimpleSingleton[0] = InitSingleton( CSimpleEmitter::Create( "Simple Particle Singleton" ) );
+	g_pSimpleSingleton[1] = InitSingleton( CSimpleEmitter::Create( "Simple Particle Singleton [sky]" ) );
+	
+	g_pEmberSingleton[0] = InitSingleton( CEmberEffect::Create( "Ember Particle Singleton" ) );
+	g_pEmberSingleton[1] = InitSingleton( CEmberEffect::Create( "Ember Particle Singleton [sky]" ) );
+	
+	g_pFireSmokeSingleton[0] = InitSingleton( CFireSmokeEffect::Create( "Fire Smoke Particle Singleton" ) );
+	g_pFireSmokeSingleton[1] = InitSingleton( CFireSmokeEffect::Create( "Fire Smoke Particle Singleton [sky]" ) );
+	
+	g_pFireSingleton[0] = InitSingleton( CFireParticle::Create( "Fire Particle Singleton" ) );
+	g_pFireSingleton[1] = InitSingleton( CFireParticle::Create( "Fire Particle Singleton [sky]" ) );
+}
+
+void CEZParticleInit::LevelShutdownPreEntity_Impl()
+{
+	g_pSimpleSingleton[0] = g_pSimpleSingleton[1] = nullptr;
+	g_pEmberSingleton[0] = g_pEmberSingleton[1] = nullptr;
+	g_pFireSmokeSingleton[0] = g_pFireSmokeSingleton[1] = nullptr;
+	g_pFireSingleton[0] = g_pFireSingleton[1] = nullptr;
+}
+
+
+
+
+IDetailObjectSystem::IDetailObjectSystem()
+{
+	m_kind = GameSystemKindIds::kind_of< IDetailObjectSystem >;
+}
+
+// the former virtuals of IDetailObjectSystem, dispatched over the entity kinds (entity_kinds.cppm)
+auto IDetailObjectSystem::BeginTranslucentDetailRendering(  ) -> void
+{
+	return GameSystemKinds::dispatch< ^^IDetailObjectSystem::BeginTranslucentDetailRendering_Impl >( this, m_kind );
+}
+
+auto IDetailObjectSystem::BuildRenderingData( DetailRenderableList_t &list, const SetupRenderInfo_t &info, float flDetailDist, const DistanceFadeInfo_t &fadeInfo ) -> void
+{
+	return GameSystemKinds::dispatch< ^^IDetailObjectSystem::BuildRenderingData_Impl >( this, m_kind, list, info, flDetailDist, fadeInfo );
+}
+
+auto IDetailObjectSystem::ComputeDetailFadeInfo( DistanceFadeInfo_t *pInfo ) -> float
+{
+	return GameSystemKinds::dispatch< ^^IDetailObjectSystem::ComputeDetailFadeInfo_Impl >( this, m_kind, pInfo );
+}
+
+auto IDetailObjectSystem::GetDetailModel( int idx ) -> IClientRenderable*
+{
+	return GameSystemKinds::dispatch< ^^IDetailObjectSystem::GetDetailModel_Impl >( this, m_kind, idx );
+}
+
+auto IDetailObjectSystem::GetDetailModelCount(  ) const -> int
+{
+	return GameSystemKinds::dispatch< ^^IDetailObjectSystem::GetDetailModelCount_Impl >( this, m_kind );
+}
+
+auto IDetailObjectSystem::RenderTranslucentDetailObjects( const DistanceFadeInfo_t &info, const Vector &viewOrigin, const Vector &viewForward, const Vector &viewRight, const Vector &viewUp, int nLeafCount, LeafIndex_t *pLeafList ) -> void
+{
+	return GameSystemKinds::dispatch< ^^IDetailObjectSystem::RenderTranslucentDetailObjects_Impl >( this, m_kind, info, viewOrigin, viewForward, viewRight, viewUp, nLeafCount, pLeafList );
+}
+
+auto IDetailObjectSystem::RenderTranslucentDetailObjectsInLeaf( const DistanceFadeInfo_t &info, const Vector &viewOrigin, const Vector &viewForward, const Vector &viewRight, const Vector &viewUp, int nLeaf, const Vector *pVecClosestPoint ) -> void
+{
+	return GameSystemKinds::dispatch< ^^IDetailObjectSystem::RenderTranslucentDetailObjectsInLeaf_Impl >( this, m_kind, info, viewOrigin, viewForward, viewRight, viewUp, nLeaf, pVecClosestPoint );
 }

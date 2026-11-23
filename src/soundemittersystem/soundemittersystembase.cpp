@@ -9,7 +9,6 @@ import ks.core.platform;
 import ks.core.random;
 import ks.core.vprof;
 import ks.platform;
-import ks.simd;
 import ks.tier1.checksum_crc;
 import ks.tier1.filename_table;
 import ks.tier1.fixed_pool;
@@ -31,7 +30,7 @@ import ks.tier1.vector_ops;
 #include "soundchars.h"
 #include "SoundEmitterSystem/isoundemittersystembase.h"
 #include "tier2/tier2.h"
-#include "appframework/apptiers.h"
+import ks.tier1.convar;
 #include "datacache/iresourceaccesscontrol.h"
 
 inline constexpr const char *MANIFEST_FILE = "scripts/game_sounds_manifest.txt";
@@ -53,7 +52,7 @@ ks::fixed_pool CSoundEntry::s_Allocator( sizeof(CSoundEntry), 64*1024 / sizeof( 
 //-----------------------------------------------------------------------------
 // Purpose: 
 //-----------------------------------------------------------------------------
-CSoundEmitterSystemBase::CSoundEmitterSystemBase() : 
+ISoundEmitterSystemBase::ISoundEmitterSystemBase() : 
 	m_nInitCount( 0 ),
 	m_uManifestPlusScriptChecksum( 0 )
 {
@@ -63,7 +62,7 @@ CSoundEmitterSystemBase::CSoundEmitterSystemBase() :
 // Purpose: 
 // Output : int	
 //-----------------------------------------------------------------------------
-int	 CSoundEmitterSystemBase::First() const
+int	 ISoundEmitterSystemBase::First() const
 {
 	return 0;
 }
@@ -73,7 +72,7 @@ int	 CSoundEmitterSystemBase::First() const
 // Input  : i - 
 // Output : int
 //-----------------------------------------------------------------------------
-int CSoundEmitterSystemBase::Next( int i ) const
+int ISoundEmitterSystemBase::Next( int i ) const
 {
 	if ( ++i >= std::ssize( m_Sounds ) )
 	{
@@ -85,7 +84,7 @@ int CSoundEmitterSystemBase::Next( int i ) const
 //-----------------------------------------------------------------------------
 // Purpose: 
 //-----------------------------------------------------------------------------
-int	CSoundEmitterSystemBase::InvalidIndex() const
+int	ISoundEmitterSystemBase::InvalidIndex() const
 {
 	return -1;
 }
@@ -95,11 +94,8 @@ CUniformRandomStream *randomStream = &GlobalUniformRandomStream();
 //-----------------------------------------------------------------------------
 // Connect, disconnect
 //-----------------------------------------------------------------------------
-bool CSoundEmitterSystemBase::Connect( CreateInterfaceFn factory )
+bool ISoundEmitterSystemBase::Connect()
 {
-	if ( !AppSystemTier2Connect( factory ) )
-		return false;
-
 	if ( !g_pFullFileSystem )
 	{
 		Error( "The soundemittersystem system requires the filesystem to run!\n" );
@@ -110,20 +106,8 @@ bool CSoundEmitterSystemBase::Connect( CreateInterfaceFn factory )
 }
 
 
-void CSoundEmitterSystemBase::Disconnect()
+void ISoundEmitterSystemBase::Disconnect()
 {
-	AppSystemTier2Disconnect();
-}
-
-
-//-----------------------------------------------------------------------------
-// Query interface
-//-----------------------------------------------------------------------------
-void *CSoundEmitterSystemBase::QueryInterface( const char *pInterfaceName )
-{
-	// Loading the engine DLL mounts *all* soundemitter interfaces
-	CreateInterfaceFn factory = Sys_GetFactoryThis();	// This silly construction is necessary
-	return factory( pInterfaceName, nullptr );				// to prevent the LTCG compiler from crashing.
 }
 
 
@@ -146,15 +130,13 @@ static void AccumulateFileNameAndTimestampIntoChecksum( CRC32_t *crc, char const
 // Purpose: 
 // Output : Returns true on success, false on failure.
 //-----------------------------------------------------------------------------
-InitReturnVal_t CSoundEmitterSystemBase::Init()
+InitReturnVal_t ISoundEmitterSystemBase::Init()
 {
 	++m_nInitCount;
 	if ( m_nInitCount > 1 )
 		return INIT_OK;
 
-	InitReturnVal_t nRetVal = AppSystemTier1Init();
-	if ( nRetVal != INIT_OK )
-		return nRetVal;
+	ConVar_Register();
 
 	bool bLoaded = LoadGameSoundManifest();
 	return bLoaded ? INIT_OK : INIT_FAILED;
@@ -165,17 +147,17 @@ InitReturnVal_t CSoundEmitterSystemBase::Init()
 //-----------------------------------------------------------------------------
 // Purpose: 
 //-----------------------------------------------------------------------------
-void CSoundEmitterSystemBase::Shutdown()
+void ISoundEmitterSystemBase::Shutdown()
 {
 	if ( --m_nInitCount > 0 )
 		return;
 
 	ShutdownSounds();
-	AppSystemTier1Shutdown();
+	ConVar_Unregister();
 }
 
 
-bool CSoundEmitterSystemBase::LoadGameSoundManifest()
+bool ISoundEmitterSystemBase::LoadGameSoundManifest()
 {
 	/*
 	if ( m_SoundKeyValues.Count() > 0 )
@@ -225,7 +207,7 @@ bool CSoundEmitterSystemBase::LoadGameSoundManifest()
 				continue;
 			}
 
-			Warning( "CSoundEmitterSystemBase::BaseInit:  Manifest '%s' with bogus file type '%s', expecting 'declare_file' or 'precache_file'\n", 
+			Warning( "ISoundEmitterSystemBase::BaseInit:  Manifest '%s' with bogus file type '%s', expecting 'declare_file' or 'precache_file'\n", 
 				MANIFEST_FILE, sub->GetName() );
 		}
 	}
@@ -242,9 +224,7 @@ bool CSoundEmitterSystemBase::LoadGameSoundManifest()
 	m_uManifestPlusScriptChecksum = ( unsigned int )crc;
 
 	// Only print total once, on server
-#if !defined( CLIENT_DLL ) && !defined( FACEPOSER )
 	DevMsg( 1, "CSoundEmitterSystem:  Registered %i sounds\n", (int)std::ssize( m_Sounds ) );
-#endif
 
 	// Helpful code to dump out sound entry lists if we suspect this of being out-of-sync with RTM
 	//if ( 0 )
@@ -270,7 +250,7 @@ bool CSoundEmitterSystemBase::LoadGameSoundManifest()
 }
 
 
-void CSoundEmitterSystemBase::ShutdownSounds()
+void ISoundEmitterSystemBase::ShutdownSounds()
 {
 	int i;
 	m_SoundKeyValues.clear();
@@ -296,7 +276,7 @@ void CSoundEmitterSystemBase::ShutdownSounds()
 // Purpose: 
 // Input  : *pName - 
 //-----------------------------------------------------------------------------
-int	CSoundEmitterSystemBase::GetSoundIndex( const char *pName ) const
+int	ISoundEmitterSystemBase::GetSoundIndex( const char *pName ) const
 {
 	// Use the hash, its faster
 	HSOUNDSCRIPTHASH hash = HashSoundName( pName );
@@ -309,7 +289,7 @@ int	CSoundEmitterSystemBase::GetSoundIndex( const char *pName ) const
 // Input  : index - 
 // Output : Returns true on success, false on failure.
 //-----------------------------------------------------------------------------
-bool CSoundEmitterSystemBase::IsValidIndex( int index )
+bool ISoundEmitterSystemBase::IsValidIndex( int index )
 {
 	return ks::is_valid_index( m_Sounds, index );
 }
@@ -319,7 +299,7 @@ bool CSoundEmitterSystemBase::IsValidIndex( int index )
 // Input  : index - 
 // Output : char const
 //-----------------------------------------------------------------------------
-const char *CSoundEmitterSystemBase::GetSoundName( int index )
+const char *ISoundEmitterSystemBase::GetSoundName( int index )
 {
 	if ( !IsValidIndex( index ) )
 		return "";
@@ -331,12 +311,12 @@ const char *CSoundEmitterSystemBase::GetSoundName( int index )
 // Purpose: 
 // Output : int
 //-----------------------------------------------------------------------------
-int CSoundEmitterSystemBase::GetSoundCount( void )
+int ISoundEmitterSystemBase::GetSoundCount( void )
 {
 	return std::ssize( m_Sounds );
 }
 
-void CSoundEmitterSystemBase::EnsureAvailableSlotsForGender( SoundFile *pSoundnames, int c, gender_t gender )
+void ISoundEmitterSystemBase::EnsureAvailableSlotsForGender( SoundFile *pSoundnames, int c, gender_t gender )
 {
 	int i;
 	if ( c <= 0 )
@@ -380,7 +360,7 @@ void CSoundEmitterSystemBase::EnsureAvailableSlotsForGender( SoundFile *pSoundna
 // Input  : gender - 
 //			soundnames - 
 //-----------------------------------------------------------------------------
-int	CSoundEmitterSystemBase::FindBestSoundForGender( SoundFile *pSoundnames, int c, gender_t gender, int &nRandomSeed )
+int	ISoundEmitterSystemBase::FindBestSoundForGender( SoundFile *pSoundnames, int c, gender_t gender, int &nRandomSeed )
 {
 	// Check for recycling of random sounds...
 	EnsureAvailableSlotsForGender( pSoundnames, c, gender );
@@ -458,7 +438,7 @@ int	CSoundEmitterSystemBase::FindBestSoundForGender( SoundFile *pSoundnames, int
 //			params - 
 // Output : Returns true on success, false on failure.
 //-----------------------------------------------------------------------------
-bool CSoundEmitterSystemBase::GetParametersForSound( const char *soundname, CSoundParameters& params, gender_t gender, bool isbeingemitted /*= false*/ )
+bool ISoundEmitterSystemBase::GetParametersForSound( const char *soundname, CSoundParameters& params, gender_t gender, bool isbeingemitted /*= false*/ )
 {
 	HSOUNDSCRIPTHASH hash = HashSoundName( soundname );
 	int index = GetSoundIndexForHash( hash );
@@ -472,7 +452,7 @@ bool CSoundEmitterSystemBase::GetParametersForSound( const char *soundname, CSou
 		{
 			soundWarnings.intern( key );
 
-			Warning( "CSoundEmitterSystemBase::GetParametersForSound:  No such sound %s\n", soundname );
+			Warning( "ISoundEmitterSystemBase::GetParametersForSound:  No such sound %s\n", soundname );
 		}
 		return GetParametersForSoundEx( "Error", hash, params, gender, isbeingemitted );
 	}
@@ -480,11 +460,11 @@ bool CSoundEmitterSystemBase::GetParametersForSound( const char *soundname, CSou
 	return GetParametersForSoundEx( soundname, hash, params, gender, isbeingemitted );
 }
 
-CSoundParametersInternal *CSoundEmitterSystemBase::InternalGetParametersForSound( int index )
+CSoundParametersInternal *ISoundEmitterSystemBase::InternalGetParametersForSound( int index )
 {
 	if ( !ks::is_valid_index( m_Sounds, index ) )
 	{
-		contract_assert( !"CSoundEmitterSystemBase::InternalGetParametersForSound:  Bogus index" );
+		contract_assert( !"ISoundEmitterSystemBase::InternalGetParametersForSound:  Bogus index" );
 		return nullptr;
 	}
 
@@ -536,7 +516,7 @@ static void SplitName( char const *input, int splitchar, int splitlen, char *bef
 //			*wavename - 
 //			gender - 
 //-----------------------------------------------------------------------------
-void CSoundEmitterSystemBase::AddSoundName( CSoundParametersInternal& params, char const *wavename, gender_t gender )
+void ISoundEmitterSystemBase::AddSoundName( CSoundParametersInternal& params, char const *wavename, gender_t gender )
 {
 	SoundFile e;
 	e.symbol = AddWaveName( wavename );
@@ -567,7 +547,7 @@ static const char *FindGenderMacro( const char *wavename, int *duration )
 // Input  : params - 
 //			*wavename - 
 //-----------------------------------------------------------------------------
-void CSoundEmitterSystemBase::ExpandSoundNameMacros( CSoundParametersInternal& params, char const *wavename )
+void ISoundEmitterSystemBase::ExpandSoundNameMacros( CSoundParametersInternal& params, char const *wavename )
 {
 	int duration = SOUNDGENDER_MACRO_LENGTH;
 	const char *p = FindGenderMacro( wavename, &duration );
@@ -601,7 +581,7 @@ void CSoundEmitterSystemBase::ExpandSoundNameMacros( CSoundParametersInternal& p
 	params.AddConvertedName( e );
 }
 
-void CSoundEmitterSystemBase::GenderExpandString( gender_t gender, char const *in, char *out, int maxlen )
+void ISoundEmitterSystemBase::GenderExpandString( gender_t gender, char const *in, char *out, int maxlen )
 {
 	// Assume the worst
 	V_strncpy( out, in, maxlen );
@@ -634,7 +614,7 @@ void CSoundEmitterSystemBase::GenderExpandString( gender_t gender, char const *i
 	default:
 	case GENDER_NONE:
 		{
-			contract_assert( !"CSoundEmitterSystemBase::GenderExpandString:  expecting MALE or FEMALE!" );
+			contract_assert( !"ISoundEmitterSystemBase::GenderExpandString:  expecting MALE or FEMALE!" );
 		}
 		break;
 	case GENDER_MALE:
@@ -657,13 +637,13 @@ void CSoundEmitterSystemBase::GenderExpandString( gender_t gender, char const *i
 //			*out - 
 //			maxlen - 
 //-----------------------------------------------------------------------------
-void CSoundEmitterSystemBase::GenderExpandString( char const *actormodel, char const *in, char *out, int maxlen )
+void ISoundEmitterSystemBase::GenderExpandString( char const *actormodel, char const *in, char *out, int maxlen )
 {
 	gender_t gender = GetActorGender( actormodel );
 	GenderExpandString( gender, in, out, maxlen );
 }
 
-void CSoundEmitterSystemBase::LoadGlobalActors()
+void ISoundEmitterSystemBase::LoadGlobalActors()
 {
 	// Now load the global actor list from the scripts/globalactors.txt file
 	KeyValues *allActors = nullptr;
@@ -704,7 +684,7 @@ void CSoundEmitterSystemBase::LoadGlobalActors()
 // Input  : *actorname - 
 // Output : gender_t
 //-----------------------------------------------------------------------------
-gender_t CSoundEmitterSystemBase::GetActorGender( char const *actormodel )
+gender_t ISoundEmitterSystemBase::GetActorGender( char const *actormodel )
 {
 	char actor[ 256 ];
 	actor[0] = 0;
@@ -726,7 +706,7 @@ gender_t CSoundEmitterSystemBase::GetActorGender( char const *actormodel )
 //			params - 
 // Output : Returns true on success, false on failure.
 //-----------------------------------------------------------------------------
-bool CSoundEmitterSystemBase::InitSoundInternalParameters( const char *soundname, KeyValues *kv, CSoundParametersInternal& params )
+bool ISoundEmitterSystemBase::InitSoundInternalParameters( const char *soundname, KeyValues *kv, CSoundParametersInternal& params )
 {
 	// for special case soundentry version error handling
 	const char *pSoundEntryVersionValueStr = kv->GetString( "soundentry_version", "1" );
@@ -783,12 +763,12 @@ bool CSoundEmitterSystemBase::InitSoundInternalParameters( const char *soundname
 		{
 			if ( params.GetSoundLevel().start != SNDLVL_NORM || params.GetSoundLevel().range != 0 )
 			{
-				DevMsg( "CSoundEmitterSystemBase::GetParametersForSound:  sound %s has multiple attenuation, CompatabilityAttenuation, and/or soundlevel entries.\n", soundname );
+				DevMsg( "ISoundEmitterSystemBase::GetParametersForSound:  sound %s has multiple attenuation, CompatabilityAttenuation, and/or soundlevel entries.\n", soundname );
 			}
 
 			if ( !V_strncasecmp( pKey->GetString(), "SNDLVL_", std::strlen( "SNDLVL_" ) ) )
 			{
-				DevMsg( "CSoundEmitterSystemBase::GetParametersForSound:  sound %s has \"attenuation\" with %s value!\n",
+				DevMsg( "ISoundEmitterSystemBase::GetParametersForSound:  sound %s has \"attenuation\" with %s value!\n",
 					soundname, pKey->GetString() );
 			}
 
@@ -825,12 +805,12 @@ bool CSoundEmitterSystemBase::InitSoundInternalParameters( const char *soundname
 		{
 			if ( params.GetSoundLevel().start != SNDLVL_NORM || params.GetSoundLevel().range != 0 )
 			{
-				DevMsg( "CSoundEmitterSystemBase::GetParametersForSound:  sound %s has multiple attenuation, CompatabilityAttenuation, and/or soundlevel entries.\n", soundname );
+				DevMsg( "ISoundEmitterSystemBase::GetParametersForSound:  sound %s has multiple attenuation, CompatabilityAttenuation, and/or soundlevel entries.\n", soundname );
 			}
 
 			if ( !V_strncasecmp( pKey->GetString(), "ATTN_", std::strlen( "ATTN_" ) ) )
 			{
-				DevMsg( "CSoundEmitterSystemBase::GetParametersForSound:  sound %s has \"soundlevel\" with %s value!\n",
+				DevMsg( "ISoundEmitterSystemBase::GetParametersForSound:  sound %s has \"soundlevel\" with %s value!\n",
 					soundname, pKey->GetString() );
 			}
 
@@ -888,13 +868,13 @@ bool CSoundEmitterSystemBase::InitSoundInternalParameters( const char *soundname
 // Input  : *soundname - 
 // Output : char const
 //-----------------------------------------------------------------------------
-const char *CSoundEmitterSystemBase::GetWavFileForSound( const char *soundname, char const *actormodel )
+const char *ISoundEmitterSystemBase::GetWavFileForSound( const char *soundname, char const *actormodel )
 {
 	gender_t gender = GetActorGender( actormodel );
 	return GetWavFileForSound( soundname, gender );
 }
 
-const char *CSoundEmitterSystemBase::GetWavFileForSound( const char *soundname, gender_t gender )
+const char *ISoundEmitterSystemBase::GetWavFileForSound( const char *soundname, gender_t gender )
 {
 	CSoundParameters params;
 	if ( !GetParametersForSound( soundname, params, gender ) )
@@ -917,7 +897,7 @@ const char *CSoundEmitterSystemBase::GetWavFileForSound( const char *soundname, 
 // Input  : *soundname - 
 // Output : soundlevel_t
 //-----------------------------------------------------------------------------
-soundlevel_t CSoundEmitterSystemBase::LookupSoundLevel( const char *soundname )
+soundlevel_t ISoundEmitterSystemBase::LookupSoundLevel( const char *soundname )
 {
 	CSoundParameters params;
 	if ( !GetParametersForSound( soundname, params, GENDER_NONE ) )
@@ -932,7 +912,7 @@ soundlevel_t CSoundEmitterSystemBase::LookupSoundLevel( const char *soundname )
 // Purpose: 
 // Input  : *filename - 
 //-----------------------------------------------------------------------------
-void CSoundEmitterSystemBase::AddSoundsFromFile( const char *filename, bool bPreload, bool bAutoCache, bool bIsOverride /*=false*/ )
+void ISoundEmitterSystemBase::AddSoundsFromFile( const char *filename, bool bPreload, bool bAutoCache, bool bIsOverride /*=false*/ )
 {
 	CSoundScriptFile sf;
 	sf.hFilename = g_pFullFileSystem->FindOrAddFileName( filename );
@@ -1068,7 +1048,7 @@ void CSoundEmitterSystemBase::AddSoundsFromFile( const char *filename, bool bPre
 //-----------------------------------------------------------------------------
 // Purpose: 
 //-----------------------------------------------------------------------------
-int CSoundEmitterSystemBase::CheckForMissingWavFiles( bool verbose )
+int ISoundEmitterSystemBase::CheckForMissingWavFiles( bool verbose )
 {
 	int missing = 0;
 
@@ -1122,7 +1102,7 @@ int CSoundEmitterSystemBase::CheckForMissingWavFiles( bool verbose )
 // Input  : *key - 
 // Output : float
 //-----------------------------------------------------------------------------
-float CSoundEmitterSystemBase::TranslateAttenuation( const char *key )
+float ISoundEmitterSystemBase::TranslateAttenuation( const char *key )
 {
 	if ( !key )
 	{
@@ -1160,7 +1140,7 @@ float CSoundEmitterSystemBase::TranslateAttenuation( const char *key )
 // Input  : *key - 
 // Output : soundlevel_t
 //-----------------------------------------------------------------------------
-soundlevel_t CSoundEmitterSystemBase::TranslateSoundLevel( const char *key )
+soundlevel_t ISoundEmitterSystemBase::TranslateSoundLevel( const char *key )
 {
 	return TextToSoundLevel( key );
 }
@@ -1170,12 +1150,12 @@ soundlevel_t CSoundEmitterSystemBase::TranslateSoundLevel( const char *key )
 // Input  : *name - 
 // Output : static int
 //-----------------------------------------------------------------------------
-int CSoundEmitterSystemBase::TranslateChannel( const char *name )
+int ISoundEmitterSystemBase::TranslateChannel( const char *name )
 {
 	return TextToChannel( name );
 }
 
-const char *CSoundEmitterSystemBase::GetSourceFileForSound( int index ) const
+const char *ISoundEmitterSystemBase::GetSourceFileForSound( int index ) const
 {
 	if ( index < 0 || index >= (int)std::ssize( m_Sounds ) )
 	{
@@ -1199,12 +1179,12 @@ const char *CSoundEmitterSystemBase::GetSourceFileForSound( int index ) const
 	return "";
 }
 
-const char *CSoundEmitterSystemBase::GetWaveName( WaveNameId_t sym )
+const char *ISoundEmitterSystemBase::GetWaveName( WaveNameId_t sym )
 {
 	return sym < m_Waves.size() ? m_Waves[ sym ] : "";
 }
 
-int	CSoundEmitterSystemBase::FindSoundScript( const char *name ) const
+int	ISoundEmitterSystemBase::FindSoundScript( const char *name ) const
 {
 	int i, c;
 
@@ -1225,7 +1205,7 @@ int	CSoundEmitterSystemBase::FindSoundScript( const char *name ) const
 	return -1;
 }
 
-bool CSoundEmitterSystemBase::AddSound( const char *soundname, const char *scriptfile, const CSoundParametersInternal& params )
+bool ISoundEmitterSystemBase::AddSound( const char *soundname, const char *scriptfile, const CSoundParametersInternal& params )
 {
 	int idx = GetSoundIndex( soundname );
 
@@ -1233,7 +1213,7 @@ bool CSoundEmitterSystemBase::AddSound( const char *soundname, const char *scrip
 	int i = FindSoundScript( scriptfile );
 	if ( i == -1 )
 	{
-		Warning( "CSoundEmitterSystemBase::AddSound( '%s', '%s', ... ), script file not list in manifest '%s'\n",
+		Warning( "ISoundEmitterSystemBase::AddSound( '%s', '%s', ... ), script file not list in manifest '%s'\n",
 			soundname, scriptfile, MANIFEST_FILE );
 		return false;
 	}
@@ -1267,7 +1247,7 @@ bool CSoundEmitterSystemBase::AddSound( const char *soundname, const char *scrip
 	return true;
 }
 
-void CSoundEmitterSystemBase::RemoveSound( const char *soundname )
+void ISoundEmitterSystemBase::RemoveSound( const char *soundname )
 {
 	int idx = GetSoundIndex( soundname );
 	if ( !IsValidIndex( idx ) )
@@ -1289,7 +1269,7 @@ void CSoundEmitterSystemBase::RemoveSound( const char *soundname )
 	m_SoundKeyValues[ scriptindex ].dirty = true;
 }
 
-void CSoundEmitterSystemBase::MoveSound( const char *soundname, const char *newscript )
+void ISoundEmitterSystemBase::MoveSound( const char *soundname, const char *newscript )
 {
 	int idx = GetSoundIndex( soundname );
 	if ( !IsValidIndex( idx ) )
@@ -1308,7 +1288,7 @@ void CSoundEmitterSystemBase::MoveSound( const char *soundname, const char *news
 	int newscriptindex = FindSoundScript( newscript );
 	if ( newscriptindex == -1 )
 	{
-		Warning( "CSoundEmitterSystemBase::MoveSound( '%s', '%s' ), script file not list in manifest '%s'\n",
+		Warning( "ISoundEmitterSystemBase::MoveSound( '%s', '%s' ), script file not list in manifest '%s'\n",
 			soundname, newscript, MANIFEST_FILE );
 		return;
 	}
@@ -1327,12 +1307,12 @@ void CSoundEmitterSystemBase::MoveSound( const char *soundname, const char *news
 	m_SoundKeyValues[ newscriptindex ].dirty = true;
 }
 
-int CSoundEmitterSystemBase::GetNumSoundScripts() const
+int ISoundEmitterSystemBase::GetNumSoundScripts() const
 {
 	return std::ssize( m_SoundKeyValues );
 }
 
-const char *CSoundEmitterSystemBase::GetSoundScriptName( int index ) const
+const char *ISoundEmitterSystemBase::GetSoundScriptName( int index ) const
 {
 	if ( index < 0 || index >= std::ssize( m_SoundKeyValues ) )
 		return nullptr;
@@ -1345,7 +1325,7 @@ const char *CSoundEmitterSystemBase::GetSoundScriptName( int index ) const
 	return "";
 }
 
-bool CSoundEmitterSystemBase::IsSoundScriptDirty( int index ) const
+bool ISoundEmitterSystemBase::IsSoundScriptDirty( int index ) const
 {
 	if ( index < 0 || index >= std::ssize( m_SoundKeyValues ) )
 		return false;
@@ -1353,12 +1333,12 @@ bool CSoundEmitterSystemBase::IsSoundScriptDirty( int index ) const
 	return m_SoundKeyValues[ index ].dirty;
 }
 
-void CSoundEmitterSystemBase::SaveChangesToSoundScript( int scriptindex )
+void ISoundEmitterSystemBase::SaveChangesToSoundScript( int scriptindex )
 {
 	const char *outfile = GetSoundScriptName( scriptindex );
 	if ( !outfile )
 	{
-		Msg( "CSoundEmitterSystemBase::SaveChangesToSoundScript:  No script file for index %i\n", scriptindex );
+		Msg( "ISoundEmitterSystemBase::SaveChangesToSoundScript:  No script file for index %i\n", scriptindex );
 		return;
 	}
 
@@ -1510,7 +1490,7 @@ void CSoundEmitterSystemBase::SaveChangesToSoundScript( int scriptindex )
 // Input  : *name - 
 // Output : WaveNameId_t
 //-----------------------------------------------------------------------------
-WaveNameId_t CSoundEmitterSystemBase::AddWaveName( const char *name )
+WaveNameId_t ISoundEmitterSystemBase::AddWaveName( const char *name )
 {
 	if ( !name )
 		return WAVENAME_INVALID;
@@ -1524,7 +1504,7 @@ WaveNameId_t CSoundEmitterSystemBase::AddWaveName( const char *name )
 	return it->second;
 }
 
-void CSoundEmitterSystemBase::RenameSound( const char *soundname, const char *newname )
+void ISoundEmitterSystemBase::RenameSound( const char *soundname, const char *newname )
 {
 	// Same name?
 	if ( !V_stricmp( soundname, newname ) )
@@ -1560,7 +1540,7 @@ void CSoundEmitterSystemBase::RenameSound( const char *soundname, const char *ne
 	m_SoundKeyValues[ pEntry->m_nScriptFileIndex ].dirty = true;
 }
 
-void CSoundEmitterSystemBase::UpdateSoundParameters( const char *soundname, const CSoundParametersInternal& params )
+void ISoundEmitterSystemBase::UpdateSoundParameters( const char *soundname, const CSoundParametersInternal& params )
 {
 	int idx = GetSoundIndex( soundname );
 	if ( !IsValidIndex( idx ) )
@@ -1583,7 +1563,7 @@ void CSoundEmitterSystemBase::UpdateSoundParameters( const char *soundname, cons
 	m_SoundKeyValues[ entry->m_nScriptFileIndex ].dirty = true;
 }
 
-bool CSoundEmitterSystemBase::IsUsingGenderToken( char const *soundname )
+bool ISoundEmitterSystemBase::IsUsingGenderToken( char const *soundname )
 {
 	HSOUNDSCRIPTHASH hash = HashSoundName( soundname );
 	int soundindex = GetSoundIndexForHash( hash );
@@ -1596,12 +1576,12 @@ bool CSoundEmitterSystemBase::IsUsingGenderToken( char const *soundname )
 	return params->UsesGenderToken();
 }
 
-unsigned int CSoundEmitterSystemBase::GetManifestFileTimeChecksum()
+unsigned int ISoundEmitterSystemBase::GetManifestFileTimeChecksum()
 {
 	return m_uManifestPlusScriptChecksum;
 }
 
-bool CSoundEmitterSystemBase::GetParametersForSoundEx( const char *soundname, HSOUNDSCRIPTHASH& handle, CSoundParameters& params, gender_t gender, bool isbeingemitted /*= false*/ )
+bool ISoundEmitterSystemBase::GetParametersForSoundEx( const char *soundname, HSOUNDSCRIPTHASH& handle, CSoundParameters& params, gender_t gender, bool isbeingemitted /*= false*/ )
 {
 	if ( g_pResourceAccessControl )
 	{
@@ -1621,7 +1601,7 @@ bool CSoundEmitterSystemBase::GetParametersForSoundEx( const char *soundname, HS
 	if ( !internal )
 	{
 		contract_assert( 0 );
-		Warning( "CSoundEmitterSystemBase::GetParametersForSound:  No such sound %s\n", soundname );
+		Warning( "ISoundEmitterSystemBase::GetParametersForSound:  No such sound %s\n", soundname );
 
 		HSOUNDSCRIPTHASH hash = HashSoundName( "Error" );
 		int index = GetSoundIndexForHash( hash );
@@ -1664,7 +1644,7 @@ bool CSoundEmitterSystemBase::GetParametersForSoundEx( const char *soundname, HS
 
 	if ( !params.soundname[ 0 ] )
 	{
-		DevMsg( "CSoundEmitterSystemBase::GetParametersForSound:  sound %s has no wave or rndwave key!\n", soundname );
+		DevMsg( "ISoundEmitterSystemBase::GetParametersForSound:  sound %s has no wave or rndwave key!\n", soundname );
 		return false;
 	}
 
@@ -1683,7 +1663,7 @@ bool CSoundEmitterSystemBase::GetParametersForSoundEx( const char *soundname, HS
 			{
 				soundWarnings.intern( key );
 			
-				DevMsg( "CSoundEmitterSystemBase::GetParametersForSound:  sound '%s' references wave '%s' which doesn't exist on disk!\n", 
+				DevMsg( "ISoundEmitterSystemBase::GetParametersForSound:  sound '%s' references wave '%s' which doesn't exist on disk!\n", 
 					soundname,
 					params.soundname );
 			}
@@ -1694,7 +1674,7 @@ bool CSoundEmitterSystemBase::GetParametersForSoundEx( const char *soundname, HS
 	return true;
 }
 
-soundlevel_t CSoundEmitterSystemBase::LookupSoundLevelByHandle( char const *soundname, HSOUNDSCRIPTHASH& handle )
+soundlevel_t ISoundEmitterSystemBase::LookupSoundLevelByHandle( char const *soundname, HSOUNDSCRIPTHASH& handle )
 {
 	if ( handle == SOUNDEMITTER_INVALID_HASH )
 	{
@@ -1711,7 +1691,7 @@ soundlevel_t CSoundEmitterSystemBase::LookupSoundLevelByHandle( char const *soun
 	return (soundlevel_t)(int)internal->GetSoundLevel().Random();
 }
 
-KeyValues * CSoundEmitterSystemBase::GetOperatorKVByHandle( HSOUNDSCRIPTHASH& handle )
+KeyValues * ISoundEmitterSystemBase::GetOperatorKVByHandle( HSOUNDSCRIPTHASH& handle )
 {
 	if ( handle == SOUNDEMITTER_INVALID_HASH )
 	{
@@ -1730,7 +1710,7 @@ KeyValues * CSoundEmitterSystemBase::GetOperatorKVByHandle( HSOUNDSCRIPTHASH& ha
 
 // Called from both client and server (single player) or just one (server only in dedicated server and client only if connected to a remote server)
 // Called by LevelInitPreEntity to override sound scripts for the mod with level specific overrides based on custom mapnames, etc.
-void CSoundEmitterSystemBase::AddSoundOverrides( char const *scriptfile )
+void ISoundEmitterSystemBase::AddSoundOverrides( char const *scriptfile )
 {
 	FileNameHandle_t handle = g_pFullFileSystem->FindOrAddFileName( scriptfile );
 	if ( ks::find_index( m_OverrideFiles, handle ) != -1 )
@@ -1742,7 +1722,7 @@ void CSoundEmitterSystemBase::AddSoundOverrides( char const *scriptfile )
 }
 
 // Called by either client or server in LevelShutdown to clear out custom overrides
-void CSoundEmitterSystemBase::ClearSoundOverrides()
+void ISoundEmitterSystemBase::ClearSoundOverrides()
 {
 	for ( int i = 0; i < std::ssize( m_SavedOverrides ); ++i )
 	{
@@ -1760,7 +1740,7 @@ void CSoundEmitterSystemBase::ClearSoundOverrides()
 	m_OverrideFiles.clear(); m_OverrideFiles.shrink_to_fit();
 }
 
-void CSoundEmitterSystemBase::AddHash( char const *pchSoundName, int nIndex )
+void ISoundEmitterSystemBase::AddHash( char const *pchSoundName, int nIndex )
 {
 	contract_assert( nIndex >= 0 && nIndex < std::ssize( m_Sounds ) );
 	CSoundEntry *entry = m_Sounds[ nIndex ];
@@ -1782,12 +1762,12 @@ void CSoundEmitterSystemBase::AddHash( char const *pchSoundName, int nIndex )
 	m_HashToSoundEntry.emplace( hash, soundEntryHash );
 }
 
-void CSoundEmitterSystemBase::RemoveHash( char const *pchSoundName )
+void ISoundEmitterSystemBase::RemoveHash( char const *pchSoundName )
 {
 	m_HashToSoundEntry.erase( HashSoundName( pchSoundName ) );
 }
 
-char const *CSoundEmitterSystemBase::GetSoundNameForHash( HSOUNDSCRIPTHASH hash ) const
+char const *ISoundEmitterSystemBase::GetSoundNameForHash( HSOUNDSCRIPTHASH hash ) const
 {
 	auto slot = m_HashToSoundEntry.find( hash );
 	if ( slot == m_HashToSoundEntry.end() )
@@ -1796,7 +1776,7 @@ char const *CSoundEmitterSystemBase::GetSoundNameForHash( HSOUNDSCRIPTHASH hash 
 	return entry->m_Name.data();
 }
 
-int CSoundEmitterSystemBase::GetSoundIndexForHash( HSOUNDSCRIPTHASH hash ) const
+int ISoundEmitterSystemBase::GetSoundIndexForHash( HSOUNDSCRIPTHASH hash ) const
 {
 	auto slot = m_HashToSoundEntry.find( hash );
 	if ( slot == m_HashToSoundEntry.end() )
@@ -1806,18 +1786,18 @@ int CSoundEmitterSystemBase::GetSoundIndexForHash( HSOUNDSCRIPTHASH hash ) const
 
 constexpr auto SOUNDEMITTER_MURMURHASH_SEED = ( ( 'D' << 24 ) | ( 'O' << 16 ) | ( 'T' << 8 ) | 'A' );
 
-HSOUNDSCRIPTHASH CSoundEmitterSystemBase::HashSoundName( char const *pchSndName ) const
+HSOUNDSCRIPTHASH ISoundEmitterSystemBase::HashSoundName( char const *pchSndName ) const
 {
 	HSOUNDSCRIPTHASH hash = MurmurHash2LowerCase( pchSndName, SOUNDEMITTER_MURMURHASH_SEED );
 	return hash;
 }
 
-bool CSoundEmitterSystemBase::IsValidHash( HSOUNDSCRIPTHASH hash ) const
+bool ISoundEmitterSystemBase::IsValidHash( HSOUNDSCRIPTHASH hash ) const
 {
 	return m_HashToSoundEntry.contains( hash );
 }
 
-void CSoundEmitterSystemBase::DescribeSound( char const *soundname )
+void ISoundEmitterSystemBase::DescribeSound( char const *soundname )
 {
 	HSOUNDSCRIPTHASH hash = HashSoundName( soundname );
 	int index = GetSoundIndexForHash( hash );
@@ -1899,17 +1879,12 @@ void CSoundEmitterSystemBase::DescribeSound( char const *soundname )
 	Msg( "}\n" );
 }
 
-void CSoundEmitterSystemBase::Flush()
+void ISoundEmitterSystemBase::Flush()
 {
 	ShutdownSounds();
 	LoadGameSoundManifest();
 }
 
-CSoundEmitterSystemBase g_SoundEmitterSystemBase;
-static InterfaceReg s_Reg_CSoundEmitterSystemBase_ISoundEmitterSystemBase( []() -> void * { return static_cast<ISoundEmitterSystemBase *>( &g_SoundEmitterSystemBase ); }, SOUNDEMITTERSYSTEM_INTERFACE_VERSION );;
+ISoundEmitterSystemBase g_SoundEmitterSystemBase;
+ISoundEmitterSystemBase *g_pSoundEmitterSystem = &g_SoundEmitterSystemBase;
 
-
-//-----------------------------------------------------------------------------
-// The ISoundEmitterSystemBase members forward to CSoundEmitterSystemBase
-//-----------------------------------------------------------------------------
-#include "facade/isoundemittersystembase.inl"

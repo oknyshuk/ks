@@ -18,7 +18,6 @@ export module ks.math.halton;
 
 import std;
 import ks.platform;
-import ks.simd;
 export import ks.math.vector;
 
 export extern "C++" {

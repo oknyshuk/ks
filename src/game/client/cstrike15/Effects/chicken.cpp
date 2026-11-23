@@ -6,25 +6,44 @@ module;
 #include "../../reflect_recvtable.h"
 module ks.client;
 
+
+import :entity_kinds;
 import ks.core.basetypes;
 import ks.platform;
-import ks.simd;
 import ks.tier1.reflect_wirevar;
 import ks.game.ai_activity;
-import :baseentity;
-import :props;
-import :baseanimatedtextureproxy;
-import :iinput;
-import :sharedvar;
-import :util;
+import :animating;
+import :brush;
+import :clientmode;
+import :combat_character;
+import :core_types;
+import :cstrike15.gamerules;
+import :cstrike15.hud;
+import :cstrike15.player;
+import :cstrike15.stats;
+import :cstrike15.weapons;
+import :effects;
+import :entity;
+import :entity_core;
+import :entity_handle;
+import :entity_list;
+import :env_lighting;
+import :flex;
+import :game_system;
+import :gamerules;
+import :hud_core;
+import :particles;
+import :player;
+import :reflect_fields;
+import :render;
+import :shared_defs;
+import :vscript_glue;
+import :weapon_info;
 import :cstrike15.Effects.chicken;
-import :cstrike15.cs_player;
 import :precache;
-import :noopanimcontroller;
 import :achievements_and_stats_interface;
 import :cstrike15.cs_player_shared;
 import ks.game.gamemovement;
-import :particlemgr;
 
 using namespace ::ks::reflect;
 
@@ -32,7 +51,7 @@ using namespace ::ks::reflect;
 
 #undef CCChicken
 
-IMPLEMENT_REFLECT_CLIENTCLASS( CCChicken, DT_CChicken, CCChicken )
+IMPLEMENT_REFLECT_CLIENTCLASS( CCChicken, DT_CChicken, CChicken )
 
 //-----------------------------------------------------------------------------------------------
 CCChicken::CCChicken()
@@ -40,15 +59,15 @@ CCChicken::CCChicken()
 }
 
 //-----------------------------------------------------------------------------------------------
-CCChicken::~CCChicken()
+CCChicken::~CCChicken() noexcept
 {
 	SetClientSideHolidayHatAddon( false );
 }
 
 //-----------------------------------------------------------------------------------------------
-void CCChicken::Spawn( void )
+void CCChicken::Spawn_Impl( void )
 {
-	BaseClass::Spawn();
+	BaseClass::Spawn_Impl();
 
 	SetClientSideHolidayHatAddon( false );
 	SetNextClientThink( CLIENT_THINK_ALWAYS );
@@ -73,9 +92,9 @@ void CCChicken::RecvProxy_Jumped( const CRecvProxyData *pData, void *pStruct, vo
 }
 
 //-----------------------------------------------------------------------------------------------
-void CCChicken::ClientThink()
+void CCChicken::ClientThink_Impl()
 {
-	BaseClass::ClientThink();
+	BaseClass::ClientThink_Impl();
 
 	Activity currentActivity = GetSequenceActivity( GetSequence() );
 	if ( m_lastActivity != currentActivity )
@@ -97,7 +116,7 @@ void CCChicken::SetClientSideHolidayHatAddon( bool bEnable )
 	if ( bEnable && !m_hHolidayHatAddon.Get() )
 	{
 		// Create the hat
-		CBreakableProp *pEnt = new CBreakableProp;
+		CBreakableProp *pEnt = NewEntity< CBreakableProp >(  );
 		pEnt->InitializeAsClientEntity( "models/antlers/antlers.mdl", false );
 		pEnt->FollowEntity( this );
 		pEnt->SetLocalOrigin( Vector( 0, 0, 0 ) );

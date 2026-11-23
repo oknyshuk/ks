@@ -3,6 +3,7 @@
 
 #include "BaseVSShader.h"
 #include "volume_clouds_helper.h"
+#include "shader_classes.h"
 
 DEFINE_FALLBACK_SHADER( VolumeClouds, VolumeClouds_dx9 )
 BEGIN_VS_SHADER( VolumeClouds_dx9, "VolumeClouds" )
@@ -14,7 +15,7 @@ BEGIN_VS_SHADER( VolumeClouds_dx9, "VolumeClouds" )
 		SHADER_PARAM( TIME, SHADER_PARAM_TYPE_FLOAT, "0.0", "Needs CurrentTime Proxy" )
 	END_SHADER_PARAMS
 
-	void SetupVarsVolumeClouds( VolumeCloudsVars_t &info )
+	void CShader::SetupVarsVolumeClouds( VolumeCloudsVars_t &info )
 	{
 		info.m_nRefractAmount = REFRACTAMOUNT;
 		info.m_nTexture1 = BASETEXTURE;

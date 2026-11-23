@@ -7,7 +7,6 @@ import ks.core.platform;
 import ks.core.types;
 import ks.core.wchartypes;
 import ks.platform;
-import ks.simd;
 import ks.tier1.map_ops;
 #include "datalinker_interface.h"
 import std;

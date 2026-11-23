@@ -3,8 +3,8 @@
 
 // Purpose: particle system code
 
+import std.compat;
 import ks.platform;
-import ks.simd;
 #include "particles/particles.h"
 
 

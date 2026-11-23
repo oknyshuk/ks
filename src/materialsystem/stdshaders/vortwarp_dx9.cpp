@@ -3,7 +3,6 @@
 
 import ks.math.vmatrix;
 import ks.platform;
-import ks.simd;
 #include "BaseVSShader.h"
 #include "vertexlitgeneric_dx9_helper.h"
 #include "vortwarp_vs20.inc"
@@ -13,6 +12,7 @@ import std;
 
 #include "vortwarp_vs30.inc"
 #include "vortwarp_ps30.inc"
+#include "shader_classes.h"
 
 DEFINE_FALLBACK_SHADER( VortWarp, VortWarp_dx9 )
 
@@ -520,7 +520,7 @@ BEGIN_VS_SHADER( VortWarp_DX9,
 		SHADER_PARAM( PHONG, SHADER_PARAM_TYPE_BOOL, "0", "enables phong lighting" )
 	END_SHADER_PARAMS
 
-	void SetupVars( VortWarp_DX9_Vars_t& info )
+	void CShader::SetupVars( VortWarp_DX9_Vars_t& info )
 	{
 		info.m_nBaseTexture = BASETEXTURE;
 		info.m_nBaseTextureFrame = FRAME;

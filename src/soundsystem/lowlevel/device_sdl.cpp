@@ -9,91 +9,33 @@ import ks.core.threadtools;
 import ks.core.types;
 import ks.core.wchartypes;
 import ks.platform;
-import ks.simd;
 import ks.tier1.strtools;
 import std;
 
 #include "soundsystem/lowlevel.h"
+#include "device_kinds.h"
 
 inline constexpr const char *DEFAULT_DEVICE_NAME = "SDLDefaultDevice";
 #define DEFAULT_DEVICE_NAME_WIDE L"SDLDefaultDevice"
 
-class CAudioSDL : public IAudioDevice2
+CAudioSDL::CAudioSDL() : IAudioDevice2( AudioDeviceKinds::kind_of< CAudioSDL > )
 {
-public:
-	CAudioSDL()
-	{
-		m_pStream = nullptr;
-		m_nDeviceIndex = -1;
-		m_nBufferSizeBytes = 0;
-		m_nBufferCount = 0;
-		m_bIsActive = true;
-		m_bIsHeadphone = false;
-		m_bSupportsBufferStarvationDetection = false;
-		m_bIsCaptureDevice = false;
+	m_pStream = nullptr;
+	m_nDeviceIndex = -1;
+	m_nBufferSizeBytes = 0;
+	m_nBufferCount = 0;
+	m_bIsActive = true;
+	m_bIsHeadphone = false;
+	m_bSupportsBufferStarvationDetection = false;
+	m_bIsCaptureDevice = false;
 
-		m_nReadBuffer = m_nWriteBuffer = 0;
-		m_nPartialRead = 0;
-		m_bAudioStarted = false;
-		m_bSilenced = false;
-		m_fSilencedVol = 1.0f;
-		V_memset( m_pBuffer, 0, sizeof( m_pBuffer ) );
-	};
-
-	~CAudioSDL();
-
-	bool		Init( const audio_device_init_params_t &params );
-	void		OutputBuffer( int nChannels, CAudioMixBuffer *pChannelArray );
-	void		Shutdown();
-	int			QueuedBufferCount();
-	int			EmptyBufferCount();
-	void		CancelOutput();
-	void		WaitForComplete();
-	void		UpdateFocus( bool bWindowHasFocus );
-	void		ClearBuffer();
-	const wchar_t *GetDeviceID() const;
-	void		OutputDebugInfo() const;
-
-	virtual bool		SetShouldPlayWhenNotInFocus( bool bPlayEvenWhenNotInFocus )
-	{
-		m_savedParams.m_bPlayEvenWhenNotInFocus = bPlayEvenWhenNotInFocus;
-		return true;
-	}
-
-	// inline methods
-	inline int BytesPerSample() { return BitsPerSample()>>3; }
-
-	void FillAudioBuffer( SDL_AudioStream *stream, int additional_amount );
-
-
-private:
-
-	// no copies of this class ever
-	CAudioSDL( const CAudioSDL & ); 
-	CAudioSDL & operator=( const CAudioSDL & ); 
-
-	int	SamplesPerBuffer() { return MIX_BUFFER_SIZE; }
-	int BytesPerBuffer() { return m_nBufferSizeBytes; }
-
-	SDL_AudioStream *m_pStream;
-
-	audio_device_init_params_t m_savedParams;
-
-	int			m_nDeviceIndex;
-	uint		m_nBufferSizeBytes;
-	uint		m_nBufferCount;
-	wchar_t		m_deviceID[256];
-
-	enum { kNumBuffers = 32 };
-	short		*m_pBuffer[ kNumBuffers ];
-	int m_nReadBuffer, m_nWriteBuffer;
-	int m_nPartialRead;
-	bool m_bAudioStarted;
-	std::recursive_mutex m_mutexBuffer;
-
-	bool m_bSilenced;
-	float m_fSilencedVol;
-};
+	m_nReadBuffer = m_nWriteBuffer = 0;
+	m_nPartialRead = 0;
+	m_bAudioStarted = false;
+	m_bSilenced = false;
+	m_fSilencedVol = 1.0f;
+	V_memset( m_pBuffer, 0, sizeof( m_pBuffer ) );
+}
 
 CAudioSDL::~CAudioSDL()
 {
@@ -204,7 +146,7 @@ bool CAudioSDL::Init( const audio_device_init_params_t &params )
 	return true;
 }
 
-void CAudioSDL::OutputBuffer( int nChannels, CAudioMixBuffer *pChannelArray )
+void CAudioSDL::OutputBuffer_Impl( int nChannels, CAudioMixBuffer *pChannelArray )
 {
 	std::scoped_lock lock( m_mutexBuffer );
 	m_bAudioStarted = true;
@@ -232,7 +174,7 @@ void CAudioSDL::OutputBuffer( int nChannels, CAudioMixBuffer *pChannelArray )
 //	SDL_QueueAudio( m_nDeviceID, m_pBuffer, m_nBufferSizeBytes );
 }
 
-void CAudioSDL::Shutdown()
+void CAudioSDL::Shutdown_Impl()
 {
 	if ( m_pStream != nullptr )
 	{
@@ -241,7 +183,7 @@ void CAudioSDL::Shutdown()
 	}
 }
 
-int CAudioSDL::QueuedBufferCount()
+int CAudioSDL::QueuedBufferCount_Impl()
 {
 	std::scoped_lock lock( m_mutexBuffer );
 	if ( m_nWriteBuffer >= m_nReadBuffer )
@@ -254,17 +196,17 @@ int CAudioSDL::QueuedBufferCount()
 	}
 }
 
-int CAudioSDL::EmptyBufferCount()
+int CAudioSDL::EmptyBufferCount_Impl()
 {
 	return (kNumBuffers - QueuedBufferCount()) - 1;
 }
 
-void CAudioSDL::CancelOutput()
+void CAudioSDL::CancelOutput_Impl()
 {
 //	SDL_ClearQueuedAudio( m_nDeviceID );
 }
 
-void CAudioSDL::WaitForComplete()
+void CAudioSDL::WaitForComplete_Impl()
 {
 	while( QueuedBufferCount() )
 	{
@@ -272,21 +214,21 @@ void CAudioSDL::WaitForComplete()
 	}
 }
 
-void CAudioSDL::UpdateFocus( bool bWindowHasFocus )
+void CAudioSDL::UpdateFocus_Impl( bool bWindowHasFocus )
 {
 	m_bSilenced = !bWindowHasFocus && !m_savedParams.m_bPlayEvenWhenNotInFocus;
 }
 
-void CAudioSDL::ClearBuffer()
+void CAudioSDL::ClearBuffer_Impl()
 {
 }
 
-const wchar_t* CAudioSDL::GetDeviceID() const
+const wchar_t* CAudioSDL::GetDeviceID_Impl() const
 {
 	return L"SDL Device";
 }
 
-void CAudioSDL::OutputDebugInfo() const
+void CAudioSDL::OutputDebugInfo_Impl() const
 {
 	std::fprintf(stderr, "SDL Audio Device\n" );
 	std::fprintf(stderr, "Channels:\t%d\n", ChannelCount() );
@@ -481,6 +423,6 @@ IAudioDevice2 *Audio_CreateSDLDevice( const audio_device_init_params_t &params )
 		return pDevice;
 	}
 
-	delete pDevice;
+	IAudioDevice2::Destroy( pDevice );
 	return nullptr;
 }

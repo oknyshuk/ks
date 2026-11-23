@@ -8,7 +8,6 @@ import std;
 import ks.core.numeric;
 import ks.math.mathlib;
 import ks.platform;
-import ks.simd;
 import ks.tier1.convar;
 import ks.tier1.iconvar;
 #include "sound.h"

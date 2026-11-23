@@ -78,7 +78,7 @@ struct VS_INPUT
 struct VS_OUTPUT
 {
     float4 projPos							: POSITION;		// Projection-space position
-#if !defined( _X360 ) && !defined( SHADER_MODEL_VS_3_0 )
+#if !defined( SHADER_MODEL_VS_3_0 )
 	float  fog								: FOG;			// Fixed-function fog factor
 #endif
 	float4 vAmbientOcclUv_fallbackCorneaUv	: TEXCOORD0;	// Base texture coordinate
@@ -149,7 +149,7 @@ VS_OUTPUT main( const VS_INPUT v )
 	o.vWorldPosition_ProjPosZ.w = vProjPos.z;
 #endif
 
-#if !defined( _X360 ) && !defined( SHADER_MODEL_VS_3_0 )
+#if !defined( SHADER_MODEL_VS_3_0 )
 	o.fog = CalcFixedFunctionFog( vWorldPosition, g_iFogType );
 #endif
 

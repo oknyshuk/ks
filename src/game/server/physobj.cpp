@@ -14,9 +14,6 @@ module;
 #include "vphysics/constraints.h"
 #include "worldsize.h"
 #include "baseentity.h"
-#include "entity_dispatch.h"
-#include "entity_dispatch_list.h"
-#include "entity_kinds_dump.h"
 #include "reflect_datamap.h"
 #include "reflect_sendtable.h"
 #include "util.h"
@@ -32,27 +29,46 @@ import ks.math.compressed_vector;
 import ks.math.mathlib;
 import ks.math.vector;
 import ks.platform;
-import ks.simd;
 import ks.tier1.convar;
 import ks.tier1.createinterface;
 import ks.tier1.interfaces;
 import ks.tier1.reflect_wirevar;
 import ks.tier1.registry;
 import ks.tier1.strtools;
-import :fish;
-import :vscript;
-import :sharedvar;
-import :baseentity;
+import :shared_defs;
+import :game_system;
+import :entity_handle;
+import :entity_io;
+import :physics;
+import :animating;
+import :flex;
+import :combat_character;
+import :breakable;
+import :brush;
+import :env;
+import :effects;
+import :tempent;
+import :logic;
 import :player;
-import :nav_4;
-import :entity_dispatch;
-import :entity_kind;
-import :entity_2;
+import :gamerules;
+import :nav;
+import :vscript_glue;
+import :weapon_info;
+import :entity_list;
+import :props;
+import :triggers;
+import :entity;
+import :sharedvar;
+import :sound;
+import :reflect_fields;
+import :phys_objects;
 import ks.game.shareddefs;
 import :cstrike15.bot.bot;
-import :entityutil;
+import :functors;
 import ks.game.gamemovement;
 import ks.game.mapentities_shared;
+import :physobj_ents;
+import :entity_kinds;
 
 class CBaseEntity;
 class CBasePlayer;
@@ -76,48 +92,6 @@ const char *GetMassEquivalent(float flMass);
 
 static constexpr auto SF_SPRING_ONLYSTRETCH = 0x0001;
 
-class CPhysicsSpring : public CBaseEntity
-{
-	DECLARE_CLASS( CPhysicsSpring, CBaseEntity );
-public:
-	CPhysicsSpring();
-	~CPhysicsSpring();
-
-	void	Spawn_Impl( void );
-	void	Activate_Impl( void );
-
-	// Inputs
-	[[= ks::reflect::Input{ .name = "SetSpringConstant", .type = FIELD_FLOAT } ]] void InputSetSpringConstant( inputdata_t &inputdata );
-	[[= ks::reflect::Input{ .name = "SetSpringDamping", .type = FIELD_FLOAT } ]] void InputSetSpringDamping( inputdata_t &inputdata );
-	[[= ks::reflect::Input{ .name = "SetSpringLength", .type = FIELD_FLOAT } ]] void InputSetSpringLength( inputdata_t &inputdata );
-
-	// Debug
-	int		DrawDebugTextOverlays_Impl(void);
-	void	DrawDebugGeometryOverlays_Impl(void);
-
-	void GetSpringObjectConnections( string_t nameStart, string_t nameEnd, IPhysicsObject **pStart, IPhysicsObject **pEnd );
-	void NotifySystemEvent_Impl( CBaseEntity *pNotify, notify_system_event_t eventType, const notify_system_event_params_t &params );
-	IPhysicsObject *GetStartObject() { return m_pSpring ? m_pSpring->GetStartObject() : nullptr; }
-	IPhysicsObject *GetEndObject() { return m_pSpring ? m_pSpring->GetEndObject() : nullptr; }
-
-	DECLARE_DATADESC();
-
-private:	
-	IPhysicsSpring		*m_pSpring;
-	bool			m_isLocal;
-
-	// These are "template" values used to construct the spring.  After creation, they are not needed
-	[[= ks::reflect::Key{ .name = "constant" } ]] float			m_tempConstant;
-	[[= ks::reflect::Key{ .name = "length" } ]] float			m_tempLength;	// This is the "ideal" length of the spring, not the length it is currently stretched to.
-	[[= ks::reflect::Key{ .name = "damping" } ]] float			m_tempDamping;
-	[[= ks::reflect::Key{ .name = "relativedamping" } ]] float			m_tempRelativeDamping;
-
-	[[= ks::reflect::Key{ .name = "attach1" } ]] string_t		m_nameAttachStart;
-	[[= ks::reflect::Key{ .name = "attach2" } ]] string_t		m_nameAttachEnd;
-	Vector			m_start;
-	[[= ks::reflect::As{ FIELD_POSITION_VECTOR } ]] [[= ks::reflect::Key{ .name = "springaxis" } ]] Vector			m_end;
-	unsigned int 	m_teleportTick;
-};
 
 LINK_ENTITY_TO_CLASS( phys_spring, CPhysicsSpring );
 
@@ -127,7 +101,7 @@ IMPLEMENT_REFLECT_DATAMAP( CPhysicsSpring )
 // physics_debug_entity toggles the constraint system for an object using this
 bool GetSpringAttachments( CBaseEntity *pEntity, CBaseEntity *pAttachOut[2], IPhysicsObject *pAttachVPhysics[2] )
 {
-	CPhysicsSpring *pSpringEntity = dynamic_cast<CPhysicsSpring *>(pEntity);
+	CPhysicsSpring *pSpringEntity = entity_cast<CPhysicsSpring>(pEntity);
 	if ( pSpringEntity )
 	{
 		IPhysicsObject *pRef = pSpringEntity->GetStartObject();
@@ -714,7 +688,7 @@ void CPhysBox::VPhysicsUpdate_Impl( IPhysicsObject *pPhysics )
 //-----------------------------------------------------------------------------
 // Purpose: 
 //-----------------------------------------------------------------------------
-void CPhysBox::OnPhysGunPickup( CBasePlayer *pPhysGunUser, PhysGunPickup_t reason )
+void CPhysBox::OnPhysGunPickup_Impl( CBasePlayer *pPhysGunUser, PhysGunPickup_t reason )
 {
 	if ( reason == PUNTED_BY_CANNON )
 	{
@@ -746,9 +720,9 @@ void CPhysBox::OnPhysGunPickup( CBasePlayer *pPhysGunUser, PhysGunPickup_t reaso
 //-----------------------------------------------------------------------------
 // Purpose: 
 //-----------------------------------------------------------------------------
-void CPhysBox::OnPhysGunDrop( CBasePlayer *pPhysGunUser, PhysGunDrop_t Reason )
+void CPhysBox::OnPhysGunDrop_Impl( CBasePlayer *pPhysGunUser, PhysGunDrop_t Reason )
 {
-	BaseClass::OnPhysGunDrop( pPhysGunUser, Reason );
+	BaseClass::OnPhysGunDrop_Impl( pPhysGunUser, Reason );
 
 	m_hCarryingPlayer = nullptr;
 	m_OnPhysGunDrop.FireOutput( pPhysGunUser, this );
@@ -829,7 +803,7 @@ int CPhysBox::OnTakeDamage_Impl( const CTakeDamageInfo &info )
 //-----------------------------------------------------------------------------
 // Purpose: Return true if this physbox has preferred carry angles
 //-----------------------------------------------------------------------------
-bool CPhysBox::HasPreferredCarryAnglesForPlayer( CBasePlayer *pPlayer )
+bool CPhysBox::HasPreferredCarryAnglesForPlayer_Impl( CBasePlayer *pPlayer )
 {
 	return HasSpawnFlags( SF_PHYSBOX_USEPREFERRED );
 }
@@ -1204,55 +1178,9 @@ void CPhysImpact::InputImpact( inputdata_t &inputdata )
 	}
 }
 
-class CSimplePhysicsBrush : public CBaseEntity
-{
-	DECLARE_CLASS( CSimplePhysicsBrush, CBaseEntity );
-public:
-	void Spawn_Impl()
-	{
-		SetModel( STRING( GetModelName() ) );
-		SetMoveType( MOVETYPE_VPHYSICS );
-		SetSolid( SOLID_VPHYSICS );
-		m_takedamage = DAMAGE_EVENTS_ONLY;
-	}
-};
 
 LINK_ENTITY_TO_CLASS( simple_physics_brush, CSimplePhysicsBrush );
 
-class CSimplePhysicsProp : public CBaseProp
-{
-	DECLARE_CLASS( CSimplePhysicsProp, CBaseProp );
-
-public:
-	void Spawn_Impl()
-	{
-		BaseClass::Spawn_Impl();
-		SetMoveType( MOVETYPE_VPHYSICS );
-		SetSolid( SOLID_VPHYSICS );
-		m_takedamage = DAMAGE_EVENTS_ONLY;
-	}
-
-	int ObjectCaps_Impl()
-	{ 
-		int caps = BaseClass::ObjectCaps_Impl() | FCAP_WCEDIT_POSITION;
-
-		if ( CBasePlayer::CanPickupObject( this, 35, 128 ) )
-		{
-			caps |= FCAP_IMPULSE_USE;
-		}
-
-		return caps;
-	}
-
-	void Use_Impl( CBaseEntity *pActivator, CBaseEntity *pCaller, USE_TYPE useType, float value )
-	{
-		CBasePlayer *pPlayer = ToBasePlayer( pActivator );
-		if ( pPlayer )
-		{
-			pPlayer->PickupObject( this );
-		}
-	}
-};
 
 LINK_ENTITY_TO_CLASS( simple_physics_prop, CSimplePhysicsProp );
 
@@ -1318,23 +1246,6 @@ static CBaseEntity *CreateSimplePhysicsObject( CBaseEntity *pEntity, bool create
 static constexpr auto SF_CONVERT_ASLEEP = 0x0001;
 static constexpr auto SF_CONVERT_AS_DEBRIS = 0x0002;
 
-class CPhysConvert : public CLogicalEntity
-{
-	DECLARE_CLASS( CPhysConvert, CLogicalEntity );
-
-public:
-	CPhysConvert( void ) : m_flMassOverride( 0.0f ) {};
-	[[= ks::reflect::Key{ .name = "OnConvert" } ]] COutputEvent m_OnConvert;	
-
-	// Input handlers
-	[[= ks::reflect::Input{ .name = "ConvertTarget", .type = FIELD_VOID } ]] void InputConvertTarget( inputdata_t &inputdata );
-
-	DECLARE_DATADESC();
-
-private:
-	[[= ks::reflect::Key{ .name = "swapmodel" } ]] string_t		m_swapModel;
-	[[= ks::reflect::Key{ .name = "massoverride" } ]] float			m_flMassOverride;
-};
 
 LINK_ENTITY_TO_CLASS( phys_convert, CPhysConvert );
 
@@ -1818,21 +1729,6 @@ CBaseEntity *CPhysMagnet::GetAttachedObject( int iIndex )
 	return m_MagnettedEntities[iIndex].hEntity;
 }
 
-class CInfoMassCenter : public CPointEntity
-{
-	DECLARE_CLASS( CInfoMassCenter, CPointEntity );
-public:
-	void Spawn_Impl( void )
-	{
-		if ( m_target != NULL_STRING )
-		{
-			masscenteroverride_t params;
-			params.SnapToPoint( m_target, GetAbsOrigin() );
-			PhysSetMassCenterOverride( params );
-			UTIL_Remove( this );
-		}
-	}
-};
 LINK_ENTITY_TO_CLASS( info_mass_center, CInfoMassCenter );
 
 using namespace ::ks::reflect;
@@ -1896,3 +1792,9 @@ void CPlasma::Precache_Impl( void )
 	PrecacheModel( "sprites/plasma1.vmt" );
 	PrecacheModel( "sprites/fire_floor.vmt" );
 }
+
+
+CSimplePhysicsBrush::~CSimplePhysicsBrush() = default;
+CSimplePhysicsProp::~CSimplePhysicsProp() = default;
+CPhysConvert::~CPhysConvert() = default;
+CInfoMassCenter::~CInfoMassCenter() = default;

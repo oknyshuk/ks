@@ -2,6 +2,7 @@
 // Copyright 2022 Joshua Ashton and Josh Dowell (Slartibarty)
 
 
+#include "vjolt_jolt.h"
 #include <Jolt/Jolt.h>
 #include <Jolt/RegisterTypes.h>
 #include <Jolt/Core/JobSystemWithBarrier.h>
@@ -37,11 +38,10 @@ import std;
 import ks.math.compressed_vector;
 import ks.math.vector;
 import ks.platform;
-import ks.simd;
 #include "vphysics_interface.h"
 #include "vphysics/friction.h"
 
-#include "vjolt_friction.h"
+#include "vphysics/friction.h"
 
 // Josh:
 // Friction snapshots are used for the following:
@@ -58,82 +58,81 @@ import ks.simd;
 
 //-------------------------------------------------------------------------------------------------
 
-bool JoltPhysicsFrictionSnapshot::IsValid()
+bool IPhysicsFrictionSnapshot::IsValid()
 {
 	return false;
 }
 
 //-------------------------------------------------------------------------------------------------
 
-IPhysicsObject *JoltPhysicsFrictionSnapshot::GetObject( int index )
+IPhysicsObject *IPhysicsFrictionSnapshot::GetObject( int index )
 {
 	return nullptr;
 }
 
-int JoltPhysicsFrictionSnapshot::GetMaterial( int index )
+int IPhysicsFrictionSnapshot::GetMaterial( int index )
 {
 	return 0;
 }
 
 //-------------------------------------------------------------------------------------------------
 
-void JoltPhysicsFrictionSnapshot::GetContactPoint( Vector &out )
+void IPhysicsFrictionSnapshot::GetContactPoint( Vector &out )
 {
 	out.Zero();
 }
 
 //-------------------------------------------------------------------------------------------------
 
-void JoltPhysicsFrictionSnapshot::GetSurfaceNormal( Vector &out )
+void IPhysicsFrictionSnapshot::GetSurfaceNormal( Vector &out )
 {
 	out.Zero();
 }
 
-float JoltPhysicsFrictionSnapshot::GetNormalForce()
+float IPhysicsFrictionSnapshot::GetNormalForce()
 {
 	return 0.0f;
 }
 
-float JoltPhysicsFrictionSnapshot::GetEnergyAbsorbed()
+float IPhysicsFrictionSnapshot::GetEnergyAbsorbed()
 {
 	return 0.0f;
 }
 
 //-------------------------------------------------------------------------------------------------
 
-void JoltPhysicsFrictionSnapshot::RecomputeFriction()
+void IPhysicsFrictionSnapshot::RecomputeFriction()
 {
 	
 }
 
-void JoltPhysicsFrictionSnapshot::ClearFrictionForce()
+void IPhysicsFrictionSnapshot::ClearFrictionForce()
 {
 
 }
 
 //-------------------------------------------------------------------------------------------------
 
-void JoltPhysicsFrictionSnapshot::MarkContactForDelete()
+void IPhysicsFrictionSnapshot::MarkContactForDelete()
 {
 
 }
 
-void JoltPhysicsFrictionSnapshot::DeleteAllMarkedContacts( bool wakeObjects )
+void IPhysicsFrictionSnapshot::DeleteAllMarkedContacts( bool wakeObjects )
 {
 
 }
 
 //-------------------------------------------------------------------------------------------------
 
-void JoltPhysicsFrictionSnapshot::NextFrictionData()
+void IPhysicsFrictionSnapshot::NextFrictionData()
 {
 
 }
 
-float JoltPhysicsFrictionSnapshot::GetFrictionCoefficient()
+float IPhysicsFrictionSnapshot::GetFrictionCoefficient()
 {
 	return 0.0f;
 }
 
 //-------------------------------------------------------------------------------------------------
-#include "facade/iphysicsfrictionsnapshot.inl"

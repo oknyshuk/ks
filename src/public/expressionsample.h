@@ -7,7 +7,6 @@ import std;
 import ks.core.time;
 import ks.math.ssequaternion;
 import ks.platform;
-import ks.simd;
 import ks.tier1.byte_reader;
 import ks.tier1.byte_writer;
 import ks.tier1.keyvalues;
@@ -71,12 +70,22 @@ private:
 //-----------------------------------------------------------------------------
 // Purpose: Provides generic access to scene or event ramp data
 //-----------------------------------------------------------------------------
-class ICurveDataAccessor
+class CChoreoScene;
+class CChoreoEvent;
+
+// The owner of a ramp: a scene or an event (a closed set; defined in choreoevent.cpp).
+class CCurveDataAccessor
 {
 public:
-	virtual float	GetDuration() = 0;
-	virtual bool	CurveHasEndTime() = 0; // only matters for events
-	virtual int		GetDefaultCurveType() = 0;
+	CCurveDataAccessor( CChoreoScene *pScene ) : m_owner( pScene ) {}
+	CCurveDataAccessor( CChoreoEvent *pEvent ) : m_owner( pEvent ) {}
+
+	float	GetDuration() const;
+	bool	CurveHasEndTime() const; // only matters for events
+	int		GetDefaultCurveType() const;
+
+private:
+	std::variant< CChoreoScene *, CChoreoEvent * > m_owner;
 };
 
 //-----------------------------------------------------------------------------
@@ -91,7 +100,7 @@ public:
 	CExpressionSample *Add( float time, float value, bool selected );
 	void			Delete( int index );
 	void			Clear( void );
-	void			Resort( ICurveDataAccessor *data );
+	void			Resort( CCurveDataAccessor data );
 
 	EdgeInfo_t			*GetEdgeInfo( int idx );
 
@@ -101,16 +110,16 @@ public:
 	bool				IsEdgeActive( bool leftEdge ) const;
 	int					GetEdgeCurveType( bool leftEdge ) const;
 	float				GetEdgeZeroValue( bool leftEdge ) const;
-	void				RemoveOutOfRangeSamples( ICurveDataAccessor *data );
+	void				RemoveOutOfRangeSamples( CCurveDataAccessor data );
 
 	void				SaveToBuffer( ks::byte_writer& buf, IChoreoStringPool *pStringPool );
 	bool				RestoreFromBuffer( ks::byte_reader& buf, IChoreoStringPool *pStringPool );
 
-	void				Parse( ISceneTokenProcessor *tokenizer, ICurveDataAccessor *data );
+	void				Parse( ISceneTokenProcessor *tokenizer, CCurveDataAccessor data );
 	void				FileSave( ks::text_writer& buf, int level, const char *name );
 
-	float	GetIntensity( ICurveDataAccessor *data, float time );
-	CExpressionSample *GetBoundedSample( ICurveDataAccessor *data, int number, bool& bClamped );
+	float	GetIntensity( CCurveDataAccessor data, float time );
+	CExpressionSample *GetBoundedSample( CCurveDataAccessor data, int number, bool& bClamped );
 
 	CCurveData & operator = (const CCurveData &src) 
 	{
@@ -135,9 +144,9 @@ private:
 	EdgeInfo_t		m_RampEdgeInfo[ 2 ];
 
 public:
-	float	GetIntensityArea( ICurveDataAccessor *data, float time );
+	float	GetIntensityArea( CCurveDataAccessor data, float time );
 
 private:
-	void	UpdateIntensityArea( ICurveDataAccessor *data );
+	void	UpdateIntensityArea( CCurveDataAccessor data );
 	std::vector< float > m_RampAccumulator;
 };

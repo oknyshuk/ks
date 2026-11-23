@@ -5,8 +5,8 @@ import ks.core.basetypes;
 import ks.core.platform;
 import ks.core.wchartypes;
 import ks.platform;
-import ks.simd;
 #include "bitmap/imageformat.h"
+#include "togl/d3d9_prelude.h"
 import std;
 
 //-----------------------------------------------------------------------------
@@ -347,7 +347,7 @@ int GetNumMipMapLevels( int width, int height, int depth )
 // convert back and forth from D3D format to ImageFormat, regardless of
 // whether it's supported or not
 //-----------------------------------------------------------------------------
-ImageFormat D3DFormatToImageFormat( D3DFORMAT format )
+ImageFormat D3DFormatToImageFormat( int format )
 {
 
 	switch ( format )
@@ -495,7 +495,7 @@ static D3DFORMAT s_pD3DFormats[] =
 	(D3DFORMAT)(MAKEFOURCC('I','N','T','Z')),		// IMAGE_FORMAT_INTZ,	
 };
 
-D3DFORMAT ImageFormatToD3DFormat( ImageFormat format )
+int ImageFormatToD3DFormat( ImageFormat format )
 {
 	static_assert( std::size( s_pD3DFormats ) == NUM_IMAGE_FORMATS + 1 );
 	return s_pD3DFormats[ format + 1 ];

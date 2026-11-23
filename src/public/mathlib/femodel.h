@@ -949,59 +949,58 @@ public:
 	float32 m_flWindDrag;
 
 
-	FeSimdQuad_t *m_pSimdQuads SERIALIZE_ARRAY_SIZE( m_nSimdQuadCount[ 0 ] );
-	FeQuad_t *m_pQuads SERIALIZE_ARRAY_SIZE( m_nQuadCount[0] );
-	FeSimdTri_t *m_pSimdTris SERIALIZE_ARRAY_SIZE( m_nSimdTriCount[ 0 ] );
-	FeTri_t *m_pTris SERIALIZE_ARRAY_SIZE( m_nTriCount[ 0 ] );
-	FeRodConstraint_t *m_pRods SERIALIZE_ARRAY_SIZE( m_nRodCount );
-	FeSimdRodConstraint_t *m_pSimdRods SERIALIZE_ARRAY_SIZE( m_nSimdRodCount );
-	FeAxialEdgeBend_t *m_pAxialEdges SERIALIZE_ARRAY_SIZE( m_nAxialEdgeCount );
-	uint16 *m_pNodeToCtrl SERIALIZE_ARRAY_SIZE( m_nNodeCount );
-	uint16 *m_pCtrlToNode SERIALIZE_ARRAY_SIZE( m_nCtrlCount );
-	uint16 *m_pRopes SERIALIZE_ARRAY_SIZE( m_nRopeIndexCount ); // the first m_nRopeCount elements are the End indices of each rope's subarray (indices are all starting at m_pRopes[0]). Each subarray starts with a static (or otherwise untouchable) element and runs through dynamic elements.
-	uint32 *m_pCtrlHash SERIALIZE_ARRAY_SIZE( m_nCtrlCount );
-	FeNodeBase_t *m_pNodeBases SERIALIZE_ARRAY_SIZE( m_nNodeBaseCount );
-	FeSimdNodeBase_t *m_pSimdNodeBases SERIALIZE_ARRAY_SIZE( m_nSimdNodeBaseCount );
-	CTransform *m_pInitPose SERIALIZE_ARRAY_SIZE( m_nCtrlCount );
-	FeCtrlOffset_t *m_pCtrlOffsets SERIALIZE_ARRAY_SIZE( m_nCtrlOffsets );
-	FeCtrlOsOffset_t *m_pCtrlOsOffsets SERIALIZE_ARRAY_SIZE( m_nCtrlOsOffsets );
-	FeFollowNode_t *m_pFollowNodes SERIALIZE_ARRAY_SIZE( m_nFollowNodeCount );
-	FeCollisionSphere_t *m_pCollisionSpheres SERIALIZE_ARRAY_SIZE( m_nCollisionSpheres[ 0 ] );
-	FeCollisionPlane_t *m_pCollisionPlanes SERIALIZE_ARRAY_SIZE( m_nCollisionPlanes );
-	FeWorldCollisionParams_t *m_pWorldCollisionParams SERIALIZE_ARRAY_SIZE( m_nWorldCollisionParamCount ); 
-	FeTaperedCapsuleStretch_t *m_pTaperedCapsuleStretches SERIALIZE_ARRAY_SIZE( m_nTaperedCapsuleStretchCount );
-	FeTaperedCapsuleRigid_t *m_pTaperedCapsuleRigids SERIALIZE_ARRAY_SIZE( m_nTaperedCapsuleRigidCount );
-	FeSphereRigid_t *m_pSphereRigids SERIALIZE_ARRAY_SIZE( m_nSphereRigidCount );
-	float *m_pLegacyStretchForce SERIALIZE_ARRAY_SIZE( m_nNodeCount );
-	float *m_pNodeCollisionRadii SERIALIZE_ARRAY_SIZE( GetDynamicNodeCount() ); // spans all dynamic nodes ( m_nNodeCount - m_nStaticNodes  )
-	float *m_pLocalRotation SERIALIZE_ARRAY_SIZE( GetDynamicNodeCount() );
-	float *m_pLocalForce SERIALIZE_ARRAY_SIZE( GetDynamicNodeCount() );
-	FeTreeChildren_t *m_pTreeChildren SERIALIZE_ARRAY_SIZE( GetDynamicNodeCount() - 1 );// spans all clusters (m_nNodeCount - m_nStaticNodes - 1 )
-	uint16 *m_pTreeParents SERIALIZE_ARRAY_SIZE( GetDynamicNodeCount() * 2 - 1 );// spans from the first dynamic node (m_nStaticNodes) to the first cluster (m_nNodeCount - m_nStaticNodes) and then all clusters (m_nNodeCount - m_nStaticNodes - 1 )
-	uint16 *m_pTreeCollisionMasks SERIALIZE_ARRAY_SIZE( GetDynamicNodeCount() * 2 - 1 ); // spans from the first dynamic node (m_nStaticNodes) to the first cluster (m_nNodeCount - m_nStaticNodes) and then all clusters (m_nNodeCount - m_nStaticNodes - 1 )
-	uint16 *m_pWorldCollisionNodes SERIALIZE_ARRAY_SIZE( m_nWorldCollisionNodeCount ); // list of nodes that collide with the world
-	uint16 *m_pFreeNodes SERIALIZE_ARRAY_SIZE( m_nFreeNodeCount );
-	FeFitWeight_t *m_pFitWeights SERIALIZE_ARRAY_SIZE( m_nFitWeightCount );
-	FeNodeReverseOffset_t *m_pReverseOffsets SERIALIZE_ARRAY_SIZE( m_nReverseOffsetCount );
+	FeSimdQuad_t *m_pSimdQuads; // array size: m_nSimdQuadCount[ 0 ]
+	FeQuad_t *m_pQuads; // array size: m_nQuadCount[0]
+	FeSimdTri_t *m_pSimdTris; // array size: m_nSimdTriCount[ 0 ]
+	FeTri_t *m_pTris; // array size: m_nTriCount[ 0 ]
+	FeRodConstraint_t *m_pRods; // array size: m_nRodCount
+	FeSimdRodConstraint_t *m_pSimdRods; // array size: m_nSimdRodCount
+	FeAxialEdgeBend_t *m_pAxialEdges; // array size: m_nAxialEdgeCount
+	uint16 *m_pNodeToCtrl; // array size: m_nNodeCount
+	uint16 *m_pCtrlToNode; // array size: m_nCtrlCount
+	uint16 *m_pRopes; // array size: m_nRopeIndexCount; the first m_nRopeCount elements are the End indices of each rope's subarray (indices are all starting at m_pRopes[0]). Each subarray starts with a static (or otherwise untouchable) element and runs through dynamic elements.
+	uint32 *m_pCtrlHash; // array size: m_nCtrlCount
+	FeNodeBase_t *m_pNodeBases; // array size: m_nNodeBaseCount
+	FeSimdNodeBase_t *m_pSimdNodeBases; // array size: m_nSimdNodeBaseCount
+	CTransform *m_pInitPose; // array size: m_nCtrlCount
+	FeCtrlOffset_t *m_pCtrlOffsets; // array size: m_nCtrlOffsets
+	FeCtrlOsOffset_t *m_pCtrlOsOffsets; // array size: m_nCtrlOsOffsets
+	FeFollowNode_t *m_pFollowNodes; // array size: m_nFollowNodeCount
+	FeCollisionSphere_t *m_pCollisionSpheres; // array size: m_nCollisionSpheres[ 0 ]
+	FeCollisionPlane_t *m_pCollisionPlanes; // array size: m_nCollisionPlanes
+	FeWorldCollisionParams_t *m_pWorldCollisionParams; // array size: m_nWorldCollisionParamCount
+	FeTaperedCapsuleStretch_t *m_pTaperedCapsuleStretches; // array size: m_nTaperedCapsuleStretchCount
+	FeTaperedCapsuleRigid_t *m_pTaperedCapsuleRigids; // array size: m_nTaperedCapsuleRigidCount
+	FeSphereRigid_t *m_pSphereRigids; // array size: m_nSphereRigidCount
+	float *m_pLegacyStretchForce; // array size: m_nNodeCount
+	float *m_pNodeCollisionRadii; // array size: GetDynamicNodeCount(); spans all dynamic nodes ( m_nNodeCount - m_nStaticNodes  )
+	float *m_pLocalRotation; // array size: GetDynamicNodeCount()
+	float *m_pLocalForce; // array size: GetDynamicNodeCount()
+	FeTreeChildren_t *m_pTreeChildren; // array size: GetDynamicNodeCount() - 1; spans all clusters (m_nNodeCount - m_nStaticNodes - 1 )
+	uint16 *m_pTreeParents; // array size: GetDynamicNodeCount() * 2 - 1; spans from the first dynamic node (m_nStaticNodes) to the first cluster (m_nNodeCount - m_nStaticNodes) and then all clusters (m_nNodeCount - m_nStaticNodes - 1 )
+	uint16 *m_pTreeCollisionMasks; // array size: GetDynamicNodeCount() * 2 - 1; spans from the first dynamic node (m_nStaticNodes) to the first cluster (m_nNodeCount - m_nStaticNodes) and then all clusters (m_nNodeCount - m_nStaticNodes - 1 )
+	uint16 *m_pWorldCollisionNodes; // array size: m_nWorldCollisionNodeCount; list of nodes that collide with the world
+	uint16 *m_pFreeNodes; // array size: m_nFreeNodeCount
+	FeFitWeight_t *m_pFitWeights; // array size: m_nFitWeightCount
+	FeNodeReverseOffset_t *m_pReverseOffsets; // array size: m_nReverseOffsetCount
 
 	// either 0 elements (implying 0 damping for all nodes), or m_nNodeCount elements;
 	// static nodes are damped as they come in from animation,
 	// dynamic nodes as they simulate; 
 	// damping is multiplied by the time step (in Dota, they are not)
-	FeNodeIntegrator_t *m_pNodeIntegrator SERIALIZE_ARRAY_SIZE( m_nNodeCount );
+	FeNodeIntegrator_t *m_pNodeIntegrator; // array size: m_nNodeCount
 
 	// this is to simulate spring forces (acceleration level) with the verlet integrator: it gets applied as a separte step, just adding a*t^2 to the corresponding nodes
 	// if nodes have different damping, it needs to be figured out in the weight here. If damping is not 1.0, it needs to be premultiplied in both the constant and damping
-	FeSpringIntegrator_t *m_pSpringIntegrator SERIALIZE_ARRAY_SIZE( m_nSpringIntegratorCount );
-	FeSimdSpringIntegrator_t *m_pSimdSpringIntegrator SERIALIZE_ARRAY_SIZE( m_nSimdSpringIntegratorCount );
+	FeSpringIntegrator_t *m_pSpringIntegrator; // array size: m_nSpringIntegratorCount
+	FeSimdSpringIntegrator_t *m_pSimdSpringIntegrator; // array size: m_nSimdSpringIntegratorCount
 
-	FeFitMatrix_t *m_pFitMatrices SERIALIZE_ARRAY_SIZE( m_nFitMatrixCount[0] );
-	FeSimdFitMatrices_t *m_pSimdFitMatrices SERIALIZE_ARRAY_SIZE( m_nSimdFitMatrixCount[ 0 ] );
+	FeFitMatrix_t *m_pFitMatrices; // array size: m_nFitMatrixCount[0]
+	FeSimdFitMatrices_t *m_pSimdFitMatrices; // array size: m_nSimdFitMatrixCount[ 0 ]
 
-	float *m_pNodeInvMasses SERIALIZE_ARRAY_SIZE( m_nNodeCount );
-	const char **m_pCtrlName SERIALIZE_ARRAY_SIZE( m_nCtrlCount );
+	float *m_pNodeInvMasses; // array size: m_nNodeCount
+	const char **m_pCtrlName; // array size: m_nCtrlCount
 
-	AUTO_SERIALIZE;
 };
 
 

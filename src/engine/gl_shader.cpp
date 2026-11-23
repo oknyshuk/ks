@@ -5,7 +5,6 @@
 
 import ks.core.cmdline;
 import ks.platform;
-import ks.simd;
 import ks.tier1.interfaces;
 #include "materialsystem/imaterialsystemhardwareconfig.h"
 
@@ -18,7 +17,7 @@ import std;
 #include "materialsystem/idebugtextureinfo.h"
 
 
-static CMaterialProxyFactory s_MaterialProxyFactory;
+static IMaterialProxyFactory s_MaterialProxyFactory;
 
 
 //-----------------------------------------------------------------------------

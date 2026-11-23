@@ -10,7 +10,6 @@ import ks.core.wchartypes;
 import ks.math.compressed_vector;
 import ks.math.vector;
 import ks.platform;
-import ks.simd;
 
 struct edict_t;
 class CGlobalVars;
@@ -24,7 +23,7 @@ public:
 		Reset();
 	}
 
-	virtual ~CBotCmd() { };
+	~CBotCmd() { };
 
 	void Reset()
 	{
@@ -97,101 +96,4 @@ public:
 
 	// Client only, tracks whether we've predicted this command at least once
 	bool	hasbeenpredicted;
-};
-
-
-
-
-class IPlayerInfo
-{
-public:
-	// returns the players name (UTF-8 encoded)
-	virtual const char *GetName() = 0;
-	// returns the userid (slot number)
-	virtual int		GetUserID() = 0;
-	// returns the string of their network ID
-	virtual const char *GetNetworkIDString() = 0;
-	// returns the team the player is on
-	virtual int GetTeamIndex() = 0;
-	// changes the player to a new team (if the game dll logic allows it)
-	virtual void ChangeTeam( int iTeamNum ) = 0;
-	// returns the number of kills this player has (exact meaning is mod dependent)
-	virtual int	GetFragCount() = 0;
-	// returns the number of deaths this player has (exact meaning is mod dependent)
-	virtual int	GetDeathCount() = 0;
-	// returns if this player slot is actually valid
-	virtual bool IsConnected() = 0;
-	// returns the armor/health of the player (exact meaning is mod dependent)
-	virtual int	GetArmorValue() = 0;
-
-	// extensions added to V2
-
-	// various player flags
-	virtual bool IsHLTV() = 0;
-	virtual bool IsPlayer() = 0;
-	virtual bool IsFakeClient() = 0;
-	virtual bool IsDead() = 0;
-	virtual bool IsInAVehicle() = 0;
-	virtual bool IsObserver() = 0;
-
-	// player position and size
-	virtual const Vector GetAbsOrigin() = 0;
-	virtual const QAngle GetAbsAngles() = 0;
-	virtual const Vector GetPlayerMins() = 0;
-	virtual const Vector GetPlayerMaxs() = 0;
-	// the name of the weapon currently being carried
-	virtual const char *GetWeaponName() = 0;
-	// the name of the player model in use
-	virtual const char *GetModelName() = 0;
-	// current player health
-	virtual const int GetHealth() = 0;
-	// max health value
-	virtual const int GetMaxHealth() = 0;
-	// the last user input from this player
-	virtual CBotCmd GetLastUserCommand() = 0;
-};
-
-
-inline constexpr const char *INTERFACEVERSION_PLAYERINFOMANAGER = "PlayerInfoManager002";
-class IPlayerInfoManager
-{
-public:
-	virtual IPlayerInfo *GetPlayerInfo( edict_t *pEdict ) = 0;
-	virtual CGlobalVars *GetGlobalVars() = 0;
-};
-
-
-
-
-class IBotController
-{
-public:
-	// change the bots position
-	virtual void SetAbsOrigin( Vector & vec ) = 0;
-	virtual void SetAbsAngles( QAngle & ang ) = 0;
-	virtual void SetLocalOrigin( const Vector& origin ) = 0;
-	virtual const Vector GetLocalOrigin( void ) = 0;
-	virtual void SetLocalAngles( const QAngle& angles ) = 0;
-	virtual const QAngle GetLocalAngles( void ) = 0;
-
-	// strip them of weapons, etc
-	virtual void RemoveAllItems( bool removeSuit ) = 0;
-	// give them a weapon
-	virtual void SetActiveWeapon( const char *WeaponName ) = 0;
-	// called after running a move command
-	virtual void PostClientMessagesSent( void ) = 0;
-	// check various effect flags
-	virtual bool IsEFlagSet( int nEFlagMask ) = 0;
-	// fire a virtual move command to the bot
-	virtual void RunPlayerMove( CBotCmd *ucmd ) = 0;
-};
-
-
-inline constexpr const char *INTERFACEVERSION_PLAYERBOTMANAGER = "BotManager001";
-class IBotManager
-{
-public:
-	virtual IBotController *GetBotController( edict_t *pEdict ) = 0;
-	// create a new bot and spawn it into the server
-	virtual edict_t *CreateBot( const char *botname ) = 0;
 };

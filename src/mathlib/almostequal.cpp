@@ -9,7 +9,6 @@ import std;
 
 import ks.math.mathlib;
 import ks.platform;
-import ks.simd;
 
 static inline bool AE_IsInfinite(float a)
 {

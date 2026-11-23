@@ -7,16 +7,8 @@ export module ks.tier1.createinterface;
 import std;
 import ks.core.wchartypes;
 import ks.platform;
-import ks.simd;
 
 export extern "C++" {
-
-// All interfaces derive from this.
-class IBaseInterface
-{
-public:
-	virtual	~IBaseInterface() {}
-};
 
 inline constexpr const char *CREATEINTERFACE_PROCNAME = "CreateInterface";
 

@@ -8,7 +8,6 @@ import std;
 import ks.core.logging;
 import ks.core.wchartypes;
 import ks.platform;
-import ks.simd;
 export import ks.tier1.byte_writer;
 
 export extern "C++" {

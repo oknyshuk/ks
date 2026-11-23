@@ -35,8 +35,6 @@ import ks.tier1.strtools;
 #include "datacache/idatacache.h"
 #include "mathlib/capsule.h"
 
-#ifdef CLIENT_DLL
-#endif
 
 
 #include "bone_utils.h"

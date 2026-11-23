@@ -4,7 +4,6 @@
 
 import ks.core.vprof;
 import ks.platform;
-import ks.simd;
 import std;
 
 // A vector prop is a "lengthproxy" subtable plus one element prop per slot. Neither end touches

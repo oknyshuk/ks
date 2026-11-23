@@ -3,7 +3,6 @@
 
 import ks.math.vmatrix;
 import ks.platform;
-import ks.simd;
 import ks.tier1.convar;
 import ks.tier1.iconvar;
 #include "BaseVSShader.h"

@@ -203,7 +203,7 @@ float Luminance( float3 cColor )
 
 //-----------------------------------------------------------------------------------------------------------------------------
 
-#if ( CASCADED_SHADOW_MAPPING ) && !defined( _X360 ) && !defined( _PS3 ) && !defined( SHADER_MODEL_PS_2_B )
+#if ( CASCADED_SHADOW_MAPPING ) && !defined( SHADER_MODEL_PS_2_B )
 const bool g_bCSMEnabled : register(b0);
 #undef CASCADE_SIZE
 #define CASCADE_SIZE 1
@@ -519,7 +519,7 @@ float4_color_return_type main( PS_INPUT i ) : COLOR
 	
 	#if ( ( CSM_BLENDING == 0 ) && ( CASCADED_SHADOW_MAPPING ) && ( CASCADE_SIZE > 0 ) && !defined( SHADER_MODEL_PS_2_B ) )
 	{
-#if !defined( _X360 ) && !defined( _PS3 ) && !defined( SHADER_MODEL_PS_2_B )
+#if !defined( SHADER_MODEL_PS_2_B )
 		if ( g_bCSMEnabled )
 		{
 #endif						

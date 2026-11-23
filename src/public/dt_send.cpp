@@ -13,7 +13,6 @@ import ks.math.mathlib;
 import ks.math.vector;
 import ks.math.vector2d;
 import ks.platform;
-import ks.simd;
 import ks.tier1.createinterface;
 #include "dt_send.h"
 #include "networkvar.h"

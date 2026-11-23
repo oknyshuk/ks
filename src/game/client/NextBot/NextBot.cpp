@@ -5,26 +5,46 @@ module;
 #include "../reflect_recvtable.h"
 module ks.client;
 
+
+import :entity_kinds;
 import ks.math.compressed_vector;
 import ks.math.vector;
 import ks.platform;
-import ks.simd;
 import ks.tier1.convar;
 import ks.tier1.createinterface;
 import ks.tier1.reflect_wirevar;
 import ks.tier1.registry;
 import ks.tier1.vector_ops;
 import :NextBot.NextBot;
-import :props;
-import :baseanimatedtextureproxy;
-import :iinput;
-import :baseentity;
-import :sharedvar;
-import :util;
+import :animating;
+import :brush;
+import :clientmode;
+import :combat_character;
+import :core_types;
+import :cstrike15.gamerules;
+import :cstrike15.hud;
+import :cstrike15.player;
+import :cstrike15.stats;
+import :cstrike15.weapons;
+import :effects;
+import :entity;
+import :entity_core;
+import :entity_handle;
+import :entity_list;
+import :env_lighting;
+import :flex;
+import :game_system;
+import :gamerules;
+import :hud_core;
+import :particles;
+import :player;
+import :reflect_fields;
+import :render;
+import :shared_defs;
+import :vscript_glue;
+import :weapon_info;
 import :precache;
-import :noopanimcontroller;
 import :achievements_and_stats_interface;
-import :particlemgr;
 import ks.game.gamemovement;
 import ks.game.mapentities_shared;
 import ks.game.shareddefs;
@@ -58,26 +78,26 @@ CNextBotCombatCharacter::CNextBotCombatCharacter()
 }
 
 //-----------------------------------------------------------------------------
-CNextBotCombatCharacter::~CNextBotCombatCharacter()
+CNextBotCombatCharacter::~CNextBotCombatCharacter() noexcept
 {
 	TheClientNextBots().UnRegister( this );
 }
 
 //-----------------------------------------------------------------------------
-void CNextBotCombatCharacter::Spawn( void )
+void CNextBotCombatCharacter::Spawn_Impl( void )
 {
-	BaseClass::Spawn();
+	BaseClass::Spawn_Impl();
 }
 
 //-----------------------------------------------------------------------------
-void CNextBotCombatCharacter::UpdateClientSideAnimation()
+void CNextBotCombatCharacter::UpdateClientSideAnimation_Impl()
 {
 	if (IsDormant())
 	{
 		return;
 	}
 
-	BaseClass::UpdateClientSideAnimation();
+	BaseClass::UpdateClientSideAnimation_Impl();
 }
 
 //--------------------------------------------------------------------------------------------------------
@@ -118,7 +138,7 @@ void CNextBotCombatCharacter::UpdateShadowLOD( void )
 }
 
 //--------------------------------------------------------------------------------------------------------
-ShadowType_t CNextBotCombatCharacter::ShadowCastType( void ) 
+ShadowType_t CNextBotCombatCharacter::ShadowCastType_Impl( void ) 
 {
 	if ( !IsVisible() )
 		return SHADOWS_NONE;
@@ -160,7 +180,7 @@ CNextBotManager::CNextBotManager( void )
 }
 
 //--------------------------------------------------------------------------------------------------------
-CNextBotManager::~CNextBotManager()
+CNextBotManager::~CNextBotManager() noexcept
 {
 }
 

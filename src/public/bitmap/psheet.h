@@ -9,7 +9,6 @@ import ks.core.types;
 import ks.math.compressed_vector;
 import ks.math.vector;
 import ks.platform;
-import ks.simd;
 import ks.tier1.byte_reader;
 import ks.tier1.keyvalues;
 import ks.tier1.kvpacker;

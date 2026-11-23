@@ -2,7 +2,7 @@
 // Copyright (c) 1996-2005 Valve Corporation
 
 module;
-#include <math.h>
+#include "game_entry.h"
 #include "edict.h"
 #include "iclientthinkable.h"
 #include "client_thinklist.h"
@@ -15,21 +15,44 @@ module;
 #include "icliententitylist.h"
 module ks.client;
 
+import ks.tier1.closed_set;
+import :gamesystem_kinds;
+
 import ks.math.ssequaternion;
 import ks.platform;
-import ks.simd;
 import ks.tier1.map_ops;
 import ks.tier1.strtools;
-import :baseentity;
-import :particlemgr;
-import :iinput;
-import :baseanimatedtextureproxy;
-import :sharedvar;
-import :props;
-import :util;
+import :animating;
+import :brush;
+import :clientmode;
+import :combat_character;
+import :core_types;
+import :cstrike15.gamerules;
+import :cstrike15.hud;
+import :cstrike15.player;
+import :cstrike15.stats;
+import :cstrike15.weapons;
+import :effects;
+import :entity;
+import :entity_core;
+import :entity_handle;
+import :entity_list;
+import :env_lighting;
+import :flex;
+import :game_system;
+import :gamerules;
+import :hud_core;
+import :particles;
+import :player;
+import :reflect_fields;
+import :render;
+import :shared_defs;
+import :vscript_glue;
+import :weapon_info;
 import ks.game.mapentities_shared;
 import ks.game.shareddefs;
 import std;
+import std.compat;
 import ks.core.dbg;
 import ks.core.scratcharena;
 import ks.core.time;
@@ -42,7 +65,6 @@ import ks.tier1.reflect_wirevar;
 import ks.tier1.registry;
 import :precache;
 import :achievements_and_stats_interface;
-import :noopanimcontroller;
 import ks.tier1.slot_pool;
 import ks.core.basetypes;
 import ks.math.mathlib;
@@ -53,51 +75,13 @@ import ks.core.tslist;
 
 class CBaseEntity;
 
-class classentry_t
-{
-public:
-	classentry_t()
-	{
-		mapname[ 0 ] = 0;
-		factory = 0;
-		size = -1;
-	}
-
-	char const *GetMapName() const
-	{
-		return mapname;
-	}
-
-	void SetMapName( char const *newname )
-	{
-		V_strncpy( mapname, newname, sizeof( mapname ) );
-	}
-
-	DISPATCHFUNCTION	factory;
-	int					size;
-private:
-	char				mapname[ 40 ];
-};
-
-class CClassMap : public IClassMap
-{
-public:
-	virtual void			Add( const char *mapname, const char *classname, int size, DISPATCHFUNCTION factory /*= 0*/ );
-	virtual const char		*Lookup( const char *classname );
-	virtual CBaseEntity	*CreateEntity( const char *mapname );
-	virtual int				GetClassSize( const char *classname );
-
-private:
-	ks::idict< classentry_t > m_ClassDict;
-};
-
-IClassMap& GetClassMap( void )
+CClassMap& GetClassMap( void )
 {
 	static CClassMap g_Classmap;
 	return g_Classmap;
 }
 
-void CClassMap::Add( const char *mapname, const char *classname, int size, DISPATCHFUNCTION factory = 0 )
+void CClassMap::Add( const char *mapname, const char *classname, int size, DISPATCHFUNCTION factory )
 {
 	const char *map = Lookup( classname );
 	if ( map && !V_strcasecmp( mapname, map ) )
@@ -181,44 +165,45 @@ static ConVar  report_clientthinklist( side_registry(), "report_clientthinklist"
 
 CClientThinkList::CClientThinkList()
 {
+	m_kind = GameSystemKindIds::kind_of< CClientThinkList >;
 }
 
-CClientThinkList::~CClientThinkList()
+CClientThinkList::~CClientThinkList() noexcept
 {
 }
 
 //-----------------------------------------------------------------------------
 // Methods of IGameSystem
 //-----------------------------------------------------------------------------
-bool CClientThinkList::Init()
+bool CClientThinkList::Init_Impl()
 {
 	m_nIterEnum = 0;
 	m_bInThinkLoop = false;
 	return true;
 }
 
-void CClientThinkList::Shutdown()
+void CClientThinkList::Shutdown_Impl()
 {
 }
 
-void CClientThinkList::LevelInitPreEntity()
+void CClientThinkList::LevelInitPreEntity_Impl()
 {
 	m_nIterEnum = 0;
 }
 
-void CClientThinkList::LevelShutdownPreEntity()
+void CClientThinkList::LevelShutdownPreEntity_Impl()
 {
 }
 
-void CClientThinkList::LevelShutdownPostEntity()
+void CClientThinkList::LevelShutdownPostEntity_Impl()
 {
 }
 
-void CClientThinkList::PreRender()
+void CClientThinkList::PreRender_Impl()
 {
 }
 
-void CClientThinkList::Update( float frametime )
+void CClientThinkList::Update_Impl( float frametime )
 {
 }
 
@@ -581,279 +566,11 @@ CClientThinkList::ThinkEntry_t* CClientThinkList::GetThinkEntry( ClientThinkHand
 	return &m_ThinkEntries[ (unsigned short)(uintp)hThink ];
 }
 
-class CClientAlphaProperty;
-
 using namespace ::ks::reflect;
 
 //-----------------------------------------------------------------------------
 // Client alpha property starts here
 //-----------------------------------------------------------------------------
-CClientAlphaProperty::CClientAlphaProperty( )
-{
-	m_nRenderFX = kRenderFxNone;
-	m_nRenderMode = kRenderNormal;
-	m_nDesyncOffset = 0;
-	m_hShadowHandle = CLIENTSHADOW_INVALID_HANDLE;
-	m_nAlpha = 255;
-	m_flFadeScale = 0.0f;	// By default, things don't fade out automagically
-	m_nDistFadeStart = 0;
-	m_nDistFadeEnd = 0;
-	m_bAlphaOverride = false;
-	m_bShadowAlphaOverride = false;
-	m_nDistanceFadeMode = CLIENT_ALPHA_DISTANCE_FADE_USE_CENTER;
-}
-
-void CClientAlphaProperty::Init( IClientUnknown *pUnk )
-{
-	m_pOuter = pUnk;
-}
-
-IClientUnknown*	CClientAlphaProperty::GetIClientUnknown()
-{
-	return m_pOuter;
-}
-
-void CClientAlphaProperty::SetShadowHandle( ClientShadowHandle_t hShadowHandle )
-{
-	m_hShadowHandle = hShadowHandle;
-}
-
-void CClientAlphaProperty::SetAlphaModulation( uint8 a )
-{
-	m_nAlpha = a;
-}
-
-void CClientAlphaProperty::EnableAlphaModulationOverride( bool bEnable )
-{
-	m_bAlphaOverride = bEnable;
-}
-
-void CClientAlphaProperty::EnableShadowAlphaModulationOverride( bool bEnable )
-{
-	m_bShadowAlphaOverride = bEnable;
-}
-
-// Sets an FX function
-void CClientAlphaProperty::SetRenderFX( RenderFx_t nRenderFx, RenderMode_t nRenderMode, float flStartTime, float flDuration )
-{
-	bool bStartTimeUnspecified = ( flStartTime == std::numeric_limits<float>::max() );
-	bool bRenderFxChanged = ( m_nRenderFX != nRenderFx );
-
-	switch( nRenderFx )
-	{
-	case kRenderFxFadeIn:
-	case kRenderFxFadeOut:
-		contract_assert( !bStartTimeUnspecified || !bRenderFxChanged );
-		if ( bStartTimeUnspecified )
-		{
-			flStartTime = gpGlobals->curtime;
-		}
-		break;
-
-	case kRenderFxFadeSlow:
-	case kRenderFxSolidSlow:
-		contract_assert( !bStartTimeUnspecified || !bRenderFxChanged );
-		if ( bStartTimeUnspecified )
-		{
-			flStartTime = gpGlobals->curtime;
-		}
-		flDuration = 4.0f;
-		break;
-
-	case kRenderFxFadeFast:
-	case kRenderFxSolidFast:
-		contract_assert( !bStartTimeUnspecified || !bRenderFxChanged );
-		if ( bStartTimeUnspecified )
-		{
-			flStartTime = gpGlobals->curtime;
-		}
-		flDuration = 1.0f;
-		break;
-	}
-
-	m_nRenderMode = nRenderMode;
-	m_nRenderFX = nRenderFx;
-	if ( bRenderFxChanged || !bStartTimeUnspecified )
-	{
-		m_flRenderFxStartTime = flStartTime;
-		m_flRenderFxDuration = flDuration;
-	}
-}
-
-void CClientAlphaProperty::SetDesyncOffset( int nOffset )
-{
-	m_nDesyncOffset = nOffset;
-}
-
-void CClientAlphaProperty::SetDistanceFadeMode( ClientAlphaDistanceFadeMode_t nFadeMode )
-{
-	// Necessary since m_nDistanceFadeMode is stored in 1 bit
-	static_assert( CLIENT_ALPHA_DISTANCE_FADE_MODE_COUNT <= ( 1 << CLIENT_ALPHA_DISTANCE_FADE_MODE_BIT_COUNT ) );
-	m_nDistanceFadeMode = nFadeMode;
-}
-
-// Sets fade parameters
-void CClientAlphaProperty::SetFade( float flGlobalFadeScale, float flDistFadeStart, float flDistFadeEnd )
-{
-	if( flDistFadeStart > flDistFadeEnd )
-	{
-		V_swap( flDistFadeStart, flDistFadeEnd );
-	}
-
-	// If a negative value is provided for the min fade distance, then base it off the max.
-	if( flDistFadeStart < 0 )
-	{
-		flDistFadeStart = flDistFadeEnd + flDistFadeStart;
-		if( flDistFadeStart < 0 )
-		{
-			flDistFadeStart = 0;
-		}
-	}
-
-	contract_assert( flDistFadeStart >= 0 && flDistFadeStart <= 65535 );
-	contract_assert( flDistFadeEnd >= 0 && flDistFadeEnd <= 65535 );
-
-	m_nDistFadeStart = (uint16)flDistFadeStart;
-	m_nDistFadeEnd = (uint16)flDistFadeEnd;
-	m_flFadeScale = flGlobalFadeScale;
-}
-
-int CClientAlphaProperty::ComputeRenderEffectBlend( int nRenderEffect ) const
-{
-	int nBlend = 0;
-	float flOffset = ((int)m_nDesyncOffset) * 363.0;// Use ent index to de-sync these fx
-
-	switch( nRenderEffect ) 
-	{
-	case kRenderFxPulseSlowWide:
-		nBlend = m_nAlpha + 0x40 * std::sin( gpGlobals->curtime * 2 + flOffset );	
-		break;
-
-	case kRenderFxPulseFastWide:
-		nBlend = m_nAlpha + 0x40 * sin( gpGlobals->curtime * 8 + flOffset );
-		break;
-
-	case kRenderFxPulseFastWider:
-		nBlend = ( 0xff * fabs(sin( gpGlobals->curtime * 12 + flOffset ) ) );
-		break;
-
-	case kRenderFxPulseSlow:
-		nBlend = m_nAlpha + 0x10 * sin( gpGlobals->curtime * 2 + flOffset );
-		break;
-
-	case kRenderFxPulseFast:
-		nBlend = m_nAlpha + 0x10 * sin( gpGlobals->curtime * 8 + flOffset );
-		break;
-
-	case kRenderFxFadeOut:
-	case kRenderFxFadeFast:
-	case kRenderFxFadeSlow:
-		{
-			float flElapsed = gpGlobals->curtime - m_flRenderFxStartTime;
-			float flVal = RemapValClamped( flElapsed, 0, m_flRenderFxDuration, m_nAlpha, 0 );
-			flVal = clamp( flVal, 0, 255 );
-			nBlend = (int)flVal;
-		}
-		break;
-
-	case kRenderFxFadeIn:
-	case kRenderFxSolidFast:
-	case kRenderFxSolidSlow:
-		{
-			float flElapsed = gpGlobals->curtime - m_flRenderFxStartTime;
-			float flVal = RemapValClamped( flElapsed, 0, m_flRenderFxDuration, 0, m_nAlpha );
-			flVal = clamp( flVal, 0, 255 );
-			nBlend = (int)flVal;
-		}
-		break;
-
-	case kRenderFxStrobeSlow:
-		nBlend = 20 * sin( gpGlobals->curtime * 4 + flOffset );
-		nBlend = ( nBlend < 0 ) ? 0 : m_nAlpha;
-		break;
-
-	case kRenderFxStrobeFast:
-		nBlend = 20 * sin( gpGlobals->curtime * 16 + flOffset );
-		nBlend = ( nBlend < 0 ) ? 0 : m_nAlpha;
-		break;
-
-	case kRenderFxStrobeFaster:
-		nBlend = 20 * sin( gpGlobals->curtime * 36 + flOffset );
-		nBlend = ( nBlend < 0 ) ? 0 : m_nAlpha;
-		break;
-
-	case kRenderFxFlickerSlow:
-		nBlend = 20 * (sin( gpGlobals->curtime * 2 ) + sin( gpGlobals->curtime * 17 + flOffset ));
-		nBlend = ( nBlend < 0 ) ? 0 : m_nAlpha;
-		break;
-
-	case kRenderFxFlickerFast:
-		nBlend = 20 * (sin( gpGlobals->curtime * 16 ) + sin( gpGlobals->curtime * 23 + flOffset ));
-		nBlend = ( nBlend < 0 ) ? 0 : m_nAlpha;
-		break;
-
-	case kRenderFxNone:
-	default:
-		nBlend = ( m_nRenderMode == kRenderNormal ) ? 255 : m_nAlpha;
-		break;	
-	}
-	return nBlend;
-}
-
-//-----------------------------------------------------------------------------
-// Computes alpha value based on render fx
-//-----------------------------------------------------------------------------
-uint8 CClientAlphaProperty::ComputeRenderAlpha( ) const
-{
-	if ( m_nRenderMode == kRenderNone || m_nRenderMode == kRenderEnvironmental )
-		return 0;
-
-	int nBlend = 0;
-
-	if ( m_nRenderFX > kRenderNone && m_nRenderFX < kRenderFxMax )
-	{
-		nBlend = ComputeRenderEffectBlend( m_nRenderFX );
-	}
-	else
-	{
-		nBlend = ( m_nRenderMode == kRenderNormal ) ? 255 : m_nAlpha;
-	}
-
-	if ( m_bAlphaOverride )
-	{
-		nBlend = m_pOuter->GetClientRenderable()->OverrideAlphaModulation( m_nAlpha );
-	}
-	nBlend = clamp( nBlend, 0, 255 );
-
-	return nBlend;
-}
-
-// Returns the current alpha modulation
-uint8 CClientAlphaProperty::GetAlphaModulation() const
-{
-	return m_nAlpha;
-}
-
-float CClientAlphaProperty::GetMinFadeDist() const
-{
-	return m_nDistFadeStart;
-}
-
-float CClientAlphaProperty::GetMaxFadeDist() const
-{
-	return m_nDistFadeEnd;
-}
-
-float CClientAlphaProperty::GetGlobalFadeScale() const
-{
-	return m_flFadeScale;
-}
-
-bool CClientAlphaProperty::IgnoresZBuffer( void ) const
-{
-	return m_nRenderMode == kRenderGlow || m_nRenderMode == kRenderWorldGlow;
-}
-
 class CBaseEntity;
 class IClientEntityListener;
 
@@ -870,10 +587,25 @@ using namespace ::ks::reflect;
 
 // Create interface
 static CClientEntityList s_EntityList;
-CBaseEntityList *g_pEntityList = &s_EntityList;
+CClientEntityList *g_pEntityList = &s_EntityList;
 
 // Expose list to engine
-static InterfaceReg s_Reg_CClientEntityList_IClientEntityList( side_registry(), []() -> void * { return static_cast<IClientEntityList *>( &s_EntityList ); }, VCLIENTENTITYLIST_INTERFACE_VERSION );;
+static IClientEntityList s_EntityListInterface;
+extern "C++" {
+IClientNetworkable *IClientEntityList::GetClientNetworkable( int entnum ) { return s_EntityList.GetClientNetworkable( entnum ); }
+IClientNetworkable *IClientEntityList::GetClientNetworkableFromHandle( CBaseHandle hEnt ) { return s_EntityList.GetClientNetworkableFromHandle( hEnt ); }
+IClientUnknown *IClientEntityList::GetClientUnknownFromHandle( CBaseHandle hEnt ) { return s_EntityList.GetClientUnknownFromHandle( hEnt ); }
+IClientEntity *IClientEntityList::GetClientEntity( int entnum ) { return s_EntityList.GetClientEntity( entnum ); }
+IClientEntity *IClientEntityList::GetClientEntityFromHandle( CBaseHandle hEnt ) { return s_EntityList.GetClientEntityFromHandle( hEnt ); }
+int IClientEntityList::NumberOfEntities( bool bIncludeNonNetworkable ) { return s_EntityList.NumberOfEntities( bIncludeNonNetworkable ); }
+int IClientEntityList::GetHighestEntityIndex() { return s_EntityList.GetHighestEntityIndex(); }
+void IClientEntityList::SetMaxEntities( int maxents ) { s_EntityList.SetMaxEntities( maxents ); }
+int IClientEntityList::GetMaxEntities() { return s_EntityList.GetMaxEntities(); }
+EntityCacheInfo_t *IClientEntityList::GetClientNetworkableArray() { return s_EntityList.GetClientNetworkableArray(); }
+}
+extern "C++" {
+namespace ks::client { IClientEntityList &entity_list() { return s_EntityListInterface; } }
+}
 
 // Store local pointer to interface for rest of client .dll only 
 //  (CClientEntityList instead of IClientEntityList )
@@ -884,6 +616,7 @@ CClientEntityList *cl_entitylist = &s_EntityList;
 //-----------------------------------------------------------------------------
 CClientEntityList::CClientEntityList( void )
 {
+	InitEntInfos();
 	m_iMaxUsedServerIndex = -1;
 	m_iMaxServerEnts = 0;
 	Release();
@@ -893,9 +626,10 @@ CClientEntityList::CClientEntityList( void )
 //-----------------------------------------------------------------------------
 // Purpose: 
 //-----------------------------------------------------------------------------
-CClientEntityList::~CClientEntityList( void )
+CClientEntityList::~CClientEntityList() noexcept
 {
 	Release();
+	RemoveAllEntInfos();
 }
 
 //-----------------------------------------------------------------------------
@@ -1151,7 +885,7 @@ void CClientEntityList::OnAddEntity( IHandleEntity *pEnt, CBaseHandle handle )
 		}
 
 		// Cache its networkable pointer.
-		contract_assert( dynamic_cast< IClientUnknown* >( pEnt ) );
+		contract_assert( pEnt );
 		contract_assert( ((IClientUnknown*)pEnt)->GetClientNetworkable() ); // Server entities should all be networkable.
 		pCache->m_pNetworkable = ((IClientUnknown*)pEnt)->GetClientNetworkable();
 		pCache->m_bDormant = true;
@@ -1368,3 +1102,4 @@ ClientEntityHandle_t CClientEntityList::EntIndexToHandle( int entnum )
 	IClientUnknown *pUnk = GetListedEntity( entnum );
 	return pUnk ? pUnk->GetRefEHandle() : INVALID_EHANDLE;
 }
+

@@ -8,6 +8,7 @@
 #include "cable_vs20.inc"
 #include "cable_ps20.inc"
 #include "cable_ps20b.inc"
+#include "shader_classes.h"
 
 DEFINE_FALLBACK_SHADER( Cable, Cable_DX9 )
 

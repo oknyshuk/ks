@@ -178,8 +178,7 @@ GameTypes::CustomBotDifficulty::~CustomBotDifficulty()
 
 // Singleton
 static GameTypes s_GameTypes;
-IGameTypes *g_pGameTypes = &s_GameTypes;
-static InterfaceReg s_Reg_GameTypes_IGameTypes( []() -> void * { return static_cast<IGameTypes *>( &s_GameTypes ); }, VENGINE_GAMETYPES_VERSION );;
+GameTypes *g_pGameTypes = &s_GameTypes;
 
 // -------------------------------------------------------------------------------------------- //
 // Purpose: Constructor
@@ -1747,7 +1746,7 @@ void GameTypes::DisplayConvarsForCurrentMode( void )
 // -------------------------------------------------------------------------------------------- //
 // Purpose: Returns the CT weapon progression for the current game type and mode.
 // -------------------------------------------------------------------------------------------- //
-const std::vector< IGameTypes::WeaponProgression > *GameTypes::GetWeaponProgressionForCurrentModeCT( void )
+const std::vector< GameTypes::WeaponProgression > *GameTypes::GetWeaponProgressionForCurrentModeCT( void )
 {
 	GameType *pGameType = GetCurrentGameType_Internal();
 	contract_assert( pGameType );
@@ -1769,7 +1768,7 @@ const std::vector< IGameTypes::WeaponProgression > *GameTypes::GetWeaponProgress
 // -------------------------------------------------------------------------------------------- //
 // Purpose: Returns the T weapon progression for the current game type and mode.
 // -------------------------------------------------------------------------------------------- //
-const std::vector< IGameTypes::WeaponProgression > *GameTypes::GetWeaponProgressionForCurrentModeT( void )
+const std::vector< GameTypes::WeaponProgression > *GameTypes::GetWeaponProgressionForCurrentModeT( void )
 {
 	GameType *pGameType = GetCurrentGameType_Internal();
 	contract_assert( pGameType );

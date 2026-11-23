@@ -4,12 +4,13 @@
 
 import std;
 import ks.platform;
-import ks.simd;
 import ks.tier1.keyvalues;
 import ks.tier1.strtools;
 import ks.tier1.text_writer;
 import ks.tier1.timeutils;
 import ks.tier1.uniqueid;
+
+#include "qlimits.h"
 
 class CBaseDemoAction;
 struct democmdinfo_t;
@@ -19,6 +20,16 @@ struct democmdinfo_t;
 //-----------------------------------------------------------------------------
 class IDemoActionManager
 {
+
+public:
+
+	IDemoActionManager( const IDemoActionManager & ) = delete;
+	IDemoActionManager &operator=( const IDemoActionManager & ) = delete;
+
+	IDemoActionManager();
+	~IDemoActionManager();
+
+// Public interface
 public:
 
 	void		Init( void );
@@ -27,7 +38,7 @@ public:
 	void		StartPlaying( char const *demfilename );
 	void		StopPlaying();
 
-	void		Update( bool newframe, int demoframe, float demotime );
+	void		Update( bool newframe, int demotick, float demotime );
 
 	void		SaveToBuffer( ks::text_writer& buf );
 	void		SaveToFile( void );
@@ -48,6 +59,21 @@ public:
 	void		InsertFireEvent( CBaseDemoAction *action );
 
 	bool		OverrideView( democmdinfo_t& info, int tick );
+public:
+	void				OnVDMLoaded( char const *demfilename );
+	void				ClearAll();
+
+	std::vector< CBaseDemoAction * >	m_ActionStack;
+	std::vector< CBaseDemoAction * >	m_PendingFireActionStack;
+
+
+	int					m_nPrevTick;
+	float				m_flPrevTime;
+
+
+	bool				m_bDirty;
+	char				m_szCurrentFile[ MAX_OSPATH ];
+	long				m_lFileTime;
 };
 
 extern IDemoActionManager *demoaction;

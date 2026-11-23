@@ -4,7 +4,6 @@
 
 import std;
 import ks.platform;
-import ks.simd;
 import ks.tier1.keyvalues;
 import ks.tier1.strtools;
 import ks.tier1.text_writer;

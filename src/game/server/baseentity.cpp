@@ -3,11 +3,8 @@
 
 module;
 #include <ctype.h>
-#include <math.h>
-#include <stdio.h>
-#include <stdlib.h>
-#include <string.h>
 #include "cached_file_data.h"
+#include "entity_mixins.h"
 #include "engine/IEngineTrace.h"
 #include "collisionutils.h"
 #include "coordsize.h"
@@ -32,16 +29,14 @@ module;
 #include "reflect_sendtable.h"
 #include "shareddefs.h"
 #include "vscript_game.h"
-#include "vscript_shared.h"
 #include "bittools.h"
 #include "reflect_annotations.h"
 #include "vcollide_parse.h"
 #include "predictable_entity.h"
-#include "entity_dispatch.h"
 module ks.server;
 
-import :entity_dispatch;
 import std;
+import std.compat;
 import ks.core.basetypes;
 import ks.core.dbg;
 import ks.core.logging;
@@ -61,7 +56,6 @@ import ks.math.transform;
 import ks.math.vector;
 import ks.math.vmatrix;
 import ks.platform;
-import ks.simd;
 import ks.tier1.convar;
 import ks.tier1.fmtstr;
 import ks.tier1.iconvar;
@@ -76,26 +70,52 @@ import ks.tier1.string_ops;
 import ks.tier1.strtools;
 import ks.tier1.vector_ops;
 import ks.vstdlib.ikeyvaluessystem;
-import :vscript;
+import :shared_defs;
+import :vscript_glue;
+import :game_system;
+import :weapon_info;
+import :entity_list;
+import :physics;
+import :animating;
+import :combat_character;
+import :breakable;
+import :props;
+import :triggers;
+import :env;
+import :effects;
+import :logic;
 import :player;
-import :fish;
-import :baseentity;
+import :gamerules;
+import :entity;
+import :flex;
+import :sound;
+import :tempent;
+import :entity_handle;
+import :entity_io;
+import :brush;
+import :nav;
+import :reflect_fields;
 import :sharedvar;
-import :nav_4;
-import :entity_kind;
-import :entity_2;
+import :phys_objects;
 import ks.game.shareddefs;
 import :cstrike15.bot.bot;
 import :cstrike15.bot.cs_bot;
-import :cstrike15.cs_player;
-import :entityutil;
+import :cstrike15.weapons;
+import :cstrike15.gamerules;
+import :cstrike15.nav;
+import :cstrike15.player;
+import :cstrike15.stats;
+import :functors;
 import ks.game.gamemovement;
 import ks.game.mapentities_shared;
 import ks.core.wchartypes;
 import ks.tier1.exprevaluator;
 import ks.game.entitycore;
+import :entity_kinds;
+import :baseentity_ents;
+import :gamesystem_kinds;
 
-class CAI_Expresser;
+class CMultiplayer_Expresser;
 class CBaseAnimating;
 class CBaseEntity;
 class CBaseFilter;
@@ -498,9 +518,10 @@ bool EntityNamesMatchCStrings( const char *pszQuery, const char *pszNameToMatch 
 
 //-----------------------------------------------------------------------------
 
-// The kind of the entity being constructed: set by _CreateEntityTemplate right before `new T`, taken (and cleared) by
-// the first constructor of the chain. An entity made any other way finds None here and is fatal.
-EntityKind g_PendingEntityKind = EntityKind::None;
+void StampMixinKinds( CBaseEntity *pEnt )
+{
+	StampEntityMixinKinds( pEnt );
+}
 
 // The core asks this side about an entity through these. The core's queries are const; the
 // entity's answers are not all marked so.
@@ -528,15 +549,12 @@ static constexpr CoreServices s_ServerCoreServices{
 	[]( const CEntityCore *p ) { return SideEntity( p )->GetCollisionGroup(); },
 	[]( const CEntityCore *p ) { return SideEntity( p )->GetTeamNumber(); },
 	[]( const CEntityCore *p ) { return SideEntity( p )->PhysicsSolidMaskForEntity(); },
+	[]( const CEntityCore *p ) -> const CBaseHandle & { return SideEntity( p )->IHandleEntity::GetRefEHandle(); },
 };
 
 CBaseEntity::CBaseEntity( bool bServerOnly )
 {
 	m_pServices = &s_ServerCoreServices;
-	if ( g_PendingEntityKind == EntityKind::None )
-		EntityKindFailure( "CBaseEntity constructed outside the factory", "?", 0 );
-	m_kind = g_PendingEntityKind;
-	g_PendingEntityKind = EntityKind::None;
 
 	static_assert( MOVETYPE_LAST < (1 << MOVETYPE_MAX_BITS) );
 	static_assert( MOVECOLLIDE_COUNT < (1 << MOVECOLLIDE_MAX_BITS) );
@@ -617,7 +635,6 @@ CBaseEntity::CBaseEntity( bool bServerOnly )
 	m_flUseLookAtAngle = DEFAULT_LOOK_AT_USE_ANGLE;
 
 	m_flLastMadeNoiseTime = 0.0f;
-
 }
 
 //-----------------------------------------------------------------------------
@@ -638,11 +655,56 @@ void CBaseEntity::SetScaledPhysics( IPhysicsObject *pNewObject )
 
 extern bool g_bDisableEhandleAccess;
 
+CPointEntity::~CPointEntity() = default;
+CServerOnlyEntity::~CServerOnlyEntity() = default;
+CServerOnlyPointEntity::~CServerOnlyPointEntity() = default;
+CLogicalEntity::~CLogicalEntity() = default;
+
 //-----------------------------------------------------------------------------
 // Purpose: See note below
 //-----------------------------------------------------------------------------
-CBaseEntity::~CBaseEntity( )
+void CBaseEntity::DestroyEntity( CBaseEntity *pEntity )
 {
+	EntityKinds::visit( pEntity->m_kind, [&]< class T >() { delete static_cast< T * >( pEntity ); } );
+}
+
+// EntityCast (ks.game.entity_cast) is a C-style cast from an engine interface to the entity: right only while
+// the interface is at offset 0 in CBaseEntity. A layout change that moves one fails here.
+consteval std::ptrdiff_t EntityBaseOffset( std::meta::info derived, std::meta::info base )
+{
+	if ( derived == base )
+		return 0;
+	for ( std::meta::info b : std::meta::bases_of( derived, std::meta::access_context::unchecked() ) )
+	{
+		const std::meta::info t = std::meta::type_of( b );
+		if ( t == base || std::meta::is_base_of_type( base, t ) )
+			return std::meta::offset_of( b ).bytes + EntityBaseOffset( t, base );
+	}
+	throw "EntityBaseOffset: not a base";
+}
+static_assert( EntityBaseOffset( ^^CBaseEntity, ^^IHandleEntity ) == 0, "EntityCast needs IHandleEntity at offset 0 in CBaseEntity" );
+static_assert( EntityBaseOffset( ^^CBaseEntity, ^^IServerUnknown ) == 0, "EntityCast needs IServerUnknown at offset 0 in CBaseEntity" );
+static_assert( EntityBaseOffset( ^^CBaseEntity, ^^IServerEntity ) == 0, "EntityCast needs IServerEntity at offset 0 in CBaseEntity" );
+
+// The kind_stamp stores of every entity class, instantiated here once: a constructor or destructor defined in
+// a partition before entity_kinds.cppm calls them without seeing their definition.
+void InstantiateEntityKindStamps()
+{
+	volatile const void *sink = nullptr;
+	// Taking the address and keeping it is what instantiates the definitions (a discarded cast does not).
+	[&sink]< std::size_t... I >( std::index_sequence< I... > )
+	{
+		( ( sink = reinterpret_cast< const void * >( &ks_kind_enter< typename[:EntityKinds::nodes[I + 1].cls:] > ),
+			sink = reinterpret_cast< const void * >( &ks_kind_leave< typename[:EntityKinds::nodes[I + 1].cls:] > ) ),
+			... );
+	}( std::make_index_sequence< EntityKinds::count - 1 >{} );
+}
+
+CBaseEntity::~CBaseEntity( ) noexcept
+{
+	// Here the entity is a CBaseEntity again (kind 0, mixin slots cleared): each derived class's kind_stamp
+	// stored its base's kind when that class was destroyed.
+
 	// FIXME: This can't be called from UpdateOnRemove! There's at least one
 	// case where friction sounds are added between the call to UpdateOnRemove + ~CBaseEntity
 	PhysCleanupFrictionSounds( this );
@@ -1868,7 +1930,7 @@ IMPLEMENT_REFLECT_DATAMAP_NO_BASE( CBaseEntity )
 
 DEFINE_SCRIPT_INSTANCE_HELPER( CBaseEntity, &g_BaseEntityScriptInstanceHelper )
 
-BEGIN_ENT_SCRIPTDESC_ROOT( CBaseEntity, "Root class of all server-side entities" )
+BEGIN_SCRIPTDESC_ROOT( CBaseEntity, "Root class of all server-side entities" )
 	DEFINE_SCRIPTFUNC_NAMED( ConnectOutputToScript, "ConnectOutput", "Adds an I/O connection that will call the named function when the specified output fires"  )
 	DEFINE_SCRIPTFUNC_NAMED( DisconnectOutputFromScript, "DisconnectOutput", "Removes a connected script function from an I/O event."  )
 	
@@ -1940,6 +2002,10 @@ BEGIN_ENT_SCRIPTDESC_ROOT( CBaseEntity, "Root class of all server-side entities"
 	DEFINE_SCRIPTFUNC_NAMED( SetScriptOwnerEntity, "SetOwner", "Sets this entity's owner" )
 	DEFINE_SCRIPTFUNC( entindex, "" )
 END_SCRIPTDESC();
+
+ScriptClassDesc_t *CBaseEntity::GetScriptDesc_Impl() { return ::GetScriptDesc( this ); }
+
+ScriptClassDesc_t *CBaseEntity::GetScriptDesc() { return EntityKinds::dispatch< ^^CBaseEntity::GetScriptDesc_Impl >( this, m_kind ); }
 
 // For code error checking
 extern bool g_bReceivedChainedUpdateOnRemove;
@@ -2588,7 +2654,7 @@ void CBaseEntity::VPhysicsFriction_Impl( IPhysicsObject *pObject, float energy, 
 }
 
 // Tells the physics shadow to update it's target to the current position
-void CBaseEntity::UpdatePhysicsShadowToCurrentPosition_Impl( float deltaTime )
+void CBaseEntity::UpdatePhysicsShadowToCurrentPosition( float deltaTime )
 {
 	if ( GetMoveType() != MOVETYPE_VPHYSICS )
 	{
@@ -2983,14 +3049,18 @@ void *CBaseEntity::operator new( std::size_t stAllocateBlock )
 {
 	// call into engine to get memory
 	contract_assert( stAllocateBlock != 0 );
-	return calloc( 1, stAllocateBlock );
+	void *pMem = calloc( 1, stAllocateBlock );
+	asm volatile( "" : : "r"( pMem ) : "memory" ); // zeroing must survive: with -flifetime-dse GCC drops stores before a constructor
+	return pMem;
 };
 
 void *CBaseEntity::operator new( std::size_t stAllocateBlock, int nBlockUse, const char *pFileName, int nLine )
 {
 	// call into engine to get memory
 	contract_assert( stAllocateBlock != 0 );
-	return MemAlloc_InlineCallocMemset( MemAlloc_Alloc(stAllocateBlock, pFileName, nLine), 1, stAllocateBlock );
+	void *pMem = MemAlloc_InlineCallocMemset( MemAlloc_Alloc(stAllocateBlock, pFileName, nLine), 1, stAllocateBlock );
+	asm volatile( "" : : "r"( pMem ) : "memory" ); // zeroing must survive: with -flifetime-dse GCC drops stores before a constructor
+	return pMem;
 }
 
 void CBaseEntity::operator delete( void *pMem )
@@ -3012,7 +3082,7 @@ bool CBaseEntity::TestHitboxes_Impl( const Ray_t &ray, unsigned int fContentsMas
 	return false;
 }
 
-void CBaseEntity::SetOwnerEntity_Impl( CBaseEntity* pOwner )
+void CBaseEntity::SetOwnerEntity( CBaseEntity* pOwner )
 {
 	if ( m_hOwnerEntity.Get() != pOwner )
 	{
@@ -3917,7 +3987,7 @@ bool CBaseEntity::IsMoving_Impl()
 //			right - Receives the entity's right vector.
 //			up - Receives the entity's up vector.
 //-----------------------------------------------------------------------------
-void CBaseEntity::GetVectors_Impl(Vector* pForward, Vector* pRight, Vector* pUp) const
+void CBaseEntity::GetVectors(Vector* pForward, Vector* pRight, Vector* pUp) const
 {
 	// This call is necessary to cause m_rgflCoordinateFrame to be recomputed
 	const matrix3x4_t &entityToWorld = EntityToWorldTransform();
@@ -4058,7 +4128,7 @@ bool CBaseEntity::IsInAnyTeam( void ) const
 //-----------------------------------------------------------------------------
 // Purpose: Returns the type of damage that this entity inflicts.
 //-----------------------------------------------------------------------------
-int CBaseEntity::GetDamageType_Impl() const
+int CBaseEntity::GetDamageType() const
 {
 	return DMG_GENERIC;
 }
@@ -4262,7 +4332,7 @@ void ModelSoundsCache_PrecacheScriptSound( const char *soundname )
 	CBaseEntity::PrecacheScriptSound( soundname );
 }
 
-static CCachedFileData< CModelSoundsCache > g_ModelSoundsCache( "modelsounds.cache", MODELSOUNDSCACHE_VERSION, 0, CACHED_FILE_USE_FILESIZE, false );																  
+CCachedFileData< CModelSoundsCache > g_ModelSoundsCache( "modelsounds.cache", MODELSOUNDSCACHE_VERSION, 0, CACHED_FILE_USE_FILESIZE, false );																  
 
 void ClearModelSoundsCache()
 {
@@ -4289,29 +4359,6 @@ void ModelSoundsCacheShutdown()
 	g_ModelSoundsCache.Shutdown();
 }
 
-class CModelSoundsCacheSaver: public CAutoGameSystem
-{
-public:
-	CModelSoundsCacheSaver( const char *name ) : CAutoGameSystem( name )
-	{
-	}
-	virtual void LevelInitPostEntity()
-	{
-
-		if ( g_ModelSoundsCache.IsDirty() )
-		{
-			g_ModelSoundsCache.Save();
-		}
-	}
-	virtual void LevelShutdownPostEntity()
-	{
-
-		if ( g_ModelSoundsCache.IsDirty() )
-		{
-			g_ModelSoundsCache.Save();
-		}
-	}
-};
 
 static CModelSoundsCacheSaver g_ModelSoundsCacheSaver( "CModelSoundsCacheSaver" );
 
@@ -4335,35 +4382,6 @@ void CBaseEntity::PrecacheSoundHelper( const char *pName )
 	return;
 }
 
-class CModelPrecacheSystem : public CAutoGameSystem
-{
-public:
-	CModelPrecacheSystem() : CAutoGameSystem( "CModelPrecacheSystem" )
-	{
-	}
-
-	// Level init, shutdown
-	virtual void LevelShutdownPreEntity()
-	{
-		m_RepeatCounts.clear();
-	}
-
-	bool ShouldPrecache( int nModelIndex )
-	{
-		auto [it, bInserted] = m_RepeatCounts.try_emplace( nModelIndex, 0 );
-		if ( !bInserted )
-		{
-			it->second++;
-			return false;
-		}
-
-		return true;
-	}
-
-private:
-
-	std::map< int, int > m_RepeatCounts;
-};
 
 static CModelPrecacheSystem g_ModelPrecacheSystem;
 
@@ -5249,7 +5267,7 @@ void CC_Ent_Info( const CCommand& args )
 				}
 			}
 
-			delete ent;
+			UTIL_RemoveImmediate( ent );
 		}
 		else
 		{
@@ -6657,7 +6675,7 @@ void CBaseEntity::DispatchResponse_Impl( const char *conceptName )
 		break;
 	case ResponseRules::RESPONSE_ENTITYIO:
 		{
-			CAI_Expresser::FireEntIOFromResponse( response, this );
+			CMultiplayer_Expresser::FireEntIOFromResponse( response, this );
 			break;
 		}
 	default:
@@ -6999,15 +7017,6 @@ void CBaseEntity::EmitSentenceByIndex( IRecipientFilter& filter, int iEntIndex, 
 	std::vector< Vector > dummy;
 	enginesound->EmitSentenceByIndex( filter, iEntIndex, iChannel, iSentenceIndex, 
 		flVolume, iSoundlevel, 0, iFlags, iPitch, pOrigin, pDirection, &dummy, bUpdatePositions, soundtime );
-}
-
-void CBaseEntity::SetRefEHandle( const CBaseHandle &handle )
-{
-	m_RefEHandle = handle;
-	if ( edict() )
-	{
-		edict()->m_NetworkSerialNumber = (m_RefEHandle.GetSerialNumber() & (1 << NUM_NETWORKED_EHANDLE_SERIAL_NUMBER_BITS) - 1);
-	}
 }
 
 bool CPointEntity::KeyValue_Impl( const char *szKeyName, const char *szValue ) 
@@ -7519,7 +7528,7 @@ void CC_Ent_Create( const CCommand& args )
 	CBaseEntity::SetAllowPrecache( true );
 
 	// Try to create entity
-	CBaseEntity *entity = dynamic_cast< CBaseEntity * >( CreateEntityByName(args[1]) );
+	CBaseEntity *entity = entity_cast<CBaseEntity>( CreateEntityByName(args[1]) );
 	if (entity)
 	{
 		if ( entity->IsPlayer() )
@@ -7669,7 +7678,7 @@ static constexpr auto MAX_GLASS_PENETRATION_DEPTH = 16.0f;
 //-----------------------------------------------------------------------------
 // Hits triggers with raycasts
 //-----------------------------------------------------------------------------
-class CTriggerTraceEnum : public IEntityEnumerator
+class CTriggerTraceEnum
 {
 public:
 	CTriggerTraceEnum( Ray_t *pRay, const CTakeDamageInfo &info, const Vector& dir, int contentsMask ) :
@@ -7677,7 +7686,7 @@ public:
 	{
 	}
 
-	virtual bool EnumEntity( IHandleEntity *pHandleEntity )
+	bool EnumEntity( IHandleEntity *pHandleEntity )
 	{
 		trace_t tr;
 
@@ -7715,7 +7724,7 @@ void CBaseEntity::TraceAttackToTriggers( const CTakeDamageInfo &info, const Vect
 
 //-----------------------------------------------------------------------------
 void CBaseEntity::HandleShotImpactingGlass( const FireBulletsInfo_t &info, 
-	const trace_t &tr, const Vector &vecDir, ITraceFilter *pTraceFilter )
+	const trace_t &tr, const Vector &vecDir, TraceFilterView pTraceFilter )
 {
 	// Move through the glass until we're at the other side
 	Vector	testPos = tr.endpos + ( vecDir * MAX_GLASS_PENETRATION_DEPTH );
@@ -8424,11 +8433,6 @@ void	CBaseEntity::NetworkStateChanged( void *pVar )
 //-----------------------------------------------------------------------------
 // IHandleEntity overrides.
 //-----------------------------------------------------------------------------
-const CBaseHandle& CBaseEntity::GetRefEHandle() const
-{
-	return m_RefEHandle;
-}
-
 void CBaseEntity::IncrementTransmitStateOwnedCounter()
 {
 	contract_assert( m_nTransmitStateOwnedCounter != 255 );
@@ -8471,6 +8475,100 @@ CAbsQueryScopeGuard::CAbsQueryScopeGuard( bool state)
 	CBaseEntity::SetAbsQueriesValid( state );
 }
 
-KS_ENTITY_ABSTRACT_KIND( CLogicalEntity )
+// The engine-facing methods of the server's object interfaces (iserverunknown.h, iserverentity.h,
+// iservernetworkable.h): CBaseEntity and CServerNetworkProperty are their one implementor each.
+extern "C++" {
 
-KS_ENTITY_ABSTRACT_KIND( CServerOnlyPointEntity )
+ICollideable *IServerUnknown::GetCollideable() { return static_cast<CBaseEntity *>( this )->GetCollideable(); }
+IServerNetworkable *IServerUnknown::GetNetworkable() { return static_cast<CBaseEntity *>( this )->GetNetworkable(); }
+IServerUnknown *IServerUnknown::GetBaseEntity() { return static_cast<CBaseEntity *>( this )->GetBaseEntity(); }
+
+int IServerEntity::GetModelIndex() const { return static_cast<const CBaseEntity *>( this )->GetModelIndex(); }
+string_t IServerEntity::GetModelName() const { return static_cast<const CBaseEntity *>( this )->GetModelName(); }
+void IServerEntity::SetModelIndex( int index ) { static_cast<CBaseEntity *>( this )->SetModelIndex( index ); }
+
+IHandleEntity *IServerNetworkable::GetEntityHandle() { return static_cast<CServerNetworkProperty *>( this )->GetEntityHandle(); }
+ServerClass *IServerNetworkable::GetServerClass() { return static_cast<CServerNetworkProperty *>( this )->GetServerClass(); }
+edict_t *IServerNetworkable::GetEdict() const { return static_cast<const CServerNetworkProperty *>( this )->GetEdict(); }
+const char *IServerNetworkable::GetClassName() const { return static_cast<const CServerNetworkProperty *>( this )->GetClassName(); }
+void IServerNetworkable::Release() { static_cast<CServerNetworkProperty *>( this )->Release(); }
+int IServerNetworkable::AreaNum() const { return static_cast<const CServerNetworkProperty *>( this )->AreaNum(); }
+CBaseNetworkable *IServerNetworkable::GetBaseNetworkable() { return static_cast<CServerNetworkProperty *>( this )->GetBaseNetworkable(); }
+IServerUnknown *IServerNetworkable::GetBaseEntity() { return static_cast<CServerNetworkProperty *>( this )->GetBaseEntity(); }
+PVSInfo_t *IServerNetworkable::GetPVSInfo() { return static_cast<CServerNetworkProperty *>( this )->GetPVSInfo(); }
+void *IServerNetworkable::GetDataTableBasePtr() { return static_cast<CServerNetworkProperty *>( this )->GetOuter(); }
+
+}
+
+
+CModelSoundsCacheSaver::~CModelSoundsCacheSaver() = default;
+CModelPrecacheSystem::~CModelPrecacheSystem() = default;
+
+CModelPrecacheSystem::CModelPrecacheSystem() : CAutoGameSystem( "CModelPrecacheSystem" )
+{
+	m_kind = GameSystemKindIds::kind_of< CModelPrecacheSystem >;
+}
+
+CModelSoundsCacheSaver::CModelSoundsCacheSaver( const char *name) : CAutoGameSystem( name )
+{
+	m_kind = GameSystemKindIds::kind_of< CModelSoundsCacheSaver >;
+}
+
+void StampEntityMixinKinds( CBaseEntity *pEnt )
+{
+	EntityKinds::visit( pEnt->GetKind(), [&]< class C >()
+	{
+		C *p = static_cast< C * >( pEnt );
+		if constexpr ( std::is_base_of_v< IBreakableWithPropData, C > )
+		{
+			auto *i = static_cast< IBreakableWithPropData * >( p );
+			i->m_mixinKind = BreakableKinds::kind_of< C >;
+			pEnt->SetMixin( EntityMixin::Breakable, i );
+		}
+		if constexpr ( std::is_base_of_v< IPlayerPickupVPhysics, C > )
+		{
+			auto *i = static_cast< IPlayerPickupVPhysics * >( p );
+			i->m_mixinKind = PlayerPickupKinds::kind_of< C >;
+			pEnt->SetMixin( EntityMixin::PlayerPickup, i );
+		}
+		if constexpr ( std::is_base_of_v< IMultiplayerPhysics, C > )
+		{
+			auto *i = static_cast< IMultiplayerPhysics * >( p );
+			i->m_mixinKind = MultiplayerPhysicsKinds::kind_of< C >;
+			pEnt->SetMixin( EntityMixin::MultiplayerPhysics, i );
+		}
+		if constexpr ( std::is_base_of_v< ICSPlayerAnimStateHelpers, C > )
+		{
+			auto *i = static_cast< ICSPlayerAnimStateHelpers * >( p );
+			i->m_mixinKind = AnimStateHelperKinds::kind_of< C >;
+			pEnt->SetMixin( EntityMixin::AnimStateHelpers, i );
+		}
+		if constexpr ( std::is_base_of_v< IHasOwner, C > )
+		{
+			auto *i = static_cast< IHasOwner * >( p );
+			i->m_mixinKind = HasOwnerKinds::kind_of< C >;
+			pEnt->SetMixin( EntityMixin::HasOwner, i );
+		}
+		if constexpr ( std::is_base_of_v< IRotorWashShooter, C > )
+		{
+			auto *i = static_cast< IRotorWashShooter * >( p );
+			i->m_mixinKind = RotorWashShooterKinds::kind_of< C >;
+			pEnt->SetMixin( EntityMixin::RotorWash, i );
+		}
+		// a watcher is a position watcher or a vphysics watcher; the mixin is its IWatcherCallback
+		// subobject, which the watcher list casts back to the interface of the list
+		if constexpr ( std::is_base_of_v< IPositionWatcher, C > )
+		{
+			auto *i = static_cast< IPositionWatcher * >( p );
+			i->m_mixinKind = PositionWatcherKinds::kind_of< C >;
+			pEnt->SetMixin( EntityMixin::Watcher, static_cast< IWatcherCallback * >( i ) );
+		}
+		if constexpr ( std::is_base_of_v< IVPhysicsWatcher, C > )
+		{
+			auto *i = static_cast< IVPhysicsWatcher * >( p );
+			i->m_mixinKind = VPhysicsWatcherKinds::kind_of< C >;
+			pEnt->SetMixin( EntityMixin::Watcher, static_cast< IWatcherCallback * >( i ) );
+		}
+		(void)p;
+	} );
+}

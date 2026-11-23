@@ -3,7 +3,7 @@
 
 #include "inputsystem/iinputstacksystem.h"
 #include "tier2/tier2.h"
-#include "appframework/apptiers.h"
+import ks.tier1.convar;
 import std;
 
 //-----------------------------------------------------------------------------
@@ -19,64 +19,24 @@ struct InputContext_t
 
 
 //-----------------------------------------------------------------------------
-// Stack system implementation
+// Lifetime
 //-----------------------------------------------------------------------------
-class CInputStackSystem : public IInputStackSystem
-{
-	// App system protocol (a tier 2 system)
-public:
-	bool Connect( CreateInterfaceFn factory ) { return AppSystemTier2Connect( factory ); }
-	void Disconnect() { AppSystemTier2Disconnect(); }
-	void *QueryInterface( const char *pInterfaceName ) { return nullptr; }
-	InitReturnVal_t Init() { return AppSystemTier1Init(); }
-	const AppSystemInfo_t* GetDependencies();
-	void Shutdown();
-
-	// Methods of IInputStackSystem
-public:
-	InputContextHandle_t PushInputContext();
-	void PopInputContext( );
-	void EnableInputContext( InputContextHandle_t hContext, bool bEnable );
-	void SetCursorVisible( InputContextHandle_t hContext, bool bVisible );
-	void SetCursorIcon( InputContextHandle_t hContext, InputCursorHandle_t hCursor );
-	void SetMouseCapture( InputContextHandle_t hContext, bool bEnable );
-	void SetCursorPosition( InputContextHandle_t hContext, int x, int y );
-	bool IsTopmostEnabledContext( InputContextHandle_t hContext ) const;
-
-private:
-	// Updates the cursor based on the current state of the input stack
-	void UpdateCursorState();
-
-	std::vector< InputContext_t * > m_ContextStack;
-};
+bool IInputStackSystem::Connect() { return true; }
+void IInputStackSystem::Disconnect() {}
+InitReturnVal_t IInputStackSystem::Init() { ConVar_Register(); return INIT_OK; }
 
 
 //-----------------------------------------------------------------------------
 // Singleton instance
 //-----------------------------------------------------------------------------
-static CInputStackSystem s_InputStackSystem;
-static InterfaceReg s_Reg_CInputStackSystem_IInputStackSystem( []() -> void * { return static_cast<IInputStackSystem *>( &s_InputStackSystem ); }, INPUTSTACKSYSTEM_INTERFACE_VERSION );;
-
-
-//-----------------------------------------------------------------------------
-// Get dependencies
-//-----------------------------------------------------------------------------
-static AppSystemInfo_t s_Dependencies[] =
-{
-	{ "engine.so", INPUTSYSTEM_INTERFACE_VERSION },
-	{ nullptr, nullptr }
-};
-
-const AppSystemInfo_t* CInputStackSystem::GetDependencies()
-{
-	return s_Dependencies;
-}
+static IInputStackSystem s_InputStackSystem;
+IInputStackSystem *g_pInputStackSystem = &s_InputStackSystem;
 
 
 //-----------------------------------------------------------------------------
 // Shutdown
 //-----------------------------------------------------------------------------
-void CInputStackSystem::Shutdown()
+void IInputStackSystem::Shutdown()
 {
 	// Delete any leaked contexts
 	while ( !m_ContextStack.empty() )
@@ -85,7 +45,7 @@ void CInputStackSystem::Shutdown()
 		m_ContextStack.pop_back();
 	}
 
-	AppSystemTier1Shutdown();
+	ConVar_Unregister();
 }
 
 
@@ -93,7 +53,7 @@ void CInputStackSystem::Shutdown()
 // Allocates an input context, pushing it on top of the input stack, 
 // thereby giving it top priority
 //-----------------------------------------------------------------------------
-InputContextHandle_t CInputStackSystem::PushInputContext()
+InputContextHandle_t IInputStackSystem::PushInputContext()
 {
 	InputContext_t *pContext = new InputContext_t;
 	pContext->m_bEnabled = true;
@@ -111,7 +71,7 @@ InputContextHandle_t CInputStackSystem::PushInputContext()
 //-----------------------------------------------------------------------------
 // Pops the top input context off the input stack, and destroys it.
 //-----------------------------------------------------------------------------
-void CInputStackSystem::PopInputContext( )
+void IInputStackSystem::PopInputContext( )
 {
 	if ( m_ContextStack.empty() )
 		return;
@@ -128,7 +88,7 @@ void CInputStackSystem::PopInputContext( )
 // stack to have control of input. Disabling an input context which
 // owns mouse capture
 //-----------------------------------------------------------------------------
-void CInputStackSystem::EnableInputContext( InputContextHandle_t hContext, bool bEnable )
+void IInputStackSystem::EnableInputContext( InputContextHandle_t hContext, bool bEnable )
 {
 	InputContext_t *pContext = ( InputContext_t* )hContext;
 	if ( !pContext )
@@ -154,7 +114,7 @@ void CInputStackSystem::EnableInputContext( InputContextHandle_t hContext, bool 
 // Allows a context to make the cursor visible;
 // the topmost enabled context wins
 //-----------------------------------------------------------------------------
-void CInputStackSystem::SetCursorVisible( InputContextHandle_t hContext, bool bVisible )
+void IInputStackSystem::SetCursorVisible( InputContextHandle_t hContext, bool bVisible )
 {
 	InputContext_t *pContext = ( InputContext_t* )hContext;
 	if ( !pContext )
@@ -174,7 +134,7 @@ void CInputStackSystem::SetCursorVisible( InputContextHandle_t hContext, bool bV
 // Allows a context to set the cursor icon;
 // the topmost enabled context wins
 //-----------------------------------------------------------------------------
-void CInputStackSystem::SetCursorIcon( InputContextHandle_t hContext, InputCursorHandle_t hCursor )
+void IInputStackSystem::SetCursorIcon( InputContextHandle_t hContext, InputCursorHandle_t hCursor )
 {
 	InputContext_t *pContext = ( InputContext_t* )hContext;
 	if ( !pContext )
@@ -195,7 +155,7 @@ void CInputStackSystem::SetCursorIcon( InputContextHandle_t hContext, InputCurso
 // deactivates mouse capture. Capture will occur if it happens on the
 // topmost enabled context
 //-----------------------------------------------------------------------------
-void CInputStackSystem::SetMouseCapture( InputContextHandle_t hContext, bool bEnable )
+void IInputStackSystem::SetMouseCapture( InputContextHandle_t hContext, bool bEnable )
 {
 	InputContext_t *pContext = ( InputContext_t* )hContext;
 	if ( !pContext )
@@ -215,7 +175,7 @@ void CInputStackSystem::SetMouseCapture( InputContextHandle_t hContext, bool bEn
 // Allows a context to set the mouse position. It only has any effect if the
 // specified context is the topmost enabled context
 //-----------------------------------------------------------------------------
-void CInputStackSystem::SetCursorPosition( InputContextHandle_t hContext, int x, int y )
+void IInputStackSystem::SetCursorPosition( InputContextHandle_t hContext, int x, int y )
 {
 	if ( IsTopmostEnabledContext( hContext ) )
 	{
@@ -227,7 +187,7 @@ void CInputStackSystem::SetCursorPosition( InputContextHandle_t hContext, int x,
 //-----------------------------------------------------------------------------
 // This this context the topmost enabled context?
 //-----------------------------------------------------------------------------
-bool CInputStackSystem::IsTopmostEnabledContext( InputContextHandle_t hContext ) const
+bool IInputStackSystem::IsTopmostEnabledContext( InputContextHandle_t hContext ) const
 {
 	InputContext_t *pContext = ( InputContext_t* )hContext;
 	if ( !pContext )
@@ -249,7 +209,7 @@ bool CInputStackSystem::IsTopmostEnabledContext( InputContextHandle_t hContext )
 //-----------------------------------------------------------------------------
 // Updates the cursor based on the current state of the input stack
 //-----------------------------------------------------------------------------
-void CInputStackSystem::UpdateCursorState()
+void IInputStackSystem::UpdateCursorState()
 {
 	int nCount = std::ssize( m_ContextStack );
 	for ( int i = nCount; --i >= 0; )
@@ -279,11 +239,6 @@ void CInputStackSystem::UpdateCursorState()
 	}
 }
 
-
-//-----------------------------------------------------------------------------
-// The IInputStackSystem members forward to CInputStackSystem
-//-----------------------------------------------------------------------------
-#include "facade/iinputstacksystem.inl"
 import ks.tier1.iappsystem;
 import ks.tier1.createinterface;
 import ks.tier1.interfaces;

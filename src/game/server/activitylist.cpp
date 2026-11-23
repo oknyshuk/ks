@@ -3,8 +3,6 @@
 
 module;
 #include <stddef.h>
-#include <string.h>
-#include <time.h>
 #include "filesystem.h"
 #include "stringregistry.h"
 #include "activitylist.h"
@@ -23,26 +21,48 @@ module;
 #include "ai_speech.h"
 module ks.server;
 
+import ks.tier1.closed_set;
+
 import std;
+import std.compat;
 import ks.core.dbg;
 import ks.core.platform;
 import ks.platform;
-import ks.simd;
 import ks.tier1.interfaces;
 import ks.tier1.keyvalues;
 import ks.tier1.map_ops;
-import :baseentity;
+import :shared_defs;
+import :vscript_glue;
+import :reflect_fields;
+import :game_system;
+import :entity_handle;
+import :entity_io;
+import :entity;
+import :nav;
 import ks.game.ai_activity;
 import ks.tier1.reflect_wirevar;
+import :entity_list;
+import :flex;
+import :combat_character;
+import :sound;
+import :tempent;
+import :logic;
 import :player;
-import :vscript;
-import :fish;
+import :gamerules;
+import :weapon_info;
+import :physics;
+import :animating;
+import :breakable;
+import :props;
+import :triggers;
+import :env;
+import :effects;
+import :brush;
 import :sharedvar;
-import :nav_4;
-import :entity_2;
+import :phys_objects;
 import ks.game.shareddefs;
 import :cstrike15.bot.bot;
-import :entityutil;
+import :functors;
 import ks.game.gamemovement;
 import ks.core.vprof;
 import ks.tier1.convar;
@@ -61,13 +81,18 @@ import ks.core.random;
 import ks.core.wchartypes;
 import ks.tier1.characterset;
 import ks.tier1.fmtstr;
-import :cstrike15.cs_player;
+import :cstrike15.weapons;
+import :cstrike15.gamerules;
+import :cstrike15.nav;
+import :cstrike15.player;
+import :cstrike15.stats;
 import :cstrike15.bot.cs_bot;
-import :cstrike15.cs_playeranimstate;
-import :cstrike15.cs_player_2;
 import :cstrike15.hostage.cs_simple_hostage;
 import ks.core.numeric;
 import ks.tier1.vector_ops;
+import :entity_kinds;
+import :activitylist_ents;
+import :gamesystem_kinds;
 
 extern IFileSystem *filesystem;
 
@@ -1503,7 +1528,7 @@ IMPLEMENT_REFLECT_DATAMAP_FILL( AI_ResponseParams )
 
 IMPLEMENT_REFLECT_DATAMAP_FILL( AI_Response )
 
-class CAI_Expresser;
+class CMultiplayer_Expresser;
 class CBaseEntity;
 class CBaseMultiplayerPlayer;
 
@@ -1525,7 +1550,7 @@ static const char *GetResponseName( CBaseEntity *pEnt )
 }
 
 // This is a tiny helper function for below -- what I'd use a lambda for, usually
-static void DispatchComeback( CAI_ExpresserWithFollowup *pExpress, CBaseEntity *pSpeaker, CBaseEntity *pRespondent, AI_ResponseFollowup &followup )
+static void DispatchComeback( CMultiplayer_Expresser *pExpress, CBaseEntity *pSpeaker, CBaseEntity *pRespondent, AI_ResponseFollowup &followup )
 {
 	contract_assert( ( pSpeaker != nullptr ) && "Response expressor somehow got called with a NULL Outer.\n" );
 	if ( !pRespondent )
@@ -1572,7 +1597,7 @@ static void DispatchComeback( CAI_ExpresserWithFollowup *pExpress, CBaseEntity *
 
 	// This is kludgy and needs to be fixed in class hierarchy, but for now, try to guess at the most likely
 	// kinds of targets and dispatch to them.
-	if (CBaseMultiplayerPlayer *pPlayer = dynamic_cast<CBaseMultiplayerPlayer *>(pRespondent))
+	if (CBaseMultiplayerPlayer *pPlayer = entity_cast<CBaseMultiplayerPlayer>(pRespondent))
 	{
 		pPlayer->Speak( followup.followup_concept, &criteria );
 	}
@@ -1643,9 +1668,9 @@ static CResponseQueue::CFollowupTargetSpec_t ResolveFollowupTargetToEntity( AICo
 
 ConVar chet_debug_idle( side_registry(), "chet_debug_idle", "0", FCVAR_ARCHIVE, "If set one, many debug prints to help track down the TLK_IDLE issue. Set two for super verbose info" );
 // extern ConVar chet_debug_idle;
-bool CAI_ExpresserWithFollowup::Speak( AIConcept_t &conc, const char *modifiers /*= NULL*/, char *pszOutResponseChosen /* = NULL*/, std::size_t bufsize /* = 0 */, IRecipientFilter *filter /* = NULL */ )
+bool CMultiplayer_Expresser::Speak( AIConcept_t &conc, const char *modifiers /*= NULL*/, char *pszOutResponseChosen /* = NULL*/, std::size_t bufsize /* = 0 */, IRecipientFilter *filter /* = NULL */ )
 {
-	CVProfScope _( "CAI_Expresser::Speak", 1, VPROF_BUDGETGROUP_OTHER_UNACCOUNTED, false, 0 );
+	CVProfScope _( "CMultiplayer_Expresser::Speak", 1, VPROF_BUDGETGROUP_OTHER_UNACCOUNTED, false, 0 );
 	if ( IsSpeechGloballySuppressed() )
 	{
 		return false;
@@ -1710,7 +1735,7 @@ static float GetSpeechDurationForResponse( const AI_Response * __restrict__ resp
 // Purpose: Dispatches the result
 // Input  : *response -
 //-----------------------------------------------------------------------------
-bool CAI_ExpresserWithFollowup::SpeakDispatchResponse( AIConcept_t &conc, AI_Response *response, AI_CriteriaSet *criteria, IRecipientFilter *filter )
+bool CMultiplayer_Expresser::SpeakDispatchResponse( AIConcept_t &conc, AI_Response *response, AI_CriteriaSet *criteria, IRecipientFilter *filter )
 {
 	// This gives the chance for the other bot to respond.
 	if ( !conc.GetSpeaker().IsValid() )
@@ -1719,7 +1744,7 @@ bool CAI_ExpresserWithFollowup::SpeakDispatchResponse( AIConcept_t &conc, AI_Res
 	}
 
 	bool bInterrupted = IsSpeaking();
-	bool bSuc = CAI_Expresser::SpeakDispatchResponse( conc, response, criteria, filter );
+	bool bSuc = SpeakDispatchResponseWithoutFollowup( conc, response, criteria, filter );
 	if (!bSuc)
 	{
 		return false;
@@ -1817,7 +1842,7 @@ bool CAI_ExpresserWithFollowup::SpeakDispatchResponse( AIConcept_t &conc, AI_Res
 // for "this many seconds after the beginning of the line" rather than "this may seconds after the end
 // of the line", eg to create a THEN rule when two characters talk over each other.
 // It's static to avoid accidental use of the postponed followup/target members.
-void CAI_ExpresserWithFollowup::DispatchFollowupThroughQueue( const AIConcept_t &conc,
+void CMultiplayer_Expresser::DispatchFollowupThroughQueue( const AIConcept_t &conc,
 															  const char * __restrict__ criteriaStr,
 															  const CResponseQueue::CFollowupTargetSpec_t &target,
 															  float delay,
@@ -1834,7 +1859,7 @@ void CAI_ExpresserWithFollowup::DispatchFollowupThroughQueue( const AIConcept_t 
 //-----------------------------------------------------------------------------
 // Purpose: Handles the new concept objects
 //-----------------------------------------------------------------------------
-void CAI_ExpresserWithFollowup::SpeakDispatchFollowup( AI_ResponseFollowup &followup )
+void CMultiplayer_Expresser::SpeakDispatchFollowup( AI_ResponseFollowup &followup )
 {
 	if ( !m_followupTarget.IsValid() )
 		return;
@@ -1847,7 +1872,7 @@ void CAI_ExpresserWithFollowup::SpeakDispatchFollowup( AI_ResponseFollowup &foll
 	m_followupTarget.m_iTargetType = kDRT_MAX;
 }
 
-void CAI_ExpresserWithFollowup::OnSpeechFinished()
+void CMultiplayer_Expresser::OnSpeechFinished()
 {
 	if (m_pPostponedFollowup && m_pPostponedFollowup->IsValid())
 	{
@@ -2130,51 +2155,40 @@ skipwhite:
 	return data;
 }
 
-// Host functions required by the ResponseRules::IEngineEmulator interface
-class CResponseRulesToEngineInterface : public ResponseRules::IEngineEmulator
+// Host functions required by ResponseRules::IEngineEmulator. The class is declared in the global
+// module (response_host_interface.h), so its members are defined attached to it.
+extern "C++" {
+const char *ResponseRules::IEngineEmulator::ParseFile( const char *data, char *token, int maxlen )
 {
-	/// Given an input text buffer data pointer, parses a single token into the variable token and returns the new
-	///  reading position
-	virtual const char			*ParseFile( const char *data, char *token, int maxlen ) 
-	{
-		(void)maxlen;
-		return RR_Parse( data, token );
-	}
+	(void)maxlen;
+	return RR_Parse( data, token );
+}
 
-	/// Return a pointer to an IFileSystem we can use to read and process scripts.
-	virtual IFileSystem *GetFilesystem() 
-	{
-		return filesystem;
-	}
+IFileSystem *ResponseRules::IEngineEmulator::GetFilesystem()
+{
+	return filesystem;
+}
 
-	/// Return a pointer to an instance of CUniformRandomStream
-	virtual CUniformRandomStream *GetRandomStream() 
-	{
-		return random_valve;
-	}
+CUniformRandomStream *ResponseRules::IEngineEmulator::GetRandomStream()
+{
+	return random_valve;
+}
 
-	/// Return a pointer to a tier0 ICommandLine
-	virtual ICommandLine *GetCommandLine() 
-	{
-		return CommandLine();
-	}
+ICommandLine *ResponseRules::IEngineEmulator::GetCommandLine()
+{
+	return CommandLine();
+}
 
-	/// Emulates the server's UTIL_LoadFileForMe
-	virtual byte *LoadFileForMe( const char *filename, int *pLength )
-	{
-		return UTIL_LoadFileForMe( filename, pLength );
-	}
+byte *ResponseRules::IEngineEmulator::LoadFileForMe( const char *filename, int *pLength )
+{
+	return UTIL_LoadFileForMe( filename, pLength );
+}
 
-	/// Emulates the server's UTIL_FreeFile
-	virtual void  FreeFile( byte *buffer ) 
-	{
-		return UTIL_FreeFile( buffer );
-	}
-
-};
-
-CResponseRulesToEngineInterface g_ResponseRulesEngineWrapper;
-static const bool s_bEngineEmulatorInstalled = ( IEngineEmulator::s_pSingleton = &g_ResponseRulesEngineWrapper, true );
+void ResponseRules::IEngineEmulator::FreeFile( byte *buffer )
+{
+	UTIL_FreeFile( buffer );
+}
+} // extern "C++"
 
 IMPLEMENT_REFLECT_DATAMAP_FILL( ParserResponse )
 
@@ -2184,27 +2198,11 @@ IMPLEMENT_REFLECT_DATAMAP_FILL( ResponseGroup )
 /// (eg, the scene precacher, which requires the client and server
 ///  to work)
 
-class CGameResponseSystem : public CResponseSystem
-{
-public:
-	CGameResponseSystem();
-
-	virtual void Precache();
-	virtual void PrecacheResponses( bool bEnable )
-	{
-		m_bPrecache = bEnable;
-	}
-	bool		ShouldPrecache()	{ return m_bPrecache; }
-
-protected:
-	bool		m_bPrecache;	
-};
 
 //-----------------------------------------------------------------------------
 // Purpose: 
 //-----------------------------------------------------------------------------
-CGameResponseSystem::CGameResponseSystem() : m_bPrecache(true)
-{};
+CGameResponseSystem::CGameResponseSystem() = default;
 
 //-----------------------------------------------------------------------------
 // Purpose: 
@@ -2282,58 +2280,6 @@ void CGameResponseSystem::Precache()
 //-----------------------------------------------------------------------------
 // Purpose: The default response system for expressive AIs
 //-----------------------------------------------------------------------------
-class CDefaultResponseSystem : public CGameResponseSystem, public CAutoGameSystem
-{
-	typedef CAutoGameSystem BaseClass;
-
-public:
-	CDefaultResponseSystem() : CAutoGameSystem( "CDefaultResponseSystem" )
-	{
-	}
-
-	virtual const char *GetScriptFile( void ) 
-	{
-		return "scripts/talker/response_rules.txt";
-	}
-
-	// CAutoServerSystem
-	virtual bool Init();
-	virtual void Shutdown();
-
-	virtual void LevelInitPostEntity()
-	{
-	}
-
-	virtual void Release()
-	{
-		contract_assert( 0 );
-	}
-
-	virtual void LevelInitPreEntity()
-	{
-		// This will precache the default system
-
-		// FIXME:  This is SLOW the first time you run the engine (can take 3 - 10 seconds!!!)
-		if ( ShouldPrecache() )
-		{
-			Precache();
-		}
-
-		ResetResponseGroups();
-	}
-
-	void ReloadAllResponseSystems()
-	{
-		Clear();
-		Init();
-
-		// precache sounds in case we added new ones
-		Precache();
-
-	}
-
-	friend void CC_RR_DumpHashInfo( const CCommand &args );
-};
 
 static CDefaultResponseSystem defaultresponsesytem;
 IResponseSystem *g_pResponseSystem = &defaultresponsesytem;
@@ -2364,7 +2310,7 @@ static short RESPONSESYSTEM_SAVE_RESTORE_VERSION = 1;
 // Purpose: 
 // Output : Returns true on success, false on failure.
 //-----------------------------------------------------------------------------
-bool CDefaultResponseSystem::Init()
+bool CDefaultResponseSystem::Init_Impl()
 {
 	/*
 	Warning( "sizeof( Response ) == %d\n", sizeof( Response ) );
@@ -2382,15 +2328,15 @@ bool CDefaultResponseSystem::Init()
 //-----------------------------------------------------------------------------
 // Purpose: 
 //-----------------------------------------------------------------------------
-void CDefaultResponseSystem::Shutdown()
+void CDefaultResponseSystem::Shutdown_Impl()
 {
 	// Clear outselves
 	Clear();
 	// IServerSystem chain
-	BaseClass::Shutdown();
+	BaseClass::Shutdown_Impl();
 }
 
-class CAI_Expresser;
+class CMultiplayer_Expresser;
 class CBaseEntity;
 class CBaseFlex;
 class CBasePlayer;
@@ -2469,8 +2415,20 @@ RR::CApplyContextOperator *RR::CApplyContextOperator::FindOperator( const char *
 	}
 }
 
-// default is just copy
 bool RR::CApplyContextOperator::Apply( const char *pOldValue, const char *pOperator, char *pNewValue, int pNewValBufSize )
+{
+	switch ( m_kind )
+	{
+	case Kind::Increment: return static_cast< CIncrementOperator * >( this )->Apply_Impl( pOldValue, pOperator, pNewValue, pNewValBufSize );
+	case Kind::Decrement: return static_cast< CDecrementOperator * >( this )->Apply_Impl( pOldValue, pOperator, pNewValue, pNewValBufSize );
+	case Kind::Toggle: return static_cast< CToggleOperator * >( this )->Apply_Impl( pOldValue, pOperator, pNewValue, pNewValBufSize );
+	case Kind::Copy: break;
+	}
+	return Apply_Impl( pOldValue, pOperator, pNewValue, pNewValBufSize );
+}
+
+// default is just copy
+bool RR::CApplyContextOperator::Apply_Impl( const char *pOldValue, const char *pOperator, char *pNewValue, int pNewValBufSize )
 {
 	contract_assert( pOperator && pNewValue && pNewValBufSize > 0 );
 	contract_assert( m_nSkipChars == 0 );
@@ -2485,7 +2443,7 @@ bool RR::CApplyContextOperator::Apply( const char *pOldValue, const char *pOpera
 	return true;
 }
 
-bool RR::CIncrementOperator::Apply( const char *pOldValue, const char *pOperator, char *pNewValue, int pNewValBufSize )
+bool RR::CIncrementOperator::Apply_Impl( const char *pOldValue, const char *pOperator, char *pNewValue, int pNewValBufSize )
 {
 	contract_assert( pOperator[0] == '+' && pOperator[1] == '+' );
 	// parse out the old value as a numeric
@@ -2495,7 +2453,7 @@ bool RR::CIncrementOperator::Apply( const char *pOldValue, const char *pOperator
 	return true;
 }
 
-bool RR::CDecrementOperator::Apply( const char *pOldValue, const char *pOperator, char *pNewValue, int pNewValBufSize )
+bool RR::CDecrementOperator::Apply_Impl( const char *pOldValue, const char *pOperator, char *pNewValue, int pNewValBufSize )
 {
 	contract_assert( pOperator[0] == '-' && pOperator[1] == '-' );
 	// parse out the old value as a numeric
@@ -2505,7 +2463,7 @@ bool RR::CDecrementOperator::Apply( const char *pOldValue, const char *pOperator
 	return true;
 }
 
-bool RR::CToggleOperator::Apply( const char *pOldValue, const char *pOperator, char *pNewValue, int pNewValBufSize )
+bool RR::CToggleOperator::Apply_Impl( const char *pOldValue, const char *pOperator, char *pNewValue, int pNewValBufSize )
 {
 	contract_assert( pOperator[0] == '!' );
 	// parse out the old value as a numeric
@@ -2519,11 +2477,11 @@ bool RR::CToggleOperator::Apply( const char *pOldValue, const char *pOperator, c
 // CLASS: CAI_Expresser
 //
 
-IMPLEMENT_REFLECT_DATAMAP_SIMPLE( CAI_Expresser )
+IMPLEMENT_REFLECT_DATAMAP_SIMPLE( CMultiplayer_Expresser )
 
 //-------------------------------------
 
-bool CAI_Expresser::SemaphoreIsAvailable( CBaseEntity *pTalker )
+bool CMultiplayer_Expresser::SemaphoreIsAvailable( CBaseEntity *pTalker )
 {
 	if ( !GetSink()->UseSemaphore() )
 		return true;
@@ -2534,7 +2492,7 @@ bool CAI_Expresser::SemaphoreIsAvailable( CBaseEntity *pTalker )
 
 //-------------------------------------
 
-float CAI_Expresser::GetSemaphoreAvailableTime( CBaseEntity *pTalker )
+float CMultiplayer_Expresser::GetSemaphoreAvailableTime( CBaseEntity *pTalker )
 {
 	CAI_TimedSemaphore *pSemaphore = GetMySpeechSemaphore( nullptr );
 	return (pSemaphore ? pSemaphore->GetReleaseTime() : 0);
@@ -2542,7 +2500,7 @@ float CAI_Expresser::GetSemaphoreAvailableTime( CBaseEntity *pTalker )
 
 //-------------------------------------
 
-int CAI_Expresser::GetVoicePitch() const
+int CMultiplayer_Expresser::GetVoicePitch() const
 {
 	return m_voicePitch + random_valve->RandomInt(0,3);
 }
@@ -2558,14 +2516,16 @@ inline bool ShouldBeInExpresserQueue( CBaseFlex *pOuter )
 }
 */
 
-CAI_Expresser::CAI_Expresser( CBaseFlex *pOuter )
+CMultiplayer_Expresser::CMultiplayer_Expresser( CBaseFlex *pOuter )
  :	m_pOuter( pOuter ),
 	m_pSink( nullptr ),
 	m_flStopTalkTime( 0 ),
 	m_flBlockedTalkTime( 0 ),
 	m_flStopTalkTimeWithoutDelay( 0 ),
 	m_voicePitch( 100 ),
-	m_flLastTimeAcceptedSpeak( 0 )
+	m_flLastTimeAcceptedSpeak( 0 ),
+	m_pPostponedFollowup( nullptr ),
+	m_bAllowMultipleScenes( false )
 {
 #ifdef DEBUG
 	g_nExpressers++;
@@ -2580,7 +2540,7 @@ CAI_Expresser::CAI_Expresser( CBaseFlex *pOuter )
 	}
 }
 
-CAI_Expresser::~CAI_Expresser()
+CMultiplayer_Expresser::~CMultiplayer_Expresser() noexcept
 {
 	m_ConceptHistories.clear();
 
@@ -2605,7 +2565,7 @@ CAI_Expresser::~CAI_Expresser()
 }
 
 //-----------------------------------------------------------------------------
-void CAI_Expresser::TestAllResponses()
+void CMultiplayer_Expresser::TestAllResponses()
 {
 	IResponseSystem *pResponseSystem = GetOuter()->GetResponseSystem();
 	if ( pResponseSystem )
@@ -2625,7 +2585,7 @@ void CAI_Expresser::TestAllResponses()
 }
 
 //-----------------------------------------------------------------------------
-void CAI_Expresser::SetOuter( CBaseFlex *pOuter )
+void CMultiplayer_Expresser::SetOuter( CBaseFlex *pOuter )
 {
 	// if we're changing outers (which is a strange thing to do)
 	// unregister the old one from the queue.
@@ -2656,7 +2616,7 @@ static void ModifyOrAppendGlobalCriteria( AI_CriteriaSet * __restrict__ outputSe
 	}
 }
 
-void CAI_Expresser::GatherCriteria( AI_CriteriaSet * __restrict__ outputSet, const AIConcept_t &conc, const char * __restrict__ modifiers )
+void CMultiplayer_Expresser::GatherCriteria( AI_CriteriaSet * __restrict__ outputSet, const AIConcept_t &conc, const char * __restrict__ modifiers )
 {
 	// Always include the concept name
 	outputSet->AppendCriteria( "concept", conc, CONCEPT_WEIGHT );
@@ -2685,13 +2645,13 @@ void CAI_Expresser::GatherCriteria( AI_CriteriaSet * __restrict__ outputSet, con
 // Output : AI_Response
 //-----------------------------------------------------------------------------
 // AI_Response *CAI_Expresser::SpeakFindResponse( AIConcept_t conc, const char *modifiers /*= NULL*/ )
-bool CAI_Expresser::FindResponse( AI_Response &outResponse, AIConcept_t &conc, AI_CriteriaSet *criteria )
+bool CMultiplayer_Expresser::FindResponse( AI_Response &outResponse, AIConcept_t &conc, AI_CriteriaSet *criteria )
 {
-	CVProfScope _( "CAI_Expresser::FindResponse", 1, VPROF_BUDGETGROUP_OTHER_UNACCOUNTED, false, 0 );
+	CVProfScope _( "CMultiplayer_Expresser::FindResponse", 1, VPROF_BUDGETGROUP_OTHER_UNACCOUNTED, false, 0 );
 	IResponseSystem *rs = GetOuter()->GetResponseSystem();
 	if ( !rs )
 	{
-		contract_assert( !"No response system installed for CAI_Expresser::GetOuter()!!!" );
+		contract_assert( !"No response system installed for CMultiplayer_Expresser::GetOuter()!!!" );
 		return false;
 	}
 
@@ -2768,7 +2728,7 @@ bool CAI_Expresser::FindResponse( AI_Response &outResponse, AIConcept_t &conc, A
 // Purpose: Dispatches the result
 // Input  : *response -
 //-----------------------------------------------------------------------------
-bool CAI_Expresser::SpeakDispatchResponse( AIConcept_t &conc, AI_Response *result,  AI_CriteriaSet *criteria, IRecipientFilter *filter /* = NULL */ )
+bool CMultiplayer_Expresser::SpeakDispatchResponseWithoutFollowup( AIConcept_t &conc, AI_Response *result,  AI_CriteriaSet *criteria, IRecipientFilter *filter /* = NULL */ )
 {
 	char response[ 256 ];
 	result->GetResponse( response, sizeof( response ) );
@@ -2892,7 +2852,7 @@ bool CAI_Expresser::SpeakDispatchResponse( AIConcept_t &conc, AI_Response *resul
 	return spoke;
 }
 
-bool CAI_Expresser::FireEntIOFromResponse( char *response, CBaseEntity *pInitiator )
+bool CMultiplayer_Expresser::FireEntIOFromResponse( char *response, CBaseEntity *pInitiator )
 {
 	// find the space-separator in the response name, then split into entityname, input, and parameter
 	// may barf in linux; there, should make some StringTokenizer() class that wraps the strtok_s behavior, etc.
@@ -2943,7 +2903,7 @@ bool CAI_Expresser::FireEntIOFromResponse( char *response, CBaseEntity *pInitiat
 // Input  : *response -
 // Output : float
 //-----------------------------------------------------------------------------
-float CAI_Expresser::GetResponseDuration( AI_Response *result )
+float CMultiplayer_Expresser::GetResponseDuration( AI_Response *result )
 {
 	contract_assert( result );
 	char response[ 256 ];
@@ -2992,7 +2952,7 @@ float CAI_Expresser::GetResponseDuration( AI_Response *result )
 // Input  : concept -
 // Output : Returns true on success, false on failure.
 //-----------------------------------------------------------------------------
-bool CAI_Expresser::Speak( AIConcept_t &conc, const char *modifiers /*= NULL*/, char *pszOutResponseChosen /* = NULL*/, size_t bufsize /* = 0 */, IRecipientFilter *filter /* = NULL */ )
+bool CMultiplayer_Expresser::SpeakWithoutFollowup( AIConcept_t &conc, const char *modifiers /*= NULL*/, char *pszOutResponseChosen /* = NULL*/, size_t bufsize /* = 0 */, IRecipientFilter *filter /* = NULL */ )
 {
 	conc.SetSpeaker( GetOuter() );
 	AI_CriteriaSet criteria;
@@ -3004,9 +2964,9 @@ bool CAI_Expresser::Speak( AIConcept_t &conc, const char *modifiers /*= NULL*/, 
 //-----------------------------------------------------------------------------
 // Purpose:
 //-----------------------------------------------------------------------------
-bool CAI_Expresser::Speak( AIConcept_t &conc, AI_CriteriaSet * __restrict__ criteria, char *pszOutResponseChosen , size_t bufsize , IRecipientFilter *filter  )
+bool CMultiplayer_Expresser::Speak( AIConcept_t &conc, AI_CriteriaSet * __restrict__ criteria, char *pszOutResponseChosen , size_t bufsize , IRecipientFilter *filter  )
 {
-	CVProfScope _( "CAI_Expresser::Speak", 1, VPROF_BUDGETGROUP_OTHER_UNACCOUNTED, false, 0 );
+	CVProfScope _( "CMultiplayer_Expresser::Speak", 1, VPROF_BUDGETGROUP_OTHER_UNACCOUNTED, false, 0 );
 	if ( IsSpeechGloballySuppressed() )
 	{
 		return false;
@@ -3034,7 +2994,7 @@ bool CAI_Expresser::Speak( AIConcept_t &conc, AI_CriteriaSet * __restrict__ crit
 //-----------------------------------------------------------------------------
 // Purpose:
 //-----------------------------------------------------------------------------
-bool CAI_Expresser::SpeakRawScene( const char *pszScene, float delay, AI_Response *response, IRecipientFilter *filter /* = NULL */ )
+bool CMultiplayer_Expresser::SpeakRawScene( const char *pszScene, float delay, AI_Response *response, IRecipientFilter *filter /* = NULL */ )
 {
 	float sceneLength = GetOuter()->PlayScene( pszScene, delay, response, filter );
 	if ( sceneLength > 0 )
@@ -3049,7 +3009,7 @@ bool CAI_Expresser::SpeakRawScene( const char *pszScene, float delay, AI_Respons
 }
 
 // This will create a fake .vcd/CChoreoScene to wrap the sound to be played
-bool CAI_Expresser::SpeakAutoGeneratedScene( char const *soundname, float delay )
+bool CMultiplayer_Expresser::SpeakAutoGeneratedScene( char const *soundname, float delay )
 {
 	float speakTime = GetOuter()->PlayAutoGeneratedSoundScene( soundname );
 	if ( speakTime > 0 )
@@ -3063,7 +3023,7 @@ bool CAI_Expresser::SpeakAutoGeneratedScene( char const *soundname, float delay 
 
 //-------------------------------------
 
-int CAI_Expresser::SpeakRawSentence( const char *pszSentence, float delay, float volume, soundlevel_t soundlevel, CBaseEntity *pListener )
+int CMultiplayer_Expresser::SpeakRawSentence( const char *pszSentence, float delay, float volume, soundlevel_t soundlevel, CBaseEntity *pListener )
 {
 	int sentenceIndex = -1;
 
@@ -3096,7 +3056,7 @@ int CAI_Expresser::SpeakRawSentence( const char *pszSentence, float delay, float
 
 //-------------------------------------
 
-void CAI_Expresser::BlockSpeechUntil( float time )
+void CMultiplayer_Expresser::BlockSpeechUntil( float time )
 {
 	SpeechMsg( GetOuter(), "BlockSpeechUntil(%f) %f\n", time, time - gpGlobals->curtime );
 	m_flBlockedTalkTime = time;
@@ -3104,7 +3064,7 @@ void CAI_Expresser::BlockSpeechUntil( float time )
 
 //-------------------------------------
 
-void CAI_Expresser::NoteSpeaking( float duration, float delay )
+void CMultiplayer_Expresser::NoteSpeaking( float duration, float delay )
 {
 	duration += delay;
 
@@ -3137,7 +3097,7 @@ void CAI_Expresser::NoteSpeaking( float duration, float delay )
 
 //-------------------------------------
 
-void CAI_Expresser::ForceNotSpeaking( void )
+void CMultiplayer_Expresser::ForceNotSpeaking( void )
 {
 	if ( IsSpeaking() )
 	{
@@ -3157,8 +3117,13 @@ void CAI_Expresser::ForceNotSpeaking( void )
 
 //-------------------------------------
 
-bool CAI_Expresser::IsSpeaking( void )
+bool CMultiplayer_Expresser::IsSpeaking()
 {
+	if ( m_bAllowMultipleScenes )
+	{
+		return false;
+	}
+
 	if ( m_flStopTalkTime > gpGlobals->curtime )
 		SpeechMsg( GetOuter(), "IsSpeaking() %f\n", m_flStopTalkTime - gpGlobals->curtime );
 
@@ -3170,7 +3135,7 @@ bool CAI_Expresser::IsSpeaking( void )
 
 //-------------------------------------
 
-bool CAI_Expresser::CanSpeak()
+bool CMultiplayer_Expresser::CanSpeak()
 {
 	if ( m_flLastTimeAcceptedSpeak == gpGlobals->curtime ) // only one speak accepted per think
 		return false;
@@ -3185,7 +3150,7 @@ bool CAI_Expresser::CanSpeak()
 //			return true until that delay time has passed after finishing the
 //			speech. This returns true as soon as the speech finishes.
 //-----------------------------------------------------------------------------
-bool CAI_Expresser::CanSpeakAfterMyself()
+bool CMultiplayer_Expresser::CanSpeakAfterMyself()
 {
 	if ( m_flLastTimeAcceptedSpeak == gpGlobals->curtime ) // only one speak accepted per think
 		return false;
@@ -3195,7 +3160,7 @@ bool CAI_Expresser::CanSpeakAfterMyself()
 }
 
 //-------------------------------------
-bool CAI_Expresser::CanSpeakConcept( AIConcept_t conc )
+bool CMultiplayer_Expresser::CanSpeakConcept( AIConcept_t conc )
 {
 	// Not in history?
 	ConceptHistory_t *history = ks::find_ptr( m_ConceptHistories, (const char *)conc );
@@ -3226,14 +3191,14 @@ bool CAI_Expresser::CanSpeakConcept( AIConcept_t conc )
 
 //-------------------------------------
 
-bool CAI_Expresser::SpokeConcept( AIConcept_t conc )
+bool CMultiplayer_Expresser::SpokeConcept( AIConcept_t conc )
 {
 	return GetTimeSpokeConcept( conc ) != -1.f;
 }
 
 //-------------------------------------
 
-float CAI_Expresser::GetTimeSpokeConcept( AIConcept_t conc )
+float CMultiplayer_Expresser::GetTimeSpokeConcept( AIConcept_t conc )
 {
 	ConceptHistory_t *h = ks::find_ptr( m_ConceptHistories, (const char *)conc );
 	if ( !h )
@@ -3244,7 +3209,7 @@ float CAI_Expresser::GetTimeSpokeConcept( AIConcept_t conc )
 
 //-------------------------------------
 
-void CAI_Expresser::SetSpokeConcept( AIConcept_t conc, AI_Response *response, bool bCallback )
+void CMultiplayer_Expresser::SetSpokeConcept( AIConcept_t conc, AI_Response *response, bool bCallback )
 {
 	auto it = m_ConceptHistories.find( (const char *)conc );
 	if ( it == m_ConceptHistories.end() )
@@ -3269,14 +3234,14 @@ void CAI_Expresser::SetSpokeConcept( AIConcept_t conc, AI_Response *response, bo
 
 //-------------------------------------
 
-void CAI_Expresser::ClearSpokeConcept( AIConcept_t conc )
+void CMultiplayer_Expresser::ClearSpokeConcept( AIConcept_t conc )
 {
 	m_ConceptHistories.erase( (const char *)conc );
 }
 
 //-------------------------------------
 
-void CAI_Expresser::DumpHistories()
+void CMultiplayer_Expresser::DumpHistories()
 {
 	int c = 1;
 	for ( auto &[name, history] : m_ConceptHistories )
@@ -3289,7 +3254,7 @@ void CAI_Expresser::DumpHistories()
 
 //-------------------------------------
 
-bool CAI_Expresser::IsValidResponse( ResponseType_t type, const char *pszValue )
+bool CMultiplayer_Expresser::IsValidResponse( ResponseType_t type, const char *pszValue )
 {
 	if ( type == ResponseRules::RESPONSE_SCENE )
 	{
@@ -3303,7 +3268,7 @@ bool CAI_Expresser::IsValidResponse( ResponseType_t type, const char *pszValue )
 //-----------------------------------------------------------------------------
 // Purpose:
 //-----------------------------------------------------------------------------
-CAI_TimedSemaphore *CAI_Expresser::GetMySpeechSemaphore( CBaseEntity *pNpc )
+CAI_TimedSemaphore *CMultiplayer_Expresser::GetMySpeechSemaphore( CBaseEntity *pNpc )
 {
 	return nullptr;
 }
@@ -3311,7 +3276,7 @@ CAI_TimedSemaphore *CAI_Expresser::GetMySpeechSemaphore( CBaseEntity *pNpc )
 //-----------------------------------------------------------------------------
 // Purpose:
 //-----------------------------------------------------------------------------
-void CAI_Expresser::SpeechMsg( CBaseEntity *pFlex, const char *pszFormat, ... )
+void CMultiplayer_Expresser::SpeechMsg( CBaseEntity *pFlex, const char *pszFormat, ... )
 {
 	if ( !DebuggingSpeech() )
 		return;
@@ -3326,7 +3291,7 @@ void CAI_Expresser::SpeechMsg( CBaseEntity *pFlex, const char *pszFormat, ... )
 // Purpose: returns true when l4d is in credits screen or some other
 // speech-forbidden state
 //-----------------------------------------------------------------------------
-bool CAI_Expresser::IsSpeechGloballySuppressed()
+bool CMultiplayer_Expresser::IsSpeechGloballySuppressed()
 {
 	return false;
 }
@@ -3338,21 +3303,6 @@ bool CAI_Expresser::IsSpeechGloballySuppressed()
 //-----------------------------------------------------------------------------
 
 //-----------------------------------------------------------------------------
-
-CMultiplayer_Expresser::CMultiplayer_Expresser( CBaseFlex *pOuter ) : CAI_ExpresserWithFollowup( pOuter )
-{
-	m_bAllowMultipleScenes = false;
-}
-
-bool CMultiplayer_Expresser::IsSpeaking( void )
-{
-	if ( m_bAllowMultipleScenes )
-	{
-		return false;
-	}
-
-	return CAI_Expresser::IsSpeaking();
-}
 
 void CMultiplayer_Expresser::AllowMultipleScenes()
 {
@@ -3371,7 +3321,7 @@ using namespace ::ks::reflect;
 
 // empty
 
-class CAI_Expresser;
+class CMultiplayer_Expresser;
 class CBaseEntity;
 class CBaseMultiplayerPlayer;
 
@@ -3535,9 +3485,9 @@ void CResponseQueue::RemoveExpresserHost(CBaseEntity *host)
 
 /// Get the expresser for a base entity.
 /// TODO: Kind of an ugly hack until I get the class hierarchy straightened out.
-static CAI_Expresser *InferExpresserFromBaseEntity(CBaseEntity * __restrict__ pEnt)
+static CMultiplayer_Expresser *InferExpresserFromBaseEntity(CBaseEntity * __restrict__ pEnt)
 {
-	if ( CBaseMultiplayerPlayer *pPlayer = dynamic_cast<CBaseMultiplayerPlayer *>(pEnt) )
+	if ( CBaseMultiplayerPlayer *pPlayer = entity_cast<CBaseMultiplayerPlayer>(pEnt) )
 	{
 		return pPlayer->GetExpresser();
 	}
@@ -3555,7 +3505,7 @@ bool CResponseQueue::DispatchOneResponse(CDeferredResponse &response)
 	// find the target.
 	CBaseEntity * __restrict__ pTarget = nullptr;
 	AI_CriteriaSet &deferredCriteria = response.m_contexts;
-	CAI_Expresser * __restrict__ pEx = nullptr;
+	CMultiplayer_Expresser * __restrict__ pEx = nullptr;
 	CBaseEntity * __restrict__ pIssuer = response.m_hIssuer.Get(); // MAY BE NULL
 	float followupMaxDistSq;
 	followupMaxDistSq = rr_followup_maxdist.GetFloat(); // square of max audibility distance
@@ -3645,7 +3595,7 @@ ConVar rr_thenany_score_slop( side_registry(), "rr_thenany_score_slop", "0.0", F
 bool CResponseQueue::DispatchOneResponse_ThenANY( CDeferredResponse &response, AI_CriteriaSet * __restrict__ pDeferredCriteria, CBaseEntity *  const __restrict__ pIssuer, float followupMaxDistSq )
 {
 	CBaseEntity * __restrict__ pTarget = nullptr;
-	CAI_Expresser * __restrict__ pEx = nullptr;
+	CMultiplayer_Expresser * __restrict__ pEx = nullptr;
 	float bestScore = 0;
 	float slop = rr_thenany_score_slop.GetFloat();
 	Vector issuerLocation;
@@ -3655,7 +3605,7 @@ bool CResponseQueue::DispatchOneResponse_ThenANY( CDeferredResponse &response, A
 	}
 
 	// this is an array of prospective respondents.
-	CAI_Expresser * __restrict__ pBestEx[EXARRAYMAX];
+	CMultiplayer_Expresser * __restrict__ pBestEx[EXARRAYMAX];
 	AI_Response responseToSay[EXARRAYMAX];
 	int numExFound = 0; // and this is the high water mark for the array.
 
@@ -3763,7 +3713,7 @@ void CResponseQueue::Evacuate()
 //   RESPONSE QUEUE MANAGER
 ///////////////////////////////////////////////////////////////////////////////
 
-void CResponseQueueManager::LevelInitPreEntity( void )
+void CResponseQueueManager::LevelInitPreEntity_Impl( void )
 {
 	if (m_pQueue == nullptr)
 	{
@@ -3780,7 +3730,7 @@ CResponseQueueManager::~CResponseQueueManager()
 	}
 }
 
-void CResponseQueueManager::Shutdown()
+void CResponseQueueManager::Shutdown_Impl()
 {
 	if (m_pQueue != nullptr)
 	{
@@ -3789,7 +3739,7 @@ void CResponseQueueManager::Shutdown()
 	}
 }
 
-void CResponseQueueManager::FrameUpdatePostEntityThink()
+void CResponseQueueManager::FrameUpdatePostEntityThink_Impl()
 {
 	contract_assert( m_pQueue );
 	m_pQueue->PerFrameDispatch();
@@ -3798,3 +3748,23 @@ void CResponseQueueManager::FrameUpdatePostEntityThink()
 CResponseQueueManager g_ResponseQueueManager( "CResponseQueueManager" );
 
 #undef DebuggingSpeech
+
+
+CDefaultResponseSystem::~CDefaultResponseSystem() = default;
+
+CDefaultResponseSystem::CDefaultResponseSystem() : CAutoGameSystem( "CDefaultResponseSystem" )
+{
+	m_kind = GameSystemKinds::kind_of< CDefaultResponseSystem >;
+}
+
+CResponseQueueManager::CResponseQueueManager(char const *name) : CAutoGameSystemPerFrame( name )
+{
+	m_kind = GameSystemKinds::kind_of< CResponseQueueManager >;
+		m_pQueue = nullptr;
+	
+}
+
+
+CGameResponseSystem::~CGameResponseSystem() = default;
+
+// the former virtuals of CDefaultResponseSystem, dispatched over the entity kinds (entity_kinds.cppm)

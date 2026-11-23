@@ -3,7 +3,6 @@
 // Copyright (c) 1996-2009 Valve Corporation
 
 import ks.platform;
-import ks.simd;
 import ks.tier1.byte_writer;
 import ks.tier1.keyvalues;
 import ks.tier1.kvpacker;
@@ -42,4 +41,11 @@ public:
 	void PackageGameDetailsForQOS( KeyValues *pSettings, ks::byte_writer &buf );
 
 	KeyValues * PackageGameDetailsForReservation( KeyValues *pSettings );
+
+	IMatchNetworkMsgController();
+	~IMatchNetworkMsgController();
+
+public:
+	IMatchNetworkMsgController( const IMatchNetworkMsgController & ) = delete;
+	IMatchNetworkMsgController &operator=( const IMatchNetworkMsgController & ) = delete;
 };

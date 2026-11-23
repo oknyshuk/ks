@@ -5,7 +5,6 @@
 import std;
 import ks.core.basetypes;
 import ks.platform;
-import ks.simd;
 import ks.tier1.createinterface;
 import ks.tier1.strtools;
 #include "dt_send.h"
@@ -79,10 +78,19 @@ class CBaseNetworkable;
 // If you do a DECLARE_SERVERCLASS, you need to do this inside the class definition.
 #define DECLARE_SERVERCLASS()									\
 	public:														\
-		virtual ServerClass* GetServerClass();					\
+		ServerClass* GetServerClass_Impl();						\
 		static SendTable *m_pClassSendTable;					\
 		template <typename T> friend int ServerClassInit(T *);	\
-		virtual int YouForgotToImplementOrDeclareServerClass();	\
+		int YouForgotToImplementOrDeclareServerClass();			\
+
+// The same for a class that is not polymorphic (the temp entities): the methods are plain.
+#define DECLARE_SERVERCLASS_NONVIRTUAL()						\
+	public:														\
+		ServerClass* GetServerClass_Impl();						\
+		ServerClass* GetServerClass() { return GetServerClass_Impl(); }	\
+		static SendTable *m_pClassSendTable;					\
+		template <typename T> friend int ServerClassInit(T *);	\
+		int YouForgotToImplementOrDeclareServerClass();			\
 
 #define DECLARE_SERVERCLASS_NOBASE()							\
 	public:														\
@@ -110,6 +118,6 @@ class CBaseNetworkable;
 		&sendTable::g_SendTable\
 	); \
 	\
-	ServerClass* DLLClassName::GetServerClass() {return &g_##DLLClassName##_ClassReg;} \
+	ServerClass* DLLClassName::GetServerClass_Impl() {return &g_##DLLClassName##_ClassReg;} \
 	SendTable *DLLClassName::m_pClassSendTable = &sendTable::g_SendTable;\
 	int DLLClassName::YouForgotToImplementOrDeclareServerClass() {return 0;}

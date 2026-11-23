@@ -9,7 +9,6 @@ import ks.core.platform;
 import ks.core.vprof;
 import ks.core.wchartypes;
 import ks.platform;
-import ks.simd;
 import ks.tier1.convar;
 import ks.tier1.createinterface;
 import ks.tier1.interfaces;
@@ -87,12 +86,9 @@ void* CreateInterface( const char *pName, int *pReturnCode )
 }
 
 // ------------------------------------------------------------------------------------ //
-// Statically linked modules.
-//
-// The executable is its own "engine" module, so Sys_LoadModule( "engine" ) needs no loading.
-// The game sides are not modules: the engine takes their factories from the executable
-// (ServerGameFactory(), ClientGameFactory()). Anything else (plugins, ...) goes to the
-// dynamic loader.
+// Statically linked modules. The executable is its own "engine" module, so Sys_LoadModule( "engine" ) needs no
+// loading. The game sides are not modules: the engine takes their factories from the executable. Anything else
+// goes to the dynamic loader.
 // ------------------------------------------------------------------------------------ //
 namespace
 {

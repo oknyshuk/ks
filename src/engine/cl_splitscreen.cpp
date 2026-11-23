@@ -4,7 +4,6 @@ import std;
 import ks.core.basetypes;
 import ks.core.threadtools;
 import ks.platform;
-import ks.simd;
 import ks.tier1.ns_address;
 import ks.tier1.strtools;
 
@@ -26,88 +25,20 @@ import ks.tier1.strtools;
 #include "cl_splitscreen.h"
 
 
-class CSplitScreen : public ISplitScreen
+struct ISplitScreen::SplitPlayer_t
 {
-public:
-	CSplitScreen();
-
-	bool			Init();
-	void			Shutdown();
-
-	bool			AddSplitScreenUser( int nSlot, int nPlayerIndex );
-	bool			AddBaseUser( int nSlot, int nPlayerIndex );
-	bool			RemoveSplitScreenUser( int nSlot, int nPlayerIndex );
-	int				GetActiveSplitScreenPlayerSlot();
-	int				SetActiveSplitScreenPlayerSlot( int slot );
-
-	bool			IsValidSplitScreenSlot( int nSlot );
-	int				FirstValidSplitScreenSlot(); // -1 == invalid
-	int				NextValidSplitScreenSlot( int nPreviousSlot ); // -1 == invalid
-
-	int				GetNumSplitScreenPlayers();
-	int				GetSplitScreenPlayerEntity( int nSlot );
-	INetChannel		*GetSplitScreenPlayerNetChan( int nSlot );
-
-	bool			IsDisconnecting( int nSlot );
-	void			SetDisconnecting( int nSlot, bool bState );
-
-	bool			SetLocalPlayerIsResolvable( char const *pchContext, int nLine, bool bResolvable );
-	bool			IsLocalPlayerResolvable();
-
-	CClientState			&GetLocalPlayer( int nSlot = -1 );
-
-	struct SplitSlot_t
-	{
-		SplitSlot_t() : m_nActiveSplitScreenPlayer( 0 ), m_bLocalPlayerResolvable( false ), m_bMainThread( false ) { }
-
-		short			m_nActiveSplitScreenPlayer;
-		// Can a call to C_BasePlayer::GetLocalPlayer be resolved in client .dll (inside a setactivesplitscreenuser scope?)
-		unsigned short	m_bLocalPlayerResolvable : 1;
-		unsigned short	m_bMainThread : 1;
-		unsigned short	pad : 14;
-	};
-
-public:
-
-	int FindSplitPlayerSlot( int nPlayerEntityIndex );
-
-	struct SplitPlayer_t
-	{
-		SplitPlayer_t() : 
-	m_bActive( false )
-	{ 
-	}
-
-	bool			m_bActive;
+	bool			m_bActive = false;
 	CClientState	m_Client;
-	};
-
-	SplitPlayer_t *m_SplitScreenPlayers[ MAX_SPLITSCREEN_CLIENTS ];
-	int			m_nActiveSplitScreenUserCount;
-
-	// Each thread (mainly an issue in the client .dll) can have it's own "active" context.  The per thread data is allocated as needed
-
-	SplitSlot_t *GetSplitSlot();
-
-	bool		m_bInitialized;
 };
 
-#include "facade/isplitscreen.inl"
+
+static thread_local ISplitScreen::SplitSlot_t *	s_SplitSlot;
 
 
-static thread_local CSplitScreen::SplitSlot_t *	s_SplitSlot;
-
-
-static CSplitScreen g_SplitScreenMgr;
+static ISplitScreen g_SplitScreenMgr;
 ISplitScreen *splitscreen = &g_SplitScreenMgr;
 
-CSplitScreen::CSplitScreen()
-{
-	m_bInitialized = false;
-}
-
-
-CSplitScreen::SplitSlot_t *CSplitScreen::GetSplitSlot()
+ISplitScreen::SplitSlot_t *ISplitScreen::GetSplitSlot()
 {
 	if ( !s_SplitSlot )
 	{
@@ -116,7 +47,7 @@ CSplitScreen::SplitSlot_t *CSplitScreen::GetSplitSlot()
 	return s_SplitSlot;
 }
 
-bool CSplitScreen::Init()
+bool ISplitScreen::Init()
 {
 	m_bInitialized = true;
 
@@ -138,7 +69,7 @@ bool CSplitScreen::Init()
 	return true;
 }
 
-void CSplitScreen::Shutdown()
+void ISplitScreen::Shutdown()
 {
 	contract_assert( ThreadInMainThread() );
 	for ( int i = 0; i < MAX_SPLITSCREEN_CLIENTS; ++i )
@@ -148,7 +79,7 @@ void CSplitScreen::Shutdown()
 	}
 }
 
-bool CSplitScreen::AddBaseUser( int nSlot, int nPlayerIndex )
+bool ISplitScreen::AddBaseUser( int nSlot, int nPlayerIndex )
 {
 	contract_assert( ThreadInMainThread() );
 	SplitPlayer_t *sp = m_SplitScreenPlayers[ nSlot ];
@@ -157,7 +88,7 @@ bool CSplitScreen::AddBaseUser( int nSlot, int nPlayerIndex )
 	return true;
 }
 
-bool CSplitScreen::AddSplitScreenUser( int nSlot, int nPlayerEntityIndex )
+bool ISplitScreen::AddSplitScreenUser( int nSlot, int nPlayerEntityIndex )
 {
 	contract_assert( ThreadInMainThread() );
 	SplitPlayer_t *sp = m_SplitScreenPlayers[ nSlot ];
@@ -182,7 +113,7 @@ bool CSplitScreen::AddSplitScreenUser( int nSlot, int nPlayerEntityIndex )
 	sp->m_Client.Clear();
 	sp->m_Client.m_nPlayerSlot = nPlayerEntityIndex - 1;
 	sp->m_Client.m_nSplitScreenSlot = nSlot;
-	sp->m_Client.m_NetChannel = NET_CreateNetChannel( NS_CLIENT, &adr, szName, &sp->m_Client, nullptr, true );
+	sp->m_Client.m_NetChannel = NET_CreateNetChannel( NS_CLIENT, &adr, szName, &sp->m_Client, 0, true );
 	GetBaseLocalClient().m_NetChannel->AttachSplitPlayer( nSlot, sp->m_Client.m_NetChannel );
 	sp->m_Client.m_nViewEntity = nPlayerEntityIndex;
 	++m_nActiveSplitScreenUserCount;
@@ -193,7 +124,7 @@ bool CSplitScreen::AddSplitScreenUser( int nSlot, int nPlayerEntityIndex )
 	return true;
 }
 
-bool CSplitScreen::RemoveSplitScreenUser( int nSlot, int nPlayerIndex )
+bool ISplitScreen::RemoveSplitScreenUser( int nSlot, int nPlayerIndex )
 {
 	contract_assert( ThreadInMainThread() );
 	// Msg( "Detached %d from slot %d\n", nPlayerIndex, nSlot );
@@ -217,22 +148,22 @@ bool CSplitScreen::RemoveSplitScreenUser( int nSlot, int nPlayerIndex )
 	return true;
 }
 
-int CSplitScreen::GetActiveSplitScreenPlayerSlot()
+int ISplitScreen::GetActiveSplitScreenPlayerSlot()
 {
 	return 0;
 }
 
-int CSplitScreen::SetActiveSplitScreenPlayerSlot( int slot )
+int ISplitScreen::SetActiveSplitScreenPlayerSlot( int slot )
 {
 	return 0;
 }
 
-int	CSplitScreen::GetNumSplitScreenPlayers()
+int	ISplitScreen::GetNumSplitScreenPlayers()
 {
 	return m_nActiveSplitScreenUserCount;
 }
 
-int CSplitScreen::GetSplitScreenPlayerEntity( int nSlot )
+int ISplitScreen::GetSplitScreenPlayerEntity( int nSlot )
 {
 	contract_assert( nSlot >= 0 && nSlot < host_state.max_splitscreen_players );
 	contract_assert( host_state.max_splitscreen_players <= MAX_SPLITSCREEN_CLIENTS );
@@ -243,7 +174,7 @@ int CSplitScreen::GetSplitScreenPlayerEntity( int nSlot )
 	return m_SplitScreenPlayers[ nSlot ]->m_Client.m_nPlayerSlot + 1;
 }
 
-INetChannel *CSplitScreen::GetSplitScreenPlayerNetChan( int nSlot )
+INetChannel *ISplitScreen::GetSplitScreenPlayerNetChan( int nSlot )
 {
 	contract_assert( nSlot >= 0 && nSlot < host_state.max_splitscreen_players );
 	contract_assert( host_state.max_splitscreen_players <= MAX_SPLITSCREEN_CLIENTS );
@@ -254,7 +185,7 @@ INetChannel *CSplitScreen::GetSplitScreenPlayerNetChan( int nSlot )
 	return m_SplitScreenPlayers[ nSlot ]->m_Client.m_NetChannel;
 }
 
-bool CSplitScreen::IsValidSplitScreenSlot( int nSlot )
+bool ISplitScreen::IsValidSplitScreenSlot( int nSlot )
 {
 	contract_assert( host_state.max_splitscreen_players <= MAX_SPLITSCREEN_CLIENTS );
 	if ( nSlot < 0 || nSlot >= host_state.max_splitscreen_players )
@@ -262,12 +193,12 @@ bool CSplitScreen::IsValidSplitScreenSlot( int nSlot )
 	return m_SplitScreenPlayers[ nSlot ]->m_bActive;
 }
 
-int CSplitScreen::FirstValidSplitScreenSlot()
+int ISplitScreen::FirstValidSplitScreenSlot()
 {
 	return 0;
 }
 
-int CSplitScreen::NextValidSplitScreenSlot( int nPreviousSlot )
+int ISplitScreen::NextValidSplitScreenSlot( int nPreviousSlot )
 {
 	for ( ;; )
 	{
@@ -286,7 +217,7 @@ int CSplitScreen::NextValidSplitScreenSlot( int nPreviousSlot )
 	return nPreviousSlot;
 }
 
-int CSplitScreen::FindSplitPlayerSlot( int nPlayerEntityIndex )
+int ISplitScreen::FindSplitPlayerSlot( int nPlayerEntityIndex )
 {
 	int nPlayerSlot = nPlayerEntityIndex - 1;
 
@@ -301,7 +232,7 @@ int CSplitScreen::FindSplitPlayerSlot( int nPlayerEntityIndex )
 	return -1;
 }
 
-bool CSplitScreen::IsDisconnecting( int nSlot )
+bool ISplitScreen::IsDisconnecting( int nSlot )
 {
 	contract_assert( nSlot >= 0 && nSlot < host_state.max_splitscreen_players );
 	contract_assert( host_state.max_splitscreen_players <= MAX_SPLITSCREEN_CLIENTS );
@@ -311,7 +242,7 @@ bool CSplitScreen::IsDisconnecting( int nSlot )
 	return ( m_SplitScreenPlayers[ nSlot ]->m_Client.m_nSignonState == SIGNONSTATE_NONE ) ? true : false;
 }
 
-void CSplitScreen::SetDisconnecting( int nSlot, bool bState )
+void ISplitScreen::SetDisconnecting( int nSlot, bool bState )
 {
 	contract_assert( nSlot >= 0 && nSlot < host_state.max_splitscreen_players );
 	contract_assert( host_state.max_splitscreen_players <= MAX_SPLITSCREEN_CLIENTS );
@@ -322,7 +253,7 @@ void CSplitScreen::SetDisconnecting( int nSlot, bool bState )
 	m_SplitScreenPlayers[ nSlot ]->m_Client.m_nSignonState = bState ? SIGNONSTATE_NONE : SIGNONSTATE_FULL;
 }
 
-CClientState &CSplitScreen::GetLocalPlayer( int nSlot /*= -1*/ )
+CClientState &ISplitScreen::GetLocalPlayer( int nSlot /*= -1*/ )
 {
 	if ( nSlot == -1 )
 	{
@@ -331,7 +262,7 @@ CClientState &CSplitScreen::GetLocalPlayer( int nSlot /*= -1*/ )
 	return m_SplitScreenPlayers[ nSlot ]->m_Client;
 }
 
-bool CSplitScreen::SetLocalPlayerIsResolvable( char const *pchContext, int line, bool bResolvable )
+bool ISplitScreen::SetLocalPlayerIsResolvable( char const *pchContext, int line, bool bResolvable )
 {
 	SplitSlot_t *pSlot = GetSplitSlot();
 	contract_assert( pSlot );
@@ -340,7 +271,7 @@ bool CSplitScreen::SetLocalPlayerIsResolvable( char const *pchContext, int line,
 	return bPrev;
 }
 
-bool CSplitScreen::IsLocalPlayerResolvable()
+bool ISplitScreen::IsLocalPlayerResolvable()
 {
 
 	return true;

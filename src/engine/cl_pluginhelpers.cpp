@@ -1,13 +1,12 @@
 // SPDX-License-Identifier: LicenseRef-Valve-Source-1-SDK
 // Copyright (c) 1996-2005 Valve Corporation
 
-// Purpose: baseclientstate.cpp: implementation of the CBaseClientState class.
+// Purpose: baseclientstate.cpp: implementation of the CClientState class.
 
 // main precompiled header for client files
 
 import std;
 import ks.platform;
-import ks.simd;
 import ks.tier1.convar;
 import ks.tier1.iconvar;
 

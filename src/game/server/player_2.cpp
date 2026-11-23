@@ -3,27 +3,24 @@
 // Copyright (c) Valve Corporation
 
 module;
-#include <math.h>
-#include <string.h>
 #include "edict.h"
 #include "networkvar.h"
 #include "shareddefs.h"
 #include "collisionutils.h"
 #include "eiface.h"
-#include "inetchannelinfo.h"
+#include "inetchannel.h"
 #include "studio.h"
 #include "responserules/response_types.h"
 #include "server_class.h"
 #include "vphysics_interface.h"
 #include "baseentity.h"
-#include "entity_dispatch.h"
-#include "entity_dispatch_list.h"
-#include "entity_kinds_dump.h"
 #include "reflect_sendtable.h"
 #include "util.h"
 #include "vscript/ivscript.h"
 #include "vscript_game.h"
 module ks.server;
+
+import ks.tier1.closed_set;
 
 import ks.core.basetypes;
 import ks.core.dbg;
@@ -34,32 +31,52 @@ import ks.math.mathlib;
 import ks.math.transform;
 import ks.math.vector;
 import ks.platform;
-import ks.simd;
 import ks.tier1.convar;
 import ks.tier1.iconvar;
 import ks.tier1.createinterface;
 import ks.tier1.interfaces;
 import ks.tier1.reflect_wirevar;
 import ks.tier1.registry;
-import :vscript;
-import :fish;
-import :sharedvar;
-import :baseentity;
+import :shared_defs;
+import :vscript_glue;
+import :game_system;
+import :weapon_info;
+import :entity_list;
+import :physics;
+import :animating;
+import :combat_character;
+import :breakable;
+import :props;
+import :triggers;
+import :env;
+import :effects;
+import :logic;
 import :player;
-import :entity_kind;
-import :nav_4;
+import :gamerules;
+import :entity_handle;
+import :entity_io;
+import :flex;
+import :brush;
+import :tempent;
+import :nav;
+import :entity;
+import :sharedvar;
+import :sound;
+import :reflect_fields;
+import :phys_objects;
 import ks.game.shareddefs;
 import :cstrike15.bot.bot;
-import :entityutil;
+import :functors;
 import ks.game.gamemovement;
 import ks.game.mapentities_shared;
-import :entity_2;
 import std;
+import std.compat;
 import ks.math.ssemath;
 import ks.tier1.envelope;
 import ks.tier1.keyvalues;
 import ks.tier1.strtools;
-import :entity_dispatch;
+import :entity_kinds;
+import :gamesystem_kinds;
 
 class CBaseCombatWeapon;
 class CBaseEntity;
@@ -160,6 +177,8 @@ void CPlayerMove::CheckMovingGround( CBasePlayer *player, double frametime )
 //-----------------------------------------------------------------------------
 void CPlayerMove::SetupMove( CBasePlayer *player, CUserCmd *ucmd, IMoveHelper *pHelper, CMoveData *move )
 {
+	player->AvoidPhysicsProps( ucmd );
+
 	CVProfScope _( "CPlayerMove::SetupMove", 1, VPROF_BUDGETGROUP_OTHER_UNACCOUNTED, false, 0 );
 
 	// Allow sound, etc. to be created by movement code
@@ -268,6 +287,15 @@ void CPlayerMove::FinishMove( CBasePlayer *player, CUserCmd *ucmd, CMoveData *mo
 	contract_assert( move->m_flConstraintWidth == player->m_flConstraintWidth );
 	contract_assert( move->m_flConstraintSpeedFactor == player->m_flConstraintSpeedFactor );
 	contract_assert( move->m_bConstraintPastRadius == player->m_bConstraintPastRadius );
+
+	CCSPlayer *pPlayer = ToCSPlayer( player );
+
+	// Reset these... they get reset each frame.
+	pPlayer->m_bInBombZone = false;
+	pPlayer->m_bInBombZoneTrigger = false;
+	pPlayer->m_bInBuyZone = false;
+	pPlayer->m_bInHostageRescueZone = false;
+	pPlayer->m_bInNoDefuseArea = false;
 }
 
 //-----------------------------------------------------------------------------
@@ -536,7 +564,7 @@ static constexpr auto COSINE_20F = 0.93969f;
 static constexpr auto SINE_20F = 0.34202f;
 
 static CLagCompensationManager g_LagCompensationManager( "CLagCompensationManager" );
-ILagCompensationManager *lagcompensation = &g_LagCompensationManager;
+CLagCompensationManager *lagcompensation = &g_LagCompensationManager;
 
 //
 // Try to take the player from his current origin to vWantedPos.
@@ -621,7 +649,7 @@ void CLagCompensationManager::RemoveAdditionalEntity( CBaseEntity *pEntity )
 //-----------------------------------------------------------------------------
 // Purpose: Called once per frame after all entities have had a chance to think
 //-----------------------------------------------------------------------------
-void CLagCompensationManager::FrameUpdatePostEntityThink()
+void CLagCompensationManager::FrameUpdatePostEntityThink_Impl()
 {
 	if ( (gpGlobals->maxClients <= 1) || !sv_unlag.GetBool() )
 	{
@@ -727,7 +755,7 @@ void CLagCompensationManager::StartLagCompensation( CBasePlayer *player, LagComp
 	float correct = 0.0f;
 
 	// Get true latency
-	INetChannelInfo *nci = engine->GetPlayerNetInfo( player->entindex() ); 
+	INetChannel *nci = engine->GetPlayerNetInfo( player->entindex() ); 
 	if ( nci )
 	{
 		// add network latency
@@ -1338,6 +1366,7 @@ LagRecord::LagRecord( const LagRecord& src)
 CLagCompensationManager::CLagCompensationManager( char const *name) : 
 		CAutoGameSystemPerFrame( name )
 {
+	m_kind = GameSystemKindIds::kind_of< CLagCompensationManager >;
 	m_bNeedToRestore = false;
 	m_weaponRange = 0.0f;
 	m_isCurrentlyDoingCompensation = false;
@@ -1481,6 +1510,7 @@ inline bool IsPlayerIndexValid( int nPlayerIndex )
 //---------------------------------------------------------------------------
 CPlayerVoiceListener::CPlayerVoiceListener( void )
 {
+	m_kind = GameSystemKindIds::kind_of< CPlayerVoiceListener >;
 	InitData();
 }
 
@@ -1657,7 +1687,7 @@ void CPlayerVoiceListener::InitData( void )
 //---------------------------------------------------------------------------
 // Purpose:
 //---------------------------------------------------------------------------
-void CPlayerVoiceListener::LevelInitPreEntity( void )
+void CPlayerVoiceListener::LevelInitPreEntity_Impl( void )
 {
 	InitData();
 }
@@ -1665,7 +1695,7 @@ void CPlayerVoiceListener::LevelInitPreEntity( void )
 //---------------------------------------------------------------------------
 // Purpose:
 //---------------------------------------------------------------------------
-void CPlayerVoiceListener::LevelShutdownPreEntity( void )
+void CPlayerVoiceListener::LevelShutdownPreEntity_Impl( void )
 {
 	InitData();
 }
@@ -1673,3 +1703,4 @@ void CPlayerVoiceListener::LevelShutdownPreEntity( void )
 // Singleton
 CPlayerVoiceListener g_PlayerVoiceListener;
 CPlayerVoiceListener &PlayerVoiceListener( void ) { return g_PlayerVoiceListener; }
+

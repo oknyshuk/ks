@@ -9,12 +9,13 @@ module;
 #include "../../reflect_recvtable.h"
 module ks.client;
 
+
+import :entity_kinds;
 import ks.core.vprof;
 import ks.math.compressed_vector;
 import ks.math.mathlib;
 import ks.math.vector;
 import ks.platform;
-import ks.simd;
 import ks.tier1.convar;
 import ks.tier1.exprevaluator;
 import ks.tier1.iconvar;
@@ -22,17 +23,35 @@ import ks.tier1.createinterface;
 import ks.tier1.interfaces;
 import ks.tier1.reflect_wirevar;
 import ks.tier1.registry;
-import :props;
-import :baseanimatedtextureproxy;
-import :iinput;
-import :sharedvar;
-import :util;
-import :particlemgr;
+import :animating;
+import :brush;
+import :clientmode;
+import :combat_character;
+import :core_types;
+import :cstrike15.gamerules;
+import :cstrike15.hud;
+import :cstrike15.player;
+import :cstrike15.stats;
+import :cstrike15.weapons;
+import :effects;
+import :entity;
+import :entity_core;
+import :entity_handle;
+import :entity_list;
+import :env_lighting;
+import :flex;
+import :game_system;
+import :gamerules;
+import :hud_core;
+import :particles;
+import :player;
+import :reflect_fields;
+import :render;
+import :shared_defs;
+import :vscript_glue;
+import :weapon_info;
 import :cstrike15.Effects.clientinferno;
-import :cstrike15.cs_player;
 import :precache;
-import :noopanimcontroller;
-import :baseentity;
 import :achievements_and_stats_interface;
 import ks.game.gamemovement;
 
@@ -45,7 +64,7 @@ using namespace ::ks::reflect;
 // Render client-side Inferno effects
 // Author: Michael Booth, February 2005
 
-PRECACHE_REGISTER_BEGIN( GLOBAL, InfernoMaterials )
+PRECACHE_REGISTER_BEGIN( CLIENTGLOBAL, InfernoMaterials )
 	PRECACHE( MATERIAL, "sprites/white" )
 PRECACHE_REGISTER_END()
 
@@ -70,7 +89,7 @@ CInferno::CInferno()
 }
 
 //-----------------------------------------------------------------------------------------------
-CInferno::~CInferno()
+CInferno::~CInferno() noexcept
 {
 	if ( m_burnParticleEffect.IsValid() )
 	{
@@ -79,9 +98,9 @@ CInferno::~CInferno()
 }
 
 //-----------------------------------------------------------------------------------------------
-void CInferno::Spawn( void )
+void CInferno::Spawn_Impl( void )
 {
-	BaseClass::Spawn();
+	BaseClass::Spawn_Impl();
 
 	m_fireCount = 0;
 	m_lastFireCount = 0;
@@ -99,7 +118,7 @@ void CInferno::Spawn( void )
 /**
  * Monitor changes and recompute render bounds
  */
-void CInferno::ClientThink()
+void CInferno::ClientThink_Impl()
 {
 	CVProfScope _( "CInferno::ClientThink", 0, "Magic", false, BUDGETFLAG_OTHER );
 
@@ -159,7 +178,7 @@ void CInferno::ClientThink()
 }
 
 //--------------------------------------------------------------------------------------------------------
-void CInferno::OnNewParticleEffect( const char *pszParticleName, CNewParticleEffect *pNewParticleEffect )
+void CInferno::OnNewParticleEffect_Impl( const char *pszParticleName, CNewParticleEffect *pNewParticleEffect )
 {
 	if ( FStrEq( pszParticleName, GetParticleEffectName() ) )
 	{
@@ -168,7 +187,7 @@ void CInferno::OnNewParticleEffect( const char *pszParticleName, CNewParticleEff
 }
 
 //--------------------------------------------------------------------------------------------------------
-void CInferno::OnParticleEffectDeleted( CNewParticleEffect *pParticleEffect )
+void CInferno::OnParticleEffectDeleted_Impl( CNewParticleEffect *pParticleEffect )
 {
 	if ( m_burnParticleEffect == pParticleEffect )
 	{
@@ -262,7 +281,7 @@ void CInferno::UpdateParticles( void )
 }
 
 //-----------------------------------------------------------------------------------------------
-void CInferno::GetRenderBounds( Vector& mins, Vector& maxs )
+void CInferno::GetRenderBounds_Impl( Vector& mins, Vector& maxs )
 {
 	if (m_drawableCount)
 	{
@@ -280,7 +299,7 @@ void CInferno::GetRenderBounds( Vector& mins, Vector& maxs )
 /**
  * Returns the bounds as an AABB in worldspace
  */
-void CInferno::GetRenderBoundsWorldspace( Vector& mins, Vector& maxs )
+void CInferno::GetRenderBoundsWorldspace_Impl( Vector& mins, Vector& maxs )
 {
 	if (m_drawableCount)
 	{
@@ -465,7 +484,7 @@ void CInferno::SynchronizeDrawables( void )
 }
 
 //-----------------------------------------------------------------------------------------------
-int CInferno::DrawModel( int flags, const RenderableInstance_t &instance )
+int CInferno::DrawModel_Impl( int flags, const RenderableInstance_t &instance )
 {
 	CVProfScope _( "CInferno::DrawModel", 0, "DeadRun", false, BUDGETFLAG_OTHER );
 
@@ -628,3 +647,9 @@ void CInferno::DrawFire( CInferno::Drawable *fire, IMesh *mesh )
 }
 
 IMPLEMENT_REFLECT_CLIENTCLASS( CFireCrackerBlast, DT_FireCrackerBlast, CFireCrackerBlast )
+
+// the former virtuals of CInferno, dispatched over the entity kinds (entity_kinds.cppm)
+auto CInferno::GetParticleEffectName(  ) -> const char*
+{
+	return EntityKinds::dispatch< ^^CInferno::GetParticleEffectName_Impl >( this, m_kind );
+}

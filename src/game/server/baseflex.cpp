@@ -2,7 +2,6 @@
 // Copyright (c) 1996-2005 Valve Corporation
 
 module;
-#include <math.h>
 #include "choreoactor.h"
 #include "choreoscene.h"
 #include "eiface.h"
@@ -15,14 +14,10 @@ module;
 #include "vphysics_interface.h"
 #include "vscript/ivscript.h"
 #include "ai_criteria.h"
-#include "entity_dispatch.h"
-#include "entity_dispatch_list.h"
-#include "entity_kinds_dump.h"
 #include "reflect_datamap.h"
 #include "reflect_sendtable.h"
 #include "util.h"
 #include "vscript_game.h"
-#include "vscript_shared.h"
 #include "reflect_annotations.h"
 #include "predictable_entity.h"
 #include "shake.h"
@@ -38,6 +33,7 @@ module;
 module ks.server;
 
 import std;
+import std.compat;
 import ks.core.basetypes;
 import ks.core.dbg;
 import ks.core.platform;
@@ -49,7 +45,6 @@ import ks.math.mathlib;
 import ks.math.ssemath;
 import ks.math.vector;
 import ks.platform;
-import ks.simd;
 import ks.tier1.convar;
 import ks.tier1.exprevaluator;
 import ks.tier1.iconvar;
@@ -60,19 +55,37 @@ import ks.tier1.reflect_wirevar;
 import ks.tier1.registry;
 import ks.tier1.strtools;
 import ks.tier1.vector_ops;
-import :fish;
-import :baseentity;
-import ks.game.ai_activity;
+import :shared_defs;
+import :game_system;
+import :entity_handle;
+import :entity_io;
+import :physics;
+import :animating;
+import :flex;
+import :combat_character;
+import :breakable;
+import :brush;
+import :env;
+import :effects;
+import :tempent;
+import :logic;
 import :player;
-import :vscript;
+import :gamerules;
+import :nav;
+import :vscript_glue;
+import :reflect_fields;
+import :entity;
+import ks.game.ai_activity;
+import :entity_list;
+import :sound;
+import :weapon_info;
+import :props;
+import :triggers;
 import :sharedvar;
-import :nav_4;
-import :entity_dispatch;
-import :entity_kind;
-import :entity_2;
+import :phys_objects;
 import ks.game.shareddefs;
 import :cstrike15.bot.bot;
-import :entityutil;
+import :functors;
 import ks.game.gamemovement;
 import ks.game.mapentities_shared;
 import ks.game.tempentity;
@@ -82,12 +95,17 @@ import ks.core.scratcharena;
 import ks.game.in_buttons;
 import ks.math.transform;
 import ks.math.vector2d;
-import :cstrike15.cs_player;
-import :cstrike15.cs_playeranimstate;
+import :cstrike15.weapons;
+import :cstrike15.gamerules;
+import :cstrike15.nav;
+import :cstrike15.player;
+import :cstrike15.stats;
 import :cstrike15.bot.cs_bot;
-import :cstrike15.cs_player_2;
 import :cstrike15.hostage.cs_simple_hostage;
 import :econ.econ_item_schema_minimal;
+import :entity_kinds;
+import :baseflex_ents;
+import :gamesystem_kinds;
 
 class CBaseAnimating;
 class CBaseEntity;
@@ -131,10 +149,12 @@ IMPLEMENT_REFLECT_SERVERCLASS( CBaseFlex, DT_BaseFlex )
 
 IMPLEMENT_REFLECT_DATAMAP( CBaseFlex )
 
-BEGIN_ENT_SCRIPTDESC( CBaseFlex, CBaseAnimating, "Animated characters who have vertex flex capability." )
+BEGIN_SCRIPTDESC( CBaseFlex, CBaseAnimating, "Animated characters who have vertex flex capability." )
 	DEFINE_SCRIPTFUNC_NAMED( ScriptGetOldestScene, "GetCurrentScene", "Returns the instance of the oldest active scene entity (if any)." )
 	DEFINE_SCRIPTFUNC_NAMED( ScriptGetSceneByIndex, "GetSceneByIndex", "Returns the instance of the scene entity at the specified index." )
 END_SCRIPTDESC();
+
+ScriptClassDesc_t *CBaseFlex::GetScriptDesc_Impl() { return ::GetScriptDesc( this ); }
 
 LINK_ENTITY_TO_CLASS( funCBaseFlex, CBaseFlex ); // meaningless independant class!!
 
@@ -858,7 +878,7 @@ bool CBaseFlex::CheckSceneEventCompletion( CSceneEventInfo *info, float currentt
 //-----------------------------------------------------------------------------
 // Purpose: Default implementation
 //-----------------------------------------------------------------------------
-void CBaseFlex::ProcessSceneEvents( void )
+void CBaseFlex::ProcessSceneEvents_Impl( void )
 {
 	CVProfScope _( "CBaseFlex::ProcessSceneEvents", 1, VPROF_BUDGETGROUP_OTHER_UNACCOUNTED, false, 0 );
 	// slowly decay to netural expression
@@ -901,163 +921,6 @@ void CBaseFlex::ProcessSceneEvents( void )
 	m_bUpdateLayerPriorities = false;
 }
 
-class CFlexSceneFileManager : CAutoGameSystem
-{
-public:
-
-	CFlexSceneFileManager( char const *name ) : CAutoGameSystem( name )
-	{
-	}
-
-	virtual bool InitRecursive( const char *pFolder )
-	{
-		if ( pFolder == nullptr )
-		{
-			pFolder = "expressions";
-
-		}
-
-		char directory[ MAX_PATH ];
-		V_snprintf( directory, sizeof( directory ), "%s/*.*", pFolder );
-
-		FileFindHandle_t fh;
-		const char *fn;
-
-		for (fn = g_pFullFileSystem->FindFirst( directory, &fh ); fn; fn = g_pFullFileSystem->FindNext( fh ) )
-		{
-			if ( !stricmp( fn, ".") || !stricmp( fn, "..") )
-			{
-				continue;
-			}
-
-			if ( g_pFullFileSystem->FindIsDirectory( fh ) )
-			{
-				char folderpath[MAX_PATH];
-				V_snprintf( folderpath, sizeof( folderpath ), "%s/%s", pFolder, fn );
-
-				InitRecursive( folderpath );
-				continue;
-			}
-
-			const char *pExt = V_GetFileExtension( fn );
-			if ( pExt && V_stricmp( pExt, "vfe" ) )
-			{
-				continue;
-			}
-
-			char fullFileName[MAX_PATH];
-			V_snprintf( fullFileName, sizeof(fullFileName), "%s/%s", pFolder, fn );
-
-			// strip default folder and extension
-			int index = V_strlen( "expressions/" );
-			char vfeName[ MAX_PATH ];
-			V_StripExtension( &fullFileName[index], vfeName, sizeof( vfeName ) );
-			V_FixSlashes( vfeName );
-
-			FindSceneFile( nullptr, vfeName, true );
-		}
-		return true;
-	}
-
-	virtual bool Init()
-	{
-		// Trakcer 16692:  Preload these at startup to avoid hitch first time we try to load them during actual gameplay
-		FindSceneFile( nullptr, "phonemes", true );
-		FindSceneFile( nullptr, "phonemes_weak", true );
-		FindSceneFile( nullptr, "phonemes_strong", true );
-
-		InitRecursive( nullptr );
-		return true;
-	}
-
-	// Tracker 14992:  We used to load 18K of .vfes for every CBaseFlex who lipsynced, but now we only load those files once globally.
-	// Note, we could wipe these between levels, but they don't ever load more than the weak/normal/strong phoneme classes that I can tell
-	//  so I'll just leave them loaded forever for now
-	virtual void Shutdown()
-	{
-		DeleteSceneFiles();
-	}
-
-	//-----------------------------------------------------------------------------
-	// Purpose: Sets up translations
-	// Input  : *instance -
-	//			*pSettinghdr -
-	// Output : 	void
-	//-----------------------------------------------------------------------------
-	void EnsureTranslations( CBaseFlex *instance, const flexsettinghdr_t *pSettinghdr )
-	{
-		// The only time instance is NULL is in Init() above, where we're just loading the .vfe files off of the hard disk.
-		if ( instance )
-		{
-			instance->EnsureTranslations( pSettinghdr );
-		}
-	}
-
-	const void *FindSceneFile( CBaseFlex *instance, const char *filename, bool allowBlockingIO )
-	{
-		char szFilename[MAX_PATH];
-		V_strcpy( szFilename, filename );
-
-		V_FixSlashes( szFilename );
-
-		// See if it's already loaded
-		int i;
-		for ( i = 0; i < std::ssize( m_FileList ); i++ )
-		{
-			CFlexSceneFile *file = m_FileList[ i ];
-			if ( file && !V_stricmp( file->filename, szFilename ) )
-			{
-				// Make sure translations (local to global flex controller) are set up for this instance
-				EnsureTranslations( instance, ( const flexsettinghdr_t * )file->buffer );
-				return file->buffer;
-			}
-		}
-
-		if ( !allowBlockingIO )
-		{
-			return nullptr;
-		}
-
-		// Load file into memory
-		void *buffer = nullptr;
-		int len = filesystem->ReadFileEx( UTIL_VarArgs( "expressions/%s.vfe", szFilename ), "GAME", &buffer, false, true );
-
-		if ( !len )
-			return nullptr;
-
-		// Create scene entry
-		CFlexSceneFile *pfile = new CFlexSceneFile;
-		// Remember filename
-		V_strncpy( pfile->filename, szFilename, sizeof( pfile->filename ) );
-		// Remember data pointer
-		pfile->buffer = buffer;
-		// Add to list
-		m_FileList.push_back( pfile );
-
-		// Swap the entire file
-
-		// Fill in translation table
-		EnsureTranslations( instance, ( const flexsettinghdr_t * )pfile->buffer );
-
-		// Return data
-		return pfile->buffer;
-	}
-
-private:
-
-	void DeleteSceneFiles()
-	{
-		while ( !m_FileList.empty() )
-		{
-			CFlexSceneFile *file = m_FileList[ 0 ];
-			m_FileList.erase( m_FileList.begin() + 0 );
-			filesystem->FreeOptimalReadBuffer( file->buffer );
-			delete file;
-		}
-	}
-
-	std::vector< CFlexSceneFile * > m_FileList;
-};
 
 // Singleton manager
 CFlexSceneFileManager g_FlexSceneFileManager( "CFlexSceneFileManager" );
@@ -2218,7 +2081,7 @@ void CFlexCycler::Think_Impl( void )
 	// AddSceneSceneEvents();
 }
 
-void CFlexCycler::ProcessSceneEvents( void )
+void CFlexCycler::ProcessSceneEvents_Impl( void )
 {
 	// Don't do anything since we handle facial stuff in Think()
 }
@@ -2257,8 +2120,6 @@ float CBaseFlex::GetFlexWeight( char *szName )
 	return GetFlexWeight( FindFlexController( szName ) );
 }
 
-KS_ENTITY_ABSTRACT_KIND( CFlexCycler )
-
 class CBaseCombatCharacter;
 class CBaseEntity;
 class CBaseGrenade;
@@ -2289,7 +2150,7 @@ static constexpr auto SF_DETONATE = 0x0001;
 static constexpr auto MAX_WATER_SURFACE_DISTANCE = 512;
 
 // UNDONE: temporary scorching for PreAlpha - find a less sleazy permenant solution.
-void CBaseGrenade::Explode( trace_t *pTrace, int bitsDamageType )
+void CBaseGrenade::Explode_Impl( trace_t *pTrace, int bitsDamageType )
 {
 	
 	SetModelName( NULL_STRING );//invisible
@@ -2461,7 +2322,7 @@ void CBaseGrenade::PreDetonate( void )
 	SetNextThink( gpGlobals->curtime + 1.5 );
 }
 
-void CBaseGrenade::Detonate( void )
+void CBaseGrenade::Detonate_Impl( void )
 {
 	trace_t		tr;
 	Vector		vecSpot;// trace starts here!
@@ -2615,7 +2476,7 @@ void CBaseGrenade::SlideTouch( CBaseEntity *pOther )
 	}
 }
 
-void CBaseGrenade ::BounceSound( void )
+void CBaseGrenade::BounceSound_Impl( void )
 {
 	// Doesn't need to do anything anymore! Physics makes the sound.
 }
@@ -2700,6 +2561,7 @@ CBaseGrenade::~CBaseGrenade(void)
 // Output :
 //-----------------------------------------------------------------------------
 CBaseGrenade::CBaseGrenade(void)
+	: m_sentByDerived( this )
 {
 	m_hThrower			= nullptr;
 	m_hOriginalThrower	= nullptr;
@@ -2711,7 +2573,7 @@ CBaseGrenade::CBaseGrenade(void)
 	SetSimulatedEveryTick( true );
 };
 
-class CAI_Expresser;
+class CMultiplayer_Expresser;
 class CBaseMultiplayerPlayer;
 class CBasePlayer;
 
@@ -2739,13 +2601,15 @@ CBaseMultiplayerPlayer::~CBaseMultiplayerPlayer()
 	delete m_pExpresser;
 }
 
-BEGIN_ENT_SCRIPTDESC( CBaseMultiplayerPlayer, CBasePlayer, "Player" )
+BEGIN_SCRIPTDESC( CBaseMultiplayerPlayer, CBasePlayer, "Player" )
 END_SCRIPTDESC();
+
+ScriptClassDesc_t *CBaseMultiplayerPlayer::GetScriptDesc_Impl() { return ::GetScriptDesc( this ); }
 
 //-----------------------------------------------------------------------------
 // Purpose:
 //-----------------------------------------------------------------------------
-CAI_Expresser *CBaseMultiplayerPlayer::CreateExpresser( void )
+CMultiplayer_Expresser *CBaseMultiplayerPlayer::CreateExpresser( void )
 {
 	m_pExpresser = new CMultiplayer_Expresser(this);
 	if ( !m_pExpresser)
@@ -2809,7 +2673,7 @@ bool CBaseMultiplayerPlayer::SpeakConceptIfAllowed( int iConcept, const char *mo
 //-----------------------------------------------------------------------------
 // Purpose:
 //-----------------------------------------------------------------------------
-bool CBaseMultiplayerPlayer::CanHearAndReadChatFrom( CBasePlayer *pPlayer )
+bool CBaseMultiplayerPlayer::CanHearAndReadChatFrom_Impl( CBasePlayer *pPlayer )
 {
 	// can always hear the console unless we're ignoring every chat
 	if ( !pPlayer )
@@ -2830,7 +2694,7 @@ bool CBaseMultiplayerPlayer::CanHearAndReadChatFrom( CBasePlayer *pPlayer )
 	return true;
 }
 
-bool CBaseMultiplayerPlayer::ClientCommand( const CCommand &args )
+bool CBaseMultiplayerPlayer::ClientCommand_Impl( const CCommand &args )
 {
 	const char *pcmd = args[0];
 
@@ -2857,7 +2721,7 @@ bool CBaseMultiplayerPlayer::ClientCommand( const CCommand &args )
 		return true;
 	}
 
-	return BaseClass::ClientCommand( args );
+	return BaseClass::ClientCommand_Impl( args );
 }
 
 bool CBaseMultiplayerPlayer::ShouldShowVoiceSubtitleToEnemy( void )
@@ -2890,13 +2754,13 @@ void CBaseMultiplayerPlayer::Spawn_Impl( void )
 	BaseClass::Spawn_Impl();
 }
 
-void CBaseMultiplayerPlayer::AwardAchievement( int iAchievement, int iCount )
+void CBaseMultiplayerPlayer::AwardAchievement_Impl( int iAchievement, int iCount )
 {
 	contract_assert( iAchievement >= 0 && iAchievement < 0xFFFF );		// must fit in short
 
 	CSingleUserRecipientFilter filter( this );
 
-	int userID = GetPlayerInfo()->GetUserID();
+	int userID = engine->GetPlayerUserId( edict() );
 
 	ks::net::CCSUsrMsg_AchievementEvent msg;
 	msg.achievement = iAchievement;
@@ -3060,10 +2924,6 @@ void CBaseParticleEntity::SetLifetime(float lifetime)
 		SetNextThink( gpGlobals->curtime + lifetime );
 }
 
-KS_ENTITY_ABSTRACT_KIND( CBaseMultiplayerPlayer )
-
-KS_ENTITY_ABSTRACT_KIND( CBaseParticleEntity )
-
 class CBaseCombatWeapon;
 class CBaseEntity;
 class CBasePlayer;
@@ -3139,7 +2999,7 @@ float CBasePlayer::GetTimeBase( void ) const
 	return m_nTickBase * TICK_INTERVAL;
 }
 
-float CBasePlayer::GetPlayerMaxSpeed()
+float CBasePlayer::GetPlayerMaxSpeed_Impl()
 {
 	// player max speed is the lower limit of m_flMaxSpeed and sv_maxspeed
 	float fMaxSpeed = sv_maxspeed.GetFloat();
@@ -3191,7 +3051,7 @@ void CBasePlayer::ItemPreFrame()
 // Purpose: Called every usercmd by the player PostThink
 //-----------------------------------------------------------------------------
 extern ConVar sv_infinite_ammo;
-void CBasePlayer::ItemPostFrame()
+void CBasePlayer::ItemPostFrame_Impl()
 {
 	CVProfScope _( "CBasePlayer::ItemPostFrame", 1, VPROF_BUDGETGROUP_OTHER_UNACCOUNTED, false, 0 );
 
@@ -3399,7 +3259,7 @@ surfacedata_t *CBasePlayer::GetLadderSurface( const Vector &origin )
 	return physprops->GetSurfaceData( physprops->GetSurfaceIndex( "ladder" ) );
 }
 
-void CBasePlayer::UpdateStepSound( surfacedata_t *psurface, const Vector &vecOrigin, const Vector &vecVelocity )
+void CBasePlayer::UpdateStepSound_Impl( surfacedata_t *psurface, const Vector &vecOrigin, const Vector &vecVelocity )
 {
 	bool bWalking;
 	float fvol;
@@ -3553,7 +3413,7 @@ ConVar sv_max_distance_transmit_footsteps( side_registry(), "sv_max_distance_tra
 //			force - force sound to play
 //-----------------------------------------------------------------------------
 extern ISoundEmitterSystemBase *soundemitterbase;
-void CBasePlayer::PlayStepSound( Vector &vecOrigin, surfacedata_t *psurface, float fvol, bool bForce )
+void CBasePlayer::PlayStepSound_Impl( Vector &vecOrigin, surfacedata_t *psurface, float fvol, bool bForce )
 {
 	ks::ScratchArena<> scratch;
 	if ( gpGlobals->maxClients > 1 && !sv_footsteps.GetFloat() )
@@ -3639,7 +3499,7 @@ void CBasePlayer::PlayStepSound( Vector &vecOrigin, surfacedata_t *psurface, flo
 		IHandleEntity* entity = gEntList.LookupEntityByNetworkIndex( entIndex );
 		if ( entity )
 		{
-			CBasePlayer* player = dynamic_cast<CBasePlayer*>( gEntList.GetBaseEntity( entity->GetRefEHandle() ) );
+			CBasePlayer* player = entity_cast<CBasePlayer>( gEntList.GetBaseEntity( entity->GetRefEHandle() ) );
 			if ( player != nullptr )
 			{
 				float dist = vecOrigin.DistTo( player->EyePosition() );
@@ -3671,7 +3531,7 @@ void CBasePlayer::PlayStepSound( Vector &vecOrigin, surfacedata_t *psurface, flo
 	EmitSound( filter, entindex(), ep );
 
 	// Step Suit
-	if (CCSPlayer *pThisCsPlayer = dynamic_cast<CCSPlayer *>(this))
+	if (CCSPlayer *pThisCsPlayer = entity_cast<CCSPlayer>(this))
 	{
 		if (pThisCsPlayer->IsBot() && pThisCsPlayer->HasHeavyArmor())
 		{
@@ -3768,12 +3628,12 @@ void CBasePlayer::SetStepSoundTime( stepsoundtimes_t iStepSoundTime, bool bWalki
 	}
 }
 
-Vector CBasePlayer::Weapon_ShootPosition( )
+Vector CBasePlayer::Weapon_ShootPosition_Impl( )
 {
 	return EyePosition();
 }
 
-bool CBasePlayer::Weapon_CanUse( CBaseCombatWeapon *pWeapon )
+bool CBasePlayer::Weapon_CanUse_Impl( CBaseCombatWeapon *pWeapon )
 {
 	return true;
 }
@@ -3794,7 +3654,7 @@ void CBasePlayer::Weapon_SetLast( CBaseCombatWeapon *pWeapon )
 //-----------------------------------------------------------------------------
 // Purpose: Override to clear dropped weapon from the hud
 //-----------------------------------------------------------------------------
-void CBasePlayer::Weapon_Drop( CBaseCombatWeapon *pWeapon, const Vector *pvecTarget /* = NULL */, const Vector *pVelocity /* = NULL */ )
+void CBasePlayer::Weapon_Drop_Impl( CBaseCombatWeapon *pWeapon, const Vector *pvecTarget /* = NULL */, const Vector *pVelocity /* = NULL */ )
 {
 	bool bWasActiveWeapon = false;
 	if ( pWeapon == GetActiveWeapon() )
@@ -3809,7 +3669,7 @@ void CBasePlayer::Weapon_Drop( CBaseCombatWeapon *pWeapon, const Vector *pvecTar
 			pWeapon->SendWeaponAnim( ACT_VM_IDLE );
 		}
 	}
-	BaseClass::Weapon_Drop( pWeapon, pvecTarget, pVelocity );
+	BaseClass::Weapon_Drop_Impl( pWeapon, pvecTarget, pVelocity );
 
 	if ( bWasActiveWeapon )
 	{
@@ -3829,11 +3689,11 @@ void CBasePlayer::Weapon_Drop( CBaseCombatWeapon *pWeapon, const Vector *pvecTar
 // Input  :
 // Output :
 //-----------------------------------------------------------------------------
-bool CBasePlayer::Weapon_Switch( CBaseCombatWeapon *pWeapon, int viewmodelindex /*=0*/ ) 
+bool CBasePlayer::Weapon_Switch_Impl( CBaseCombatWeapon *pWeapon, int viewmodelindex /*=0*/ ) 
 {
 	CBaseCombatWeapon *pLastWeapon = GetActiveWeapon();
 
-	if ( BaseClass::Weapon_Switch( pWeapon, viewmodelindex ))
+	if ( BaseClass::Weapon_Switch_Impl( pWeapon, viewmodelindex ))
 	{
 		if ( pLastWeapon && Weapon_ShouldSetLast( pLastWeapon, GetActiveWeapon() ) )
 		{
@@ -4039,7 +3899,7 @@ float IntervalDistance( float x, float x0, float x1 )
 	return 0;
 }
 
-CBaseEntity *CBasePlayer::FindUseEntity()
+CBaseEntity *CBasePlayer::FindUseEntity_Impl()
 {
 	Vector forward, up;
 	// NOTE: This doesn't handle the case when the player is in a vehicle.
@@ -4098,7 +3958,7 @@ CBaseEntity *CBasePlayer::FindUseEntity()
 			float centerZ = CollisionProp()->WorldSpaceCenter().z;
 			delta.z = IntervalDistance( tr.endpos.z, centerZ + CollisionProp()->OBBMins().z, centerZ + CollisionProp()->OBBMaxs().z );
 			float dist = delta.Length();
-			CCSPlayer *pPlayer = dynamic_cast<CCSPlayer*>( pObject );
+			CCSPlayer *pPlayer = entity_cast<CCSPlayer>( pObject );
 			if ( (pPlayer && pPlayer->IsBot() && dist < PLAYER_USE_BOT_RADIUS) || dist < PLAYER_USE_RADIUS )
 			{
 
@@ -4159,7 +4019,7 @@ CBaseEntity *CBasePlayer::FindUseEntity()
 
 		float fMinimumDot = pObject->GetUseLookAtAngle();
 
-		CWeaponCSBase *pWeapon = dynamic_cast<CWeaponCSBase*>( pObject );
+		CWeaponCSBase *pWeapon = entity_cast<CWeaponCSBase>( pObject );
 		CSWeaponType nWepType = WEAPONTYPE_UNKNOWN;
 		if ( pWeapon )
 		{
@@ -4326,7 +4186,7 @@ void CBasePlayer::PlayerUse ( void )
 	if ( m_afButtonPressed & IN_USE ) 
 	{
 		CCSPlayer* pPlayer = ToCSPlayer( this );
-		CWeaponCSBase *pWeapon = dynamic_cast<CWeaponCSBase*>( pUseEntity );
+		CWeaponCSBase *pWeapon = entity_cast<CWeaponCSBase>( pUseEntity );
 		CSWeaponType nWepType = WEAPONTYPE_UNKNOWN;
 		if ( pWeapon )
 			nWepType = pWeapon->GetWeaponType();
@@ -4387,7 +4247,7 @@ void CBasePlayer::PlayerUse ( void )
 				for ( int i = 0; i < pPlayer->WeaponCount(); i++ )
 				{
 					CBaseCombatWeapon* pWeaponBase = pPlayer->GetWeapon(i);
-					CWeaponCSBase* pWeapon = dynamic_cast< CWeaponCSBase* > ( pWeaponBase );
+					CWeaponCSBase* pWeapon = entity_cast<CWeaponCSBase>( pWeaponBase );
 
 					if ( pWeapon == nullptr )
 					{
@@ -4745,7 +4605,7 @@ void CBasePlayer::CalcViewBob( Vector& eyeOrigin )
 {
 }
 
-void CBasePlayer::DoMuzzleFlash()
+void CBasePlayer::DoMuzzleFlash_Impl()
 {
 	for ( int i = 0; i < MAX_VIEWMODELS; i++ )
 	{
@@ -4756,7 +4616,7 @@ void CBasePlayer::DoMuzzleFlash()
 		vm->DoMuzzleFlash();
 	}
 
-	BaseClass::DoMuzzleFlash();
+	BaseClass::DoMuzzleFlash_Impl();
 }
 
 float CBasePlayer::GetFOVDistanceAdjustFactor()
@@ -5684,4 +5544,10 @@ autoaim_params_t::autoaim_params_t()
 	m_bOnTargetQueryOnly = false;
 }
 
-KS_ENTITY_ABSTRACT_KIND( CBasePlayer )
+
+CFlexSceneFileManager::~CFlexSceneFileManager() = default;
+
+CFlexSceneFileManager::CFlexSceneFileManager( char const *name) : CAutoGameSystem( name )
+{
+	m_kind = GameSystemKindIds::kind_of< CFlexSceneFileManager >;
+}

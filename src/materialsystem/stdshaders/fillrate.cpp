@@ -6,6 +6,7 @@
 #include "fillrate_vs20.inc"
 #include "fillrate_ps20.inc"
 #include "fillrate_ps20b.inc"
+#include "shader_classes.h"
 
 BEGIN_VS_SHADER_FLAGS( Fillrate, "Help for Fillrate", SHADER_NOT_EDITABLE )
 	

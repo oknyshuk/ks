@@ -3,10 +3,8 @@
 
 module;
 #include <stddef.h>
-#include <stdio.h>
-#include <stdlib.h>
-#include <string.h>
 #include "client_class.h"
+#include "entity_mixins.h"
 #include "dlight.h"
 #include "iclientalphaproperty.h"
 #include "icliententity.h"
@@ -28,7 +26,6 @@ module;
 #include "reflect_recvtable.h"
 #include "shareddefs.h"
 #include "vscript_game.h"
-#include "vscript_shared.h"
 #include "engine/IEngineTrace.h"
 #include "irecipientfilter.h"
 #include "networkvar.h"
@@ -38,8 +35,14 @@ module;
 #include "baseentity.h"
 #include "predictable_entity.h"
 module ks.client;
+import :particle_effect_kinds;
 
+import ks.tier1.closed_set;
+
+
+import :entity_kinds;
 import std;
+import std.compat;
 import ks.core.basetypes;
 import ks.core.dbg;
 import ks.core.memalloc;
@@ -58,7 +61,6 @@ import ks.math.transform;
 import ks.math.vector;
 import ks.math.vmatrix;
 import ks.platform;
-import ks.simd;
 import ks.tier1.bitbuf;
 import ks.tier1.convar;
 import ks.tier1.cvar;
@@ -74,20 +76,37 @@ import ks.tier1.slot_pool;
 import ks.tier1.strtools;
 import ks.tier1.vector_ops;
 import ks.vstdlib.callqueue;
-import :baseentity;
-import :props;
-import :iinput;
-import :baseanimatedtextureproxy;
-import :sharedvar;
-import :util;
-import :particlemgr;
-import :cstrike15.cs_player;
+import :animating;
+import :brush;
+import :clientmode;
+import :combat_character;
+import :core_types;
+import :cstrike15.gamerules;
+import :cstrike15.hud;
+import :cstrike15.player;
+import :cstrike15.stats;
+import :cstrike15.weapons;
+import :effects;
+import :entity;
+import :entity_core;
+import :entity_handle;
+import :entity_list;
+import :env_lighting;
+import :flex;
+import :game_system;
+import :gamerules;
+import :hud_core;
+import :particles;
+import :player;
+import :reflect_fields;
+import :render;
+import :shared_defs;
+import :vscript_glue;
+import :weapon_info;
 import :precache;
-import :noopanimcontroller;
 import ks.game.shareddefs;
 import :achievements_and_stats_interface;
 import :cstrike15.cs_player_shared;
-import :cstrike15.cs_shareddefs;
 import ks.game.gamemovement;
 import ks.game.mapentities_shared;
 import ks.core.platform;
@@ -95,7 +114,6 @@ import ks.game.entity_cast;
 import ks.tier1.exprevaluator;
 import ks.game.entitycore;
 
-class CClientAlphaProperty;
 class CNewParticleEffect;
 class CPredictionCopy;
 class CBaseAnimating;
@@ -196,31 +214,20 @@ static CBaseEntity *FindPreviouslyCreatedEntity( CPredictableId& testId )
 	return nullptr;
 }
 
-class IRecordingList
+class CRecordingList
 {
 public:
-	virtual ~IRecordingList() {};
-	virtual void	AddToList( ClientEntityHandle_t add ) = 0;
-	virtual void	RemoveFromList( ClientEntityHandle_t remove ) = 0;
+	void	AddToList( ClientEntityHandle_t add );
+	void	RemoveFromList( ClientEntityHandle_t remove );
 
-	virtual int		Count() = 0;
-	virtual IClientRenderable *Get( int index ) = 0;
-};
-
-class CRecordingList : public IRecordingList
-{
-public:
-	virtual void	AddToList( ClientEntityHandle_t add );
-	virtual void	RemoveFromList( ClientEntityHandle_t remove );
-
-	virtual int		Count();
+	int		Count();
 	IClientRenderable *Get( int index );
 private:
 	std::vector< ClientEntityHandle_t > m_Recording;
 };
 
 static CRecordingList g_RecordingList;
-IRecordingList *recordinglist = &g_RecordingList;
+CRecordingList *recordinglist = &g_RecordingList;
 
 //-----------------------------------------------------------------------------
 // Purpose: Add entity to list
@@ -282,7 +289,7 @@ CCurTimeScopeGuard::CCurTimeScopeGuard( float flNewCurTime, bool bOptionalCondit
 	}
 }
 
-CCurTimeScopeGuard::~CCurTimeScopeGuard()
+CCurTimeScopeGuard::~CCurTimeScopeGuard() noexcept
 {
 	if ( m_bActive )
 	{
@@ -557,13 +564,17 @@ void CBaseEntity::RecvProxyOldSpottedByMask( const CRecvProxyData *pData, void *
 
 IMPLEMENT_REFLECT_TABLE_IN( CBaseEntity, DT_AnimTimeMustBeFirst );
 
-BEGIN_ENT_SCRIPTDESC_ROOT( CBaseEntity, "Root class of all client-side entities" )
+BEGIN_SCRIPTDESC_ROOT( CBaseEntity, "Root class of all client-side entities" )
 	DEFINE_SCRIPTFUNC_NAMED( GetAbsOrigin, "GetOrigin", ""  )
 	DEFINE_SCRIPTFUNC_NAMED( ScriptGetForward, "GetForwardVector", "Get the forward vector of the entity"  )
 	DEFINE_SCRIPTFUNC_NAMED( ScriptGetLeft, "GetLeftVector", "Get the left vector of the entity"  )
 	DEFINE_SCRIPTFUNC_NAMED( ScriptGetUp, "GetUpVector", "Get the up vector of the entity"  )
 	DEFINE_SCRIPTFUNC( GetTeamNumber, "Gets this entity's team" )
 END_SCRIPTDESC();
+
+ScriptClassDesc_t *CBaseEntity::GetScriptDesc_Impl() { return ::GetScriptDesc( this ); }
+
+ScriptClassDesc_t *CBaseEntity::GetScriptDesc() { return EntityKinds::dispatch< ^^CBaseEntity::GetScriptDesc_Impl >( this, m_kind ); }
 
 IMPLEMENT_REFLECT_TABLE( CBaseEntity, DT_BaseEntity );
 
@@ -782,12 +793,12 @@ void CBaseEntity::Interp_SetupMappings( VarMapping_t *map )
 	for ( int i = 0; i < c; i++ )
 	{
 		VarMapEntry_t *e = &map->m_Entries[ i ];
-		IInterpolatedVar *watcher = e->watcher;
+		InterpolatedVar watcher = e->watcher;
 		void *data = e->data;
 		int type = e->type;
 
-		watcher->Setup( data, type );
-		watcher->SetInterpolationAmount( GetInterpolationAmount( watcher->GetType() ) ); 
+		watcher.Setup( data, type );
+		watcher.SetInterpolationAmount( GetInterpolationAmount( watcher.GetType() ) ); 
 	}
 }
 
@@ -802,13 +813,13 @@ void CBaseEntity::Interp_RestoreToLastNetworked( VarMapping_t *map, int flags )
 	for ( int i = 0; i < c; i++ )
 	{
 		VarMapEntry_t *e = &map->m_Entries[ i ];
-		IInterpolatedVar *watcher = e->watcher;
+		InterpolatedVar watcher = e->watcher;
 
-		int type = watcher->GetType();
+		int type = watcher.GetType();
 		if ( flags && !(type & flags) )
 			continue;
 
-		watcher->RestoreToLastNetworked();
+		watcher.RestoreToLastNetworked();
 	}
 
 	BaseInterpolatePart2( oldOrigin, oldAngles, 0 );
@@ -823,8 +834,8 @@ void CBaseEntity::Interp_UpdateInterpolationAmounts( VarMapping_t *map )
 	for ( int i = 0; i < c; i++ )
 	{
 		VarMapEntry_t *e = &map->m_Entries[ i ];
-		IInterpolatedVar *watcher = e->watcher;
-		watcher->SetInterpolationAmount( GetInterpolationAmount( watcher->GetType() ) ); 
+		InterpolatedVar watcher = e->watcher;
+		watcher.SetInterpolationAmount( GetInterpolationAmount( watcher.GetType() ) ); 
 	}
 }
 
@@ -859,10 +870,10 @@ int CBaseEntity::Interp_Interpolate( VarMapping_t *map, float currentTime )
 		if ( !e->m_bNeedsToInterpolate )
 			continue;
 			
-		IInterpolatedVar *watcher = e->watcher;
-		contract_assert( !( watcher->GetType() & EXCLUDE_AUTO_INTERPOLATE ) );
+		InterpolatedVar watcher = e->watcher;
+		contract_assert( !( watcher.GetType() & EXCLUDE_AUTO_INTERPOLATE ) );
 
-		if ( watcher->Interpolate( currentTime ) )
+		if ( watcher.Interpolate( currentTime ) )
 			e->m_bNeedsToInterpolate = false;
 		else
 			bNoMoreChanges = 0;
@@ -894,12 +905,681 @@ static constexpr CoreServices s_ClientCoreServices{
 	[]( const CEntityCore *p ) { return SideEntity( p )->GetCollisionGroup(); },
 	[]( const CEntityCore *p ) { return SideEntity( p )->GetTeamNumber(); },
 	[]( const CEntityCore *p ) { return SideEntity( p )->PhysicsSolidMaskForEntity(); },
+	[]( const CEntityCore *p ) -> const CBaseHandle & { return SideEntity( p )->IHandleEntity::GetRefEHandle(); },
 };
+
+// the former virtual methods of CBaseEntity, dispatched over the entity kinds (entity_kinds.cppm)
+datamap_t* CBaseEntity::GetDataDescMap(  )
+{
+	return EntityKinds::dispatch< ^^CBaseEntity::GetDataDescMap_Impl >( this, m_kind );
+}
+
+datamap_t* CBaseEntity::GetPredDescMap(  )
+{
+	return EntityKinds::dispatch< ^^CBaseEntity::GetPredDescMap_Impl >( this, m_kind );
+}
+
+ClientClass* CBaseEntity::GetClientClass(  )
+{
+	return EntityKinds::dispatch< ^^CBaseEntity::GetClientClass_Impl >( this, m_kind );
+}
+
+void CBaseEntity::MakeTracer( const Vector &vecTracerSrc, const trace_t &tr, int iTracerType )
+{
+	return EntityKinds::dispatch< ^^CBaseEntity::MakeTracer_Impl >( this, m_kind, vecTracerSrc, tr, iTracerType );
+}
+
+int CBaseEntity::BloodColor(  )
+{
+	return EntityKinds::dispatch< ^^CBaseEntity::BloodColor_Impl >( this, m_kind );
+}
+
+const char* CBaseEntity::GetTracerType(  )
+{
+	return EntityKinds::dispatch< ^^CBaseEntity::GetTracerType_Impl >( this, m_kind );
+}
+
+void CBaseEntity::Spawn(  )
+{
+	return EntityKinds::dispatch< ^^CBaseEntity::Spawn_Impl >( this, m_kind );
+}
+
+// Entities have no vtable; the interface subobjects must stay at the start of every entity.
+static_assert( !std::is_polymorphic_v< CBaseEntity > );
+
+void CBaseEntity::SpawnClientEntity(  )
+{
+	return EntityKinds::dispatch< ^^CBaseEntity::SpawnClientEntity_Impl >( this, m_kind );
+}
+
+void CBaseEntity::Precache(  )
+{
+	return EntityKinds::dispatch< ^^CBaseEntity::Precache_Impl >( this, m_kind );
+}
+
+void CBaseEntity::Activate(  )
+{
+	return EntityKinds::dispatch< ^^CBaseEntity::Activate_Impl >( this, m_kind );
+}
+
+bool CBaseEntity::KeyValue( const char *szKeyName, const char *szValue )
+{
+	return EntityKinds::dispatch_overload< ^^CBaseEntity, "KeyValue", bool( const char *, const char * ) >( this, m_kind, szKeyName, szValue );
+}
+
+bool CBaseEntity::KeyValue( const char *szKeyName, float flValue )
+{
+	return EntityKinds::dispatch_overload< ^^CBaseEntity, "KeyValue", bool( const char *, float ) >( this, m_kind, szKeyName, flValue );
+}
+
+bool CBaseEntity::KeyValue( const char *szKeyName, int nValue )
+{
+	return EntityKinds::dispatch_overload< ^^CBaseEntity, "KeyValue", bool( const char *, int ) >( this, m_kind, szKeyName, nValue );
+}
+
+bool CBaseEntity::KeyValue( const char *szKeyName, const Vector &vecValue )
+{
+	return EntityKinds::dispatch_overload< ^^CBaseEntity, "KeyValue", bool( const char *, const Vector & ) >( this, m_kind, szKeyName, vecValue );
+}
+
+bool CBaseEntity::Init( int entnum, int iSerialNum )
+{
+	return EntityKinds::dispatch< ^^CBaseEntity::Init_Impl >( this, m_kind, entnum, iSerialNum );
+}
+
+CBaseAnimating* CBaseEntity::GetBaseAnimating(  )
+{
+	return EntityKinds::dispatch< ^^CBaseEntity::GetBaseAnimating_Impl >( this, m_kind );
+}
+
+CBaseAnimatingOverlay * CBaseEntity::GetBaseAnimatingOverlay(  )
+{
+	return EntityKinds::dispatch< ^^CBaseEntity::GetBaseAnimatingOverlay_Impl >( this, m_kind );
+}
+
+Class_T CBaseEntity::Classify(  )
+{
+	return EntityKinds::dispatch< ^^CBaseEntity::Classify_Impl >( this, m_kind );
+}
+
+void CBaseEntity::ValidateModelIndex(  )
+{
+	return EntityKinds::dispatch< ^^CBaseEntity::ValidateModelIndex_Impl >( this, m_kind );
+}
+
+void CBaseEntity::OnSetDormant( bool bDormant )
+{
+	return EntityKinds::dispatch< ^^CBaseEntity::OnSetDormant_Impl >( this, m_kind, bDormant );
+}
+
+bool CBaseEntity::ShouldSavePhysics(  )
+{
+	return EntityKinds::dispatch< ^^CBaseEntity::ShouldSavePhysics_Impl >( this, m_kind );
+}
+
+void CBaseEntity::OnSave(  )
+{
+	return EntityKinds::dispatch< ^^CBaseEntity::OnSave_Impl >( this, m_kind );
+}
+
+void CBaseEntity::OnRestore(  )
+{
+	return EntityKinds::dispatch< ^^CBaseEntity::OnRestore_Impl >( this, m_kind );
+}
+
+int CBaseEntity::ObjectCaps(  )
+{
+	return EntityKinds::dispatch< ^^CBaseEntity::ObjectCaps_Impl >( this, m_kind );
+}
+
+void CBaseEntity::VPhysicsUpdate( IPhysicsObject *pPhysics )
+{
+	return EntityKinds::dispatch< ^^CBaseEntity::VPhysicsUpdate_Impl >( this, m_kind, pPhysics );
+}
+
+void CBaseEntity::VPhysicsShadowUpdate( IPhysicsObject *pPhysics )
+{
+	return EntityKinds::dispatch< ^^CBaseEntity::VPhysicsShadowUpdate_Impl >( this, m_kind, pPhysics );
+}
+
+int CBaseEntity::VPhysicsGetObjectList( IPhysicsObject **pList, int listMax )
+{
+	return EntityKinds::dispatch< ^^CBaseEntity::VPhysicsGetObjectList_Impl >( this, m_kind, pList, listMax );
+}
+
+const Vector& CBaseEntity::WorldSpaceCenter(  ) const
+{
+	return EntityKinds::dispatch< ^^CBaseEntity::WorldSpaceCenter_Impl >( this, m_kind );
+}
+
+void CBaseEntity::ComputeWorldSpaceSurroundingBox( Vector *pVecWorldMins, Vector *pVecWorldMaxs )
+{
+	return EntityKinds::dispatch< ^^CBaseEntity::ComputeWorldSpaceSurroundingBox_Impl >( this, m_kind, pVecWorldMins, pVecWorldMaxs );
+}
+
+bool CBaseEntity::GetAttachmentVelocity( int number, Vector &originVel, Quaternion &angleVel )
+{
+	return EntityKinds::dispatch< ^^CBaseEntity::GetAttachmentVelocity_Impl >( this, m_kind, number, originVel, angleVel );
+}
+
+void CBaseEntity::InvalidateAttachments(  )
+{
+	return EntityKinds::dispatch< ^^CBaseEntity::InvalidateAttachments_Impl >( this, m_kind );
+}
+
+int CBaseEntity::GetTeamNumber(  ) const
+{
+	return EntityKinds::dispatch< ^^CBaseEntity::GetTeamNumber_Impl >( this, m_kind );
+}
+
+void CBaseEntity::UpdatePartitionListEntry(  )
+{
+	return EntityKinds::dispatch< ^^CBaseEntity::UpdatePartitionListEntry_Impl >( this, m_kind );
+}
+
+bool CBaseEntity::InitializeAsClientEntity( const char *pszModelName, bool bRenderWithViewModels )
+{
+	return EntityKinds::dispatch< ^^CBaseEntity::InitializeAsClientEntity_Impl >( this, m_kind, pszModelName, bRenderWithViewModels );
+}
+
+bool CBaseEntity::Simulate(  )
+{
+	return EntityKinds::dispatch< ^^CBaseEntity::Simulate_Impl >( this, m_kind );
+}
+
+void CBaseEntity::GetAimEntOrigin( IClientEntity *pAttachedTo, Vector *pAbsOrigin, QAngle *pAbsAngles )
+{
+	return EntityKinds::dispatch< ^^CBaseEntity::GetAimEntOrigin_Impl >( this, m_kind, pAttachedTo, pAbsOrigin, pAbsAngles );
+}
+
+RenderableTranslucencyType_t CBaseEntity::ComputeTranslucencyType(  )
+{
+	return EntityKinds::dispatch< ^^CBaseEntity::ComputeTranslucencyType_Impl >( this, m_kind );
+}
+
+void CBaseEntity::GetToolRecordingState( KeyValues *msg )
+{
+	return EntityKinds::dispatch< ^^CBaseEntity::GetToolRecordingState_Impl >( this, m_kind, msg );
+}
+
+void CBaseEntity::CleanupToolRecordingState( KeyValues *msg )
+{
+	return EntityKinds::dispatch< ^^CBaseEntity::CleanupToolRecordingState_Impl >( this, m_kind, msg );
+}
+
+CollideType_t CBaseEntity::GetCollideType(  )
+{
+	return EntityKinds::dispatch< ^^CBaseEntity::GetCollideType_Impl >( this, m_kind );
+}
+
+bool CBaseEntity::ShouldSuppressForSplitScreenPlayer( int nSlot )
+{
+	return EntityKinds::dispatch< ^^CBaseEntity::ShouldSuppressForSplitScreenPlayer_Impl >( this, m_kind, nSlot );
+}
+
+bool CBaseEntity::IsSelfAnimating(  )
+{
+	return EntityKinds::dispatch< ^^CBaseEntity::IsSelfAnimating_Impl >( this, m_kind );
+}
+
+CStudioHdr * CBaseEntity::OnNewModel(  )
+{
+	return EntityKinds::dispatch< ^^CBaseEntity::OnNewModel_Impl >( this, m_kind );
+}
+
+void CBaseEntity::OnNewParticleEffect( const char *pszParticleName, CNewParticleEffect *pNewParticleEffect )
+{
+	return EntityKinds::dispatch< ^^CBaseEntity::OnNewParticleEffect_Impl >( this, m_kind, pszParticleName, pNewParticleEffect );
+}
+
+void CBaseEntity::OnParticleEffectDeleted( CNewParticleEffect *pParticleEffect )
+{
+	return EntityKinds::dispatch< ^^CBaseEntity::OnParticleEffectDeleted_Impl >( this, m_kind, pParticleEffect );
+}
+
+void CBaseEntity::ResetLatched(  )
+{
+	return EntityKinds::dispatch< ^^CBaseEntity::ResetLatched_Impl >( this, m_kind );
+}
+
+bool CBaseEntity::Interpolate( float currentTime )
+{
+	return EntityKinds::dispatch< ^^CBaseEntity::Interpolate_Impl >( this, m_kind, currentTime );
+}
+
+bool CBaseEntity::CreateLightEffects(  )
+{
+	return EntityKinds::dispatch< ^^CBaseEntity::CreateLightEffects_Impl >( this, m_kind );
+}
+
+void CBaseEntity::Clear(  )
+{
+	return EntityKinds::dispatch< ^^CBaseEntity::Clear_Impl >( this, m_kind );
+}
+
+void CBaseEntity::SetHealth( int iHealth )
+{
+	return EntityKinds::dispatch< ^^CBaseEntity::SetHealth_Impl >( this, m_kind, iHealth );
+}
+
+int CBaseEntity::GetHealth(  ) const
+{
+	return EntityKinds::dispatch< ^^CBaseEntity::GetHealth_Impl >( this, m_kind );
+}
+
+int CBaseEntity::GetMaxHealth(  ) const
+{
+	return EntityKinds::dispatch< ^^CBaseEntity::GetMaxHealth_Impl >( this, m_kind );
+}
+
+bool CBaseEntity::IsClientCreated(  ) const
+{
+	return EntityKinds::dispatch< ^^CBaseEntity::IsClientCreated_Impl >( this, m_kind );
+}
+
+void CBaseEntity::UpdateOnRemove(  )
+{
+	return EntityKinds::dispatch< ^^CBaseEntity::UpdateOnRemove_Impl >( this, m_kind );
+}
+
+void CBaseEntity::SUB_Remove(  )
+{
+	return EntityKinds::dispatch< ^^CBaseEntity::SUB_Remove_Impl >( this, m_kind );
+}
+
+CBasePlayer * CBaseEntity::GetPredictionOwner(  )
+{
+	return EntityKinds::dispatch< ^^CBaseEntity::GetPredictionOwner_Impl >( this, m_kind );
+}
+
+void CBaseEntity::SetPredictable( bool state )
+{
+	return EntityKinds::dispatch< ^^CBaseEntity::SetPredictable_Impl >( this, m_kind, state );
+}
+
+bool CBaseEntity::PredictionErrorShouldResetLatchedForAllPredictables(  )
+{
+	return EntityKinds::dispatch< ^^CBaseEntity::PredictionErrorShouldResetLatchedForAllPredictables_Impl >( this, m_kind );
+}
+
+bool CBaseEntity::PredictionIsPhysicallySimulated(  )
+{
+	return EntityKinds::dispatch< ^^CBaseEntity::PredictionIsPhysicallySimulated_Impl >( this, m_kind );
+}
+
+void CBaseEntity::ImpactTrace( trace_t *pTrace, int iDamageType, const char *pCustomImpactName )
+{
+	return EntityKinds::dispatch< ^^CBaseEntity::ImpactTrace_Impl >( this, m_kind, pTrace, iDamageType, pCustomImpactName );
+}
+
+bool CBaseEntity::ShouldPredict(  )
+{
+	return EntityKinds::dispatch< ^^CBaseEntity::ShouldPredict_Impl >( this, m_kind );
+}
+
+void CBaseEntity::Think(  )
+{
+	return EntityKinds::dispatch< ^^CBaseEntity::Think_Impl >( this, m_kind );
+}
+
+bool CBaseEntity::PreRender( int nSplitScreenPlayerSlot )
+{
+	return EntityKinds::dispatch< ^^CBaseEntity::PreRender_Impl >( this, m_kind, nSplitScreenPlayerSlot );
+}
+
+void CBaseEntity::EstimateAbsVelocity( Vector& vel )
+{
+	return EntityKinds::dispatch< ^^CBaseEntity::EstimateAbsVelocity_Impl >( this, m_kind, vel );
+}
+
+void CBaseEntity::StartTouch( CBaseEntity *pOther )
+{
+	return EntityKinds::dispatch< ^^CBaseEntity::StartTouch_Impl >( this, m_kind, pOther );
+}
+
+void CBaseEntity::EndTouch( CBaseEntity *pOther )
+{
+	return EntityKinds::dispatch< ^^CBaseEntity::EndTouch_Impl >( this, m_kind, pOther );
+}
+
+unsigned int CBaseEntity::PhysicsSolidMaskForEntity(  ) const
+{
+	return EntityKinds::dispatch< ^^CBaseEntity::PhysicsSolidMaskForEntity_Impl >( this, m_kind );
+}
+
+void CBaseEntity::PhysicsSimulate(  )
+{
+	return EntityKinds::dispatch< ^^CBaseEntity::PhysicsSimulate_Impl >( this, m_kind );
+}
+
+bool CBaseEntity::ShouldRegenerateOriginFromCellBits(  ) const
+{
+	return EntityKinds::dispatch< ^^CBaseEntity::ShouldRegenerateOriginFromCellBits_Impl >( this, m_kind );
+}
+
+bool CBaseEntity::IsPlayer(  ) const
+{
+	return EntityKinds::dispatch< ^^CBaseEntity::IsPlayer_Impl >( this, m_kind );
+}
+
+bool CBaseEntity::IsWeaponWorldModel(  ) const
+{
+	return EntityKinds::dispatch< ^^CBaseEntity::IsWeaponWorldModel_Impl >( this, m_kind );
+}
+
+bool CBaseEntity::IsBaseCombatCharacter(  )
+{
+	return EntityKinds::dispatch< ^^CBaseEntity::IsBaseCombatCharacter_Impl >( this, m_kind );
+}
+
+CBaseCombatCharacter * CBaseEntity::MyCombatCharacterPointer(  )
+{
+	return EntityKinds::dispatch< ^^CBaseEntity::MyCombatCharacterPointer_Impl >( this, m_kind );
+}
+
+bool CBaseEntity::IsSprite(  ) const
+{
+	return EntityKinds::dispatch< ^^CBaseEntity::IsSprite_Impl >( this, m_kind );
+}
+
+bool CBaseEntity::IsProp(  ) const
+{
+	return EntityKinds::dispatch< ^^CBaseEntity::IsProp_Impl >( this, m_kind );
+}
+
+bool CBaseEntity::IsBaseCombatWeapon(  ) const
+{
+	return EntityKinds::dispatch< ^^CBaseEntity::IsBaseCombatWeapon_Impl >( this, m_kind );
+}
+
+class CBaseCombatWeapon * CBaseEntity::MyCombatWeaponPointer(  )
+{
+	return EntityKinds::dispatch< ^^CBaseEntity::MyCombatWeaponPointer_Impl >( this, m_kind );
+}
+
+bool CBaseEntity::IsBaseTrain(  ) const
+{
+	return EntityKinds::dispatch< ^^CBaseEntity::IsBaseTrain_Impl >( this, m_kind );
+}
+
+Vector CBaseEntity::EyePosition(  )
+{
+	return EntityKinds::dispatch< ^^CBaseEntity::EyePosition_Impl >( this, m_kind );
+}
+
+const QAngle& CBaseEntity::EyeAngles(  )
+{
+	return EntityKinds::dispatch< ^^CBaseEntity::EyeAngles_Impl >( this, m_kind );
+}
+
+const QAngle& CBaseEntity::LocalEyeAngles(  )
+{
+	return EntityKinds::dispatch< ^^CBaseEntity::LocalEyeAngles_Impl >( this, m_kind );
+}
+
+Vector CBaseEntity::EarPosition(  )
+{
+	return EntityKinds::dispatch< ^^CBaseEntity::EarPosition_Impl >( this, m_kind );
+}
+
+void CBaseEntity::SetModelPointer( const model_t *pModel )
+{
+	return EntityKinds::dispatch< ^^CBaseEntity::SetModelPointer_Impl >( this, m_kind, pModel );
+}
+
+void CBaseEntity::GetGroundVelocityToApply( Vector &vecGroundVel )
+{
+	return EntityKinds::dispatch< ^^CBaseEntity::GetGroundVelocityToApply_Impl >( this, m_kind, vecGroundVel );
+}
+
+bool CBaseEntity::IsFollowingEntity(  )
+{
+	return EntityKinds::dispatch< ^^CBaseEntity::IsFollowingEntity_Impl >( this, m_kind );
+}
+
+bool CBaseEntity::ShouldInterpolate(  )
+{
+	return EntityKinds::dispatch< ^^CBaseEntity::ShouldInterpolate_Impl >( this, m_kind );
+}
+
+void CBaseEntity::BoneMergeFastCullBloat( Vector &localMins, Vector &localMaxs, const Vector &thisEntityMins, const Vector &thisEntityMaxs ) const
+{
+	return EntityKinds::dispatch< ^^CBaseEntity::BoneMergeFastCullBloat_Impl >( this, m_kind, localMins, localMaxs, thisEntityMins, thisEntityMaxs );
+}
+
+bool CBaseEntity::OnPredictedEntityRemove( bool isbeingremoved, CBaseEntity *predicted )
+{
+	return EntityKinds::dispatch< ^^CBaseEntity::OnPredictedEntityRemove_Impl >( this, m_kind, isbeingremoved, predicted );
+}
+
+int CBaseEntity::GetStudioBody(  )
+{
+	return EntityKinds::dispatch< ^^CBaseEntity::GetStudioBody_Impl >( this, m_kind );
+}
+
+void CBaseEntity::Release(  )
+{
+	return EntityKinds::dispatch< ^^CBaseEntity::Release_Impl >( this, m_kind );
+}
+
+IClientModelRenderable* CBaseEntity::GetClientModelRenderable(  )
+{
+	return EntityKinds::dispatch< ^^CBaseEntity::GetClientModelRenderable_Impl >( this, m_kind );
+}
+
+bool CBaseEntity::GetRenderData( void *pData, ModelDataCategory_t nCategory )
+{
+	return EntityKinds::dispatch< ^^CBaseEntity::GetRenderData_Impl >( this, m_kind, pData, nCategory );
+}
+
+const Vector& CBaseEntity::GetRenderOrigin(  )
+{
+	return EntityKinds::dispatch< ^^CBaseEntity::GetRenderOrigin_Impl >( this, m_kind );
+}
+
+const QAngle& CBaseEntity::GetRenderAngles(  )
+{
+	return EntityKinds::dispatch< ^^CBaseEntity::GetRenderAngles_Impl >( this, m_kind );
+}
+
+int CBaseEntity::GetRenderFlags(  )
+{
+	return EntityKinds::dispatch< ^^CBaseEntity::GetRenderFlags_Impl >( this, m_kind );
+}
+
+int CBaseEntity::DrawModel( int flags, const RenderableInstance_t &instance )
+{
+	return EntityKinds::dispatch< ^^CBaseEntity::DrawModel_Impl >( this, m_kind, flags, instance );
+}
+
+void CBaseEntity::GetRenderBounds( Vector& mins, Vector& maxs )
+{
+	return EntityKinds::dispatch< ^^CBaseEntity::GetRenderBounds_Impl >( this, m_kind, mins, maxs );
+}
+
+IPVSNotify* CBaseEntity::GetPVSNotifyInterface(  )
+{
+	return EntityKinds::dispatch< ^^CBaseEntity::GetPVSNotifyInterface_Impl >( this, m_kind );
+}
+
+void CBaseEntity::GetRenderBoundsWorldspace( Vector& absMins, Vector& absMaxs )
+{
+	return EntityKinds::dispatch< ^^CBaseEntity::GetRenderBoundsWorldspace_Impl >( this, m_kind, absMins, absMaxs );
+}
+
+void CBaseEntity::GetShadowRenderBounds( Vector &mins, Vector &maxs, ShadowType_t shadowType )
+{
+	return EntityKinds::dispatch< ^^CBaseEntity::GetShadowRenderBounds_Impl >( this, m_kind, mins, maxs, shadowType );
+}
+
+void CBaseEntity::OnThreadedDrawSetup(  )
+{
+	return EntityKinds::dispatch< ^^CBaseEntity::OnThreadedDrawSetup_Impl >( this, m_kind );
+}
+
+bool CBaseEntity::TestCollision( const Ray_t &ray, unsigned int fContentsMask, trace_t& tr )
+{
+	return EntityKinds::dispatch< ^^CBaseEntity::TestCollision_Impl >( this, m_kind, ray, fContentsMask, tr );
+}
+
+bool CBaseEntity::TestHitboxes( const Ray_t &ray, unsigned int fContentsMask, trace_t& tr )
+{
+	return EntityKinds::dispatch< ^^CBaseEntity::TestHitboxes_Impl >( this, m_kind, ray, fContentsMask, tr );
+}
+
+void CBaseEntity::NotifyShouldTransmit( ShouldTransmitState_t state )
+{
+	return EntityKinds::dispatch< ^^CBaseEntity::NotifyShouldTransmit_Impl >( this, m_kind, state );
+}
+
+void CBaseEntity::PreDataUpdate( DataUpdateType_t updateType )
+{
+	return EntityKinds::dispatch< ^^CBaseEntity::PreDataUpdate_Impl >( this, m_kind, updateType );
+}
+
+void CBaseEntity::PostDataUpdate( DataUpdateType_t updateType )
+{
+	return EntityKinds::dispatch< ^^CBaseEntity::PostDataUpdate_Impl >( this, m_kind, updateType );
+}
+
+void CBaseEntity::SetDormant( bool bDormant )
+{
+	return EntityKinds::dispatch< ^^CBaseEntity::SetDormant_Impl >( this, m_kind, bDormant );
+}
+
+bool CBaseEntity::IsDormant(  ) const
+{
+	return EntityKinds::dispatch< ^^CBaseEntity::IsDormant_Impl >( this, m_kind );
+}
+
+void CBaseEntity::SetDestroyedOnRecreateEntities(  )
+{
+	return EntityKinds::dispatch< ^^CBaseEntity::SetDestroyedOnRecreateEntities_Impl >( this, m_kind );
+}
+
+void CBaseEntity::ReceiveMessage( int classID, bf_read &msg )
+{
+	return EntityKinds::dispatch< ^^CBaseEntity::ReceiveMessage_Impl >( this, m_kind, classID, msg );
+}
+
+void CBaseEntity::ClientThink(  )
+{
+	return EntityKinds::dispatch< ^^CBaseEntity::ClientThink_Impl >( this, m_kind );
+}
+
+bool CBaseEntity::SetupBones( matrix3x4a_t *pBoneToWorldOut, int nMaxBones, int boneMask, float currentTime )
+{
+	return EntityKinds::dispatch< ^^CBaseEntity::SetupBones_Impl >( this, m_kind, pBoneToWorldOut, nMaxBones, boneMask, currentTime );
+}
+
+void CBaseEntity::SetupWeights( const matrix3x4_t *pBoneToWorld, int nFlexWeightCount, float *pFlexWeights, float *pFlexDelayedWeights )
+{
+	return EntityKinds::dispatch< ^^CBaseEntity::SetupWeights_Impl >( this, m_kind, pBoneToWorld, nFlexWeightCount, pFlexWeights, pFlexDelayedWeights );
+}
+
+bool CBaseEntity::UsesFlexDelayedWeights(  )
+{
+	return EntityKinds::dispatch< ^^CBaseEntity::UsesFlexDelayedWeights_Impl >( this, m_kind );
+}
+
+void CBaseEntity::DoAnimationEvents(  )
+{
+	return EntityKinds::dispatch< ^^CBaseEntity::DoAnimationEvents_Impl >( this, m_kind );
+}
+
+const Vector& CBaseEntity::GetAbsOrigin(  ) const
+{
+	return EntityKinds::dispatch< ^^CBaseEntity::GetAbsOrigin_Impl >( this, m_kind );
+}
+
+class CMouthInfo * CBaseEntity::GetMouth(  )
+{
+	return EntityKinds::dispatch< ^^CBaseEntity::GetMouth_Impl >( this, m_kind );
+}
+
+bool CBaseEntity::GetSoundSpatialization( SpatializationInfo_t& info )
+{
+	return EntityKinds::dispatch< ^^CBaseEntity::GetSoundSpatialization_Impl >( this, m_kind, info );
+}
+
+int CBaseEntity::LookupAttachment( const char *pAttachmentName )
+{
+	return EntityKinds::dispatch< ^^CBaseEntity::LookupAttachment_Impl >( this, m_kind, pAttachmentName );
+}
+
+bool CBaseEntity::GetAttachment( int number, matrix3x4_t &matrix )
+{
+	return EntityKinds::dispatch_overload< ^^CBaseEntity, "GetAttachment", bool( int, matrix3x4_t & ) >( this, m_kind, number, matrix );
+}
+
+bool CBaseEntity::GetAttachment( int number, Vector &origin )
+{
+	return EntityKinds::dispatch_overload< ^^CBaseEntity, "GetAttachment", bool( int, Vector & ) >( this, m_kind, number, origin );
+}
+
+bool CBaseEntity::GetAttachment( int number, Vector &origin, QAngle &angles )
+{
+	return EntityKinds::dispatch_overload< ^^CBaseEntity, "GetAttachment", bool( int, Vector &, QAngle & ) >( this, m_kind, number, origin, angles );
+}
+
+bool CBaseEntity::ComputeLightingOrigin( int nAttachmentIndex, Vector modelLightingCenter, const matrix3x4_t &matrix, Vector &transformedLightingCenter )
+{
+	return EntityKinds::dispatch< ^^CBaseEntity::ComputeLightingOrigin_Impl >( this, m_kind, nAttachmentIndex, modelLightingCenter, matrix, transformedLightingCenter );
+}
+
+void CBaseEntity::OnDataChanged( DataUpdateType_t type )
+{
+	return EntityKinds::dispatch< ^^CBaseEntity::OnDataChanged_Impl >( this, m_kind, type );
+}
+
+void CBaseEntity::OnPreDataChanged( DataUpdateType_t type )
+{
+	return EntityKinds::dispatch< ^^CBaseEntity::OnPreDataChanged_Impl >( this, m_kind, type );
+}
+
+uint8 CBaseEntity::OverrideAlphaModulation( uint8 nAlpha )
+{
+	return EntityKinds::dispatch< ^^CBaseEntity::OverrideAlphaModulation_Impl >( this, m_kind, nAlpha );
+}
+
+bool CBaseEntity::ShouldDraw(  )
+{
+	return EntityKinds::dispatch< ^^CBaseEntity::ShouldDraw_Impl >( this, m_kind );
+}
+
+ShadowType_t CBaseEntity::ShadowCastType(  )
+{
+	return EntityKinds::dispatch< ^^CBaseEntity::ShadowCastType_Impl >( this, m_kind );
+}
+
+bool CBaseEntity::ShouldReceiveProjectedTextures( int flags )
+{
+	return EntityKinds::dispatch< ^^CBaseEntity::ShouldReceiveProjectedTextures_Impl >( this, m_kind, flags );
+}
+
+int CBaseEntity::GetBody(  )
+{
+	return EntityKinds::dispatch< ^^CBaseEntity::GetBody_Impl >( this, m_kind );
+}
+
+int CBaseEntity::GetSkin(  )
+{
+	return EntityKinds::dispatch< ^^CBaseEntity::GetSkin_Impl >( this, m_kind );
+}
+
+bool CBaseEntity::GetShadowCastDirection( Vector *pDirection, ShadowType_t shadowType ) const
+{
+	return EntityKinds::dispatch< ^^CBaseEntity::GetShadowCastDirection_Impl >( this, m_kind, pDirection, shadowType );
+}
 
 CBaseEntity::CBaseEntity() : 
 	m_iv_vecOrigin( "CBaseEntity::m_iv_vecOrigin" ),
 	m_iv_angRotation( "CBaseEntity::m_iv_angRotation" )
 {
+	// The kind is CBaseEntity's own (0) in this body; each derived class's kind_stamp stores its own kind
+	// before that class's members and constructor body run.
+	SetObjKind( ClientObjKind::Entity );
+	m_modelRenderableKind = ClientObjKind::Entity;
 	m_pServices = &s_ClientCoreServices;
 	AddVar( &m_vecOrigin, &m_iv_vecOrigin, LATCH_SIMULATION_VAR );
 	AddVar( &m_angRotation, &m_iv_angRotation, LATCH_SIMULATION_VAR );
@@ -971,7 +1651,7 @@ void CBaseEntity::CleanUpAlphaProperty()
 {
 	if ( m_pClientAlphaProperty )
 	{
-		ClientAlphaPropertyMgr()->DestroyClientAlphaProperty( m_pClientAlphaProperty );
+		CClientAlphaProperty::Destroy( m_pClientAlphaProperty );
 		m_pClientAlphaProperty = nullptr;
 	}
 }
@@ -981,8 +1661,10 @@ void CBaseEntity::CleanUpAlphaProperty()
 // Input  : 
 // Output : 
 //-----------------------------------------------------------------------------
-CBaseEntity::~CBaseEntity()
+CBaseEntity::~CBaseEntity() noexcept
 {
+	// The derived parts are destroyed, and their kind_stamps stored the kind of their bases on the way down
+	// (kind 0 here, mixin slots cleared): dispatch, entity_cast and mixin_cast see a bare CBaseEntity.
 	Term();
 	CleanUpAlphaProperty();
 	ClearDataChangedEvent( m_DataChangeEventRef );
@@ -992,7 +1674,7 @@ CBaseEntity::~CBaseEntity()
 	}
 }
 
-void CBaseEntity::Clear( void )
+void CBaseEntity::Clear_Impl( void )
 {
 	m_bDormant = true;
 	m_bCanUseBrushModelFastPath = false;
@@ -1007,7 +1689,7 @@ void CBaseEntity::Clear( void )
 	index = -1;
 	m_Collision.Init( this );
 	CleanUpAlphaProperty();
-	m_pClientAlphaProperty = static_cast< CClientAlphaProperty * >( ClientAlphaPropertyMgr()->CreateClientAlphaProperty( this ) );
+	m_pClientAlphaProperty = CClientAlphaProperty::Create( this );
 	SetLocalOrigin( vec3_origin );
 	SetLocalAngles( vec3_angle );
 	model = nullptr;
@@ -1050,7 +1732,7 @@ void CBaseEntity::Clear( void )
 //-----------------------------------------------------------------------------
 // IClientUnknown 
 //-----------------------------------------------------------------------------
-IClientAlphaProperty* CBaseEntity::GetClientAlphaProperty()
+CClientAlphaProperty* CBaseEntity::GetClientAlphaProperty()
 {
 	return m_pClientAlphaProperty;
 }
@@ -1058,28 +1740,28 @@ IClientAlphaProperty* CBaseEntity::GetClientAlphaProperty()
 //-----------------------------------------------------------------------------
 // Purpose: 
 //-----------------------------------------------------------------------------
-void CBaseEntity::Spawn( void )
+void CBaseEntity::Spawn_Impl( void )
 {
 }
 
 //-----------------------------------------------------------------------------
 // Purpose: 
 //-----------------------------------------------------------------------------
-void CBaseEntity::Activate()
+void CBaseEntity::Activate_Impl()
 {
 }
 
 //-----------------------------------------------------------------------------
 // Purpose: 
 //-----------------------------------------------------------------------------
-void CBaseEntity::SpawnClientEntity( void )
+void CBaseEntity::SpawnClientEntity_Impl( void )
 {
 }
 
 //-----------------------------------------------------------------------------
 // Purpose: 
 //-----------------------------------------------------------------------------
-void CBaseEntity::Precache( void )
+void CBaseEntity::Precache_Impl( void )
 {
 }
 
@@ -1088,7 +1770,7 @@ void CBaseEntity::Precache( void )
 // Input  : *pEnt - 
 // Output : Returns true on success, false on failure.
 //-----------------------------------------------------------------------------
-bool CBaseEntity::Init( int entnum, int iSerialNum )
+bool CBaseEntity::Init_Impl( int entnum, int iSerialNum )
 {
 	contract_assert( entnum >= 0 && entnum < NUM_ENT_ENTRIES );
 
@@ -1113,7 +1795,7 @@ bool CBaseEntity::Init( int entnum, int iSerialNum )
 //-----------------------------------------------------------------------------
 // Purpose: 
 //-----------------------------------------------------------------------------
-bool CBaseEntity::InitializeAsClientEntity( const char *pszModelName, bool bRenderWithViewModels )
+bool CBaseEntity::InitializeAsClientEntity_Impl( const char *pszModelName, bool bRenderWithViewModels )
 {
 	int nModelIndex;
 
@@ -1222,20 +1904,10 @@ void CBaseEntity::Term()
 	}
 }
 
-void CBaseEntity::SetRefEHandle( const CBaseHandle &handle )
-{
-	m_RefEHandle = handle;
-}
-
-const CBaseHandle& CBaseEntity::GetRefEHandle() const
-{
-	return m_RefEHandle;
-}
-
 //-----------------------------------------------------------------------------
 // Purpose: Free beams and destroy object
 //-----------------------------------------------------------------------------
-void CBaseEntity::Release()
+void CBaseEntity::Release_Impl()
 {
 	{
 		CBaseAnimating::AutoAllowBoneAccess boneaccess( true, true );
@@ -1251,7 +1923,44 @@ void CBaseEntity::Release()
 
 	UpdateOnRemove();
 
-	delete this;
+	DestroyEntity( this );
+}
+
+void CBaseEntity::DestroyEntity( CBaseEntity *pEntity )
+{
+	EntityKinds::visit( pEntity->m_kind, [&]< class T >() { delete static_cast< T * >( pEntity ); } );
+}
+
+// EntityCast (ks.game.entity_cast) is a C-style cast from an engine interface to the entity: right only while
+// the interface is at offset 0 in CBaseEntity. A layout change that moves one fails here.
+consteval std::ptrdiff_t EntityBaseOffset( std::meta::info derived, std::meta::info base )
+{
+	if ( derived == base )
+		return 0;
+	for ( std::meta::info b : std::meta::bases_of( derived, std::meta::access_context::unchecked() ) )
+	{
+		const std::meta::info t = std::meta::type_of( b );
+		if ( t == base || std::meta::is_base_of_type( base, t ) )
+			return std::meta::offset_of( b ).bytes + EntityBaseOffset( t, base );
+	}
+	throw "EntityBaseOffset: not a base";
+}
+static_assert( EntityBaseOffset( ^^CBaseEntity, ^^IHandleEntity ) == 0, "EntityCast needs IHandleEntity at offset 0 in CBaseEntity" );
+static_assert( EntityBaseOffset( ^^CBaseEntity, ^^IClientUnknown ) == 0, "EntityCast needs IClientUnknown at offset 0 in CBaseEntity" );
+static_assert( EntityBaseOffset( ^^CBaseEntity, ^^IClientEntity ) == 0, "EntityCast needs IClientEntity at offset 0 in CBaseEntity" );
+
+// The kind_stamp stores of every entity class, instantiated here once: a constructor or destructor defined in
+// a partition before entity_kinds.cppm calls them without seeing their definition.
+void InstantiateEntityKindStamps()
+{
+	volatile const void *sink = nullptr;
+	// Taking the address and keeping it is what instantiates the definitions (a discarded cast does not).
+	[&sink]< std::size_t... I >( std::index_sequence< I... > )
+	{
+		( ( sink = reinterpret_cast< const void * >( &ks_kind_enter< typename[:EntityKinds::nodes[I + 1].cls:] > ),
+			sink = reinterpret_cast< const void * >( &ks_kind_leave< typename[:EntityKinds::nodes[I + 1].cls:] > ) ),
+			... );
+	}( std::make_index_sequence< EntityKinds::count - 1 >{} );
 }
 
 //-----------------------------------------------------------------------------
@@ -1360,7 +2069,7 @@ float CBaseEntity::GetGlobalFadeScale( ) const
 //-----------------------------------------------------------------------------
 // VPhysics objects..
 //-----------------------------------------------------------------------------
-int CBaseEntity::VPhysicsGetObjectList( IPhysicsObject **pList, int listMax )
+int CBaseEntity::VPhysicsGetObjectList_Impl( IPhysicsObject **pList, int listMax )
 {
 	IPhysicsObject *pPhys = VPhysicsGetObject();
 	if ( pPhys )
@@ -1391,37 +2100,10 @@ bool CBaseEntity::VPhysicsIsFlesh( void )
 	return false;
 }
 
-void CBaseEntity::VPhysicsCompensateForPredictionErrors( const byte *predicted_state_data )
+// No physics object is predicted (vphysics has no predicted objects), so there is nothing to compensate.
+void CBaseEntity::VPhysicsCompensateForPredictionErrors( const byte * )
 {
 	contract_assert( GetPredictable() );
-
-	IPhysicsObject *pPhysicsObject = VPhysicsGetObject();
-	IPredictedPhysicsObject *pPredictedObject = pPhysicsObject ? pPhysicsObject->GetPredictedInterface() : nullptr;
-	if( pPredictedObject )
-	{
-		Vector vPredictedOrigin;
-		
-		{
-			const typedescription_t *tdOrigin = CPredictionCopy::FindFlatFieldByName( "m_vecNetworkOrigin", GetPredDescMap() );
-			contract_assert( tdOrigin );
-			V_memcpy( &vPredictedOrigin, predicted_state_data + tdOrigin->flatOffset[ TD_OFFSET_PACKED ], sizeof( Vector ) );
-
-		}
-
-		Vector vOriginDelta = m_vecNetworkOrigin - vPredictedOrigin;
-
-		Vector vPredictedVelocity;
-		{
-			const typedescription_t *tdVelocity = CPredictionCopy::FindFlatFieldByName( "m_vecAbsVelocity", GetPredDescMap() );			
-			contract_assert( tdVelocity );
-			V_memcpy( &vPredictedVelocity, predicted_state_data + tdVelocity->flatOffset[ TD_OFFSET_PACKED ], sizeof( Vector ) );
-		}
-
-		Vector vVelocityDelta = m_vecAbsVelocity - vPredictedVelocity;
-
-		pPredictedObject->SetErrorDelta_Position( vOriginDelta );
-		pPredictedObject->SetErrorDelta_Velocity( vVelocityDelta );
-	}	
 }
 
 //-----------------------------------------------------------------------------
@@ -1519,6 +2201,11 @@ bool CBaseEntity::IsCachedRenderBoundsDisabled() const
 
 void CBaseEntity::UpdateVisibility()
 {
+	EntityKinds::dispatch< ^^CBaseEntity::UpdateVisibility_Impl >( this, m_kind );
+}
+
+void CBaseEntity::UpdateVisibility_Impl()
+{
 
 	m_VisibilityBits.reset();
 	
@@ -1574,7 +2261,7 @@ bool CBaseEntity::ShouldDrawForSplitScreenUser( int nSlot )
 //-----------------------------------------------------------------------------
 // Hooks into the fast path render system
 //-----------------------------------------------------------------------------
-IClientModelRenderable*	CBaseEntity::GetClientModelRenderable()
+IClientModelRenderable*	CBaseEntity::GetClientModelRenderable_Impl()
 {
 	if ( !m_bReadyToDraw || !m_bCanUseBrushModelFastPath )
 		return nullptr;
@@ -1585,7 +2272,7 @@ IClientModelRenderable*	CBaseEntity::GetClientModelRenderable()
 //----------------------------------------------------------------------------
 // Hooks into the fast path render system
 //----------------------------------------------------------------------------
-bool CBaseEntity::GetRenderData( void *pData, ModelDataCategory_t nCategory )
+bool CBaseEntity::GetRenderData_Impl( void *pData, ModelDataCategory_t nCategory )
 {
 	switch ( nCategory )
 	{
@@ -1600,7 +2287,7 @@ bool CBaseEntity::GetRenderData( void *pData, ModelDataCategory_t nCategory )
 //-----------------------------------------------------------------------------
 // Purpose: Returns whether object should render.
 //-----------------------------------------------------------------------------
-bool CBaseEntity::ShouldDraw()
+bool CBaseEntity::ShouldDraw_Impl()
 {
 // Only test this in tf2
 
@@ -1623,12 +2310,12 @@ bool CBaseEntity::ShouldDraw()
 	return (model != 0) && !IsEffectActive(EF_NODRAW) && (index != 0);
 }
 
-bool CBaseEntity::TestCollision( const Ray_t& ray, unsigned int mask, trace_t& trace )
+bool CBaseEntity::TestCollision_Impl( const Ray_t& ray, unsigned int mask, trace_t& trace )
 {
 	return false;
 }
 
-bool CBaseEntity::TestHitboxes( const Ray_t &ray, unsigned int fContentsMask, trace_t& tr )
+bool CBaseEntity::TestHitboxes_Impl( const Ray_t &ray, unsigned int fContentsMask, trace_t& tr )
 {
 	return false;
 }
@@ -1636,7 +2323,7 @@ bool CBaseEntity::TestHitboxes( const Ray_t &ray, unsigned int fContentsMask, tr
 //-----------------------------------------------------------------------------
 // Used when the collision prop is told to ask game code for the world-space surrounding box
 //-----------------------------------------------------------------------------
-void CBaseEntity::ComputeWorldSpaceSurroundingBox( Vector *pVecWorldMins, Vector *pVecWorldMaxs )
+void CBaseEntity::ComputeWorldSpaceSurroundingBox_Impl( Vector *pVecWorldMins, Vector *pVecWorldMaxs )
 {
 	// This should only be called if you're using USE_GAME_CODE on the server
 	// and you forgot to implement the client-side version of this method.
@@ -1648,7 +2335,7 @@ void CBaseEntity::ComputeWorldSpaceSurroundingBox( Vector *pVecWorldMins, Vector
 // Input  : length - 
 //			*data - 
 //-----------------------------------------------------------------------------
-void CBaseEntity::ReceiveMessage( int classID, bf_read &msg )
+void CBaseEntity::ReceiveMessage_Impl( int classID, bf_read &msg )
 {
 	// BaseEntity doesn't have a base class we could relay this message to
 	
@@ -1668,7 +2355,7 @@ void* CBaseEntity::GetDataTableBasePtr()
 //-----------------------------------------------------------------------------
 // Should this object cast shadows?
 //-----------------------------------------------------------------------------
-ShadowType_t CBaseEntity::ShadowCastType()
+ShadowType_t CBaseEntity::ShadowCastType_Impl()
 {
 	if (IsEffectActive(EF_NODRAW | EF_NOSHADOW))
 		return SHADOWS_NONE;
@@ -1776,7 +2463,7 @@ CDiscontinuousInterpolatedVar< Vector >& CBaseEntity::GetOriginInterpolator()
 //-----------------------------------------------------------------------------
 // Purpose: Return a per-entity shadow cast direction
 //-----------------------------------------------------------------------------
-bool CBaseEntity::GetShadowCastDirection( Vector *pDirection, ShadowType_t shadowType ) const			
+bool CBaseEntity::GetShadowCastDirection_Impl( Vector *pDirection, ShadowType_t shadowType ) const			
 { 
 	if ( m_ShadowDirUseOtherEntity )
 		return m_ShadowDirUseOtherEntity->GetShadowCastDirection( pDirection, shadowType );
@@ -1787,7 +2474,7 @@ bool CBaseEntity::GetShadowCastDirection( Vector *pDirection, ShadowType_t shado
 //-----------------------------------------------------------------------------
 // Should this object receive shadows?
 //-----------------------------------------------------------------------------
-bool CBaseEntity::ShouldReceiveProjectedTextures( int flags )
+bool CBaseEntity::ShouldReceiveProjectedTextures_Impl( int flags )
 {
 	contract_assert( flags & SHADOW_FLAGS_PROJECTED_TEXTURE_TYPE_MASK );
 
@@ -1871,12 +2558,12 @@ int CBaseEntity::GetSoundSourceIndex() const
 //-----------------------------------------------------------------------------
 // Get render origin and angles
 //-----------------------------------------------------------------------------
-const Vector& CBaseEntity::GetRenderOrigin( void )
+const Vector& CBaseEntity::GetRenderOrigin_Impl( void )
 {
 	return GetAbsOrigin();
 }
 
-const QAngle& CBaseEntity::GetRenderAngles( void )
+const QAngle& CBaseEntity::GetRenderAngles_Impl( void )
 {
 	return GetAbsAngles();
 }
@@ -1886,7 +2573,7 @@ const matrix3x4_t &CBaseEntity::RenderableToWorldTransform()
 	return EntityToWorldTransform();
 }
 
-IPVSNotify* CBaseEntity::GetPVSNotifyInterface()
+IPVSNotify* CBaseEntity::GetPVSNotifyInterface_Impl()
 {
 	return nullptr;
 }
@@ -1896,7 +2583,7 @@ IPVSNotify* CBaseEntity::GetPVSNotifyInterface()
 // Input  : theMins - 
 //			theMaxs - 
 //-----------------------------------------------------------------------------
-void CBaseEntity::GetRenderBounds( Vector& theMins, Vector& theMaxs )
+void CBaseEntity::GetRenderBounds_Impl( Vector& theMins, Vector& theMaxs )
 {
 	int nModelType = modelinfo->GetModelType( model );
 	if (nModelType == mod_studio || nModelType == mod_brush)
@@ -1932,12 +2619,12 @@ void CBaseEntity::GetRenderBounds( Vector& theMins, Vector& theMaxs )
 	}
 }
 
-void CBaseEntity::GetRenderBoundsWorldspace( Vector& mins, Vector& maxs )
+void CBaseEntity::GetRenderBoundsWorldspace_Impl( Vector& mins, Vector& maxs )
 {
 	DefaultRenderBoundsWorldspace( this, mins, maxs );
 }
 
-void CBaseEntity::GetShadowRenderBounds( Vector &mins, Vector &maxs, ShadowType_t shadowType )
+void CBaseEntity::GetShadowRenderBounds_Impl( Vector &mins, Vector &maxs, ShadowType_t shadowType )
 {
 	m_EntClientFlags |= ENTCLIENTFLAG_GETTINGSHADOWRENDERBOUNDS;
 	GetRenderBounds( mins, maxs );
@@ -1948,7 +2635,7 @@ void CBaseEntity::GetShadowRenderBounds( Vector &mins, Vector &maxs, ShadowType_
 // Purpose: Last received origin
 // Output : const float
 //-----------------------------------------------------------------------------
-const Vector& CBaseEntity::GetAbsOrigin( void ) const
+const Vector& CBaseEntity::GetAbsOrigin_Impl( void ) const
 {
 	contract_assert( s_bAbsQueriesValid );
 	const_cast<CBaseEntity*>(this)->CalcAbsolutePosition();
@@ -2031,7 +2718,7 @@ void CBaseEntity::SetModelIndex( int index )
 	SetModelPointer( pModel );
 }
 
-void CBaseEntity::SetModelPointer( const model_t *pModel )
+void CBaseEntity::SetModelPointer_Impl( const model_t *pModel )
 {
 	if ( pModel != model )
 	{
@@ -2068,7 +2755,7 @@ bool CBaseEntity::IsTransparent( void )
 //-----------------------------------------------------------------------------
 // Default implementation of compute translucency type
 //-----------------------------------------------------------------------------
-RenderableTranslucencyType_t CBaseEntity::ComputeTranslucencyType()
+RenderableTranslucencyType_t CBaseEntity::ComputeTranslucencyType_Impl()
 {
 	if ( m_bIsBlurred )
 		return RENDERABLE_IS_TRANSLUCENT;
@@ -2097,7 +2784,7 @@ void CBaseEntity::OnSplitscreenRenderingChanged()
 	}
 }
 
-int CBaseEntity::GetRenderFlags( void )
+int CBaseEntity::GetRenderFlags_Impl( void )
 {
 	const model_t *pModel = GetModel();
 	if ( pModel && render->DoesBrushModelNeedPowerOf2Framebuffer( pModel ) )
@@ -2114,7 +2801,7 @@ int CBaseEntity::GetRenderFlags( void )
 // Purpose: Get pointer to CMouthInfo data
 // Output : CMouthInfo
 //-----------------------------------------------------------------------------
-CMouthInfo *CBaseEntity::GetMouth( void )
+CMouthInfo *CBaseEntity::GetMouth_Impl( void )
 {
 	return nullptr;
 }
@@ -2124,7 +2811,7 @@ CMouthInfo *CBaseEntity::GetMouth( void )
 // Input  : info - 
 // Output : Return false to indicate sound is not audible
 //-----------------------------------------------------------------------------
-bool CBaseEntity::GetSoundSpatialization( SpatializationInfo_t& info )
+bool CBaseEntity::GetSoundSpatialization_Impl( SpatializationInfo_t& info )
 {
 	// World is always audible
 	if ( entindex() == 0 )
@@ -2176,33 +2863,33 @@ bool CBaseEntity::GetSoundSpatialization( SpatializationInfo_t& info )
 // Input  : number - which point
 // Output : float * - the attachment point
 //-----------------------------------------------------------------------------
-bool CBaseEntity::GetAttachment( int number, Vector &origin, QAngle &angles )
+bool CBaseEntity::GetAttachment_Impl( int number, Vector &origin, QAngle &angles )
 {
 	origin = GetAbsOrigin();
 	angles = GetAbsAngles();
 	return true;
 }
 
-bool CBaseEntity::GetAttachment( int number, Vector &origin )
+bool CBaseEntity::GetAttachment_Impl( int number, Vector &origin )
 {
 	origin = GetAbsOrigin();
 	return true;
 }
 
-bool CBaseEntity::GetAttachment( int number, matrix3x4_t &matrix )
+bool CBaseEntity::GetAttachment_Impl( int number, matrix3x4_t &matrix )
 {
 	MatrixCopy( EntityToWorldTransform(), matrix );
 	return true;
 }
 
-bool CBaseEntity::GetAttachmentVelocity( int number, Vector &originVel, Quaternion &angleVel )
+bool CBaseEntity::GetAttachmentVelocity_Impl( int number, Vector &originVel, Quaternion &angleVel )
 {
 	originVel = GetAbsVelocity();
 	angleVel.Init();
 	return true;
 }
 
-bool CBaseEntity::ComputeLightingOrigin( int nAttachmentIndex, Vector modelLightingCenter, const matrix3x4_t &matrix, Vector &transformedLightingCenter )
+bool CBaseEntity::ComputeLightingOrigin_Impl( int nAttachmentIndex, Vector modelLightingCenter, const matrix3x4_t &matrix, Vector &transformedLightingCenter )
 {
 	if ( nAttachmentIndex <= 0 )
 	{
@@ -2269,7 +2956,7 @@ int CBaseEntity::DrawBrushModel( bool bDrawingTranslucency, int nFlags, bool bTw
 // Purpose: Draws the object
 // Input  : flags - 
 //-----------------------------------------------------------------------------
-int CBaseEntity::DrawModel( int flags, const RenderableInstance_t &instance )
+int CBaseEntity::DrawModel_Impl( int flags, const RenderableInstance_t &instance )
 {
 	if ( !m_bReadyToDraw )
 		return 0;
@@ -2309,7 +2996,7 @@ int CBaseEntity::DrawModel( int flags, const RenderableInstance_t &instance )
 //-----------------------------------------------------------------------------
 // Purpose: Setup the bones for drawing
 //-----------------------------------------------------------------------------
-bool CBaseEntity::SetupBones( matrix3x4a_t *pBoneToWorldOut, int nMaxBones, int boneMask, float currentTime )
+bool CBaseEntity::SetupBones_Impl( matrix3x4a_t *pBoneToWorldOut, int nMaxBones, int boneMask, float currentTime )
 {
 	return true;
 }
@@ -2317,18 +3004,18 @@ bool CBaseEntity::SetupBones( matrix3x4a_t *pBoneToWorldOut, int nMaxBones, int 
 //-----------------------------------------------------------------------------
 // Purpose: Setup vertex weights for drawing
 //-----------------------------------------------------------------------------
-void CBaseEntity::SetupWeights( const matrix3x4_t *pBoneToWorld, int nFlexWeightCount, float *pFlexWeights, float *pFlexDelayedWeights )
+void CBaseEntity::SetupWeights_Impl( const matrix3x4_t *pBoneToWorld, int nFlexWeightCount, float *pFlexWeights, float *pFlexDelayedWeights )
 {
 }
 
 //-----------------------------------------------------------------------------
 // Purpose: Process any local client-side animation events
 //-----------------------------------------------------------------------------
-void CBaseEntity::DoAnimationEvents( )
+void CBaseEntity::DoAnimationEvents_Impl( )
 {
 }
 
-void CBaseEntity::UpdatePartitionListEntry()
+void CBaseEntity::UpdatePartitionListEntry_Impl()
 {
 	// Don't add the world entity
 	CollideType_t shouldCollide = GetCollideType();
@@ -2349,7 +3036,7 @@ void CBaseEntity::UpdatePartitionListEntry()
 	::partition->RemoveAndInsert( PARTITION_CLIENT_SOLID_EDICTS | PARTITION_CLIENT_RESPONSIVE_EDICTS | PARTITION_CLIENT_NON_STATIC_EDICTS | PARTITION_CLIENT_IK_ATTACHMENT, list, CollisionProp()->GetPartitionHandle() );
 }
 
-void CBaseEntity::NotifyShouldTransmit( ShouldTransmitState_t state )
+void CBaseEntity::NotifyShouldTransmit_Impl( ShouldTransmitState_t state )
 {
 	// Init should have been called before we get in here.
 	contract_assert( CollisionProp()->GetPartitionHandle() != PARTITION_INVALID_HANDLE );
@@ -2400,7 +3087,7 @@ void CBaseEntity::MarkMessageReceived()
 // Purpose: Entity is about to be decoded from the network stream
 // Input  : bnewentity - is this a new entity this update?
 //-----------------------------------------------------------------------------
-void CBaseEntity::PreDataUpdate( DataUpdateType_t updateType )
+void CBaseEntity::PreDataUpdate_Impl( DataUpdateType_t updateType )
 {
 	// Register for an OnDataChanged call and call OnPreDataChanged().
 	if ( AddDataChangeEvent( this, updateType, &m_DataChangeEventRef ) )
@@ -2729,7 +3416,7 @@ void CBaseEntity::UnlinkFromHierarchy()
 //-----------------------------------------------------------------------------
 // Purpose: Make sure that the correct model is referenced for this entity
 //-----------------------------------------------------------------------------
-void CBaseEntity::ValidateModelIndex( void )
+void CBaseEntity::ValidateModelIndex_Impl( void )
 {
 	SetModelByIndex( m_nModelIndex );
 }
@@ -2743,7 +3430,7 @@ bool CBaseEntity::IsParentChanging()
 // Purpose: Entity data has been parsed and unpacked.  Now do any necessary decoding, munging
 // Input  : bnewentity - was this entity new in this update packet?
 //-----------------------------------------------------------------------------
-void CBaseEntity::PostDataUpdate( DataUpdateType_t updateType )
+void CBaseEntity::PostDataUpdate_Impl( DataUpdateType_t updateType )
 {
 	PREDICTION_TRACKVALUECHANGESCOPE_ENTITY( this, "postdataupdate" );
 
@@ -2988,7 +3675,7 @@ void CBaseEntity::CheckShutdownPredictable( const char *context )
 //-----------------------------------------------------------------------------
 // Purpose: Return the player who will predict this entity
 //-----------------------------------------------------------------------------
-CBasePlayer* CBaseEntity::GetPredictionOwner()
+CBasePlayer* CBaseEntity::GetPredictionOwner_Impl()
 {
 	CBasePlayer *pOwner = ToBasePlayer( this );
 	if ( !pOwner )
@@ -3006,7 +3693,7 @@ CBasePlayer* CBaseEntity::GetPredictionOwner()
 	return pOwner;
 }
 
-bool CBaseEntity::IsSelfAnimating()
+bool CBaseEntity::IsSelfAnimating_Impl()
 {
 	return true;
 }
@@ -3071,14 +3758,14 @@ void CBaseEntity::OnStoreLastNetworkedValue()
 	for ( int i = 0; i < c; i++ )
 	{
 		VarMapEntry_t *e = &m_VarMap.m_Entries[ i ];
-		IInterpolatedVar *watcher = e->watcher;
+		InterpolatedVar watcher = e->watcher;
 
-		int type = watcher->GetType();
+		int type = watcher.GetType();
 
 		if ( type & EXCLUDE_AUTO_LATCH )
 			continue;
 
-		watcher->NoteLastNetworkedValue();
+		watcher.NoteLastNetworkedValue();
 	}
 
 	if ( bRestore )
@@ -3106,9 +3793,9 @@ void CBaseEntity::OnLatchInterpolatedVariables( int flags )
 	for ( int i = 0; i < c; i++ )
 	{
 		VarMapEntry_t *e = &m_VarMap.m_Entries[ i ];
-		IInterpolatedVar *watcher = e->watcher;
+		InterpolatedVar watcher = e->watcher;
 
-		int type = watcher->GetType();
+		int type = watcher.GetType();
 
 		if ( !(type & flags) )
 			continue;
@@ -3116,7 +3803,7 @@ void CBaseEntity::OnLatchInterpolatedVariables( int flags )
 		if ( type & EXCLUDE_AUTO_LATCH )
 			continue;
 
-		if ( watcher->NoteChanged( gpGlobals->curtime, changetime, bUpdateLastNetworkedValue ) )
+		if ( watcher.NoteChanged( gpGlobals->curtime, changetime, bUpdateLastNetworkedValue ) )
 			e->m_bNeedsToInterpolate = true;
 	}
 	
@@ -3231,7 +3918,7 @@ void CBaseEntity::BaseInterpolatePart2( Vector &oldOrigin, QAngle &oldAngles, in
 // Purpose: Default interpolation for entities
 // Output : true means entity should be drawn, false means probably not
 //-----------------------------------------------------------------------------
-bool CBaseEntity::Interpolate( float currentTime )
+bool CBaseEntity::Interpolate_Impl( float currentTime )
 {
 	CVProfScope _( "CBaseEntity::Interpolate", 1, VPROF_BUDGETGROUP_OTHER_UNACCOUNTED, false, 0 );
 
@@ -3255,7 +3942,7 @@ bool CBaseEntity::Interpolate( float currentTime )
 	return true;
 }
 
-CStudioHdr *CBaseEntity::OnNewModel()
+CStudioHdr *CBaseEntity::OnNewModel_Impl()
 {
 	OnTranslucencyTypeChanged();
 	g_pClientLeafSystem->SetModelType( m_hRender );
@@ -3270,12 +3957,12 @@ CStudioHdr *CBaseEntity::OnNewModel()
 	return nullptr;
 }
 
-void CBaseEntity::OnNewParticleEffect( const char *pszParticleName, CNewParticleEffect *pNewParticleEffect )
+void CBaseEntity::OnNewParticleEffect_Impl( const char *pszParticleName, CNewParticleEffect *pNewParticleEffect )
 {
 	return;
 }
 
-void CBaseEntity::OnParticleEffectDeleted( CNewParticleEffect *pParticleEffect )
+void CBaseEntity::OnParticleEffectDeleted_Impl( CNewParticleEffect *pParticleEffect )
 {
 	return;
 }
@@ -3319,7 +4006,7 @@ bool CBaseEntity::IsSubModel( void )
 //-----------------------------------------------------------------------------
 // Purpose: Create entity lighting effects
 //-----------------------------------------------------------------------------
-bool CBaseEntity::CreateLightEffects( void )
+bool CBaseEntity::CreateLightEffects_Impl( void )
 {
 	dlight_t *dl;
 
@@ -3359,7 +4046,7 @@ void CBaseEntity::MoveToLastReceivedPosition( bool force )
 	}
 }
 
-bool CBaseEntity::ShouldInterpolate()
+bool CBaseEntity::ShouldInterpolate_Impl()
 {
 	if ( IsViewEntity() )
 		return true;
@@ -3441,7 +4128,7 @@ void CBaseEntity::ProcessInterpolatedList()
 //-----------------------------------------------------------------------------
 // Returns the aiment render origin + angles
 //-----------------------------------------------------------------------------
-void CBaseEntity::GetAimEntOrigin( IClientEntity *pAttachedTo, Vector *pOrigin, QAngle *pAngles )
+void CBaseEntity::GetAimEntOrigin_Impl( IClientEntity *pAttachedTo, Vector *pOrigin, QAngle *pAngles )
 {
 	// Should be overridden for things that attach to attchment points
 
@@ -3459,7 +4146,7 @@ void CBaseEntity::StopFollowingEntity( )
 	SetMoveType( MOVETYPE_NONE );
 }
 
-bool CBaseEntity::IsFollowingEntity()
+bool CBaseEntity::IsFollowingEntity_Impl()
 {
 	return IsEffectActive(EF_BONEMERGE) && (GetMoveType() == MOVETYPE_NONE) && GetMoveParent();
 }
@@ -3486,7 +4173,7 @@ void CBaseEntity::TextureAnimationWrapped()
 {
 }
 
-void CBaseEntity::ClientThink()
+void CBaseEntity::ClientThink_Impl()
 {
 }
 
@@ -3520,7 +4207,7 @@ void CBaseEntity::InterpolateServerEntities()
 	}
 
 	// Don't interpolate, either, if we are timing out
-	INetChannelInfo *nci = engine->GetNetChannelInfo();
+	INetChannel *nci = engine->GetNetChannelInfo();
 	if ( nci && nci->GetTimeSinceLastReceived() > 0.5f )
 	{
 		s_bInterpolate = false;
@@ -3572,13 +4259,13 @@ void CBaseEntity::AddVisibleEntities()
 // Purpose: 
 // Input  : type - 
 //-----------------------------------------------------------------------------
-void CBaseEntity::OnPreDataChanged( DataUpdateType_t type )
+void CBaseEntity::OnPreDataChanged_Impl( DataUpdateType_t type )
 {
 	m_hOldMoveParent = m_hNetworkMoveParent;
 	m_iOldParentAttachment = m_iParentAttachment;
 }
 
-void CBaseEntity::OnDataChanged( DataUpdateType_t type )
+void CBaseEntity::OnDataChanged_Impl( DataUpdateType_t type )
 {
 	// Set up shadows; do it here so that objects can change shadowcasting state
 	CreateShadow();
@@ -3619,7 +4306,7 @@ void CBaseEntity::GetColorModulation( float* color )
 //-----------------------------------------------------------------------------
 // Returns true if we should add this to the collision list
 //-----------------------------------------------------------------------------
-CollideType_t CBaseEntity::GetCollideType( void )
+CollideType_t CBaseEntity::GetCollideType_Impl( void )
 {
 	if ( !m_nModelIndex || !model )
 		return ENTITY_SHOULD_NOT_COLLIDE;
@@ -3801,6 +4488,7 @@ void *CBaseEntity::operator new( size_t stAllocateBlock )
 	contract_assert( stAllocateBlock != 0 );	
 	void *pMem = MemAlloc_AllocAlignedUnattributed( stAllocateBlock, 16 );
 	memset( pMem, 0, stAllocateBlock );
+	asm volatile( "" : : "r"( pMem ) : "memory" ); // zeroing must survive: with -flifetime-dse GCC drops stores before a constructor
 	return pMem;												
 }
 
@@ -3809,6 +4497,7 @@ void *CBaseEntity::operator new[]( size_t stAllocateBlock )
 	contract_assert( stAllocateBlock != 0 );				
 	void *pMem = MemAlloc_AllocAlignedUnattributed( stAllocateBlock, 16 );
 	memset( pMem, 0, stAllocateBlock );
+	asm volatile( "" : : "r"( pMem ) : "memory" ); // zeroing must survive: with -flifetime-dse GCC drops stores before a constructor
 	return pMem;												
 }
 
@@ -3817,6 +4506,7 @@ void *CBaseEntity::operator new( size_t stAllocateBlock, int nBlockUse, const ch
 	contract_assert( stAllocateBlock != 0 );	
 	void *pMem = MemAlloc_AllocAlignedFileLine( stAllocateBlock, 16, pFileName, nLine );
 	memset( pMem, 0, stAllocateBlock );
+	asm volatile( "" : : "r"( pMem ) : "memory" ); // zeroing must survive: with -flifetime-dse GCC drops stores before a constructor
 	return pMem;												
 }
 
@@ -3825,6 +4515,7 @@ void *CBaseEntity::operator new[]( size_t stAllocateBlock, int nBlockUse, const 
 	contract_assert( stAllocateBlock != 0 );				
 	void *pMem = MemAlloc_AllocAlignedFileLine( stAllocateBlock, 16, pFileName, nLine );
 	memset( pMem, 0, stAllocateBlock );
+	asm volatile( "" : : "r"( pMem ) : "memory" ); // zeroing must survive: with -flifetime-dse GCC drops stores before a constructor
 	return pMem;												
 }
 
@@ -3851,7 +4542,7 @@ CTeam *CBaseEntity::GetTeam( void )
 // Purpose: 
 // Output : int
 //-----------------------------------------------------------------------------
-int CBaseEntity::GetTeamNumber( void ) const
+int CBaseEntity::GetTeamNumber_Impl( void ) const
 {
 	return m_iTeamNum;
 }
@@ -4017,7 +4708,7 @@ void CBaseEntity::RemoveFromLeafSystem()
 //			NOTE: this is meaningless for client-side only entities.
 // Input  : inside_pvs - 
 //-----------------------------------------------------------------------------
-void CBaseEntity::SetDormant( bool bDormant )
+void CBaseEntity::SetDormant_Impl( bool bDormant )
 {
 	contract_assert( IsServerEntity() );
 	m_bDormant = bDormant;
@@ -4036,7 +4727,7 @@ void CBaseEntity::SetDormant( bool bDormant )
 //			dormant when they leave the PVS on the server. Client side entities
 //			can decide for themselves whether to become dormant.
 //-----------------------------------------------------------------------------
-bool CBaseEntity::IsDormant( void ) const
+bool CBaseEntity::IsDormant_Impl( void ) const
 {
 	if ( IsServerEntity() )
 	{
@@ -4050,7 +4741,7 @@ bool CBaseEntity::IsDormant( void ) const
 // Purpose: Tells the entity that it's about to be destroyed due to the client receiving
 // an uncompressed update that's caused it to destroy all entities & recreate them.
 //-----------------------------------------------------------------------------
-void CBaseEntity::SetDestroyedOnRecreateEntities( void )
+void CBaseEntity::SetDestroyedOnRecreateEntities_Impl( void )
 {
 	// Robin: We need to destroy all our particle systems immediately, because 
 	// we're about to be recreated, and their owner EHANDLEs will match up to 
@@ -4319,7 +5010,7 @@ void CBaseEntity::MoveToAimEnt( )
 	SetAbsAngles( vecAimEntAngles );
 }
 
-void CBaseEntity::BoneMergeFastCullBloat( Vector &localMins, Vector &localMaxs, const Vector &thisEntityMins, const Vector &thisEntityMaxs ) const
+void CBaseEntity::BoneMergeFastCullBloat_Impl( Vector &localMins, Vector &localMaxs, const Vector &thisEntityMins, const Vector &thisEntityMaxs ) const
 {
 	// By default, we bloat the bbox for fastcull ents by the maximum length it could hang out of the parent bbox,
 	// it one corner were touching the edge of the parent's box, and the whole diagonal stretched out.
@@ -4603,7 +5294,7 @@ void CBaseEntity::InitPredictable( CBasePlayer *pOwner )
 // Purpose: 
 // Input  : state - 
 //-----------------------------------------------------------------------------
-void CBaseEntity::SetPredictable( bool state )
+void CBaseEntity::SetPredictable_Impl( bool state )
 {
 	m_bPredictable = state;
 
@@ -4812,7 +5503,7 @@ const char *CBaseEntity::GetClassname( void )
 
 	if ( !gotname )
 	{
-		V_strncpy( outstr, typeid( *this ).name(), sizeof( outstr ) );
+		V_strncpy( outstr, EntityKindIds::name_of( m_kind ).data(), sizeof( outstr ) );
 	}
 
 	return outstr;
@@ -4922,7 +5613,7 @@ static void dlight_debug( const CCommand &args )
 // Purpose: 
 // Output : Returns true on success, false on failure.
 //-----------------------------------------------------------------------------
-bool CBaseEntity::IsClientCreated( void ) const
+bool CBaseEntity::IsClientCreated_Impl( void ) const
 {
 	return false;
 }
@@ -4944,7 +5635,7 @@ CBaseEntity *CBaseEntity::CreatePredictedEntityByName( const char *classname, co
 //  that doesn't have a create message for the "parent" entity so that the predicted version
 //  can be removed.  Return true to delete entity right away.
 //-----------------------------------------------------------------------------
-bool CBaseEntity::OnPredictedEntityRemove( bool isbeingremoved, CBaseEntity *predicted )
+bool CBaseEntity::OnPredictedEntityRemove_Impl( bool isbeingremoved, CBaseEntity *predicted )
 {
 	return true;
 }
@@ -4987,7 +5678,7 @@ string_t CBaseEntity::GetModelName( void ) const
 //-----------------------------------------------------------------------------
 // Purpose: Nothing yet, could eventually supercede Term()
 //-----------------------------------------------------------------------------
-void CBaseEntity::UpdateOnRemove( void )
+void CBaseEntity::UpdateOnRemove_Impl( void )
 {
 	VPhysicsDestroyObject(); 
 
@@ -5357,7 +6048,7 @@ int CBaseEntity::GetIntermediateDataSize( void )
 }	
 
 // Convenient way to delay removing oneself
-void CBaseEntity::SUB_Remove( void )
+void CBaseEntity::SUB_Remove_Impl( void )
 {
 	if (m_iHealth > 0)
 	{
@@ -5630,7 +6321,7 @@ void CBaseEntity::OnPostRestoreData()
 // Purpose: Determine approximate velocity based on updates from server
 // Input  : vel - 
 //-----------------------------------------------------------------------------
-void CBaseEntity::EstimateAbsVelocity( Vector& vel )
+void CBaseEntity::EstimateAbsVelocity_Impl( Vector& vel )
 {
 	if ( CBasePlayer::IsLocalPlayer( this ) )
 	{
@@ -5650,13 +6341,13 @@ void CBaseEntity::Interp_Reset( VarMapping_t *map )
 	for ( int i = 0; i < c; i++ )
 	{
 		VarMapEntry_t *e = &map->m_Entries[ i ];
-		IInterpolatedVar *watcher = e->watcher;
+		InterpolatedVar watcher = e->watcher;
 
-		watcher->Reset( gpGlobals->curtime );
+		watcher.Reset( gpGlobals->curtime );
 	}
 }
 
-void CBaseEntity::ResetLatched()
+void CBaseEntity::ResetLatched_Impl()
 {
 	if ( IsClientCreated() )
 		return;
@@ -5789,7 +6480,7 @@ IMPLEMENT_REFLECT_DATAMAP_NO_BASE( CBaseEntity )
 // Purpose: 
 // Output : Returns true on success, false on failure.
 //-----------------------------------------------------------------------------
-bool CBaseEntity::ShouldSavePhysics()
+bool CBaseEntity::ShouldSavePhysics_Impl()
 {
 	return false;
 }
@@ -5797,7 +6488,7 @@ bool CBaseEntity::ShouldSavePhysics()
 //-----------------------------------------------------------------------------
 // handler to do stuff before you are saved
 //-----------------------------------------------------------------------------
-void CBaseEntity::OnSave()
+void CBaseEntity::OnSave_Impl()
 {
 	// Here, we must force recomputation of all abs data so it gets saved correctly
 	// We can't leave the dirty bits set because the loader can't cope with it.
@@ -5808,7 +6499,7 @@ void CBaseEntity::OnSave()
 //-----------------------------------------------------------------------------
 // handler to do stuff after you are restored
 //-----------------------------------------------------------------------------
-void CBaseEntity::OnRestore()
+void CBaseEntity::OnRestore_Impl()
 {
 	InvalidatePhysicsRecursive( POSITION_CHANGED | ANGLES_CHANGED | VELOCITY_CHANGED );
 	
@@ -5826,7 +6517,7 @@ void CBaseEntity::SetClassname( const char *className )
 //-----------------------------------------------------------------------------
 // capabilities
 //-----------------------------------------------------------------------------
-int CBaseEntity::ObjectCaps( void ) 
+int CBaseEntity::ObjectCaps_Impl( void ) 
 {
 	return 0; 
 }
@@ -5882,7 +6573,7 @@ bool CBaseEntity::HasRecordedThisFrame() const
 	return m_nLastRecordedFrame == gpGlobals->framecount;
 }
 
-void CBaseEntity::GetToolRecordingState( KeyValues *msg )
+void CBaseEntity::GetToolRecordingState_Impl( KeyValues *msg )
 {
 	contract_assert( ToolsEnabled() );
 	if ( !ToolsEnabled() )
@@ -5925,7 +6616,7 @@ void CBaseEntity::GetToolRecordingState( KeyValues *msg )
 	msg->SetPtr( "baseentity", &state );
 }
 
-void CBaseEntity::CleanupToolRecordingState( KeyValues *msg )
+void CBaseEntity::CleanupToolRecordingState_Impl( KeyValues *msg )
 {
 }
 
@@ -6021,7 +6712,7 @@ void CBaseEntity::RemoveFromEntityList( entity_list_ids_t listId )
 	}
 }
 
-void CBaseEntity::AddVar( void *data, IInterpolatedVar *watcher, int type, bool bSetup )
+void CBaseEntity::AddVar( void *data, InterpolatedVar watcher, int type, bool bSetup )
 {
 	// Only add it if it hasn't been added yet.
 	bool bAddIt = true;
@@ -6029,7 +6720,7 @@ void CBaseEntity::AddVar( void *data, IInterpolatedVar *watcher, int type, bool 
 	{
 		if ( m_VarMap.m_Entries[i].watcher == watcher )
 		{
-			if ( (type & EXCLUDE_AUTO_INTERPOLATE) != (watcher->GetType() & EXCLUDE_AUTO_INTERPOLATE) )
+			if ( (type & EXCLUDE_AUTO_INTERPOLATE) != (watcher.GetType() & EXCLUDE_AUTO_INTERPOLATE) )
 			{
 				// Its interpolation mode changed, so get rid of it and re-add it.
 				RemoveVar( m_VarMap.m_Entries[i].data, true );
@@ -6047,7 +6738,7 @@ void CBaseEntity::AddVar( void *data, IInterpolatedVar *watcher, int type, bool 
 	if ( bAddIt )
 	{
 		// watchers must have a debug name set
-		contract_assert( watcher->GetDebugName() != nullptr );
+		contract_assert( watcher.GetDebugName() != nullptr );
 
 		VarMapEntry_t map;
 		map.data = data;
@@ -6067,8 +6758,8 @@ void CBaseEntity::AddVar( void *data, IInterpolatedVar *watcher, int type, bool 
 
 	if ( bSetup )
 	{
-		watcher->Setup( data, type );
-		watcher->SetInterpolationAmount( GetInterpolationAmount( watcher->GetType() ) );
+		watcher.Setup( data, type );
+		watcher.SetInterpolationAmount( GetInterpolationAmount( watcher.GetType() ) );
 	}
 }
 
@@ -6219,7 +6910,7 @@ void CBaseEntity::PreRenderEntities( int nSplitScreenPlayerSlot )
 
 }
 
-bool CBaseEntity::PreRender( int nSplitScreenPlayerSlot )
+bool CBaseEntity::PreRender_Impl( int nSplitScreenPlayerSlot )
 {
 	bool bNeedsPrerender = false;
 
@@ -6272,7 +6963,7 @@ bool CBaseEntity::SetCellBits( int cellbits )
 	return true;
 }
 
-bool CBaseEntity::ShouldRegenerateOriginFromCellBits() const
+bool CBaseEntity::ShouldRegenerateOriginFromCellBits_Impl() const
 {
 	return true;
 }
@@ -6288,7 +6979,7 @@ HSCRIPT CBaseEntity::GetScriptInstance()
 		if ( m_iszScriptId == NULL_STRING )
 		{
 			char *szName = (char *)scratch.AllocBytes( 1024 );
-			g_pScriptVM->GenerateUniqueKey( ( m_iName != NULL_STRING ) ? STRING(GetEntityName()) : GetClassname(), szName, 1024 );
+			g_pScriptVM->GenerateUniqueKey( ( m_iName[0] != 0 ) ? GetEntityName() : GetClassname(), szName, 1024 );
 			m_iszScriptId = AllocPooledString( szName );
 		}
 
@@ -6783,7 +7474,7 @@ const char *CBaseEntity::GetEntityName()
 	return m_iName; 
 }
 
-void CBaseEntity::Think( void)
+void CBaseEntity::Think_Impl( void)
 {
 	contract_assert( ( m_pfnThink != &CBaseEntity::Think ) && "Infinite recursion is infinitely bad." );
 
@@ -6797,4 +7488,347 @@ CAbsQueryScopeGuard::CAbsQueryScopeGuard( bool state)
 {
 	m_bSavedState = CBaseEntity::IsAbsQueriesValid();
 	CBaseEntity::SetAbsQueriesValid( state );
+}
+
+
+// the former virtuals of CSpatialEntity, dispatched over the entity kinds (entity_kinds.cppm)
+auto CSpatialEntity::Accumulate(  ) -> void
+{
+	return EntityKinds::dispatch< ^^CSpatialEntity::Accumulate_Impl >( this, m_kind );
+}
+
+auto CSpatialEntity::AddToPersonalSpatialEntityMgr(  ) -> void
+{
+	return EntityKinds::dispatch< ^^CSpatialEntity::AddToPersonalSpatialEntityMgr_Impl >( this, m_kind );
+}
+
+auto CSpatialEntity::ApplyAccumulation(  ) -> void
+{
+	return EntityKinds::dispatch< ^^CSpatialEntity::ApplyAccumulation_Impl >( this, m_kind );
+}
+
+auto CSpatialEntity::RemoveFromPersonalSpatialEntityMgr(  ) -> void
+{
+	return EntityKinds::dispatch< ^^CSpatialEntity::RemoveFromPersonalSpatialEntityMgr_Impl >( this, m_kind );
+}
+
+auto CSpatialEntity::ResetAccumulation(  ) -> void
+{
+	return EntityKinds::dispatch< ^^CSpatialEntity::ResetAccumulation_Impl >( this, m_kind );
+}
+
+// converted virtuals of the set, dispatched over the entity kinds
+
+// the former virtuals of IBreakableWithPropData, dispatched over the entity kinds (entity_kinds.cppm)
+auto IBreakableWithPropData::GetBasePropData(  ) -> string_t
+{
+	return BreakableKinds::dispatch< ^^IBreakableWithPropData::GetBasePropData_Impl >( this, m_mixinKind );
+}
+
+auto IBreakableWithPropData::GetBreakableCount(  ) -> int
+{
+	return BreakableKinds::dispatch< ^^IBreakableWithPropData::GetBreakableCount_Impl >( this, m_mixinKind );
+}
+
+auto IBreakableWithPropData::GetBreakableModel(  ) -> string_t
+{
+	return BreakableKinds::dispatch< ^^IBreakableWithPropData::GetBreakableModel_Impl >( this, m_mixinKind );
+}
+
+auto IBreakableWithPropData::GetBreakableSkin(  ) -> int
+{
+	return BreakableKinds::dispatch< ^^IBreakableWithPropData::GetBreakableSkin_Impl >( this, m_mixinKind );
+}
+
+auto IBreakableWithPropData::GetDmgModBullet(  ) -> float
+{
+	return BreakableKinds::dispatch< ^^IBreakableWithPropData::GetDmgModBullet_Impl >( this, m_mixinKind );
+}
+
+auto IBreakableWithPropData::GetDmgModClub(  ) -> float
+{
+	return BreakableKinds::dispatch< ^^IBreakableWithPropData::GetDmgModClub_Impl >( this, m_mixinKind );
+}
+
+auto IBreakableWithPropData::GetDmgModExplosive(  ) -> float
+{
+	return BreakableKinds::dispatch< ^^IBreakableWithPropData::GetDmgModExplosive_Impl >( this, m_mixinKind );
+}
+
+auto IBreakableWithPropData::GetDmgModFire(  ) -> float
+{
+	return BreakableKinds::dispatch< ^^IBreakableWithPropData::GetDmgModFire_Impl >( this, m_mixinKind );
+}
+
+auto IBreakableWithPropData::GetExplosiveDamage(  ) -> float
+{
+	return BreakableKinds::dispatch< ^^IBreakableWithPropData::GetExplosiveDamage_Impl >( this, m_mixinKind );
+}
+
+auto IBreakableWithPropData::GetExplosiveRadius(  ) -> float
+{
+	return BreakableKinds::dispatch< ^^IBreakableWithPropData::GetExplosiveRadius_Impl >( this, m_mixinKind );
+}
+
+auto IBreakableWithPropData::GetMaxBreakableSize(  ) -> int
+{
+	return BreakableKinds::dispatch< ^^IBreakableWithPropData::GetMaxBreakableSize_Impl >( this, m_mixinKind );
+}
+
+auto IBreakableWithPropData::GetMultiplayerBreakMode(  ) const -> mp_break_t
+{
+	return BreakableKinds::dispatch< ^^IBreakableWithPropData::GetMultiplayerBreakMode_Impl >( this, m_mixinKind );
+}
+
+auto IBreakableWithPropData::GetPhysicsDamageTable(  ) -> string_t
+{
+	return BreakableKinds::dispatch< ^^IBreakableWithPropData::GetPhysicsDamageTable_Impl >( this, m_mixinKind );
+}
+
+auto IBreakableWithPropData::GetPhysicsMode(  ) -> int
+{
+	return BreakableKinds::dispatch< ^^IBreakableWithPropData::GetPhysicsMode_Impl >( this, m_mixinKind );
+}
+
+auto IBreakableWithPropData::HasInteraction( propdata_interactions_t Interaction ) -> bool
+{
+	return BreakableKinds::dispatch< ^^IBreakableWithPropData::HasInteraction_Impl >( this, m_mixinKind, Interaction );
+}
+
+auto IBreakableWithPropData::SetBasePropData( string_t iszBase ) -> void
+{
+	return BreakableKinds::dispatch< ^^IBreakableWithPropData::SetBasePropData_Impl >( this, m_mixinKind, iszBase );
+}
+
+auto IBreakableWithPropData::SetBreakableCount( int iCount ) -> void
+{
+	return BreakableKinds::dispatch< ^^IBreakableWithPropData::SetBreakableCount_Impl >( this, m_mixinKind, iCount );
+}
+
+auto IBreakableWithPropData::SetBreakableModel( string_t iszModel ) -> void
+{
+	return BreakableKinds::dispatch< ^^IBreakableWithPropData::SetBreakableModel_Impl >( this, m_mixinKind, iszModel );
+}
+
+auto IBreakableWithPropData::SetBreakableSkin( int iSkin ) -> void
+{
+	return BreakableKinds::dispatch< ^^IBreakableWithPropData::SetBreakableSkin_Impl >( this, m_mixinKind, iSkin );
+}
+
+auto IBreakableWithPropData::SetDmgModBullet( float flDmgMod ) -> void
+{
+	return BreakableKinds::dispatch< ^^IBreakableWithPropData::SetDmgModBullet_Impl >( this, m_mixinKind, flDmgMod );
+}
+
+auto IBreakableWithPropData::SetDmgModClub( float flDmgMod ) -> void
+{
+	return BreakableKinds::dispatch< ^^IBreakableWithPropData::SetDmgModClub_Impl >( this, m_mixinKind, flDmgMod );
+}
+
+auto IBreakableWithPropData::SetDmgModExplosive( float flDmgMod ) -> void
+{
+	return BreakableKinds::dispatch< ^^IBreakableWithPropData::SetDmgModExplosive_Impl >( this, m_mixinKind, flDmgMod );
+}
+
+auto IBreakableWithPropData::SetExplosiveDamage( float flDamage ) -> void
+{
+	return BreakableKinds::dispatch< ^^IBreakableWithPropData::SetExplosiveDamage_Impl >( this, m_mixinKind, flDamage );
+}
+
+auto IBreakableWithPropData::SetExplosiveRadius( float flRadius ) -> void
+{
+	return BreakableKinds::dispatch< ^^IBreakableWithPropData::SetExplosiveRadius_Impl >( this, m_mixinKind, flRadius );
+}
+
+auto IBreakableWithPropData::SetInteraction( propdata_interactions_t Interaction ) -> void
+{
+	return BreakableKinds::dispatch< ^^IBreakableWithPropData::SetInteraction_Impl >( this, m_mixinKind, Interaction );
+}
+
+auto IBreakableWithPropData::SetMaxBreakableSize( int iSize ) -> void
+{
+	return BreakableKinds::dispatch< ^^IBreakableWithPropData::SetMaxBreakableSize_Impl >( this, m_mixinKind, iSize );
+}
+
+auto IBreakableWithPropData::SetMultiplayerBreakMode( mp_break_t mode ) -> void
+{
+	return BreakableKinds::dispatch< ^^IBreakableWithPropData::SetMultiplayerBreakMode_Impl >( this, m_mixinKind, mode );
+}
+
+auto IBreakableWithPropData::SetPhysicsDamageTable( string_t iszTableName ) -> void
+{
+	return BreakableKinds::dispatch< ^^IBreakableWithPropData::SetPhysicsDamageTable_Impl >( this, m_mixinKind, iszTableName );
+}
+
+auto IBreakableWithPropData::SetPhysicsMode( int iMode ) -> void
+{
+	return BreakableKinds::dispatch< ^^IBreakableWithPropData::SetPhysicsMode_Impl >( this, m_mixinKind, iMode );
+}
+
+auto IBreakableWithPropData::SetPropDataBlocksLOS( bool bBlocksLOS ) -> void
+{
+	return BreakableKinds::dispatch< ^^IBreakableWithPropData::SetPropDataBlocksLOS_Impl >( this, m_mixinKind, bBlocksLOS );
+}
+
+auto IBreakableWithPropData::SetPropDataIsAIWalkable( bool bBlocksLOS ) -> void
+{
+	return BreakableKinds::dispatch< ^^IBreakableWithPropData::SetPropDataIsAIWalkable_Impl >( this, m_mixinKind, bBlocksLOS );
+}
+
+// the former virtuals of IPlayerPickupVPhysics, dispatched over the entity kinds (entity_kinds.cppm)
+auto IPlayerPickupVPhysics::ForcePhysgunOpen( CBasePlayer *pPlayer ) -> bool
+{
+	return PlayerPickupKinds::dispatch< ^^IPlayerPickupVPhysics::ForcePhysgunOpen_Impl >( this, m_mixinKind, pPlayer );
+}
+
+auto IPlayerPickupVPhysics::HasPreferredCarryAnglesForPlayer( CBasePlayer *pPlayer ) -> bool
+{
+	return PlayerPickupKinds::dispatch< ^^IPlayerPickupVPhysics::HasPreferredCarryAnglesForPlayer_Impl >( this, m_mixinKind, pPlayer );
+}
+
+auto IPlayerPickupVPhysics::OnAttemptPhysGunPickup( CBasePlayer *pPhysGunUser, PhysGunPickup_t reason ) -> bool
+{
+	return PlayerPickupKinds::dispatch< ^^IPlayerPickupVPhysics::OnAttemptPhysGunPickup_Impl >( this, m_mixinKind, pPhysGunUser, reason );
+}
+
+auto IPlayerPickupVPhysics::OnFailedPhysGunPickup( Vector vPhysgunPos ) -> CBaseEntity *
+{
+	return PlayerPickupKinds::dispatch< ^^IPlayerPickupVPhysics::OnFailedPhysGunPickup_Impl >( this, m_mixinKind, vPhysgunPos );
+}
+
+auto IPlayerPickupVPhysics::OnPhysGunDrop( CBasePlayer *pPhysGunUser, PhysGunDrop_t Reason ) -> void
+{
+	return PlayerPickupKinds::dispatch< ^^IPlayerPickupVPhysics::OnPhysGunDrop_Impl >( this, m_mixinKind, pPhysGunUser, Reason );
+}
+
+auto IPlayerPickupVPhysics::OnPhysGunPickup( CBasePlayer *pPhysGunUser, PhysGunPickup_t reason ) -> void
+{
+	return PlayerPickupKinds::dispatch< ^^IPlayerPickupVPhysics::OnPhysGunPickup_Impl >( this, m_mixinKind, pPhysGunUser, reason );
+}
+
+auto IPlayerPickupVPhysics::PhysGunLaunchAngularImpulse(  ) -> AngularImpulse
+{
+	return PlayerPickupKinds::dispatch< ^^IPlayerPickupVPhysics::PhysGunLaunchAngularImpulse_Impl >( this, m_mixinKind );
+}
+
+auto IPlayerPickupVPhysics::PhysGunLaunchVelocity( const Vector &vecForward, float flMass ) -> Vector
+{
+	return PlayerPickupKinds::dispatch< ^^IPlayerPickupVPhysics::PhysGunLaunchVelocity_Impl >( this, m_mixinKind, vecForward, flMass );
+}
+
+auto IPlayerPickupVPhysics::PreferredCarryAngles(  ) -> QAngle
+{
+	return PlayerPickupKinds::dispatch< ^^IPlayerPickupVPhysics::PreferredCarryAngles_Impl >( this, m_mixinKind );
+}
+
+auto IPlayerPickupVPhysics::ShouldPuntUseLaunchForces( PhysGunForce_t reason ) -> bool
+{
+	return PlayerPickupKinds::dispatch< ^^IPlayerPickupVPhysics::ShouldPuntUseLaunchForces_Impl >( this, m_mixinKind, reason );
+}
+
+// the former virtuals of IMultiplayerPhysics, dispatched over the entity kinds (entity_kinds.cppm)
+auto IMultiplayerPhysics::GetMass(  ) -> float
+{
+	return MultiplayerPhysicsKinds::dispatch< ^^IMultiplayerPhysics::GetMass_Impl >( this, m_mixinKind );
+}
+
+auto IMultiplayerPhysics::GetMultiplayerPhysicsMode(  ) -> int
+{
+	return MultiplayerPhysicsKinds::dispatch< ^^IMultiplayerPhysics::GetMultiplayerPhysicsMode_Impl >( this, m_mixinKind );
+}
+
+auto IMultiplayerPhysics::IsAsleep(  ) -> bool
+{
+	return MultiplayerPhysicsKinds::dispatch< ^^IMultiplayerPhysics::IsAsleep_Impl >( this, m_mixinKind );
+}
+
+// the former virtuals of CCSPlayer, dispatched over the entity kinds (entity_kinds.cppm)
+// the former virtuals of ICSPlayerAnimStateHelpers, dispatched over the entity kinds (entity_kinds.cppm)
+auto ICSPlayerAnimStateHelpers::CSAnim_CanMove(  ) -> bool
+{
+	return AnimStateHelperKinds::dispatch< ^^ICSPlayerAnimStateHelpers::CSAnim_CanMove_Impl >( this, m_mixinKind );
+}
+
+auto ICSPlayerAnimStateHelpers::CSAnim_GetActiveWeapon(  ) -> CWeaponCSBase*
+{
+	return AnimStateHelperKinds::dispatch< ^^ICSPlayerAnimStateHelpers::CSAnim_GetActiveWeapon_Impl >( this, m_mixinKind );
+}
+
+// the former virtuals of CBaseViewModel, dispatched over the entity kinds (entity_kinds.cppm)
+// the former virtuals of IHasOwner, dispatched over the entity kinds (entity_kinds.cppm)
+auto IHasOwner::GetOwnerViaInterface(  ) -> CBaseEntity *
+{
+	return HasOwnerKinds::dispatch< ^^IHasOwner::GetOwnerViaInterface_Impl >( this, m_mixinKind );
+}
+
+// the former virtuals of IPrototypeAppEffect, dispatched over the entity kinds (entity_kinds.cppm)
+auto IPrototypeAppEffect::GetPropEditInfo( RecvTable **ppTable, void **ppObj ) -> bool
+{
+	return PrototypeAppEffectKinds::dispatch< ^^IPrototypeAppEffect::GetPropEditInfo_Impl >( this, m_mixinKind, ppTable, ppObj );
+}
+
+auto IPrototypeAppEffect::Start( CParticleMgr *pParticleMgr, IPrototypeArgAccess *pArgs ) -> void
+{
+	return PrototypeAppEffectKinds::dispatch< ^^IPrototypeAppEffect::Start_Impl >( this, m_mixinKind, pParticleMgr, pArgs );
+}
+
+void StampEntityMixinKinds( CBaseEntity *pEnt )
+{
+	EntityKinds::visit( pEnt->m_kind, [&]< class C >()
+	{
+		C *p = static_cast< C * >( pEnt );
+		if constexpr ( std::is_base_of_v< IBreakableWithPropData, C > )
+		{
+			auto *i = static_cast< IBreakableWithPropData * >( p );
+			i->m_mixinKind = BreakableKinds::kind_of< C >;
+			pEnt->SetMixin( EntityMixin::Breakable, i );
+		}
+		if constexpr ( std::is_base_of_v< IPlayerPickupVPhysics, C > )
+		{
+			auto *i = static_cast< IPlayerPickupVPhysics * >( p );
+			i->m_mixinKind = PlayerPickupKinds::kind_of< C >;
+			pEnt->SetMixin( EntityMixin::PlayerPickup, i );
+		}
+		if constexpr ( std::is_base_of_v< IMultiplayerPhysics, C > )
+		{
+			auto *i = static_cast< IMultiplayerPhysics * >( p );
+			i->m_mixinKind = MultiplayerPhysicsKinds::kind_of< C >;
+			pEnt->SetMixin( EntityMixin::MultiplayerPhysics, i );
+		}
+		if constexpr ( std::is_base_of_v< ICSPlayerAnimStateHelpers, C > )
+		{
+			auto *i = static_cast< ICSPlayerAnimStateHelpers * >( p );
+			i->m_mixinKind = AnimStateHelperKinds::kind_of< C >;
+			pEnt->SetMixin( EntityMixin::AnimStateHelpers, i );
+		}
+		if constexpr ( std::is_base_of_v< IHasOwner, C > )
+		{
+			auto *i = static_cast< IHasOwner * >( p );
+			i->m_mixinKind = HasOwnerKinds::kind_of< C >;
+			pEnt->SetMixin( EntityMixin::HasOwner, i );
+		}
+		if constexpr ( std::is_base_of_v< IPrototypeAppEffect, C > )
+		{
+			auto *i = static_cast< IPrototypeAppEffect * >( p );
+			i->m_mixinKind = PrototypeAppEffectKinds::kind_of< C >;
+			pEnt->SetMixin( EntityMixin::PrototypeAppEffect, i );
+		}
+		// a particle entity is also a particle effect (ParticleEffectKinds)
+		if constexpr ( std::is_base_of_v< IParticleEffect, C > )
+			static_cast< IParticleEffect * >( p )->m_particleKind = ParticleEffectKinds::kind_of< C >;
+		// a watcher is a position watcher or a vphysics watcher; the mixin is its IWatcherCallback
+		if constexpr ( std::is_base_of_v< IPositionWatcher, C > )
+		{
+			auto *i = static_cast< IPositionWatcher * >( p );
+			i->m_mixinKind = PositionWatcherKinds::kind_of< C >;
+			pEnt->SetMixin( EntityMixin::Watcher, static_cast< IWatcherCallback * >( i ) );
+		}
+		if constexpr ( std::is_base_of_v< IVPhysicsWatcher, C > )
+		{
+			auto *i = static_cast< IVPhysicsWatcher * >( p );
+			i->m_mixinKind = VPhysicsWatcherKinds::kind_of< C >;
+			pEnt->SetMixin( EntityMixin::Watcher, static_cast< IWatcherCallback * >( i ) );
+		}
+		(void)p;
+	} );
 }

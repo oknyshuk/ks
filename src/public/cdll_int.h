@@ -16,7 +16,6 @@ import ks.math.ssemath;
 import ks.math.vector;
 import ks.math.vmatrix;
 import ks.platform;
-import ks.simd;
 import ks.tier1.bitbuf;
 import ks.tier1.checksum_crc;
 import ks.tier1.convar;
@@ -54,14 +53,12 @@ struct ScreenShake_t;
 class CViewSetup;
 class CGlobalVarsBase;
 class CPhysCollide;
-class INetChannelInfo;
+class INetChannel;
 struct datamap_t;
 struct typedescription_t;
 class CStandardRecvProxies;
 struct client_textmessage_t;
-class IAchievementMgr;
 class ISPSharedMemory;
-class IDemoRecorder;
 struct AudioState_t;
 class IFileList;
 class IReplayFactory;
@@ -267,12 +264,6 @@ struct OcclusionParams_t
 typedef void (*pfnDemoCustomDataCallback)( uint8 *pData, std::size_t iSize );
 
 
-//-----------------------------------------------------------------------------
-// Just an interface version name for the random number interface
-// See vstdlib/random.h for the interface definition
-// NOTE: If you change this, also change VENGINE_SERVER_RANDOM_INTERFACE_VERSION in eiface.h
-//-----------------------------------------------------------------------------
-inline constexpr const char *VENGINE_CLIENT_RANDOM_INTERFACE_VERSION = "VEngineRandom001";
 
 // change this when the new version is incompatable with the old
 inline constexpr const char *VENGINE_CLIENT_INTERFACE_VERSION = "VEngineClient014";
@@ -489,7 +480,7 @@ public:
 	//  memory.
 
 	// returns info interface for client netchannel
-	INetChannelInfo	*GetNetChannelInfo( void );
+	INetChannel	*GetNetChannelInfo( void );
 
 	// Debugging functionality:
 	// Very slow routine to draw a physics model
@@ -590,8 +581,6 @@ public:
 	// Causes the engine to read in the user's configuration on disk
 	void			ReadConfiguration( const int iController, const bool readDefault ); 
 
-	void SetAchievementMgr( IAchievementMgr *pAchievementMgr );
-	IAchievementMgr *GetAchievementMgr();
 
 	bool			MapLoadFailed( void );
 	void			SetMapLoadFailed( bool bState );
@@ -605,12 +594,9 @@ public:
 	void			OnStorageDeviceDetached( int iController );
 
 
-	// generic screenshot writing
-	void			WriteScreenshot( const char *pFilename );
-
 	void			ResetDemoInterpolation( void );
 
-// For non-split screen games this will always be zero
+	// For non-split screen games this will always be zero
 	int				GetActiveSplitScreenPlayerSlot();
 	int				SetActiveSplitScreenPlayerSlot( int slot );
 
@@ -793,6 +779,18 @@ public:
 	bool EngineGotvSyncPacket( const ks::net::CEngineGotvSyncPacket *pPkt );
 
 	const char* AliasToCommandString( const char* szAliasName );
+
+public:
+	IVEngineClient();
+	~IVEngineClient();
+	IVEngineClient( const IVEngineClient & ) = delete;
+	IVEngineClient &operator=( const IVEngineClient & ) = delete;
+
+	void UnloadModel( const model_t *model, bool bProp );
+	void Key_Event( ButtonCode_t key, int down );
+	void Con_NPrintfV( int pos, const char *fmt, std::va_list argptr );
+	void Con_NXPrintfV( const struct con_nprint_s *info, const char *fmt, std::va_list argptr );
+	bool IsReplay( void );
 };
 
 
@@ -803,273 +801,263 @@ class IBaseClientDLL
 {
 public:
 	// Connect appsystem components, get global interfaces, don't run any other init code
-	virtual int				Connect( CreateInterfaceFn appSystemFactory, CGlobalVarsBase *pGlobals ) = 0;
-	virtual void            Disconnect() = 0;
+	[[gnu::weak]] int				Connect( CreateInterfaceFn appSystemFactory, CGlobalVarsBase *pGlobals ); 
+	[[gnu::weak]] void            Disconnect(); 
 
 	// run other init code here
-	virtual int				Init( CreateInterfaceFn appSystemFactory, CGlobalVarsBase *pGlobals ) = 0;
+	[[gnu::weak]] int				Init( CreateInterfaceFn appSystemFactory, CGlobalVarsBase *pGlobals ); 
 
-	virtual void			PostInit() = 0;
+	[[gnu::weak]] void			PostInit(); 
 
 	// Called once when the client DLL is being unloaded
-	virtual void			Shutdown( void ) = 0;
+	[[gnu::weak]] void			Shutdown( void ); 
 	
 	// Called at the start of each level change
-	virtual void			LevelInitPreEntity( char const* pMapName ) = 0;
+	[[gnu::weak]] void			LevelInitPreEntity( char const* pMapName ); 
 	// Called at the start of a new level, after the entities have been received and created
-	virtual void			LevelInitPostEntity( ) = 0;
+	[[gnu::weak]] void			LevelInitPostEntity( ); 
 	// Called at the end of a level
-	virtual void			LevelShutdown( void ) = 0;
+	[[gnu::weak]] void			LevelShutdown( void ); 
 
 	// Request a pointer to the list of client datatable classes
-	virtual ClientClass		*GetAllClasses( void ) = 0;
+	[[gnu::weak]] ClientClass		*GetAllClasses( void ); 
 
 	// Called once per level to re-initialize any hud element drawing stuff
-	virtual int				HudVidInit( void ) = 0;
+	[[gnu::weak]] int				HudVidInit( void ); 
 	// Called by the engine when gathering user input
-	virtual void			HudProcessInput( bool bActive ) = 0;
+	[[gnu::weak]] void			HudProcessInput( bool bActive ); 
 	// Called oncer per frame to allow the hud elements to think
-	virtual void			HudUpdate( bool bActive ) = 0;
+	[[gnu::weak]] void			HudUpdate( bool bActive ); 
 	// Reset the hud elements to their initial states
-	virtual void			HudReset( void ) = 0;
+	[[gnu::weak]] void			HudReset( void ); 
 	// Display a hud text message
-	virtual void			HudText( const char * message ) = 0;
+	[[gnu::weak]] void			HudText( const char * message ); 
 
 	// Draw the console overlay?
-	virtual bool			ShouldDrawDropdownConsole() = 0;
+	[[gnu::weak]] bool			ShouldDrawDropdownConsole(); 
 
 	// Mouse Input Interfaces
 	// Activate the mouse (hides the cursor and locks it to the center of the screen)
-	virtual void			IN_ActivateMouse( void ) = 0;
+	[[gnu::weak]] void			IN_ActivateMouse( void ); 
 	// Deactivates the mouse (shows the cursor and unlocks it)
-	virtual void			IN_DeactivateMouse( void ) = 0;
+	[[gnu::weak]] void			IN_DeactivateMouse( void ); 
 	// This is only called during extra sound updates and just accumulates mouse x, y offets and recenters the mouse.
 	//  This call is used to try to prevent the mouse from appearing out of the side of a windowed version of the engine if 
 	//  rendering or other processing is taking too long
-	virtual void			IN_Accumulate (void) = 0;
+	[[gnu::weak]] void			IN_Accumulate (void); 
 	// Reset all key and mouse states to their initial, unpressed state
-	virtual void			IN_ClearStates (void) = 0;
+	[[gnu::weak]] void			IN_ClearStates (void); 
 	// If key is found by name, returns whether it's being held down in isdown, otherwise function returns false
-	virtual bool			IN_IsKeyDown( const char *name, bool& isdown ) = 0;
+	[[gnu::weak]] bool			IN_IsKeyDown( const char *name, bool& isdown ); 
 	// Raw keyboard signal, if the client .dll returns 1, the engine processes the key as usual, otherwise,
 	//  if the client .dll returns 0, the key is swallowed.
-	virtual int				IN_KeyEvent( int eventcode, ButtonCode_t keynum, const char *pszCurrentBinding ) = 0;
+	[[gnu::weak]] int				IN_KeyEvent( int eventcode, ButtonCode_t keynum, const char *pszCurrentBinding ); 
 
 	// This function is called once per tick to create the player CUserCmd (used for prediction/physics simulation of the player)
 	// Because the mouse can be sampled at greater than the tick interval, there is a separate input_sample_frametime, which
 	//  specifies how much additional mouse / keyboard simulation to perform.
-	virtual void			CreateMove ( 
+	[[gnu::weak]] void			CreateMove ( 
 								int sequence_number,			// sequence_number of this cmd
 								float input_sample_frametime,	// Frametime for mouse input sampling
-								bool active ) = 0;				// True if the player is active (not paused)
+								bool active ); 				// True if the player is active (not paused)
 								 		
 	// If the game is running faster than the tick_interval framerate, then we do extra mouse sampling to avoid jittery input
 	//  This code path is much like the normal move creation code, except no move is created
-	virtual void			ExtraMouseSample( float frametime, bool active ) = 0;
+	[[gnu::weak]] void			ExtraMouseSample( float frametime, bool active ); 
 
 	// Encode the delta (changes) between the CUserCmd in slot from vs the one in slot to.  The game code will have
 	//  matching logic to read the delta.
-	virtual bool			WriteUsercmdDeltaToBuffer( int nSlot, bf_write *buf, int from, int to, bool isnewcommand ) = 0;
+	[[gnu::weak]] bool			WriteUsercmdDeltaToBuffer( int nSlot, bf_write *buf, int from, int to, bool isnewcommand ); 
 	// Demos need to be able to encode/decode CUserCmds to memory buffers, so these functions wrap that
-	virtual void			EncodeUserCmdToBuffer( int nSlot, bf_write& buf, int slot ) = 0;
-	virtual void			DecodeUserCmdFromBuffer( int nSlot, bf_read& buf, int slot ) = 0;
+	[[gnu::weak]] void			EncodeUserCmdToBuffer( int nSlot, bf_write& buf, int slot ); 
+	[[gnu::weak]] void			DecodeUserCmdFromBuffer( int nSlot, bf_read& buf, int slot ); 
 
 	// Set up and render one or more views (e.g., rear view window, etc.).  This called into RenderView below
-	virtual void			View_Render( vrect_t *rect ) = 0;
+	[[gnu::weak]] void			View_Render( vrect_t *rect ); 
 
 	// Allow engine to expressly render a view (e.g., during timerefresh)
 	// See IVRenderView.h, PushViewFlags_t for nFlags values
-	virtual void			RenderView( const CViewSetup &view, int nClearFlags, int whatToDraw ) = 0;
+	[[gnu::weak]] void			RenderView( const CViewSetup &view, int nClearFlags, int whatToDraw ); 
 
 	// Apply screen fade directly from engine
-	virtual void			View_Fade( ScreenFade_t *pSF ) = 0;
+	[[gnu::weak]] void			View_Fade( ScreenFade_t *pSF ); 
 
 	// The engine has parsed a crosshair angle message, this function is called to dispatch the new crosshair angle
-	virtual void			SetCrosshairAngle( const QAngle& angle ) = 0;
+	[[gnu::weak]] void			SetCrosshairAngle( const QAngle& angle ); 
 
 	// Sprite (.spr) model handling code
 	// Load a .spr file by name
 	// pSprite is the client's CEngineSprite, opaque to the engine
-	virtual void			InitSprite( void *pSprite, const char *loadname ) = 0;
+	[[gnu::weak]] void			InitSprite( void *pSprite, const char *loadname ); 
 	// Shutdown a .spr file
-	virtual void			ShutdownSprite( void *pSprite ) = 0;
+	[[gnu::weak]] void			ShutdownSprite( void *pSprite ); 
 	// Returns sizeof( CEngineSprite ) so the engine can allocate appropriate memory
-	virtual int				GetSpriteSize( void ) const = 0;
+	[[gnu::weak]] int				GetSpriteSize( void ) const; 
 
 	// Called when a player starts or stops talking.
 	// entindex is -1 to represent the local client talking (before the data comes back from the server). 
 	// entindex is -2 to represent the local client's voice being acked by the server.
 	// entindex is GetPlayer() when the server acknowledges that the local client is talking.
-	virtual void			VoiceStatus( int entindex, int iSsSlot, qboolean bTalking ) = 0;
+	[[gnu::weak]] void			VoiceStatus( int entindex, int iSsSlot, qboolean bTalking ); 
 
 	// returns false if the player can't hear the other client due to game rules (eg. the other team)
-	virtual bool			PlayerAudible( int iPlayerIndex ) = 0;
+	[[gnu::weak]] bool			PlayerAudible( int iPlayerIndex ); 
 
 	// Networked string table definitions have arrived, allow client .dll to 
 	//  hook string changes with a callback function ( see INetworkStringTableClient.h )
-	virtual void			InstallStringTableCallback( char const *tableName ) = 0;
+	[[gnu::weak]] void			InstallStringTableCallback( char const *tableName ); 
 
 	// Notification that we're moving into another stage during the frame.
-	virtual void			FrameStageNotify( ClientFrameStage_t curStage ) = 0;
+	[[gnu::weak]] void			FrameStageNotify( ClientFrameStage_t curStage ); 
 
 	// The engine has received the specified user message, this code is used to dispatch the message handler
-	virtual bool			DispatchUserMessage( int msg_type, int32 nFlags, int size, const void *msg ) = 0;	// New protobuf version
+	[[gnu::weak]] bool			DispatchUserMessage( int msg_type, int32 nFlags, int size, const void *msg ); 	// New protobuf version
 
 	// Save/restore system hooks
-	virtual void			DispatchOnRestore() = 0;
+	[[gnu::weak]] void			DispatchOnRestore(); 
 	
 	// Hand over the StandardRecvProxies in the client DLL's module.
-	virtual CStandardRecvProxies* GetStandardRecvProxies() = 0;
+	[[gnu::weak]] CStandardRecvProxies* GetStandardRecvProxies(); 
 
 	// save game screenshot writing
-	virtual void			WriteSaveGameScreenshot( const char *pFilename ) = 0;
+	[[gnu::weak]] void			WriteSaveGameScreenshot( const char *pFilename ); 
 
 	// Given a list of "S(wavname) S(wavname2)" tokens, look up the localized text and emit
 	//  the appropriate close caption if running with closecaption = 1
-	virtual void			EmitSentenceCloseCaption( char const *tokenstream ) = 0;
+	[[gnu::weak]] void			EmitSentenceCloseCaption( char const *tokenstream ); 
 	// Emits a regular close caption by token name
-	virtual void			EmitCloseCaption( char const *captionname, float duration ) = 0;
+	[[gnu::weak]] void			EmitCloseCaption( char const *captionname, float duration ); 
 
 	// Returns true if the client can start recording a demo now.  If the client returns false,
 	// an error message of up to length bytes should be returned in errorMsg.
-	virtual bool			CanRecordDemo( char *errorMsg, int length ) const = 0;
+	[[gnu::weak]] bool			CanRecordDemo( char *errorMsg, int length ) const; 
 
 	// Give the Client a chance to do setup/cleanup.
-	virtual void			OnDemoRecordStart( char const* pDemoBaseName ) = 0;
-	virtual void			OnDemoRecordStop() = 0;
-	virtual void			OnDemoPlaybackStart( char const* pDemoBaseName ) = 0;
-	virtual void			OnDemoPlaybackRestart() = 0;
-	virtual void			OnDemoPlaybackStop() = 0;
-	virtual void			SetDemoPlaybackHighlightXuid( uint64 xuid, bool bLowlights ) = 0;
-	virtual void			ShowHighlightSkippingMessage( bool bState, int nCurrentTick = 0, int nTickStart = 0, int nTickStop = 0 ) = 0;
+	[[gnu::weak]] void			OnDemoRecordStart( char const* pDemoBaseName ); 
+	[[gnu::weak]] void			OnDemoRecordStop(); 
+	[[gnu::weak]] void			OnDemoPlaybackStart( char const* pDemoBaseName ); 
+	[[gnu::weak]] void			OnDemoPlaybackRestart(); 
+	[[gnu::weak]] void			OnDemoPlaybackStop(); 
+	[[gnu::weak]] void			SetDemoPlaybackHighlightXuid( uint64 xuid, bool bLowlights ); 
+	[[gnu::weak]] void			ShowHighlightSkippingMessage( bool bState, int nCurrentTick = 0, int nTickStart = 0, int nTickStop = 0 ); 
 
 	// Demo polish callbacks.
-	virtual void			RecordDemoPolishUserInput( int nCmdIndex ) = 0;
+	[[gnu::weak]] void			RecordDemoPolishUserInput( int nCmdIndex ); 
 
 	// Cache replay ragdolls
-	virtual bool			CacheReplayRagdolls( const char* pFilename, int nStartTick ) = 0;
+	[[gnu::weak]] bool			CacheReplayRagdolls( const char* pFilename, int nStartTick ); 
 
 	// Send a message to the Replay UI
-	virtual void			ReplayUI_SendMessage( KeyValues *pMsg ) = 0;
+	[[gnu::weak]] void			ReplayUI_SendMessage( KeyValues *pMsg ); 
 
 	// Get the client replay factory
-	virtual IReplayFactory *GetReplayFactory() = 0;
+	[[gnu::weak]] IReplayFactory *GetReplayFactory(); 
 
 	// Clear out the local player's replay pointer so it doesn't get deleted
-	virtual void			ClearLocalPlayerReplayPtr() = 0;
+	[[gnu::weak]] void			ClearLocalPlayerReplayPtr(); 
 
 	// Get client screen dimensions
-	virtual int				GetScreenWidth() = 0;
-	virtual int				GetScreenHeight() = 0;
+	[[gnu::weak]] int				GetScreenWidth(); 
+	[[gnu::weak]] int				GetScreenHeight(); 
 
 	// Added interface
 	// save game screenshot writing
-	virtual void			WriteSaveGameScreenshotOfSize( const char *pFilename, int width, int height, bool bCreatePowerOf2Padded = false, bool bWriteVTF = false ) = 0;
+	[[gnu::weak]] void			WriteSaveGameScreenshotOfSize( const char *pFilename, int width, int height, bool bCreatePowerOf2Padded = false, bool bWriteVTF = false ); 
 
 	// Write a .VTF screenshot to disk for the replay system
-	virtual void			WriteReplayScreenshot( WriteReplayScreenshotParams_t &params ) = 0;
+	[[gnu::weak]] void			WriteReplayScreenshot( WriteReplayScreenshotParams_t &params ); 
 
 	// Reallocate memory for replay screenshots - called if user changes resolution or if the convar "replay_screenshotresolution" changes
-	virtual void			UpdateReplayScreenshotCache() = 0;
+	[[gnu::weak]] void			UpdateReplayScreenshotCache(); 
 
 	// Gets the current view
-	virtual bool			GetPlayerView( CViewSetup &playerView ) = 0;
+	[[gnu::weak]] bool			GetPlayerView( CViewSetup &playerView ); 
 
-	virtual bool			ShouldHideLoadingPlaque( void ) = 0;
+	[[gnu::weak]] bool			ShouldHideLoadingPlaque( void ); 
 
-	virtual void			InvalidateMdlCache() = 0;
+	[[gnu::weak]] void			InvalidateMdlCache(); 
 
-	virtual void			IN_SetSampleTime( float frametime ) = 0;
+	[[gnu::weak]] void			IN_SetSampleTime( float frametime ); 
 
-	virtual void			OnActiveSplitscreenPlayerChanged( int nNewSlot ) = 0;
+	[[gnu::weak]] void			OnActiveSplitscreenPlayerChanged( int nNewSlot ); 
 	// We are entering into/leaving split screen mode (or # of players is changing)
-	virtual void			OnSplitScreenStateChanged() = 0;
+	[[gnu::weak]] void			OnSplitScreenStateChanged(); 
 
-	virtual int				GetSpectatorTarget( ClientDLLObserverMode_t* pObserverMode ) = 0;
+	[[gnu::weak]] int				GetSpectatorTarget( ClientDLLObserverMode_t* pObserverMode ); 
 
-	virtual void			CenterStringOff() = 0;
+	[[gnu::weak]] void			CenterStringOff(); 
 
-	virtual void			OnScreenSizeChanged( int nOldWidth, int nOldHeight ) = 0;
+	[[gnu::weak]] void			OnScreenSizeChanged( int nOldWidth, int nOldHeight ); 
 
-	virtual IMaterialProxy *InstantiateMaterialProxy( const char *proxyName ) = 0;
+	[[gnu::weak]] IMaterialProxy *InstantiateMaterialProxy( const char *proxyName ); 
 
 	// The engine wants to mark two entities as touching
-	virtual void			MarkEntitiesAsTouching( IClientEntity *e1, IClientEntity *e2 ) = 0;
+	[[gnu::weak]] void			MarkEntitiesAsTouching( IClientEntity *e1, IClientEntity *e2 ); 
 
-	virtual void			OnKeyBindingChanged( ButtonCode_t buttonCode, char const *pchKeyName, char const *pchNewBinding ) = 0;
+	[[gnu::weak]] void			OnKeyBindingChanged( ButtonCode_t buttonCode, char const *pchKeyName, char const *pchNewBinding ); 
 
-	virtual void			SetBlurFade( float scale ) = 0;
+	[[gnu::weak]] void			SetBlurFade( float scale ); 
 
-	virtual void			ResetHudCloseCaption() = 0;
+	[[gnu::weak]] void			ResetHudCloseCaption(); 
 
 	// Called by the engine to allow the new GameUI to handle key events
 	// Function must return true if the key event was handled
-	virtual bool			HandleGameUIEvent( const InputEvent_t &event ) = 0;
+	[[gnu::weak]] bool			HandleGameUIEvent( const InputEvent_t &event ); 
 
 	// check if the client needs to alter non-entity associated sound locations (portal2, multiple sources, etc.)
-	virtual bool			GetSoundSpatialization( SpatializationInfo_t& info ) = 0;
+	[[gnu::weak]] bool			GetSoundSpatialization( SpatializationInfo_t& info ); 
 
 	// sending a hint to the hud
-	virtual void			Hud_SaveStarted() = 0;
+	[[gnu::weak]] void			Hud_SaveStarted(); 
 
-	virtual void			ShutdownMovies() = 0;
+	[[gnu::weak]] void			ShutdownMovies(); 
 
-	virtual void			GetStatus( char *buffer, int bufsize ) = 0;
+	[[gnu::weak]] void			GetStatus( char *buffer, int bufsize ); 
 
 	// find out if the chat display is up
-	virtual bool			IsChatRaised( void ) = 0;
-	virtual bool			IsRadioPanelRaised( void ) = 0;
-	virtual bool			IsBindMenuRaised( void ) = 0;
-	virtual bool			IsTeamMenuRaised( void ) = 0;
-	virtual bool			IsLoadingScreenRaised( void ) = 0;
+	[[gnu::weak]] bool			IsChatRaised( void ); 
+	[[gnu::weak]] bool			IsRadioPanelRaised( void ); 
+	[[gnu::weak]] bool			IsBindMenuRaised( void ); 
+	[[gnu::weak]] bool			IsTeamMenuRaised( void ); 
+	[[gnu::weak]] bool			IsLoadingScreenRaised( void ); 
 
 
-	virtual bool			IsBuildWRThreaded( void ) = 0;
-	virtual void			QueueBuildWorldListJob( CJob* pJob ) = 0;
-	virtual void			CacheFrustumData( const Frustum_t& frustum, const std::vector< Frustum_t >& aeraFrustums ) = 0;
-	virtual const Frustum_t* GetBuildViewFrustum( void ) const = 0;
-	virtual const std::vector< Frustum_t >* GetBuildViewAeraFrustums( void ) const = 0;
+	[[gnu::weak]] bool			IsBuildWRThreaded( void ); 
+	[[gnu::weak]] void			QueueBuildWorldListJob( CJob* pJob ); 
+	[[gnu::weak]] void			CacheFrustumData( const Frustum_t& frustum, const std::vector< Frustum_t >& aeraFrustums ); 
+	[[gnu::weak]] const Frustum_t* GetBuildViewFrustum( void ) const; 
+	[[gnu::weak]] const std::vector< Frustum_t >* GetBuildViewAeraFrustums( void ) const; 
 
-	virtual void RecordUIEvent( const char* szEvent ) = 0;
+	[[gnu::weak]] void RecordUIEvent( const char* szEvent ); 
 
 	// Inventory access
-	virtual float FindInventoryItemWithMaxAttributeValue( char const *szItemType, char const *szAttrClass ) = 0;
+	[[gnu::weak]] float FindInventoryItemWithMaxAttributeValue( char const *szItemType, char const *szAttrClass ); 
 
 	// Evidence validation
-	virtual bool ValidateSignedEvidenceHeader( char const *szKey, void const *pvHeader, CDemoPlaybackParameters_t *pPlaybackParameters ) = 0;
-	virtual void PrepareSignedEvidenceData( void *pvData, int numBytes, CDemoPlaybackParameters_t const *pPlaybackParameters ) = 0;
-	virtual bool ShouldSkipEvidencePlayback( CDemoPlaybackParameters_t const *pPlaybackParameters ) = 0;
+	[[gnu::weak]] bool ValidateSignedEvidenceHeader( char const *szKey, void const *pvHeader, CDemoPlaybackParameters_t *pPlaybackParameters ); 
+	[[gnu::weak]] void PrepareSignedEvidenceData( void *pvData, int numBytes, CDemoPlaybackParameters_t const *pPlaybackParameters ); 
+	[[gnu::weak]] bool ShouldSkipEvidencePlayback( CDemoPlaybackParameters_t const *pPlaybackParameters ); 
 
-	virtual bool IsConnectedUserInfoChangeAllowed( ConVar *pCvar ) = 0;
+	[[gnu::weak]] bool IsConnectedUserInfoChangeAllowed( ConVar *pCvar ); 
 
 	// Returns true if the client can stop recording a demo now.  If the client returns false,
 	// an error message of up to length bytes should be returned in errorMsg.
-	virtual bool			CanStopRecordDemo( char *errorMsg, int length ) const = 0;
+	[[gnu::weak]] bool			CanStopRecordDemo( char *errorMsg, int length ) const; 
 
-	virtual void OnHltvReplay( const ks::net::CSVCMsg_HltvReplay &msg ) = 0;
-	virtual void OnHltvReplayTick() = 0;
-	virtual int GetHltvReplayDelay() = 0;
+	[[gnu::weak]] void OnHltvReplay( const ks::net::CSVCMsg_HltvReplay &msg ); 
+	[[gnu::weak]] void OnHltvReplayTick(); 
+	[[gnu::weak]] int GetHltvReplayDelay(); 
 
-	virtual void OnDemoPlaybackTimeJump() = 0;
-	virtual void OnCommandDuringPlayback( char const *cmd ) = 0;
+	[[gnu::weak]] void OnDemoPlaybackTimeJump(); 
+	[[gnu::weak]] void OnCommandDuringPlayback( char const *cmd ); 
 
-	virtual void RetireAllPlayerDecals( bool bRenderContextValid ) = 0;
-	virtual void EngineGotvSyncPacket( const ks::net::CEngineGotvSyncPacket *pPkt ) = 0; // Engine asking GC for a sync packet
-	virtual int GetInEyeEntity() const = 0;
-	virtual void OnTickPre( int tickcount ) = 0;
+	[[gnu::weak]] void RetireAllPlayerDecals( bool bRenderContextValid ); 
+	[[gnu::weak]] void EngineGotvSyncPacket( const ks::net::CEngineGotvSyncPacket *pPkt );  // Engine asking GC for a sync packet
+	[[gnu::weak]] int GetInEyeEntity() const; 
+	[[gnu::weak]] void OnTickPre( int tickcount ); 
 };
+// The stateless entry to the game side; the game side defines the members.
+inline IBaseClientDLL BaseClientDLLEntry;
 
 inline constexpr const char *CLIENT_DLL_INTERFACE_VERSION = "VClient018";
 
-//-----------------------------------------------------------------------------
-// Purpose: Interface exposed from the client .dll back to the engine for specifying shared .dll IAppSystems (e.g., ISoundEmitterSystem)
-//-----------------------------------------------------------------------------
-class IClientDLLSharedAppSystems
-{
-public:
-	virtual int	Count() = 0;
-	virtual char const *GetDllName( int idx ) = 0;
-	virtual char const *GetInterfaceName( int idx ) = 0;
-};
-
-inline constexpr const char *CLIENT_DLL_SHARED_APPSYSTEMS = "VClientDllSharedAppSystems001";

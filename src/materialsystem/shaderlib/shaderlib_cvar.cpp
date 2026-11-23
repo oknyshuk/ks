@@ -3,14 +3,12 @@
 
 import std;
 import ks.platform;
-import ks.simd;
 import ks.tier1.convar;
 import ks.tier1.cvar;
 import ks.tier1.icvar;
-import ks.tier1.createinterface;
 import ks.tier1.interfaces;
 
-void InitShaderLibCVars( CreateInterfaceFn cvarFactory )
+void InitShaderLibCVars()
 {
 	if ( g_pCVar )
 	{

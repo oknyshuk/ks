@@ -2,7 +2,6 @@
 // Copyright (c) 1996-2005 Valve Corporation
 
 module;
-#include <math.h>
 #include "edict.h"
 #include "networkvar.h"
 #include "eiface.h"
@@ -16,28 +15,51 @@ import ks.math.compressed_vector;
 import ks.math.mathlib;
 import ks.math.vector;
 import ks.platform;
-import ks.simd;
 import ks.tier1.fmtstr;
 import ks.tier1.interfaces;
 import ks.tier1.reflect_wirevar;
-import :vscript;
-import :fish;
-import :sharedvar;
-import :baseentity;
+import :shared_defs;
+import :vscript_glue;
+import :game_system;
+import :weapon_info;
+import :entity_list;
+import :physics;
+import :animating;
+import :combat_character;
+import :breakable;
+import :props;
+import :triggers;
+import :env;
+import :effects;
+import :logic;
 import :player;
+import :gamerules;
+import :entity_handle;
+import :entity_io;
+import :flex;
+import :brush;
+import :tempent;
+import :nav;
+import :entity;
+import :sharedvar;
+import :sound;
+import :reflect_fields;
 import :cstrike15.bot.bot;
 import :cstrike15.bot.cs_bot;
-import :cstrike15.cs_player;
-import :cstrike15.cs_playeranimstate;
+import :cstrike15.weapons;
+import :cstrike15.gamerules;
+import :cstrike15.nav;
+import :cstrike15.player;
+import :cstrike15.stats;
 import :cstrike15.hostage.cs_simple_hostage;
-import :nav_4;
+import :phys_objects;
 import ks.game.shareddefs;
-import :cstrike15.cs_player_2;
 import :econ.econ_item_schema_minimal;
-import :entityutil;
+import :functors;
 import ks.game.gamemovement;
 import ks.game.mapentities_shared;
 import std;
+import std.compat;
 import ks.core.types;
 import ks.math.ssemath;
 import ks.tier1.convar;
@@ -45,7 +67,6 @@ import ks.tier1.exprevaluator;
 import ks.tier1.iconvar;
 import ks.tier1.createinterface;
 import ks.tier1.registry;
-import :entity_2;
 import ks.core.basetypes;
 
 class CBaseEntity;
@@ -2973,7 +2994,7 @@ float CCSBot::GetRangeToNearestRecognizedEnemy( void )
 /**
  * Blind the bot for the given duration
  */
-void CCSBot::Blind( float holdTime, float fadeTime, float startingAlpha )
+void CCSBot::Blind_Impl( float holdTime, float fadeTime, float startingAlpha )
 {
 	PrintIfWatched( "Blinded: holdTime = %3.2f, fadeTime = %3.2f, alpha = %3.2f\n", holdTime, fadeTime, startingAlpha );
 
@@ -2983,7 +3004,7 @@ void CCSBot::Blind( float holdTime, float fadeTime, float startingAlpha )
 	{
 		Wait( 0.75f * holdTime );
 		BecomeAlert();
-		BaseClass::Blind( holdTime, fadeTime, startingAlpha );
+		BaseClass::Blind_Impl( holdTime, fadeTime, startingAlpha );
 		return;
 	}
 
@@ -3039,7 +3060,7 @@ void CCSBot::Blind( float holdTime, float fadeTime, float startingAlpha )
 	StopWaiting();
 	BecomeAlert();
 
-	BaseClass::Blind( holdTime, fadeTime, startingAlpha );
+	BaseClass::Blind_Impl( holdTime, fadeTime, startingAlpha );
 }
 
 //--------------------------------------------------------------------------------------------------------------
@@ -4462,7 +4483,7 @@ void CCSBot::SilencerCheck( void )
 /**
  * Invoked when in contact with a CBaseCombatWeapon
  */
-bool CCSBot::BumpWeapon( CBaseCombatWeapon *pWeapon )
+bool CCSBot::BumpWeapon_Impl( CBaseCombatWeapon *pWeapon )
 {
 	CWeaponCSBase *droppedGun = static_cast< CWeaponCSBase* >( pWeapon );
 
@@ -4505,7 +4526,7 @@ bool CCSBot::BumpWeapon( CBaseCombatWeapon *pWeapon )
 		}
 	}
 
-	return BaseClass::BumpWeapon( droppedGun );
+	return BaseClass::BumpWeapon_Impl( droppedGun );
 }
 
 //--------------------------------------------------------------------------------------------------------------

@@ -2,12 +2,12 @@
 // Copyright (c) 1996-2005 Valve Corporation
 
 import ks.platform;
-import ks.simd;
 #include "BaseVSShader.h"
 import std;
 #include "portalstaticoverlay_vs20.inc"
 #include "portalstaticoverlay_ps20.inc"
 #include "portalstaticoverlay_ps20b.inc"
+#include "shader_classes.h"
 
 BEGIN_VS_SHADER( PortalStaticOverlay, 
 				"Help for PortalStaticOverlay shader" )

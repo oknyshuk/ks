@@ -6,9 +6,9 @@ import ks.core.memalloc;
 import ks.math.mathlib;
 import ks.math.ssemath;
 import ks.platform;
-import ks.simd;
 #include "bitmap/imageformat.h"
 import std;
+import std.compat;
 
 
 namespace ImageLoader

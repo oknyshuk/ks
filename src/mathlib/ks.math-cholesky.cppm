@@ -7,7 +7,6 @@ export module ks.math.cholesky;
 import std;
 import ks.core.types;
 import ks.platform;
-import ks.simd;
 export import ks.math.mathlib;
 
 export extern "C++" {

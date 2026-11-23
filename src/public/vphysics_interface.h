@@ -13,14 +13,19 @@ import ks.math.polyhedron;
 import ks.math.vector;
 import ks.math.vector4d;
 import ks.platform;
-import ks.simd;
 import ks.tier1.iappsystem;
 import ks.tier1.createinterface;
 import ks.tier1.interfaces;
+import ks.tier1.keyvalues;
+import ks.tier1.map_ops;
+import ks.vphysics.jolt;
 import std;
 #include "vcollide.h"
+#include "vphysics/collision_set.h"
 #include "tier3/tier3.h"
 #include "SoundEmitterSystem/isoundemittersystembase.h"
+#include "bspflags.h"
+#include "vphysics/performance.h"
 
 // ------------------------------------------------------------------------------------
 // UNITS:
@@ -53,19 +58,65 @@ template <typename T1> [[gnu::always_inline]] inline auto kg2lbs( T1 x ) { retur
 const float VPHYSICS_MIN_MASS = 0.1f;
 const float VPHYSICS_MAX_MASS = 5e4f;
 
+
+// An owning reference to a Jolt ref-counted object (JPH::Ref semantics) that can be held where the
+// Jolt type is incomplete. Its members are defined in vphysics (vjolt_util.h), the only code that
+// creates, assigns or destroys one.
+template < typename T >
+class JoltRef
+{
+public:
+	JoltRef() = default;
+	JoltRef( T *p );
+	~JoltRef();
+	JoltRef( const JoltRef & ) = delete;
+	JoltRef &operator=( const JoltRef & ) = delete;
+	JoltRef &operator=( T *p );
+
+	T *GetPtr() const { return m_p; }
+	T *operator->() const { return m_p; }
+	operator T *() const { return m_p; }
+
+private:
+	T *m_p = nullptr;
+};
+
+
 class IPhysicsObject;
 class IPhysicsEnvironment;
 class IPhysicsSurfaceProps;
 class IPhysicsConstraint;
+// The caller provides this to return contents masks per convex on a collide (null: solid).
+using ConvexContentsFn = std::function_ref< unsigned int( int convexGameData ) >;
+
 class IPhysicsConstraintGroup;
 class IPhysicsFluidController;
 class IPhysicsSpring;
 class IPhysicsVehicleController;
-class IConvexInfo;
 class IPhysicsObjectPairHash;
 class IPhysicsCollisionSet;
 class IPhysicsPlayerController;
 class IPhysicsFrictionSnapshot;
+class IPhysicsCollisionData;
+class IPhysicsMotionController;
+class IPhysicsShadowController;
+
+// The simulation controllers the environment steps before (and for the vehicle also after) every
+// simulation: a closed set, dispatched with std::visit.
+//   OnPreSimulate( float flDeltaTime )   Called before the simulation is run
+//   OnPostSimulate( float flDeltaTime )  Called after the simulation is run (only where defined)
+using JoltPhysicsController = std::variant< IPhysicsFluidController *, IPhysicsMotionController *, IPhysicsPlayerController *,
+	IPhysicsShadowController *, IPhysicsVehicleController * >;
+
+// Everything holding on to a physics object that needs to hear about the changes it cannot see
+// by polling: the object going away, and the object being moved in a way the simulation could not
+// have predicted. A closed set, dispatched with std::visit:
+//   OnJoltPhysicsObjectDestroyed( IPhysicsObject *pObject )   Called whenever a physics object is destroyed
+//   OnJoltPhysicsObjectTeleported( IPhysicsObject *pObject )  Called when an object is teleported, so that
+//       state carried over from the previous frame -- which described a configuration that no longer
+//       exists -- can be dropped (only where defined)
+using JoltObjectListener = std::variant< IPhysicsConstraint *, IPhysicsFluidController *, IPhysicsMotionController *,
+	IPhysicsPlayerController *, IPhysicsVehicleController *, IPhysicsSpring * >;
 
 struct Ray_t;
 struct constraint_ragdollparams_t;
@@ -103,13 +154,11 @@ enum PhysInterfaceId_t
 	PIID_IPHYSICSPLAYERCONTROLLER,
 	PIID_IPHYSICSMOTIONCONTROLLER,
 	PIID_IPHYSICSVEHICLECONTROLLER,
-	PIID_IPHYSICSGAMETRACE,
 
 	PIID_NUM_TYPES
 };
 
 
-inline constexpr const char *VPHYSICS_DEBUG_OVERLAY_INTERFACE_VERSION = "VPhysicsDebugOverlay001";
 
 class IVPhysicsDebugOverlay
 {
@@ -125,21 +174,21 @@ public:
 	void AddTextOverlayRGB(const Vector& origin, int line_offset, float duration, float r, float g, float b, float alpha, const char *format, ...);
 };
 
-inline constexpr const char *VPHYSICS_INTERFACE_VERSION = "VPhysics031";
 
 class IPhysics
 {
 public:
+	IPhysics() = default;
+	IPhysics( const IPhysics & ) = delete;
+	IPhysics &operator=( const IPhysics & ) = delete;
+
 	//--------------------------------------------------------
-	// App system protocol. Not an IAppSystem: CAppSystemGroup drives it by kind (see AppSystemRef).
+	// Lifetime: the startup code calls Connect, Init, Shutdown, Disconnect in a fixed order.
 	//--------------------------------------------------------
-	bool Connect( CreateInterfaceFn factory );
+	bool Connect();
 	void Disconnect();
-	void *QueryInterface( const char *pInterfaceName );
 	InitReturnVal_t Init();
 	void Shutdown();
-	const AppSystemInfo_t *GetDependencies() { return nullptr; }
-	void Reconnect( CreateInterfaceFn factory, const char *pInterfaceName ) { ReconnectInterface( factory, pInterfaceName ); }
 
 	IPhysicsEnvironment		*CreateEnvironment( void );
 	void DestroyEnvironment( IPhysicsEnvironment * );
@@ -156,6 +205,36 @@ public:
 	IPhysicsCollisionSet		*FindOrCreateCollisionSet( std::uintptr_t id, int maxElementCount );
 	IPhysicsCollisionSet		*FindCollisionSet( std::uintptr_t id );
 	void						DestroyAllCollisionSets();
+
+public:
+	static IPhysics &GetInstance() { return s_PhysicsInterface; }
+	JPH::TempAllocator *GetTempAllocator() { return m_pTempAllocator; }
+	JPH::JobSystem *GetJobSystem() { return m_pJobSystem; }
+
+	void SetDebugOverlay( IVPhysicsDebugOverlay *pOverlay ) { if ( m_pDebugOverlay != pOverlay ) m_pDebugOverlay = pOverlay; }
+	IVPhysicsDebugOverlay *GetDebugOverlay() { return m_pDebugOverlay; }
+
+private:
+	static void OnTrace( const char *fmt, ... );
+	static bool OnAssert( const char *inExpression, const char *inMessage, const char *inFile, unsigned int inLine );
+
+	std::unordered_map< std::uintptr_t, IPhysicsCollisionSet > m_CollisionSets;
+
+	// We need a temp allocator for temporary allocations during the physics update. We're
+	// pre-allocating 10 MB to avoid having to do allocations during the physics update. 
+	// B.t.w. 10 MB is way too much for this example but it is a typical value you can use.
+	// If you don't want to pre-allocate you can also use TempAllocatorMalloc to fall back to
+	// malloc / free.
+	JPH::TempAllocator *m_pTempAllocator;
+
+	// Not Jolt's own thread pool: physics dispatches onto the engine's global pool, so the
+	// two cannot each size themselves against the whole machine. See CEngineJobSystem.
+	JPH::JobSystem *m_pJobSystem;
+
+	// For debugging stuff in collide and such.
+	IVPhysicsDebugOverlay *m_pDebugOverlay = nullptr;
+
+	static IPhysics s_PhysicsInterface;
 };
 
 
@@ -255,7 +334,7 @@ public:
 	// Trace an AABB against a collide
 	void TraceBox( const Vector &start, const Vector &end, const Vector &mins, const Vector &maxs, const CPhysCollide *pCollide, const Vector &collideOrigin, const QAngle &collideAngles, trace_t *ptr );
 	void TraceBox( const Ray_t &ray, const CPhysCollide *pCollide, const Vector &collideOrigin, const QAngle &collideAngles, trace_t *ptr );
-	void TraceBox( const Ray_t &ray, unsigned int contentsMask, IConvexInfo *pConvexInfo, const CPhysCollide *pCollide, const Vector &collideOrigin, const QAngle &collideAngles, trace_t *ptr );
+	void TraceBox( const Ray_t &ray, unsigned int contentsMask, const ConvexContentsFn *pConvexInfo, const CPhysCollide *pCollide, const Vector &collideOrigin, const QAngle &collideAngles, trace_t *ptr );
 
 	// Trace one collide against another
 	void TraceCollide( const Vector &start, const Vector &end, const CPhysCollide *pSweepCollide, const QAngle &sweepAngles, const CPhysCollide *pCollide, const Vector &collideOrigin, const QAngle &collideAngles, trace_t *ptr );
@@ -309,6 +388,18 @@ public:
 	void			VCollideFreeUserData( vcollide_t *pVCollide );
 	void			VCollideCheck( vcollide_t *pVCollide, const char *pName );
 	bool			TraceBoxAA( const Ray_t &ray, const CPhysCollide *pCollide, trace_t *ptr );
+
+	void			DuplicateAndScale( vcollide_t *pOut, const vcollide_t *pIn, float flScale ) ;
+
+	IPhysicsCollision() = default;
+	IPhysicsCollision( const IPhysicsCollision & ) = delete;
+	IPhysicsCollision &operator=( const IPhysicsCollision & ) = delete;
+
+public:
+	static constexpr IPhysicsCollision& GetInstance() { return s_PhysicsCollision; }
+
+private:
+	static IPhysicsCollision s_PhysicsCollision;
 };
 
 
@@ -333,88 +424,101 @@ public:
 	int		GetTriangleMaterialIndex( int convexIndex, int triangleIndex );
 	// sets a 7-bit material index for this triangle
 	void	SetTriangleMaterialIndex( int convexIndex, int triangleIndex, int index7bits );
+
+	ICollisionQuery( JPH::Shape *pShape );
+	~ICollisionQuery();
+	ICollisionQuery( const ICollisionQuery & ) = delete;
+	ICollisionQuery &operator=( const ICollisionQuery & ) = delete;
+
+private:
+	JoltRef< JPH::Shape > m_pShape;
 };
 
-//-----------------------------------------------------------------------------
-// Purpose: Ray traces from game engine.
-//-----------------------------------------------------------------------------
-class IPhysicsGameTrace
-{
-public:
-	virtual void VehicleTraceRay( const Ray_t &ray, void *pVehicle, trace_t *pTrace ) = 0;
-	virtual	void VehicleTraceRayWithWater( const Ray_t &ray, void *pVehicle, trace_t *pTrace ) = 0;
-	virtual bool VehiclePointInWater( const Vector &vecPoint ) = 0;
-};
+// Which game side owns a set of physics callbacks. Each side (client, server) has exactly one
+// implementation; the stateless handle classes below dispatch to it. The side defines these in
+// extern "C++" blocks; the client's are weak so a dedicated server (no client) links.
+enum class PhysicsEventSide : unsigned char { Client, Server };
 
-// The caller should implement this to return contents masks per convex on a collide
-class IConvexInfo
-{
-public:
-	virtual unsigned int GetContents( int convexGameData ) = 0;
-};
+#define KS_PHYS_EVENT_DECLS(NS) \
+	namespace NS { \
+		[[gnu::weak]] void PreCollision( vcollisionevent_t *pEvent ); \
+		[[gnu::weak]] void PostCollision( vcollisionevent_t *pEvent ); \
+		[[gnu::weak]] void Friction( IPhysicsObject *pObject, float energy, int surfaceProps, int surfacePropsHit, IPhysicsCollisionData *pData ); \
+		[[gnu::weak]] void StartTouch( IPhysicsObject *pObject1, IPhysicsObject *pObject2, IPhysicsCollisionData *pTouchData ); \
+		[[gnu::weak]] void EndTouch( IPhysicsObject *pObject1, IPhysicsObject *pObject2, IPhysicsCollisionData *pTouchData ); \
+		[[gnu::weak]] void FluidStartTouch( IPhysicsObject *pObject, IPhysicsFluidController *pFluid ); \
+		[[gnu::weak]] void FluidEndTouch( IPhysicsObject *pObject, IPhysicsFluidController *pFluid ); \
+		[[gnu::weak]] void PostSimulationFrame(); \
+		[[gnu::weak]] void ObjectEnterTrigger( IPhysicsObject *pTrigger, IPhysicsObject *pObject ); \
+		[[gnu::weak]] void ObjectLeaveTrigger( IPhysicsObject *pTrigger, IPhysicsObject *pObject ); \
+		[[gnu::weak]] int ShouldCollide( IPhysicsObject *pObj0, IPhysicsObject *pObj1, void *pGameData0, void *pGameData1 ); \
+		[[gnu::weak]] int ShouldSolvePenetration( IPhysicsObject *pObj0, IPhysicsObject *pObj1, void *pGameData0, void *pGameData1, float dt ); \
+		[[gnu::weak]] bool ShouldFreezeObject( IPhysicsObject *pObject ); \
+		[[gnu::weak]] int AdditionalCollisionChecksThisTick( int currentChecksDone ); \
+		[[gnu::weak]] bool ShouldFreezeContacts( IPhysicsObject **pObjectList, int objectCount ); \
+		[[gnu::weak]] void ObjectWake( IPhysicsObject *pObject ); \
+		[[gnu::weak]] void ObjectSleep( IPhysicsObject *pObject ); \
+	}
 
-class CPhysicsEventHandler;
-class IPhysicsCollisionData
-{
-public:
-	void GetSurfaceNormal( Vector &out );		// normal points toward second object (object index 1)
-	void GetContactPoint( Vector &out );		// contact point of collision (in world space)
-	void GetContactSpeed( Vector &out );		// speed of surface 1 relative to surface 0 (in world space)
-};
+extern "C++" {
+KS_PHYS_EVENT_DECLS( ks_phys_client )
+KS_PHYS_EVENT_DECLS( ks_phys_server )
+}
+#undef KS_PHYS_EVENT_DECLS
 
-
-struct vcollisionevent_t
-{
-	IPhysicsObject	*pObjects[2];
-	int				surfaceProps[2];
-	bool			isCollision;
-	bool			isShadowCollision;
-	float			deltaCollisionTime;
-
-	float			collisionSpeed;				// only valid at postCollision
-	IPhysicsCollisionData *pInternalData;		// may change pre/post collision
-};
+#define KS_PHYS_DISPATCH(CALL) ( m_side == PhysicsEventSide::Client ? ks_phys_client::CALL : ks_phys_server::CALL )
 
 class IPhysicsCollisionEvent
 {
 public:
+	constexpr explicit IPhysicsCollisionEvent( PhysicsEventSide side ) : m_side( side ) {}
+
 	// returns the two objects that collided, time between last collision of these objects
 	// and an opaque data block of collision information
 	// NOTE: PreCollision/PostCollision ALWAYS come in matched pairs!!!
-	virtual void PreCollision( vcollisionevent_t *pEvent ) = 0;
-	virtual void PostCollision( vcollisionevent_t *pEvent ) = 0;
+	void PreCollision( vcollisionevent_t *pEvent ) { KS_PHYS_DISPATCH( PreCollision( pEvent ) ); }
+	void PostCollision( vcollisionevent_t *pEvent ) { KS_PHYS_DISPATCH( PostCollision( pEvent ) ); }
 
 	// This is a scrape event.  The object has scraped across another object consuming the indicated energy
-	virtual void Friction( IPhysicsObject *pObject, float energy, int surfaceProps, int surfacePropsHit, IPhysicsCollisionData *pData ) = 0;
+	void Friction( IPhysicsObject *pObject, float energy, int surfaceProps, int surfacePropsHit, IPhysicsCollisionData *pData ) { KS_PHYS_DISPATCH( Friction( pObject, energy, surfaceProps, surfacePropsHit, pData ) ); }
 
-	virtual void StartTouch( IPhysicsObject *pObject1, IPhysicsObject *pObject2, IPhysicsCollisionData *pTouchData ) = 0;
-	virtual void EndTouch( IPhysicsObject *pObject1, IPhysicsObject *pObject2, IPhysicsCollisionData *pTouchData ) = 0;
+	void StartTouch( IPhysicsObject *pObject1, IPhysicsObject *pObject2, IPhysicsCollisionData *pTouchData ) { KS_PHYS_DISPATCH( StartTouch( pObject1, pObject2, pTouchData ) ); }
+	void EndTouch( IPhysicsObject *pObject1, IPhysicsObject *pObject2, IPhysicsCollisionData *pTouchData ) { KS_PHYS_DISPATCH( EndTouch( pObject1, pObject2, pTouchData ) ); }
 
-	virtual void FluidStartTouch( IPhysicsObject *pObject, IPhysicsFluidController *pFluid ) = 0;
-	virtual void FluidEndTouch( IPhysicsObject *pObject, IPhysicsFluidController *pFluid ) = 0;
+	void FluidStartTouch( IPhysicsObject *pObject, IPhysicsFluidController *pFluid ) { KS_PHYS_DISPATCH( FluidStartTouch( pObject, pFluid ) ); }
+	void FluidEndTouch( IPhysicsObject *pObject, IPhysicsFluidController *pFluid ) { KS_PHYS_DISPATCH( FluidEndTouch( pObject, pFluid ) ); }
 
-	virtual void PostSimulationFrame() = 0;
+	void PostSimulationFrame() { KS_PHYS_DISPATCH( PostSimulationFrame() ); }
 
-	virtual void ObjectEnterTrigger( IPhysicsObject *pTrigger, IPhysicsObject *pObject ) {}
-	virtual void ObjectLeaveTrigger( IPhysicsObject *pTrigger, IPhysicsObject *pObject ) {}
+	void ObjectEnterTrigger( IPhysicsObject *pTrigger, IPhysicsObject *pObject ) { KS_PHYS_DISPATCH( ObjectEnterTrigger( pTrigger, pObject ) ); }
+	void ObjectLeaveTrigger( IPhysicsObject *pTrigger, IPhysicsObject *pObject ) { KS_PHYS_DISPATCH( ObjectLeaveTrigger( pTrigger, pObject ) ); }
+
+private:
+	PhysicsEventSide m_side;
 };
 
 
 class IPhysicsObjectEvent
 {
 public:
+	constexpr explicit IPhysicsObjectEvent( PhysicsEventSide side ) : m_side( side ) {}
+
 	// these can be used to optimize out queries on sleeping objects
 	// Called when an object is woken after sleeping
-	virtual void ObjectWake( IPhysicsObject *pObject ) = 0;
+	void ObjectWake( IPhysicsObject *pObject ) { KS_PHYS_DISPATCH( ObjectWake( pObject ) ); }
 	// called when an object goes to sleep (no longer simulating)
-	virtual void ObjectSleep( IPhysicsObject *pObject ) = 0;
+	void ObjectSleep( IPhysicsObject *pObject ) { KS_PHYS_DISPATCH( ObjectSleep( pObject ) ); }
+
+private:
+	PhysicsEventSide m_side;
 };
+
 
 class IPhysicsConstraintEvent
 {
 public:
 	// the constraint is now inactive, the game code is required to delete it or re-activate it.
-	virtual void ConstraintBroken( IPhysicsConstraint * ) = 0;
+	using Fn = std::function_ref< void( IPhysicsConstraint * ) >;
 };
 
 struct hlshadowcontrol_params_t
@@ -460,10 +564,39 @@ public:
 	
 	float GetTeleportDistance( void );
 	void GetMaxSpeed( float *pMaxSpeedOut, float *pMaxAngularSpeedOut );
+
+	IPhysicsShadowController( IPhysicsObject *pObject, bool allowTranslation, bool allowRotation );
+	~IPhysicsShadowController();
+	IPhysicsShadowController( const IPhysicsShadowController & ) = delete;
+	IPhysicsShadowController &operator=( const IPhysicsShadowController & ) = delete;
+
+	// JoltPhysicsController
+	void OnPreSimulate( float flDeltaTime );
+
+private:
+	IPhysicsObject *m_pObject = nullptr;
+
+	// Jolt space
+	Vector m_targetPosition { 0.0f, 0.0f, 0.0f };				// Where we want to be
+	Quaternion m_targetRotation{ 0.0f, 0.0f, 0.0f, 1.0f };		// How we want to be
+	float m_secondsToArrival = 0;						// When we want to be
+
+	float m_maxSpeed = 0.0f;
+	float m_maxDampSpeed = 0.0f;
+	float m_maxAngular = 0.0f;
+	float m_maxDampAngular = 0.0f;
+	float m_teleportDistance = 0.0f;
+	bool m_isPhysicallyControlled = false;		// If true we're a bone follower on an NPC or something...
+	bool m_allowTranslation = false;			// Should we translate?
+	bool m_allowRotation = false;				// Should we rotate?
+
+	bool m_enabled = false;
+
+	uint16 m_savedMaterialIndex = 0;
+	uint16 m_savedCallbackFlags = 0;
 };
 
 class CPhysicsSimObject;
-class IPhysicsMotionController;
 
 // Callback for simulation
 class IMotionEvent
@@ -473,7 +606,11 @@ public:
 	// GLOBAL/LOCAL refer to the coordinate system of the values, whereas acceleration/force determine whether or not
 	// mass is divided out (forces must be divided by mass to compute acceleration)
 	enum simresult_e { SIM_NOTHING = 0, SIM_LOCAL_ACCELERATION, SIM_LOCAL_FORCE, SIM_GLOBAL_ACCELERATION, SIM_GLOBAL_FORCE };
-	virtual simresult_e	Simulate( IPhysicsMotionController *pController, IPhysicsObject *pObject, float deltaTime, Vector &linear, AngularImpulse &angular ) = 0;
+
+	// The simulation callback. Pass an object with a non-virtual-dispatch Simulate method
+	// (simresult_e Simulate( IPhysicsMotionController *, IPhysicsObject *, float, Vector &, AngularImpulse & ));
+	// it must outlive the controller.
+	using Fn = std::function_ref< simresult_e( IPhysicsMotionController *pController, IPhysicsObject *pObject, float deltaTime, Vector &linear, AngularImpulse &angular ) >;
 };
 
 
@@ -481,7 +618,9 @@ public:
 class IPhysicsMotionController
 {
 public:
-	void SetEventHandler( IMotionEvent *handler );
+	void SetEventHandler( IMotionEvent::Fn handler );
+	template < class T > requires requires { &T::Simulate; }
+	void SetEventHandler( T *pHandler ) { SetEventHandler( IMotionEvent::Fn( std::cw< &T::Simulate >, *pHandler ) ); }
 	void AttachObject( IPhysicsObject *pObject, bool checkIfAlreadyAttached );
 	void DetachObject( IPhysicsObject *pObject );
 
@@ -501,6 +640,18 @@ public:
 		HIGH_PRIORITY = 2,
 	};
 	void SetPriority( priority_t priority );
+
+	IPhysicsMotionController( std::optional< IMotionEvent::Fn > handler );
+	~IPhysicsMotionController();
+	IPhysicsMotionController( const IPhysicsMotionController & ) = delete;
+	IPhysicsMotionController &operator=( const IPhysicsMotionController & ) = delete;
+
+	void OnJoltPhysicsObjectDestroyed( IPhysicsObject *pObject );
+	void OnPreSimulate( float flDeltaTime );
+
+private:
+	std::optional< IMotionEvent::Fn > m_MotionEvent;
+	std::vector< IPhysicsObject * > m_pObjects;
 };
 
 // -------------------
@@ -510,42 +661,33 @@ public:
 class IPhysicsCollisionSolver
 {
 public:
-	virtual int ShouldCollide( IPhysicsObject *pObj0, IPhysicsObject *pObj1, void *pGameData0, void *pGameData1 ) = 0;
-	virtual int ShouldSolvePenetration( IPhysicsObject *pObj0, IPhysicsObject *pObj1, void *pGameData0, void *pGameData1, float dt ) = 0;
-	
+	constexpr explicit IPhysicsCollisionSolver( PhysicsEventSide side ) : m_side( side ) {}
+
+	int ShouldCollide( IPhysicsObject *pObj0, IPhysicsObject *pObj1, void *pGameData0, void *pGameData1 ) { return KS_PHYS_DISPATCH( ShouldCollide( pObj0, pObj1, pGameData0, pGameData1 ) ); }
+	int ShouldSolvePenetration( IPhysicsObject *pObj0, IPhysicsObject *pObj1, void *pGameData0, void *pGameData1, float dt ) { return KS_PHYS_DISPATCH( ShouldSolvePenetration( pObj0, pObj1, pGameData0, pGameData1, dt ) ); }
+
 	// pObject has already done the max number of collisions this tick, should we freeze it to save CPU?
-	virtual bool ShouldFreezeObject( IPhysicsObject *pObject ) = 0;
+	bool ShouldFreezeObject( IPhysicsObject *pObject ) { return KS_PHYS_DISPATCH( ShouldFreezeObject( pObject ) ); }
 
 	// The system has already done too many collision checks, performance will suffer.
 	// How many more should it do?
-	virtual int AdditionalCollisionChecksThisTick( int currentChecksDone ) = 0;
+	int AdditionalCollisionChecksThisTick( int currentChecksDone ) { return KS_PHYS_DISPATCH( AdditionalCollisionChecksThisTick( currentChecksDone ) ); }
 
 	// This list of objects is in a connected contact graph that is too large to solve quickly
 	// return true to freeze the system, false to solve it
-	virtual bool ShouldFreezeContacts( IPhysicsObject **pObjectList, int objectCount ) = 0;
-};
+	bool ShouldFreezeContacts( IPhysicsObject **pObjectList, int objectCount ) { return KS_PHYS_DISPATCH( ShouldFreezeContacts( pObjectList, objectCount ) ); }
 
-enum PhysicsTraceType_t
-{
-	VPHYSICS_TRACE_EVERYTHING = 0,
-	VPHYSICS_TRACE_STATIC_ONLY,
-	VPHYSICS_TRACE_MOVING_ONLY,
-	VPHYSICS_TRACE_TRIGGERS_ONLY,
-	VPHYSICS_TRACE_STATIC_AND_MOVING,
+private:
+	PhysicsEventSide m_side;
 };
+#undef KS_PHYS_DISPATCH
 
-class IPhysicsTraceFilter
-{
-public:
-	virtual bool ShouldHitObject( IPhysicsObject *pObject, int contentsMask ) = 0;
-	virtual PhysicsTraceType_t	GetTraceType() const = 0;
-};
 
 class IPhysicsEnvironment
 {
 public:
 
-	void SetDebugOverlay( CreateInterfaceFn debugOverlayFactory );
+	void SetDebugOverlay( IVPhysicsDebugOverlay *pDebugOverlay );
 	IVPhysicsDebugOverlay *GetDebugOverlay( void );
 
 	// gravity is a 3-vector in in/s^2
@@ -597,10 +739,12 @@ public:
 	IPhysicsPlayerController	*CreatePlayerController( IPhysicsObject *pObject );
 	void						DestroyPlayerController( IPhysicsPlayerController * );
 
-	IPhysicsMotionController	*CreateMotionController( IMotionEvent *pHandler );
+	IPhysicsMotionController	*CreateMotionController( IMotionEvent::Fn handler );
+	template < class T > requires requires { &T::Simulate; }
+	IPhysicsMotionController	*CreateMotionController( T *pHandler ) { return CreateMotionController( IMotionEvent::Fn( std::cw< &T::Simulate >, *pHandler ) ); }
 	void						DestroyMotionController( IPhysicsMotionController *pController );
 
-	IPhysicsVehicleController	*CreateVehicleController( IPhysicsObject *pVehicleBodyObject, const vehicleparams_t &params, unsigned int nVehicleType, IPhysicsGameTrace *pGameTrace );
+	IPhysicsVehicleController	*CreateVehicleController( IPhysicsObject *pVehicleBodyObject, const vehicleparams_t &params, unsigned int nVehicleType );
 	void						DestroyVehicleController( IPhysicsVehicleController * );
 
 	// install a function to filter collisions/penentration
@@ -625,7 +769,7 @@ public:
 	// Collision callbacks (game code collision response)
 	void			SetCollisionEventHandler( IPhysicsCollisionEvent *pCollisionEvents );
 	void			SetObjectEventHandler( IPhysicsObjectEvent *pObjectEvents );
-	void			SetConstraintEventHandler( IPhysicsConstraintEvent *pConstraintEvents );
+	void			SetConstraintEventHandler( IPhysicsConstraintEvent::Fn pConstraintEvents );
 
 	void			SetQuickDelete( bool bQuick );
 
@@ -640,11 +784,6 @@ public:
 	// Debugging:
 	bool IsCollisionModelUsed( CPhysCollide *pCollide ) const;
 	
-	// Physics world version of the enginetrace API:
-	void TraceRay( const Ray_t &ray, unsigned int fMask, IPhysicsTraceFilter *pTraceFilter, trace_t *pTrace );
-	void SweepCollideable( const CPhysCollide *pCollide, const Vector &vecAbsStart, const Vector &vecAbsEnd, 
-		const QAngle &vecAngles, unsigned int fMask, IPhysicsTraceFilter *pTraceFilter, trace_t *pTrace );
-
 	// performance tuning
 	void GetPerformanceSettings( physics_performanceparams_t *pOutput ) const;
 	void SetPerformanceSettings( const physics_performanceparams_t *pSettings );
@@ -677,6 +816,73 @@ public:
 
 	// destroy a CPhysCollide used in CreatePolyObject()/CreatePolyObjectStatic() when any owning IPhysicsObject is flushed from the queued deletion list.
 	void DestroyCollideOnDeadObjectFlush( CPhysCollide * ); //should only be used after calling DestroyObject() on all IPhysicsObjects created with it.
+
+	// vphysics (vjolt_environment.cpp): a Jolt physics system and its contact listener.
+	IPhysicsEnvironment();
+	~IPhysicsEnvironment();
+	IPhysicsEnvironment( const IPhysicsEnvironment & ) = delete;
+	IPhysicsEnvironment &operator=( const IPhysicsEnvironment & ) = delete;
+
+	JPH::PhysicsSystem *GetPhysicsSystem() { return &m_PhysicsSystem; }
+
+	void ObjectTransferHandOver( IPhysicsObject *pObject );
+
+	JoltPhysicsContactListener *GetContactListener() { return &m_ContactListener; }
+
+
+	void NotifyConstraintDisabled( IPhysicsConstraint *pConstraint );
+
+	void AddDirtyStaticBody( const JPH::BodyID &id );
+	void RemoveDirtyStaticBody( const JPH::BodyID &id );
+
+private:
+	void RemoveBodyAndDeleteObject( IPhysicsObject *pObject );
+	void DeleteDeadObjects();
+
+	void HandleDebugDumpingEnvironment( void *pReturnAddress );
+
+	bool m_bSimulating = false;
+	bool m_bEnableDeleteQueue = false;
+	bool m_bWakeObjectsOnConstraintDeletion = false;
+	bool m_bOptimizedBroadPhase = false;
+	bool m_bUseLinearCast = true;
+	float m_flStepTime = 1.0f / 60.0f;
+	float m_flAirDensity = 2.0f;
+
+	// For GetObjectList
+	mutable JPH::BodyIDVector m_CachedBodies;
+	mutable std::vector< const IPhysicsObject * > m_CachedObjects;
+
+	// For GetActiveObjectCount and GetActiveObjects
+	mutable JPH::BodyIDVector m_CachedActiveBodies;
+
+	JPH::PhysicsSystem m_PhysicsSystem;
+
+	// A vector of objects that were awake, and changed their
+	// motion type from Dynamic -> Static, so that they can be
+	// retrieved in GetActiveObjects, and have their visuals updated.
+	// If we don't do this, objects that get moved, woken, and their
+	// movement type changed to static will not get their transforms
+	// updated on the game side.
+	mutable JPH::BodyIDVector m_DirtyStaticBodies;
+
+	std::vector< IPhysicsObject * > m_pDeadObjects;
+	std::vector< IPhysicsConstraint * > m_pDeadConstraints;
+	std::vector< CPhysCollide * > m_pDeadObjectCollides;
+
+	std::vector< JoltPhysicsController > m_pPhysicsControllers;
+
+	// The debug overlay to render with (if it was ever passed to us)
+	IVPhysicsDebugOverlay *m_pDebugOverlay = nullptr;
+
+	JoltPhysicsContactListener m_ContactListener;
+	std::optional< IPhysicsConstraintEvent::Fn > m_ConstraintListener;
+
+	bool m_EnableConstraintNotify = false;
+
+	mutable bool m_bActiveObjectCountFirst = true;
+
+	physics_performanceparams_t m_PerformanceParams;
 };
 
 enum callbackflags
@@ -706,8 +912,6 @@ enum collisionhints
 	COLLISION_HINT_STATICSOLID	= 0x0002,
 	COLLISION_HINT_RAGDOLL      = 0x0004, // lwss add
 };
-
-class IPredictedPhysicsObject;
 
 class IPhysicsObject
 {
@@ -890,17 +1094,105 @@ public:
 	void			SetCollisionHints( uint32 collisionHints );
 	uint32			GetCollisionHints() const;
 
-	inline bool				IsPredicted( void ) const { return GetPredictedInterface() != nullptr; } //true if class has an IPredictedPhysicsObject interface
-	IPredictedPhysicsObject *GetPredictedInterface( void ) const;
 	void			SyncWith( IPhysicsObject *pOther );
-};
 
-class IPredictedPhysicsObject : public IPhysicsObject
-{
-public:
+	// vphysics: a wrapper over JPH::Body; members taking or returning Jolt values are defined in
+	// vjolt_object.h / vjolt_object.cpp.
+	IPhysicsObject( JPH::Body *pBody, IPhysicsEnvironment *pEnvironment, bool bStatic, int nMaterialIndex, const objectparams_t *pParams );
+	IPhysicsObject( JPH::Body *pBody, IPhysicsEnvironment *pEnvironment, void *pGameData, JPH::StateRecorder &recorder );
+	~IPhysicsObject();
+	IPhysicsObject( const IPhysicsObject & ) = delete;
+	IPhysicsObject &operator=( const IPhysicsObject & ) = delete;
 
-	void SetErrorDelta_Position( const Vector &vPosition );
-	void SetErrorDelta_Velocity( const Vector &vVelocity );
+	IPhysicsEnvironment *GetEnvironment() { return m_pEnvironment; }
+
+	JPH::BodyID GetBodyID();
+	JPH::Body *GetBody() { return m_pBody; }
+
+	void UpdateEnvironment( IPhysicsEnvironment *pEnvironment );
+
+	void AddListener( JoltObjectListener listener );
+	void RemoveListener( JoltObjectListener listener );
+
+	// Tells every listener the object moved discontinuously.
+	void NotifyTeleported();
+
+	// Grabs the position, adds addPos and teleports the object
+	void AddToPosition( JPH::Vec3 addPos );
+
+	// Only sets the position, and nothing else.
+	void SetPosition( const Vector &worldPosition );
+
+	// Adds to the velocity (Source space)
+	void AddVelocity( const Vector &worldPosition );
+
+	Vector GetVelocity();
+
+	void CalculateBuoyancy();
+
+	float GetMaterialDensity() const;
+	float GetBuoyancyRatio() const;
+	float GetVolume() const { return m_flVolume; }
+
+	bool IsControlledByGame() const;
+
+	void AddCallbackFlags( uint16 flags ) { m_callbackFlags |= flags; }
+	void RemoveCallbackFlags( uint16 flags ) { m_callbackFlags &= ~flags; }
+
+	void SaveObjectState( JPH::StateRecorder &recorder );
+	void RestoreObjectState( JPH::StateRecorder &recorder );
+
+	unsigned short GetGameMaterial() const { return m_GameMaterial; }
+	bool GetGameMaterialAllowsSounds() const { return m_GameMaterial != 'X'; }
+
+	IPhysicsFluidController *GetFluidController() { return m_pFluidController; }
+	void SetFluidController( IPhysicsFluidController *pFluidController ) { m_pFluidController = pFluidController; }
+
+	// Fakes a linear velocity so we can have correct before/after velocity
+	// when going between PreCollision and PostCollision callbacks.
+	JPH::Vec3 FakeJoltLinearVelocity( JPH::Vec3 fakeVelocity );
+	void RestoreJoltLinearVelocity( JPH::Vec3 realVelocity );
+
+private:
+	void UpdateMaterialProperties();
+	void UpdateLayer();
+
+	void *m_pGameData = nullptr;
+	const char *m_pName = "NoName";
+
+	uint16 m_gameFlags = 0;
+	uint16 m_gameIndex = 0;
+	uint16 m_callbackFlags = CALLBACK_GLOBAL_COLLISION|CALLBACK_GLOBAL_FRICTION|CALLBACK_FLUID_TOUCH|CALLBACK_GLOBAL_TOUCH|CALLBACK_GLOBAL_COLLIDE_STATIC|CALLBACK_DO_FLUID_SIMULATION;
+	uint32 m_collisionHints = 0;
+
+	bool m_bStatic = false;
+	bool m_bPinned = false;
+
+	int m_materialIndex = 0;
+	unsigned int m_contents = CONTENTS_SOLID;
+
+	// Need this as Jolt gets very unhappy about reading motion
+	// properties of static objects.
+	float m_flCachedMass = 0.0f;
+	float m_flCachedInvMass = 0.0f;
+	bool m_bCachedCollisionEnabled = true;
+
+	float m_flMaterialDensity = 1.0f; // Material density in Jolt space.
+	float m_flBuoyancyRatio = 0.0f;
+	float m_flVolume = 0.0f;
+
+	unsigned short m_GameMaterial = 0;
+
+	std::vector< JoltObjectListener > m_Listeners;
+
+	// Shadow variables
+	IPhysicsShadowController *m_pShadowController = nullptr;
+	IPhysicsFluidController *m_pFluidController = nullptr;
+	bool m_bShadowTemporarilyDisableGravity = false;
+
+	JPH::Body *m_pBody = nullptr;						// Underlying Jolt body
+	IPhysicsEnvironment *m_pEnvironment = nullptr;	// Physics environment this body belongs to
+	JPH::PhysicsSystem *m_pPhysicsSystem = nullptr;		// Physics system this body belongs to
 };
 
 
@@ -917,6 +1209,22 @@ public:
 
 	// Get the end object
 	IPhysicsObject *GetEndObject( void );
+
+	IPhysicsSpring( JPH::PhysicsSystem *pPhysicsSystem, IPhysicsObject *pObjectStart, IPhysicsObject *pObjectEnd, springparams_t *pParams );
+	~IPhysicsSpring();
+	IPhysicsSpring( const IPhysicsSpring & ) = delete;
+	IPhysicsSpring &operator=( const IPhysicsSpring & ) = delete;
+
+	void OnJoltPhysicsObjectDestroyed( IPhysicsObject *pObject );
+
+private:
+	JPH::PhysicsSystem *m_pPhysicsSystem = nullptr;
+
+	IPhysicsObject *m_pObjectStart = nullptr;
+	IPhysicsObject *m_pObjectEnd = nullptr;
+
+	JPH::DistanceConstraint *m_pConstraint = nullptr;
+	bool m_OnlyStretch = false;
 };
 
 
@@ -1015,9 +1323,8 @@ struct surfacedata_t
 	surfacesoundhandles_t		soundhandles;
 };
 
-class ISaveRestoreOps;
+struct ISaveRestoreOps;
 
-inline constexpr const char *VPHYSICS_SURFACEPROPS_INTERFACE_VERSION = "VPhysicsSurfaceProps001";
 class IPhysicsSurfaceProps
 {
 public:
@@ -1045,20 +1352,45 @@ public:
 
 	//lwss - commented this out, not used.
 	//virtual ISaveRestoreOps* GetMaterialIndexDataOps() const = 0;
-};
 
-class IPhysicsFluidController
-{
+	IPhysicsSurfaceProps();
+	IPhysicsSurfaceProps( const IPhysicsSurfaceProps & ) = delete;
+	IPhysicsSurfaceProps &operator=( const IPhysicsSurfaceProps & ) = delete;
+
+	// GMod-specific internal gubbins that was exposed in the public interface.
+	void				*GetIVPMaterial( int nIndex ) ;
+	int					GetIVPMaterialIndex( const void *pMaterial ) const ;
+	void				*GetIVPManager( void ) ;
+	int					RemapIVPMaterialIndex( int nIndex ) const ;
+	const char 			*GetReservedMaterialName( int nMaterialIndex ) const ;
+
 public:
+	struct JoltSurfaceProp
+	{
+		surfacedata_t data;
+	};
 
-	void	SetGameData( void *pGameData );
-	void	*GetGameData( void ) const;
+	static IPhysicsSurfaceProps& GetInstance() { return s_PhysicsSurfaceProps; }
 
-	void	GetSurfacePlane( Vector *pNormal, float *pDist ) const;
-	float	GetDensity() const;
-	void	WakeAllSleepingObjects();
-	int		GetContents() const;
+	unsigned short		RegisterSound( const char *pName );
+
+private:
+	static IPhysicsSurfaceProps s_PhysicsSurfaceProps;
+
+	// Indices are dense, in first-parse order, and escape as surfaceprop ids; deque keeps
+	// GetSurfaceData pointers valid across later parses.
+	std::deque< JoltSurfaceProp >		m_SurfaceProps;
+	std::vector< std::string >			m_SurfacePropNames;
+	ks::idict< int >					m_SurfacePropIndex;
+	// Sound names; dense indices escape through surfacedata_t::sounds.
+	std::vector< std::string >			m_SoundStrings;
+	std::map< std::string, unsigned short, std::less<> > m_SoundStringIndex;
+
+	static constexpr int BaseMaterialIdx = 0;
+
+	KeyValues *SurfacePropsToKeyValues( const char *pszBuffer );
 };
+
 
 
 //-----------------------------------------------------------------------------
@@ -1086,6 +1418,43 @@ struct fluidparams_t
 		viscosityFactor = src.viscosityFactor;
 		contents = src.contents;
 	}
+};
+
+class IPhysicsFluidController
+{
+public:
+
+	void	SetGameData( void *pGameData );
+	void	*GetGameData( void ) const;
+
+	void	GetSurfacePlane( Vector *pNormal, float *pDist ) const;
+	float	GetDensity() const;
+	void	WakeAllSleepingObjects();
+	int		GetContents() const;
+
+	IPhysicsFluidController( JPH::PhysicsSystem *pPhysicsSystem, IPhysicsObject *pFluidObject, const fluidparams_t *pParams );
+	~IPhysicsFluidController();
+	IPhysicsFluidController( const IPhysicsFluidController & ) = delete;
+	IPhysicsFluidController &operator=( const IPhysicsFluidController & ) = delete;
+
+public:
+
+	// IJoltObjectListener
+	void OnJoltPhysicsObjectDestroyed( IPhysicsObject *pObject );
+	// IJoltPhysicsController
+	void OnPreSimulate( float flDeltaTime );
+
+private:
+
+	cplane_t GetSurfacePlane() const;
+	void ClearCachedObjectsInShape();
+
+	JPH::PhysicsSystem *				m_pPhysicsSystem;
+	IPhysicsObject *					m_pFluidObject;
+	std::vector<IPhysicsObject *>	m_ObjectsInShape;
+
+	fluidparams_t						m_Params;
+	cplane_t							m_LocalPlane;
 };
 
 //-----------------------------------------------------------------------------
@@ -1172,6 +1541,5 @@ DEFINE_PIID( IPhysicsShadowController, 	PIID_IPHYSICSSHADOWCONTROLLER );
 DEFINE_PIID( IPhysicsPlayerController,	PIID_IPHYSICSPLAYERCONTROLLER );
 DEFINE_PIID( IPhysicsMotionController,	PIID_IPHYSICSMOTIONCONTROLLER );
 DEFINE_PIID( IPhysicsVehicleController,	PIID_IPHYSICSVEHICLECONTROLLER );
-DEFINE_PIID( IPhysicsGameTrace,			PIID_IPHYSICSGAMETRACE );
 
 //-----------------------------------------------------------------------------

@@ -2,7 +2,6 @@
 // Copyright (c) 1996-2008 Valve Corporation
 
 module;
-#include <math.h>
 #include <wchar.h>
 #include "client_class.h"
 #include "declare_class.h"
@@ -23,24 +22,48 @@ module;
 #include "hud_macros.h"
 #include "datacache/imdlcache.h"
 module ks.client;
+import :gamesystem_kinds;
+import :info;
+import :hud_kinds;
 
+
+import :entity_kinds;
 import ks.platform;
-import ks.simd;
 import ks.tier1.reflect_wirevar;
-import :props;
-import :baseanimatedtextureproxy;
-import :iinput;
-import :baseentity;
-import :util;
-import :particlemgr;
+import :animating;
+import :brush;
+import :clientmode;
+import :combat_character;
+import :core_types;
+import :cstrike15.gamerules;
+import :cstrike15.hud;
+import :cstrike15.player;
+import :cstrike15.stats;
+import :cstrike15.weapons;
+import :effects;
+import :entity;
+import :entity_core;
+import :entity_handle;
+import :entity_list;
+import :env_lighting;
+import :flex;
+import :game_system;
+import :gamerules;
+import :hud_core;
+import :particles;
+import :player;
+import :reflect_fields;
+import :render;
+import :shared_defs;
+import :vscript_glue;
+import :weapon_info;
 import :precache;
-import :noopanimcontroller;
 import :achievements_and_stats_interface;
-import :sharedvar;
 import ks.game.mapentities_shared;
 import ks.game.shareddefs;
 import ks.tier1.keyvalues;
 import std;
+import std.compat;
 import ks.core.basetypes;
 import ks.core.dbg;
 import ks.core.numeric;
@@ -73,25 +96,6 @@ using namespace ::ks::reflect;
 // -------------------------------------------------------------------------------- //
 // An entity used to access overlays (and change their texture)
 // -------------------------------------------------------------------------------- //
-class CInfoOverlayAccessor : public CBaseEntity
-{
-	[[= ks::reflect::NetTable{ .name = "DT_InfoOverlayAccessor", .base = false } ]]
-	[[= ks::reflect::From<"m_iTextureFrameIndex", ks::reflect::Net{}>{} ]]
-	static constexpr bool ks_class = true;
-
-public:
-
-	DECLARE_CLASS( CInfoOverlayAccessor, CBaseEntity );
-	DECLARE_CLIENTCLASS();
-
-	CInfoOverlayAccessor();
-
-	virtual void OnDataChanged( DataUpdateType_t updateType );
-
-private:
-
-	[[= ks::reflect::Net{} ]] int		m_iOverlayID;
-};
 
 // Expose it to the engine.
 IMPLEMENT_CLIENTCLASS(CInfoOverlayAccessor, DT_InfoOverlayAccessor, CInfoOverlayAccessor);
@@ -106,7 +110,7 @@ CInfoOverlayAccessor::CInfoOverlayAccessor()
 {
 }
 
-void CInfoOverlayAccessor::OnDataChanged( DataUpdateType_t updateType )
+void CInfoOverlayAccessor::OnDataChanged_Impl( DataUpdateType_t updateType )
 {
 	if ( updateType == DATA_UPDATE_CREATED )
 	{
@@ -124,19 +128,10 @@ using namespace ::ks::reflect;
 //-----------------------------------------------------------------------------
 // Returns the player health (from 0 to 1)
 //-----------------------------------------------------------------------------
-class CProxyIsNPC : public CResultProxy
-{
-public:
-	bool Init( IMaterial *pMaterial, KeyValues *pKeyValues );
-	void OnBind( void *pC_BaseEntity );
 
-private:
-	CFloatInput	m_Factor;
-};
-
-bool CProxyIsNPC::Init( IMaterial *pMaterial, KeyValues *pKeyValues )
+bool CProxyIsNPC::Init_Impl( IMaterial *pMaterial, KeyValues *pKeyValues )
 {
-	if (!CResultProxy::Init( pMaterial, pKeyValues ))
+	if (!CResultProxy::Init_Impl( pMaterial, pKeyValues ))
 		return false;
 
 	if (!m_Factor.Init( pMaterial, pKeyValues, "scale", 1 ))
@@ -145,7 +140,7 @@ bool CProxyIsNPC::Init( IMaterial *pMaterial, KeyValues *pKeyValues )
 	return true;
 }
 
-void CProxyIsNPC::OnBind( void *pC_BaseEntity )
+void CProxyIsNPC::OnBind_Impl( void *pC_BaseEntity )
 {
 	if ( !pC_BaseEntity )
 		return;
@@ -161,7 +156,6 @@ void CProxyIsNPC::OnBind( void *pC_BaseEntity )
 	}
 }
 
-EXPOSE_MATERIAL_PROXY( CProxyIsNPC, IsNPC );
 
 class CJiggleBones;
 
@@ -794,7 +788,7 @@ CKeyValueSaver &KeyValueSaver()
 // CKeyValueSaver
 //
 
-bool CKeyValueSaver::Init( void )
+bool CKeyValueSaver::Init_Impl( void )
 {
 	// Make sure split slot is up to date
 	for ( int i = 0 ; i < MAX_SPLITSCREEN_PLAYERS; ++i )
@@ -816,7 +810,7 @@ bool CKeyValueSaver::Init( void )
 	return true;
 }
 
-void CKeyValueSaver::Shutdown( void )
+void CKeyValueSaver::Shutdown_Impl( void )
 {
 	ACTIVE_SPLITSCREEN_PLAYER_GUARD( m_nSplitScreenSlot );
 
@@ -837,7 +831,7 @@ void CKeyValueSaver::Shutdown( void )
 	StopListeningForAllEvents();
 }
 
-void CKeyValueSaver::Update( float frametime )
+void CKeyValueSaver::Update_Impl( float frametime )
 {
 	ACTIVE_SPLITSCREEN_PLAYER_GUARD( m_nSplitScreenSlot );
 
@@ -986,19 +980,6 @@ using namespace ::ks::reflect;
 // as the viewer nears, so that the viewer can't see that the effect is really
 // a card.
 //-----------------------------------------------------------------------------
-class CLampBeamProxy : public CEntityMaterialProxy
-{
-public:
-						CLampBeamProxy( void );
-	virtual				~CLampBeamProxy( void );
-	virtual bool		Init( IMaterial *pMaterial, KeyValues* pKeyValues );
-	virtual void		OnBind( CBaseEntity *pC_BaseEntity );
-
-	virtual IMaterial *	GetMaterial();
-
-private:
-	IMaterialVar		*m_pFadeValue;
-};
 
 //-----------------------------------------------------------------------------
 // Purpose: 
@@ -1011,7 +992,7 @@ CLampBeamProxy::CLampBeamProxy( void )
 //-----------------------------------------------------------------------------
 // Purpose: 
 //-----------------------------------------------------------------------------
-CLampBeamProxy::~CLampBeamProxy( void )
+CLampBeamProxy::~CLampBeamProxy() noexcept
 {
 }
 
@@ -1019,7 +1000,7 @@ CLampBeamProxy::~CLampBeamProxy( void )
 // Purpose: Get pointer to the color value
 // Input  : *pMaterial - 
 //-----------------------------------------------------------------------------
-bool CLampBeamProxy::Init( IMaterial *pMaterial, KeyValues* pKeyValues )
+bool CLampBeamProxy::Init_Impl( IMaterial *pMaterial, KeyValues* pKeyValues )
 {
 	contract_assert( pMaterial );
 
@@ -1036,7 +1017,7 @@ bool CLampBeamProxy::Init( IMaterial *pMaterial, KeyValues* pKeyValues )
 //-----------------------------------------------------------------------------
 static constexpr auto FADE_DIST = 150;
 
-void CLampBeamProxy::OnBind( CBaseEntity *pEnt )
+void CLampBeamProxy::OnBindEntity_Impl( CBaseEntity *pEnt )
 {
 	if ( !m_pFadeValue )
 		return;
@@ -1049,7 +1030,7 @@ void CLampBeamProxy::OnBind( CBaseEntity *pEnt )
 	m_pFadeValue->SetFloatValue( fade );
 }
 
-IMaterial *CLampBeamProxy::GetMaterial()
+IMaterial *CLampBeamProxy::GetMaterial_Impl()
 {
 	if ( !m_pFadeValue )
 		return nullptr;
@@ -1057,7 +1038,6 @@ IMaterial *CLampBeamProxy::GetMaterial()
 	return m_pFadeValue->GetOwningMaterial();
 }
 
-EXPOSE_MATERIAL_PROXY( CLampBeamProxy, lampbeam );
 
 class CBaseEntity;
 
@@ -1067,19 +1047,6 @@ using namespace ::ks::reflect;
 // Purpose: Used for halos on lamps, this material fades the sprite IN
 // as the viewer nears.
 //-----------------------------------------------------------------------------
-class CLampHaloProxy : public CEntityMaterialProxy
-{
-public:
-						CLampHaloProxy( void );
-	virtual				~CLampHaloProxy( void );
-	virtual bool		Init( IMaterial *pMaterial, KeyValues *pKeyValues );
-	virtual void		OnBind( CBaseEntity *pC_BaseEntity );
-
-	virtual IMaterial *	GetMaterial();
-
-private:
-	IMaterialVar		*m_pFadeValue;
-};
 
 //-----------------------------------------------------------------------------
 // Purpose: 
@@ -1092,7 +1059,7 @@ CLampHaloProxy::CLampHaloProxy( void )
 //-----------------------------------------------------------------------------
 // Purpose: 
 //-----------------------------------------------------------------------------
-CLampHaloProxy::~CLampHaloProxy( void )
+CLampHaloProxy::~CLampHaloProxy() noexcept
 {
 }
 
@@ -1100,7 +1067,7 @@ CLampHaloProxy::~CLampHaloProxy( void )
 // Purpose: Get pointer to the color value
 // Input  : *pMaterial - 
 //-----------------------------------------------------------------------------
-bool CLampHaloProxy::Init( IMaterial *pMaterial, KeyValues *pKeyValues )
+bool CLampHaloProxy::Init_Impl( IMaterial *pMaterial, KeyValues *pKeyValues )
 {
 	contract_assert( pMaterial );
 
@@ -1118,7 +1085,7 @@ bool CLampHaloProxy::Init( IMaterial *pMaterial, KeyValues *pKeyValues )
 // Input  : *pC_BaseEntity - 
 //-----------------------------------------------------------------------------
 
-void CLampHaloProxy::OnBind( CBaseEntity *pEnt )
+void CLampHaloProxy::OnBindEntity_Impl( CBaseEntity *pEnt )
 {
 	if ( !m_pFadeValue )
 		return;
@@ -1142,7 +1109,7 @@ void CLampHaloProxy::OnBind( CBaseEntity *pEnt )
 	m_pFadeValue->SetFloatValue( fade );
 }
 
-IMaterial *CLampHaloProxy::GetMaterial()
+IMaterial *CLampHaloProxy::GetMaterial_Impl()
 {
 	if ( !m_pFadeValue )
 		return nullptr;
@@ -1150,72 +1117,11 @@ IMaterial *CLampHaloProxy::GetMaterial()
 	return m_pFadeValue->GetOwningMaterial();
 }
 
-EXPOSE_MATERIAL_PROXY( CLampHaloProxy, lamphalo );
 
 class CBaseEntity;
 
 using namespace ::ks::reflect;
 
-class CLightGlowOverlay : public CGlowOverlay
-{
-public:
-
-	virtual void CalcSpriteColorAndSize( float flDot, CGlowSprite *pSprite, float *flHorzSize, float *flVertSize, Vector *vColor )
-	{
-		*flHorzSize = pSprite->m_flHorzSize;
-		*flVertSize = pSprite->m_flVertSize;
-		
-		Vector viewDir = ( CurrentViewOrigin() - m_vecOrigin );
-		float distToViewer = VectorNormalize( viewDir );
-
-		if ( m_bOneSided )
-		{
-			if ( DotProduct( viewDir, m_vecDirection ) < 0.0f )
-			{
-				*vColor = Vector(0,0,0);
-				return;
-			}
-		}
-
-		float fade;
-
-		// See if we're in the outer fade distance range
-		if ( m_nOuterMaxDist > m_nMaxDist && distToViewer > m_nMaxDist )
-		{
-			fade = RemapValClamped( distToViewer, m_nMaxDist, m_nOuterMaxDist, 1.0f, 0.0f );
-		}
-		else
-		{
-			fade = RemapValClamped( distToViewer, m_nMinDist, m_nMaxDist, 0.0f, 1.0f );
-		}
-		
-		*vColor = pSprite->m_vColor * fade * m_flGlowObstructionScale;
-	}
-
-	void SetOrigin( const Vector &origin ) { m_vecOrigin = origin; }
-	
-	void SetFadeDistances( int minDist, int maxDist, int outerMaxDist )
-	{
-		m_nMinDist = minDist;
-		m_nMaxDist = maxDist;
-		m_nOuterMaxDist = outerMaxDist;
-	}
-
-	void SetOneSided( bool state = true ) { m_bOneSided = state; }
-	void SetModulateByDot( bool state = true ) { m_bModulateByDot = state; }
-
-	void SetDirection( const Vector &dir ) { m_vecDirection = dir; VectorNormalize( m_vecDirection ); }
-
-protected:
-
-	Vector	m_vecOrigin;
-	Vector	m_vecDirection;
-	int		m_nMinDist;
-	int		m_nMaxDist;
-	int		m_nOuterMaxDist;
-	bool	m_bOneSided;
-	bool	m_bModulateByDot;
-};
 
 //-----------------------------------------------------------------------------
 // Purpose: 
@@ -1223,48 +1129,9 @@ protected:
 // Defined below, but named by the Bare<> annotation on the class, so it needs a declaration
 // above it. TU-local, so it stays static -- c_sun.cpp's counterpart had to be given external
 // linkage only because CSun is declared in a header.
-static void RecvProxy_HDRColorScale( const CRecvProxyData *pData, void *pStruct, void *pOut );
 
-class CLightGlow : public CBaseEntity
-{
-	[[= ks::reflect::NetTable{ .name = "DT_LightGlow", .base = false } ]]
-	[[= ks::reflect::From<"m_clrRender", ks::reflect::Net{}, RecvProxy_Int32ToColor32>{} ]]
-	[[= ks::reflect::From<"m_vecNetworkOrigin", ks::reflect::Net{ .wire = "m_vecOrigin" }>{} ]]
-	[[= ks::reflect::From<"m_angNetworkAngles", ks::reflect::Net{ .wire = "m_angRotation" }>{} ]]
-	[[= ks::reflect::From<"m_hNetworkMoveParent",
-	ks::reflect::Net{ .enc = ks::reflect::WireEnc::Int, .wire = "moveparent" },
-	RecvProxy_IntToMoveParent>{} ]]
-	[[= ks::reflect::Bare<"HDRColorScale",
-	ks::reflect::Net{ .enc = ks::reflect::WireEnc::Float }, RecvProxy_HDRColorScale>{} ]]
-	static constexpr bool ks_class = true;
 
-public:
-	DECLARE_CLASS( CLightGlow, CBaseEntity );
-	DECLARE_CLIENTCLASS();
-
-	CLightGlow();
-
-// CBaseEntity overrides.
-public:
-
-	virtual void	OnDataChanged( DataUpdateType_t updateType );
-	virtual bool	Simulate( void );
-	virtual void	ClientThink( void );
-
-public:
-	
-	[[= ks::reflect::Net{} ]] int					m_nHorizontalSize;
-	[[= ks::reflect::Net{} ]] int					m_nVerticalSize;
-	[[= ks::reflect::Net{} ]] int					m_nMinDist;
-	[[= ks::reflect::Net{} ]] int					m_nMaxDist;
-	[[= ks::reflect::Net{} ]] int					m_nOuterMaxDist;
-	[[= ks::reflect::Net{} ]] int					m_spawnflags;
-	CLightGlowOverlay	m_Glow;
-
-	[[= ks::reflect::Net{} ]] float				m_flGlowProxySize;
-};
-
-static void RecvProxy_HDRColorScale( const CRecvProxyData *pData, void *pStruct, void *pOut )
+void RecvProxy_HDRColorScale( const CRecvProxyData *pData, void *pStruct, void *pOut )
 {
 	CLightGlow *pLightGlow = ( CLightGlow * )pStruct;
 
@@ -1284,9 +1151,9 @@ m_nHorizontalSize( 0 ), m_nVerticalSize( 0 ), m_nMinDist( 0 ), m_nMaxDist( 0 )
 	AddToEntityList(ENTITY_LIST_SIMULATE);
 }
 
-bool CLightGlow::Simulate( void )
+bool CLightGlow::Simulate_Impl( void )
 {
-	BaseClass::Simulate();
+	BaseClass::Simulate_Impl();
 
 	m_Glow.m_vPos = GetAbsOrigin();
 	return true;
@@ -1296,9 +1163,9 @@ bool CLightGlow::Simulate( void )
 // Purpose: 
 // Input  : updateType - 
 //-----------------------------------------------------------------------------
-void CLightGlow::OnDataChanged( DataUpdateType_t updateType )
+void CLightGlow::OnDataChanged_Impl( DataUpdateType_t updateType )
 {
-	BaseClass::OnDataChanged( updateType );
+	BaseClass::OnDataChanged_Impl( updateType );
 
 	m_Glow.m_vPos = GetAbsOrigin();
 
@@ -1341,7 +1208,7 @@ void CLightGlow::OnDataChanged( DataUpdateType_t updateType )
 //-----------------------------------------------------------------------------
 // Purpose: 
 //-----------------------------------------------------------------------------
-void CLightGlow::ClientThink( void )
+void CLightGlow::ClientThink_Impl( void )
 {
 	Vector mins = GetAbsOrigin();
 	if ( engine->IsBoxVisible( mins, mins ) )
@@ -1362,109 +1229,18 @@ using namespace ::ks::reflect;
 
 // Purpose: Material Modify control entity.
 
-static constexpr auto MATERIAL_MODIFY_STRING_SIZE = 255;
 static constexpr auto MATERIAL_MODIFY_ANIMATION_UNSET = -1;
 
 // Must match MaterialModifyControl.cpp
-enum MaterialModifyMode_t
-{
-	MATERIAL_MODIFY_MODE_NONE = 0,
-	MATERIAL_MODIFY_MODE_SETVAR = 1,
-	MATERIAL_MODIFY_MODE_ANIM_SEQUENCE = 2,
-	MATERIAL_MODIFY_MODE_FLOAT_LERP = 3,
-};
 
 ConVar debug_materialmodifycontrol_client( side_registry(), "debug_materialmodifycontrol_client", "0" );
 
-struct materialanimcommands_t
-{
-	int iFrameStart;
-	int iFrameEnd;
-	bool bWrap;
-	float flFrameRate;
-};
 
-struct materialfloatlerpcommands_t
-{
-	int flStartValue;
-	int flEndValue;
-	float flTransitionTime;
-};
 
 //------------------------------------------------------------------------------
 // FIXME: This really should inherit from something	more lightweight
 //------------------------------------------------------------------------------
 
-class CMaterialModifyControl : public CBaseEntity
-{
-	[[= ks::reflect::NetTable{ .name = "DT_MaterialModifyControl" } ]]
-	static constexpr bool ks_class = true;
-
-public:
-
-	DECLARE_CLASS( CMaterialModifyControl, CBaseEntity );
-
-	CMaterialModifyControl();
-
-	void OnPreDataChanged( DataUpdateType_t updateType );
-	void OnDataChanged( DataUpdateType_t updateType );
-	bool ShouldDraw();
-
-	IMaterial *GetMaterial( void )					{ return m_pMaterial; }
-	const char *GetMaterialVariableName( void )		{ return m_szMaterialVar; }
-	const char *GetMaterialVariableValue( void )	{ return m_szMaterialVarValue; }
-
-	DECLARE_CLIENTCLASS();
-
-	// Animated texture and Float Lerp usage
-	bool	HasNewAnimationCommands( void )			{ return m_bHasNewAnimationCommands; }
-	void	ClearAnimationCommands( void )			{ m_bHasNewAnimationCommands = false; }
-
-	// Animated texture usage
-	void	GetAnimationCommands( materialanimcommands_t *pCommands );
-
-	// FloatLerp usage
-	void	GetFloatLerpCommands( materialfloatlerpcommands_t *pCommands );
-
-	void	SetAnimationStartTime( float flTime )
-	{
-		m_flAnimationStartTime = flTime;
-	}
-	float	GetAnimationStartTime( void ) const
-	{
-		return m_flAnimationStartTime;
-	}
-
-	MaterialModifyMode_t GetModifyMode( void ) const
-	{
-		return ( MaterialModifyMode_t)m_nModifyMode;
-	}
-private:
-
-	[[= ks::reflect::Net{} ]] char m_szMaterialName[MATERIAL_MODIFY_STRING_SIZE];
-	[[= ks::reflect::Net{} ]] char m_szMaterialVar[MATERIAL_MODIFY_STRING_SIZE];
-	[[= ks::reflect::Net{} ]] char m_szMaterialVarValue[MATERIAL_MODIFY_STRING_SIZE];
-	IMaterial		*m_pMaterial;
-
-	bool	m_bHasNewAnimationCommands;
-
-	// Animation commands from the server
-	[[= ks::reflect::Net{} ]] int		m_iFrameStart;
-	[[= ks::reflect::Net{} ]] int		m_iFrameEnd;
-	[[= ks::reflect::Net{} ]] bool	m_bWrap;
-	[[= ks::reflect::Net{} ]] float	m_flFramerate;
-	[[= ks::reflect::Net{} ]] bool	m_bNewAnimCommandsSemaphore;
-	bool	m_bOldAnimCommandsSemaphore;
-
-	// Float lerp commands from the server
-	[[= ks::reflect::Net{} ]] float	m_flFloatLerpStartValue;
-	[[= ks::reflect::Net{} ]] float	m_flFloatLerpEndValue;
-	[[= ks::reflect::Net{} ]] float	m_flFloatLerpTransitionTime;
-	[[= ks::reflect::Net{} ]] bool	m_bFloatLerpWrap;
-	float	m_flAnimationStartTime;
-
-	[[= ks::reflect::Net{} ]] int		m_nModifyMode;
-};
 
 IMPLEMENT_REFLECT_CLIENTCLASS( CMaterialModifyControl, DT_MaterialModifyControl, CMaterialModifyControl )
 
@@ -1480,9 +1256,9 @@ CMaterialModifyControl::CMaterialModifyControl()
 //-----------------------------------------------------------------------------
 // Purpose: 
 //-----------------------------------------------------------------------------
-void CMaterialModifyControl::OnPreDataChanged( DataUpdateType_t updateType )
+void CMaterialModifyControl::OnPreDataChanged_Impl( DataUpdateType_t updateType )
 {
-	BaseClass::OnPreDataChanged( updateType );
+	BaseClass::OnPreDataChanged_Impl( updateType );
 
 	m_bOldAnimCommandsSemaphore = m_bNewAnimCommandsSemaphore;
 }
@@ -1490,7 +1266,7 @@ void CMaterialModifyControl::OnPreDataChanged( DataUpdateType_t updateType )
 //------------------------------------------------------------------------------
 // Purpose:
 //------------------------------------------------------------------------------
-void CMaterialModifyControl::OnDataChanged( DataUpdateType_t updateType )
+void CMaterialModifyControl::OnDataChanged_Impl( DataUpdateType_t updateType )
 {
 	if( updateType == DATA_UPDATE_CREATED )
 	{
@@ -1531,7 +1307,7 @@ void CMaterialModifyControl::GetFloatLerpCommands( materialfloatlerpcommands_t *
 //------------------------------------------------------------------------------
 // Purpose: We don't draw.
 //------------------------------------------------------------------------------
-bool CMaterialModifyControl::ShouldDraw()
+bool CMaterialModifyControl::ShouldDraw_Impl()
 {
 	return false;
 }
@@ -1540,38 +1316,6 @@ bool CMaterialModifyControl::ShouldDraw()
 //
 // THE MATERIALMODIFYPROXY ITSELF
 //
-class CMaterialModifyProxy : public CBaseAnimatedTextureProxy
-{
-public:
-	CMaterialModifyProxy();
-	virtual ~CMaterialModifyProxy();
-	virtual bool Init( IMaterial *pMaterial, KeyValues *pKeyValues );
-	virtual void OnBind( void *pEntity );
-	virtual IMaterial *GetMaterial();
-
-private:
-	void OnBindSetVar( CMaterialModifyControl *pControl );
-	void OnBindAnimatedTexture( CMaterialModifyControl *pControl );
-	void OnBindFloatLerp( CMaterialModifyControl *pControl );
-	float GetAnimationStartTime( void* pArg );
-	void AnimationWrapped( void* pArg );
-
-	IMaterial	*m_pMaterial;
-	
-	// texture animation stuff
-	int			m_iFrameStart;
-	int			m_iFrameEnd;
-	bool		m_bReachedEnd;
-	bool		m_bCustomWrap;
-	float		m_flCustomFramerate;
-
-	// float lerp stuff
-	IMaterialVar *m_pMaterialVar;
-	int			m_flStartValue;
-	int			m_flEndValue;
-	float		m_flStartTime;
-	float		m_flTransitionTime;
-};
 
 //-----------------------------------------------------------------------------
 // Purpose:
@@ -1583,11 +1327,11 @@ CMaterialModifyProxy::CMaterialModifyProxy()
 //-----------------------------------------------------------------------------
 // Purpose:
 //-----------------------------------------------------------------------------
-CMaterialModifyProxy::~CMaterialModifyProxy()
+CMaterialModifyProxy::~CMaterialModifyProxy() noexcept
 {
 }
 
-bool CMaterialModifyProxy::Init( IMaterial *pMaterial, KeyValues *pKeyValues )
+bool CMaterialModifyProxy::Init_Impl( IMaterial *pMaterial, KeyValues *pKeyValues )
 {
 	// set var stuff
 	m_pMaterial = pMaterial;
@@ -1601,12 +1345,12 @@ bool CMaterialModifyProxy::Init( IMaterial *pMaterial, KeyValues *pKeyValues )
 //	m_iFrameStart = MATERIAL_MODIFY_ANIMATION_UNSET;
 //	m_iFrameEnd = MATERIAL_MODIFY_ANIMATION_UNSET;
 //	m_bReachedEnd = false;
-//	return CBaseAnimatedTextureProxy::Init( pMaterial, pKeyValues );
+//	return CBaseAnimatedTextureProxy::Init_Impl( pMaterial, pKeyValues );
 
 	return true;
 }
 
-void CMaterialModifyProxy::OnBind( void *pEntity )
+void CMaterialModifyProxy::OnBind_Impl( void *pEntity )
 {
 	// Get the modified material vars from the entity input
 	IClientRenderable *pRend = (IClientRenderable *)pEntity;
@@ -1625,7 +1369,7 @@ void CMaterialModifyProxy::OnBind( void *pEntity )
 			for ( CBaseEntity *pChild = pBaseEntity->FirstMoveChild(); pChild; pChild = pChild->NextMovePeer() )
 			{
 				numChildren++;
-				CMaterialModifyControl *pControl = dynamic_cast<CMaterialModifyControl*>( pChild );
+				CMaterialModifyControl *pControl = entity_cast<CMaterialModifyControl>( pChild );
 				if ( !pControl )
 					continue;
 
@@ -1661,7 +1405,7 @@ void CMaterialModifyProxy::OnBind( void *pEntity )
 	}
 }
 
-IMaterial *CMaterialModifyProxy::GetMaterial()
+IMaterial *CMaterialModifyProxy::GetMaterial_Impl()
 {
 	return m_pMaterial;
 }
@@ -1912,43 +1656,23 @@ void CMaterialModifyProxy::OnBindFloatLerp( CMaterialModifyControl *pControl )
 //
 // MATERIALMODIFYANIMATED PROXY 
 //
-class CMaterialModifyAnimatedProxy : public CBaseAnimatedTextureProxy
-{
-public:
-	CMaterialModifyAnimatedProxy() {};
-	virtual ~CMaterialModifyAnimatedProxy() {};
-	virtual bool Init( IMaterial *pMaterial, KeyValues *pKeyValues );
-	virtual void OnBind( void *pEntity );
-
-	virtual float GetAnimationStartTime( void* pBaseEntity );
-	virtual void AnimationWrapped( void* pC_BaseEntity );
-
-private:
-	IMaterial	*m_pMaterial;
-	int			m_iFrameStart;
-	int			m_iFrameEnd;
-	bool		m_bReachedEnd;
-	float		m_flStartTime;
-	bool		m_bCustomWrap;
-	float		m_flCustomFramerate;
-};
 
 //-----------------------------------------------------------------------------
 // Purpose: 
 //-----------------------------------------------------------------------------
-bool CMaterialModifyAnimatedProxy::Init( IMaterial *pMaterial, KeyValues *pKeyValues )
+bool CMaterialModifyAnimatedProxy::Init_Impl( IMaterial *pMaterial, KeyValues *pKeyValues )
 {
 	m_pMaterial = pMaterial;
 	m_iFrameStart = MATERIAL_MODIFY_ANIMATION_UNSET;
 	m_iFrameEnd = MATERIAL_MODIFY_ANIMATION_UNSET;
 	m_bReachedEnd = false;
-	return CBaseAnimatedTextureProxy::Init( pMaterial, pKeyValues );
+	return CBaseAnimatedTextureProxy::Init_Impl( pMaterial, pKeyValues );
 }
 
 //-----------------------------------------------------------------------------
 // Does the dirty deed
 //-----------------------------------------------------------------------------
-void CMaterialModifyAnimatedProxy::OnBind( void *pEntity )
+void CMaterialModifyAnimatedProxy::OnBind_Impl( void *pEntity )
 {
 	contract_assert( m_AnimatedTextureVar );
 	if( m_AnimatedTextureVar->GetType() != MATERIAL_VAR_TYPE_TEXTURE )
@@ -1966,7 +1690,7 @@ void CMaterialModifyAnimatedProxy::OnBind( void *pEntity )
 		{
 			for ( CBaseEntity *pChild = pBaseEntity->FirstMoveChild(); pChild; pChild = pChild->NextMovePeer() )
 			{
-				CMaterialModifyControl *pControl = dynamic_cast<CMaterialModifyControl*>( pChild );
+				CMaterialModifyControl *pControl = entity_cast<CMaterialModifyControl>( pChild );
 				if ( !pControl )
 					continue;
 
@@ -2113,41 +1837,6 @@ void CMaterialModifyAnimatedProxy::AnimationWrapped( void* pArg )
 	}
 }
 
-EXPOSE_MATERIAL_PROXY( CMaterialModifyProxy, MaterialModify );
-EXPOSE_MATERIAL_PROXY( CMaterialModifyAnimatedProxy, MaterialModifyAnimated );
-
-class CMaterialProxyDict : public IMaterialProxyDict
-{
-public:
-	IMaterialProxy *	CreateProxy( const char *proxyName );
-	void				Add( const char *pMaterialProxyName, MaterialProxyFactory_t *pMaterialProxyFactory );
-private:
-	ks::idict<MaterialProxyFactory_t *> m_StringToProxyFactoryMap;
-};
-
-void CMaterialProxyDict::Add( const char *pMaterialProxyName, MaterialProxyFactory_t *pMaterialProxyFactory )
-{
-	contract_assert( pMaterialProxyName );
-	m_StringToProxyFactoryMap[pMaterialProxyName] = pMaterialProxyFactory;
-}
-
-IMaterialProxyDict &GetMaterialProxyDict()
-{
-	static CMaterialProxyDict g_MaterialProxyDict;
-	return g_MaterialProxyDict;
-}
-
-IMaterialProxy *CMaterialProxyDict::CreateProxy( const char *pMaterialProxyName )
-{
-	MaterialProxyFactory_t **ppFactory = ks::find_ptr( m_StringToProxyFactoryMap, pMaterialProxyName );
-	if ( !ppFactory )
-	{
-		return nullptr;
-	}
-	MaterialProxyFactory_t *pMaterialProxyFactory = *ppFactory;
-	contract_assert( pMaterialProxyFactory );
-	return (*pMaterialProxyFactory)();
-}
 
 using namespace ::ks::reflect;
 
@@ -2156,22 +1845,16 @@ using namespace ::ks::reflect;
 // Adds two vars...
 //-----------------------------------------------------------------------------
 
-class CAddProxy : public CFunctionProxy
-{
-public:
-	bool Init( IMaterial *pMaterial, KeyValues *pKeyValues );
-	void OnBind( void *pC_BaseEntity );
-};
 
-bool CAddProxy::Init( IMaterial *pMaterial, KeyValues *pKeyValues )
+bool CAddProxy::Init_Impl( IMaterial *pMaterial, KeyValues *pKeyValues )
 {
 	// Requires 2 args..
-	bool ok = CFunctionProxy::Init( pMaterial, pKeyValues );
+	bool ok = CFunctionProxy::Init_Impl( pMaterial, pKeyValues );
 	ok = ok && m_pSrc2;
 	return ok;
 }
 
-void CAddProxy::OnBind( void *pC_BaseEntity )
+void CAddProxy::OnBind_Impl( void *pC_BaseEntity )
 {
 	contract_assert( m_pSrc1 && m_pSrc2 && m_pResult );
 
@@ -2201,55 +1884,41 @@ void CAddProxy::OnBind( void *pC_BaseEntity )
 	}
 }
 
-EXPOSE_MATERIAL_PROXY( CAddProxy, Add );
 
 //-----------------------------------------------------------------------------
 // modulo
 //-----------------------------------------------------------------------------
 
-class CModProxy : public CFunctionProxy
-{
-public:
-	bool Init( IMaterial *pMaterial, KeyValues *pKeyValues );
-	void OnBind( void *pC_BaseEntity );
-};
 
-bool CModProxy::Init( IMaterial *pMaterial, KeyValues *pKeyValues )
+bool CModProxy::Init_Impl( IMaterial *pMaterial, KeyValues *pKeyValues )
 {
 	// Requires 2 args..
-	bool ok = CFunctionProxy::Init( pMaterial, pKeyValues );
+	bool ok = CFunctionProxy::Init_Impl( pMaterial, pKeyValues );
 	ok = ok && m_pSrc2;
 	return ok;
 }
 
-void CModProxy::OnBind( void *pC_BaseEntity )
+void CModProxy::OnBind_Impl( void *pC_BaseEntity )
 {
 	contract_assert( m_pSrc1 && m_pSrc2 && m_pResult );
 	SetFloatResult(  std::fmod( m_pSrc1->GetFloatValue(), m_pSrc2->GetFloatValue() )  );
 }
 
-EXPOSE_MATERIAL_PROXY( CModProxy, Modulo );
 
 //-----------------------------------------------------------------------------
 // Subtracts two vars...
 //-----------------------------------------------------------------------------
 
-class CSubtractProxy : public CFunctionProxy
-{
-public:
-	bool Init( IMaterial *pMaterial, KeyValues *pKeyValues );
-	void OnBind( void *pC_BaseEntity );
-};
 
-bool CSubtractProxy::Init( IMaterial *pMaterial, KeyValues *pKeyValues )
+bool CSubtractProxy::Init_Impl( IMaterial *pMaterial, KeyValues *pKeyValues )
 {
 	// Requires 2 args..
-	bool ok = CFunctionProxy::Init( pMaterial, pKeyValues );
+	bool ok = CFunctionProxy::Init_Impl( pMaterial, pKeyValues );
 	ok = ok && m_pSrc2;
 	return ok;
 }
 
-void CSubtractProxy::OnBind( void *pC_BaseEntity )
+void CSubtractProxy::OnBind_Impl( void *pC_BaseEntity )
 {
 	contract_assert( m_pSrc1 && m_pSrc2 && m_pResult );
 
@@ -2279,28 +1948,21 @@ void CSubtractProxy::OnBind( void *pC_BaseEntity )
 	}
 }
 
-EXPOSE_MATERIAL_PROXY( CSubtractProxy, Subtract );
 
 //-----------------------------------------------------------------------------
 // Multiplies two vars...
 //-----------------------------------------------------------------------------
 
-class CMultiplyProxy : public CFunctionProxy
-{
-public:
-	bool Init( IMaterial *pMaterial, KeyValues *pKeyValues );
-	void OnBind( void *pC_BaseEntity );
-};
 
-bool CMultiplyProxy::Init( IMaterial *pMaterial, KeyValues *pKeyValues )
+bool CMultiplyProxy::Init_Impl( IMaterial *pMaterial, KeyValues *pKeyValues )
 {
 	// Requires 2 args..
-	bool ok = CFunctionProxy::Init( pMaterial, pKeyValues );
+	bool ok = CFunctionProxy::Init_Impl( pMaterial, pKeyValues );
 	ok = ok && m_pSrc2;
 	return ok;
 }
 
-void CMultiplyProxy::OnBind( void *pC_BaseEntity )
+void CMultiplyProxy::OnBind_Impl( void *pC_BaseEntity )
 {
 	contract_assert( m_pSrc1 && m_pSrc2 && m_pResult );
 
@@ -2330,28 +1992,21 @@ void CMultiplyProxy::OnBind( void *pC_BaseEntity )
 	}
 }
 
-EXPOSE_MATERIAL_PROXY( CMultiplyProxy, Multiply );
 
 //-----------------------------------------------------------------------------
 // divides two vars...
 //-----------------------------------------------------------------------------
 
-class CDivideProxy : public CFunctionProxy
-{
-public:
-	bool Init( IMaterial *pMaterial, KeyValues *pKeyValues );
-	void OnBind( void *pC_BaseEntity );
-};
 
-bool CDivideProxy::Init( IMaterial *pMaterial, KeyValues *pKeyValues )
+bool CDivideProxy::Init_Impl( IMaterial *pMaterial, KeyValues *pKeyValues )
 {
 	// Requires 2 args..
-	bool ok = CFunctionProxy::Init( pMaterial, pKeyValues );
+	bool ok = CFunctionProxy::Init_Impl( pMaterial, pKeyValues );
 	ok = ok && m_pSrc2;
 	return ok;
 }
 
-void CDivideProxy::OnBind( void *pC_BaseEntity )
+void CDivideProxy::OnBind_Impl( void *pC_BaseEntity )
 {
 	contract_assert( m_pSrc1 && m_pSrc2 && m_pResult );
 
@@ -2395,26 +2050,15 @@ void CDivideProxy::OnBind( void *pC_BaseEntity )
 	}
 }
 
-EXPOSE_MATERIAL_PROXY( CDivideProxy, Divide );
 
 //-----------------------------------------------------------------------------
 // clamps a var...
 //-----------------------------------------------------------------------------
 
-class CClampProxy : public CFunctionProxy
-{
-public:
-	bool Init( IMaterial *pMaterial, KeyValues *pKeyValues );
-	void OnBind( void *pC_BaseEntity );
 
-private:
-	CFloatInput m_Min;
-	CFloatInput m_Max;
-};
-
-bool CClampProxy::Init( IMaterial *pMaterial, KeyValues *pKeyValues )
+bool CClampProxy::Init_Impl( IMaterial *pMaterial, KeyValues *pKeyValues )
 {
-	if (!CFunctionProxy::Init( pMaterial, pKeyValues ))
+	if (!CFunctionProxy::Init_Impl( pMaterial, pKeyValues ))
 		return false;
 
 	if (!m_Min.Init( pMaterial, pKeyValues, "min", 0 ))
@@ -2426,7 +2070,7 @@ bool CClampProxy::Init( IMaterial *pMaterial, KeyValues *pKeyValues )
 	return true;
 }
 
-void CClampProxy::OnBind( void *pC_BaseEntity )
+void CClampProxy::OnBind_Impl( void *pC_BaseEntity )
 {
 	contract_assert( m_pSrc1 && m_pResult );
 
@@ -2485,7 +2129,6 @@ void CClampProxy::OnBind( void *pC_BaseEntity )
 	}
 }
 
-EXPOSE_MATERIAL_PROXY( CClampProxy, Clamp );
 
 //-----------------------------------------------------------------------------
 // Creates a sinusoid
@@ -2494,22 +2137,10 @@ EXPOSE_MATERIAL_PROXY( CClampProxy, Clamp );
 // sinePeriod: time that it takes to go through whole sine wave in seconds (default: 1.0f)
 // sineMax : the max value for the sine wave (default: 1.0f )
 // sineMin: the min value for the sine wave  (default: 0.0f )
-class CSineProxy : public CResultProxy
-{
-public:
-	virtual bool Init( IMaterial *pMaterial, KeyValues *pKeyValues );
-	virtual void OnBind( void *pC_BaseEntity );
 
-private:
-	CFloatInput m_SinePeriod;
-	CFloatInput m_SineMax;
-	CFloatInput m_SineMin;
-	CFloatInput m_SineTimeOffset;
-};
-
-bool CSineProxy::Init( IMaterial *pMaterial, KeyValues *pKeyValues )
+bool CSineProxy::Init_Impl( IMaterial *pMaterial, KeyValues *pKeyValues )
 {
-	if (!CResultProxy::Init( pMaterial, pKeyValues ))
+	if (!CResultProxy::Init_Impl( pMaterial, pKeyValues ))
 		return false;
 
 	if (!m_SinePeriod.Init( pMaterial, pKeyValues, "sinePeriod", 1.0f ))
@@ -2524,7 +2155,7 @@ bool CSineProxy::Init( IMaterial *pMaterial, KeyValues *pKeyValues )
 	return true;
 }
 
-void CSineProxy::OnBind( void *pC_BaseEntity )
+void CSineProxy::OnBind_Impl( void *pC_BaseEntity )
 {
 	contract_assert( m_pResult );
 
@@ -2544,19 +2175,13 @@ void CSineProxy::OnBind( void *pC_BaseEntity )
 	SetFloatResult( flValue );
 }
 
-EXPOSE_MATERIAL_PROXY( CSineProxy, Sine );
 
 //-----------------------------------------------------------------------------
 // copies a var...
 //-----------------------------------------------------------------------------
 
-class CEqualsProxy : public CFunctionProxy
-{
-public:
-	void OnBind( void *pC_BaseEntity );
-};
 
-void CEqualsProxy::OnBind( void *pC_BaseEntity )
+void CEqualsProxy::OnBind_Impl( void *pC_BaseEntity )
 {
 	contract_assert( m_pSrc1 && m_pResult );
 
@@ -2584,19 +2209,13 @@ void CEqualsProxy::OnBind( void *pC_BaseEntity )
 	}
 }
 
-EXPOSE_MATERIAL_PROXY( CEqualsProxy, Equals );
 
 //-----------------------------------------------------------------------------
 // Get the fractional part of a var
 //-----------------------------------------------------------------------------
 
-class CFracProxy : public CFunctionProxy
-{
-public:
-	void OnBind( void *pC_BaseEntity );
-};
 
-void CFracProxy::OnBind( void *pC_BaseEntity )
+void CFracProxy::OnBind_Impl( void *pC_BaseEntity )
 {
 	contract_assert( m_pSrc1 && m_pResult );
 
@@ -2632,19 +2251,13 @@ void CFracProxy::OnBind( void *pC_BaseEntity )
 	}
 }
 
-EXPOSE_MATERIAL_PROXY( CFracProxy, Frac );
 
 //-----------------------------------------------------------------------------
 // Get the Integer part of a var
 //-----------------------------------------------------------------------------
 
-class CIntProxy : public CFunctionProxy
-{
-public:
-	void OnBind( void *pC_BaseEntity );
-};
 
-void CIntProxy::OnBind( void *pC_BaseEntity )
+void CIntProxy::OnBind_Impl( void *pC_BaseEntity )
 {
 	contract_assert( m_pSrc1 && m_pResult );
 
@@ -2680,25 +2293,14 @@ void CIntProxy::OnBind( void *pC_BaseEntity )
 	}
 }
 
-EXPOSE_MATERIAL_PROXY( CIntProxy, Int );
 
 //-----------------------------------------------------------------------------
 // Linear ramp proxy
 //-----------------------------------------------------------------------------
-class CLinearRampProxy : public CResultProxy
-{
-public:
-	virtual bool Init( IMaterial *pMaterial, KeyValues *pKeyValues );
-	virtual void OnBind( void *pC_BaseEntity );
 
-private:
-	CFloatInput m_Rate;
-	CFloatInput m_InitialValue;
-};
-
-bool CLinearRampProxy::Init( IMaterial *pMaterial, KeyValues *pKeyValues )
+bool CLinearRampProxy::Init_Impl( IMaterial *pMaterial, KeyValues *pKeyValues )
 {
-	if (!CResultProxy::Init( pMaterial, pKeyValues ))
+	if (!CResultProxy::Init_Impl( pMaterial, pKeyValues ))
 		return false;
 
 	if (!m_Rate.Init( pMaterial, pKeyValues, "rate", 1 ))
@@ -2710,7 +2312,7 @@ bool CLinearRampProxy::Init( IMaterial *pMaterial, KeyValues *pKeyValues )
 	return true;
 }
 
-void CLinearRampProxy::OnBind( void *pC_BaseEntity )
+void CLinearRampProxy::OnBind_Impl( void *pC_BaseEntity )
 {
 	contract_assert( m_pResult );
 
@@ -2721,25 +2323,14 @@ void CLinearRampProxy::OnBind( void *pC_BaseEntity )
 	SetFloatResult( flValue );
 }
 
-EXPOSE_MATERIAL_PROXY( CLinearRampProxy, LinearRamp );
 
 //-----------------------------------------------------------------------------
 // Uniform noise proxy
 //-----------------------------------------------------------------------------
-class CUniformNoiseProxy : public CResultProxy
-{
-public:
-	virtual bool Init( IMaterial *pMaterial, KeyValues *pKeyValues );
-	virtual void OnBind( void *pC_BaseEntity );
 
-private:
-	CFloatInput	m_flMinVal;
-	CFloatInput	m_flMaxVal;
-};
-
-bool CUniformNoiseProxy::Init( IMaterial *pMaterial, KeyValues *pKeyValues )
+bool CUniformNoiseProxy::Init_Impl( IMaterial *pMaterial, KeyValues *pKeyValues )
 {
-	if (!CResultProxy::Init( pMaterial, pKeyValues ))
+	if (!CResultProxy::Init_Impl( pMaterial, pKeyValues ))
 		return false;
 
 	if (!m_flMinVal.Init( pMaterial, pKeyValues, "minVal", 0 ))
@@ -2751,32 +2342,19 @@ bool CUniformNoiseProxy::Init( IMaterial *pMaterial, KeyValues *pKeyValues )
 	return true;
 }
 
-void CUniformNoiseProxy::OnBind( void *pC_BaseEntity )
+void CUniformNoiseProxy::OnBind_Impl( void *pC_BaseEntity )
 {
 	SetFloatResult( random_valve->RandomFloat( m_flMinVal.GetFloat(), m_flMaxVal.GetFloat() ) );
 }
 
-EXPOSE_MATERIAL_PROXY( CUniformNoiseProxy, UniformNoise );
 
 //-----------------------------------------------------------------------------
 // Gaussian noise proxy
 //-----------------------------------------------------------------------------
-class CGaussianNoiseProxy : public CResultProxy
-{
-public:
-	virtual bool Init( IMaterial *pMaterial, KeyValues *pKeyValues );
-	virtual void OnBind( void *pC_BaseEntity );
 
-private:
-	CFloatInput m_Mean;
-	CFloatInput m_StdDev;
-	CFloatInput	m_flMinVal;
-	CFloatInput	m_flMaxVal;
-};
-
-bool CGaussianNoiseProxy::Init( IMaterial *pMaterial, KeyValues *pKeyValues )
+bool CGaussianNoiseProxy::Init_Impl( IMaterial *pMaterial, KeyValues *pKeyValues )
 {
-	if (!CResultProxy::Init( pMaterial, pKeyValues ))
+	if (!CResultProxy::Init_Impl( pMaterial, pKeyValues ))
 		return false;
 
 	if (!m_Mean.Init( pMaterial, pKeyValues, "mean", 0.0f ))
@@ -2794,7 +2372,7 @@ bool CGaussianNoiseProxy::Init( IMaterial *pMaterial, KeyValues *pKeyValues )
 	return true;
 }
 
-void CGaussianNoiseProxy::OnBind( void *pC_BaseEntity )
+void CGaussianNoiseProxy::OnBind_Impl( void *pC_BaseEntity )
 {
 	float flMean = m_Mean.GetFloat();
 	float flStdDev = m_StdDev.GetFloat();
@@ -2818,27 +2396,14 @@ void CGaussianNoiseProxy::OnBind( void *pC_BaseEntity )
 	SetFloatResult( flVal );
 }
 
-EXPOSE_MATERIAL_PROXY( CGaussianNoiseProxy, GaussianNoise );
 
 //-----------------------------------------------------------------------------
 // Exponential proxy
 //-----------------------------------------------------------------------------
-class CExponentialProxy : public CFunctionProxy
-{
-public:
-	virtual bool Init( IMaterial *pMaterial, KeyValues *pKeyValues );
-	virtual void OnBind( void *pC_BaseEntity );
 
-private:
-	CFloatInput	m_Scale;
-	CFloatInput	m_Offset;
-	CFloatInput	m_flMinVal;
-	CFloatInput	m_flMaxVal;
-};
-
-bool CExponentialProxy::Init( IMaterial *pMaterial, KeyValues *pKeyValues )
+bool CExponentialProxy::Init_Impl( IMaterial *pMaterial, KeyValues *pKeyValues )
 {
-	if (!CFunctionProxy::Init( pMaterial, pKeyValues ))
+	if (!CFunctionProxy::Init_Impl( pMaterial, pKeyValues ))
 		return false;
 
 	if (!m_Scale.Init( pMaterial, pKeyValues, "scale", 1.0f ))
@@ -2856,7 +2421,7 @@ bool CExponentialProxy::Init( IMaterial *pMaterial, KeyValues *pKeyValues )
 	return true;
 }
 
-void CExponentialProxy::OnBind( void *pC_BaseEntity )
+void CExponentialProxy::OnBind_Impl( void *pC_BaseEntity )
 {	
 	float flVal = m_Scale.GetFloat() * std::exp(m_pSrc1->GetFloatValue( ) + m_Offset.GetFloat());
 
@@ -2879,55 +2444,27 @@ void CExponentialProxy::OnBind( void *pC_BaseEntity )
 	SetFloatResult( flVal );
 }
 
-EXPOSE_MATERIAL_PROXY( CExponentialProxy, Exponential );
 
 //-----------------------------------------------------------------------------
 // Absolute value proxy
 //-----------------------------------------------------------------------------
-class CAbsProxy : public CFunctionProxy
-{
-public:
-	virtual void OnBind( void *pC_BaseEntity );
-};
 
-void CAbsProxy::OnBind( void *pC_BaseEntity )
+void CAbsProxy::OnBind_Impl( void *pC_BaseEntity )
 {	
 	SetFloatResult( fabs(m_pSrc1->GetFloatValue( )) );
 }
 
-EXPOSE_MATERIAL_PROXY( CAbsProxy, Abs );
 
 //-----------------------------------------------------------------------------
 // Empty proxy-- used to comment out large proxy blocks
 //-----------------------------------------------------------------------------
-class CEmptyProxy : public IMaterialProxy
-{
-public:
-	CEmptyProxy() {}
-	virtual ~CEmptyProxy() {}
-	virtual bool Init( IMaterial *pMaterial, KeyValues *pKeyValues ) { return true; }
-	virtual void OnBind( void *pC_BaseEntity ) {}
-	virtual void Release( void ) { delete this; }
-	virtual IMaterial *GetMaterial() { return nullptr; }
-};
 
-EXPOSE_MATERIAL_PROXY( CEmptyProxy, Empty );
 
 //-----------------------------------------------------------------------------
 // Comparison proxy
 //-----------------------------------------------------------------------------
-class CLessOrEqualProxy : public CFunctionProxy
-{
-public:
-	bool Init( IMaterial *pMaterial, KeyValues *pKeyValues );
-	void OnBind( void *pC_BaseEntity );
 
-private:
-	IMaterialVar *m_pLessVar;
-	IMaterialVar *m_pGreaterVar;
-};
-
-bool CLessOrEqualProxy::Init( IMaterial *pMaterial, KeyValues *pKeyValues )
+bool CLessOrEqualProxy::Init_Impl( IMaterial *pMaterial, KeyValues *pKeyValues )
 {
 	char const* pLessEqualVar = pKeyValues->GetString( "lessEqualVar" );
 	if( !pLessEqualVar )
@@ -2948,12 +2485,12 @@ bool CLessOrEqualProxy::Init( IMaterial *pMaterial, KeyValues *pKeyValues )
 		return false;
 
 	// Compare 2 args..
-	bool ok = CFunctionProxy::Init( pMaterial, pKeyValues );
+	bool ok = CFunctionProxy::Init_Impl( pMaterial, pKeyValues );
 	ok = ok && m_pSrc2;
 	return ok;
 }
 
-void CLessOrEqualProxy::OnBind( void *pC_BaseEntity )
+void CLessOrEqualProxy::OnBind_Impl( void *pC_BaseEntity )
 {
 	contract_assert( m_pSrc1 && m_pSrc2 && m_pLessVar && m_pGreaterVar && m_pResult );
 
@@ -3004,25 +2541,14 @@ void CLessOrEqualProxy::OnBind( void *pC_BaseEntity )
 	}
 }
 
-EXPOSE_MATERIAL_PROXY( CLessOrEqualProxy, LessOrEqual );
 
 //-----------------------------------------------------------------------------
 // WrapMinMax proxy
 //-----------------------------------------------------------------------------
-class CWrapMinMaxProxy : public CFunctionProxy
-{
-public:
-	virtual bool Init( IMaterial *pMaterial, KeyValues *pKeyValues );
-	virtual void OnBind( void *pC_BaseEntity );
 
-private:
-	CFloatInput	m_flMinVal;
-	CFloatInput	m_flMaxVal;
-};
-
-bool CWrapMinMaxProxy::Init( IMaterial *pMaterial, KeyValues *pKeyValues )
+bool CWrapMinMaxProxy::Init_Impl( IMaterial *pMaterial, KeyValues *pKeyValues )
 {
-	if (!CFunctionProxy::Init( pMaterial, pKeyValues ))
+	if (!CFunctionProxy::Init_Impl( pMaterial, pKeyValues ))
 		return false;
 
 	if (!m_flMinVal.Init( pMaterial, pKeyValues, "minVal", 0 ))
@@ -3034,7 +2560,7 @@ bool CWrapMinMaxProxy::Init( IMaterial *pMaterial, KeyValues *pKeyValues )
 	return true;
 }
 
-void CWrapMinMaxProxy::OnBind( void *pC_BaseEntity )
+void CWrapMinMaxProxy::OnBind_Impl( void *pC_BaseEntity )
 {
 	contract_assert( m_pSrc1 && m_pResult );
 
@@ -3062,28 +2588,15 @@ void CWrapMinMaxProxy::OnBind( void *pC_BaseEntity )
 	}
 }
 
-EXPOSE_MATERIAL_PROXY( CWrapMinMaxProxy, WrapMinMax );
 
 //-----------------------------------------------------------------------------
 // RemapValClamped
 //-----------------------------------------------------------------------------
 
-class CRemapValClampedProxy : public CFunctionProxy
-{
-public:
-	bool Init( IMaterial *pMaterial, KeyValues *pKeyValues );
-	void OnBind( void *pC_BaseEntity );
 
-private:
-	CFloatInput m_RangeInMin;
-	CFloatInput m_RangeInMax;
-	CFloatInput m_RangeOutMin;
-	CFloatInput m_RangeOutMax;
-};
-
-bool CRemapValClampedProxy::Init( IMaterial *pMaterial, KeyValues *pKeyValues )
+bool CRemapValClampedProxy::Init_Impl( IMaterial *pMaterial, KeyValues *pKeyValues )
 {
-	if ( !CFunctionProxy::Init( pMaterial, pKeyValues ) )
+	if ( !CFunctionProxy::Init_Impl( pMaterial, pKeyValues ) )
 		return false;
 
 	if ( !m_RangeInMin.Init( pMaterial, pKeyValues, "range_in_min", 0 ) )
@@ -3101,7 +2614,7 @@ bool CRemapValClampedProxy::Init( IMaterial *pMaterial, KeyValues *pKeyValues )
 	return true;
 }
 
-void CRemapValClampedProxy::OnBind( void *pC_BaseEntity )
+void CRemapValClampedProxy::OnBind_Impl( void *pC_BaseEntity )
 {
 	contract_assert( m_pSrc1 && m_pResult );
 
@@ -3130,7 +2643,6 @@ void CRemapValClampedProxy::OnBind( void *pC_BaseEntity )
 	}
 }
 
-EXPOSE_MATERIAL_PROXY( CRemapValClampedProxy, RemapValClamp );
 
 using namespace ::ks::reflect;
 
@@ -3138,20 +2650,8 @@ using namespace ::ks::reflect;
 //-----------------------------------------------------------------------------
 // Texture transform proxy
 //-----------------------------------------------------------------------------
-class CTextureTransformProxy : public CResultProxy
-{
-public:
-	bool Init( IMaterial *pMaterial, KeyValues *pKeyValues );
-	void OnBind( void *pC_BaseEntity );
 
-private:
-	IMaterialVar *m_pCenterVar;
-	IMaterialVar *m_pScaleVar;
-	IMaterialVar *m_pRotateVar;
-	IMaterialVar *m_pTranslateVar;
-};
-
-bool CTextureTransformProxy::Init( IMaterial *pMaterial, KeyValues *pKeyValues )
+bool CTextureTransformProxy::Init_Impl( IMaterial *pMaterial, KeyValues *pKeyValues )
 {
 	// All are optional...
 	m_pCenterVar = nullptr;
@@ -3184,10 +2684,10 @@ bool CTextureTransformProxy::Init( IMaterial *pMaterial, KeyValues *pKeyValues )
 		m_pTranslateVar = pMaterial->FindVar( pVarName, &bFoundVar, false );
 	}
 
-	return CResultProxy::Init( pMaterial, pKeyValues );
+	return CResultProxy::Init_Impl( pMaterial, pKeyValues );
 }
 
-void CTextureTransformProxy::OnBind( void *pC_BaseEntity )
+void CTextureTransformProxy::OnBind_Impl( void *pC_BaseEntity )
 {
 	Vector2D center( 0.5, 0.5 );
 	Vector2D translation( 0, 0 );
@@ -3227,23 +2727,12 @@ void CTextureTransformProxy::OnBind( void *pC_BaseEntity )
 	m_pResult->SetMatrixValue( mat );
 }
 
-EXPOSE_MATERIAL_PROXY( CTextureTransformProxy, TextureTransform );
 
 //-----------------------------------------------------------------------------
 // Rotation proxy
 //-----------------------------------------------------------------------------
-class CMatrixRotateProxy : public CResultProxy
-{
-public:
-	bool Init( IMaterial *pMaterial, KeyValues *pKeyValues );
-	void OnBind( void *pC_BaseEntity );
 
-private:
-	CFloatInput	m_Angle;
-	IMaterialVar *m_pAxisVar;
-};
-
-bool CMatrixRotateProxy::Init( IMaterial *pMaterial, KeyValues *pKeyValues )
+bool CMatrixRotateProxy::Init_Impl( IMaterial *pMaterial, KeyValues *pKeyValues )
 {
 	// All are optional...
 	m_pAxisVar = nullptr;
@@ -3258,10 +2747,10 @@ bool CMatrixRotateProxy::Init( IMaterial *pMaterial, KeyValues *pKeyValues )
 	if (!m_Angle.Init( pMaterial, pKeyValues, "angle", 0 ))
 		return false;
 
-	return CResultProxy::Init( pMaterial, pKeyValues );
+	return CResultProxy::Init_Impl( pMaterial, pKeyValues );
 }
 
-void CMatrixRotateProxy::OnBind( void *pC_BaseEntity )
+void CMatrixRotateProxy::OnBind_Impl( void *pC_BaseEntity )
 {
 	VMatrix mat;
 	Vector axis( 0, 0, 1 );
@@ -3278,7 +2767,6 @@ void CMatrixRotateProxy::OnBind( void *pC_BaseEntity )
 	m_pResult->SetMatrixValue( mat );
 }
 
-EXPOSE_MATERIAL_PROXY( CMatrixRotateProxy, MatrixRotate );
 
 class CHudElement;
 
@@ -3321,7 +2809,7 @@ CHudMenu::CHudMenu( const char *pElementName ) :
 //-----------------------------------------------------------------------------
 // Purpose: 
 //-----------------------------------------------------------------------------
-void CHudMenu::Init( void )
+void CHudMenu::Init_Impl( void )
 {
 	HOOK_HUD_MESSAGE( CHudMenu, ShowMenu );
 
@@ -3337,7 +2825,7 @@ void CHudMenu::Init( void )
 //-----------------------------------------------------------------------------
 // Purpose: 
 //-----------------------------------------------------------------------------
-void CHudMenu::Reset( void )
+void CHudMenu::Reset_Impl( void )
 {
 	g_szPrelocalisedMenuString[0] = 0;
 }
@@ -3354,7 +2842,7 @@ bool CHudMenu::IsMenuOpen( void )
 //-----------------------------------------------------------------------------
 // Purpose: 
 //-----------------------------------------------------------------------------
-void CHudMenu::VidInit( void )
+void CHudMenu::VidInit_Impl( void )
 {
 }
 
@@ -3375,9 +2863,9 @@ void CHudMenu::OnThink()
 //-----------------------------------------------------------------------------
 // Purpose: 
 //-----------------------------------------------------------------------------
-bool CHudMenu::ShouldDraw( void )
+bool CHudMenu::ShouldDraw_Impl( void )
 {
-	bool draw = CHudElement::ShouldDraw() && m_bMenuDisplayed;
+	bool draw = CHudElement::ShouldDraw_Impl() && m_bMenuDisplayed;
 	if ( !draw )
 		return false;
 
@@ -3627,13 +3115,6 @@ bool CHudMenu::MsgFunc_ShowMenu( const ks::net::CCSUsrMsg_ShowMenu &msg)
 using namespace ::ks::reflect;
 
 struct model_combine_t;
-enum combine_result_t
-{
-	COMBINE_NOT_STARTED,
-	COMBINE_IN_PROCESS,
-	COMBINE_SUCCEEDED,
-	COMBINE_FAILED,
-};
 
 static const char *g_pszCombineResults[] =
 {
@@ -3648,92 +3129,10 @@ static const char *g_pszCombineResults[] =
 //-----------------------------------------------------------------------------
 
 // Class that manages combining multiple models into single models
-class CModelCombiner : public CAutoGameSystem
-{
-public:
-	CModelCombiner();
-
-	// Request a combined model to be created for the base model and the attached additional models.
-	// The requester it must derive from IModelCombinerRequesterInterface. The ModelCombineFinished
-	// function will be called with the result of the combine request.
-	bool	CombineModel( IModelCombinerRequesterInterface *pRequester, const char *pszBaseModel, std::vector< const char * > *vecAdditionalModels );
-	bool	CombineModel( IModelCombinerRequesterInterface *pRequester, const std::vector< SCombinerModelInput_t > &vecModelsToCombine );
-
-	// Call this when you're being destroyed. It'll remove you from any pending callback lists.
-	void	AbortCombineModelFor( IModelCombinerRequesterInterface *pRequester );
-
-public:
-	model_combine_t	*FindCombineRequestForIndex( int iCombineIndex );
-	virtual void	LevelShutdownPostEntity( void );
-	void	DumpStats( void );
-
-private:
-	void	FillOutCombineRequest( model_combine_t *pRequest, IModelCombinerRequesterInterface *pRequester, const char *pszBaseModel, std::vector< const char * > *vecAdditionalModels );
-	void	FillOutCombineRequest( model_combine_t *pRequest, IModelCombinerRequesterInterface *pRequester, const std::vector< SCombinerModelInput_t > &vecModelsToCombine );
-	bool	CombineRequestExists( model_combine_t *pRequest, combine_result_t *iResult, int *iIndex );
-	void	AddRequesterToCallbackList( int iIndex, IModelCombinerRequesterInterface *pRequester );
-
-private:
-	std::vector< std::unique_ptr< model_combine_t > >	m_vecCombines;
-	int									m_nNextCombineIndex;
-};
 
 CModelCombiner *ModelCombiner( void );
 
 // Struct that contains the state of a single model combine request
-struct model_combine_t
-{
-	model_combine_t& operator=( const model_combine_t& src )
-	{
-		if ( this == &src )
-		{
-			return *this;
-		}
-
-		nCombinedModelIndex = src.nCombinedModelIndex;
-		vecModelsToCombine = src.vecModelsToCombine;
-		pRequesterCallbackList = src.pRequesterCallbackList;
-		iCombineRequestIndex = src.iCombineRequestIndex;
-		iCombineResult = src.iCombineResult;
-
-		return *this;
-	}
-
-	bool operator==( const model_combine_t &val ) const 
-	{ 
-		if ( std::ssize( vecModelsToCombine ) != std::ssize( val.vecModelsToCombine ) )
-		{
-			return false;
-		}
-		for ( int i = 0; i < std::ssize( vecModelsToCombine ); i++ )
-		{
-			if ( ( vecModelsToCombine[ i ].m_iszModelName != val.vecModelsToCombine[i].m_iszModelName ) ||
-				 ( vecModelsToCombine[ i ].m_nBodyGroupSubModelSelection != val.vecModelsToCombine[i].m_nBodyGroupSubModelSelection ) )
-			{
-				return false;
-			}
-			for ( int j = 0; j < COMBINER_MAX_MATERIALS_PER_INPUT_MODEL; j++ )
-			{
-				for ( int k = 0; k < COMBINER_MAX_TEXTURES_PER_MATERIAL; k++ )
-				{
-					if ( ( vecModelsToCombine[ i ].m_textureSubstitutes[ j ][ k ].m_iszMaterialParam != val.vecModelsToCombine[ i ].m_textureSubstitutes[ j ][ k ].m_iszMaterialParam ) ||
-						 ( vecModelsToCombine[ i ].m_textureSubstitutes[ j ][ k ].m_pVTFTexture != val.vecModelsToCombine[ i ].m_textureSubstitutes[ j ][ k ].m_pVTFTexture ) )
-					{
-						return false;
-					}
-				}
-			}
-		}
-
-		return true; 
-	}
-
-	int														nCombinedModelIndex;
-	std::vector< SCombinerModelInput_t >				vecModelsToCombine;
-	std::vector< IModelCombinerRequesterInterface* >	pRequesterCallbackList;
-	int														iCombineRequestIndex;
-	combine_result_t										iCombineResult;
-};
 
 CModelCombiner g_ModelCombiner;
 CModelCombiner* ModelCombiner() { return &g_ModelCombiner; }
@@ -3771,6 +3170,7 @@ void ModelCombiner_AbortCombineModelFor( IModelCombinerRequesterInterface *pRequ
 //-----------------------------------------------------------------------------
 CModelCombiner::CModelCombiner()
 {
+	m_kind = GameSystemKindIds::kind_of< CModelCombiner >;
 	m_nNextCombineIndex = 0;
 }
 
@@ -3842,7 +3242,7 @@ model_combine_t	*CModelCombiner::FindCombineRequestForIndex( int iCombineIndex )
 //-----------------------------------------------------------------------------
 // Purpose: 
 //-----------------------------------------------------------------------------
-void CModelCombiner::LevelShutdownPostEntity( void )
+void CModelCombiner::LevelShutdownPostEntity_Impl( void )
 {
 	// Release all the combined models.
 	for ( auto &pCombine : m_vecCombines )
@@ -4007,3 +3407,10 @@ void CModelCombiner::DumpStats( void )
 		Msg("     Number of requesters:  %d\n", (int)std::ssize( m_vecCombines[ i ]->pRequesterCallbackList ) );
 	}
 }
+
+CKeyValueSaver::CKeyValueSaver() : CAutoGameSystemPerFrame( "CKeyValueSaver" )
+{
+	m_kind = GameSystemKindIds::kind_of< CKeyValueSaver >;
+	m_nSplitScreenSlot = -1;
+}
+

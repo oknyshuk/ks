@@ -1,8 +1,8 @@
 // SPDX-License-Identifier: LicenseRef-Valve-Source-1-SDK
 // Copyright (c) 2005 Valve Corporation
 
-// Purpose: CBaseFileSystem Async Operation
-//			The CBaseFileSystem methods implement the IFileSystem
+// Purpose: IFileSystem Async Operation
+//			The IFileSystem methods implement the IFileSystem
 //			asynchronous entry points. The model for reads currently is a
 //			callback model where the callback can take place either in the
 //			context of the main thread or the worker thread. It would be
@@ -23,7 +23,6 @@ import ks.core.threadtools;
 import ks.core.types;
 import ks.core.wchartypes;
 import ks.platform;
-import ks.simd;
 import ks.tier1.convar;
 import ks.tier1.interfaces;
 import ks.tier1.keyvalues;
@@ -31,7 +30,8 @@ import ks.tier1.map_ops;
 import ks.tier1.refcount;
 import ks.tier1.strtools;
 import ks.vstdlib.jobthread;
-#include "basefilesystem.h"
+#include "filesystem_impl.h"
+#include "packfile.h"
 
 // VCR mode for now is handled by not running async.  This is primarily for
 // performance reasons. VCR mode would preclude the use of a lock-free job
@@ -548,7 +548,7 @@ static CJob *CreateFileAsyncDirectoryScanJob( const char* pSearchSpec, bool bRec
 //-----------------------------------------------------------------------------
 // 
 //-----------------------------------------------------------------------------
-void CBaseFileSystem::InitAsync()
+void IFileSystem::InitAsync()
 {
 	contract_assert( !m_pThreadPool );
 	if ( m_pThreadPool )
@@ -590,7 +590,7 @@ void CBaseFileSystem::InitAsync()
 //-----------------------------------------------------------------------------
 // 
 //-----------------------------------------------------------------------------
-void CBaseFileSystem::ShutdownAsync()
+void IFileSystem::ShutdownAsync()
 {
 	if ( m_pThreadPool )
 	{
@@ -603,7 +603,7 @@ void CBaseFileSystem::ShutdownAsync()
 //-----------------------------------------------------------------------------
 // 
 //-----------------------------------------------------------------------------
-FSAsyncStatus_t CBaseFileSystem::AsyncReadMultiple( const FileAsyncRequest_t *pRequests, int nRequests, FSAsyncControl_t *phControls )
+FSAsyncStatus_t IFileSystem::AsyncReadMultiple( const FileAsyncRequest_t *pRequests, int nRequests, FSAsyncControl_t *phControls )
 {
 	return AsyncReadMultipleCreditAlloc( pRequests, nRequests, nullptr, 0, phControls );
 }
@@ -611,14 +611,14 @@ FSAsyncStatus_t CBaseFileSystem::AsyncReadMultiple( const FileAsyncRequest_t *pR
 //-----------------------------------------------------------------------------
 // 
 //-----------------------------------------------------------------------------
-FSAsyncStatus_t CBaseFileSystem::AsyncReadMultipleCreditAlloc( const FileAsyncRequest_t *pRequests, int nRequests, const char *pszFile, int line, FSAsyncControl_t *phControls )
+FSAsyncStatus_t IFileSystem::AsyncReadMultipleCreditAlloc( const FileAsyncRequest_t *pRequests, int nRequests, const char *pszFile, int line, FSAsyncControl_t *phControls )
 {
 	bool bAsyncMode = ( GetAsyncMode() == FSAM_ASYNC );
 	bool bSynchronous = ( !bAsyncMode || ( pRequests[0].flags & FSASYNC_FLAGS_SYNC ) || !m_pThreadPool );
 
 	if ( !bAsyncMode )
 	{
-		AsyncFinishAll();
+		AsyncFinishAll( std::numeric_limits<int>::min() );
 	}
 
 	CJob *pJob;
@@ -654,14 +654,14 @@ FSAsyncStatus_t CBaseFileSystem::AsyncReadMultipleCreditAlloc( const FileAsyncRe
 //-----------------------------------------------------------------------------
 // 
 //-----------------------------------------------------------------------------
-FSAsyncStatus_t CBaseFileSystem::AsyncWrite(const char *pFileName, const void *pSrc, int nSrcBytes, bool bFreeMemory, bool bAppend, FSAsyncControl_t *pControl )
+FSAsyncStatus_t IFileSystem::AsyncWrite(const char *pFileName, const void *pSrc, int nSrcBytes, bool bFreeMemory, bool bAppend, FSAsyncControl_t *pControl )
 {
 	bool bAsyncMode = ( GetAsyncMode() == FSAM_ASYNC );
 	bool bSynchronous = ( !bAsyncMode || !m_pThreadPool );
 
 	if ( !bAsyncMode )
 	{
-		AsyncFinishAll();
+		AsyncFinishAll( std::numeric_limits<int>::min() );
 	}
 
 	CJob *pJob = CreateFileAsyncWriteJob( pFileName, pSrc, nSrcBytes, bFreeMemory, bAppend );
@@ -691,14 +691,14 @@ FSAsyncStatus_t CBaseFileSystem::AsyncWrite(const char *pFileName, const void *p
 //-----------------------------------------------------------------------------
 // 
 //-----------------------------------------------------------------------------
-FSAsyncStatus_t CBaseFileSystem::AsyncAppendFile(const char *pAppendToFileName, const char *pAppendFromFileName, FSAsyncControl_t *pControl )
+FSAsyncStatus_t IFileSystem::AsyncAppendFile(const char *pAppendToFileName, const char *pAppendFromFileName, FSAsyncControl_t *pControl )
 {
 	bool bAsyncMode = ( GetAsyncMode() == FSAM_ASYNC );
 	bool bSynchronous = ( !bAsyncMode || !m_pThreadPool );
 
 	if ( !bAsyncMode )
 	{
-		AsyncFinishAll();
+		AsyncFinishAll( std::numeric_limits<int>::min() );
 	}
 
 	CJob *pJob = CreateFileAsyncAppendFileJob( pAppendToFileName, pAppendFromFileName );
@@ -728,7 +728,7 @@ FSAsyncStatus_t CBaseFileSystem::AsyncAppendFile(const char *pAppendToFileName, 
 // 
 //-----------------------------------------------------------------------------
 std::recursive_mutex g_AsyncFinishMutex;
-void CBaseFileSystem::AsyncFinishAll( int iToPriority )
+void IFileSystem::AsyncFinishAll( int iToPriority )
 {
 	if ( m_pThreadPool)
 	{
@@ -747,7 +747,7 @@ static bool AsyncWriteJobFilter( CJob *pJob )
 	return ( pJob->GetFlags() & JF_WRITE ) != 0;
 }
 
-void CBaseFileSystem::AsyncFinishAllWrites()
+void IFileSystem::AsyncFinishAllWrites()
 {
 	if ( m_pThreadPool && g_nAsyncWriteJobs )
 	{
@@ -759,7 +759,7 @@ void CBaseFileSystem::AsyncFinishAllWrites()
 //-----------------------------------------------------------------------------
 // 
 //-----------------------------------------------------------------------------
-bool CBaseFileSystem::AsyncSuspend()
+bool IFileSystem::AsyncSuspend()
 {
 	if ( m_pThreadPool )
 	{
@@ -773,7 +773,7 @@ bool CBaseFileSystem::AsyncSuspend()
 //-----------------------------------------------------------------------------
 // 
 //-----------------------------------------------------------------------------
-bool CBaseFileSystem::AsyncResume()
+bool IFileSystem::AsyncResume()
 {
 	if ( m_pThreadPool )
 	{
@@ -786,7 +786,7 @@ bool CBaseFileSystem::AsyncResume()
 //-----------------------------------------------------------------------------
 // 
 //-----------------------------------------------------------------------------
-FSAsyncStatus_t CBaseFileSystem::AsyncBeginRead( const char *pszFile, FSAsyncFile_t *phFile )
+FSAsyncStatus_t IFileSystem::AsyncBeginRead( const char *pszFile, FSAsyncFile_t *phFile )
 {
 #if !defined(DEDICATED)
 	if ( AsyncAllowHeldFiles() )
@@ -803,7 +803,7 @@ FSAsyncStatus_t CBaseFileSystem::AsyncBeginRead( const char *pszFile, FSAsyncFil
 //-----------------------------------------------------------------------------
 // 
 //-----------------------------------------------------------------------------
-FSAsyncStatus_t CBaseFileSystem::AsyncEndRead( FSAsyncFile_t hFile )
+FSAsyncStatus_t IFileSystem::AsyncEndRead( FSAsyncFile_t hFile )
 {
 #if !defined(DEDICATED)
 	if ( hFile != FS_INVALID_ASYNC_FILE )
@@ -817,7 +817,7 @@ FSAsyncStatus_t CBaseFileSystem::AsyncEndRead( FSAsyncFile_t hFile )
 //-----------------------------------------------------------------------------
 // 
 //-----------------------------------------------------------------------------
-FSAsyncStatus_t CBaseFileSystem::AsyncFinish( FSAsyncControl_t hControl, bool wait )
+FSAsyncStatus_t IFileSystem::AsyncFinish( FSAsyncControl_t hControl, bool wait )
 {
 	if ( wait  )
 	{
@@ -840,7 +840,7 @@ FSAsyncStatus_t CBaseFileSystem::AsyncFinish( FSAsyncControl_t hControl, bool wa
 //-----------------------------------------------------------------------------
 // 
 //-----------------------------------------------------------------------------
-FSAsyncStatus_t CBaseFileSystem::AsyncGetResult( FSAsyncControl_t hControl, void **ppData, int *pSize )
+FSAsyncStatus_t IFileSystem::AsyncGetResult( FSAsyncControl_t hControl, void **ppData, int *pSize )
 {
 	if ( ppData )
 	{
@@ -872,7 +872,7 @@ FSAsyncStatus_t CBaseFileSystem::AsyncGetResult( FSAsyncControl_t hControl, void
 //-----------------------------------------------------------------------------
 // 
 //-----------------------------------------------------------------------------
-FSAsyncStatus_t CBaseFileSystem::AsyncAbort( FSAsyncControl_t hControl )
+FSAsyncStatus_t IFileSystem::AsyncAbort( FSAsyncControl_t hControl )
 {
 	CJob *pJob = (CJob *)hControl;
 	if ( !pJob )
@@ -886,7 +886,7 @@ FSAsyncStatus_t CBaseFileSystem::AsyncAbort( FSAsyncControl_t hControl )
 //-----------------------------------------------------------------------------
 // 
 //-----------------------------------------------------------------------------
-FSAsyncStatus_t CBaseFileSystem::AsyncStatus( FSAsyncControl_t hControl )
+FSAsyncStatus_t IFileSystem::AsyncStatus( FSAsyncControl_t hControl )
 {
 	CJob *pJob = (CJob *)hControl;
 	if ( !pJob )
@@ -900,7 +900,7 @@ FSAsyncStatus_t CBaseFileSystem::AsyncStatus( FSAsyncControl_t hControl )
 //-----------------------------------------------------------------------------
 // 
 //-----------------------------------------------------------------------------
-FSAsyncStatus_t CBaseFileSystem::AsyncFlush()
+FSAsyncStatus_t IFileSystem::AsyncFlush()
 {
 	if ( m_pThreadPool )
 	{
@@ -914,7 +914,7 @@ FSAsyncStatus_t CBaseFileSystem::AsyncFlush()
 //-----------------------------------------------------------------------------
 // 
 //-----------------------------------------------------------------------------
-FSAsyncStatus_t CBaseFileSystem::AsyncSetPriority(FSAsyncControl_t hControl, int newPriority)
+FSAsyncStatus_t IFileSystem::AsyncSetPriority(FSAsyncControl_t hControl, int newPriority)
 {
 	if ( m_pThreadPool )
 	{
@@ -939,7 +939,7 @@ FSAsyncStatus_t CBaseFileSystem::AsyncSetPriority(FSAsyncControl_t hControl, int
 //-----------------------------------------------------------------------------
 // 
 //-----------------------------------------------------------------------------
-void CBaseFileSystem::AsyncAddRef( FSAsyncControl_t hControl )
+void IFileSystem::AsyncAddRef( FSAsyncControl_t hControl )
 {
 	CJob *pJob = (CJob *)hControl;
 	if ( pJob )
@@ -952,7 +952,7 @@ void CBaseFileSystem::AsyncAddRef( FSAsyncControl_t hControl )
 //-----------------------------------------------------------------------------
 // 
 //-----------------------------------------------------------------------------
-void CBaseFileSystem::AsyncRelease( FSAsyncControl_t hControl )
+void IFileSystem::AsyncRelease( FSAsyncControl_t hControl )
 {
 	CJob *pJob = (CJob *)hControl;
 	if ( pJob )
@@ -965,14 +965,14 @@ void CBaseFileSystem::AsyncRelease( FSAsyncControl_t hControl )
 //-----------------------------------------------------------------------------
 // 
 //-----------------------------------------------------------------------------
-FSAsyncStatus_t CBaseFileSystem::AsyncDirectoryScan( const char* pSearchSpec, bool recurseFolders, void* pContext, FSAsyncScanAddFunc_t pfnAdd, FSAsyncScanCompleteFunc_t pfnDone, FSAsyncControl_t *pControl )
+FSAsyncStatus_t IFileSystem::AsyncDirectoryScan( const char* pSearchSpec, bool recurseFolders, void* pContext, FSAsyncScanAddFunc_t pfnAdd, FSAsyncScanCompleteFunc_t pfnDone, FSAsyncControl_t *pControl )
 {
 	bool bAsyncMode = ( GetAsyncMode() == FSAM_ASYNC );
 	bool bSynchronous = ( !bAsyncMode || !m_pThreadPool );
 
 	if ( !bAsyncMode )
 	{
-		AsyncFinishAll();
+		AsyncFinishAll( std::numeric_limits<int>::min() );
 	}
 
 	CJob *pJob = CreateFileAsyncDirectoryScanJob( pSearchSpec, recurseFolders, pContext, pfnAdd, pfnDone );
@@ -1013,7 +1013,7 @@ static void *GetDest( const FileAsyncRequest_t &request, bool bTryUnbuffered, un
 // 
 //-----------------------------------------------------------------------------
 
-FSAsyncStatus_t CBaseFileSystem::SyncRead( const FileAsyncRequest_t &request )
+FSAsyncStatus_t IFileSystem::SyncRead( const FileAsyncRequest_t &request )
 {
 	contract_assert( request.nBytes >=0 );
 
@@ -1136,7 +1136,7 @@ FSAsyncStatus_t CBaseFileSystem::SyncRead( const FileAsyncRequest_t &request )
 //-----------------------------------------------------------------------------
 // 
 //-----------------------------------------------------------------------------
-FSAsyncStatus_t CBaseFileSystem::SyncGetFileSize( const FileAsyncRequest_t &request )
+FSAsyncStatus_t IFileSystem::SyncGetFileSize( const FileAsyncRequest_t &request )
 {
 	int size = Size( request.pszFilename, request.pszPathID );
 
@@ -1148,7 +1148,7 @@ FSAsyncStatus_t CBaseFileSystem::SyncGetFileSize( const FileAsyncRequest_t &requ
 //-----------------------------------------------------------------------------
 // 
 //-----------------------------------------------------------------------------
-FSAsyncStatus_t CBaseFileSystem::SyncWrite(const char *pszFilename, const void *pSrc, int nSrcBytes, bool bFreeMemory, bool bAppend )
+FSAsyncStatus_t IFileSystem::SyncWrite(const char *pszFilename, const void *pSrc, int nSrcBytes, bool bFreeMemory, bool bAppend )
 {
 	FileHandle_t hFile = OpenEx( pszFilename, ( bAppend ) ? "ab+" : "wb", 0, nullptr );
 	if ( hFile )
@@ -1172,7 +1172,7 @@ FSAsyncStatus_t CBaseFileSystem::SyncWrite(const char *pszFilename, const void *
 //-----------------------------------------------------------------------------
 // 
 //-----------------------------------------------------------------------------
-FSAsyncStatus_t CBaseFileSystem::SyncAppendFile(const char *pAppendToFileName, const char *pAppendFromFileName )
+FSAsyncStatus_t IFileSystem::SyncAppendFile(const char *pAppendToFileName, const char *pAppendFromFileName )
 {
 	FileHandle_t hDestFile = OpenEx( pAppendToFileName, "ab+", 0, nullptr );
 	FSAsyncStatus_t result = FSASYNC_ERR_FAILURE;
@@ -1218,7 +1218,7 @@ FSAsyncStatus_t CBaseFileSystem::SyncAppendFile(const char *pAppendToFileName, c
 //-----------------------------------------------------------------------------
 // 
 //-----------------------------------------------------------------------------
-void CBaseFileSystem::DoAsyncCallback( const FileAsyncRequest_t &request, void *pData, int nBytesRead, FSAsyncStatus_t result )
+void IFileSystem::DoAsyncCallback( const FileAsyncRequest_t &request, void *pData, int nBytesRead, FSAsyncStatus_t result )
 {
 	void *pDataToFree = nullptr;
 

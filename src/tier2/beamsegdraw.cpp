@@ -13,6 +13,7 @@ import ks.simd;
 #include "tier2/beamsegdraw.h"
 #include "materialsystem/imaterialvar.h"
 import std;
+import std.compat;
 
 //-----------------------------------------------------------------------------
 //

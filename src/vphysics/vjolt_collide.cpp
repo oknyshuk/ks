@@ -2,6 +2,7 @@
 // Copyright 2022 Joshua Ashton and Josh Dowell (Slartibarty)
 
 
+#include "vjolt_jolt.h"
 #include <Jolt/Jolt.h>
 #include <Jolt/RegisterTypes.h>
 #include <Jolt/Core/TempAllocator.h>
@@ -64,7 +65,6 @@ import ks.math.mathlib;
 import ks.math.polyhedron;
 import ks.math.vector;
 import ks.platform;
-import ks.simd;
 import ks.tier1.createinterface;
 import ks.tier1.interfaces;
 import ks.tier1.strtools;
@@ -85,8 +85,8 @@ static constexpr float kMaxConvexRadius = JPH::cDefaultConvexRadius;
 static constexpr JPH::MeshShapeSettings::EBuildQuality kMeshBuildQuality =
 	JPH::MeshShapeSettings::EBuildQuality::FavorRuntimePerformance;
 
-JoltPhysicsCollision JoltPhysicsCollision::s_PhysicsCollision;
-static InterfaceReg s_Reg_JoltPhysicsCollision_IPhysicsCollision( []() -> void * { return static_cast<IPhysicsCollision *>( &JoltPhysicsCollision::GetInstance() ); }, VPHYSICS_COLLISION_INTERFACE_VERSION );;
+IPhysicsCollision IPhysicsCollision::s_PhysicsCollision;
+IPhysicsCollision *g_pPhysicsCollision = &IPhysicsCollision::GetInstance();
 
 //-------------------------------------------------------------------------------------------------
 
@@ -126,7 +126,7 @@ CPhysCollide *ShapeSettingsToPhysCollide( const T& settings )
 
 //-------------------------------------------------------------------------------------------------
 
-CPhysConvex *JoltPhysicsCollision::ConvexFromVerts( Vector **pVerts, int vertCount )
+CPhysConvex *IPhysicsCollision::ConvexFromVerts( Vector **pVerts, int vertCount )
 {
 	// This uses this and not a CUtlVector or std::vector or whatever for two reasons:
 	// 1: This is a single allocation we can then toss away instead of growing
@@ -142,34 +142,34 @@ CPhysConvex *JoltPhysicsCollision::ConvexFromVerts( Vector **pVerts, int vertCou
 	return ShapeSettingsToPhysConvex( settings );
 }
 
-CPhysConvex *JoltPhysicsCollision::ConvexFromPlanes( float *pPlanes, int planeCount, float mergeDistance )
+CPhysConvex *IPhysicsCollision::ConvexFromPlanes( float *pPlanes, int planeCount, float mergeDistance )
 {
 	return nullptr;
 }
 
-float JoltPhysicsCollision::ConvexVolume( CPhysConvex *pConvex )
+float IPhysicsCollision::ConvexVolume( CPhysConvex *pConvex )
 {
 	return JoltToSource::Volume( pConvex->ToConvexShape()->GetVolume() );
 }
 
 //-------------------------------------------------------------------------------------------------
 
-float JoltPhysicsCollision::ConvexSurfaceArea( CPhysConvex *pConvex )
+float IPhysicsCollision::ConvexSurfaceArea( CPhysConvex *pConvex )
 {
 	return 0.0f;
 }
 
-void JoltPhysicsCollision::SetConvexGameData( CPhysConvex *pConvex, unsigned int gameData )
+void IPhysicsCollision::SetConvexGameData( CPhysConvex *pConvex, unsigned int gameData )
 {
 	pConvex->ToConvexShape()->SetUserData( gameData );
 }
 
-void JoltPhysicsCollision::ConvexFree( CPhysConvex *pConvex )
+void IPhysicsCollision::ConvexFree( CPhysConvex *pConvex )
 {
 	pConvex->ToConvexShape()->Release();
 }
 
-CPhysConvex *JoltPhysicsCollision::BBoxToConvex( const Vector &mins, const Vector &maxs )
+CPhysConvex *IPhysicsCollision::BBoxToConvex( const Vector &mins, const Vector &maxs )
 {
 	JPH::AABox aabox = SourceToJolt::AABBBounds( mins, maxs );
 
@@ -179,7 +179,7 @@ CPhysConvex *JoltPhysicsCollision::BBoxToConvex( const Vector &mins, const Vecto
 	return ShapeSettingsToPhysConvex( rotatedSettings );
 }
 
-CPhysConvex *JoltPhysicsCollision::ConvexFromConvexPolyhedron( const CPolyhedron &ConvexPolyhedron )
+CPhysConvex *IPhysicsCollision::ConvexFromConvexPolyhedron( const CPolyhedron &ConvexPolyhedron )
 {
 	std::unique_ptr< JPH::Vec3[] > pPoints = std::make_unique< JPH::Vec3[] >( ConvexPolyhedron.iVertexCount );
 
@@ -194,31 +194,31 @@ CPhysConvex *JoltPhysicsCollision::ConvexFromConvexPolyhedron( const CPolyhedron
 	return pPhysConvex;
 }
 
-void JoltPhysicsCollision::ConvexesFromConvexPolygon( const Vector &vPolyNormal, const Vector *pPoints, int iPointCount, CPhysConvex **pOutput )
+void IPhysicsCollision::ConvexesFromConvexPolygon( const Vector &vPolyNormal, const Vector *pPoints, int iPointCount, CPhysConvex **pOutput )
 {
 	// Slart: Unused
 }
 
 //-------------------------------------------------------------------------------------------------
 
-CPhysPolysoup *JoltPhysicsCollision::PolysoupCreate()
+CPhysPolysoup *IPhysicsCollision::PolysoupCreate()
 {
 	return new CPhysPolysoup;
 }
 
-void JoltPhysicsCollision::PolysoupDestroy( CPhysPolysoup *pSoup )
+void IPhysicsCollision::PolysoupDestroy( CPhysPolysoup *pSoup )
 {
 	delete pSoup;
 }
 
-void JoltPhysicsCollision::PolysoupAddTriangle( CPhysPolysoup *pSoup, const Vector &a, const Vector &b, const Vector &c, int materialIndex7bits )
+void IPhysicsCollision::PolysoupAddTriangle( CPhysPolysoup *pSoup, const Vector &a, const Vector &b, const Vector &c, int materialIndex7bits )
 {
 	// Add both windings to make this two-faced.
 	pSoup->Triangles.push_back( JPH::Triangle( SourceToJolt::DistanceFloat3( c ), SourceToJolt::DistanceFloat3( b ), SourceToJolt::DistanceFloat3( a ) ) );
 	pSoup->Triangles.push_back( JPH::Triangle( SourceToJolt::DistanceFloat3( a ), SourceToJolt::DistanceFloat3( b ), SourceToJolt::DistanceFloat3( c ) ) );
 }
 
-CPhysCollide *JoltPhysicsCollision::ConvertPolysoupToCollide( CPhysPolysoup *pSoup, bool useMOPP )
+CPhysCollide *IPhysicsCollision::ConvertPolysoupToCollide( CPhysPolysoup *pSoup, bool useMOPP )
 {
 	contract_assert( ( !useMOPP ) && "MOPPs not supported\n" );
 
@@ -233,7 +233,7 @@ CPhysCollide *JoltPhysicsCollision::ConvertPolysoupToCollide( CPhysPolysoup *pSo
 
 //-------------------------------------------------------------------------------------------------
 
-CPhysCollide *JoltPhysicsCollision::ConvertConvexToCollide( CPhysConvex **pConvex, int convexCount )
+CPhysCollide *IPhysicsCollision::ConvertConvexToCollide( CPhysConvex **pConvex, int convexCount )
 {
 	// If we only have one convex shape, we can just use that directly,
 	// without making a compound shape.
@@ -253,13 +253,13 @@ CPhysCollide *JoltPhysicsCollision::ConvertConvexToCollide( CPhysConvex **pConve
 	return pCollide;
 }
 
-CPhysCollide *JoltPhysicsCollision::ConvertConvexToCollideParams( CPhysConvex **pConvex, int convexCount, const convertconvexparams_t &convertParams )
+CPhysCollide *IPhysicsCollision::ConvertConvexToCollideParams( CPhysConvex **pConvex, int convexCount, const convertconvexparams_t &convertParams )
 {
 	// Slart: The parameters are just IVP crap and the only one that isn't is never ever used. HA!
 	return ConvertConvexToCollide( pConvex, convexCount );
 }
 
-void JoltPhysicsCollision::DestroyCollide( CPhysCollide *pCollide )
+void IPhysicsCollision::DestroyCollide( CPhysCollide *pCollide )
 {
 	if ( !pCollide )
 		return;
@@ -269,36 +269,36 @@ void JoltPhysicsCollision::DestroyCollide( CPhysCollide *pCollide )
 
 //-------------------------------------------------------------------------------------------------
 
-int JoltPhysicsCollision::CollideSize( CPhysCollide *pCollide )
+int IPhysicsCollision::CollideSize( CPhysCollide *pCollide )
 {
 	return 0;
 }
 
-int JoltPhysicsCollision::CollideWrite( char *pDest, CPhysCollide *pCollide, bool bSwap /*= false*/ )
+int IPhysicsCollision::CollideWrite( char *pDest, CPhysCollide *pCollide, bool bSwap /*= false*/ )
 {
 	return 0;
 }
 
-CPhysCollide *JoltPhysicsCollision::UnserializeCollide( char *pBuffer, int size, int index )
+CPhysCollide *IPhysicsCollision::UnserializeCollide( char *pBuffer, int size, int index )
 {
 	return nullptr;
 }
 
 //-------------------------------------------------------------------------------------------------
 
-float JoltPhysicsCollision::CollideVolume( CPhysCollide *pCollide )
+float IPhysicsCollision::CollideVolume( CPhysCollide *pCollide )
 {
 	return JoltToSource::Volume( pCollide->ToShape()->GetVolume() );
 }
 
-float JoltPhysicsCollision::CollideSurfaceArea( CPhysCollide *pCollide )
+float IPhysicsCollision::CollideSurfaceArea( CPhysCollide *pCollide )
 {
 	return 0.0f;
 }
 
 //-------------------------------------------------------------------------------------------------
 
-Vector JoltPhysicsCollision::CollideGetExtent( const CPhysCollide *pCollide, const Vector &collideOrigin, const QAngle &collideAngles, const Vector &direction )
+Vector IPhysicsCollision::CollideGetExtent( const CPhysCollide *pCollide, const Vector &collideOrigin, const QAngle &collideAngles, const Vector &direction )
 {
 	if ( !pCollide )
 		return collideOrigin;
@@ -334,7 +334,7 @@ Vector JoltPhysicsCollision::CollideGetExtent( const CPhysCollide *pCollide, con
 
 //-------------------------------------------------------------------------------------------------
 
-void JoltPhysicsCollision::CollideGetAABB( Vector *pMins, Vector *pMaxs, const CPhysCollide *pCollide, const Vector &collideOrigin, const QAngle &collideAngles )
+void IPhysicsCollision::CollideGetAABB( Vector *pMins, Vector *pMaxs, const CPhysCollide *pCollide, const Vector &collideOrigin, const QAngle &collideAngles )
 {
 	JPH::Vec3 position = SourceToJolt::Distance( collideOrigin );
 	JPH::Quat rotation = SourceToJolt::Angle( collideAngles );
@@ -349,30 +349,30 @@ void JoltPhysicsCollision::CollideGetAABB( Vector *pMins, Vector *pMaxs, const C
 
 //-------------------------------------------------------------------------------------------------
 
-void JoltPhysicsCollision::CollideGetMassCenter( CPhysCollide *pCollide, Vector *pOutMassCenter )
+void IPhysicsCollision::CollideGetMassCenter( CPhysCollide *pCollide, Vector *pOutMassCenter )
 {
 	*pOutMassCenter = JoltToSource::Distance( pCollide->ToShape()->GetCenterOfMass() );
 }
 
-void JoltPhysicsCollision::CollideSetMassCenter( CPhysCollide *pCollide, const Vector &massCenter )
+void IPhysicsCollision::CollideSetMassCenter( CPhysCollide *pCollide, const Vector &massCenter )
 {
 	// Slart: Only used in studiomdl
 }
 
-Vector JoltPhysicsCollision::CollideGetOrthographicAreas( const CPhysCollide *pCollide )
+Vector IPhysicsCollision::CollideGetOrthographicAreas( const CPhysCollide *pCollide )
 {
 	// Slart: Only used in studiomdl... In a part that is #if 0'd out...
 	return vec3_origin;
 }
 
-void JoltPhysicsCollision::CollideSetOrthographicAreas( CPhysCollide *pCollide, const Vector &areas )
+void IPhysicsCollision::CollideSetOrthographicAreas( CPhysCollide *pCollide, const Vector &areas )
 {
 	// Slart: Never used
 }
 
 //-------------------------------------------------------------------------------------------------
 
-int JoltPhysicsCollision::CollideIndex( const CPhysCollide *pCollide )
+int IPhysicsCollision::CollideIndex( const CPhysCollide *pCollide )
 {
 	// Slart: Only used by code behind #ifdef _DEBUG
 	return 0;
@@ -380,12 +380,12 @@ int JoltPhysicsCollision::CollideIndex( const CPhysCollide *pCollide )
 
 //-------------------------------------------------------------------------------------------------
 
-CPhysCollide *JoltPhysicsCollision::BBoxToCollide( const Vector &mins, const Vector &maxs )
+CPhysCollide *IPhysicsCollision::BBoxToCollide( const Vector &mins, const Vector &maxs )
 {
 	return BBoxToConvex( mins, maxs )->ToPhysCollide();
 }
 
-int JoltPhysicsCollision::GetConvexesUsedInCollideable( const CPhysCollide *pCollideable, CPhysConvex **pOutputArray, int iOutputArrayLimit )
+int IPhysicsCollision::GetConvexesUsedInCollideable( const CPhysCollide *pCollideable, CPhysConvex **pOutputArray, int iOutputArrayLimit )
 {
 	const JPH::Shape *pShape = pCollideable->ToShape();
 	JPH::EShapeType shapeType = pShape->GetType();
@@ -407,7 +407,7 @@ int JoltPhysicsCollision::GetConvexesUsedInCollideable( const CPhysCollide *pCol
 
 //-------------------------------------------------------------------------------------------------
 
-bool JoltPhysicsCollision::IsBoxIntersectingCone( const Vector &boxAbsMins, const Vector &boxAbsMaxs, const truncatedcone_t &cone )
+bool IPhysicsCollision::IsBoxIntersectingCone( const Vector &boxAbsMins, const Vector &boxAbsMaxs, const truncatedcone_t &cone )
 {
 	// Slart: Never used
 	return false;
@@ -624,10 +624,8 @@ namespace ivp_compat
 
 		contract_assert( !ledges.empty() );
 
-		// One convex per ledge. Models with broken collision hulls have ledges Jolt cannot
-		// build a hull from; those are dropped, so such a prop is missing a piece rather
-		// than gaining a piece it never had -- the old fallback substituted a 1 metre sphere,
-		// which is about 39 units of invisible collision sitting in the level.
+		// One convex per ledge. Ledges Jolt cannot build a hull from are dropped: a missing piece is better than the
+		// old fallback, a 1 m sphere of invisible collision.
 		JPH::StaticCompoundShapeSettings settings{};
 		JPH::Shape *pLastShape = nullptr;
 		for ( int i = 0; i < std::ssize( ledges ); i++ )
@@ -660,7 +658,7 @@ namespace ivp_compat
 	}
 }
 
-void JoltPhysicsCollision::VCollideLoad( vcollide_t *pOutput, int solidCount, const char *pBuffer, int size, bool swap /*= false*/ )
+void IPhysicsCollision::VCollideLoad( vcollide_t *pOutput, int solidCount, const char *pBuffer, int size, bool swap /*= false*/ )
 {
 	if ( swap )
 	{
@@ -758,11 +756,11 @@ void JoltPhysicsCollision::VCollideLoad( vcollide_t *pOutput, int solidCount, co
 
 }
 
-void JoltPhysicsCollision::VCollideUnload( vcollide_t *pVCollide )
+void IPhysicsCollision::VCollideUnload( vcollide_t *pVCollide )
 {
 	VCollideFreeUserData( pVCollide );
 	for ( int i = 0; i < pVCollide->solidCount; i++ )
-		delete pVCollide->solids[ i ]->ToShape();
+		pVCollide->solids[ i ]->ToShape()->Release();
 
 	delete[] pVCollide->solids;
 	delete[] pVCollide->pKeyValues;
@@ -771,24 +769,24 @@ void JoltPhysicsCollision::VCollideUnload( vcollide_t *pVCollide )
 
 //-------------------------------------------------------------------------------------------------
 
-IVPhysicsKeyParser *JoltPhysicsCollision::VPhysicsKeyParserCreate( const char *pKeyData )
+IVPhysicsKeyParser *IPhysicsCollision::VPhysicsKeyParserCreate( const char *pKeyData )
 {
 	return CreateVPhysicsKeyParser( pKeyData, false );
 }
 
-IVPhysicsKeyParser *JoltPhysicsCollision::VPhysicsKeyParserCreate( vcollide_t *pVCollide )
+IVPhysicsKeyParser *IPhysicsCollision::VPhysicsKeyParserCreate( vcollide_t *pVCollide )
 {
 	return CreateVPhysicsKeyParser( pVCollide->pKeyValues, pVCollide->isPacked );
 }
 
-void JoltPhysicsCollision::VPhysicsKeyParserDestroy( IVPhysicsKeyParser *pParser )
+void IPhysicsCollision::VPhysicsKeyParserDestroy( IVPhysicsKeyParser *pParser )
 {
 	DestroyVPhysicsKeyParser( pParser );
 }
 
 //-------------------------------------------------------------------------------------------------
 
-int JoltPhysicsCollision::CreateDebugMesh( CPhysCollide const *pCollisionModel, Vector **outVerts )
+int IPhysicsCollision::CreateDebugMesh( CPhysCollide const *pCollisionModel, Vector **outVerts )
 {
 	const JPH::Shape *pShape = pCollisionModel->ToShape();
 	JPH::Shape::VisitedShapes visitedShapes;
@@ -828,38 +826,38 @@ int JoltPhysicsCollision::CreateDebugMesh( CPhysCollide const *pCollisionModel, 
 	return nAccumTris * 3;
 }
 
-void JoltPhysicsCollision::DestroyDebugMesh( int vertCount, Vector *outVerts )
+void IPhysicsCollision::DestroyDebugMesh( int vertCount, Vector *outVerts )
 {
 	delete[] outVerts;
 }
 
 //-------------------------------------------------------------------------------------------------
 
-ICollisionQuery *JoltPhysicsCollision::CreateQueryModel( CPhysCollide *pCollide )
+ICollisionQuery *IPhysicsCollision::CreateQueryModel( CPhysCollide *pCollide )
 {
-	return new JoltCollisionQuery( pCollide->ToShape() );
+	return new ICollisionQuery( pCollide->ToShape() );
 }
 
-void JoltPhysicsCollision::DestroyQueryModel( ICollisionQuery *pQuery )
+void IPhysicsCollision::DestroyQueryModel( ICollisionQuery *pQuery )
 {
-	delete static_cast< JoltCollisionQuery * >( pQuery );
+	delete pQuery;
 }
 
 //-------------------------------------------------------------------------------------------------
 
-IPhysicsCollision *JoltPhysicsCollision::ThreadContextCreate()
+IPhysicsCollision *IPhysicsCollision::ThreadContextCreate()
 {
 	return this;
 }
 
-void JoltPhysicsCollision::ThreadContextDestroy( IPhysicsCollision *pThreadContex )
+void IPhysicsCollision::ThreadContextDestroy( IPhysicsCollision *pThreadContex )
 {
 	// Does nothing in VPhysics.
 }
 
 //-------------------------------------------------------------------------------------------------
 
-CPhysCollide *JoltPhysicsCollision::CreateVirtualMesh( const virtualmeshparams_t &params )
+CPhysCollide *IPhysicsCollision::CreateVirtualMesh( const virtualmeshparams_t &params )
 {
 	IVirtualMeshEvent *event = params.pMeshEventHandler;
 
@@ -872,10 +870,8 @@ CPhysCollide *JoltPhysicsCollision::CreateVirtualMesh( const virtualmeshparams_t
 	for ( int i = 0; i < meshList.vertexCount; ++i )
 		vertexList.push_back( SourceToJolt::DistanceFloat3( meshList.pVerts[ i ] ) );
 
-	// Both windings, to make the mesh two-faced. Probably doesn't matter too much, but it
-	// matches what used to happen. Appending rather than filling a pre-sized list keeps the
-	// count and the fill in step: JPH::Array leaves the tail of a resize() uninitialised, so
-	// an unwritten triangle indexes the vertex list with garbage.
+	// Both windings, to make the mesh two-faced. Append instead of filling a pre-sized list: JPH::Array leaves the
+	// tail of resize() uninitialised.
 	JPH::IndexedTriangleList triangleList;
 	triangleList.reserve( meshList.triangleCount * 2 );
 	for ( int i = 0; i < meshList.triangleCount; ++i )
@@ -894,14 +890,14 @@ CPhysCollide *JoltPhysicsCollision::CreateVirtualMesh( const virtualmeshparams_t
 	return ShapeSettingsToPhysCollide( settings );
 }
 
-bool JoltPhysicsCollision::SupportsVirtualMesh()
+bool IPhysicsCollision::SupportsVirtualMesh()
 {
 	return true;
 }
 
 //-------------------------------------------------------------------------------------------------
 
-bool JoltPhysicsCollision::GetBBoxCacheSize( int *pCachedSize, int *pCachedCount )
+bool IPhysicsCollision::GetBBoxCacheSize( int *pCachedSize, int *pCachedCount )
 {
 	// Josh: We don't use a bbox cache as we have box shapes directly,
 	// and this is only used for debug stats.
@@ -912,7 +908,7 @@ bool JoltPhysicsCollision::GetBBoxCacheSize( int *pCachedSize, int *pCachedCount
 
 //-------------------------------------------------------------------------------------------------
 
-CPolyhedron *JoltPhysicsCollision::PolyhedronFromConvex( CPhysConvex * const pConvex, bool bUseTempPolyhedron )
+CPolyhedron *IPhysicsCollision::PolyhedronFromConvex( CPhysConvex * const pConvex, bool bUseTempPolyhedron )
 {
 	// This is vile
 	return nullptr;
@@ -920,11 +916,11 @@ CPolyhedron *JoltPhysicsCollision::PolyhedronFromConvex( CPhysConvex * const pCo
 
 //-------------------------------------------------------------------------------------------------
 
-void JoltPhysicsCollision::OutputDebugInfo( const CPhysCollide *pCollide )
+void IPhysicsCollision::OutputDebugInfo( const CPhysCollide *pCollide )
 {
 }
 
-unsigned int JoltPhysicsCollision::ReadStat( int statID )
+unsigned int IPhysicsCollision::ReadStat( int statID )
 {
 	// Josh:
 	// This always returns 0 in VPhysics.
@@ -935,14 +931,14 @@ unsigned int JoltPhysicsCollision::ReadStat( int statID )
 
 //-------------------------------------------------------------------------------------------------
 
-float JoltPhysicsCollision::CollideGetRadius( const CPhysCollide *pCollide )
+float IPhysicsCollision::CollideGetRadius( const CPhysCollide *pCollide )
 {
 	return pCollide->ToShape()->GetInnerRadius();
 }
 
 //-------------------------------------------------------------------------------------------------
 
-void *JoltPhysicsCollision::VCollideAllocUserData( vcollide_t *pVCollide, size_t userDataSize )
+void *IPhysicsCollision::VCollideAllocUserData( vcollide_t *pVCollide, size_t userDataSize )
 {
 #ifdef GAME_ASW_OR_NEWER
 	VCollideFreeUserData( pVCollide );
@@ -956,7 +952,7 @@ void *JoltPhysicsCollision::VCollideAllocUserData( vcollide_t *pVCollide, size_t
 #endif
 }
 
-void JoltPhysicsCollision::VCollideFreeUserData( vcollide_t *pVCollide )
+void IPhysicsCollision::VCollideFreeUserData( vcollide_t *pVCollide )
 {
 #ifdef GAME_ASW_OR_NEWER
 	if ( pVCollide->pUserData )
@@ -967,14 +963,14 @@ void JoltPhysicsCollision::VCollideFreeUserData( vcollide_t *pVCollide )
 #endif
 }
 
-void JoltPhysicsCollision::VCollideCheck( vcollide_t *pVCollide, const char *pName )
+void IPhysicsCollision::VCollideCheck( vcollide_t *pVCollide, const char *pName )
 {
 	// Josh:
 	// A thing to spew warnings about non-optimal solids in IVP.
 	// Entirely useless for us.
 }
 
-bool JoltPhysicsCollision::TraceBoxAA( const Ray_t &ray, const CPhysCollide *pCollide, trace_t *ptr )
+bool IPhysicsCollision::TraceBoxAA( const Ray_t &ray, const CPhysCollide *pCollide, trace_t *ptr )
 {
 	TraceBox( ray, pCollide, vec3_origin, vec3_angle, ptr );
 	return true;
@@ -982,7 +978,7 @@ bool JoltPhysicsCollision::TraceBoxAA( const Ray_t &ray, const CPhysCollide *pCo
 
 //-------------------------------------------------------------------------------------------------
 
-void JoltPhysicsCollision::DuplicateAndScale( vcollide_t *pOut, const vcollide_t *pIn, float flScale )
+void IPhysicsCollision::DuplicateAndScale( vcollide_t *pOut, const vcollide_t *pIn, float flScale )
 {
 	CPhysCollide **pSolids = new CPhysCollide * [pIn->solidCount];
 	for ( unsigned short i = 0; i < pIn->solidCount; i++ )
@@ -1022,4 +1018,3 @@ const JPH::Shape *CreateCOMOverrideShape( const JPH::Shape* pShape, JPH::Vec3Arg
 }
 
 //-------------------------------------------------------------------------------------------------
-#include "facade/iphysicscollision.inl"

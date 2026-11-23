@@ -3,14 +3,9 @@
 
 // Purpose: languages definition
 
-#if defined(CLIENT_DLL)
-#endif
 import std;
-#if defined(CLIENT_DLL)
-#endif
 import ks.core.platform;
 import ks.platform;
-import ks.simd;
 import ks.tier1.strtools;
 #include "language.h"
 

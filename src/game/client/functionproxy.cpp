@@ -2,25 +2,44 @@
 // Copyright (c) 1996-2005 Valve Corporation
 
 module;
-#include <string.h>
 #include "iclientrenderable.h"
 #include "materialsystem/imaterialvar.h"
 module ks.client;
 
 import std;
+import std.compat;
 import ks.game.entity_cast;
 import ks.platform;
-import ks.simd;
 import ks.tier1.convar;
 import ks.tier1.keyvalues;
 import ks.tier1.strtools;
-import :baseentity;
-import :props;
-import :iinput;
-import :baseanimatedtextureproxy;
-import :sharedvar;
-import :util;
-import :particlemgr;
+import :animating;
+import :brush;
+import :clientmode;
+import :combat_character;
+import :core_types;
+import :cstrike15.gamerules;
+import :cstrike15.hud;
+import :cstrike15.player;
+import :cstrike15.stats;
+import :cstrike15.weapons;
+import :effects;
+import :entity;
+import :entity_core;
+import :entity_handle;
+import :entity_list;
+import :env_lighting;
+import :flex;
+import :game_system;
+import :gamerules;
+import :hud_core;
+import :particles;
+import :player;
+import :reflect_fields;
+import :render;
+import :shared_defs;
+import :vscript_glue;
+import :weapon_info;
 import ks.game.mapentities_shared;
 import ks.game.shareddefs;
 
@@ -112,11 +131,11 @@ CResultProxy::CResultProxy() : m_pResult(0)
 {
 }
 
-CResultProxy::~CResultProxy()
+CResultProxy::~CResultProxy() noexcept
 {
 }
 
-bool CResultProxy::Init( IMaterial *pMaterial, KeyValues *pKeyValues )
+bool CResultProxy::Init_Impl( IMaterial *pMaterial, KeyValues *pKeyValues )
 {
 	char const* pResult = pKeyValues->GetString( "resultVar" );
 	if( !pResult )
@@ -203,7 +222,7 @@ CBaseEntity *CResultProxy::BindArgToEntity( void *pArg )
 	return EntityCast<CBaseEntity>( pRend->GetIClientUnknown()->GetBaseEntity() );
 }
 
-IMaterial *CResultProxy::GetMaterial()
+IMaterial *CResultProxy::GetMaterial_Impl()
 {
 	return m_pResult->GetOwningMaterial();
 }
@@ -218,13 +237,13 @@ CFunctionProxy::CFunctionProxy() : m_pSrc1(0), m_pSrc2(0)
 {
 }
 
-CFunctionProxy::~CFunctionProxy()
+CFunctionProxy::~CFunctionProxy() noexcept
 {
 }
 
-bool CFunctionProxy::Init( IMaterial *pMaterial, KeyValues *pKeyValues )
+bool CFunctionProxy::Init_Impl( IMaterial *pMaterial, KeyValues *pKeyValues )
 {
-	if (!CResultProxy::Init( pMaterial, pKeyValues ))
+	if (!CResultProxy::Init_Impl( pMaterial, pKeyValues ))
 		return false;
 
 	char const* pSrcVar1 = pKeyValues->GetString( "srcVar1" );

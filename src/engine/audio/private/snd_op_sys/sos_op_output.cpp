@@ -7,7 +7,6 @@ import std;
 import ks.core.color;
 import ks.core.logging;
 import ks.platform;
-import ks.simd;
 import ks.tier1.keyvalues;
 import ks.tier1.strtools;
 
@@ -23,6 +22,7 @@ import ks.tier1.strtools;
 
 #include "sos_op.h"
 #include "sos_op_output.h"
+#include "sos_op_kinds.h"
 
 #include "snd_dma.h"
 // #include "cdll_engine_int.h"
@@ -41,7 +41,7 @@ SOS_REGISTER_INPUT_FLOAT( CSosOperatorOutput, m_flInputFloat, SO_SINGLE, "input_
 
 SOS_END_OPERATOR_CONSTRUCTOR( CSosOperatorOutput, "sys_output"  )
 
-void CSosOperatorOutput::SetDefaults( void *pVoidMem ) const
+void CSosOperatorOutput::SetDefaults_Impl( void *pVoidMem ) const
 {
 	CSosOperatorOutput_t *pStructMem = (CSosOperatorOutput_t *)pVoidMem;
 
@@ -53,7 +53,7 @@ void CSosOperatorOutput::SetDefaults( void *pVoidMem ) const
 
 }
 
-void CSosOperatorOutput::Execute( void *pVoidMem, channel_t *pChannel, CScratchPad *pScratchPad, CSosOperatorStack *pStack, int nOpIndex ) const
+void CSosOperatorOutput::Execute_Impl( void *pVoidMem, channel_t *pChannel, CScratchPad *pScratchPad, CSosOperatorStack *pStack, int nOpIndex ) const
 {
 	CSosOperatorOutput_t *pStructMem = (CSosOperatorOutput_t *)pVoidMem;
 
@@ -127,7 +127,7 @@ void CSosOperatorOutput::Execute( void *pVoidMem, channel_t *pChannel, CScratchP
 }
 
 
-void CSosOperatorOutput::Print( void *pVoidMem, CSosOperatorStack *pStack, int nOpIndex, int nLevel ) const
+void CSosOperatorOutput::Print_Impl( void *pVoidMem, CSosOperatorStack *pStack, int nOpIndex, int nLevel ) const
 {
 	CSosOperatorOutput_t *pStructMem = (CSosOperatorOutput_t *)pVoidMem;
 	PrintBaseParams( pVoidMem, pStack, nOpIndex, nLevel );
@@ -179,11 +179,11 @@ void CSosOperatorOutput::Print( void *pVoidMem, CSosOperatorStack *pStack, int n
 
 }
 
-void CSosOperatorOutput::OpHelp( ) const
+void CSosOperatorOutput::OpHelp_Impl( ) const
 {
 }
 
-void CSosOperatorOutput::ParseKV( CSosOperatorStack *pStack, void *pVoidMem, KeyValues *pOpKeys ) const
+void CSosOperatorOutput::ParseKV_Impl( CSosOperatorStack *pStack, void *pVoidMem, KeyValues *pOpKeys ) const
 {
 	CSosOperatorOutput_t *pStructMem = (CSosOperatorOutput_t *)pVoidMem;
 

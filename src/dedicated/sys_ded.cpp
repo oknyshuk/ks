@@ -12,10 +12,8 @@ import ks.core.types;
 import ks.core.wchartypes;
 import ks.math.mathlib;
 import ks.platform;
-import ks.simd;
 import ks.tier1.cvar;
 import ks.tier1.icvar;
-import ks.tier1.createinterface;
 import ks.tier1.interfaces;
 import ks.tier1.strtools;
 #include "isys.h"
@@ -32,6 +30,7 @@ import ks.tier1.strtools;
 #include "vscript/ivscript.h"
 #include "SoundEmitterSystem/isoundemittersystembase.h"
 #include "materialsystem/imaterialsystem.h"
+#include "datacache/idatacache.h"
 
 bool InitInstance( );
 void Cvar_InstallEngineHooks( ICvar *pCVar );
@@ -45,7 +44,7 @@ const char *g_gameName = "csgo";
 #include "console/TextConsoleUnix.h"
 CTextConsoleUnix console;
 
-IDedicatedServerAPI *engine = nullptr;
+CDedicatedServerAPI *engine = &g_DedicatedServerAPI;
 
 int g_nSubProcessId = 0;
 
@@ -181,57 +180,95 @@ void RunServer( bool bSupressStdIOBecauseWeAreAForkedChild )
 // initialize the console
 //
 //-----------------------------------------------------------------------------
-bool ConsoleStartup( CreateInterfaceFn dedicatedFactory )
+bool ConsoleStartup()
 {
 	return console.Init();
 }
 
 
 //-----------------------------------------------------------------------------
-// Instantiate all main libraries
+// Restores the default logging state after the systems shut down
 //-----------------------------------------------------------------------------
-bool CDedicatedAppSystemGroup::Create( )
+static void ResetLoggingState()
 {
-	// Hook the debug output stuff (override the spew func in the appframework)
-	LoggingSystem_PushLoggingState();
-	LoggingSystem_SetLoggingResponsePolicy( &s_NonFatalLoggingResponsePolicy );
-	LoggingSystem_RegisterLoggingListener( &s_DedicatedServerLoggingListener );
-
-	// Added the dedicated exports module for the engine to grab
-	AppModule_t dedicatedModule = LoadModule( Sys_GetFactoryThis() );
-	void *pSystem = AddSystem( dedicatedModule, VENGINE_DEDICATEDEXPORTS_API_VERSION );
-	if ( !pSystem )
-		return false;
-
-	// Install the engine's ConVar linkage rules before any other system is added
-	Cvar_InstallEngineHooks( static_cast<ICvar *>( FindSystem( CVAR_INTERFACE_VERSION ) ) );
-
-	static const char * const pBuiltinSystems[] =
-	{
-		MATERIAL_SYSTEM_INTERFACE_VERSION,
-		STUDIO_RENDER_INTERFACE_VERSION,
-		VPHYSICS_INTERFACE_VERSION,
-		DATACACHE_INTERFACE_VERSION,
-		MDLCACHE_INTERFACE_VERSION,
-		STUDIO_DATA_CACHE_INTERFACE_VERSION,
-		SOUNDEMITTERSYSTEM_INTERFACE_VERSION,
-		VSCRIPT_INTERFACE_VERSION,
-		VENGINE_HLDS_API_VERSION,
-	};
-
-	for ( const char *pInterfaceName : pBuiltinSystems )
-	{
-		if ( !AddSystem( dedicatedModule, pInterfaceName ) )
-			return false;
-	}
-
-	return sys->LoadModules( this );
+	LoggingSystem_ResetCurrentLoggingState();
+	LoggingSystem_RegisterLoggingListener( g_pDefaultLoggingListener );
 }
 
-bool CDedicatedAppSystemGroup::PreInit( )
+
+//-----------------------------------------------------------------------------
+// The dedicated server systems, in their init order. Connect and Init go forward
+// through the list; Shutdown and Disconnect go backward.
+//-----------------------------------------------------------------------------
+static bool ConnectDedicatedSystems()
 {
-	if ( !BaseClass::PreInit() )
+	if ( !g_pMaterialSystem->Connect() ) { Warning( "System (material system) failed to connect\n" ); return false; }
+	if ( !g_pStudioRender->Connect() ) { Warning( "System (studio render) failed to connect\n" ); return false; }
+	if ( !IPhysics::GetInstance().Connect() ) { Warning( "System (physics) failed to connect\n" ); return false; }
+	if ( !g_pDataCache->Connect() ) { Warning( "System (data cache) failed to connect\n" ); return false; }
+	if ( !g_pMDLCache->Connect() ) { Warning( "System (model cache) failed to connect\n" ); return false; }
+	if ( !g_pSoundEmitterSystem->Connect() ) { Warning( "System (sound emitter) failed to connect\n" ); return false; }
+	if ( !g_ScriptManager.Connect() ) { Warning( "System (script manager) failed to connect\n" ); return false; }
+	if ( !g_DedicatedServerAPI.Connect() ) { Warning( "System (engine) failed to connect\n" ); return false; }
+	return true;
+}
+
+static void DisconnectDedicatedSystems()
+{
+	g_DedicatedServerAPI.Disconnect();
+	g_ScriptManager.Disconnect();
+	g_pSoundEmitterSystem->Disconnect();
+	g_pMDLCache->Disconnect();
+	g_pDataCache->Disconnect();
+	IPhysics::GetInstance().Disconnect();
+	g_pStudioRender->Disconnect();
+	g_pMaterialSystem->Disconnect();
+}
+
+// Shuts down the first nInitialized systems, in reverse order.
+static void ShutdownDedicatedSystems( int nInitialized )
+{
+	if ( nInitialized > 7 ) g_DedicatedServerAPI.Shutdown();
+	if ( nInitialized > 6 ) g_ScriptManager.Shutdown();
+	if ( nInitialized > 5 ) g_pSoundEmitterSystem->Shutdown();
+	if ( nInitialized > 4 ) g_pMDLCache->Shutdown();
+	if ( nInitialized > 3 ) g_pDataCache->Shutdown();
+	if ( nInitialized > 2 ) IPhysics::GetInstance().Shutdown();
+	if ( nInitialized > 1 ) g_pStudioRender->Shutdown();
+	if ( nInitialized > 0 ) g_pMaterialSystem->Shutdown();
+}
+
+// Returns true when all systems initialized. On a failure, the systems that
+// initialized are shut down again.
+static bool InitDedicatedSystems()
+{
+	int n = 0;
+	const char *pFailed = nullptr;
+	if ( g_pMaterialSystem->Init() != INIT_OK ) pFailed = "material system";
+	else if ( ++n, g_pStudioRender->Init() != INIT_OK ) pFailed = "studio render";
+	else if ( ++n, IPhysics::GetInstance().Init() != INIT_OK ) pFailed = "physics";
+	else if ( ++n, g_pDataCache->Init() != INIT_OK ) pFailed = "data cache";
+	else if ( ++n, g_pMDLCache->Init() != INIT_OK ) pFailed = "model cache";
+	else if ( ++n, g_pSoundEmitterSystem->Init() != INIT_OK ) pFailed = "sound emitter";
+	else if ( ++n, g_ScriptManager.Init() != INIT_OK ) pFailed = "script manager";
+	else if ( ++n, g_DedicatedServerAPI.Init() != INIT_OK ) pFailed = "engine";
+
+	if ( pFailed )
+	{
+		ShutdownDedicatedSystems( n );
+		Warning( "System (%s) failed during stage INITIALIZATION\n", pFailed );
 		return false;
+	}
+	return true;
+}
+
+
+//-----------------------------------------------------------------------------
+// Work between Connect and Init: cvars, file system search paths, console window
+//-----------------------------------------------------------------------------
+static bool PreInitDedicated()
+{
+	ConVar_Register( 0 );
 
 	CFSSetupInfo setupInfo;
 	setupInfo.m_pDirectoryName = nullptr;
@@ -257,9 +294,9 @@ bool CDedicatedAppSystemGroup::PreInit( )
 	return true;
 }
 
-int CDedicatedAppSystemGroup::Main( )
+static int RunDedicated()
 {
-	if ( !ConsoleStartup( GetFactory() ) )
+	if ( !ConsoleStartup() )
 		return -1;
 
 	// Set up mod information
@@ -268,7 +305,6 @@ int CDedicatedAppSystemGroup::Main( )
 	info.m_pBaseDirectory = UTIL_GetBaseDir();
 	info.m_pInitialMod = CommandLine()->ParmValue( "-game", g_gameName );
 	info.m_pInitialGame = CommandLine()->ParmValue( "-defaultgamedir", g_gameName );
-	info.m_pParentAppSystemGroup = this;
 	info.m_bTextMode = CommandLine()->CheckParm( "-textmode" ) ? true : false;
 
 	if ( engine->ModInit( info ) )
@@ -279,17 +315,79 @@ int CDedicatedAppSystemGroup::Main( )
 	return 0;
 }
 
-void CDedicatedAppSystemGroup::PostShutdown()
+static void PostShutdownDedicated()
 {
 	Cvar_RemoveEngineHooks();
 	sys->DestroyConsoleWindow();
 	console.ShutDown();
-	BaseClass::PostShutdown();
+	ConVar_Unregister();
 }
 
-void CDedicatedAppSystemGroup::Destroy() 
+
+//-----------------------------------------------------------------------------
+// The startup sequence, the server run and the shutdown sequence.
+// The cvar and file systems come first and go last; the server systems are in between.
+//-----------------------------------------------------------------------------
+static int RunDedicatedSystems()
 {
+	// Cvar and file system
+	FileSystem_SetErrorMode( FS_ERRORMODE_NONE );
+
+	if ( !g_pCVar->Connect() || !g_pFullFileSystem->Connect() )
+	{
+		ResetLoggingState();
+		return -1;
+	}
+	Tier2_RegisterPrecachers();
+
+	if ( g_pCVar->Init() != INIT_OK )
+	{
+		g_pFullFileSystem->Disconnect();
+		g_pCVar->Disconnect();
+		ResetLoggingState();
+		return -1;
+	}
+	if ( g_pFullFileSystem->Init() != INIT_OK )
+	{
+		g_pCVar->Shutdown();
+		g_pFullFileSystem->Disconnect();
+		g_pCVar->Disconnect();
+		ResetLoggingState();
+		return -1;
+	}
+
+	// Server systems
+	// Hook the debug output stuff (override the default spew func)
+	LoggingSystem_PushLoggingState();
+	LoggingSystem_SetLoggingResponsePolicy( &s_NonFatalLoggingResponsePolicy );
+	LoggingSystem_RegisterLoggingListener( &s_DedicatedServerLoggingListener );
+
+	// Install the engine's ConVar linkage rules before any other system connects
+	Cvar_InstallEngineHooks( g_pCVar );
+
+	int nRetVal = -1;
+	if ( sys->LoadModules() && ConnectDedicatedSystems() )
+	{
+		if ( PreInitDedicated() && InitDedicatedSystems() )
+		{
+			nRetVal = RunDedicated();
+
+			ShutdownDedicatedSystems( 8 );
+			PostShutdownDedicated();
+		}
+		DisconnectDedicatedSystems();
+	}
+	ResetLoggingState();
 	LoggingSystem_PopLoggingState();
+
+	// Cvar and file system, in reverse order
+	g_pFullFileSystem->Shutdown();
+	g_pCVar->Shutdown();
+	g_pFullFileSystem->Disconnect();
+	g_pCVar->Disconnect();
+	ResetLoggingState();
+
+	return nRetVal;
 }
 
 
@@ -386,9 +484,7 @@ int DedicatedServerMain(int argc, char **argv)
 		return -1;
 
 	SetSuggestGameInfoDirFn( s_GameInfoSuggestFN );
-	CDedicatedAppSystemGroup dedicatedSystems;
-	CFSApplication application( &dedicatedSystems );
-	int nRet = application.Run( );
+	int nRet = RunDedicatedSystems();
 
 	return nRet;
 }

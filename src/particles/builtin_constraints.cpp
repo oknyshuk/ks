@@ -3,6 +3,7 @@
 
 // Purpose: particle system code
 
+import std.compat;
 import ks.core.numeric;
 import ks.core.types;
 import ks.math.compressed_vector;
@@ -17,44 +18,28 @@ import ks.simd;
 #include "bspflags.h"
 #include "const.h"
 #include "particles_internal.h"
+#include "particle_operator_kinds.h"
 
 
-class C_OP_ConstrainDistance : public CParticleOperatorInstance
+uint32 C_OP_ConstrainDistance::GetWrittenAttributes_Impl( void ) const
 {
-	DECLARE_PARTICLE_OPERATOR( C_OP_ConstrainDistance );
+	return PARTICLE_ATTRIBUTE_XYZ_MASK;
+}
 
+uint32 C_OP_ConstrainDistance::GetReadAttributes_Impl( void ) const
+{
+	return PARTICLE_ATTRIBUTE_XYZ_MASK;
+}
 
-	uint32 GetWrittenAttributes( void ) const
-	{
-		return PARTICLE_ATTRIBUTE_XYZ_MASK;
-	}
-									   
-	uint32 GetReadAttributes( void ) const
-	{
-		return PARTICLE_ATTRIBUTE_XYZ_MASK;
-	}
+uint64 C_OP_ConstrainDistance::GetReadControlPointMask_Impl() const
+{
+	return 1ULL << m_nControlPointNumber;
+}
 
-	uint64 GetReadControlPointMask() const
-	{
-		return 1ULL << m_nControlPointNumber;
-	}
-
-	bool EnforceConstraint( int nStartBlock,
-							int nEndBlock,
-							CParticleCollection *pParticles,
-							void *pContext,
-							int nNumValidParticlesInLastChunk ) const;
-
-	float m_fMinDistance, m_fMaxDistance;
-	int m_nControlPointNumber;
-	Vector m_CenterOffset;
-	bool m_bGlobalCenter;
-
-};
 
 #define CHECKSYSTEM( p ) 0
 
-bool C_OP_ConstrainDistance::EnforceConstraint( int nStartBlock,
+bool C_OP_ConstrainDistance::EnforceConstraint_Impl( int nStartBlock,
 												int nNumBlocks,
 												CParticleCollection *pParticles,
 												void *pContext, int nNumValidParticlesInLastChunk ) const
@@ -124,41 +109,24 @@ BEGIN_PARTICLE_OPERATOR_UNPACK( C_OP_ConstrainDistance )
 	DMXELEMENT_UNPACK_FIELD( "global center point", "0", bool, m_bGlobalCenter )
 END_PARTICLE_OPERATOR_UNPACK( C_OP_ConstrainDistance )
 
-class C_OP_ConstrainDistanceToPath : public CParticleOperatorInstance
+uint32 C_OP_ConstrainDistanceToPath::GetWrittenAttributes_Impl( void ) const
 {
-	DECLARE_PARTICLE_OPERATOR( C_OP_ConstrainDistanceToPath );
+	return PARTICLE_ATTRIBUTE_XYZ_MASK;
+}
 
-	uint32 GetWrittenAttributes( void ) const
-	{
-		return PARTICLE_ATTRIBUTE_XYZ_MASK;
-	}
+uint32 C_OP_ConstrainDistanceToPath::GetReadAttributes_Impl( void ) const
+{
+	return PARTICLE_ATTRIBUTE_XYZ_MASK | PARTICLE_ATTRIBUTE_CREATION_TIME_MASK;
+}
 
-	uint32 GetReadAttributes( void ) const
-	{
-		return PARTICLE_ATTRIBUTE_XYZ_MASK | PARTICLE_ATTRIBUTE_CREATION_TIME_MASK;
-	}
+uint64 C_OP_ConstrainDistanceToPath::GetReadControlPointMask_Impl() const
+{ 
+	return ( 1ULL << m_PathParameters.m_nStartControlPointNumber ) |
+		( 1ULL << m_PathParameters.m_nEndControlPointNumber ); 
+}
 
-	uint64 GetReadControlPointMask() const 
-	{ 
-		return ( 1ULL << m_PathParameters.m_nStartControlPointNumber ) |
-			( 1ULL << m_PathParameters.m_nEndControlPointNumber ); 
-	}
 
-	bool EnforceConstraint( int nStartBlock,
-							int nEndBlock,
-							CParticleCollection *pParticles,
-							void *pContext, int nNumValidParticlesInLastChunk ) const;
-
-	float m_fMinDistance;
-
-	float m_flMaxDistance0, m_flMaxDistanceMid, m_flMaxDistance1;
-	CPathParameters m_PathParameters;
-
-	float m_flTravelTime;
-
-};
-
-bool C_OP_ConstrainDistanceToPath::EnforceConstraint( int nStartBlock,
+bool C_OP_ConstrainDistanceToPath::EnforceConstraint_Impl( int nStartBlock,
 													  int nNumBlocks,
 													  CParticleCollection *pParticles,
 													  void *pContext,
@@ -310,39 +278,23 @@ END_PARTICLE_OPERATOR_UNPACK( C_OP_ConstrainDistanceToPath )
 
 
 
-class C_OP_PlanarConstraint : public CParticleOperatorInstance
+uint32 C_OP_PlanarConstraint::GetWrittenAttributes_Impl( void ) const
 {
-	DECLARE_PARTICLE_OPERATOR( C_OP_PlanarConstraint );
+	return PARTICLE_ATTRIBUTE_XYZ_MASK;
+}
 
-	uint32 GetWrittenAttributes( void ) const
-	{
-		return PARTICLE_ATTRIBUTE_XYZ_MASK;
-	}
+uint32 C_OP_PlanarConstraint::GetReadAttributes_Impl( void ) const
+{
+	return PARTICLE_ATTRIBUTE_XYZ_MASK | PARTICLE_ATTRIBUTE_RADIUS_MASK;
+}
 
-	uint32 GetReadAttributes( void ) const
-	{
-		return PARTICLE_ATTRIBUTE_XYZ_MASK | PARTICLE_ATTRIBUTE_RADIUS_MASK;
-	}
+uint64 C_OP_PlanarConstraint::GetReadControlPointMask_Impl() const
+{ 
+	return 1ULL << m_nControlPointNumber; 
+}
 
-	uint64 GetReadControlPointMask() const 
-	{ 
-		return 1ULL << m_nControlPointNumber; 
-	}
 
-	bool EnforceConstraint( int nStartBlock,
-							int nEndBlock,
-							CParticleCollection *pParticles,
-							void *pContext, int nNumValidParticlesInLastChunk ) const;
-
-	Vector m_PointOnPlane;
-	Vector m_PlaneNormal;
-	int m_nControlPointNumber;
-	bool m_bGlobalOrigin;
-	bool m_bGlobalNormal;
-
-};
-
-bool C_OP_PlanarConstraint::EnforceConstraint( int nStartBlock,
+bool C_OP_PlanarConstraint::EnforceConstraint_Impl( int nStartBlock,
 											   int nNumBlocks,
 											   CParticleCollection *pParticles,
 											   void *pContext,
@@ -508,41 +460,29 @@ void CWorldCollideContextData::CalculatePlanes( CParticleCollection *pParticles,
 	}
 }
 
-class C_OP_WorldCollideConstraint : public CParticleOperatorInstance
+uint32 C_OP_WorldCollideConstraint::GetWrittenAttributes_Impl( void ) const
 {
-	DECLARE_PARTICLE_OPERATOR( C_OP_WorldCollideConstraint );
+	return PARTICLE_ATTRIBUTE_XYZ_MASK;
+}
 
-	uint32 GetWrittenAttributes( void ) const
-	{
-		return PARTICLE_ATTRIBUTE_XYZ_MASK;
-	}
+uint32 C_OP_WorldCollideConstraint::GetReadAttributes_Impl( void ) const
+{
+	return PARTICLE_ATTRIBUTE_XYZ_MASK | PARTICLE_ATTRIBUTE_RADIUS_MASK;
+}
 
-	uint32 GetReadAttributes( void ) const
-	{
-		return PARTICLE_ATTRIBUTE_XYZ_MASK | PARTICLE_ATTRIBUTE_RADIUS_MASK;
-	}
+uint64 C_OP_WorldCollideConstraint::GetReadControlPointMask_Impl() const
+{ 
+	return 1ULL << 0; 
+}
 
-	uint64 GetReadControlPointMask() const 
-	{ 
-		return 1ULL << 0; 
-	}
-
-	std::size_t GetRequiredContextBytes( ) const
-	{
-		return sizeof( CWorldCollideContextData );
-	}
-
-	bool EnforceConstraint( int nStartBlock,
-							int nEndBlock,
-							CParticleCollection *pParticles,
-							void *pContext, int nNumValidParticlesInLastChunk ) const;
-
-	void SetupConstraintPerFrameData( CParticleCollection *pParticles,
-									  void *pContext ) const;
-};
+std::size_t C_OP_WorldCollideConstraint::GetRequiredContextBytes_Impl( ) const
+{
+	return sizeof( CWorldCollideContextData );
+}
 
 
-void C_OP_WorldCollideConstraint::SetupConstraintPerFrameData( CParticleCollection *pParticles,
+
+void C_OP_WorldCollideConstraint::SetupConstraintPerFrameData_Impl( CParticleCollection *pParticles,
 															   void *pContext ) const
 {
 	CWorldCollideContextData *pCtx =
@@ -550,7 +490,7 @@ void C_OP_WorldCollideConstraint::SetupConstraintPerFrameData( CParticleCollecti
 	pCtx->CalculatePlanes( pParticles, COLLISION_MODE_PER_FRAME_PLANESET, COLLISION_GROUP_NONE );
 }
 
-bool C_OP_WorldCollideConstraint::EnforceConstraint( int nStartBlock,
+bool C_OP_WorldCollideConstraint::EnforceConstraint_Impl( int nStartBlock,
 													 int nNumBlocks,
 													 CParticleCollection *pParticles,
 													 void *pContext,
@@ -599,68 +539,36 @@ END_PARTICLE_OPERATOR_UNPACK( C_OP_WorldCollideConstraint )
 
 
 
-class C_OP_WorldTraceConstraint : public CParticleOperatorInstance
+uint32 C_OP_WorldTraceConstraint::GetWrittenAttributes_Impl( void ) const
 {
-	DECLARE_PARTICLE_OPERATOR( C_OP_WorldTraceConstraint );
+	int nRet = PARTICLE_ATTRIBUTE_XYZ_MASK | PARTICLE_ATTRIBUTE_PREV_XYZ;
+	if ( m_bKillonContact )
+		nRet |= PARTICLE_ATTRIBUTE_LIFE_DURATION_MASK;
+	return nRet;
+}
 
-	uint32 GetWrittenAttributes( void ) const
-	{
-		int nRet = PARTICLE_ATTRIBUTE_XYZ_MASK | PARTICLE_ATTRIBUTE_PREV_XYZ;
-		if ( m_bKillonContact )
-			nRet |= PARTICLE_ATTRIBUTE_LIFE_DURATION_MASK;
-		return nRet;
-	}
+uint32 C_OP_WorldTraceConstraint::GetReadAttributes_Impl( void ) const
+{
+	return PARTICLE_ATTRIBUTE_XYZ_MASK | PARTICLE_ATTRIBUTE_RADIUS_MASK;
+}
 
-	uint32 GetReadAttributes( void ) const
-	{
-		return PARTICLE_ATTRIBUTE_XYZ_MASK | PARTICLE_ATTRIBUTE_RADIUS_MASK;
-	}
+uint64 C_OP_WorldTraceConstraint::GetReadControlPointMask_Impl() const
+{ 
+	return 1ULL << 0; 
+}
 
-	uint64 GetReadControlPointMask() const 
-	{ 
-		return 1ULL << 0; 
-	}
+bool C_OP_WorldTraceConstraint::IsFinalConstaint_Impl( void ) const
+{
+	return ( m_flBounceAmount != 0. ) || ( m_flSlideAmount != 0. );
+}
 
-	Vector m_vecCpOffset;
-	int m_nCollisionMode;
-	float m_flBounceAmount;
-	float m_flSlideAmount;
-	float m_flRadiusScale;
-	float m_flCpMovementTolerance;
-	float m_flTraceTolerance;
-	float m_flMinSpeed;
-
-	bool m_bKillonContact;
-	bool m_bConfirmCollision;
-
-	bool IsFinalConstaint( void ) const
-	{
-		return ( m_flBounceAmount != 0. ) || ( m_flSlideAmount != 0. );
-	}
-
-	void InitializeContextData( CParticleCollection *pParticles,
+void C_OP_WorldTraceConstraint::InitializeContextData_Impl( CParticleCollection *pParticles,
 								void *pContext ) const
-	{
-	}
+{
+}
 
-	char m_CollisionGroupName[128];
-	int m_nCollisionGroupNumber;
-	bool m_bBrushOnly;
 
-	void InitParams( CParticleSystemDefinition *pDef );
-
-	bool EnforceConstraint( int nStartBlock,
-							int nEndBlock,
-							CParticleCollection *pParticles,
-							void *pContext,
-							int nNumValidParticlesInLastChunk ) const;
-	template<bool bKillOnContact, bool bCached> bool EnforceConstraintInternal( int nStartBlock,
-																				int nEndBlock,
-																				CParticleCollection *pParticles,
-																				void *pContext, int nNumValidParticlesInLastChunk ) const;
-};
-
-void C_OP_WorldTraceConstraint::InitParams( CParticleSystemDefinition *pDef )
+void C_OP_WorldTraceConstraint::InitParams_Impl( CParticleSystemDefinition *pDef )
 {
 	m_nCollisionGroupNumber = g_pParticleSystemMgr->Query()->GetCollisionGroupFromName( m_CollisionGroupName );
 }
@@ -856,7 +764,7 @@ static void WorldIntersectT( FourVectors const *pStartPnt, FourVectors const *pE
 	}
 }
 
-bool C_OP_WorldTraceConstraint::EnforceConstraint( int nStartBlock,
+bool C_OP_WorldTraceConstraint::EnforceConstraint_Impl( int nStartBlock,
 												   int nNumBlocks,
 												   CParticleCollection *pParticles,
 												   void *pContext, int nNumValidParticlesInLastChunk ) const
@@ -1091,33 +999,18 @@ BEGIN_PARTICLE_OPERATOR_UNPACK( C_OP_WorldTraceConstraint )
 	DMXELEMENT_UNPACK_FIELD( "trace accuracy tolerance", "24", float, m_flTraceTolerance )
 END_PARTICLE_OPERATOR_UNPACK( C_OP_WorldTraceConstraint )
 
-class C_OP_BoxConstraint : public CParticleOperatorInstance
+uint32 C_OP_BoxConstraint::GetWrittenAttributes_Impl( void ) const
 {
-	DECLARE_PARTICLE_OPERATOR( C_OP_BoxConstraint );
+	return PARTICLE_ATTRIBUTE_XYZ_MASK;
+}
+
+uint32 C_OP_BoxConstraint::GetReadAttributes_Impl( void ) const
+{
+	return PARTICLE_ATTRIBUTE_XYZ_MASK;
+}
 
 
-	uint32 GetWrittenAttributes( void ) const
-	{
-		return PARTICLE_ATTRIBUTE_XYZ_MASK;
-	}
-									   
-	uint32 GetReadAttributes( void ) const
-	{
-		return PARTICLE_ATTRIBUTE_XYZ_MASK;
-	}
-
-	bool EnforceConstraint( int nStartBlock,
-							int nEndBlock,
-							CParticleCollection *pParticles,
-							void *pContext,
-							int nNumValidParticlesInLastChunk ) const;
-
-	Vector m_vecMin;
-	Vector m_vecMax;
-
-};
-
-bool C_OP_BoxConstraint::EnforceConstraint( int nStartBlock,
+bool C_OP_BoxConstraint::EnforceConstraint_Impl( int nStartBlock,
 											int nNumBlocks,
 											CParticleCollection *pParticles,
 											void *pContext, int nNumValidParticlesInLastChunk ) const
@@ -1168,5 +1061,3 @@ void AddBuiltInParticleConstraints( void )
 }
 
 
-#define KS_PARTICLE_OP_GROUP Constraints
-#include "particle_operator_dispatch.inl"

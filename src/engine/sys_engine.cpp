@@ -8,7 +8,6 @@ import ks.core.platform;
 import ks.core.threadtools;
 import ks.core.vprof;
 import ks.platform;
-import ks.simd;
 import ks.tier1.convar;
 import ks.tier1.cvar;
 import ks.tier1.iconvar;
@@ -94,53 +93,11 @@ static void host_filtered_time_report( const CCommand &args )
 //-----------------------------------------------------------------------------
 // Purpose:
 //-----------------------------------------------------------------------------
-class CEngine : public IEngine
-{
-public:
-					CEngine( void );
-	~CEngine( void );
-
-	bool			Load( bool dedicated, const char *basedir );
-
-	void	Unload( void );
-	EngineState_t GetState( void );
-	void	SetNextState( EngineState_t iNextState );
-
-	void			Frame( void );
-
-	float			GetFrameTime( void );
-	float			GetCurTime( void );
-
-	bool			TrapKey_Event( ButtonCode_t key, bool down );
-	void			TrapMouse_Event( int buttons, bool down );
-
-	void			StartTrapMode( void );
-	bool			IsTrapping( void );
-	bool			CheckDoneTrapping( ButtonCode_t& key );
-
-	int				GetQuitting( void );
-	void			SetQuitting( int quittype );
-
-public:
-	bool			FilterTime( float t );
-
-	int				m_nQuitting;
-
-	EngineState_t	m_nDLLState;
-	EngineState_t	m_nNextDLLState;
-
-	double			m_flCurrentTime;
-	float			m_flFrameTime;
-	double			m_flPreviousTime;
-	float			m_flFilteredTime;
-	float			m_flMinFrameTime; // Expected duration of a frame, or zero if it is unlimited.
-
-};
-
-#include "facade/iengine.inl"
 
 
-static CEngine g_Engine;
+
+
+static IEngine g_Engine;
 
 IEngine *eng = ( IEngine * )&g_Engine;
 //IEngineAPI *engine = NULL;
@@ -149,7 +106,7 @@ IEngine *eng = ( IEngine * )&g_Engine;
 //-----------------------------------------------------------------------------
 // Purpose: Constructor
 //-----------------------------------------------------------------------------
-CEngine::CEngine( void )
+IEngine::IEngine( void )
 {
 	m_nDLLState			= DLL_INACTIVE;
 	m_nNextDLLState		= DLL_INACTIVE;
@@ -166,14 +123,14 @@ CEngine::CEngine( void )
 //-----------------------------------------------------------------------------
 // Purpose:
 //-----------------------------------------------------------------------------
-CEngine::~CEngine( void )
+IEngine::~IEngine( void )
 {
 }
 
 //-----------------------------------------------------------------------------
 // Purpose:
 //-----------------------------------------------------------------------------
-void CEngine::Unload( void )
+void IEngine::Unload( void )
 {
 	Sys_ShutdownGame();
 
@@ -185,7 +142,7 @@ void CEngine::Unload( void )
 // Purpose:
 // Output : Returns true on success, false on failure.
 //-----------------------------------------------------------------------------
-bool CEngine::Load( bool dedicated, const char *rootdir )
+bool IEngine::Load( bool dedicated, const char *rootdir )
 {
 	bool success = false;
 
@@ -212,7 +169,7 @@ bool CEngine::Load( bool dedicated, const char *rootdir )
 // Input  : dt -
 // Output : Returns true on success, false on failure.
 //-----------------------------------------------------------------------------
-bool CEngine::FilterTime( float dt )
+bool IEngine::FilterTime( float dt )
 {
 	// Dedicated servers will lock fps max to tick rate essentially
 	if ( sv.IsDedicated() && !g_bDedicatedServerBenchmarkMode )
@@ -238,7 +195,7 @@ extern void PS3_PollSaveSystem();
 // Purpose:
 // Output : int
 //-----------------------------------------------------------------------------
-void CEngine::Frame( void )
+void IEngine::Frame( void )
 {
 	// yield the CPU for a little while when paused, minimized, or not the focus
 	// FIXME:  Move this to main windows message pump?
@@ -386,7 +343,7 @@ void CEngine::Frame( void )
 //-----------------------------------------------------------------------------
 // Purpose:
 //-----------------------------------------------------------------------------
-CEngine::EngineState_t CEngine::GetState( void )
+IEngine::EngineState_t IEngine::GetState( void )
 {
 	return m_nDLLState;
 }
@@ -395,7 +352,7 @@ CEngine::EngineState_t CEngine::GetState( void )
 //-----------------------------------------------------------------------------
 // Purpose:
 //-----------------------------------------------------------------------------
-void CEngine::SetNextState( EngineState_t iNextState )
+void IEngine::SetNextState( EngineState_t iNextState )
 {
 	m_nNextDLLState = iNextState;
 }
@@ -404,7 +361,7 @@ void CEngine::SetNextState( EngineState_t iNextState )
 //-----------------------------------------------------------------------------
 // Purpose:
 //-----------------------------------------------------------------------------
-float CEngine::GetFrameTime( void )
+float IEngine::GetFrameTime( void )
 {
 	return m_flFrameTime;
 }
@@ -413,7 +370,7 @@ float CEngine::GetFrameTime( void )
 //-----------------------------------------------------------------------------
 // Purpose:
 //-----------------------------------------------------------------------------
-float CEngine::GetCurTime( void )
+float IEngine::GetCurTime( void )
 {
 	return m_flCurrentTime;
 }
@@ -422,7 +379,7 @@ float CEngine::GetCurTime( void )
 //-----------------------------------------------------------------------------
 // Purpose: Flag that we are in the process of quiting
 //-----------------------------------------------------------------------------
-void CEngine::SetQuitting( int quittype )
+void IEngine::SetQuitting( int quittype )
 {
 	m_nQuitting = quittype;
 }
@@ -431,7 +388,7 @@ void CEngine::SetQuitting( int quittype )
 //-----------------------------------------------------------------------------
 // Purpose: Check whether we are ready to exit
 //-----------------------------------------------------------------------------
-int CEngine::GetQuitting( void )
+int IEngine::GetQuitting( void )
 {
 	return m_nQuitting;
 }

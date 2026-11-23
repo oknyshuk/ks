@@ -1,6 +1,7 @@
 // SPDX-License-Identifier: LicenseRef-Valve-Source-1-SDK
 // Copyright (c) 1996-2005 Valve Corporation
 
+import std.compat;
 #include "decal_clip.h"
 import ks.core.vprof;
 import ks.math.compressed_vector;

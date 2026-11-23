@@ -4,13 +4,13 @@
 // main precompiled header for server files
 
 import std;
+import std.compat;
 import ks.core.basetypes;
 import ks.core.dbg;
 import ks.core.types;
 import ks.core.vprof;
 import ks.core.wchartypes;
 import ks.platform;
-import ks.simd;
 import ks.tier1.convar;
 import ks.tier1.keyvalues;
 import ks.tier1.netadr;
@@ -157,7 +157,7 @@ static void Filter_Add_f( const CCommand& args )
 	bool		bKick = true;
 	bool		bFound = false;
 	char		szDuration[256];
-	CGameClient *client = nullptr;
+	CBaseClient *client = nullptr;
 
 	if ( !V_stricmp( args[0], "banip" ) )
 	{
@@ -766,7 +766,7 @@ static void banid( const CCommand &args )
 	bool		bKick = false;
 	bool		bPlaying = false;
 	const char	*pszArg2 = nullptr;
-	CGameClient *client = nullptr;
+	CBaseClient *client = nullptr;
 
 	extern ConVar sv_lan;
 	if ( sv_lan.GetBool() )

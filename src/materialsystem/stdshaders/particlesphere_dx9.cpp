@@ -9,6 +9,7 @@
 #include "particlesphere_ps20.inc"
 #include "particlesphere_ps20b.inc"
 #include "common_hlsl_cpp_consts.h"
+#include "shader_classes.h"
 import ks.math.compressed_vector;
 import ks.math.vector;
 import ks.tier1.convar;
@@ -130,7 +131,7 @@ BEGIN_VS_SHADER_FLAGS( ParticleSphere_DX9, "Help for BumpmappedEnvMap", SHADER_N
 			float flScale = std::max( vLightColor.x, std::max( vLightColor.y, vLightColor.z ) );
 			if ( flScale < 0.01f )
 				flScale = 0.01f;
-			float vScaleVec[3] = { flScale, flScale, flScale };
+			float vScaleVec[4] = { flScale, flScale, flScale, 0.0f };
 			vLightColor /= flScale;
 
 			pShaderAPI->SetVertexShaderConstant( VERTEX_SHADER_SHADER_SPECIFIC_CONST_1, vLightColor.Base() );

@@ -1,11 +1,13 @@
 // SPDX-License-Identifier: LicenseRef-Valve-Source-1-SDK
 // Copyright (c) 1996-2005 Valve Corporation
 
+import std.compat;
 #include "client.h"
 #include "clockdriftmgr.h"
 #include "demo.h"
 #include "server.h"
 #include "enginethreads.h"
+#include "cl_demo.h"
 import ks.core.basetypes;
 import ks.core.dbg;
 import ks.math.mathlib;

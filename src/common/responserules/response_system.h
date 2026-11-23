@@ -8,7 +8,6 @@
 import ks.core.dbg;
 import ks.core.vprof;
 import ks.platform;
-import ks.simd;
 import ks.tier1.filename_table;
 import ks.tier1.keyvalues;
 import ks.tier1.map_ops;
@@ -28,7 +27,7 @@ namespace ResponseRules
 	// The Rules are partitioned based on a variety of factors (presently,
 	// speaker and concept) for faster lookup, basically a seperate-chained hash.
 	//-----------------------------------------------------------------------------
-	class CResponseSystem : public IResponseSystem 
+	class CResponseSystem
 	{
 	public:
 		CResponseSystem();
@@ -44,15 +43,13 @@ namespace ResponseRules
 		typedef std::map< unsigned,pfnParseResponseDispatch > ParseResponseDispatchMap_t;  
 		typedef std::map< unsigned,pfnParseResponseGroupDispatch > ParseResponseGroupDispatchMap_t;  
 
-#pragma region IResponseSystem
-		// IResponseSystem
-		virtual bool FindBestResponse( const CriteriaSet& set, CRR_Response& response, IResponseFilter *pFilter = nullptr );
-		virtual void GetAllResponses( std::vector< CRR_Response > *pResponses );
-#pragma endregion Implement interface from IResponseSystem
+		bool FindBestResponse( const CriteriaSet& set, CRR_Response& response, IResponseFilter pFilter = {} );
+		void GetAllResponses( std::vector< CRR_Response > *pResponses );
 
-		virtual void Release() = 0;
+		void		PrecacheResponses( bool bEnable )	{ m_bPrecache = bEnable; }
+		bool		ShouldPrecache()	{ return m_bPrecache; }
 
-		virtual void DumpRules();
+		void DumpRules();
 
 		bool		IsCustomManagable()	{ return m_bCustomManagable; }
 
@@ -68,7 +65,6 @@ namespace ResponseRules
 		bool		DispatchParseResponse( char const *pToken, unsigned int uiHash, ParseResponseDispatchMap_t &rMap, ParserResponse &newResponse, ResponseGroup& group, AI_ResponseParams *rp );
 		bool		DispatchParseResponseGroup( char const *pToken, unsigned int uiHash, ParseResponseGroupDispatchMap_t &rMap, char const *responseGroupName, ResponseGroup& newGroup, AI_ResponseParams &groupResponseParams );
 
-		virtual const char *GetScriptFile( void ) = 0;
 		void		LoadRuleSet( const char *setname );
 
 		void		ResetResponseGroups();
@@ -219,11 +215,11 @@ public:
 		float		ScoreCriteriaAgainstRule( const CriteriaSet& set, ResponseRulePartition::tRuleDict &dict, int irule, bool verbose = false );
 		float		RecursiveScoreSubcriteriaAgainstRule( const CriteriaSet& set, Criteria *parent, bool& exclude, bool verbose /*=false*/ );
 		float		ScoreCriteriaAgainstRuleCriteria( const CriteriaSet& set, CriteriaEntry_t *pCriterion, bool& exclude, bool verbose = false );
-		void		FakeDepletes( ResponseGroup *g, IResponseFilter *pFilter );
+		void		FakeDepletes( ResponseGroup *g, IResponseFilter pFilter );
 		void		RevertFakedDepletes( ResponseGroup *g );
-		bool		GetBestResponse( ResponseSearchResult& result, Rule *rule, bool verbose = false, IResponseFilter *pFilter = nullptr );
-		bool		ResolveResponse( ResponseSearchResult& result, int depth, const char *name, bool verbose = false, IResponseFilter *pFilter = nullptr );
-		int			SelectWeightedResponseFromResponseGroup( ResponseGroup *g, IResponseFilter *pFilter );
+		bool		GetBestResponse( ResponseSearchResult& result, Rule *rule, bool verbose = false, IResponseFilter pFilter = {} );
+		bool		ResolveResponse( ResponseSearchResult& result, int depth, const char *name, bool verbose = false, IResponseFilter pFilter = {} );
+		int			SelectWeightedResponseFromResponseGroup( ResponseGroup *g, IResponseFilter pFilter );
 		void		DescribeResponseGroup( ResponseGroup *group, int selected, int depth );
 		[[gnu::format(printf, 3, 4)]] void		DebugPrint( int depth, const char *fmt, ... );
 
@@ -285,6 +281,8 @@ public:
         // for debugging purposes only: concepts to be emitted from rr_debugresponses 2
         typedef std::vector< CRR_Concept > ExcludeList_t;
         static ExcludeList_t m_DebugExcludeList;
+
+		bool		m_bPrecache = true;
 
 		friend class CDefaultResponseSystemSaveRestoreBlockHandler;
 		friend class CResponseSystemSaveRestoreOps;

@@ -5,6 +5,7 @@
 
 #include "BaseVSShader.h"
 #include "solidenergy_dx9_helper.h"
+#include "shader_classes.h"
 
 DEFINE_FALLBACK_SHADER( SolidEnergy, SolidEnergy_dx9 )
 
@@ -62,7 +63,7 @@ BEGIN_VS_SHADER( SolidEnergy_dx9, "SolidEnergy" )
 
 	END_SHADER_PARAMS
 
-	void SetupVarsSolidEnergy( SolidEnergyVars_t &info )
+	void CShader::SetupVarsSolidEnergy( SolidEnergyVars_t &info )
 	{
 		info.m_nBaseTexture = BASETEXTURE;
 		info.m_nBaseTextureTransform = BASETEXTURETRANSFORM;

@@ -4,7 +4,6 @@
 import ks.core.cmdline;
 import ks.core.dbg;
 import ks.platform;
-import ks.simd;
 import ks.tier1.keyvalues;
 import ks.tier1.string_ops;
 import ks.tier1.strtools;

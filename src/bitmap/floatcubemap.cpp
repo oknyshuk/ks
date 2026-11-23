@@ -6,7 +6,6 @@ import ks.math.spherical_geometry;
 import ks.math.ssemath;
 import ks.math.vector;
 import ks.platform;
-import ks.simd;
 #include "bitmap/floatbitmap.h"
 
 

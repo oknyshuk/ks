@@ -10,7 +10,6 @@ import ks.core.threadtools;
 import ks.core.types;
 import ks.core.vprof;
 import ks.platform;
-import ks.simd;
 
 
 import std;
@@ -870,11 +869,9 @@ bool CThread::Start( unsigned nBytesStack, ThreadPriorityEnum_t nPriority )
 		return false;
 	}
 
-	// bInitSuccess is written by the new thread (via init.pfInitSuccess, which points at this
-	// stack slot) just before it signals createComplete, and read below after waiting on that
-	// event -- the event's mutex is what orders the two. There used to be a "bInitSuccess = true;"
-	// here, before the wait: it raced with the worker's write, and because it ran unconditionally
-	// the "Thread failed to initialize" check below could never fire.
+	// bInitSuccess is written by the new thread (via init.pfInitSuccess) before it signals
+	// createComplete, and read after waiting on that event, which orders the two. Do not write it
+	// before the wait: that races with the worker and hides the init-failure check.
 
 
 	if ( !WaitForCreateComplete( &createComplete ) )
@@ -1260,12 +1257,9 @@ int CWorkerThread::WaitForReply( unsigned timeout, WaitFunc_t pfnWait )
 
 	if ( result != 0 )
 	{
-		// These return the sentinel directly rather than storing it in m_ReturnVal. The worker
-		// writes that field in Reply(), and Reply() cannot take m_Lock -- Call() holds it while
-		// waiting here, so it would deadlock -- which made this a write-write race with the
-		// worker whenever a call timed out and the worker ran on anyway. On the success path
-		// below the event supplies the ordering; on these paths nothing does, so the caller must
-		// not touch the field.
+		// Return the sentinel directly, not through m_ReturnVal. The worker writes that field in Reply(),
+		// which cannot take m_Lock (Call() holds it while waiting), so storing here races with the worker
+		// after a timeout. On the success path below the event gives the ordering.
 		if (result == TW_TIMEOUT)
 		{
 			return WTCR_TIMEOUT;

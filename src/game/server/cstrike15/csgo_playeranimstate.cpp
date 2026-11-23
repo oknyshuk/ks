@@ -2,7 +2,6 @@
 // Copyright (c) 1996-2005 Valve Corporation
 
 module;
-#include <stdlib.h>
 #include "datacache/imdlcache.h"
 #include "edict.h"
 #include "networkvar.h"
@@ -13,6 +12,7 @@ module;
 module ks.server;
 
 import std;
+import std.compat;
 import ks.core.basetypes;
 import ks.core.numeric;
 import ks.core.random;
@@ -24,26 +24,48 @@ import ks.math.mathlib;
 import ks.math.ssemath;
 import ks.math.vector;
 import ks.platform;
-import ks.simd;
 import ks.tier1.keyvalues;
 import ks.tier1.reflect_wirevar;
 import ks.tier1.strtools;
 import ks.tier1.text_writer;
 import ks.tier1.timeutils;
 import ks.tier1.uniqueid;
-import :fish;
-import ks.game.ai_activity;
-import :vscript;
-import :sharedvar;
+import :shared_defs;
+import :game_system;
+import :entity_handle;
+import :entity_io;
+import :physics;
+import :animating;
+import :flex;
+import :combat_character;
+import :breakable;
+import :brush;
+import :env;
+import :effects;
+import :tempent;
+import :logic;
 import :player;
-import :cstrike15.cs_player;
-import :cstrike15.cs_playeranimstate;
-import :baseentity;
+import :gamerules;
+import :nav;
+import ks.game.ai_activity;
+import :vscript_glue;
+import :weapon_info;
+import :entity_list;
+import :props;
+import :triggers;
+import :entity;
+import :sharedvar;
+import :sound;
+import :cstrike15.weapons;
+import :cstrike15.gamerules;
+import :cstrike15.nav;
+import :cstrike15.player;
+import :cstrike15.stats;
+import :reflect_fields;
 import ks.game.gamemovement;
-import :nav_4;
+import :phys_objects;
 import ks.game.shareddefs;
 import :cstrike15.bot.cs_bot;
-import :cstrike15.cs_player_2;
 import :econ.econ_item_schema_minimal;
 
 class CAnimationLayer;
@@ -73,7 +95,7 @@ float ClampCycle( float flCycleIn )
 
 CCSGOPlayerAnimState *CreateCSGOPlayerAnimstate( CBaseAnimatingOverlay *pEntity )
 {
-	CCSPlayer *pPlayer = ToCSPlayer( pEntity );
+	CCSPlayer *pPlayer = static_cast< CCSPlayer * >( pEntity );
 	contract_assert( pPlayer );
 
 	CCSGOPlayerAnimState *pRet = new CCSGOPlayerAnimState( pPlayer );

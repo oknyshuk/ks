@@ -38,6 +38,7 @@ import ks.tier1.strtools;
 
 #include "quakedef.h"
 import std;
+import std.compat;
 #include "common.h"
 #include "sysexternal.h"
 #include "gl_model_private.h"
@@ -48,6 +49,7 @@ import std;
 #include "paint.h"
 #include "edict.h"
 #include "engine/IEngineTrace.h"
+#include "modelloader.h"
 
 CCollisionBSPData g_BSPData;								// the global collision bsp
 

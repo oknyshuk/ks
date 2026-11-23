@@ -10,7 +10,6 @@ import ks.math.mathlib;
 import ks.math.vector;
 import ks.math.vector2d;
 import ks.platform;
-import ks.simd;
 #include "tier2/tier2.h"
 import std;
 

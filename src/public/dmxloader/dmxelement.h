@@ -97,9 +97,6 @@ inline constexpr auto NOT_AN_ARRAY = 0;
 #define DMXELEMENT_UNPACK_BASECLASS( _structName, _baseClass ) \
 	{ "Baseclass unpack", "", AT_TYPE_COUNT, size_cast< int >((intp) static_cast< _baseClass * >( (_structName*)0)), 0, NO_BIT_OFFSET, NOT_A_BITFIELD, NO_USER_DATA, #_baseClass, DmxElementUnpackInit<_baseClass>( (_baseClass *)0 ), NOT_AN_ARRAY },
 
-#define DMXELEMENT_UNPACK_BASECLASS_NAMESPACE( _namespace, _structName, _baseClass ) \
-	{ "Baseclass unpack", "", AT_TYPE_COUNT, size_cast< int >((intp) static_cast< _baseClass * >( (_structName*)0)), 0, NO_BIT_OFFSET, NOT_A_BITFIELD, NO_USER_DATA, #_baseClass, DmxElementUnpackInit##_namespace<_baseClass>( (_baseClass *)0 ), NOT_AN_ARRAY },
-
 #define DMXELEMENT_UNPACK_FIELD( _attributeName, _defaultString, _type, _varName )	\
 	{ _attributeName, _defaultString, CDmAttributeInfo<_type>::AttributeType(), __builtin_offsetof( DestStructType_t, _varName ), sizeof( ((DestStructType_t *)0)->_varName), NO_BIT_OFFSET, NOT_A_BITFIELD, NO_USER_DATA, NO_EMBEDDED_TYPENAME, NO_EMBEDDED_STRUCT_PTR, NOT_AN_ARRAY },
 // Use for preallocated char array
@@ -140,60 +137,6 @@ inline constexpr auto NOT_AN_ARRAY = 0;
 		return unpack;											\
 	}															\
 	 template<> DmxElementUnpackStructure_t *_varName = _structName##_UnpackInit::s_pUnpack;
-
-// Macros for when your class is inside a namespace.
-#define BEGIN_DMXELEMENT_NAMESPACE_UNPACK( _nameSpace, _structName )				\
-	template <typename T> DmxElementUnpackStructure_t *DmxElementUnpackInit(T *); \
-	template <> DmxElementUnpackStructure_t *_nameSpace::DmxElementUnpackInit<_nameSpace::_structName>( _nameSpace::_structName * ); \
-	namespace _structName##_UnpackInit \
-	{ \
-		static DmxElementUnpackStructure_t *s_pUnpack = _nameSpace::DmxElementUnpackInit( (_nameSpace::_structName *)nullptr ); \
-	} \
-	\
-	template <> DmxElementUnpackStructure_t *_nameSpace::DmxElementUnpackInit<_nameSpace::_structName>( _nameSpace::_structName * ) \
-	{ \
-		typedef _nameSpace::_structName DestStructType_t; \
-		static DmxElementUnpackStructure_t unpack[] = \
-	{ \
-
-//#define DECLARE_DMXELEMENT_UNPACK_NAMESPACE( _namespace ) \
-//	template <typename T> friend DmxElementUnpackStructure_t *DmxElementUnpackInit##_namespace(T *);
-
-// Adds serialization unpack structure and unpack func to your class.
-#define DECLARE_DMXELEMENT_UNPACK_NAMESPACE( _namespace ) \
-	template <typename T> friend DmxElementUnpackStructure_t *DmxElementUnpackInit##_namespace(T *); \
-	private: \
-		static DmxElementUnpackStructure_t *s_pUnpackParams; \
-	public:	 \
-		virtual const DmxElementUnpackStructure_t* GetUnpackStructure() const { return s_pUnpackParams; }
-
-// Use when  your panel class has no base class
-#define BEGIN_DMXELEMENT_UNPACK_NAMESPACE_SIMPLE_NO_BASE( _namespace, _structName ) \
-	BEGIN_DMXELEMENT_UNPACK_NAMESPACE( _namespace, _structName )  \
-
-#define BEGIN_DMXELEMENT_UNPACK_NAMESPACE( _namespace, _structName )                      \
-	namespace _namespace { \
-	template <typename T> DmxElementUnpackStructure_t *DmxElementUnpackInit##_namespace(T *); \
-	template <> DmxElementUnpackStructure_t *DmxElementUnpackInit##_namespace<_structName>( _namespace::_structName * ); \
-	namespace _namespace##_structName##_UnpackInit \
-	{ \
-		static DmxElementUnpackStructure_t *s_pUnpack = _namespace::DmxElementUnpackInit##_namespace( (_namespace::_structName *)nullptr ); \
-	} \
-	\
-	template <> DmxElementUnpackStructure_t *DmxElementUnpackInit##_namespace<_structName>( _namespace::_structName * ) \
-	{ \
-		typedef _structName DestStructType_t;			\
-		static DmxElementUnpackStructure_t unpack[] =	\
-	{ \
-
-// Use to end BEGIN_DMXELEMENT_UNPACK_NAMESPACE* macros
-#define END_DMXELEMENT_UNPACK_NAMESPACE( _namespace, _structName, _varName )			\
-			{ nullptr, nullptr, AT_UNKNOWN, 0, 0, NO_BIT_OFFSET, NOT_A_BITFIELD, NO_USER_DATA, NO_EMBEDDED_TYPENAME, NO_EMBEDDED_STRUCT_PTR }				\
-		};													\
-		return unpack;										\
-	}														\
-	DmxElementUnpackStructure_t *_structName::_varName = _namespace##_structName##_UnpackInit::s_pUnpack; \
-	} \
 
 // Return a variable of type 'T' with all bits set
 template <typename T> inline T GetAllOnesNumber()

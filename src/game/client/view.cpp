@@ -2,9 +2,6 @@
 // Copyright (c) 1996-2005 Valve Corporation
 
 module;
-#include <math.h>
-#include <stdlib.h>
-#include <string.h>
 #include "bitmap/tgawriter.h"
 #include "cdll_int.h"
 #include "edict.h"
@@ -30,6 +27,7 @@ module;
 module ks.client;
 
 import std;
+import std.compat;
 import ks.core.basetypes;
 import ks.core.cmdline;
 import ks.core.dbg;
@@ -44,7 +42,6 @@ import ks.math.vector;
 import ks.math.vmatrix;
 import ks.math.vplane;
 import ks.platform;
-import ks.simd;
 import ks.tier1.byte_writer;
 import ks.tier1.convar;
 import ks.tier1.cvar;
@@ -60,21 +57,39 @@ import ks.tier1.registry;
 import ks.tier1.strtools;
 import ks.tier1.timeutils;
 import ks.tier1.uniqueid;
-import :baseanimatedtextureproxy;
-import :props;
-import :iinput;
-import :baseentity;
-import :sharedvar;
-import :util;
-import :particlemgr;
-import :cstrike15.cs_player;
+import :animating;
+import :brush;
+import :clientmode;
+import :combat_character;
+import :core_types;
+import :cstrike15.gamerules;
+import :cstrike15.hud;
+import :cstrike15.player;
+import :cstrike15.stats;
+import :cstrike15.weapons;
+import :effects;
+import :entity;
+import :entity_core;
+import :entity_handle;
+import :entity_list;
+import :env_lighting;
+import :flex;
+import :game_system;
+import :gamerules;
+import :hud_core;
+import :particles;
+import :player;
+import :reflect_fields;
+import :render;
+import :shared_defs;
+import :vscript_glue;
+import :weapon_info;
 import :precache;
 import ks.game.shareddefs;
 import :achievements_and_stats_interface;
 import :cstrike15.cs_player_shared;
 import ks.game.gamemovement;
 import ks.game.mapentities_shared;
-import :noopanimcontroller;
 import ks.core.types;
 import ks.game.beam_flags;
 import ks.game.tempentity;
@@ -110,7 +125,7 @@ ConVar zoom_sensitivity_ratio_joystick( side_registry(), "zoom_sensitivity_ratio
 ConVar zoom_sensitivity_ratio_mouse( side_registry(), "zoom_sensitivity_ratio_mouse", "1.0", FCVAR_ARCHIVE | FCVAR_ARCHIVE_GAMECONSOLE | FCVAR_SS, "Additional mouse sensitivity scale factor applied when FOV is zoomed in." );
 
 // Each MOD implements GetViewRenderInstance() and provides either a default object or a subclassed object!!!
-IViewRender *view = nullptr;	// set in cldll_client_init.cpp if no mod creates their own
+CViewRender *view = nullptr;	// set in cldll_client_init.cpp if no mod creates their own
 
 static Vector g_vecRenderOrigin[ MAX_SPLITSCREEN_PLAYERS ];
 static QAngle g_vecRenderAngles[ MAX_SPLITSCREEN_PLAYERS ];
@@ -1373,119 +1388,10 @@ bool BeamCreationAllowed( void )
 //-----------------------------------------------------------------------------
 // Purpose: Implements beam rendering apis
 //-----------------------------------------------------------------------------
-class CViewRenderBeams : public IViewRenderBeams
-{
-// Construction
-public:
-						CViewRenderBeams( void );
-	virtual				~CViewRenderBeams( void );
-
-// Implement IViewRenderBeams
-public:
-	virtual	void		InitBeams( void );
-	virtual	void		ShutdownBeams( void );
-	virtual	void		ClearBeams( void );
-
-	// Updates the state of the temp ent beams
-	virtual void		UpdateTempEntBeams();
-
-	virtual void		DrawBeam( CBeam* pbeam, const RenderableInstance_t &instance, ITraceFilter *pEntityBeamTraceFilter = nullptr );
-	virtual void		DrawBeam( Beam_t *pbeam );
-
-	virtual	void		KillDeadBeams( CBaseEntity *pDeadEntity );
-
-	virtual Beam_t		*CreateBeamEnts( BeamInfo_t &beamInfo );
-	virtual Beam_t		*CreateBeamEntPoint( BeamInfo_t &beamInfo );
-	virtual	Beam_t		*CreateBeamPoints( BeamInfo_t &beamInfo );
-	virtual Beam_t		*CreateBeamRing( BeamInfo_t &beamInfo );
-	virtual Beam_t		*CreateBeamRingPoint( BeamInfo_t &beamInfo );
-	virtual Beam_t		*CreateBeamCirclePoints( BeamInfo_t &beamInfo );
-	virtual Beam_t		*CreateBeamFollow( BeamInfo_t &beamInfo );
-
-	virtual	void		CreateBeamEnts( int startEnt, int endEnt, int modelIndex, int haloIndex, float haloScale, 
-							float life, float width, float endWidth, float fadeLength, float amplitude, 
-							float brightness, float speed, int startFrame, 
-							float framerate, float r, float g, float b, int type = -1 );
-	virtual	void		CreateBeamEntPoint( int	nStartEntity, const Vector *pStart, int nEndEntity, const Vector* pEnd,
-							int modelIndex, int haloIndex, float haloScale, 
-							float life, float width, float endWidth, float fadeLength, float amplitude, 
-							float brightness, float speed, int startFrame, 
-							float framerate, float r, float g, float b );
-	virtual	void		CreateBeamPoints( Vector& start, Vector& end, int modelIndex, int haloIndex, float haloScale,   
-							float life, float width, float endWidth, float fadeLength, float amplitude, 
-							float brightness, float speed, int startFrame, 
-							float framerate, float r, float g, float b );
-	virtual	void		CreateBeamRing( int startEnt, int endEnt, int modelIndex, int haloIndex, float haloScale,   
-							float life, float width, float endWidth, float fadeLength, float amplitude, 
-							float brightness, float speed, int startFrame, 
-							float framerate, float r, float g, float b, int flags );
-	virtual void		CreateBeamRingPoint( const Vector& center, float start_radius, float end_radius, int modelIndex, int haloIndex, float haloScale,   
-							float life, float width, float m_nEndWidth, float m_nFadeLength, float amplitude, 
-							float brightness, float speed, int startFrame, 
-							float framerate, float r, float g, float b, int flags );
-	virtual	void		CreateBeamCirclePoints( int type, Vector& start, Vector& end, 
-							int modelIndex,  int haloIndex,  float haloScale, float life, float width, 
-							float endWidth, float fadeLength, float amplitude, float brightness, float speed, 
-							int startFrame, float framerate, float r, float g, float b );
-	virtual	void		CreateBeamFollow( int startEnt, int modelIndex, int haloIndex, float haloScale,   
-							float life, float width, float endWidth, float fadeLength, float r, float g, float b, 
-							float brightness );
-
-	virtual void		FreeBeam( Beam_t *pBeam ) { BeamFree( pBeam ); }
-	virtual void		UpdateBeamInfo( Beam_t *pBeam, BeamInfo_t &beamInfo );
-
-private:
-	void					FreeDeadTrails( BeamTrail_t **trail );
-	void					UpdateBeam( Beam_t *pbeam, float frametime, CBeam *pcbeam = nullptr );
-	void					DrawBeamWithHalo( Beam_t* pbeam,int frame,int rendermode,float *color, float *srcColor, const model_t *sprite,const model_t *halosprite, float flHDRColorScale );
-	void					DrawBeamFollow( const model_t* pSprite, Beam_t *pbeam, int frame, int rendermode, float frametime, const float* color, float flHDRColorScale = 1.0f );
-	void					DrawLaser( Beam_t* pBeam, int frame, int rendermode, float* color, model_t const* sprite, model_t const* halosprite, float flHDRColorScale = 1.0f );
-	void					DrawTesla( Beam_t* pBeam, int frame, int rendermode, float* color, model_t const* sprite, float flHDRColorScale = 1.0f );
-
-	bool					RecomputeBeamEndpoints( Beam_t *pbeam );
-
-	int						CullBeam( const Vector &start, const Vector &end, int pvsOnly );
-
-	// special case clipping to geometry behavior
-	void					ClipBeam( CBeam *pcbeam, Beam_t *pbeamt );
-
-	// Creation
-	Beam_t					*CreateGenericBeam( BeamInfo_t &beamInfo );
-	void					SetupBeam( Beam_t *pBeam, const BeamInfo_t &beamInfo );
-	void					SetBeamAttributes( Beam_t *pBeam, const BeamInfo_t &beamInfo );
-	
-	// Memory Alloc/Free
-	Beam_t*					BeamAlloc( bool bRenderable );
-	void					BeamFree( Beam_t* pBeam );
-
-// DATA
-private:
-	enum
-	{
-
-		// default max # of particles at one time
-		DEFAULT_PARTICLES	= 2048,
-
-		// no fewer than this no matter what's on the command line
-		MIN_PARTICLES		= 512,	
-
-		// Maximum length of the free list.
-		BEAM_FREELIST_MAX	= 32
-	};
-
-	Beam_t					*m_pActiveBeams;
-	Beam_t					*m_pFreeBeams;
-	int						m_nBeamFreeListLength;
-
-	BeamTrail_t				*m_pBeamTrails;
-	BeamTrail_t				*m_pActiveTrails;
-	BeamTrail_t				*m_pFreeTrails;
-	int						m_nNumBeamTrails;
-};
 
 // Expose interface to rest of client .dll
 static CViewRenderBeams s_ViewRenderBeams;
-IViewRenderBeams *beams = ( IViewRenderBeams * )&s_ViewRenderBeams;
+CViewRenderBeams *beams = ( CViewRenderBeams * )&s_ViewRenderBeams;
 
 CUniformRandomStream beamRandom;
 //-----------------------------------------------------------------------------
@@ -1593,6 +1499,7 @@ bool ComputeBeamEntPosition( CBaseEntity *pEnt, int nAttachment, bool bInterpret
 
 Beam_t::Beam_t()
 {
+	SetObjKind( ClientObjKind::Beam );
 	Reset();
 }
 
@@ -1763,7 +1670,7 @@ CViewRenderBeams::CViewRenderBeams( void ) : m_pBeamTrails(0)
 	m_nBeamFreeListLength = 0;
 }
 
-CViewRenderBeams::~CViewRenderBeams( void )
+CViewRenderBeams::~CViewRenderBeams() noexcept
 {
 	ClearBeams();
 }
@@ -3424,7 +3331,7 @@ void CViewRenderBeams::ClipBeam( CBeam * __restrict__ pcbeam, Beam_t * __restric
 //-----------------------------------------------------------------------------
 // Draws a single beam
 //-----------------------------------------------------------------------------
-void CViewRenderBeams::DrawBeam( CBeam* pbeam, const RenderableInstance_t &instance, ITraceFilter *pEntityBeamTraceFilter )
+void CViewRenderBeams::DrawBeam( CBeam* pbeam, const RenderableInstance_t &instance, TraceFilterView pEntityBeamTraceFilter )
 {
 	if ( !r_DrawBeams.GetInt() )
 		return;
@@ -3571,50 +3478,12 @@ static constexpr auto MAX_SHAKES = 32;
 //-----------------------------------------------------------------------------
 // Purpose: Screen fade variables
 //-----------------------------------------------------------------------------
-struct screenfade_t
-{
-	float		Speed;		// How fast to fade (tics / second) (+ fade in, - fade out)
-	float		End;		// When the fading hits maximum
-	float		Reset;		// When to reset to not fading (for fadeout and hold)
-	byte		r, g, b, alpha;	// Fade color
-	int			Flags;		// Fading flags
-
-	DECLARE_SIMPLE_DATADESC();
-};
 
 IMPLEMENT_REFLECT_DATAMAP_SIMPLE( screenfade_t )
 
 //-----------------------------------------------------------------------------
 // Purpose: Screen shake variables
 //-----------------------------------------------------------------------------
-struct screenshake_t 
-{
-	float	endtime;
-	float	duration;
-	float	amplitude;
-	float	frequency;
-	float	nextShake;
-	Vector	offset;
-	float	angle;
-	int		command;
-	Vector  direction; // used only by kSHAKE_DIRECTIONAL
-
-	// there are different types of screenshake -- 
-	// eventually these different types could become
-	// proper classes, but given the existing infrastructure
-	// for transmitting screenshakes, right now it's just 
-	// easier to use an enum and switch.
-	enum ShakeType_t 
-	{
-		kSHAKE_BASIC,  ///< the original screenshake mechanism, a random offset selected every few frames.
-		kSHAKE_DIRECTIONAL,  ///< a pseudo-damped-spring-ish punch to a specific screen space direction.
-	};
-	uint8 nShakeType; // actually a ShakeType_t, packed into eight bits (the datadesc system doesn't like bitfields)
-
-	screenshake_t() : nShakeType(kSHAKE_BASIC) {};  // nothing else is explicitly initialized
-
-	DECLARE_SIMPLE_DATADESC();
-};
 
 IMPLEMENT_REFLECT_DATAMAP_SIMPLE( screenshake_t )
 
@@ -3622,84 +3491,16 @@ void CC_Shake_Stop();
 //-----------------------------------------------------------------------------
 // Purpose: Screen tilt variables
 //-----------------------------------------------------------------------------
-struct screentilt_t 
-{
-	bool	easeInOut;
-	QAngle	angle;
-	float	starttime;
-	float	endtime;
-	float	duration;
-	float	tiltTime;
-	Vector	offset;
-	int		command;
-
-	DECLARE_SIMPLE_DATADESC();
-};
 
 IMPLEMENT_REFLECT_DATAMAP_SIMPLE( screentilt_t )
 
 //-----------------------------------------------------------------------------
 // Purpose: Implements the view effects interface for the client .dll
 //-----------------------------------------------------------------------------
-class CViewEffects : public IViewEffects
-{
-public:
-
-	~CViewEffects()
-	{
-		ClearAllFades();
-	}
-
-	virtual void	Init( void );
-	virtual void	LevelInit( void );
-	virtual void	GetFadeParams( byte *r, byte *g, byte *b, byte *a, bool *blend );
-	virtual void	CalcShake( void );
-	virtual void	ApplyShake( Vector& origin, QAngle& angles, float factor );
-	virtual void	CalcTilt( void );
-	virtual void	ApplyTilt( QAngle& angles, float factor );
-
-	virtual void	Shake( const ScreenShake_t &data );
-	virtual void	Tilt( ScreenTilt_t &data );
-	virtual void	Fade( ScreenFade_t &data );
-	virtual void	ClearPermanentFades( void );
-	virtual void	FadeCalculate( void );
-	virtual void	ClearAllFades( void );
-
-	// Save / Restore
-
-	CUserMessageBinder m_UMCMsgShake;
-	CUserMessageBinder m_UMCMsgFade;
-
-private:
-
-	void ClearAllShakes();
-	screenshake_t *FindLongestShake();
-
-	void ClearAllTilts();
-	screentilt_t *FindLongestTilt();
-
-	// helper subfunctions used inside CalcShake
-	void CalcShake_Basic( screenshake_t * pShake, float * __restrict__ pflRumbleAngle );
-	void CalcShake_Directional( screenshake_t * pShake, float * __restrict__ pflRumbleAngle );
-
-	std::vector< screenfade_t * >	m_FadeList;
-
-	std::vector< screenshake_t * >	m_ShakeList;
-	Vector m_vecShakeAppliedOffset;
-	float m_flShakeAppliedAngle;
-
-	std::vector< screentilt_t * >	m_TiltList;
-	QAngle m_vecTiltAppliedAngle;
-
-	int							m_FadeColorRGBA[4];
-	bool						m_bModulate;
-
-	friend void CC_Shake_Stop();
-};
 
 static CViewEffects g_ViewEffects[ MAX_SPLITSCREEN_PLAYERS ];
 
-IViewEffects *GetViewEffects()
+CViewEffects *GetViewEffects()
 {
 	ASSERT_LOCAL_PLAYER_RESOLVABLE();
 	return &g_ViewEffects[ GET_ACTIVE_SPLITSCREEN_SLOT() ];

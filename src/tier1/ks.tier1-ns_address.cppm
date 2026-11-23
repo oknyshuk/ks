@@ -8,7 +8,6 @@ import std;
 import ks.core.basetypes;
 import ks.core.vprof;
 import ks.platform;
-import ks.simd;
 export import ks.tier1.netadr;
 export import ks.tier1.strtools;
 

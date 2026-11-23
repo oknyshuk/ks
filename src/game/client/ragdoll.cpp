@@ -2,10 +2,7 @@
 // Copyright (c) 1996-2013 Valve Corporation
 
 module;
-#include <math.h>
-#include <string.h>
 #include <stddef.h>
-#include <stdlib.h>
 #include "bone_accessor.h"
 #include "bone_setup.h"
 #include "client_class.h"
@@ -44,7 +41,14 @@ module;
 #include "studio.h"
 module ks.client;
 
+import ks.tier1.closed_set;
+import :gamesystem_kinds;
+import :ragdoll;
+
+
+import :entity_kinds;
 import std;
+import std.compat;
 import ks.core.basetypes;
 import ks.core.dbg;
 import ks.core.vprof;
@@ -55,7 +59,6 @@ import ks.math.transform;
 import ks.math.vector;
 import ks.math.vmatrix;
 import ks.platform;
-import ks.simd;
 import ks.tier1.convar;
 import ks.tier1.iconvar;
 import ks.tier1.createinterface;
@@ -64,16 +67,35 @@ import ks.tier1.interpolatedvar;
 import ks.tier1.reflect_wirevar;
 import ks.tier1.registry;
 import ks.tier1.vector_ops;
-import :props;
-import :baseanimatedtextureproxy;
-import :iinput;
-import :baseentity;
-import :util;
-import :particlemgr;
+import :animating;
+import :brush;
+import :clientmode;
+import :combat_character;
+import :core_types;
+import :cstrike15.gamerules;
+import :cstrike15.hud;
+import :cstrike15.player;
+import :cstrike15.stats;
+import :cstrike15.weapons;
+import :effects;
+import :entity;
+import :entity_core;
+import :entity_handle;
+import :entity_list;
+import :env_lighting;
+import :flex;
+import :game_system;
+import :gamerules;
+import :hud_core;
+import :particles;
+import :player;
+import :reflect_fields;
+import :render;
+import :shared_defs;
+import :vscript_glue;
+import :weapon_info;
 import :precache;
-import :noopanimcontroller;
 import ks.game.shareddefs;
-import :sharedvar;
 import :achievements_and_stats_interface;
 import ks.game.mapentities_shared;
 import ks.core.numeric;
@@ -208,7 +230,7 @@ void CRagdoll::Init(
 #endif
 }
 
-CRagdoll::~CRagdoll( void )
+CRagdoll::~CRagdoll() noexcept
 {
 	for ( int i = 0; i < m_ragdoll.listCount; i++ )
 	{
@@ -443,55 +465,6 @@ CRagdoll *CreateRagdoll(
 //-----------------------------------------------------------------------------
 // Purpose: 
 //-----------------------------------------------------------------------------
-class CServerRagdoll : public CBaseAnimating
-{
-	[[= ks::reflect::NetTable{ .name = "DT_Ragdoll" } ]]
-	static constexpr bool ks_class = true;
-
-public:
-	DECLARE_CLASS( CServerRagdoll, CBaseAnimating );
-	DECLARE_CLIENTCLASS();
-
-	CServerRagdoll( void );
-
-	// Inherited from IClientUnknown
-public:
-	virtual IClientModelRenderable*	GetClientModelRenderable();
-
-	virtual void PostDataUpdate( DataUpdateType_t updateType );
-
-	virtual int InternalDrawModel( int flags, const RenderableInstance_t &instance );
-	virtual CStudioHdr *OnNewModel( void );
-	virtual void	SetupWeights( const matrix3x4_t *pBoneToWorld, int nFlexWeightCount, float *pFlexWeights, float *pFlexDelayedWeights );
-
-	void GetRenderBounds( Vector& theMins, Vector& theMaxs );
-	virtual bool Simulate( void );
-	virtual void AccumulateLayers( IBoneSetup &boneSetup, BoneVector pos[], BoneQuaternion q[], float currentTime );
-	virtual void BuildTransformations( CStudioHdr *pStudioHdr, BoneVector *pos, BoneQuaternion q[], const matrix3x4_t &cameraTransform, int boneMask, CBoneBitList &boneComputed );
-	IPhysicsObject *GetElement( int elementNum );
-	virtual void UpdateOnRemove();
-	virtual float LastBoneChangedTime();
-
-	// Incoming from network
-	[[= ks::reflect::Net{ .varlen = true } ]] Vector		m_ragPos[RAGDOLL_MAX_ELEMENTS];
-	[[= ks::reflect::Net{ .varlen = true } ]] QAngle		m_ragAngles[RAGDOLL_MAX_ELEMENTS];
-
-	CInterpolatedVarArray< Vector, RAGDOLL_MAX_ELEMENTS >	m_iv_ragPos;
-	CInterpolatedVarArray< QAngle, RAGDOLL_MAX_ELEMENTS >	m_iv_ragAngles;
-
-	int			m_elementCount;
-	int			m_boneIndex[RAGDOLL_MAX_ELEMENTS];
-
-private:
-	CServerRagdoll( const CServerRagdoll &src );
-
-	typedef CHandle<CBaseAnimating> CBaseAnimatingHandle;
-	CNetworkVar( CBaseAnimatingHandle, m_hUnragdoll, [[= ks::reflect::Net{} ]] );
-	CNetworkVar( float, m_flBlendWeight, [[= ks::reflect::Net{} ]] );
-	float m_flBlendWeightCurrent;
-	CNetworkVar( int, m_nOverlaySequence, [[= ks::reflect::Net{} ]] );
-	float m_flLastBoneChangeTime;
-};
 
 EXTERN_RECV_TABLE(DT_Ragdoll);
 IMPLEMENT_REFLECT_CLIENTCLASS( CServerRagdoll, DT_Ragdoll, CRagdollProp )
@@ -511,9 +484,9 @@ CServerRagdoll::CServerRagdoll( void ) :
 	m_nOverlaySequence = -1;
 }
 
-void CServerRagdoll::PostDataUpdate( DataUpdateType_t updateType )
+void CServerRagdoll::PostDataUpdate_Impl( DataUpdateType_t updateType )
 {
-	BaseClass::PostDataUpdate( updateType );
+	BaseClass::PostDataUpdate_Impl( updateType );
 
 	m_iv_ragPos.NoteChanged( gpGlobals->curtime, gpGlobals->curtime, true );
 	m_iv_ragAngles.NoteChanged( gpGlobals->curtime, gpGlobals->curtime, true );
@@ -525,14 +498,14 @@ void CServerRagdoll::PostDataUpdate( DataUpdateType_t updateType )
 	}
 }
 
-float CServerRagdoll::LastBoneChangedTime()
+float CServerRagdoll::LastBoneChangedTime_Impl()
 {
 	return m_flLastBoneChangeTime;
 }
 
-int CServerRagdoll::InternalDrawModel( int flags, const RenderableInstance_t &instance )
+int CServerRagdoll::InternalDrawModel_Impl( int flags, const RenderableInstance_t &instance )
 {
-	int ret = BaseClass::InternalDrawModel( flags, instance );
+	int ret = BaseClass::InternalDrawModel_Impl( flags, instance );
 	if ( vcollide_wireframe.GetBool() )
 	{
 		vcollide_t *pCollide = modelinfo->GetVCollide( GetModelIndex() );
@@ -550,9 +523,9 @@ int CServerRagdoll::InternalDrawModel( int flags, const RenderableInstance_t &in
 	return ret;
 }
 
-CStudioHdr *CServerRagdoll::OnNewModel( void )
+CStudioHdr *CServerRagdoll::OnNewModel_Impl( void )
 {
-	CStudioHdr *hdr = BaseClass::OnNewModel();
+	CStudioHdr *hdr = BaseClass::OnNewModel_Impl();
 
 	if ( !m_elementCount )
 	{
@@ -578,22 +551,22 @@ CStudioHdr *CServerRagdoll::OnNewModel( void )
 //-----------------------------------------------------------------------------
 // Should we participate in the model fast path?
 //-----------------------------------------------------------------------------
-IClientModelRenderable*	CServerRagdoll::GetClientModelRenderable()
+IClientModelRenderable*	CServerRagdoll::GetClientModelRenderable_Impl()
 {
 	// FIXME: Once we get modelrender->SetViewTarget working in the model fast
 	// path, we can eliminate the check for eye attachment
 	if ( m_iEyeAttachment > 0 )
 		return nullptr;
 
-	return BaseClass::GetClientModelRenderable();
+	return BaseClass::GetClientModelRenderable_Impl();
 }
 
 //-----------------------------------------------------------------------------
 // Purpose: clear out any face/eye values stored in the material system
 //-----------------------------------------------------------------------------
-void CServerRagdoll::SetupWeights( const matrix3x4_t *pBoneToWorld, int nFlexWeightCount, float *pFlexWeights, float *pFlexDelayedWeights )
+void CServerRagdoll::SetupWeights_Impl( const matrix3x4_t *pBoneToWorld, int nFlexWeightCount, float *pFlexWeights, float *pFlexDelayedWeights )
 {
-	BaseClass::SetupWeights( pBoneToWorld, nFlexWeightCount, pFlexWeights, pFlexDelayedWeights );
+	BaseClass::SetupWeights_Impl( pBoneToWorld, nFlexWeightCount, pFlexWeights, pFlexDelayedWeights );
 
 	CStudioHdr *hdr = GetModelPtr();
 	if ( !hdr )
@@ -622,7 +595,7 @@ void CServerRagdoll::SetupWeights( const matrix3x4_t *pBoneToWorld, int nFlexWei
 	}
 }
 
-void CServerRagdoll::GetRenderBounds( Vector& theMins, Vector& theMaxs )
+void CServerRagdoll::GetRenderBounds_Impl( Vector& theMins, Vector& theMaxs )
 {
 	if( !CollisionProp()->IsBoundsDefinedInEntitySpace() )
 	{
@@ -635,9 +608,9 @@ void CServerRagdoll::GetRenderBounds( Vector& theMins, Vector& theMaxs )
 	}
 }
 
-bool CServerRagdoll::Simulate( void )
+bool CServerRagdoll::Simulate_Impl( void )
 {
-	bool bRet = BaseClass::Simulate();
+	bool bRet = BaseClass::Simulate_Impl();
 
 	// Move blend weight toward target over 0.2 seconds
 	m_flBlendWeightCurrent = Approach( m_flBlendWeight, m_flBlendWeightCurrent, gpGlobals->frametime * 5.0f );
@@ -646,9 +619,9 @@ bool CServerRagdoll::Simulate( void )
 	return bRet;
 }
 
-void CServerRagdoll::AccumulateLayers( IBoneSetup &boneSetup, BoneVector pos[], BoneQuaternion q[], float currentTime )
+void CServerRagdoll::AccumulateLayers_Impl( IBoneSetup &boneSetup, BoneVector pos[], BoneQuaternion q[], float currentTime )
 {
-	BaseClass::AccumulateLayers( boneSetup, pos, q, currentTime );
+	BaseClass::AccumulateLayers_Impl( boneSetup, pos, q, currentTime );
 
 	if ( m_nOverlaySequence >= 0 && m_nOverlaySequence < boneSetup.GetStudioHdr()->GetNumSeq() )
 	{
@@ -660,7 +633,7 @@ void CServerRagdoll::AccumulateLayers( IBoneSetup &boneSetup, BoneVector pos[], 
 	}
 }
 
-void CServerRagdoll::BuildTransformations( CStudioHdr *hdr, BoneVector *pos, BoneQuaternion q[], const matrix3x4_t &cameraTransform, int boneMask, CBoneBitList &boneComputed )
+void CServerRagdoll::BuildTransformations_Impl( CStudioHdr *hdr, BoneVector *pos, BoneQuaternion q[], const matrix3x4_t &cameraTransform, int boneMask, CBoneBitList &boneComputed )
 {
 	if ( !hdr )
 		return;
@@ -746,7 +719,7 @@ IPhysicsObject *CServerRagdoll::GetElement( int elementNum )
 // Purpose: 
 // Output : 	virtual void
 //-----------------------------------------------------------------------------
-void CServerRagdoll::UpdateOnRemove()
+void CServerRagdoll::UpdateOnRemove_Impl()
 {
 	CBaseAnimating *anim = m_hUnragdoll.Get();
 	if ( nullptr != anim && 
@@ -759,122 +732,17 @@ void CServerRagdoll::UpdateOnRemove()
 	}
 
 	// Do last to mimic destrictor order
-	BaseClass::UpdateOnRemove();
+	BaseClass::UpdateOnRemove_Impl();
 }
 
-static int GetHighestBit( int flags )
-{
-	for ( int i = 31; i >= 0; --i )
-	{
-		if ( flags & (1<<i) )
-			return (1<<i);
-	}
 
-	return 0;
-}
-
-static constexpr auto ATTACH_INTERP_TIME = 0.2;
-class CServerRagdollAttached : public CServerRagdoll
-{
-	[[= ks::reflect::NetTable{ .name = "DT_Ragdoll_Attached" } ]]
-	static constexpr bool ks_class = true;
-
-	DECLARE_CLASS( CServerRagdollAttached, CServerRagdoll );
-public:
-	CServerRagdollAttached( void ) 
-	{
-		m_bHasParent = false;
-		m_vecOffset.Init();
-	}
-	DECLARE_CLIENTCLASS();
-	bool SetupBones( matrix3x4a_t *pBoneToWorldOut, int nMaxBones, int boneMask, float currentTime )
-	{
-		if ( GetMoveParent() )
-		{
-			// HACKHACK: Force the attached bone to be set up
-			int index = m_boneIndex[m_ragdollAttachedObjectIndex];
-			int boneFlags = GetModelPtr()->boneFlags(index);
-			if ( !(boneFlags & boneMask) )
-			{
-				// BUGBUG: The attached bone is required and this call is going to skip it, so force it
-				// HACKHACK: Assume the highest bit numbered bone flag is the minimum bone set
-				boneMask |= GetHighestBit( boneFlags );
-			}
-		}
-		return BaseClass::SetupBones( pBoneToWorldOut, nMaxBones, boneMask, currentTime );
-	}
-
-	virtual void BuildTransformations( CStudioHdr *hdr, BoneVector *pos, BoneQuaternion q[], const matrix3x4_t& cameraTransform, int boneMask, CBoneBitList &boneComputed )
-	{
-		CVProfScope _( "CServerRagdollAttached::SetupBones", 0, VPROF_BUDGETGROUP_CLIENT_ANIMATION, false, BUDGETFLAG_OTHER );
-
-		if ( !hdr )
-			return;
-
-		float frac = RemapVal( gpGlobals->curtime, m_parentTime, m_parentTime+ATTACH_INTERP_TIME, 0, 1 );
-		frac = clamp( frac, 0, 1 );
-		// interpolate offset over some time
-		Vector offset = m_vecOffset * (1-frac);
-
-		CBaseAnimating *parent = static_cast< CBaseAnimating* >( GetMoveParent() );
-		Vector worldOrigin;
-		worldOrigin.Init();
-
-		if ( parent )
-		{
-			contract_assert( parent != this );
-			parent->SetupBones( nullptr, -1, BONE_USED_BY_ANYTHING, gpGlobals->curtime );
-
-			matrix3x4_t boneToWorld;
-			parent->GetCachedBoneMatrix( m_boneIndexAttached, boneToWorld );
-			VectorTransform( m_attachmentPointBoneSpace, boneToWorld, worldOrigin );
-		}
-		BaseClass::BuildTransformations( hdr, pos, q, cameraTransform, boneMask, boneComputed );
-
-		if ( parent )
-		{
-			int index = m_boneIndex[m_ragdollAttachedObjectIndex];
-			const matrix3x4_t &matrix = GetBone( index );
-			Vector ragOrigin;
-			VectorTransform( m_attachmentPointRagdollSpace, matrix, ragOrigin );
-			offset = worldOrigin - ragOrigin;
-			// fixes culling
-			SetAbsOrigin( worldOrigin );
-			m_vecOffset = offset;
-		}
-
-		for ( int i = 0; i < hdr->numbones(); i++ )
-		{
-			if ( !( hdr->boneFlags( i ) & boneMask ) )
-				continue;
-
-			Vector pos;
-			matrix3x4_t &matrix = GetBoneForWrite( i );
-			MatrixGetColumn( matrix, 3, pos );
-			pos += offset;
-			MatrixSetColumn( pos, 3, matrix );
-		}
-	}
-	void OnDataChanged( DataUpdateType_t updateType );
-	virtual float LastBoneChangedTime() { return std::numeric_limits<float>::max(); }
-
-	[[= ks::reflect::Net{} ]] Vector		m_attachmentPointBoneSpace;
-	Vector		m_vecOffset;
-	[[= ks::reflect::Net{} ]] Vector		m_attachmentPointRagdollSpace;
-	[[= ks::reflect::Net{} ]] int			m_ragdollAttachedObjectIndex;
-	[[= ks::reflect::Net{} ]] int			m_boneIndexAttached;
-	float		m_parentTime;
-	bool		m_bHasParent;
-private:
-	CServerRagdollAttached( const CServerRagdollAttached & );
-};
 
 EXTERN_RECV_TABLE(DT_Ragdoll_Attached);
 IMPLEMENT_REFLECT_CLIENTCLASS( CServerRagdollAttached, DT_Ragdoll_Attached, CRagdollPropAttached )
 
-void CServerRagdollAttached::OnDataChanged( DataUpdateType_t updateType )
+void CServerRagdollAttached::OnDataChanged_Impl( DataUpdateType_t updateType )
 {
-	BaseClass::OnDataChanged( updateType );
+	BaseClass::OnDataChanged_Impl( updateType );
 
 	bool bParentNow = GetMoveParent() ? true : false;
 	if ( m_bHasParent != bParentNow )
@@ -953,26 +821,6 @@ class CBaseEntity;
 
 using namespace ::ks::reflect;
 
-class CRagdollManager : public CBaseEntity
-{
-	[[= ks::reflect::NetTable{ .name = "DT_RagdollManager", .base = false } ]]
-	static constexpr bool ks_class = true;
-
-public:
-	DECLARE_CLASS( CRagdollManager, CBaseEntity );
-	DECLARE_CLIENTCLASS();
-
-	CRagdollManager();
-
-// CBaseEntity overrides.
-public:
-
-	virtual void	OnDataChanged( DataUpdateType_t updateType );
-
-public:
-
-	[[= ks::reflect::Net{} ]] int		m_iCurrentMaxRagdollCount;
-};
 
 IMPLEMENT_REFLECT_CLIENTCLASS( CRagdollManager, DT_RagdollManager, CRagdollManager )
 
@@ -988,9 +836,9 @@ CRagdollManager::CRagdollManager()
 // Purpose: 
 // Input  : updateType - 
 //-----------------------------------------------------------------------------
-void CRagdollManager::OnDataChanged( DataUpdateType_t updateType )
+void CRagdollManager::OnDataChanged_Impl( DataUpdateType_t updateType )
 {
-	BaseClass::OnDataChanged( updateType );
+	BaseClass::OnDataChanged_Impl( updateType );
 
 	s_RagdollLRU.SetMaxRagdollCount( m_iCurrentMaxRagdollCount );
 }
@@ -1707,7 +1555,7 @@ ConVar g_debug_ragdoll_removal(side_registry(), "g_debug_ragdoll_removal", "0", 
 
 CRagdollLRURetirement s_RagdollLRU( "CRagdollLRURetirement" );
 
-void CRagdollLRURetirement::LevelInitPreEntity( void )
+void CRagdollLRURetirement::LevelInitPreEntity_Impl( void )
 {
 	m_iMaxRagdolls = -1;
 	m_LRUImportantRagdolls.clear();
@@ -1765,7 +1613,7 @@ bool ShouldRemoveThisRagdoll( CBaseAnimating *pRagdoll )
 // one for everything else.
 //-----------------------------------------------------------------------------
 
-void CRagdollLRURetirement::Update( float frametime ) // Non-episodic version
+void CRagdollLRURetirement::Update_Impl( float frametime ) // Non-episodic version
 {
 	CVProfScope _( "CRagdollLRURetirement::Update", 1, VPROF_BUDGETGROUP_OTHER_UNACCOUNTED, false, 0 );
 	int iMaxRagdollCount = m_iMaxRagdolls;
@@ -1915,7 +1763,7 @@ static constexpr auto DEFAULT_FADEIN_LENGTH = 1.0f;
 
 CEntityDissolve *DissolveEffect( CBaseAnimating *pTarget, float flTime )
 {
-	CEntityDissolve *pDissolve = new CEntityDissolve;
+	CEntityDissolve *pDissolve = NewEntity< CEntityDissolve >(  );
 
 	if ( pDissolve->InitializeAsClientEntity( "sprites/blueglow1.vmt", false ) == false )
 	{
@@ -1952,7 +1800,7 @@ CEntityDissolve *DissolveEffect( CBaseAnimating *pTarget, float flTime )
 
 CEntityFlame *FireEffect( CBaseAnimating *pTarget, CBaseEntity *pServerFire, float *flScaleEnd, float *flTimeStart, float *flTimeEnd )
 {
-	CEntityFlame *pFire = new CEntityFlame;
+	CEntityFlame *pFire = NewEntity< CEntityFlame >(  );
 
 	if ( pFire->InitializeAsClientEntity( nullptr, false ) == false )
 	{
@@ -1987,8 +1835,8 @@ void CBaseAnimating::IgniteRagdoll( CBaseAnimating *pSource )
 	
 	if ( pChild )
 	{
-		CEntityFlame *pFireChild = dynamic_cast<CEntityFlame *>( pChild );
-		CClientRagdoll *pRagdoll = dynamic_cast< CClientRagdoll * > ( this );
+		CEntityFlame *pFireChild = entity_cast<CEntityFlame>( pChild );
+		CClientRagdoll *pRagdoll = entity_cast<CClientRagdoll>( this );
 
 		if ( pFireChild )
 		{
@@ -2003,11 +1851,11 @@ void CBaseAnimating::TransferDissolveFrom( CBaseAnimating *pSource )
 	
 	if ( pChild )
 	{
-		CEntityDissolve *pDissolveChild = dynamic_cast<CEntityDissolve *>( pChild );
+		CEntityDissolve *pDissolveChild = entity_cast<CEntityDissolve>( pChild );
 
 		if ( pDissolveChild )
 		{
-			CClientRagdoll *pRagdoll = dynamic_cast< CClientRagdoll * > ( this );
+			CClientRagdoll *pRagdoll = entity_cast<CClientRagdoll>( this );
 
 			if ( pRagdoll )
 			{
@@ -2058,7 +1906,7 @@ CRecipientFilter::CRecipientFilter()
 	Reset();
 }
 
-CRecipientFilter::~CRecipientFilter()
+CRecipientFilter::~CRecipientFilter() noexcept
 {
 }
 
@@ -2095,24 +1943,6 @@ void CRecipientFilter::Reset( void )
 void CRecipientFilter::MakeReliable( void )
 {
 	m_bReliable = true;
-}
-
-bool CRecipientFilter::IsReliable( void ) const
-{
-	return m_bReliable;
-}
-
-int CRecipientFilter::GetRecipientCount( void ) const
-{
-	return std::ssize( m_Recipients );
-}
-
-int	CRecipientFilter::GetRecipientIndex( int slot ) const
-{
-	if ( slot < 0 || slot >= GetRecipientCount() )
-		return -1;
-
-	return m_Recipients[ slot ];
 }
 
 void CRecipientFilter::AddAllPlayers( void )
@@ -2490,7 +2320,17 @@ extern IRenderToRTHelper *g_pRenderToRTHelper;
 // Singleton
 //-----------------------------------------------------------------------------
 static CRenderToRTHelper s_RenderToRTHelper;
-static InterfaceReg s_Reg_CRenderToRTHelper_IRenderToRTHelper( side_registry(), []() -> void * { return static_cast<IRenderToRTHelper *>( &s_RenderToRTHelper ); }, RENDER_TO_RT_HELPER_INTERFACE_VERSION );;
+static IRenderToRTHelper s_RenderToRTHelperHandle;
+IRenderToRTHelper *g_pRenderToRTHelper = &s_RenderToRTHelperHandle;
+
+extern "C++" {
+bool IRenderToRTHelper::Init() { return s_RenderToRTHelper.Init(); }
+void IRenderToRTHelper::Shutdown() { s_RenderToRTHelper.Shutdown(); }
+RenderToRTData_t *IRenderToRTHelper::CreateRenderToRTData( IRenderToRTHelperObject *pObject, IVTFTexture *pResultVTF ) { return s_RenderToRTHelper.CreateRenderToRTData( pObject, pResultVTF ); }
+void IRenderToRTHelper::StartRenderToRT( RenderToRTData_t *d ) { s_RenderToRTHelper.StartRenderToRT( d ); }
+void IRenderToRTHelper::DestroyRenderToRTData( RenderToRTData_t *d ) { s_RenderToRTHelper.DestroyRenderToRTData( d ); }
+bool IRenderToRTHelper::Process() { return s_RenderToRTHelper.Process(); }
+}
 
 CRenderToRTHelper::CRenderToRTHelper()
 	: m_pCurrentObjectToRender( nullptr )
@@ -2499,7 +2339,7 @@ CRenderToRTHelper::CRenderToRTHelper()
 {
 }
 
-CRenderToRTHelper::~CRenderToRTHelper()
+CRenderToRTHelper::~CRenderToRTHelper() noexcept
 {
 }
 
@@ -3016,7 +2856,7 @@ using namespace ::ks::reflect;
 //int		g_sModelXmasBulb;	// holds the sprite index for splattered blood
 
 //Precache the rope shadowdepth material
-PRECACHE_REGISTER_BEGIN( GLOBAL, PrecacheRopes )
+PRECACHE_REGISTER_BEGIN( CLIENTGLOBAL, PrecacheRopes )
 	PRECACHE( MATERIAL, "cable/rope_shadowdepth" )
 	//PRECACHE_INDEX( MODEL, "effects/christmas_bulb.vmt", g_sModelXmasBulb )
 PRECACHE_REGISTER_END()
@@ -3101,57 +2941,10 @@ g_RopeDelayedEffects;
 //
 // Rope mananger.
 //
-class CRopeManager : public IRopeManager
-{
-public:
-
-	CRopeManager();
-	~CRopeManager();
-
-	void ResetRenderCache( void );
-	void AddToRenderCache( CRopeKeyframe *pRope );
-	void DrawRenderCache( IMatRenderContext *pRenderContext, bool bShadowDepth );
-
-	void SetHolidayLightMode( bool bHoliday ) { m_bDrawHolidayLights = bHoliday; }
-	bool IsHolidayLightMode( void );
-	int GetHolidayLightStyle( void );
-	
-	enum { MAX_ROPE_RENDERCACHE	= 128 };
-
-	void RemoveRopeFromQueuedRenderCaches( CRopeKeyframe *pRope );
-	
-private:
-	struct RopeRenderData_t
-	{
-		IMaterial			*m_pSolidMaterial;
-		int					m_nCacheCount;
-		CRopeKeyframe		*m_aCache[MAX_ROPE_RENDERCACHE];
-	};
-
-	struct RopeQueuedRenderCache_t
-	{
-		RopeRenderData_t *pCaches;
-		int iCacheCount;
-		std::recursive_mutex *m_pRopeDataMutex;
-		RopeQueuedRenderCache_t( void ) : pCaches(nullptr), iCacheCount(0) { };
-	};
-
-	void DrawRenderCache_NonQueued( bool bShadowDepth, RopeRenderData_t *pRenderCache, int nRenderCacheCount, const Vector &vCurrentViewForward, const Vector &vCurrentViewOrigin, CRopeKeyframe::BuildRopeQueuedData_t *pBuildRopeQueuedData, std::recursive_mutex *pRopeDataMutex );
-
-	std::vector< RopeRenderData_t >	m_aRenderCache;
-	
-	//in queued material system mode we need to store off data for later use.
-	IMaterial* m_pDepthWriteMaterial;
-	std::deque<RopeQueuedRenderCache_t> m_RopeQueuedRenderCaches;	
-	std::recursive_mutex		m_RopeQueuedRenderCaches_Mutex; //mutex just for changing m_RopeQueuedRenderCaches
-	bool m_bDrawHolidayLights;
-	bool m_bHolidayInitialized;
-	int m_nHolidayLightsStyle;
-};
 
 static CRopeManager s_RopeManager;
 
-IRopeManager *RopeManager()
+CRopeManager *RopeManager()
 {
 	return &s_RopeManager;
 }
@@ -3170,7 +2963,7 @@ CRopeManager::CRopeManager()
 //-----------------------------------------------------------------------------
 // Purpose:
 //-----------------------------------------------------------------------------
-CRopeManager::~CRopeManager()
+CRopeManager::~CRopeManager() noexcept
 {
 	m_aRenderCache.clear(); m_aRenderCache.shrink_to_fit();
 }
@@ -3899,7 +3692,7 @@ CRopeKeyframe::CRopeKeyframe()
 	g_Ropes.push_back( this );
 }
 
-CRopeKeyframe::~CRopeKeyframe()
+CRopeKeyframe::~CRopeKeyframe() noexcept
 {
 	s_RopeManager.RemoveRopeFromQueuedRenderCaches( this );	
 	ks::erase_first( g_Ropes, this );
@@ -3917,7 +3710,7 @@ CRopeKeyframe* CRopeKeyframe::Create(
 	rope_type ropeType
 	)
 {
-	CRopeKeyframe *pRope = new CRopeKeyframe;
+	CRopeKeyframe *pRope = NewEntity< CRopeKeyframe >(  );
 
 	pRope->InitializeAsClientEntity( nullptr, false );
 	
@@ -4104,9 +3897,9 @@ void CRopeKeyframe::ShakeRope( const Vector &vCenter, float flRadius, float flMa
 	}
 }
 
-void CRopeKeyframe::OnDataChanged( DataUpdateType_t updateType )
+void CRopeKeyframe::OnDataChanged_Impl( DataUpdateType_t updateType )
 {
-	BaseClass::OnDataChanged( updateType );
+	BaseClass::OnDataChanged_Impl( updateType );
 
 	m_bNewDataThisFrame = true;
 	SetNextClientThink( CLIENT_THINK_ALWAYS );
@@ -4215,7 +4008,7 @@ void CRopeKeyframe::ConstrainNodesBetweenEndpoints( void )
 	}
 }
 
-void CRopeKeyframe::ClientThink()
+void CRopeKeyframe::ClientThink_Impl()
 {
 	// Only recalculate the endpoint attachments once per frame.
 	m_bEndPointAttachmentPositionsDirty = true;
@@ -4271,7 +4064,7 @@ void CRopeKeyframe::ClientThink()
 	UpdateBBox();
 }
 
-int CRopeKeyframe::DrawModel( int flags, const RenderableInstance_t &instance )
+int CRopeKeyframe::DrawModel_Impl( int flags, const RenderableInstance_t &instance )
 {
 	CVProfScope _( "CRopeKeyframe::DrawModel", 0, VPROF_BUDGETGROUP_ROPES, false, BUDGETFLAG_OTHER );
 	if( !InitRopePhysics() )
@@ -4300,7 +4093,7 @@ int CRopeKeyframe::DrawModel( int flags, const RenderableInstance_t &instance )
 	return 1;
 }
 
-bool CRopeKeyframe::ShouldDraw()
+bool CRopeKeyframe::ShouldDraw_Impl()
 {
 	if( !r_ropetranslucent.GetBool() ) 
 		return false;
@@ -4323,12 +4116,12 @@ bool CRopeKeyframe::ShouldDraw()
 	return true;
 }
 
-const Vector& CRopeKeyframe::WorldSpaceCenter( ) const
+const Vector& CRopeKeyframe::WorldSpaceCenter_Impl( ) const
 {
 	return GetAbsOrigin();
 }
 
-bool CRopeKeyframe::GetAttachment( int number, matrix3x4_t &matrix )
+bool CRopeKeyframe::GetAttachment_Impl( int number, matrix3x4_t &matrix )
 {
 	int nNodes = m_RopePhysics.NumNodes();
 	if ( (number != ROPE_ATTACHMENT_START_POINT && number != ROPE_ATTACHMENT_END_POINT) || nNodes < 2 )
@@ -4351,7 +4144,7 @@ bool CRopeKeyframe::GetAttachment( int number, matrix3x4_t &matrix )
 	return true;
 }
 
-bool CRopeKeyframe::GetAttachment( int number, Vector &origin )
+bool CRopeKeyframe::GetAttachment_Impl( int number, Vector &origin )
 {
 	int nNodes = m_RopePhysics.NumNodes();
 	if ( (number != ROPE_ATTACHMENT_START_POINT && number != ROPE_ATTACHMENT_END_POINT) || nNodes < 2 )
@@ -4369,13 +4162,13 @@ bool CRopeKeyframe::GetAttachment( int number, Vector &origin )
 	return true;
 }
 
-bool CRopeKeyframe::GetAttachmentVelocity( int number, Vector &originVel, Quaternion &angleVel )
+bool CRopeKeyframe::GetAttachmentVelocity_Impl( int number, Vector &originVel, Quaternion &angleVel )
 {
 	contract_assert( 0 );
 	return false;
 }
 
-bool CRopeKeyframe::GetAttachment( int number, Vector &origin, QAngle &angles )
+bool CRopeKeyframe::GetAttachment_Impl( int number, Vector &origin, QAngle &angles )
 {
 	int nNodes = m_RopePhysics.NumNodes();
 	if ( (number == ROPE_ATTACHMENT_START_POINT || number == ROPE_ATTACHMENT_END_POINT) && nNodes >= 2 )
@@ -4738,12 +4531,12 @@ void CRopeKeyframe::CalcLightValues()
 // Input   :
 // Output  :
 //------------------------------------------------------------------------------
-void CRopeKeyframe::ReceiveMessage( int classID, bf_read &msg )
+void CRopeKeyframe::ReceiveMessage_Impl( int classID, bf_read &msg )
 {
 	if ( classID != GetClientClass()->m_ClassID )
 	{
 		// message is for subclass
-		BaseClass::ReceiveMessage( classID, msg );
+		BaseClass::ReceiveMessage_Impl( classID, msg );
 		return;
 	}
 
@@ -5639,7 +5432,7 @@ CSceneEntity::CSceneEntity( void )
 	m_bClientOnly = false;
 }
 
-CSceneEntity::~CSceneEntity( void )
+CSceneEntity::~CSceneEntity() noexcept
 {
 	UnloadScene();
 }
@@ -5891,9 +5684,9 @@ void CSceneEntity::SetupClientOnlyScene( const char *pszFilename, CBaseFlex *pOw
 	}
 }
 
-void CSceneEntity::PostDataUpdate( DataUpdateType_t updateType )
+void CSceneEntity::PostDataUpdate_Impl( DataUpdateType_t updateType )
 {
-	BaseClass::PostDataUpdate( updateType );
+	BaseClass::PostDataUpdate_Impl( updateType );
 
 	char const *str = GetSceneFileName();
 	char szFilename[MAX_PATH];
@@ -5978,9 +5771,9 @@ void CSceneEntity::PostDataUpdate( DataUpdateType_t updateType )
 	}
 }
 
-void CSceneEntity::PreDataUpdate( DataUpdateType_t updateType )
+void CSceneEntity::PreDataUpdate_Impl( DataUpdateType_t updateType )
 {
-	BaseClass::PreDataUpdate( updateType );
+	BaseClass::PreDataUpdate_Impl( updateType );
 
 	m_bWasPlaying = m_bIsPlayingBack;
 }
@@ -6282,7 +6075,7 @@ void CSceneEntity::EndEvent( float currenttime, CChoreoScene *scene, CChoreoEven
 //-----------------------------------------------------------------------------
 // Binary compiled VCDs get their strings from a pool
 //-----------------------------------------------------------------------------
-class CChoreoStringPool : public IChoreoStringPool
+class CChoreoStringPool
 {
 public:
 	short FindOrAddString( const char *pString )
@@ -6331,7 +6124,8 @@ CChoreoScene *CSceneEntity::LoadScene( const char *filename )
 	{
 		pScene = new CChoreoScene( this );
 		ks::byte_reader buf( pBuffer, bufsize );
-		if ( !pScene->RestoreFromBinaryBuffer( buf, loadfile, &g_ChoreoStringPool ) )
+		IChoreoStringPool pool( g_ChoreoStringPool );
+		if ( !pScene->RestoreFromBinaryBuffer( buf, loadfile, &pool ) )
 		{
 			Warning( "Unable to restore binary scene '%s'\n", loadfile );
 			delete pScene;
@@ -6551,7 +6345,7 @@ void CSceneEntity::DoThink( float frametime )
 	m_flCurrentTime += gpGlobals->frametime;
 }
 
-void CSceneEntity::ClientThink()
+void CSceneEntity::ClientThink_Impl()
 {
 	DoThink( gpGlobals->frametime );
 }
@@ -6746,7 +6540,7 @@ m_pExpHdr( nullptr )
 {
 }
 
-CSceneEventInfo::~CSceneEventInfo()
+CSceneEventInfo::~CSceneEventInfo() noexcept
 {
 }
 
@@ -6788,77 +6582,7 @@ void Scene_Printf( const char *pFormat, ... )
 // Purpose: 
 // Output : const char
 //-----------------------------------------------------------------------------
-const char *CSceneTokenProcessor::CurrentToken( void )
-{
-	return m_szToken;
-}
-
-//-----------------------------------------------------------------------------
-// Purpose: 
-// Input  : crossline - 
-// Output : Returns true on success, false on failure.
-//-----------------------------------------------------------------------------
-bool CSceneTokenProcessor::GetToken( bool crossline )
-{
-	// NOTE: crossline is ignored here, may need to implement if needed
-	m_pBuffer = engine->ParseFile( m_pBuffer, m_szToken, sizeof( m_szToken ) );
-	if ( 0 <= (int)std::strlen( m_szToken ) )
-		return true;
-	return false;
-}
-
-//-----------------------------------------------------------------------------
-// Purpose: 
-// Output : Returns true on success, false on failure.
-//-----------------------------------------------------------------------------
-bool CSceneTokenProcessor::TokenAvailable( void )
-{
-	char const *search_p = m_pBuffer;
-
-	while ( *search_p <= 32)
-	{
-		if (*search_p == '\n')
-			return false;
-		search_p++;
-		if ( !*search_p )
-			return false;
-
-	}
-
-	if (*search_p == ';' || *search_p == '#' ||		 // semicolon and # is comment field
-		(*search_p == '/' && *((search_p)+1) == '/')) // also make // a comment field
-		return false;
-
-	return true;
-}
-
-//-----------------------------------------------------------------------------
-// Purpose: 
-// Input  : *fmt - 
-//			... - 
-//-----------------------------------------------------------------------------
-void CSceneTokenProcessor::Error( const char *fmt, ... )
-{
-	char string[ 2048 ];
-	std::va_list argptr;
-	__builtin_va_start( argptr, fmt );
-	V_vsnprintf( string, sizeof(string), fmt, argptr );
-	__builtin_va_end( argptr );
-
-	Warning( "%s", string );
-	contract_assert( 0 );
-}
-
-//-----------------------------------------------------------------------------
-// Purpose: 
-// Input  : *buffer - 
-//-----------------------------------------------------------------------------
-void CSceneTokenProcessor::SetBuffer( char *buffer )
-{
-	m_pBuffer = buffer;
-}
-
-CSceneTokenProcessor g_TokenProcessor;
+ISceneTokenProcessor g_TokenProcessor( []( const char *data, char *token, int maxLen ) -> const char * { return engine->ParseFile( data, token, maxLen ); } );
 
 class CAnimationLayer;
 
@@ -6992,26 +6716,6 @@ using namespace ::ks::reflect;
 //------------------------------------------------------------------------------
 // Purpose : Shadow control entity
 //------------------------------------------------------------------------------
-class CShadowControl : public CBaseEntity
-{
-	[[= ks::reflect::NetTable{ .name = "DT_ShadowControl" } ]]
-	static constexpr bool ks_class = true;
-
-public:
-	DECLARE_CLASS( CShadowControl, CBaseEntity );
-
-	DECLARE_CLIENTCLASS();
-
-	void OnDataChanged(DataUpdateType_t updateType);
-	bool ShouldDraw();
-
-private:
-	[[= ks::reflect::Net{} ]] Vector m_shadowDirection;
-	[[= ks::reflect::Net{} ]] [[= ks::reflect::Proxy<RecvProxy_Int32ToColor32, ks::reflect::WireSide::Recv>{} ]] color32 m_shadowColor;
-	[[= ks::reflect::Net{} ]] float m_flShadowMaxDist;
-	[[= ks::reflect::Net{} ]] bool m_bDisableShadows;
-	[[= ks::reflect::Net{} ]] bool m_bEnableLocalLightShadows;
-};
 
 IMPLEMENT_REFLECT_CLIENTCLASS( CShadowControl, DT_ShadowControl, CShadowControl )
 
@@ -7020,7 +6724,7 @@ IMPLEMENT_REFLECT_CLIENTCLASS( CShadowControl, DT_ShadowControl, CShadowControl 
 // Input   :
 // Output  :
 //------------------------------------------------------------------------------
-void CShadowControl::OnDataChanged(DataUpdateType_t updateType)
+void CShadowControl::OnDataChanged_Impl(DataUpdateType_t updateType)
 {
 	// Set the color, direction, distance...
 	g_pClientShadowMgr->SetShadowDirection( m_shadowDirection );
@@ -7033,7 +6737,7 @@ void CShadowControl::OnDataChanged(DataUpdateType_t updateType)
 //------------------------------------------------------------------------------
 // We don't draw...
 //------------------------------------------------------------------------------
-bool CShadowControl::ShouldDraw()
+bool CShadowControl::ShouldDraw_Impl()
 {
 	return false;
 }
@@ -7252,23 +6956,23 @@ CSlideshowDisplay::CSlideshowDisplay()
 	g_SlideshowDisplays.push_back( this );
 }
 
-CSlideshowDisplay::~CSlideshowDisplay()
+CSlideshowDisplay::~CSlideshowDisplay() noexcept
 {
 	ks::erase_first( g_SlideshowDisplays, this );
 }
 
-void CSlideshowDisplay::Spawn( void )
+void CSlideshowDisplay::Spawn_Impl( void )
 {
-	BaseClass::Spawn();
+	BaseClass::Spawn_Impl();
 
 	m_NextSlideTime = 0;
 
 	SetNextClientThink( CLIENT_THINK_ALWAYS );
 }
 
-void CSlideshowDisplay::OnDataChanged( DataUpdateType_t updateType )
+void CSlideshowDisplay::OnDataChanged_Impl( DataUpdateType_t updateType )
 {
-	BaseClass::OnDataChanged( updateType );
+	BaseClass::OnDataChanged_Impl( updateType );
 
 	if ( updateType == DATA_UPDATE_CREATED )
 	{
@@ -7297,9 +7001,9 @@ int CSlideshowDisplay::NumMaterials( void )
 	return std::ssize( m_SlideMaterialLists[ 0 ]->iSlideMaterials );
 }
 
-void CSlideshowDisplay::ClientThink( void )
+void CSlideshowDisplay::ClientThink_Impl( void )
 {
-	BaseClass::ClientThink();
+	BaseClass::ClientThink_Impl();
 
 	if ( !m_bEnabled )
 		return;
@@ -7507,3 +7211,9 @@ void CSlideshowDisplay::BuildSlideShowImagesList( void )
 
 	g_pFullFileSystem->FindClose( matHandle );
 }
+
+CRagdollLRURetirement::CRagdollLRURetirement( char const *name ) : CAutoGameSystemPerFrame( name )
+{
+	m_kind = GameSystemKindIds::kind_of< CRagdollLRURetirement >;
+}
+

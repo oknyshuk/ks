@@ -1,6 +1,7 @@
 // SPDX-License-Identifier: LicenseRef-Valve-Source-1-SDK
 // Copyright (c) 1996-2005 Valve Corporation
 
+import std.compat;
 import ks.core.basetypes;
 import ks.core.dbg;
 import ks.core.scratcharena;
@@ -10,7 +11,6 @@ import ks.math.mathlib;
 import ks.math.ssemath;
 import ks.math.vector;
 import ks.platform;
-import ks.simd;
 import ks.tier1.convar;
 import ks.tier1.interfaces;
 import ks.tier1.strtools;
@@ -214,8 +214,8 @@ void CollisionBSPData_LinkPhysics( void )
 	//
 	if( !physprops )
 	{
-		physprops = ( IPhysicsSurfaceProps* )g_AppSystemFactory( VPHYSICS_SURFACEPROPS_INTERFACE_VERSION, nullptr );
-		physcollision = ( IPhysicsCollision* )g_AppSystemFactory( VPHYSICS_COLLISION_INTERFACE_VERSION, nullptr );
+		physprops = &IPhysicsSurfaceProps::GetInstance();
+		physcollision = g_pPhysicsCollision;
 
 		if ( !physprops || !physcollision )
 		{

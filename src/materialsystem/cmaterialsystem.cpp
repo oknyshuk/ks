@@ -2,6 +2,7 @@
 // Copyright (c) Valve Corporation
 
 import std;
+import std.compat;
 
 
 
@@ -23,7 +24,6 @@ import ks.math.mathlib;
 import ks.math.vector;
 import ks.math.vector4d;
 import ks.platform;
-import ks.simd;
 import ks.tier1.convar;
 import ks.tier1.cvar;
 import ks.tier1.filename_table;
@@ -109,11 +109,10 @@ void Register_LOG_MaterialSystemConsole_Tags()
 LoggingSystem_AddTagToCurrentChannel( "Console" );
 };
 
-IMaterialInternal *g_pErrorMaterial = nullptr;
+IMaterial *g_pErrorMaterial = nullptr;
 
-CreateInterfaceFn g_fnMatSystemConnectCreateInterface = nullptr;  
 
-thread_local IMatRenderContextInternal * CMaterialSystem::m_pRenderContext;
+thread_local IMatRenderContext * CMaterialSystem::m_pRenderContext;
 
 //#define PERF_TESTING 1
 
@@ -131,18 +130,243 @@ constexpr auto MATERIAL_MAX_TREE_DEPTH = 256;
 
 CMaterialSystem g_MaterialSystem;
 
-// IMaterialSystem and IMaterialSystemInternal are stateless facades whose members, defined below,
-// forward to g_MaterialSystem.
-static IMaterialSystemInternal s_MaterialSystemFacade;
-static CMaterialSystem &MaterialSystemImpl() { return g_MaterialSystem; }
-#include "facade/imaterialsystem.inl"
-#include "facade/imaterialsysteminternal.inl"
 
-static InterfaceReg s_Reg_CMaterialSystem_IMaterialSystem( []() -> void * { return static_cast<IMaterialSystem *>( &s_MaterialSystemFacade ); }, MATERIAL_SYSTEM_INTERFACE_VERSION );;
+// Every IMaterialSystem object is the base of g_MaterialSystem, so these downcasts are valid.
+static CMaterialSystem &Self( IMaterialSystem *p ) { return static_cast<CMaterialSystem &>( *p ); }
+static const CMaterialSystem &Self( const IMaterialSystem *p ) { return static_cast<const CMaterialSystem &>( *p ); }
 
-// Expose this to the external shader DLLs
+void IMaterialSystem::GetBackBufferDimensions( int & a1, int & a2 )	const
+{ (g_pShaderDevice)->GetBackBufferDimensions( a1, a2 ); }
+
+ImageFormat IMaterialSystem::GetBackBufferFormat()	const
+{ return (g_pShaderDevice)->GetBackBufferFormat(); }
+
+const AspectRatioInfo_t & IMaterialSystem::GetAspectRatioInfo()	const
+{ return (g_pShaderAPI)->GetAspectRatioInfo(); }
+
+const char *							IMaterialSystem::GetForcedTextureLoadPathID()
+{
+	auto &self = Self( this ); return self.m_pForcedTextureLoadPathID; }
+
+MaterialHandle_t IMaterialSystem::FirstMaterial()	const
+{
+	auto &self = Self( this ); return (&self.m_MaterialDict)->FirstMaterial(); }
+
+MaterialHandle_t IMaterialSystem::NextMaterial( MaterialHandle_t a1 )	const
+{
+	auto &self = Self( this ); return (&self.m_MaterialDict)->NextMaterial( a1 ); }
+
+MaterialHandle_t IMaterialSystem::InvalidMaterial()	const
+{
+	auto &self = Self( this ); return (&self.m_MaterialDict)->InvalidMaterial(); }
+
+IMaterial * IMaterialSystem::GetMaterial( MaterialHandle_t a1 )	const
+{
+	auto &self = Self( this ); return (&self.m_MaterialDict)->GetMaterial( a1 ); }
+
+int IMaterialSystem::GetNumMaterials()	const
+{
+	auto &self = Self( this ); return (&self.m_MaterialDict)->GetNumMaterials(); }
+
+void IMaterialSystem::AddMaterialToMaterialList( IMaterial * a1 )
+{
+	auto &self = Self( this ); (&self.m_MaterialDict)->AddMaterialToMaterialList( a1 ); }
+
+void IMaterialSystem::RemoveMaterial( IMaterial * a1 )
+{
+	auto &self = Self( this ); (&self.m_MaterialDict)->RemoveMaterial( a1 ); }
+
+void IMaterialSystem::RemoveMaterialSubRect( IMaterial * a1 )
+{
+	auto &self = Self( this ); (&self.m_MaterialDict)->RemoveMaterialSubRect( a1 ); }
+
+bool IMaterialSystem::OnSetFlexMesh( IMesh * a1, IMesh * a2, int a3 )
+{
+	auto &self = Self( this ); return (self.GetRenderContextInternal())->OnSetFlexMesh( a1, a2, a3 ); }
+
+bool IMaterialSystem::OnSetColorMesh( IMesh * a1, IMesh * a2, int a3 )
+{
+	auto &self = Self( this ); return (self.GetRenderContextInternal())->OnSetColorMesh( a1, a2, a3 ); }
+
+bool IMaterialSystem::OnSetPrimitiveType( IMesh * a1, MaterialPrimitiveType_t a2 )
+{
+	auto &self = Self( this ); return (self.GetRenderContextInternal())->OnSetPrimitiveType( a1, a2 ); }
+
+void IMaterialSystem::SyncMatrices()
+{
+	auto &self = Self( this ); (self.GetRenderContextInternal())->SyncMatrices(); }
+
+void IMaterialSystem::SyncMatrix( MaterialMatrixMode_t a1 )
+{
+	auto &self = Self( this ); (self.GetRenderContextInternal())->SyncMatrix( a1 ); }
+
+ShaderAPITextureHandle_t IMaterialSystem::GetLightmapTexture( ShaderAPITextureHandle_t a1 )
+{
+	auto &self = Self( this ); return (self.GetRenderContextInternal())->GetLightmapTexture( a1 ); }
+
+ShaderAPITextureHandle_t IMaterialSystem::GetPaintmapTexture( ShaderAPITextureHandle_t a1 )
+{
+	auto &self = Self( this ); return (self.GetRenderContextInternal())->GetPaintmapTexture( a1 ); }
+
+void IMaterialSystem::BeginLightmapAllocation()
+{
+	auto &self = Self( this ); (&self.m_Lightmaps)->BeginLightmapAllocation(); }
+
+void IMaterialSystem::EndLightmapAllocation()
+{
+	auto &self = Self( this );
+		self.GetLightmaps()->EndLightmapAllocation();
+		self.AllocateStandardTextures();
+	}
+
+void IMaterialSystem::CleanupLightmaps()
+{
+	auto &self = Self( this );
+		self.GetLightmaps()->CleanupLightmaps();
+	}
+
+int IMaterialSystem::AllocateLightmap( int a1, int a2, LightmapOffset_t a3, IMaterial * a4 )
+{
+	auto &self = Self( this ); return (&self.m_Lightmaps)->AllocateLightmap( a1, a2, a3, a4 ); }
+
+int IMaterialSystem::AllocateWhiteLightmap( IMaterial * a1 )
+{
+	auto &self = Self( this ); return (&self.m_Lightmaps)->AllocateWhiteLightmap( a1 ); }
+
+int IMaterialSystem::AllocateDynamicLightmap( LightmapOffset_t a1, int * a2, int a3 )
+{
+	auto &self = Self( this ); return (&self.m_Lightmaps)->AllocateDynamicLightmap( a1, a2, a3 ); }
+
+int IMaterialSystem::GetNumSortIDs()
+{
+	auto &self = Self( this ); return (&self.m_Lightmaps)->GetNumSortIDs(); }
+
+void IMaterialSystem::GetSortInfo( MaterialSystem_SortInfo_t * a1 )
+{
+	auto &self = Self( this ); (&self.m_Lightmaps)->GetSortInfo( a1 ); }
+
+void IMaterialSystem::GetLightmapPageSize( int a1, int * a2, int * a3 )	const
+{
+	auto &self = Self( this ); (&self.m_Lightmaps)->GetLightmapPageSize( a1, a2, a3 ); }
+
+void IMaterialSystem::ResetMaterialLightmapPageInfo()
+{
+	auto &self = Self( this ); (&self.m_Lightmaps)->ResetMaterialLightmapPageInfo(); }
+
+int IMaterialSystem::GetNumLightmapPages()	const
+{
+	auto &self = Self( this ); return (&self.m_Lightmaps)->GetNumLightmapPages(); }
+
+int IMaterialSystem::GetLightmapWidth( int a1 )	const
+{
+	auto &self = Self( this ); return (&self.m_Lightmaps)->GetLightmapWidth( a1 ); }
+
+int IMaterialSystem::GetLightmapHeight( int a1 )	const
+{
+	auto &self = Self( this ); return (&self.m_Lightmaps)->GetLightmapHeight( a1 ); }
+
+void IMaterialSystem::BeginUpdateLightmaps()
+{
+	auto &self = Self( this ); (&self.m_Lightmaps)->BeginUpdateLightmaps(); }
+
+void IMaterialSystem::EndUpdateLightmaps()
+{
+	auto &self = Self( this ); (&self.m_Lightmaps)->EndUpdateLightmaps(); }
+
+void IMaterialSystem::RegisterPaintmapDataManager( IPaintmapDataManager * a1 )
+{
+	auto &self = Self( this ); return (&self.m_Paintmaps)->RegisterPaintmapDataManager( a1 ); }
+
+void IMaterialSystem::BeginUpdatePaintmaps()
+{
+	auto &self = Self( this ); (&self.m_Paintmaps)->BeginUpdatePaintmaps(); }
+
+void IMaterialSystem::EndUpdatePaintmaps()
+{
+	auto &self = Self( this ); (&self.m_Paintmaps)->EndUpdatePaintmaps(); }
+
+void IMaterialSystem::ClearBuffers( bool a1, bool a2, bool a3 )
+{
+	auto &self = Self( this ); (self.GetRenderContextInternal())->ClearBuffers( a1, a2, a3 ); }
+
+IMaterial * IMaterialSystem::GetCurrentMaterial()
+{
+	auto &self = Self( this ); return (self.GetRenderContextInternal())->GetCurrentMaterial(); }
+
+int IMaterialSystem::GetLightmapPage()
+{
+	auto &self = Self( this ); return (self.GetRenderContextInternal())->GetLightmapPage(); }
+
+ITexture * IMaterialSystem::GetLocalCubemap()
+{
+	auto &self = Self( this ); return (self.GetRenderContextInternal())->GetLocalCubemap(); }
+
+void IMaterialSystem::ForceDepthFuncEquals( bool a1 )
+{
+	auto &self = Self( this ); (self.GetRenderContextInternal())->ForceDepthFuncEquals( a1 ); }
+
+MaterialHeightClipMode_t IMaterialSystem::GetHeightClipMode()
+{
+	auto &self = Self( this ); return (self.GetRenderContextInternal())->GetHeightClipMode(); }
+
+bool IMaterialSystem::InFlashlightMode()	const
+{
+	auto &self = Self( this ); return (self.GetRenderContextInternal())->InFlashlightMode(); }
+
+bool IMaterialSystem::IsRenderingPaint()	const
+{
+	auto &self = Self( this ); return (self.GetRenderContextInternal())->IsRenderingPaint(); }
+
+bool IMaterialSystem::IsCascadedShadowMapping()	const
+{
+	auto &self = Self( this ); return (self.GetRenderContextInternal())->IsCascadedShadowMapping(); }
+
+void IMaterialSystem::BindStandardTexture( Sampler_t a1, TextureBindFlags_t a2, StandardTextureId_t a3 )
+{
+	auto &self = Self( this ); (&self.m_HardwareRenderContext)->BindStandardTexture( a1, a2, a3 ); }
+
+ShaderAPITextureHandle_t IMaterialSystem::GetStandardTexture( StandardTextureId_t a1 )
+{
+	auto &self = Self( this ); return (&self.m_HardwareRenderContext)->GetStandardTexture( a1 ); }
+
+void IMaterialSystem::BindStandardVertexTexture( VertexTextureSampler_t a1, StandardTextureId_t a2 )
+{
+	auto &self = Self( this ); (&self.m_HardwareRenderContext)->BindStandardVertexTexture( a1, a2 ); }
+
+void IMaterialSystem::GetLightmapDimensions( int * a1, int * a2 )
+{
+	auto &self = Self( this ); (&self.m_HardwareRenderContext)->GetLightmapDimensions( a1, a2 ); }
+
+void IMaterialSystem::GetStandardTextureDimensions( int * a1, int * a2, StandardTextureId_t a3 )
+{
+	auto &self = Self( this ); (&self.m_HardwareRenderContext)->GetStandardTextureDimensions( a1, a2, a3 ); }
+
+float IMaterialSystem::GetSubDHeight()
+{
+	auto &self = Self( this ); return (&self.m_HardwareRenderContext)->GetSubDHeight(); }
+
+ITexture * IMaterialSystem::GetRenderTargetEx( int a1 )
+{
+	auto &self = Self( this ); return (&self.m_HardwareRenderContext)->GetRenderTargetEx( a1 ); }
+
+void IMaterialSystem::DrawClearBufferQuad( unsigned char a1, unsigned char a2, unsigned char a3, unsigned char a4, bool a5, bool a6, bool a7 )
+{
+	auto &self = Self( this ); (&self.m_HardwareRenderContext)->DrawClearBufferQuad( a1, a2, a3, a4, a5, a6, a7 ); }
+
+int IMaterialSystem::MaxHWMorphBatchCount()	const
+{ return (g_pMorphMgr)->MaxHWMorphBatchCount(); }
+
+void IMaterialSystem::GetCurrentColorCorrection( ShaderColorCorrectionInfo_t* a1 )
+{ (g_pColorCorrectionSystem)->GetCurrentColorCorrection( a1 ); }
+
+uint									IMaterialSystem::GetRenderThreadId() const
+{
+	auto &self = Self( this ); return self.m_nRenderThreadID; }
+
+IMaterialSystem *g_pMaterialSystem = &g_MaterialSystem;
+IMaterialSystem *materials = &g_MaterialSystem;
+
 MaterialSystem_Config_t g_config;
-static InterfaceReg s_Reg_MaterialSystem_Config_t_MaterialSystem_Config_t( []() -> void * { return static_cast<MaterialSystem_Config_t *>( &g_config ); }, MATERIALSYSTEM_CONFIG_VERSION );;
 
 //-----------------------------------------------------------------------------
 
@@ -157,55 +381,19 @@ struct MaterialSystem_Config_Internal_t
 };
 MaterialSystem_Config_Internal_t g_config_internal;
 
-IHardwareConfigInternal* g_pHWConfig = 0;
 
 
 //-----------------------------------------------------------------------------
 // Accessor to get at the material system
 //-----------------------------------------------------------------------------
-IMaterialSystemInternal *g_pInternalMaterialSystem = &s_MaterialSystemFacade;
-
-// IShaderUtil is a stateless facade that forwards to the material system.
-static IShaderUtil s_ShaderUtilFacade;
-IShaderUtil *g_pShaderUtil = &s_ShaderUtilFacade;
-static CMaterialSystem &ShaderUtilImpl() { return g_MaterialSystem; }
-#include "shaderapi_facade/ishaderutil.inl"
+IMaterialSystem *g_pInternalMaterialSystem = &g_MaterialSystem;
+IMaterialSystem *g_pShaderUtil = &g_MaterialSystem;
 
 
 #include "appframework/ilaunchermgr.h"
 
 
 
-//-----------------------------------------------------------------------------
-// Factory used to get at internal interfaces (used by shaderapi + shader dlls)
-//-----------------------------------------------------------------------------
-void *ShaderFactory( const char *pName, int *pReturnCode )
-{
-	if (pReturnCode)
-	{
-		*pReturnCode = IFACE_OK;
-	}
-	
-	if ( !V_stricmp( pName, FILESYSTEM_INTERFACE_VERSION ))
-		return g_pFullFileSystem;
-
-	if ( !V_stricmp( pName, SHADER_UTIL_INTERFACE_VERSION ))
-		return g_pShaderUtil;
-
-    if ( !V_stricmp( pName, "SDLMgrInterface002" /*SDLMGR_INTERFACE_VERSION*/ ))
-		return g_pLauncherMgr;
-
-
-	void * pInterface = g_MaterialSystem.QueryInterface( pName );
-	if ( pInterface )
-		return pInterface;
-
-	if ( pReturnCode )
-	{
-		*pReturnCode = IFACE_FAILED;
-	}
-	return nullptr;	
-}
 
 
 
@@ -222,56 +410,56 @@ void CMaterialSystem::CreateDebugMaterials()
 		pVMTKeyValues->SetString( "$basetexture", "error" );	// This is the "error texture"
 		pVMTKeyValues->SetInt( "$gammacolorread", 1 );
 		pVMTKeyValues->SetInt( "$linearwrite", 1 );
-		g_pErrorMaterial = static_cast<IMaterialInternal*>(CreateMaterial( "___error.vmt", pVMTKeyValues ))->GetRealTimeVersion();
+		g_pErrorMaterial = static_cast<IMaterial*>(CreateMaterial( "___error.vmt", pVMTKeyValues ));
 
 		pVMTKeyValues = new KeyValues( "UnlitGeneric" );
 		pVMTKeyValues->SetInt( "$flat", 1 );
 		pVMTKeyValues->SetInt( "$vertexcolor", 1 );
 		pVMTKeyValues->SetInt( "$gammacolorread", 1 );
 		pVMTKeyValues->SetInt( "$linearwrite", 1 );
-		m_pDrawFlatMaterial = static_cast<IMaterialInternal*>(CreateMaterial( "___flat.vmt", pVMTKeyValues ))->GetRealTimeVersion();
+		m_pDrawFlatMaterial = static_cast<IMaterial*>(CreateMaterial( "___flat.vmt", pVMTKeyValues ));
 
 		pVMTKeyValues = new KeyValues( "BufferClearObeyStencil" );
 		pVMTKeyValues->SetInt( "$nocull", 1 );
-		m_pBufferClearObeyStencil[BUFFER_CLEAR_NONE] = static_cast<IMaterialInternal*>(CreateMaterial( "___buffer_clear_obey_stencil0.vmt", pVMTKeyValues ))->GetRealTimeVersion();
+		m_pBufferClearObeyStencil[BUFFER_CLEAR_NONE] = static_cast<IMaterial*>(CreateMaterial( "___buffer_clear_obey_stencil0.vmt", pVMTKeyValues ));
 
 		pVMTKeyValues = new KeyValues( "BufferClearObeyStencil" );
 		pVMTKeyValues->SetInt( "$nocull", 1 );
 		pVMTKeyValues->SetInt( "$clearcolor", 1 );
 		pVMTKeyValues->SetInt( "$vertexcolor", 1 );
-		m_pBufferClearObeyStencil[BUFFER_CLEAR_COLOR] = static_cast<IMaterialInternal*>(CreateMaterial( "___buffer_clear_obey_stencil1.vmt", pVMTKeyValues ))->GetRealTimeVersion();
+		m_pBufferClearObeyStencil[BUFFER_CLEAR_COLOR] = static_cast<IMaterial*>(CreateMaterial( "___buffer_clear_obey_stencil1.vmt", pVMTKeyValues ));
 
 		pVMTKeyValues = new KeyValues( "BufferClearObeyStencil" );
 		pVMTKeyValues->SetInt( "$nocull", 1 );
 		pVMTKeyValues->SetInt( "$clearalpha", 1 );
 		pVMTKeyValues->SetInt( "$vertexcolor", 1 );
-		m_pBufferClearObeyStencil[BUFFER_CLEAR_ALPHA] = static_cast<IMaterialInternal*>(CreateMaterial( "___buffer_clear_obey_stencil2.vmt", pVMTKeyValues ))->GetRealTimeVersion();
+		m_pBufferClearObeyStencil[BUFFER_CLEAR_ALPHA] = static_cast<IMaterial*>(CreateMaterial( "___buffer_clear_obey_stencil2.vmt", pVMTKeyValues ));
 
 		pVMTKeyValues = new KeyValues( "BufferClearObeyStencil" );
 		pVMTKeyValues->SetInt( "$nocull", 1 );
 		pVMTKeyValues->SetInt( "$clearcolor", 1 );
 		pVMTKeyValues->SetInt( "$clearalpha", 1 );
 		pVMTKeyValues->SetInt( "$vertexcolor", 1 );
-		m_pBufferClearObeyStencil[BUFFER_CLEAR_COLOR_AND_ALPHA] = static_cast<IMaterialInternal*>(CreateMaterial( "___buffer_clear_obey_stencil3.vmt", pVMTKeyValues ))->GetRealTimeVersion();
+		m_pBufferClearObeyStencil[BUFFER_CLEAR_COLOR_AND_ALPHA] = static_cast<IMaterial*>(CreateMaterial( "___buffer_clear_obey_stencil3.vmt", pVMTKeyValues ));
 
 		pVMTKeyValues = new KeyValues( "BufferClearObeyStencil" );
 		pVMTKeyValues->SetInt( "$nocull", 1 );
 		pVMTKeyValues->SetInt( "$cleardepth", 1 );
-		m_pBufferClearObeyStencil[BUFFER_CLEAR_DEPTH] = static_cast<IMaterialInternal*>(CreateMaterial( "___buffer_clear_obey_stencil4.vmt", pVMTKeyValues ))->GetRealTimeVersion();
+		m_pBufferClearObeyStencil[BUFFER_CLEAR_DEPTH] = static_cast<IMaterial*>(CreateMaterial( "___buffer_clear_obey_stencil4.vmt", pVMTKeyValues ));
 
 		pVMTKeyValues = new KeyValues( "BufferClearObeyStencil" );
 		pVMTKeyValues->SetInt( "$nocull", 1 );
 		pVMTKeyValues->SetInt( "$cleardepth", 1 );
 		pVMTKeyValues->SetInt( "$clearcolor", 1 );
 		pVMTKeyValues->SetInt( "$vertexcolor", 1 );
-		m_pBufferClearObeyStencil[BUFFER_CLEAR_COLOR_AND_DEPTH] = static_cast<IMaterialInternal*>(CreateMaterial( "___buffer_clear_obey_stencil5.vmt", pVMTKeyValues ))->GetRealTimeVersion();
+		m_pBufferClearObeyStencil[BUFFER_CLEAR_COLOR_AND_DEPTH] = static_cast<IMaterial*>(CreateMaterial( "___buffer_clear_obey_stencil5.vmt", pVMTKeyValues ));
 
 		pVMTKeyValues = new KeyValues( "BufferClearObeyStencil" );
 		pVMTKeyValues->SetInt( "$nocull", 1 );
 		pVMTKeyValues->SetInt( "$cleardepth", 1 );
 		pVMTKeyValues->SetInt( "$clearalpha", 1 );
 		pVMTKeyValues->SetInt( "$vertexcolor", 1 );
-		m_pBufferClearObeyStencil[BUFFER_CLEAR_ALPHA_AND_DEPTH] = static_cast<IMaterialInternal*>(CreateMaterial( "___buffer_clear_obey_stencil6.vmt", pVMTKeyValues ))->GetRealTimeVersion();
+		m_pBufferClearObeyStencil[BUFFER_CLEAR_ALPHA_AND_DEPTH] = static_cast<IMaterial*>(CreateMaterial( "___buffer_clear_obey_stencil6.vmt", pVMTKeyValues ));
 
 		pVMTKeyValues = new KeyValues( "BufferClearObeyStencil" );
 		pVMTKeyValues->SetInt( "$nocull", 1 );
@@ -279,7 +467,7 @@ void CMaterialSystem::CreateDebugMaterials()
 		pVMTKeyValues->SetInt( "$clearcolor", 1 );
 		pVMTKeyValues->SetInt( "$clearalpha", 1 );
 		pVMTKeyValues->SetInt( "$vertexcolor", 1 );
-		m_pBufferClearObeyStencil[BUFFER_CLEAR_COLOR_AND_ALPHA_AND_DEPTH] = static_cast<IMaterialInternal*>(CreateMaterial( "___buffer_clear_obey_stencil7.vmt", pVMTKeyValues ))->GetRealTimeVersion();
+		m_pBufferClearObeyStencil[BUFFER_CLEAR_COLOR_AND_ALPHA_AND_DEPTH] = static_cast<IMaterial*>(CreateMaterial( "___buffer_clear_obey_stencil7.vmt", pVMTKeyValues ));
 
 
 		// PORTAL2 - hack to make sure BINK shaders are always precached to avoid hitches at runtime
@@ -296,7 +484,7 @@ void CMaterialSystem::CleanUpDebugMaterials()
 {
 	if ( m_pDrawFlatMaterial )
 	{
-		m_pDrawFlatMaterial->DecrementReferenceCount();
+		m_pDrawFlatMaterial->DecrementReferenceCountImmediate();
 
 		RemoveMaterial( m_pDrawFlatMaterial );
 
@@ -304,7 +492,7 @@ void CMaterialSystem::CleanUpDebugMaterials()
 
 		for ( int i = BUFFER_CLEAR_NONE; i < BUFFER_CLEAR_TYPE_COUNT; ++i )
 		{
-			m_pBufferClearObeyStencil[i]->DecrementReferenceCount();
+			m_pBufferClearObeyStencil[i]->DecrementReferenceCountImmediate();
 			RemoveMaterial( m_pBufferClearObeyStencil[i] );
 			m_pBufferClearObeyStencil[i] = nullptr;
 		}
@@ -319,11 +507,11 @@ void CMaterialSystem::CleanUpDebugMaterials()
 void CMaterialSystem::CleanUpErrorMaterial()
 {
 	// Destruction of g_pErrorMaterial is deferred until after CMaterialDict::Shutdown.
-	// The global g_pErrorMaterial is set to NULL so that IMaterialInternal::DestroyMaterial will delete it.
-	IMaterialInternal *pErrorMaterial = g_pErrorMaterial;
+	// The global g_pErrorMaterial is set to NULL so that IMaterial::DestroyMaterial will delete it.
+	IMaterial *pErrorMaterial = g_pErrorMaterial;
 	g_pErrorMaterial = nullptr;
-	pErrorMaterial->DecrementReferenceCount();
-	IMaterialInternal::DestroyMaterial( pErrorMaterial );
+	pErrorMaterial->DecrementReferenceCountImmediate();
+	IMaterial::DestroyMaterial( pErrorMaterial );
 }
 
 //-----------------------------------------------------------------------------
@@ -405,10 +593,11 @@ CMaterialSystem::~CMaterialSystem()
 // The shader API is selected when the executable is linked (shaderapidx9 for srceng,
 // shaderapiempty for srcds); the name is only used to report it.
 //-----------------------------------------------------------------------------
-void CMaterialSystem::SetShaderAPI( char const *pShaderAPIDLL )
+void IMaterialSystem::SetShaderAPI( char const *pShaderAPIDLL )
 {
+	auto &self = Self( this );
 
-	if ( m_ShaderAPIFactory )
+	if ( self.m_pShaderDLL )
 	{
 		Warning( "Cannot set the shader API twice!\n" );
 		return;
@@ -419,140 +608,61 @@ void CMaterialSystem::SetShaderAPI( char const *pShaderAPIDLL )
 		pShaderAPIDLL = "shaderapidx9";
 	}
 
-	// m_pShaderDLL is needed to spew driver info
+	// self.m_pShaderDLL is needed to spew driver info
 	contract_assert( pShaderAPIDLL );
 	int len = V_strlen( pShaderAPIDLL ) + 1;
-	m_pShaderDLL = new char[len];
-	std::memcpy( m_pShaderDLL, pShaderAPIDLL, len );
-
-	// The interfaces of the linked-in shader API are registered like any other
-	m_ShaderAPIFactory = Sys_GetFactoryThis();
+	self.m_pShaderDLL = new char[len];
+	std::memcpy( self.m_pShaderDLL, pShaderAPIDLL, len );
 }
 	
 
 //-----------------------------------------------------------------------------
 // Connect/disconnect
 //-----------------------------------------------------------------------------
-bool CMaterialSystem::Connect( CreateInterfaceFn factory )
+bool IMaterialSystem::Connect()
 {
-	if ( !factory )
-		return false;
-
-	ConnectTier1Libraries( &factory, 1 );
-	ConnectTier2Libraries( &factory, 1 );
-
 	if ( !g_pFullFileSystem )
 	{
 		Warning( "The material system requires the filesystem to run!\n" );
 		return false;
 	}
-	
-	// Get at the interfaces exported by the shader API
 
-	g_pShaderDeviceMgr = (IShaderDeviceMgr*)m_ShaderAPIFactory( SHADER_DEVICE_MGR_INTERFACE_VERSION, 0 );
-	if ( !g_pShaderDeviceMgr )
-		return false;
-	g_pHWConfig = (IHardwareConfigInternal*)m_ShaderAPIFactory( MATERIALSYSTEM_HARDWARECONFIG_INTERFACE_VERSION, 0 );
-	if ( !g_pHWConfig )
-		return false;
-
-#ifndef DEDICATED
-
-
-	g_pLauncherMgr = (ILauncherMgr *)factory( "SDLMgrInterface002", nullptr );
-
-
-#endif // !DEDICATED
-
-	// FIXME: ShaderAPI, ShaderDevice, and ShaderShadow should only come in after setting mode
-	g_pShaderAPI = (IShaderAPI*)m_ShaderAPIFactory( SHADERAPI_INTERFACE_VERSION, 0 );
-	if ( !g_pShaderAPI )
-		return false;
-	g_pShaderDevice = (IShaderDevice*)m_ShaderAPIFactory( SHADER_DEVICE_INTERFACE_VERSION, 0 );
-	if ( !g_pShaderDevice )
-		return false;
-	g_pShaderShadow = (IShaderShadow*)m_ShaderAPIFactory( SHADERSHADOW_INTERFACE_VERSION, 0 );
-	if ( !g_pShaderShadow )
-		return false;
-
-	// Remember the factory for connect
-	g_fnMatSystemConnectCreateInterface = factory;
-
-	return g_pShaderDeviceMgr->Connect( ShaderFactory );	
+	// The shader API objects (g_pShaderDeviceMgr, g_pHWConfig, g_pShaderAPI, g_pShaderDevice,
+	// g_pShaderShadow) are the ones of the linked shader API.
+	return g_pShaderDeviceMgr->Connect();
 }
 
-void CMaterialSystem::Disconnect()
+void IMaterialSystem::Disconnect()
 {
-	// Forget the factory for connect
-	g_fnMatSystemConnectCreateInterface = nullptr;
-
-	if ( g_pShaderDeviceMgr )
-	{
-		g_pShaderDeviceMgr->Disconnect();
-		g_pShaderDeviceMgr = nullptr;
-	}
-	g_pShaderAPI = nullptr;
-	g_pHWConfig = nullptr;
-	g_pShaderShadow = nullptr;
-	g_pShaderDevice = nullptr;
-
-	DisconnectTier2Libraries();
-	DisconnectTier1Libraries();
+	g_pShaderDeviceMgr->Disconnect();
 }
 
 
 //-----------------------------------------------------------------------------
 // Used to enable editor materials. Must be called before Init.
 //-----------------------------------------------------------------------------
-void CMaterialSystem::EnableEditorMaterials()
+void IMaterialSystem::EnableEditorMaterials()
 {
-	m_bRequestedEditorMaterials = true;
+	auto &self = Self( this );
+	self.m_bRequestedEditorMaterials = true;
 }
 
-void CMaterialSystem::EnableGBuffers()
+void IMaterialSystem::EnableGBuffers()
 {
-	m_bRequestedGBuffers = true;
-}
-
-
-//-----------------------------------------------------------------------------
-// Method to get at interfaces supported by the SHADDERAPI
-//-----------------------------------------------------------------------------
-void *CMaterialSystem::QueryShaderAPI( const char *pInterfaceName )
-{
-	// Returns various interfaces supported by the shader API dll
-	void *pInterface = nullptr;
-	if (m_ShaderAPIFactory)
-	{
-		pInterface = m_ShaderAPIFactory( pInterfaceName, nullptr );
-	}
-	return pInterface;
-}
-
-
-//-----------------------------------------------------------------------------
-// Method to get at different interfaces supported by the material system
-//-----------------------------------------------------------------------------
-void *CMaterialSystem::QueryInterface( const char *pInterfaceName )
-{
-	// Returns various interfaces supported by the shader API dll
-	void *pInterface = QueryShaderAPI( pInterfaceName );
-	if ( pInterface )
-		return pInterface;
-
-	CreateInterfaceFn factory = Sys_GetFactoryThis();	// This silly construction is necessary
-	return factory( pInterfaceName, nullptr );				// to prevent the LTCG compiler from crashing.
+	auto &self = Self( this );
+	self.m_bRequestedGBuffers = true;
 }
 
 
 //-----------------------------------------------------------------------------
 // Must be called before Init(), if you're going to call it at all...
 //-----------------------------------------------------------------------------
-void CMaterialSystem::SetAdapter( int nAdapter, int nAdapterFlags )
+void IMaterialSystem::SetAdapter( int nAdapter, int nAdapterFlags )
 {
-	m_nAdapter = nAdapter;
-	m_nAdapterFlags = nAdapterFlags;
-	g_pShaderDeviceMgr->GetCurrentModeInfo( &m_nAdapterInfo, m_nAdapter );
+	auto &self = Self( this );
+	self.m_nAdapter = nAdapter;
+	self.m_nAdapterFlags = nAdapterFlags;
+	g_pShaderDeviceMgr->GetCurrentModeInfo( &self.m_nAdapterInfo, self.m_nAdapter );
 }
 
 	
@@ -573,8 +683,9 @@ void CMaterialSystem::InitColorCorrection( )
 //-----------------------------------------------------------------------------
 void AllocateScratchRSXMemory();
 
-InitReturnVal_t CMaterialSystem::Init()
+InitReturnVal_t IMaterialSystem::Init()
 {
+	auto &self = Self( this );
 	if ( g_pCVar )
 	{
 		ConVar_Register( 0 );
@@ -583,7 +694,7 @@ InitReturnVal_t CMaterialSystem::Init()
 	// NOTE! : Overbright is 1.0 so that Hammer will work properly with the white bumped and unbumped lightmaps.
 	MathLib_Init( 2.2f, 2.2f, 0.0f, OVERBRIGHT );
 
-	g_pShaderDeviceMgr->SetAdapter( m_nAdapter, m_nAdapterFlags );
+	g_pShaderDeviceMgr->SetAdapter( self.m_nAdapter, self.m_nAdapterFlags );
 	if ( g_pShaderDeviceMgr->Init( ) != INIT_OK )
 	{
 		return INIT_FAILED;
@@ -594,33 +705,33 @@ InitReturnVal_t CMaterialSystem::Init()
 	mat_dxlevel.SetValue( HardwareConfig()->GetDXSupportLevel() );
 
 	// Texture manager...
-	TextureManager()->Init( m_nAdapterFlags );
+	TextureManager()->Init( self.m_nAdapterFlags );
 
 	// Shader system!
 	ShaderSystem()->Init();
 
 
-	m_nConfigurationFlags = 0;
-	if ( m_bRequestedEditorMaterials )
+	self.m_nConfigurationFlags = 0;
+	if ( self.m_bRequestedEditorMaterials )
 	{
-		m_nConfigurationFlags |= MATCONFIG_FLAGS_SUPPORT_EDITOR;
+		self.m_nConfigurationFlags |= MATCONFIG_FLAGS_SUPPORT_EDITOR;
 	}
-	if ( m_bRequestedGBuffers )
+	if ( self.m_bRequestedGBuffers )
 	{
-		m_nConfigurationFlags |= MATCONFIG_FLAGS_SUPPORT_GBUFFER;
+		self.m_nConfigurationFlags |= MATCONFIG_FLAGS_SUPPORT_GBUFFER;
 	}
 
-	InitColorCorrection();
+	self.InitColorCorrection();
 
 	// Set up debug materials...
-	CreateDebugMaterials();	
+	self.CreateDebugMaterials();	
 
 
 	// Set up a default material system config
-//	GenerateConfigFromConfigKeyValues( &g_config, false );
+//	self.GenerateConfigFromConfigKeyValues( &g_config, false );
 //	UpdateConfig( false );
 
-	// JAY: Added this command line parameter to force creating <32x32 mips
+	// JAY: Added (&self) command line parameter to force creating <32x32 mips
 	// to test for reported performance regressions on some systems
 	if ( CommandLine()->FindParm("-forceallmips") )
 	{
@@ -629,89 +740,41 @@ InitReturnVal_t CMaterialSystem::Init()
 	}
 
 	BeginRenderTargetAllocation();
-	m_CompositeTextureGenerator.Init();
+	self.m_CompositeTextureGenerator.Init();
 	EndRenderTargetAllocation();
-	m_CustomMaterialManager.Init();
+	self.m_CustomMaterialManager.Init();
 
-	return m_HardwareRenderContext.Init( this );
+	return self.m_HardwareRenderContext.Init( (&self) );
 }
 
-//-----------------------------------------------------------------------------
-// For backwards compatability
-//-----------------------------------------------------------------------------
-static CreateInterfaceFn s_TempCVarFactory;
-static CreateInterfaceFn s_TempFileSystemFactory;
-
-void* TempCreateInterface( const char *pName, int *pReturnCode )
+void IMaterialSystem::Shutdown( )
 {
-	void *pRetVal = nullptr;
+	auto &self = Self( this );
+	self.DestroyMatQueueThreadPool();
 
-	if ( s_TempCVarFactory )
-	{
-		pRetVal = s_TempCVarFactory( pName, pReturnCode );
-		if (pRetVal)
-			return pRetVal;
-	}
+	self.m_CustomMaterialManager.Shutdown();
+	self.m_CompositeTextureGenerator.Shutdown();
 
-	pRetVal = s_TempFileSystemFactory( pName, pReturnCode );
-	if (pRetVal)
-		return pRetVal;
-
-	return nullptr;
-}
-
-
-//-----------------------------------------------------------------------------
-// Initializes and shuts down the shader API
-//-----------------------------------------------------------------------------
-CreateInterfaceFn CMaterialSystem::Init( char const* pShaderAPIDLL,
-										IMaterialProxyFactory *pMaterialProxyFactory,
-										CreateInterfaceFn fileSystemFactory,
-										CreateInterfaceFn cvarFactory )
-{
-	SetShaderAPI( pShaderAPIDLL );
-
-	s_TempCVarFactory = cvarFactory;
-	s_TempFileSystemFactory = fileSystemFactory;
-	if ( !Connect( TempCreateInterface ) )
-		return 0;
-
-	if (Init() != INIT_OK)
-		return nullptr;
-
-	// save the proxy factory
-	m_pMaterialProxyFactory = pMaterialProxyFactory;
-
-	return m_ShaderAPIFactory;
-}
-
-void CMaterialSystem::Shutdown( )
-{
-	DestroyMatQueueThreadPool();
-
-	m_CustomMaterialManager.Shutdown();
-	m_CompositeTextureGenerator.Shutdown();
-
-	m_HardwareRenderContext.Shutdown();
+	self.m_HardwareRenderContext.Shutdown();
 
 	// Clean up standard textures
-	ReleaseStandardTextures();
+	self.ReleaseStandardTextures();
 
 	// Clean up the debug materials
-	CleanUpDebugMaterials();
+	self.CleanUpDebugMaterials();
 
 	g_pMorphMgr->FreeMaterials();
 	g_pOcclusionQueryMgr->FreeOcclusionQueryObjects();
 
-	GetLightmaps()->Shutdown();
+	self.GetLightmaps()->Shutdown();
 
 	// Release any materials that only have our own reference before destroying them
 	// This helps reduce warnings about non-zero reference counts during shutdown
 	UncacheUnusedMaterials( true );
 
-	m_MaterialDict.Shutdown();
+	self.m_MaterialDict.Shutdown();
 
-	CleanUpErrorMaterial();
+	self.CleanUpErrorMaterial();
 
 	// Shader system!
 	ShaderSystem()->Shutdown();
@@ -730,38 +793,42 @@ void CMaterialSystem::Shutdown( )
 	}
 }
 
-void CMaterialSystem::ModInit()
+void IMaterialSystem::ModInit()
 {
+	auto &self = Self( this );
 	// Set up a default material system config
-	GenerateConfigFromConfigKeyValues( &g_config, false );
+	self.GenerateConfigFromConfigKeyValues( &g_config, false );
 	UpdateConfig( false );
 
 	// Shader system!
 	ShaderSystem()->ModInit();
 }
 
-void CMaterialSystem::ModShutdown()
+void IMaterialSystem::ModShutdown()
 {
+	auto &self = Self( this );
 	// Shader system!
 	ShaderSystem()->ModShutdown();
 
-	// HACK - this is here to unhook ourselves from the client interface, since we're not actually notified when it happens
-	m_pMaterialProxyFactory = nullptr;
+	// HACK - (&self) is here to unhook ourselves from the client interface, since we're not actually notified when it happens
+	self.m_pMaterialProxyFactory = nullptr;
 }
 
 //-----------------------------------------------------------------------------
 // Returns the current adapter in use
 //-----------------------------------------------------------------------------
-IMaterialSystemHardwareConfig *CMaterialSystem::GetHardwareConfig( const char *pVersion, int *returnCode )
+IMaterialSystemHardwareConfig *IMaterialSystem::GetHardwareConfig( const char *pVersion, int *returnCode )
 {
-	return ( IMaterialSystemHardwareConfig * )m_ShaderAPIFactory( pVersion, returnCode );
+	if ( returnCode )
+		*returnCode = 0;
+	return g_pMaterialSystemHardwareConfig;
 }
 
 
 //-----------------------------------------------------------------------------
 // Returns the current adapter in use
 //-----------------------------------------------------------------------------
-int CMaterialSystem::GetCurrentAdapter() const
+int IMaterialSystem::GetCurrentAdapter() const
 {
 	return g_pShaderDevice->GetCurrentAdapter();
 }
@@ -770,40 +837,44 @@ int CMaterialSystem::GetCurrentAdapter() const
 //-----------------------------------------------------------------------------
 // 
 //-----------------------------------------------------------------------------
-void CMaterialSystem::SetThreadMode( MaterialThreadMode_t nextThreadMode, int nServiceThread ) 
+void IMaterialSystem::SetThreadMode( MaterialThreadMode_t nextThreadMode, int nServiceThread ) 
 {
-	m_IdealThreadMode = nextThreadMode;
-	m_nServiceThread = nServiceThread;
+	auto &self = Self( this );
+	self.m_IdealThreadMode = nextThreadMode;
+	self.m_nServiceThread = nServiceThread;
 }
 
-MaterialThreadMode_t CMaterialSystem::GetThreadMode()
-{ 
-	return m_ThreadMode; 
-}
-
-
-bool CMaterialSystem::IsRenderThreadSafe( )
+MaterialThreadMode_t IMaterialSystem::GetThreadMode()
 {
-	return	( m_ThreadMode != MATERIAL_QUEUED_THREADED && ThreadInMainThread() ) ||
-		( m_ThreadMode == MATERIAL_QUEUED_THREADED && m_nRenderThreadID == ThreadGetCurrentId() );
+	auto &self = Self( this ); 
+	return self.m_ThreadMode; 
 }
 
-void CMaterialSystem::OnDebugEvent( const char * pEvent )
+
+bool IMaterialSystem::IsRenderThreadSafe( )
+{
+	auto &self = Self( this );
+	return	( self.m_ThreadMode != MATERIAL_QUEUED_THREADED && ThreadInMainThread() ) ||
+		( self.m_ThreadMode == MATERIAL_QUEUED_THREADED && self.m_nRenderThreadID == ThreadGetCurrentId() );
+}
+
+void IMaterialSystem::OnDebugEvent( const char * pEvent )
 {
 	g_pShaderDevice->OnDebugEvent( pEvent );
 }
 
-bool CMaterialSystem::AllowThreading( bool bAllow, int nServiceThread )
+bool IMaterialSystem::AllowThreading( bool bAllow, int nServiceThread )
 {
+	auto &self = Self( this );
 	if ( CommandLine()->ParmValue( "-threads", 2 ) < 2 ) // if -threads specified on command line to restrict all the pools then obey and not turn on QMS
 		bAllow = false;
 
-	bool bOldAllow = m_bAllowQueuedRendering;
+	bool bOldAllow = self.m_bAllowQueuedRendering;
 
 	if ( GetCPUInformation().m_nPhysicalProcessors >= 2 || mat_queue_mode_force_allow.GetBool() )
 	{
-		m_bAllowQueuedRendering = bAllow;
-		bool bQueued = m_IdealThreadMode != MATERIAL_SINGLE_THREADED;
+		self.m_bAllowQueuedRendering = bAllow;
+		bool bQueued = self.m_IdealThreadMode != MATERIAL_SINGLE_THREADED;
 		if ( bAllow && !bQueued )
 		{
 			// go into queued mode
@@ -817,7 +888,7 @@ bool CMaterialSystem::AllowThreading( bool bAllow, int nServiceThread )
 			// but still allow other threaded access to the Material System
 			// flush the queue
 			DevMsg( "Queued Material System: DISABLED!\n" );
-			ForceSingleThreaded();
+			self.ForceSingleThreaded();
 			MaterialLock_t hMaterialLock = Lock();
 			SetThreadMode( MATERIAL_SINGLE_THREADED, -1 );
 			Unlock( hMaterialLock );
@@ -826,26 +897,27 @@ bool CMaterialSystem::AllowThreading( bool bAllow, int nServiceThread )
 	}
 	else
 	{
-		m_bAllowQueuedRendering = false;
+		self.m_bAllowQueuedRendering = false;
 	}
 
 	return bOldAllow;
 }
 
-void CMaterialSystem::ExecuteQueued() 
+void IMaterialSystem::ExecuteQueued() 
 {
 }
 
 //-----------------------------------------------------------------------------
 // 
 //-----------------------------------------------------------------------------
-IMatRenderContext *CMaterialSystem::GetRenderContext()
-{ 
-	IMatRenderContext *pResult = m_pRenderContext;
+IMatRenderContext *IMaterialSystem::GetRenderContext()
+{
+	auto &self = Self( this ); 
+	IMatRenderContext *pResult = self.m_pRenderContext;
 	if ( !pResult )
 	{
-		pResult = &m_HardwareRenderContext;
-		m_pRenderContext = &m_HardwareRenderContext;
+		pResult = &self.m_HardwareRenderContext;
+		self.m_pRenderContext = &self.m_HardwareRenderContext;
 	}
 	return RetAddRef( pResult ); 
 }
@@ -853,22 +925,24 @@ IMatRenderContext *CMaterialSystem::GetRenderContext()
 //-----------------------------------------------------------------------------
 // Get/Set Material proxy factory
 //-----------------------------------------------------------------------------
-IMaterialProxyFactory* CMaterialSystem::GetMaterialProxyFactory()
-{ 
-	return m_pMaterialProxyFactory; 
+IMaterialProxyFactory* IMaterialSystem::GetMaterialProxyFactory()
+{
+	auto &self = Self( this ); 
+	return self.m_pMaterialProxyFactory; 
 }
 
-void CMaterialSystem::SetMaterialProxyFactory( IMaterialProxyFactory* pFactory )
+void IMaterialSystem::SetMaterialProxyFactory( IMaterialProxyFactory* pFactory )
 {
+	auto &self = Self( this );
 	// Changing the factory requires an uncaching of all materials
 	// since the factory may contain different proxies
 	UncacheAllMaterials();
 
-	m_pMaterialProxyFactory = pFactory; 
+	self.m_pMaterialProxyFactory = pFactory; 
 }
 
 
-void CMaterialSystem::RefreshFrontBufferNonInteractive()
+void IMaterialSystem::RefreshFrontBufferNonInteractive()
 {
 	if ( !ThreadInMainThread() )
 		return;
@@ -877,25 +951,26 @@ void CMaterialSystem::RefreshFrontBufferNonInteractive()
 	pRenderContext->RefreshFrontBufferNonInteractive();
 }
 
-uint32 CMaterialSystem::GetFrameTimestamps( ApplicationPerformanceCountersInfo_t &apci, ApplicationInstantCountersInfo_t & aici )
+uint32 IMaterialSystem::GetFrameTimestamps( ApplicationPerformanceCountersInfo_t &apci, ApplicationInstantCountersInfo_t & aici )
 {
 	return 0;
 }
 
-bool CMaterialSystem::CanDownloadTextures() const
+bool IMaterialSystem::CanDownloadTextures() const
 {
 	return g_pShaderAPI->CanDownloadTextures();
 }
 
-int CMaterialSystem::GetConfigurationFlags( void ) const
+int IMaterialSystem::GetConfigurationFlags( void ) const
 {
-	return m_nConfigurationFlags;
+	auto &self = Self( this );
+	return self.m_nConfigurationFlags;
 }
 
 //-----------------------------------------------------------------------------
 // Can we use editor materials?
 //-----------------------------------------------------------------------------
-bool CMaterialSystem::CanUseEditorMaterials( void ) const
+bool IMaterialSystem::CanUseEditorMaterials( void ) const
 {
 	return GetConfigurationFlags() & MATCONFIG_FLAGS_SUPPORT_EDITOR;
 }
@@ -905,19 +980,19 @@ bool CMaterialSystem::CanUseEditorMaterials( void ) const
 //-----------------------------------------------------------------------------
 
 // Gets the number of adapters...
-int	 CMaterialSystem::GetDisplayAdapterCount() const
+int	 IMaterialSystem::GetDisplayAdapterCount() const
 {
 	return g_pShaderDeviceMgr->GetAdapterCount( );
 }
 
 // Returns info about each adapter
-void CMaterialSystem::GetDisplayAdapterInfo( int adapter, MaterialAdapterInfo_t& info ) const
+void IMaterialSystem::GetDisplayAdapterInfo( int adapter, MaterialAdapterInfo_t& info ) const
 {
 	g_pShaderDeviceMgr->GetAdapterInfo( adapter, info );
 }
 
 // Returns the number of modes
-int	 CMaterialSystem::GetModeCount( int adapter ) const
+int	 IMaterialSystem::GetModeCount( int adapter ) const
 {
 	return g_pShaderDeviceMgr->GetModeCount( adapter );
 }
@@ -961,7 +1036,7 @@ static void ConvertModeStruct( MaterialVideoMode_t *pMode, const ShaderDisplayMo
 //-----------------------------------------------------------------------------
 // Returns mode information..
 //-----------------------------------------------------------------------------
-void CMaterialSystem::GetModeInfo( int nAdapter, int nMode, MaterialVideoMode_t& info ) const
+void IMaterialSystem::GetModeInfo( int nAdapter, int nMode, MaterialVideoMode_t& info ) const
 {
 	ShaderDisplayMode_t shaderInfo;
 	g_pShaderDeviceMgr->GetModeInfo( &shaderInfo, nAdapter, nMode );
@@ -972,10 +1047,11 @@ void CMaterialSystem::GetModeInfo( int nAdapter, int nMode, MaterialVideoMode_t&
 //-----------------------------------------------------------------------------
 // Returns the mode info for the current display device
 //-----------------------------------------------------------------------------
-void CMaterialSystem::GetDisplayMode( MaterialVideoMode_t& info ) const
+void IMaterialSystem::GetDisplayMode( MaterialVideoMode_t& info ) const
 {
+	auto &self = Self( this );
 	ShaderDisplayMode_t shaderInfo;
-	g_pShaderDeviceMgr->GetCurrentModeInfo( &shaderInfo, m_nAdapter );
+	g_pShaderDeviceMgr->GetCurrentModeInfo( &shaderInfo, self.m_nAdapter );
 	ConvertModeStruct( &info, shaderInfo );
 }
 
@@ -1019,17 +1095,18 @@ void CMaterialSystem::ForceSingleThreaded()
 //-----------------------------------------------------------------------------
 // Sets the mode...
 //-----------------------------------------------------------------------------
-bool CMaterialSystem::SetMode( void* hwnd, const MaterialSystem_Config_t &config )
+bool IMaterialSystem::SetMode( void* hwnd, const MaterialSystem_Config_t &config )
 {
-	contract_assert( m_bGeneratedConfig );
+	auto &self = Self( this );
+	contract_assert( self.m_bGeneratedConfig );
 
-	ForceSingleThreaded();
+	self.ForceSingleThreaded();
 
 	ShaderDeviceInfo_t info;
 	ConvertModeStruct( &info, config );
 
 	bool bPreviouslyUsingGraphics = g_pShaderDevice->IsUsingGraphics();
-	bool bOk = g_pShaderAPI->SetMode( hwnd, m_nAdapter, info );
+	bool bOk = g_pShaderAPI->SetMode( hwnd, self.m_nAdapter, info );
 	if ( !bOk )
 		return false;
 
@@ -1038,7 +1115,7 @@ bool CMaterialSystem::SetMode( void* hwnd, const MaterialSystem_Config_t &config
 	TextureManager()->FreeStandardRenderTargets();
 	TextureManager()->AllocateStandardRenderTargets();
 
-	// FIXME: There's gotta be a better way of doing this?
+	// FIXME: There's gotta be a better way of doing (&self)?
 	// After the first mode set, make sure to download any textures created
 	// before the first mode set. After the first mode set, all textures
 	// will be reloaded via the reaquireresources call. Same goes for procedural materials
@@ -1053,7 +1130,7 @@ bool CMaterialSystem::SetMode( void* hwnd, const MaterialSystem_Config_t &config
 			// HACK!
 			// NOTE! : Overbright is 1.0 so that Hammer will work properly with the white bumped and unbumped lightmaps.
 			MathLib_Init( 2.2f, 2.2f, 0.0f, OVERBRIGHT );
-			AllocateStandardTextures();
+			self.AllocateStandardTextures();
 		}
 
 	}
@@ -1065,7 +1142,7 @@ bool CMaterialSystem::SetMode( void* hwnd, const MaterialSystem_Config_t &config
 	g_config.m_VideoMode = config.m_VideoMode;
 	g_config.SetFlag( MATSYS_VIDCFG_FLAGS_WINDOWED, config.Windowed() );
 	g_config.SetFlag( MATSYS_VIDCFG_FLAGS_STENCIL, config.Stencil() );
-	WriteConfigIntoConVars( config );
+	self.WriteConfigIntoConVars( config );
 
 	extern void SetupDirtyDiskReportFunc(); 
 	SetupDirtyDiskReportFunc();
@@ -1074,18 +1151,18 @@ bool CMaterialSystem::SetMode( void* hwnd, const MaterialSystem_Config_t &config
 }
 
 // Creates/ destroys a child window
-bool CMaterialSystem::AddView( void* hwnd )
+bool IMaterialSystem::AddView( void* hwnd )
 {
 	return g_pShaderDevice->AddView( hwnd );
 }
 
-void CMaterialSystem::RemoveView( void* hwnd )
+void IMaterialSystem::RemoveView( void* hwnd )
 {
 	g_pShaderDevice->RemoveView( hwnd );
 }
 
 // Activates a view
-void CMaterialSystem::SetView( void* hwnd )
+void IMaterialSystem::SetView( void* hwnd )
 {
 	g_pShaderDevice->SetView( hwnd );
 }
@@ -1094,137 +1171,152 @@ void CMaterialSystem::SetView( void* hwnd )
 //-----------------------------------------------------------------------------
 // Installs a function to be called when we need to release vertex buffers
 //-----------------------------------------------------------------------------
-void CMaterialSystem::AddReleaseFunc( MaterialBufferReleaseFunc_t func )
+void IMaterialSystem::AddReleaseFunc( MaterialBufferReleaseFunc_t func )
 {
+	auto &self = Self( this );
 	// Shouldn't have two copies in our list
-	contract_assert( ks::find_index( m_ReleaseFunc, func ) == -1 );
-	m_ReleaseFunc.push_back( func );
+	contract_assert( ks::find_index( self.m_ReleaseFunc, func ) == -1 );
+	self.m_ReleaseFunc.push_back( func );
 }
 
-void CMaterialSystem::RemoveReleaseFunc( MaterialBufferReleaseFunc_t func )
+void IMaterialSystem::RemoveReleaseFunc( MaterialBufferReleaseFunc_t func )
 {
-	int i = ks::find_index( m_ReleaseFunc, func );
+	auto &self = Self( this );
+	int i = ks::find_index( self.m_ReleaseFunc, func );
 	if( i != -1 )
-		m_ReleaseFunc.erase( m_ReleaseFunc.begin() + i );
+		self.m_ReleaseFunc.erase( self.m_ReleaseFunc.begin() + i );
 }
 
 
 //-----------------------------------------------------------------------------
 // Installs a function to be called when we need to restore vertex buffers
 //-----------------------------------------------------------------------------
-void CMaterialSystem::AddRestoreFunc( MaterialBufferRestoreFunc_t func )
+void IMaterialSystem::AddRestoreFunc( MaterialBufferRestoreFunc_t func )
 {
+	auto &self = Self( this );
 	// Shouldn't have two copies in our list
-	contract_assert( ks::find_index( m_RestoreFunc, func ) == -1 );
-	m_RestoreFunc.push_back( func );
+	contract_assert( ks::find_index( self.m_RestoreFunc, func ) == -1 );
+	self.m_RestoreFunc.push_back( func );
 }
 
-void CMaterialSystem::RemoveRestoreFunc( MaterialBufferRestoreFunc_t func )
+void IMaterialSystem::RemoveRestoreFunc( MaterialBufferRestoreFunc_t func )
 {
-	int i = ks::find_index( m_RestoreFunc, func );
-	contract_assert( i != -1 );
-	m_RestoreFunc.erase( m_RestoreFunc.begin() + i );
+	auto &self = Self( this );
+	int i = ks::find_index( self.m_RestoreFunc, func );
+	if( i != -1 )
+		self.m_RestoreFunc.erase( self.m_RestoreFunc.begin() + i );
 }
 
 
 //-----------------------------------------------------------------------------
 // Installs a function to be called when we need to release vertex buffers
 //-----------------------------------------------------------------------------
-void CMaterialSystem::AddEndFrameCleanupFunc( EndFrameCleanupFunc_t func )
+void IMaterialSystem::AddEndFrameCleanupFunc( EndFrameCleanupFunc_t func )
 {
+	auto &self = Self( this );
 	// Shouldn't have two copies in our list
-	contract_assert( ks::find_index( m_EndFrameCleanupFunc, func ) == -1 );
-	m_EndFrameCleanupFunc.push_back( func );
+	contract_assert( ks::find_index( self.m_EndFrameCleanupFunc, func ) == -1 );
+	self.m_EndFrameCleanupFunc.push_back( func );
 }
 
-void CMaterialSystem::RemoveEndFrameCleanupFunc( EndFrameCleanupFunc_t func )
+void IMaterialSystem::RemoveEndFrameCleanupFunc( EndFrameCleanupFunc_t func )
 {
-	int i = ks::find_index( m_EndFrameCleanupFunc, func );
+	auto &self = Self( this );
+	int i = ks::find_index( self.m_EndFrameCleanupFunc, func );
 	if( i != -1 )
 	{
-		m_EndFrameCleanupFunc.erase( m_EndFrameCleanupFunc.begin() + i );
+		self.m_EndFrameCleanupFunc.erase( self.m_EndFrameCleanupFunc.begin() + i );
 	}
 }
 
 // Gets called when the level is shuts down, will call the registered callback
-void CMaterialSystem::OnLevelShutdown()
+void IMaterialSystem::OnLevelShutdown()
 {
+	auto &self = Self( this );
 	// changing contexts away from gameplay
-	m_bLevelLoadingComplete = false;
+	self.m_bLevelLoadingComplete = false;
 
-	int nSize = std::ssize( m_OnLevelShutdownFuncs );
+	int nSize = std::ssize( self.m_OnLevelShutdownFuncs );
 	for (int i = 0 ; i < nSize ; ++i)
 	{
-		COnLevelShutdownFunc & instance = m_OnLevelShutdownFuncs[i];
+		CMaterialSystem::COnLevelShutdownFunc & instance = self.m_OnLevelShutdownFuncs[i];
 		instance.m_Func(instance.m_pUserData);
 	}
 }
 
 // Installs a function to be called when the level is shuts down
-bool CMaterialSystem::AddOnLevelShutdownFunc( OnLevelShutdownFunc_t func, void * pUserData )
+bool IMaterialSystem::AddOnLevelShutdownFunc( OnLevelShutdownFunc_t func, void * pUserData )
 {
-	COnLevelShutdownFunc instance(func, pUserData);
-	int i = ks::find_index( m_OnLevelShutdownFuncs, instance );
+	auto &self = Self( this );
+	CMaterialSystem::COnLevelShutdownFunc instance(func, pUserData);
+	int i = ks::find_index( self.m_OnLevelShutdownFuncs, instance );
 	if (i != -1)
 	{
 		return false;
 	}
-	m_OnLevelShutdownFuncs.push_back( instance );
+	self.m_OnLevelShutdownFuncs.push_back( instance );
 	return true;
 }
 
-bool CMaterialSystem::RemoveOnLevelShutdownFunc( OnLevelShutdownFunc_t func, void * pUserData )
+bool IMaterialSystem::RemoveOnLevelShutdownFunc( OnLevelShutdownFunc_t func, void * pUserData )
 {
-	COnLevelShutdownFunc instance(func, pUserData);
-	int i = ks::find_index( m_OnLevelShutdownFuncs, instance );
+	auto &self = Self( this );
+	CMaterialSystem::COnLevelShutdownFunc instance(func, pUserData);
+	int i = ks::find_index( self.m_OnLevelShutdownFuncs, instance );
 	if (i == -1)
 	{
 		return false;
 	}
-	m_OnLevelShutdownFuncs.erase( m_OnLevelShutdownFuncs.begin() + i );
+	self.m_OnLevelShutdownFuncs.erase( self.m_OnLevelShutdownFuncs.begin() + i );
 	return true;
 }
 
 //-----------------------------------------------------------------------------
 // // Installs a function to be called when we need to perform operation before next rendering context is started
 //-----------------------------------------------------------------------------
-void CMaterialSystem::AddEndFramePriorToNextContextFunc( EndFramePriorToNextContextFunc_t func )
+void IMaterialSystem::AddEndFramePriorToNextContextFunc( EndFramePriorToNextContextFunc_t func )
 {
+	auto &self = Self( this );
 	// Shouldn't have two copies in our list
-	contract_assert( ks::find_index( m_EndFramePriorToNextContextFunc, func ) == -1 );
-	m_EndFramePriorToNextContextFunc.push_back( func );
+	contract_assert( ks::find_index( self.m_EndFramePriorToNextContextFunc, func ) == -1 );
+	self.m_EndFramePriorToNextContextFunc.push_back( func );
 }
 
-void CMaterialSystem::RemoveEndFramePriorToNextContextFunc( EndFramePriorToNextContextFunc_t func )
+void IMaterialSystem::RemoveEndFramePriorToNextContextFunc( EndFramePriorToNextContextFunc_t func )
 {
-	int i = ks::find_index( m_EndFramePriorToNextContextFunc, func );
+	auto &self = Self( this );
+	int i = ks::find_index( self.m_EndFramePriorToNextContextFunc, func );
 	if( i != -1 )
 	{
-		m_EndFramePriorToNextContextFunc.erase( m_EndFramePriorToNextContextFunc.begin() + i );
+		self.m_EndFramePriorToNextContextFunc.erase( self.m_EndFramePriorToNextContextFunc.begin() + i );
 	}
 }
 
-ICustomMaterialManager *CMaterialSystem::GetCustomMaterialManager()
+ICustomMaterialManager *IMaterialSystem::GetCustomMaterialManager()
 {
-	return &m_CustomMaterialManager;
+	auto &self = Self( this );
+	return &self.m_CustomMaterialManager;
 }
 
-ICompositeTextureGenerator *CMaterialSystem::GetCompositeTextureGenerator()
+ICompositeTextureGenerator *IMaterialSystem::GetCompositeTextureGenerator()
 {
-	return &m_CompositeTextureGenerator;
+	auto &self = Self( this );
+	return &self.m_CompositeTextureGenerator;
 }
 
-void CMaterialSystem::OnLevelLoadingComplete()
+void IMaterialSystem::OnLevelLoadingComplete()
 {
+	auto &self = Self( this );
 	// called from engine when level has loaded and gameplay is expected to commence
-	m_bLevelLoadingComplete = true;
+	self.m_bLevelLoadingComplete = true;
 }
 
 //-----------------------------------------------------------------------------
 // Called by the shader API when it's just about to lose video memory
 //-----------------------------------------------------------------------------
-void CMaterialSystem::ReleaseShaderObjects( int nChangeFlags )
-{	
+void IMaterialSystem::ReleaseShaderObjects( int nChangeFlags )
+{
+	auto &self = Self( this );	
 	if( mat_debugalttab.GetBool() )
 	{
 		Warning( "mat_debugalttab: CMaterialSystem::ReleaseShaderObjects\n" );
@@ -1232,7 +1324,7 @@ void CMaterialSystem::ReleaseShaderObjects( int nChangeFlags )
 
 	Flush( false );
 
-	m_HardwareRenderContext.OnReleaseShaderObjects();
+	self.m_HardwareRenderContext.OnReleaseShaderObjects();
 
 	if ( ( nChangeFlags & MATERIAL_RESTORE_VERTEX_FORMAT_CHANGED ) == 0 ) 
 	{
@@ -1240,33 +1332,28 @@ void CMaterialSystem::ReleaseShaderObjects( int nChangeFlags )
 
 		// If we're in an alt+tab event don't release managed resources
 		bool bReleaseManaged = ( nChangeFlags & MATERIAL_RESTORE_RELEASE_MANAGED_RESOURCES ) ? true : false;
-		m_bRestoreManangedResources = bReleaseManaged;
+		self.m_bRestoreManangedResources = bReleaseManaged;
 
 		TextureManager()->ReleaseTextures( bReleaseManaged );
-		ReleaseStandardTextures();
+		self.ReleaseStandardTextures();
 		if ( bReleaseManaged )
 		{
-			GetLightmaps()->ReleaseLightmapPages();
+			self.GetLightmaps()->ReleaseLightmapPages();
 		}
 	}
-	for (int i = 0; i < std::ssize( m_ReleaseFunc ); ++i)
+	for (int i = 0; i < std::ssize( self.m_ReleaseFunc ); ++i)
 	{
-		m_ReleaseFunc[i]( nChangeFlags );
+		self.m_ReleaseFunc[i]( nChangeFlags );
 	}
 }
 
-void CMaterialSystem::RestoreShaderObjects( CreateInterfaceFn shaderFactory, int nChangeFlags )
+void IMaterialSystem::RestoreShaderObjects( int nChangeFlags )
 {
-	if ( shaderFactory )
-	{
-		g_pShaderAPI = (IShaderAPI*)shaderFactory( SHADERAPI_INTERFACE_VERSION, nullptr );
-		g_pShaderDevice = (IShaderDevice*)shaderFactory( SHADER_DEVICE_INTERFACE_VERSION, nullptr );
-		g_pShaderShadow = (IShaderShadow*)shaderFactory( SHADERSHADOW_INTERFACE_VERSION, nullptr );
-	}
+	auto &self = Self( this );
 
-	for( MaterialHandle_t i = m_MaterialDict.FirstMaterial(); i != m_MaterialDict.InvalidMaterial(); i = m_MaterialDict.NextMaterial( i ) )
+	for( MaterialHandle_t i = self.m_MaterialDict.FirstMaterial(); i != self.m_MaterialDict.InvalidMaterial(); i = self.m_MaterialDict.NextMaterial( i ) )
 	{
-		IMaterialInternal *pMat = m_MaterialDict.GetMaterialInternal( i );
+		IMaterial *pMat = self.m_MaterialDict.GetMaterialInternal( i );
 		if ( pMat )
 		{
 			pMat->ReportVarChanged( nullptr );
@@ -1278,8 +1365,8 @@ void CMaterialSystem::RestoreShaderObjects( CreateInterfaceFn shaderFactory, int
 		Warning( "mat_debugalttab: CMaterialSystem::RestoreShaderObjects\n" );
 	}
 
-	// Shader API sets this to the max value the card supports when it resets
-	// the state, so restore this value.
+	// Shader API sets (&self) to the max value the card supports when it resets
+	// the state, so restore (&self) value.
 	g_pShaderAPI->SetAnisotropicLevel( GetCurrentConfigForVideoCard().m_nForceAnisotropicLevel );
 
 	if ( ( nChangeFlags & MATERIAL_RESTORE_VERTEX_FORMAT_CHANGED ) == 0 ) 
@@ -1288,25 +1375,25 @@ void CMaterialSystem::RestoreShaderObjects( CreateInterfaceFn shaderFactory, int
 		// FIXME: Gotta restore lightmap pages + standard textures before restore funcs are called
 		// because they use them both.
 		TextureManager()->RestoreRenderTargets();
-		AllocateStandardTextures();
-		if ( m_bRestoreManangedResources )
+		self.AllocateStandardTextures();
+		if ( self.m_bRestoreManangedResources )
 		{
-			GetLightmaps()->RestoreLightmapPages();
+			self.GetLightmaps()->RestoreLightmapPages();
 		}
 		g_pOcclusionQueryMgr->AllocOcclusionQueryObjects();
 	}
 
-	for (int i = 0; i < std::ssize( m_RestoreFunc ); ++i)
+	for (int i = 0; i < std::ssize( self.m_RestoreFunc ); ++i)
 	{
-		m_RestoreFunc[i]( nChangeFlags );
+		self.m_RestoreFunc[i]( nChangeFlags );
 	}
 
-	if ( ( nChangeFlags & MATERIAL_RESTORE_VERTEX_FORMAT_CHANGED ) == 0 && m_bRestoreManangedResources ) 
+	if ( ( nChangeFlags & MATERIAL_RESTORE_VERTEX_FORMAT_CHANGED ) == 0 && self.m_bRestoreManangedResources ) 
 	{
 		TextureManager()->RestoreNonRenderTargetTextures();
 
 		// Reset the restore to true in the odd case that we get a RestoreShaderObjects without a ReleaseShaderObjects
-		m_bRestoreManangedResources = true;
+		self.m_bRestoreManangedResources = true;
 	}
 
 }
@@ -1315,9 +1402,10 @@ void CMaterialSystem::RestoreShaderObjects( CreateInterfaceFn shaderFactory, int
 //-----------------------------------------------------------------------------
 // Use this to spew information about the 3D layer 
 //-----------------------------------------------------------------------------
-void CMaterialSystem::SpewDriverInfo() const
+void IMaterialSystem::SpewDriverInfo() const
 {
-	Warning( "ShaderAPI: %s\n", m_pShaderDLL );
+	auto &self = Self( this );
+	Warning( "ShaderAPI: %s\n", self.m_pShaderDLL );
 	g_pShaderDevice->SpewDriverInfo();
 }
 
@@ -1326,7 +1414,7 @@ void CMaterialSystem::SpewDriverInfo() const
 // Color converting blitter
 //-----------------------------------------------------------------------------
 
-bool CMaterialSystem::ConvertImageFormat( unsigned char *src, enum ImageFormat srcImageFormat,
+bool IMaterialSystem::ConvertImageFormat( unsigned char *src, enum ImageFormat srcImageFormat,
 						unsigned char *dst, enum ImageFormat dstImageFormat, 
 						int width, int height, int srcStride, int dstStride )
 {
@@ -1337,13 +1425,13 @@ bool CMaterialSystem::ConvertImageFormat( unsigned char *src, enum ImageFormat s
 //-----------------------------------------------------------------------------
 // Figures out the amount of memory needed by a bitmap
 //-----------------------------------------------------------------------------
-int CMaterialSystem::GetMemRequired( int width, int height, int depth, ImageFormat format, bool mipmap )
+int IMaterialSystem::GetMemRequired( int width, int height, int depth, ImageFormat format, bool mipmap )
 {
 	return ImageLoader::GetMemRequired( width, height, depth, format, mipmap );
 }
 
 
-ShaderAPITextureHandle_t CMaterialSystem::GetShaderAPITextureBindHandle( ITexture *pTexture, int nFrameVar, int nTextureChannel )
+ShaderAPITextureHandle_t IMaterialSystem::GetShaderAPITextureBindHandle( ITexture *pTexture, int nFrameVar, int nTextureChannel )
 {
 	return ShaderSystem()->GetShaderAPITextureBindHandle( pTexture, nFrameVar, nTextureChannel );
 }
@@ -1352,9 +1440,10 @@ ShaderAPITextureHandle_t CMaterialSystem::GetShaderAPITextureBindHandle( ITextur
 //-----------------------------------------------------------------------------
 // Method to allow clients access to the MaterialSystem_Config
 //-----------------------------------------------------------------------------
-MaterialSystem_Config_t& CMaterialSystem::GetConfig()
+MaterialSystem_Config_t& IMaterialSystem::GetConfig()
 {
-	contract_assert( m_bGeneratedConfig );
+	auto &self = Self( this );
+	contract_assert( self.m_bGeneratedConfig );
 	return g_config;
 }
 
@@ -1362,7 +1451,7 @@ MaterialSystem_Config_t& CMaterialSystem::GetConfig()
 //-----------------------------------------------------------------------------
 // Gets image format info
 //-----------------------------------------------------------------------------
-ImageFormatInfo_t const& CMaterialSystem::ImageFormatInfo( ImageFormat fmt) const
+ImageFormatInfo_t const& IMaterialSystem::ImageFormatInfo( ImageFormat fmt) const
 {
 	return ImageLoader::ImageFormatInfo(fmt);
 }
@@ -1644,9 +1733,10 @@ void CMaterialSystem::WriteConfigIntoConVars( const MaterialSystem_Config_t &con
 //-----------------------------------------------------------------------------
 // This is called constantly to catch for config changes
 //-----------------------------------------------------------------------------
-bool CMaterialSystem::OverrideConfig( const MaterialSystem_Config_t &_config, bool forceUpdate )
+bool IMaterialSystem::OverrideConfig( const MaterialSystem_Config_t &_config, bool forceUpdate )
 {
-	contract_assert( m_bGeneratedConfig );
+	auto &self = Self( this );
+	contract_assert( self.m_bGeneratedConfig );
 	// internal config settings
 
 	MaterialSystem_Config_Internal_t config_internal;
@@ -1664,8 +1754,8 @@ bool CMaterialSystem::OverrideConfig( const MaterialSystem_Config_t &_config, bo
 	// It's illegal to create a window larger than the screen resolution
 	if ( config.Windowed() )
 	{
-		config.m_VideoMode.m_Width = clamp( config.m_VideoMode.m_Width, 0, m_nAdapterInfo.m_nWidth );
-		config.m_VideoMode.m_Height = clamp( config.m_VideoMode.m_Height, 0, m_nAdapterInfo.m_nHeight );
+		config.m_VideoMode.m_Width = clamp( config.m_VideoMode.m_Width, 0, self.m_nAdapterInfo.m_nWidth );
+		config.m_VideoMode.m_Height = clamp( config.m_VideoMode.m_Height, 0, self.m_nAdapterInfo.m_nHeight );
 	}
 
 	bool bRedownloadLightmaps = false;
@@ -1685,7 +1775,7 @@ bool CMaterialSystem::OverrideConfig( const MaterialSystem_Config_t &_config, bo
 
 		g_config_internal = config_internal;
 
-		// Shouldn't call this more than once.
+		// Shouldn't call (&self) more than once.
 		ColorSpace::SetGamma( 2.2f, 2.2f, OVERBRIGHT, g_config.bAllowCheats, false );
 		Unlock( hLock );
 		return bRedownloadLightmaps;
@@ -1743,7 +1833,7 @@ bool CMaterialSystem::OverrideConfig( const MaterialSystem_Config_t &_config, bo
 		}
 
 		// On the 360, we don't actually destroy or recreate any render targets when r_shadowdepthtexture changes,
-		// so we don't have to do any of this stuff
+		// so we don't have to do any of (&self) stuff
 		forceUpdate = true;
 		bReloadMaterials = true;
 		recomputeSnapshots = true;
@@ -1755,7 +1845,7 @@ bool CMaterialSystem::OverrideConfig( const MaterialSystem_Config_t &_config, bo
 		{
 			Warning( "mat_debugalttab: forceUpdate is true, therefore setting recomputeSnapshots, bRedownloadLightmaps, bRedownloadTextures, bResetAnisotropy, and bSetStandardVertexShaderConstants\n" );
 		}
-		GetLightmaps()->EnableLightmapFiltering( config.bFilterLightmaps );
+		self.GetLightmaps()->EnableLightmapFiltering( config.bFilterLightmaps );
 		recomputeSnapshots = true;
 		bRedownloadLightmaps = true;
 		bRedownloadTextures = true;
@@ -1854,7 +1944,7 @@ bool CMaterialSystem::OverrideConfig( const MaterialSystem_Config_t &_config, bo
 			Warning( "mat_debugalttab: new bFilterLightmaps=%d, old bFilterLightmaps=%d, setting EnableLightmapFiltering\n",
 				( int )config.bFilterLightmaps, ( int )g_config.bFilterLightmaps );
 		}
-		GetLightmaps()->EnableLightmapFiltering( config.bFilterLightmaps );
+		self.GetLightmaps()->EnableLightmapFiltering( config.bFilterLightmaps );
 	}
 	
 	// toggle software lighting
@@ -1976,7 +2066,7 @@ bool CMaterialSystem::OverrideConfig( const MaterialSystem_Config_t &_config, bo
 
 	if ( bRedownloadTextures || bRedownloadLightmaps )
 	{
-		// Get rid of this?
+		// Get rid of (&self)?
 		ColorSpace::SetGamma( 2.2f, 2.2f, OVERBRIGHT, g_config.bAllowCheats, false );
 	}
 
@@ -1986,7 +2076,7 @@ bool CMaterialSystem::OverrideConfig( const MaterialSystem_Config_t &_config, bo
 		bSetStandardVertexShaderConstants || bResetTextureFilter )
 	{
 		Unlock( hLock );
-		ForceSingleThreaded();
+		self.ForceSingleThreaded();
 		hLock = Lock();
 	}
 	if ( bReloadMaterials )
@@ -2000,7 +2090,7 @@ bool CMaterialSystem::OverrideConfig( const MaterialSystem_Config_t &_config, bo
 
 	// 360 does not support various configuration changes and cannot reload textures
 	// 360 has no reason to reload textures, it's unnecessary and massively expensive
-	// 360 does not use this path as an init affect to get its textures into memory
+	// 360 does not use (&self) path as an init affect to get its textures into memory
 	if ( bRedownloadTextures )
 	{
 		if ( mat_debugalttab.GetBool() )
@@ -2030,7 +2120,7 @@ bool CMaterialSystem::OverrideConfig( const MaterialSystem_Config_t &_config, bo
 		{
 			Warning( "mat_debugalttab: RecomputeAllStateSnapshots\n" );
 		}
-		RecomputeAllStateSnapshots();
+		self.RecomputeAllStateSnapshots();
 	}
 
 	if ( bResetAnisotropy )
@@ -2082,7 +2172,7 @@ bool CMaterialSystem::OverrideConfig( const MaterialSystem_Config_t &_config, bo
 	Unlock( hLock );
 	if ( bVideoModeChange )
 	{
-		ForceSingleThreaded();
+		self.ForceSingleThreaded();
 	}
 	return bRedownloadLightmaps;
 }
@@ -2091,25 +2181,26 @@ bool CMaterialSystem::OverrideConfig( const MaterialSystem_Config_t &_config, bo
 //-----------------------------------------------------------------------------
 // This is called when the config changes
 //-----------------------------------------------------------------------------
-bool CMaterialSystem::UpdateConfig( bool forceUpdate )
+bool IMaterialSystem::UpdateConfig( bool forceUpdate )
 {
+	auto &self = Self( this );
 	int nUpdateFlags = 0;
 	if ( g_pCVar && g_pCVar->HasQueuedMaterialThreadConVarSets() )
 	{
-		ForceSingleThreaded();
+		self.ForceSingleThreaded();
 		nUpdateFlags = g_pCVar->ProcessQueuedMaterialThreadConVarSets();
 	}
 
 	MaterialSystem_Config_t config = g_config;
 #ifndef DEDICATED
-	ReadConfigFromConVars( &config );
+	self.ReadConfigFromConVars( &config );
 #endif
 	return OverrideConfig( config, forceUpdate );
 }
 
 
 
-void CMaterialSystem::ReleaseResources()
+void IMaterialSystem::ReleaseResources()
 {
 	if ( mat_debugalttab.GetBool() )
 	{
@@ -2118,7 +2209,7 @@ void CMaterialSystem::ReleaseResources()
 	g_pShaderDevice->ReleaseResources();
 }
 
-void CMaterialSystem::ReacquireResources()
+void IMaterialSystem::ReacquireResources()
 {
 	if ( mat_debugalttab.GetBool() )
 	{
@@ -2131,31 +2222,35 @@ void CMaterialSystem::ReacquireResources()
 //-----------------------------------------------------------------------------
 // 
 //-----------------------------------------------------------------------------
-bool CMaterialSystem::OnDrawMesh( IMesh *pMesh, int firstIndex, int numIndices )
+bool IMaterialSystem::OnDrawMesh( IMesh *pMesh, int firstIndex, int numIndices )
 {
-	return GetRenderContextInternal()->OnDrawMesh( pMesh, firstIndex, numIndices );
+	auto &self = Self( this );
+	return self.GetRenderContextInternal()->OnDrawMesh( pMesh, firstIndex, numIndices );
 }
 
-bool CMaterialSystem::OnDrawMesh( IMesh *pMesh, CPrimList *pLists, int nLists )
+bool IMaterialSystem::OnDrawMesh( IMesh *pMesh, CPrimList *pLists, int nLists )
 {
-	return GetRenderContextInternal()->OnDrawMesh( pMesh, pLists, nLists );
+	auto &self = Self( this );
+	return self.GetRenderContextInternal()->OnDrawMesh( pMesh, pLists, nLists );
 }
 
-bool CMaterialSystem::OnDrawMeshModulated( IMesh *pMesh, const Vector4D &diffuseModulation, int firstIndex, int numIndices )
+bool IMaterialSystem::OnDrawMeshModulated( IMesh *pMesh, const Vector4D &diffuseModulation, int firstIndex, int numIndices )
 {
-	return GetRenderContextInternal()->OnDrawMeshModulated( pMesh, diffuseModulation, firstIndex, numIndices );
+	auto &self = Self( this );
+	return self.GetRenderContextInternal()->OnDrawMeshModulated( pMesh, diffuseModulation, firstIndex, numIndices );
 }
 
-void CMaterialSystem::OnThreadEvent( uint32 threadEvent )
+void IMaterialSystem::OnThreadEvent( uint32 threadEvent )
 {
-	m_threadEvents.push_back( threadEvent );
+	auto &self = Self( this );
+	self.m_threadEvents.push_back( threadEvent );
 }
 
 
 //-----------------------------------------------------------------------------
 // Creates a procedural texture
 //-----------------------------------------------------------------------------
-ITexture *CMaterialSystem::CreateProceduralTexture( 
+ITexture *IMaterialSystem::CreateProceduralTexture( 
 	const char			*pTextureName, 
 	const char			*pTextureGroupName, 
 	int					w, 
@@ -2163,7 +2258,7 @@ ITexture *CMaterialSystem::CreateProceduralTexture(
 	ImageFormat			fmt, 
 	int					nFlags )
 {
-	ITextureInternal* pTex = TextureManager()->CreateProceduralTexture( pTextureName, pTextureGroupName, w, h, 1, fmt, nFlags );
+	ITexture* pTex = TextureManager()->CreateProceduralTexture( pTextureName, pTextureGroupName, w, h, 1, fmt, nFlags );
 	return pTex;
 }
 
@@ -2171,23 +2266,24 @@ ITexture *CMaterialSystem::CreateProceduralTexture(
 //-----------------------------------------------------------------------------
 // Create new materials	(currently only used by the editor!)
 //-----------------------------------------------------------------------------
-IMaterial *CMaterialSystem::CreateMaterial( const char *pMaterialName, KeyValues *pVMTKeyValues )
+IMaterial *IMaterialSystem::CreateMaterial( const char *pMaterialName, KeyValues *pVMTKeyValues )
 {
 	// For not, just create a material with no default settings
-	IMaterialInternal* pMaterial = IMaterialInternal::CreateMaterial( pMaterialName, TEXTURE_GROUP_OTHER, pVMTKeyValues );
+	IMaterial* pMaterial = IMaterial::CreateMaterial( pMaterialName, TEXTURE_GROUP_OTHER, pVMTKeyValues );
 	pMaterial->IncrementReferenceCount();
 	AddMaterialToMaterialList( pMaterial );
-	return pMaterial->GetQueueFriendlyVersion();
+	return pMaterial;
 }
 
 
 //-----------------------------------------------------------------------------
 // Finds or creates a procedural material
 //-----------------------------------------------------------------------------
-IMaterial *CMaterialSystem::FindProceduralMaterial( const char *pMaterialName, const char *pTextureGroupName, KeyValues *pVMTKeyValues )
+IMaterial *IMaterialSystem::FindProceduralMaterial( const char *pMaterialName, const char *pTextureGroupName, KeyValues *pVMTKeyValues )
 {
+	auto &self = Self( this );
 	ks::ScratchArena<> scratch;
-	// We need lower-case symbols for this to work
+	// We need lower-case symbols for (&self) to work
 	int nLen = V_strlen( pMaterialName ) + 1;
 	char *pTemp = (char*)scratch.AllocBytes( nLen );
 	V_strncpy( pTemp, pMaterialName, nLen );
@@ -2195,7 +2291,7 @@ IMaterial *CMaterialSystem::FindProceduralMaterial( const char *pMaterialName, c
 	V_FixSlashes( pTemp, '/' );
 
 	// 'true' causes the search to find procedural materials
-	IMaterialInternal *pMaterial = m_MaterialDict.FindMaterial( pTemp, true );
+	IMaterial *pMaterial = self.m_MaterialDict.FindMaterial( pTemp, true );
 	if ( pMaterial )
 	{
 		if ( pVMTKeyValues != nullptr )
@@ -2207,8 +2303,8 @@ IMaterial *CMaterialSystem::FindProceduralMaterial( const char *pMaterialName, c
 	{
 		if ( pVMTKeyValues != nullptr )
 		{
-			pMaterial = IMaterialInternal::CreateMaterial( pMaterialName, pTextureGroupName, pVMTKeyValues );
-			AddMaterialToMaterialList( static_cast<IMaterialInternal*>( pMaterial ) );
+			pMaterial = IMaterial::CreateMaterial( pMaterialName, pTextureGroupName, pVMTKeyValues );
+			AddMaterialToMaterialList( static_cast<IMaterial*>( pMaterial ) );
 		}
 		else
 		{
@@ -2216,28 +2312,29 @@ IMaterial *CMaterialSystem::FindProceduralMaterial( const char *pMaterialName, c
 		}
 	}
 
-	return pMaterial->GetQueueFriendlyVersion();
+	return pMaterial;
 }
 
 
 //-----------------------------------------------------------------------------
 // Search by name
 //-----------------------------------------------------------------------------
-IMaterial* CMaterialSystem::FindMaterial( char const *pMaterialName, const char *pTextureGroupName, bool bComplain, const char *pComplainPrefix )
+IMaterial* IMaterialSystem::FindMaterial( char const *pMaterialName, const char *pTextureGroupName, bool bComplain, const char *pComplainPrefix )
 {
+	auto &self = Self( this );
 	ks::ScratchArena<> scratch;
 	if ( g_pResourceAccessControl )
 	{
 		if ( !g_pResourceAccessControl->IsAccessAllowed( RESOURCE_MATERIAL, pMaterialName ) )
-			return g_pErrorMaterial->GetRealTimeVersion();
+			return g_pErrorMaterial;
 	}
 
 	if ( !pMaterialName )
 	{
-		return g_pErrorMaterial->GetQueueFriendlyVersion();
+		return g_pErrorMaterial;
 	}
 
-	// We need lower-case symbols for this to work
+	// We need lower-case symbols for (&self) to work
 	int nLen = V_strlen( pMaterialName ) + 1;
 	char *pFixedNameTemp = (char*)scratch.AllocBytes( nLen );
 	char *pTemp = (char*)scratch.AllocBytes( nLen );
@@ -2249,18 +2346,18 @@ IMaterial* CMaterialSystem::FindMaterial( char const *pMaterialName, const char 
 	
 	contract_assert( nLen >= V_strlen( pTemp ) + 1 );
 
-	IMaterialInternal *pExistingMaterial = m_MaterialDict.FindMaterial( pTemp, false );	// 'false' causes the search to find only file-created materials
+	IMaterial *pExistingMaterial = self.m_MaterialDict.FindMaterial( pTemp, false );	// 'false' causes the search to find only file-created materials
 
 	if ( pExistingMaterial )
-		return pExistingMaterial->GetQueueFriendlyVersion();
+		return pExistingMaterial;
 
-//	if ( !m_MaterialDict.IsMissing(pTemp) )
+//	if ( !self.m_MaterialDict.IsMissing(pTemp) )
 	{
 		// It hasn't been seen yet, so let's check to see if it's in the filesystem.
 		nLen = V_strlen( "materials/" ) + V_strlen( pTemp ) + V_strlen( ".vmt" ) + 1;
 		char *vmtName = (char *)scratch.AllocBytes( nLen );
 
-		// Check to see if this is a UNC-specified material name
+		// Check to see if (&self) is a UNC-specified material name
 		bool bIsUNC = pTemp[0] == '/' && pTemp[1] == '/' && pTemp[2] != '/';
 		if ( !bIsUNC )
 		{
@@ -2293,27 +2390,27 @@ IMaterial* CMaterialSystem::FindMaterial( char const *pMaterialName, const char 
 			V_strncpy( matNameWithExtension, pTemp, nLen );
 			V_strncat( matNameWithExtension, ".vmt", nLen, COPY_ALL_CHARACTERS );
 
-			IMaterialInternal *pMat = nullptr;
+			IMaterial *pMat = nullptr;
 			if ( !V_stricmp( pKeyValues->GetName(), "subrect" ) )
 			{
-				pMat = m_MaterialDict.AddMaterialSubRect( matNameWithExtension, pTextureGroupName, pKeyValues, pPatchKeyValues );
+				pMat = self.m_MaterialDict.AddMaterialSubRect( matNameWithExtension, pTextureGroupName, pKeyValues, pPatchKeyValues );
 			}
 			else
 			{
-				pMat = m_MaterialDict.AddMaterial( matNameWithExtension, pTextureGroupName );
+				pMat = self.m_MaterialDict.AddMaterial( matNameWithExtension, pTextureGroupName );
 				if ( g_pShaderDevice->IsUsingGraphics() )
 				{
 					if ( !bIsUNC )
 					{
-						m_pForcedTextureLoadPathID = "GAME";
+						self.m_pForcedTextureLoadPathID = "GAME";
 					}
 					pMat->PrecacheVars( pKeyValues, pPatchKeyValues, &includes );
-					m_pForcedTextureLoadPathID = nullptr;
+					self.m_pForcedTextureLoadPathID = nullptr;
 				}
 			}
 			pKeyValues->deleteThis();
 			pPatchKeyValues->deleteThis();
-			return pMat->GetQueueFriendlyVersion();
+			return pMat;
 		}
 
 		if ( bComplain )
@@ -2326,7 +2423,7 @@ IMaterial* CMaterialSystem::FindMaterial( char const *pMaterialName, const char 
 			V_strncpy( name, pTemp, nLen );
 			V_strlower( name );
 
-			if ( m_MaterialDict.NoteMissing( name ) )
+			if ( self.m_MaterialDict.NoteMissing( name ) )
 			{
 				if ( pComplainPrefix )
 				{
@@ -2337,10 +2434,10 @@ IMaterial* CMaterialSystem::FindMaterial( char const *pMaterialName, const char 
 		}
 	}
 
-	return g_pErrorMaterial->GetQueueFriendlyVersion();
+	return g_pErrorMaterial;
 }
 
-bool CMaterialSystem::LoadKeyValuesFromVMTFile( KeyValues &vmtKeyValues, const char *pMaterialName, bool bUsesUNCFilename )
+bool IMaterialSystem::LoadKeyValuesFromVMTFile( KeyValues &vmtKeyValues, const char *pMaterialName, bool bUsesUNCFilename )
 {
 	std::vector< FileNameHandle_t > includes;
 	KeyValues *pPatchKeyValues = new KeyValues( "vmt_patches" );
@@ -2362,9 +2459,9 @@ static char const *TextureAliases[] =
 	"_rt_FullFrameFB1", "_rt_FullScreen"
 };
 
-ITexture *CMaterialSystem::FindTexture( char const *pTextureName, const char *pTextureGroupName, bool bComplain /* = false */, int nAdditionalCreationFlags /* = 0 */ )
+ITexture *IMaterialSystem::FindTexture( char const *pTextureName, const char *pTextureGroupName, bool bComplain /* = false */, int nAdditionalCreationFlags /* = 0 */ )
 {
-	ITextureInternal *pTexture = TextureManager()->FindOrLoadTexture( pTextureName, pTextureGroupName, nAdditionalCreationFlags );
+	ITexture *pTexture = TextureManager()->FindOrLoadTexture( pTextureName, pTextureGroupName, nAdditionalCreationFlags );
 	contract_assert( pTexture );
 	if ( pTexture->IsError() && !CommandLine()->HasParm( "-textmode" ) )
 	{
@@ -2384,44 +2481,45 @@ ITexture *CMaterialSystem::FindTexture( char const *pTextureName, const char *pT
 	return pTexture;
 }
 
-bool CMaterialSystem::IsTextureLoaded( char const* pTextureName ) const
+bool IMaterialSystem::IsTextureLoaded( char const* pTextureName ) const
 {
 	return TextureManager()->IsTextureLoaded( pTextureName );
 }
 
-bool CMaterialSystem::GetTextureInformation( char const *szTextureName, MaterialTextureInfo_t &info ) const
+bool IMaterialSystem::GetTextureInformation( char const *szTextureName, MaterialTextureInfo_t &info ) const
 {
 	return TextureManager()->GetTextureInformation( szTextureName, info );
 }
 
-void CMaterialSystem::AddTextureAlias( const char *pAlias, const char *pRealName )
+void IMaterialSystem::AddTextureAlias( const char *pAlias, const char *pRealName )
 {
 	TextureManager()->AddTextureAlias( pAlias, pRealName );
 }
 
-void CMaterialSystem::RemoveTextureAlias( const char *pAlias )
+void IMaterialSystem::RemoveTextureAlias( const char *pAlias )
 {
 	TextureManager()->RemoveTextureAlias( pAlias );
 }
 
-void CMaterialSystem::SetExcludedTextures( const char *pScriptName, bool bUsingWeaponModelCache )
+void IMaterialSystem::SetExcludedTextures( const char *pScriptName, bool bUsingWeaponModelCache )
 {
 	TextureManager()->SetExcludedTextures( pScriptName, bUsingWeaponModelCache );
 }
 
-void CMaterialSystem::UpdateExcludedTextures( void )
+void IMaterialSystem::UpdateExcludedTextures( void )
 {
+	auto &self = Self( this );
 	TextureManager()->UpdateExcludedTextures();
 
 	// Have to re-setup the representative textures since they may have been removed out from under us by the queued loader.
 	for ( MaterialHandle_t i = FirstMaterial(); i != InvalidMaterial(); i = NextMaterial( i ) )
 	{
-		GetMaterialInternal( i )->FindRepresentativeTexture();
-		GetMaterialInternal( i )->PrecacheMappingDimensions();
+		self.GetMaterialInternal( i )->FindRepresentativeTexture();
+		self.GetMaterialInternal( i )->PrecacheMappingDimensions();
 	}
 }
 
-void CMaterialSystem::ClearForceExcludes( void )
+void IMaterialSystem::ClearForceExcludes( void )
 {
 	TextureManager()->ClearForceExcludes();
 }
@@ -2434,7 +2532,7 @@ void CMaterialSystem::RecomputeAllStateSnapshots()
 	g_pShaderAPI->ClearSnapshots();
 	for (MaterialHandle_t i = FirstMaterial(); i != InvalidMaterial(); i = NextMaterial(i) )
 	{
-		GetMaterialInternal(i)->RecomputeStateSnapshots();
+		GetMaterialInternal(i)->RecomputeStateSnapshotsImmediate();
 	}
 	g_pShaderAPI->ResetRenderState();
 }
@@ -2443,15 +2541,16 @@ void CMaterialSystem::RecomputeAllStateSnapshots()
 //-----------------------------------------------------------------------------
 // Uncache all materials
 //-----------------------------------------------------------------------------
-void CMaterialSystem::UncacheAllMaterials()
+void IMaterialSystem::UncacheAllMaterials()
 {
+	auto &self = Self( this );
 	MaterialLock_t hLock = Lock();
 	Flush( true );
 
 	for ( MaterialHandle_t i = FirstMaterial(); i != InvalidMaterial(); i = NextMaterial( i ) )
 	{
-		contract_assert( GetMaterialInternal(i)->GetReferenceCount() >= 0 );
-		GetMaterialInternal(i)->Uncache();
+		contract_assert( self.GetMaterialInternal(i)->GetReferenceCount() >= 0 );
+		self.GetMaterialInternal(i)->Uncache();
 	}
 	TextureManager()->RemoveUnusedTextures();
 	Unlock( hLock );
@@ -2461,8 +2560,9 @@ void CMaterialSystem::UncacheAllMaterials()
 //-----------------------------------------------------------------------------
 // Uncache unused materials
 //-----------------------------------------------------------------------------
-void CMaterialSystem::UncacheUnusedMaterials( bool bRecomputeStateSnapshots )
+void IMaterialSystem::UncacheUnusedMaterials( bool bRecomputeStateSnapshots )
 {
+	auto &self = Self( this );
 	MaterialLock_t hLock = Lock();
 	Flush( true );
 
@@ -2471,7 +2571,7 @@ void CMaterialSystem::UncacheUnusedMaterials( bool bRecomputeStateSnapshots )
 	bool bDidUncacheMaterial = false;
 	for ( MaterialHandle_t i = FirstMaterial(); i != InvalidMaterial(); i = NextMaterial(i) )
 	{
-		IMaterialInternal *pMatInternal = GetMaterialInternal( i );
+		IMaterial *pMatInternal = self.GetMaterialInternal( i );
 		contract_assert( pMatInternal->GetReferenceCount() >= 0 );
 		if ( pMatInternal->GetReferenceCount() <= 0 )
 		{
@@ -2489,12 +2589,12 @@ void CMaterialSystem::UncacheUnusedMaterials( bool bRecomputeStateSnapshots )
 
 		for ( MaterialHandle_t i = FirstMaterial(); i != InvalidMaterial(); i = NextMaterial(i) )
 		{
-			IMaterialInternal *pMatInternal = GetMaterialInternal(i);
+			IMaterial *pMatInternal = self.GetMaterialInternal(i);
 			if ( pMatInternal->GetReferenceCount() > 0 )
 			{
 				// Recompute the state snapshots for the materials that we are keeping
 				// since we blew all of them away above.
-				pMatInternal->RecomputeStateSnapshots();
+				pMatInternal->RecomputeStateSnapshotsImmediate();
 			}
 		}
 		g_pShaderAPI->PurgeUnusedVertexAndPixelShaders();
@@ -2503,9 +2603,9 @@ void CMaterialSystem::UncacheUnusedMaterials( bool bRecomputeStateSnapshots )
 	if ( bRecomputeStateSnapshots )
 	{
 		// kick out all per material context datas
-		for( MaterialHandle_t i = m_MaterialDict.FirstMaterial(); i != m_MaterialDict.InvalidMaterial(); i = m_MaterialDict.NextMaterial( i ) )
+		for( MaterialHandle_t i = self.m_MaterialDict.FirstMaterial(); i != self.m_MaterialDict.InvalidMaterial(); i = self.m_MaterialDict.NextMaterial( i ) )
 		{
-			GetMaterialInternal(i)->ClearContextData();
+			self.GetMaterialInternal(i)->ClearContextData();
 		}
 	}
 
@@ -2517,7 +2617,7 @@ void CMaterialSystem::UncacheUnusedMaterials( bool bRecomputeStateSnapshots )
 //-----------------------------------------------------------------------------
 // Release temporary HW memory...
 //-----------------------------------------------------------------------------
-void CMaterialSystem::ResetTempHWMemory( bool bExitingLevel )
+void IMaterialSystem::ResetTempHWMemory( bool bExitingLevel )
 {
 	g_pShaderAPI->DestroyVertexBuffers( bExitingLevel );
 	TextureManager()->ReleaseTempRenderTargetBits();
@@ -2526,7 +2626,7 @@ void CMaterialSystem::ResetTempHWMemory( bool bExitingLevel )
 //-----------------------------------------------------------------------------
 // Get GPU memory usage stats
 //-----------------------------------------------------------------------------
-void CMaterialSystem::GetGPUMemoryStats( GPUMemoryStats &stats )
+void IMaterialSystem::GetGPUMemoryStats( GPUMemoryStats &stats )
 {
 	g_pShaderAPI->GetGPUMemoryStats( stats );
 }
@@ -2668,14 +2768,15 @@ void CMaterialSystem::ServiceEndFramePriorToNextContext()
 //-----------------------------------------------------------------------------
 // Cache used materials
 //-----------------------------------------------------------------------------
-void CMaterialSystem::CacheUsedMaterials( )
+void IMaterialSystem::CacheUsedMaterials( )
 {
-	IMatRenderContextInternal *pRenderContext = GetRenderContextInternal();
+	auto &self = Self( this );
+	IMatRenderContext *pRenderContext = self.GetRenderContextInternal();
 	pRenderContext->EvictManagedResources();
 
 	for (MaterialHandle_t i = FirstMaterial(); i != InvalidMaterial(); i = NextMaterial(i) )
 	{
-		IMaterialInternal* pMat = GetMaterialInternal(i);
+		IMaterial* pMat = self.GetMaterialInternal(i);
 		contract_assert( pMat->GetReferenceCount() >= 0 );
 
 
@@ -2693,38 +2794,40 @@ void CMaterialSystem::CacheUsedMaterials( )
 //-----------------------------------------------------------------------------
 // Reloads textures + materials
 //-----------------------------------------------------------------------------
-void CMaterialSystem::ReloadTextures( void )
+void IMaterialSystem::ReloadTextures( void )
 {
-	ForceSingleThreaded();
+	auto &self = Self( this );
+	self.ForceSingleThreaded();
 	// 360 should not have gotten here
 
 	TextureManager()->RestoreRenderTargets();
 	TextureManager()->RestoreNonRenderTargetTextures();
 }
 
-void CMaterialSystem::ReloadMaterials( const char *pSubString )
+void IMaterialSystem::ReloadMaterials( const char *pSubString )
 {
+	auto &self = Self( this );
 	bool bDeviceReady = g_pShaderAPI->CanDownloadTextures();
 
 	if ( !bDeviceReady )
 	{
-		if ( m_bDeferredMaterialReload && !m_pSubString )
+		if ( self.m_bDeferredMaterialReload && !self.m_pSubString )
 			return;	// ignore request, all materials already pending a reload (otherwise malicious user can request only a subset of materials to reload)
 
-		if ( m_pSubString )
+		if ( self.m_pSubString )
 		{
-			g_pMemAlloc->Free( m_pSubString );
-			m_pSubString = nullptr;
+			g_pMemAlloc->Free( self.m_pSubString );
+			self.m_pSubString = nullptr;
 		}
 		if ( pSubString )
 		{
-			m_pSubString = MemAlloc_StrDup( pSubString );
+			self.m_pSubString = MemAlloc_StrDup( pSubString );
 		}
-		m_bDeferredMaterialReload = true;
+		self.m_bDeferredMaterialReload = true;
 		return;
 	}
 
-	ForceSingleThreaded();
+	self.ForceSingleThreaded();
 	bool bVertexFormatChanged = false;
 	if( pSubString == nullptr )
 	{
@@ -2755,10 +2858,10 @@ void CMaterialSystem::ReloadMaterials( const char *pSubString )
 
 		for (MaterialHandle_t i = FirstMaterial(); i != InvalidMaterial(); i = NextMaterial(i) )
 		{
-			if( GetMaterialInternal(i)->GetReferenceCount() <= 0 )
+			if( self.GetMaterialInternal(i)->GetReferenceCount() <= 0 )
 				continue;
 
-			char const *szMatName = GetMaterialInternal(i)->GetName();
+			char const *szMatName = self.GetMaterialInternal(i)->GetName();
 			
 			if ( std::ssize( arrSearchItems ) > 1 )
 			{
@@ -2777,20 +2880,20 @@ void CMaterialSystem::ReloadMaterials( const char *pSubString )
 					continue;
 			}
 
-			if ( !GetMaterialInternal(i)->IsPrecached() )
+			if ( !self.GetMaterialInternal(i)->IsPrecached() )
 			{
-				if ( GetMaterialInternal(i)->IsPrecachedVars() )
+				if ( self.GetMaterialInternal(i)->IsPrecachedVars() )
 				{
-					GetMaterialInternal(i)->Uncache( );
+					self.GetMaterialInternal(i)->Uncache( );
 				}
 			}
 			else
 			{
-				VertexFormat_t oldVertexFormat = GetMaterialInternal(i)->GetVertexFormat();
-				GetMaterialInternal(i)->Uncache();
-				GetMaterialInternal(i)->Precache();
-				GetMaterialInternal(i)->ReloadTextures();
-				if( GetMaterialInternal(i)->GetVertexFormat() != oldVertexFormat )
+				VertexFormat_t oldVertexFormat = self.GetMaterialInternal(i)->GetVertexFormat();
+				self.GetMaterialInternal(i)->Uncache();
+				self.GetMaterialInternal(i)->Precache();
+				self.GetMaterialInternal(i)->ReloadTextures();
+				if( self.GetMaterialInternal(i)->GetVertexFormat() != oldVertexFormat )
 				{
 					bVertexFormatChanged = true;
 				}
@@ -2806,7 +2909,7 @@ void CMaterialSystem::ReloadMaterials( const char *pSubString )
 		// because we don't want to free anything other than vbs
 		// FIXME: Should I add a flags to the release func? Probably.
 		ReleaseShaderObjects( MATERIAL_RESTORE_VERTEX_FORMAT_CHANGED );
-		RestoreShaderObjects( nullptr, MATERIAL_RESTORE_VERTEX_FORMAT_CHANGED );
+		RestoreShaderObjects( MATERIAL_RESTORE_VERTEX_FORMAT_CHANGED );
 	}
 }
 
@@ -3018,8 +3121,9 @@ void CMaterialSystem::ReleaseStandardTextures()
 //-----------------------------------------------------------------------------
 // 
 //-----------------------------------------------------------------------------
-void CMaterialSystem::BeginFrame( float frameTime )
+void IMaterialSystem::BeginFrame( float frameTime )
 {
+	auto &self = Self( this );
 	// Safety measure (calls should only come from the main thread, also check correct pairing)
 	if ( !ThreadInMainThread() || IsInFrame() )
 		return;
@@ -3030,11 +3134,11 @@ void CMaterialSystem::BeginFrame( float frameTime )
 		(mat_specular.GetInt() != 0 ) + ( mat_normalmaps.GetInt() << 1 ) +
 		( mat_fullbright.GetInt() << 2 ) + ( mat_fastnobump.GetInt() << 4 ) + ( mat_fastspecular.GetInt() << 5 ) ) << 24;
 	
-	contract_assert( m_bGeneratedConfig );
+	contract_assert( self.m_bGeneratedConfig );
 
 	CVProfScope _( "CMaterialSystem::BeginFrame", 0, VPROF_BUDGETGROUP_SWAP_BUFFERS, false, BUDGETFLAG_OTHER );
 
-	IMatRenderContextInternal *pRenderContext = GetRenderContextInternal();
+	IMatRenderContext *pRenderContext = self.GetRenderContextInternal();
 	if ( mat_forcehardwaresync.GetBool() )
 	{
 		pRenderContext->ForceHardwareSync();
@@ -3047,20 +3151,21 @@ void CMaterialSystem::BeginFrame( float frameTime )
 
 	//g_pMDLCache->UpdateCombiner();
 
-	contract_assert( !m_bInFrame );
-	m_bInFrame = true;
+	contract_assert( !self.m_bInFrame );
+	self.m_bInFrame = true;
 }
 
-bool CMaterialSystem::IsInFrame( ) const
+bool IMaterialSystem::IsInFrame( ) const
 {
-	return m_bInFrame;
+	auto &self = Self( this );
+	return self.m_bInFrame;
 }
 
 
-void CMaterialSystem::ThreadExecuteQueuedContext( CMatQueuedRenderContext *pContext )
+void CMaterialSystem::ThreadExecuteQueuedContext( IMatRenderContext *pContext )
 {
 	m_nRenderThreadID = ThreadGetCurrentId(); 
-	IMatRenderContextInternal* pSavedRenderContext = m_pRenderContext;
+	IMatRenderContext* pSavedRenderContext = m_pRenderContext;
 	m_pRenderContext =  &m_HardwareRenderContext;
 	pContext->EndQueue( true );
 
@@ -3112,44 +3217,45 @@ void CMaterialSystem::DestroyMatQueueThreadPool()
 //
 
 
-void CMaterialSystem::EndFrame( void )
+void IMaterialSystem::EndFrame( void )
 {
+	auto &self = Self( this );
 
 
 	// Safety measure (calls should only come from the main thread, also check correct pairing)
 	if ( !ThreadInMainThread() || !IsInFrame() )
 		return;
 
-	contract_assert( m_bGeneratedConfig );
+	contract_assert( self.m_bGeneratedConfig );
 	CVProfScope _( "CMaterialSystem::EndFrame", 0, VPROF_BUDGETGROUP_SWAP_BUFFERS, false, BUDGETFLAG_OTHER );
 
-	GetRenderContextInternal()->EndFrame();
+	self.GetRenderContextInternal()->EndFrame();
 		
 	//-------------------------------------------------------------
 
 	UpdateConfig( false );
 
 	int iConVarThreadMode = mat_queue_mode.GetInt();
-	MaterialThreadMode_t nextThreadMode = ( iConVarThreadMode >= 0 ) ? (MaterialThreadMode_t)iConVarThreadMode : m_IdealThreadMode;
+	MaterialThreadMode_t nextThreadMode = ( iConVarThreadMode >= 0 ) ? (MaterialThreadMode_t)iConVarThreadMode : self.m_IdealThreadMode;
 	// note: This is a hack because there is no explicit query for the device being deactivated due to device lost.
 	// however, that is all the current implementation of CanDownloadTextures actually does.
 	bool bDeviceReady = g_pShaderAPI->CanDownloadTextures();
-	if ( !bDeviceReady || !m_bAllowQueuedRendering )
+	if ( !bDeviceReady || !self.m_bAllowQueuedRendering )
 	{
 		nextThreadMode = MATERIAL_SINGLE_THREADED;
 	}
 
-	if ( m_bForcedSingleThreaded )
+	if ( self.m_bForcedSingleThreaded )
 	{
 		nextThreadMode = MATERIAL_SINGLE_THREADED;
-		m_bForcedSingleThreaded = false;
+		self.m_bForcedSingleThreaded = false;
 	}
 
 
-	switch ( m_ThreadMode )
+	switch ( self.m_ThreadMode )
 	{
 	case MATERIAL_SINGLE_THREADED:
-		ServiceEndFramePriorToNextContext();
+		self.ServiceEndFramePriorToNextContext();
 		break;
 
 	case MATERIAL_QUEUED_THREADED:
@@ -3158,51 +3264,51 @@ void CMaterialSystem::EndFrame( void )
 			{
 				CPerfStatsScope _perfStatsScope1269( "Endframe_Wait", PERF_STATS_SLOT_END_FRAME );
 
-			while ( m_pActiveAsyncJob && !m_pActiveAsyncJob->IsFinished() )
+			while ( self.m_pActiveAsyncJob && !self.m_pActiveAsyncJob->IsFinished() )
 			{
 				// [jason]
 				// Potential fix for a deadlock on threaded rendering: we were occasionally seeing deadlocks on the main thread, 
-				// waiting for work to be completed on the rendering job threads.  Every time we break into this with the debugger,
+				// waiting for work to be completed on the rendering job threads.  Every time we break into (&self) with the debugger,
 				// there are no job threads that are stalled - everything is waiting for new work to be sent down.  I suspect that 
 				// in the gap between the main thread determining there is still outstanding work and the main thread locking, we 
 				// occasionally get a context switch to the job thread that completes its work.  When we switch back to the main
 				// thread, we begin to wait on a thread that will never signal (because it's already done working) so we deadlock.  
-				// The fix is to break this infinite wait into a busy loop of 1/2 second waits - either the worker thread will signal 
+				// The fix is to break (&self) infinite wait into a busy loop of 1/2 second waits - either the worker thread will signal 
 				// and we'll resume processing, or at worst we'll wait 1/2 second and then double-check there is actually work running 
 				// on the job queue and find there is nothing left to wait for.
 
 					// [Michael Dorgan]
 					// Alas, the thread system ignores the timeout value passed in right now and always does a Sleep(0)
-					// Still, a Sleep(0) yield does seem to fix this, so removed the 500 param.
+					// Still, a Sleep(0) yield does seem to fix (&self), so removed the 500 param.
 
-					m_pActiveAsyncJob->WaitForFinish();
+					self.m_pActiveAsyncJob->WaitForFinish();
 
-					if ( !m_pActiveAsyncJob->IsFinished() )
+					if ( !self.m_pActiveAsyncJob->IsFinished() )
 						DevMsg( "CMaterialSystem::EndFrame - waiting on additional threaded work for MatQueuedThreaded.\n" );
-//lwss: ifdef out this console check
+//lwss: ifdef out (&self) console check
 //lwss end
 				}
 			}
-			SafeRelease( m_pActiveAsyncJob );
+			SafeRelease( self.m_pActiveAsyncJob );
 
 
-			ServiceEndFramePriorToNextContext();
+			self.ServiceEndFramePriorToNextContext();
 	
-			CMatQueuedRenderContext *pPrevContext = &m_QueuedRenderContexts[m_iCurQueuedContext];
+			IMatRenderContext *pPrevContext = &self.m_QueuedRenderContexts[self.m_iCurQueuedContext];
 
-			m_QueuedRenderContexts[m_iCurQueuedContext].GetCallQueueInternal()->QueueCall( g_pShaderAPI, &IShaderAPI::ReleaseThreadOwnership );
-			m_iCurQueuedContext = ( ( m_iCurQueuedContext + 1 ) % std::size( m_QueuedRenderContexts ) );
-			m_QueuedRenderContexts[m_iCurQueuedContext].BeginQueue( pPrevContext );
-			m_QueuedRenderContexts[m_iCurQueuedContext].GetCallQueueInternal()->QueueCall( g_pShaderAPI, &IShaderAPI::AcquireThreadOwnership );
-			m_pRenderContext =  &m_QueuedRenderContexts[m_iCurQueuedContext];
+			self.m_QueuedRenderContexts[self.m_iCurQueuedContext].GetCallQueueInternal()->QueueCall( g_pShaderAPI, &IShaderAPI::ReleaseThreadOwnership );
+			self.m_iCurQueuedContext = ( ( self.m_iCurQueuedContext + 1 ) % std::size( self.m_QueuedRenderContexts ) );
+			self.m_QueuedRenderContexts[self.m_iCurQueuedContext].BeginQueue( pPrevContext );
+			self.m_QueuedRenderContexts[self.m_iCurQueuedContext].GetCallQueueInternal()->QueueCall( g_pShaderAPI, &IShaderAPI::AcquireThreadOwnership );
+			self.m_pRenderContext =  &self.m_QueuedRenderContexts[self.m_iCurQueuedContext];
 
-			m_pActiveAsyncJob = new CJob( CreateFunctor( this, &CMaterialSystem::ThreadExecuteQueuedContext, pPrevContext ) );
+			self.m_pActiveAsyncJob = new CJob( CreateFunctor( (&self), &CMaterialSystem::ThreadExecuteQueuedContext, pPrevContext ) );
 			if ( mat_queue_priority.GetBool() )
 			{
-				m_pActiveAsyncJob->SetFlags( m_pActiveAsyncJob->GetFlags() | JF_QUEUE );
+				self.m_pActiveAsyncJob->SetFlags( self.m_pActiveAsyncJob->GetFlags() | JF_QUEUE );
 			}
 			IThreadPool *pThreadPool = g_pThreadPool;
-			pThreadPool->AddJob( m_pActiveAsyncJob );
+			pThreadPool->AddJob( self.m_pActiveAsyncJob );
 			break;
 		}
 
@@ -3211,14 +3317,14 @@ void CMaterialSystem::EndFrame( void )
 			CVProfScope _( "Mat_ThreadedEndframe", 0, "Mat_QueuedEndframe", false, BUDGETFLAG_OTHER );
 
 			g_pShaderAPI->SetDisallowAccess( false );
-			m_pRenderContext = &m_HardwareRenderContext;
-			m_QueuedRenderContexts[m_iCurQueuedContext].CallQueued();
+			self.m_pRenderContext = &self.m_HardwareRenderContext;
+			self.m_QueuedRenderContexts[self.m_iCurQueuedContext].CallQueued();
 
-			// Set up for next frame, we don't cycle through m_iCurQueuedContext though
-			m_QueuedRenderContexts[m_iCurQueuedContext].CycleDynamicBuffers();
-			m_pRenderContext =  &m_QueuedRenderContexts[m_iCurQueuedContext];
+			// Set up for next frame, we don't cycle through self.m_iCurQueuedContext though
+			self.m_QueuedRenderContexts[self.m_iCurQueuedContext].CycleDynamicBuffers();
+			self.m_pRenderContext =  &self.m_QueuedRenderContexts[self.m_iCurQueuedContext];
 			g_pShaderAPI->SetDisallowAccess( true );
-			ServiceEndFramePriorToNextContext();
+			self.ServiceEndFramePriorToNextContext();
 				break;
 		}
 	}
@@ -3243,30 +3349,30 @@ void CMaterialSystem::EndFrame( void )
 		}
 	}
 
-	if ( !m_threadEvents.empty() )
+	if ( !self.m_threadEvents.empty() )
 	{
 		nextThreadMode = MATERIAL_SINGLE_THREADED;
 	}
 
-	if ( m_ThreadMode != nextThreadMode )
+	if ( self.m_ThreadMode != nextThreadMode )
 	{
 		// Shut down the current mode & set new mode
-		switch ( m_ThreadMode )
+		switch ( self.m_ThreadMode )
 		{
 		case MATERIAL_SINGLE_THREADED:
 			break;
 
 		case MATERIAL_QUEUED_THREADED:
 			{
-				if ( m_pActiveAsyncJob )
+				if ( self.m_pActiveAsyncJob )
 				{
-					m_pActiveAsyncJob->WaitForFinish();
-					SafeRelease( m_pActiveAsyncJob );
+					self.m_pActiveAsyncJob->WaitForFinish();
+					SafeRelease( self.m_pActiveAsyncJob );
 				}
 				// We have a queued context set here, need hardware to flush the queue if the job isn't active
-				m_pRenderContext = &m_HardwareRenderContext;
+				self.m_pRenderContext = &self.m_HardwareRenderContext;
 
-				m_QueuedRenderContexts[m_iCurQueuedContext].EndQueue( true );
+				self.m_QueuedRenderContexts[self.m_iCurQueuedContext].EndQueue( true );
 				g_pShaderAPI->AcquireThreadOwnership();
 			}
 			break;
@@ -3275,80 +3381,81 @@ void CMaterialSystem::EndFrame( void )
 			{
 				g_pShaderAPI->SetDisallowAccess( false );
 				// We have a queued context set here, need hardware to flush the queue if the job isn't active
-				m_pRenderContext = &m_HardwareRenderContext;
-				m_QueuedRenderContexts[m_iCurQueuedContext].EndQueue( true );
+				self.m_pRenderContext = &self.m_HardwareRenderContext;
+				self.m_QueuedRenderContexts[self.m_iCurQueuedContext].EndQueue( true );
 				break;
 			}
 		}
 
-		m_ThreadMode = nextThreadMode;
+		self.m_ThreadMode = nextThreadMode;
 
-		g_pShaderAPI->EnableShaderShaderMutex( m_ThreadMode != MATERIAL_SINGLE_THREADED ); // use mutex even for queued to allow "disalow access" to function properly
+		g_pShaderAPI->EnableShaderShaderMutex( self.m_ThreadMode != MATERIAL_SINGLE_THREADED ); // use mutex even for queued to allow "disalow access" to function properly
 		g_pShaderAPI->EnableBuffer2FramesAhead( true );
 
-		switch ( m_ThreadMode )
+		switch ( self.m_ThreadMode )
 		{
 		case MATERIAL_SINGLE_THREADED:
-			m_pRenderContext =  &m_HardwareRenderContext;
-			for ( int i = 0; i < std::size( m_QueuedRenderContexts ); i++ )
+			self.m_pRenderContext =  &self.m_HardwareRenderContext;
+			for ( int i = 0; i < std::size( self.m_QueuedRenderContexts ); i++ )
 			{
-				contract_assert( m_QueuedRenderContexts[i].IsInitialized() );
-				m_QueuedRenderContexts[i].Shutdown();
+				contract_assert( self.m_QueuedRenderContexts[i].IsInitialized() );
+				self.m_QueuedRenderContexts[i].Shutdown();
 			}
 			break;
 
 		case MATERIAL_QUEUED_SINGLE_THREADED:
 		case MATERIAL_QUEUED_THREADED:
-			for ( int i = 0; i < std::size( m_QueuedRenderContexts ); i++ )
+			for ( int i = 0; i < std::size( self.m_QueuedRenderContexts ); i++ )
 			{
-				if ( !m_QueuedRenderContexts[i].IsInitialized() )
+				if ( !self.m_QueuedRenderContexts[i].IsInitialized() )
 				{
-					m_QueuedRenderContexts[i].Init( this, &m_HardwareRenderContext );
+					self.m_QueuedRenderContexts[i].Init( (&self), &self.m_HardwareRenderContext );
 				}
 			}
-			m_iCurQueuedContext = 0;
-			m_QueuedRenderContexts[m_iCurQueuedContext].BeginQueue( &m_HardwareRenderContext );
-			m_pRenderContext = &m_QueuedRenderContexts[m_iCurQueuedContext];
-			if ( m_ThreadMode == MATERIAL_QUEUED_SINGLE_THREADED )
+			self.m_iCurQueuedContext = 0;
+			self.m_QueuedRenderContexts[self.m_iCurQueuedContext].BeginQueue( &self.m_HardwareRenderContext );
+			self.m_pRenderContext = &self.m_QueuedRenderContexts[self.m_iCurQueuedContext];
+			if ( self.m_ThreadMode == MATERIAL_QUEUED_SINGLE_THREADED )
 			{
 				g_pShaderAPI->SetDisallowAccess( true );
 			}
 			else
 			{
 				g_pShaderAPI->ReleaseThreadOwnership();
-				m_QueuedRenderContexts[m_iCurQueuedContext].GetCallQueueInternal()->QueueCall( g_pShaderAPI, &IShaderAPI::AcquireThreadOwnership );
+				self.m_QueuedRenderContexts[self.m_iCurQueuedContext].GetCallQueueInternal()->QueueCall( g_pShaderAPI, &IShaderAPI::AcquireThreadOwnership );
 			}
 			break;
 		}
 	}
 
-	if ( m_ThreadMode == MATERIAL_SINGLE_THREADED )
+	if ( self.m_ThreadMode == MATERIAL_SINGLE_THREADED )
 	{
-		for ( int i = 0; i < std::ssize( m_threadEvents ); i++ )
+		for ( int i = 0; i < std::ssize( self.m_threadEvents ); i++ )
 		{
-			g_pShaderDevice->HandleThreadEvent(m_threadEvents[i]);
+			g_pShaderDevice->HandleThreadEvent(self.m_threadEvents[i]);
 		}
-		m_threadEvents.clear();
+		self.m_threadEvents.clear();
 	}
 
-	if ( m_ThreadMode == MATERIAL_SINGLE_THREADED || m_ThreadMode == MATERIAL_QUEUED_SINGLE_THREADED )
+	if ( self.m_ThreadMode == MATERIAL_SINGLE_THREADED || self.m_ThreadMode == MATERIAL_QUEUED_SINGLE_THREADED )
 	{
-		for (int i = 0; i < std::ssize( m_EndFrameCleanupFunc ); ++i)
+		for (int i = 0; i < std::ssize( self.m_EndFrameCleanupFunc ); ++i)
 		{
-			m_EndFrameCleanupFunc[ i ]();
+			self.m_EndFrameCleanupFunc[ i ]();
 		}
 	}
 
-	contract_assert( m_bInFrame );
-	m_bInFrame = false;
+	contract_assert( self.m_bInFrame );
+	self.m_bInFrame = false;
 }
 
-void CMaterialSystem::Flush( bool flushHardware )
+void IMaterialSystem::Flush( bool flushHardware )
 {
-	GetRenderContextInternal()->Flush( flushHardware );
+	auto &self = Self( this );
+	self.GetRenderContextInternal()->Flush( flushHardware );
 }
 
-uint32 CMaterialSystem::GetCurrentFrameCount()
+uint32 IMaterialSystem::GetCurrentFrameCount()
 {
 	return g_FrameNum;
 }
@@ -3357,22 +3464,23 @@ uint32 CMaterialSystem::GetCurrentFrameCount()
 //-----------------------------------------------------------------------------
 // Flushes managed textures from the texture cacher
 //-----------------------------------------------------------------------------
-void CMaterialSystem::EvictManagedResources()
+void IMaterialSystem::EvictManagedResources()
 {
 	g_pShaderAPI->EvictManagedResources();
 }
 
 int MaterialNameCompareFunc( const void *elem1, const void *elem2 )
 {
-	IMaterialInternal *pMaterialA = g_MaterialSystem.GetMaterialInternal( *(MaterialHandle_t *)elem1 );
-	IMaterialInternal *pMaterialB = g_MaterialSystem.GetMaterialInternal( *(MaterialHandle_t *)elem2 );
+	IMaterial *pMaterialA = g_MaterialSystem.GetMaterialInternal( *(MaterialHandle_t *)elem1 );
+	IMaterial *pMaterialB = g_MaterialSystem.GetMaterialInternal( *(MaterialHandle_t *)elem2 );
 
 	// case insensitive to group similar named materials
 	return stricmp( pMaterialA->GetName(), pMaterialB->GetName() );
 }
 
-void CMaterialSystem::DebugPrintUsedMaterials( const char *pSearchSubString, bool bVerbose )
+void IMaterialSystem::DebugPrintUsedMaterials( const char *pSearchSubString, bool bVerbose )
 {
+	auto &self = Self( this );
 	ks::ScratchArena<> scratch;
 	MaterialHandle_t	h;
 	int					i;
@@ -3395,7 +3503,7 @@ void CMaterialSystem::DebugPrintUsedMaterials( const char *pSearchSubString, boo
 	for (i = 0; i < nSortedMaterials; i++)
 	{
 		// iterate using sort mapping
-		IMaterialInternal *pMaterial = GetMaterialInternal(pSorted[i]);
+		IMaterial *pMaterial = self.GetMaterialInternal(pSorted[i]);
 
 		nRefCount = pMaterial->GetReferenceCount();
 		
@@ -3451,7 +3559,7 @@ void CMaterialSystem::DebugPrintUsedMaterials( const char *pSearchSubString, boo
 			{
 			case MATERIAL_VAR_TYPE_TEXTURE:
 				{
-					ITextureInternal *texture = static_cast<ITextureInternal *>( var->GetTextureValue() );
+					ITexture *texture = static_cast<ITexture *>( var->GetTextureValue() );
 					if( !texture )
 					{
 						DevWarning( "Programming error: CMaterialSystem::DebugPrintUsedMaterialsCallback: NULL texture\n" );
@@ -3487,7 +3595,7 @@ void CMaterialSystem::DebugPrintUsedMaterials( const char *pSearchSubString, boo
 		for (i = 0; i < nSortedMaterials; i++)
 		{
 			// iterate using sort mapping
-			IMaterialInternal *pMaterial = GetMaterialInternal(pSorted[i]);
+			IMaterial *pMaterial = self.GetMaterialInternal(pSorted[i]);
 
 			nRefCount = pMaterial->GetReferenceCount();
 
@@ -3500,7 +3608,7 @@ void CMaterialSystem::DebugPrintUsedMaterials( const char *pSearchSubString, boo
 			else if (!nRefCount)
 			{
 				// ensure that it stayed uncached after the post loading uncache
-				// this is effectively a coding bug thats needs to be fixed
+				// (&self) is effectively a coding bug thats needs to be fixed
 				// a material is being precached without incrementing its reference
 				if (pMaterial->IsPrecached() || pMaterial->IsPrecachedVars())
 				{
@@ -3518,13 +3626,14 @@ void CMaterialSystem::DebugPrintUsedMaterials( const char *pSearchSubString, boo
 	}
 }
 
-void CMaterialSystem::DebugPrintUsedTextures( void )
+void IMaterialSystem::DebugPrintUsedTextures( void )
 {
 	TextureManager()->DebugPrintUsedTextures();
 }
 
-void CMaterialSystem::ToggleSuppressMaterial( char const* pMaterialName )
+void IMaterialSystem::ToggleSuppressMaterial( char const* pMaterialName )
 {
+	auto &self = Self( this );
 	/*
 	// This version suppresses all but the material
 	IMaterial *pMaterial = GetFirstMaterial();
@@ -3532,37 +3641,38 @@ void CMaterialSystem::ToggleSuppressMaterial( char const* pMaterialName )
 	{
 		if (stricmp(pMaterial->GetName(), pMaterialName))
 		{
-			IMaterialInternal* pMatInt = static_cast<IMaterialInternal*>(pMaterial);
+			IMaterial* pMatInt = static_cast<IMaterial*>(pMaterial);
 			pMatInt->ToggleSuppression();
 		}
 		pMaterial = GetNextMaterial();
 	}
 	*/
 
-	// Note: if we use this function a lot, we'll want to do something else, like have them
+	// Note: if we use (&self) function a lot, we'll want to do something else, like have them
 	// pass in a texture group or reuse whatever texture group the material already had.
-	// As it is, this is rarely used, so if it's not in TEXTURE_GROUP_OTHER, it'll go in 
+	// As it is, (&self) is rarely used, so if it's not in TEXTURE_GROUP_OTHER, it'll go in 
 	// TEXTURE_GROUP_SHARED.
 	IMaterial* pMaterial = FindMaterial( pMaterialName, TEXTURE_GROUP_OTHER, true, nullptr );
 	if ( !IsErrorMaterial( pMaterial ) )
 	{
-		IMaterialInternal* pMatInt = static_cast<IMaterialInternal*>(pMaterial);
-		pMatInt = pMatInt->GetRealTimeVersion(); //always work with the realtime material internally
+		IMaterial* pMatInt = static_cast<IMaterial*>(pMaterial);
+		pMatInt = pMatInt; //always work with the realtime material internally
 		pMatInt->ToggleSuppression();
 	}
 }
 
-void CMaterialSystem::ToggleDebugMaterial( char const* pMaterialName )
+void IMaterialSystem::ToggleDebugMaterial( char const* pMaterialName )
 {
-	// Note: if we use this function a lot, we'll want to do something else, like have them
+	auto &self = Self( this );
+	// Note: if we use (&self) function a lot, we'll want to do something else, like have them
 	// pass in a texture group or reuse whatever texture group the material already had.
-	// As it is, this is rarely used, so if it's not in TEXTURE_GROUP_OTHER, it'll go in 
+	// As it is, (&self) is rarely used, so if it's not in TEXTURE_GROUP_OTHER, it'll go in 
 	// TEXTURE_GROUP_SHARED.
 	IMaterial* pMaterial = FindMaterial( pMaterialName, TEXTURE_GROUP_OTHER, false, nullptr );
 	if ( !IsErrorMaterial( pMaterial ) )
 	{
-		IMaterialInternal* pMatInt = static_cast<IMaterialInternal*>(pMaterial);
-		pMatInt = pMatInt->GetRealTimeVersion(); //always work with the realtime material internally
+		IMaterial* pMatInt = static_cast<IMaterial*>(pMaterial);
+		pMatInt = pMatInt; //always work with the realtime material internally
 		pMatInt->ToggleDebugTrace();
 	}
 	else
@@ -3575,12 +3685,12 @@ void CMaterialSystem::ToggleDebugMaterial( char const* pMaterialName )
 //-----------------------------------------------------------------------------
 // Used to iterate over all shaders for editing purposes
 //-----------------------------------------------------------------------------
-int CMaterialSystem::ShaderCount() const
+int IMaterialSystem::ShaderCount() const
 {
 	return ShaderSystem()->ShaderCount();
 }
 
-int CMaterialSystem::GetShaders( int nFirstShader, int nMaxCount, IShader **ppShaderList ) const
+int IMaterialSystem::GetShaders( int nFirstShader, int nMaxCount, IShader **ppShaderList ) const
 {
 	return ShaderSystem()->GetShaders( nFirstShader, nMaxCount, ppShaderList );
 }
@@ -3590,12 +3700,12 @@ int CMaterialSystem::GetShaders( int nFirstShader, int nMaxCount, IShader **ppSh
 // FIXME: Is there a better way of doing this?
 // Returns shader flag names for editors to be able to edit them
 //-----------------------------------------------------------------------------
-int CMaterialSystem::ShaderFlagCount() const
+int IMaterialSystem::ShaderFlagCount() const
 {
 	return ShaderSystem()->ShaderStateCount( );
 }
 
-const char *CMaterialSystem::ShaderFlagName( int nIndex ) const
+const char *IMaterialSystem::ShaderFlagName( int nIndex ) const
 {
 	return ShaderSystem()->ShaderStateString( nIndex );
 }
@@ -3604,7 +3714,7 @@ const char *CMaterialSystem::ShaderFlagName( int nIndex ) const
 //-----------------------------------------------------------------------------
 // Returns the currently active shader fallback for a particular shader
 //-----------------------------------------------------------------------------
-void CMaterialSystem::GetShaderFallback( const char *pShaderName, char *pFallbackShader, int nFallbackLength )
+void IMaterialSystem::GetShaderFallback( const char *pShaderName, char *pFallbackShader, int nFallbackLength )
 {
 	ks::ScratchArena<> scratch;
 	// FIXME: This is pretty much a hack. We need a better way for the
@@ -3650,59 +3760,64 @@ void CMaterialSystem::GetShaderFallback( const char *pShaderName, char *pFallbac
 //-----------------------------------------------------------------------------
 
 	
-void CMaterialSystem::SwapBuffers( void )
+void IMaterialSystem::SwapBuffers( void )
 {
+	auto &self = Self( this );
 	CVProfScope _( "CMaterialSystem::SwapBuffers", 0, VPROF_BUDGETGROUP_SWAP_BUFFERS, false, BUDGETFLAG_OTHER );
-	GetRenderContextInternal()->SwapBuffers();
+	self.GetRenderContextInternal()->SwapBuffers();
 	g_FrameNum++;
 }
 
-bool CMaterialSystem::InEditorMode() const
+bool IMaterialSystem::InEditorMode() const
 {
-	contract_assert( m_bGeneratedConfig );
+	auto &self = Self( this );
+	contract_assert( self.m_bGeneratedConfig );
 	return g_config.bEditMode && CanUseEditorMaterials();
 }
 
-void CMaterialSystem::NoteAnisotropicLevel( int currentLevel )
+void IMaterialSystem::NoteAnisotropicLevel( int currentLevel )
 {
-	contract_assert( m_bGeneratedConfig );
+	auto &self = Self( this );
+	contract_assert( self.m_bGeneratedConfig );
 	g_config.m_nForceAnisotropicLevel = currentLevel;
 }
 
 // Get the current config for this video card (as last set by control panel or the default if not)
-const MaterialSystem_Config_t &CMaterialSystem::GetCurrentConfigForVideoCard() const
+const MaterialSystem_Config_t &IMaterialSystem::GetCurrentConfigForVideoCard() const
 {
-	contract_assert( m_bGeneratedConfig );
+	auto &self = Self( this );
+	contract_assert( self.m_bGeneratedConfig );
 	return g_config;
 }
 
 // Does the device support the given MSAA level?
-bool CMaterialSystem::SupportsMSAAMode( int nNumSamples )
+bool IMaterialSystem::SupportsMSAAMode( int nNumSamples )
 {
 	return g_pShaderAPI->SupportsMSAAMode( nNumSamples );
 }
 
-void CMaterialSystem::ReloadFilesInList( IFileList *pFilesToReload )
+void IMaterialSystem::ReloadFilesInList( IFileList *pFilesToReload )
 {
+	auto &self = Self( this );
 	// We have to flush the materials in 2 steps because they have recursive dependencies. The problem case
 	// is if you have two materials, A and B, that depend on C. You tell A to reload and it also reloads C. Then
 	// the filesystem thinks C doesn't need to be reloaded anymore. So when you get to B, it decides not to reload 
-	// either since C doesn't need to be reloaded. To fix this, we ask all materials if they want to reload in
+	// either since C doesn't need to be reloaded. To fix (&self), we ask all materials if they want to reload in
 	// one stage, then in the next stage we actually reload the appropriate ones.
 	MaterialHandle_t hNext;
-	for ( MaterialHandle_t h=m_MaterialDict.FirstMaterial(); h != m_MaterialDict.InvalidMaterial(); h=hNext )
+	for ( MaterialHandle_t h=self.m_MaterialDict.FirstMaterial(); h != self.m_MaterialDict.InvalidMaterial(); h=hNext )
 	{
-		hNext = m_MaterialDict.NextMaterial( h );
-		IMaterialInternal *pMat = m_MaterialDict.GetMaterialInternal( h );
+		hNext = self.m_MaterialDict.NextMaterial( h );
+		IMaterial *pMat = self.m_MaterialDict.GetMaterialInternal( h );
 
 		pMat->DecideShouldReloadFromWhitelist( pFilesToReload );
 	}
 
 	// Now reload the materials that wanted to be reloaded.
-	for ( MaterialHandle_t h=m_MaterialDict.FirstMaterial(); h != m_MaterialDict.InvalidMaterial(); h=hNext )
+	for ( MaterialHandle_t h=self.m_MaterialDict.FirstMaterial(); h != self.m_MaterialDict.InvalidMaterial(); h=hNext )
 	{
-		hNext = m_MaterialDict.NextMaterial( h );
-		IMaterialInternal *pMat = m_MaterialDict.GetMaterialInternal( h );
+		hNext = self.m_MaterialDict.NextMaterial( h );
+		IMaterial *pMat = self.m_MaterialDict.GetMaterialInternal( h );
 
 		pMat->ReloadFromWhitelistIfMarked();
 	}
@@ -3712,7 +3827,7 @@ void CMaterialSystem::ReloadFilesInList( IFileList *pFilesToReload )
 }
 
 // Does the device support the given CSAA level?
-bool CMaterialSystem::SupportsCSAAMode( int nNumSamples, int nQualityLevel )
+bool IMaterialSystem::SupportsCSAAMode( int nNumSamples, int nQualityLevel )
 {
 	return g_pShaderAPI->SupportsCSAAMode( nNumSamples, nQualityLevel );
 }
@@ -3727,7 +3842,7 @@ void CMaterialSystem::FlipCulling( bool bFlipCulling )
 	g_pShaderAPI->FlipCulling( bFlipCulling );
 }
 
-bool CMaterialSystem::SupportsHDRMode( HDRType_t nHDRMode )
+bool IMaterialSystem::SupportsHDRMode( HDRType_t nHDRMode )
 {
 	return HardwareConfig()->SupportsHDRMode( nHDRMode );
 }
@@ -3738,19 +3853,19 @@ bool CMaterialSystem::UsesSRGBCorrectBlending( void ) const
 }
 
 // Get video card identitier
-const MaterialSystemHardwareIdentifier_t &CMaterialSystem::GetVideoCardIdentifier( void ) const
+const MaterialSystemHardwareIdentifier_t &IMaterialSystem::GetVideoCardIdentifier( void ) const
 {
 	static MaterialSystemHardwareIdentifier_t foo;
 	contract_assert( 0 );
 	return foo;
 }
 
-void CMaterialSystem::AddModeChangeCallBack( ModeChangeCallbackFunc_t func )
+void IMaterialSystem::AddModeChangeCallBack( ModeChangeCallbackFunc_t func )
 {
 	g_pShaderDeviceMgr->AddModeChangeCallback( func );
 }
 
-void CMaterialSystem::RemoveModeChangeCallBack( ModeChangeCallbackFunc_t func )
+void IMaterialSystem::RemoveModeChangeCallBack( ModeChangeCallbackFunc_t func )
 {
 	g_pShaderDeviceMgr->RemoveModeChangeCallback( func );
 }
@@ -3759,10 +3874,11 @@ void CMaterialSystem::RemoveModeChangeCallBack( ModeChangeCallbackFunc_t func )
 // Gets configuration information associated with the display card.
 // It will return a list of key values to set.
 //-----------------------------------------------------------------------------
-bool CMaterialSystem::GetRecommendedVideoConfig( KeyValues *pKeyValues )
+bool IMaterialSystem::GetRecommendedVideoConfig( KeyValues *pKeyValues )
 {
+	auto &self = Self( this );
 	MaterialLock_t hLock = Lock();
-	bool bResult = g_pShaderDeviceMgr->GetRecommendedVideoConfig( m_nAdapter, pKeyValues );
+	bool bResult = g_pShaderDeviceMgr->GetRecommendedVideoConfig( self.m_nAdapter, pKeyValues );
 	Unlock( hLock );
 	return bResult;
 }
@@ -3771,10 +3887,11 @@ bool CMaterialSystem::GetRecommendedVideoConfig( KeyValues *pKeyValues )
 // Gets configuration information associated with a particular DX level.
 // It will return a list of key values to set.
 //-----------------------------------------------------------------------------
-bool CMaterialSystem::GetRecommendedConfigurationInfo( int nDXLevel, KeyValues *pKeyValues )
+bool IMaterialSystem::GetRecommendedConfigurationInfo( int nDXLevel, KeyValues *pKeyValues )
 {
+	auto &self = Self( this );
 	MaterialLock_t hLock = Lock();
-	bool bResult = g_pShaderDeviceMgr->GetRecommendedConfigurationInfo( m_nAdapter, nDXLevel, pKeyValues );
+	bool bResult = g_pShaderDeviceMgr->GetRecommendedConfigurationInfo( self.m_nAdapter, nDXLevel, pKeyValues );
 	Unlock( hLock );
 	return bResult;
 }
@@ -3782,23 +3899,23 @@ bool CMaterialSystem::GetRecommendedConfigurationInfo( int nDXLevel, KeyValues *
 //-----------------------------------------------------------------------------
 // For dealing with device lost in cases where SwapBuffers isn't called all the time (Hammer)
 //-----------------------------------------------------------------------------
-void CMaterialSystem::HandleDeviceLost()
+void IMaterialSystem::HandleDeviceLost()
 {
 
 	g_pShaderAPI->HandleDeviceLost();
 }
 	
-bool CMaterialSystem::UsingFastClipping( void )
+bool IMaterialSystem::UsingFastClipping( void )
 {
 	return (HardwareConfig()->UseFastClipping() || (HardwareConfig()->MaxUserClipPlanes() < 1));
 };
 
-int CMaterialSystem::StencilBufferBits( void )
+int IMaterialSystem::StencilBufferBits( void )
 {
 	return HardwareConfig()->StencilBufferBits();
 }
 
-ITexture* CMaterialSystem::CreateRenderTargetTexture( 
+ITexture* IMaterialSystem::CreateRenderTargetTexture( 
 	int w, 
 	int h, 
 	RenderTargetSizeMode_t sizeMode,	// Controls how size is generated (and regenerated on video mode change).
@@ -3808,7 +3925,7 @@ ITexture* CMaterialSystem::CreateRenderTargetTexture(
 	return CreateNamedRenderTargetTextureEx( nullptr, w, h, sizeMode, format, depth, TEXTUREFLAGS_CLAMPS|TEXTUREFLAGS_CLAMPT, 0 );
 }
 
-ITexture* CMaterialSystem::CreateNamedRenderTargetTexture( 
+ITexture* IMaterialSystem::CreateNamedRenderTargetTexture( 
 	const char *pRTName, 
 	int w, 
 	int h, 
@@ -3857,7 +3974,7 @@ inline RenderTargetType_t DepthTypeToRenderTargetType( MaterialRenderTargetDepth
 	}
 }
 
-ITexture* CMaterialSystem::CreateNamedRenderTargetTextureEx( 
+ITexture* IMaterialSystem::CreateNamedRenderTargetTextureEx( 
 	const char *pRTName, 
 	int w, 
 	int h, 
@@ -3867,7 +3984,8 @@ ITexture* CMaterialSystem::CreateNamedRenderTargetTextureEx(
 	unsigned int textureFlags, 
 	unsigned int renderTargetFlags )
 {
-	if ( !m_nAllocatingRenderTargets )
+	auto &self = Self( this );
+	if ( !self.m_nAllocatingRenderTargets )
 	{
 		Warning( "Tried to create render target outside of CMaterialSystem::BeginRenderTargetAllocation/EndRenderTargetAllocation block\n" );
 		return nullptr;
@@ -3876,7 +3994,7 @@ ITexture* CMaterialSystem::CreateNamedRenderTargetTextureEx(
 	RenderTargetType_t rtType = DepthTypeToRenderTargetType( depth );
 
 	
-	ITextureInternal* pTex = TextureManager()->CreateRenderTargetTexture( pRTName, w, h, sizeMode, format, rtType, textureFlags, renderTargetFlags, false );
+	ITexture* pTex = TextureManager()->CreateRenderTargetTexture( pRTName, w, h, sizeMode, format, rtType, textureFlags, renderTargetFlags, false );
 	pTex->IncrementReferenceCount();
 
 
@@ -3886,7 +4004,7 @@ ITexture* CMaterialSystem::CreateNamedRenderTargetTextureEx(
 //-----------------------------------------------------------------------------------------------------
 // New version which must be called inside BeginRenderTargetAllocation-EndRenderTargetAllocation block
 //-----------------------------------------------------------------------------------------------------
-ITexture *CMaterialSystem::CreateNamedRenderTargetTextureEx2(
+ITexture *IMaterialSystem::CreateNamedRenderTargetTextureEx2(
 	const char *pRTName, 
 	int w, 
 	int h, 
@@ -3896,8 +4014,9 @@ ITexture *CMaterialSystem::CreateNamedRenderTargetTextureEx2(
 	unsigned int textureFlags, 
 	unsigned int renderTargetFlags )
 {
+	auto &self = Self( this );
 	// Only proceed if we are between BeginRenderTargetAllocation and EndRenderTargetAllocation
-	if ( !m_nAllocatingRenderTargets )
+	if ( !self.m_nAllocatingRenderTargets )
 	{
 		Warning( "Tried to create render target outside of CMaterialSystem::BeginRenderTargetAllocation/EndRenderTargetAllocation block\n" );
 		return nullptr;
@@ -3905,13 +4024,13 @@ ITexture *CMaterialSystem::CreateNamedRenderTargetTextureEx2(
 
 	ITexture* pTexture = CreateNamedRenderTargetTextureEx( pRTName, w, h, sizeMode, format, depth, textureFlags, renderTargetFlags );
 
-	pTexture->DecrementReferenceCount(); // Follow the same convention as CTextureManager::LoadTexture (return refcount of 0).
+	pTexture->DecrementReferenceCount(); // Follow the same convention as ITextureManager::LoadTexture (return refcount of 0).
 	return pTexture;
 }
 
 
 
-ITexture *CMaterialSystem::CreateNamedMultiRenderTargetTexture(
+ITexture *IMaterialSystem::CreateNamedMultiRenderTargetTexture(
 	const char *pRTName, 
 	int w, 
 	int h, 
@@ -3921,8 +4040,9 @@ ITexture *CMaterialSystem::CreateNamedMultiRenderTargetTexture(
 	unsigned int textureFlags, 
 	unsigned int renderTargetFlags )
 {
+	auto &self = Self( this );
 	// Only proceed if we are between BeginRenderTargetAllocation and EndRenderTargetAllocation
-	if ( !m_nAllocatingRenderTargets )
+	if ( !self.m_nAllocatingRenderTargets )
 	{
 		Warning( "Tried to create render target outside of CMaterialSystem::BeginRenderTargetAllocation/EndRenderTargetAllocation block\n" );
 		return nullptr;
@@ -3930,7 +4050,7 @@ ITexture *CMaterialSystem::CreateNamedMultiRenderTargetTexture(
 
 	RenderTargetType_t rtType = DepthTypeToRenderTargetType( depth );
 
-	ITextureInternal* pTex =TextureManager()->CreateRenderTargetTexture( pRTName, w, h, sizeMode, format, rtType, textureFlags, renderTargetFlags, true );	
+	ITexture* pTex =TextureManager()->CreateRenderTargetTexture( pRTName, w, h, sizeMode, format, rtType, textureFlags, renderTargetFlags, true );	
 
 
 
@@ -3939,23 +4059,25 @@ ITexture *CMaterialSystem::CreateNamedMultiRenderTargetTexture(
 
 
 
-void CMaterialSystem::BeginRenderTargetAllocation( void )
+void IMaterialSystem::BeginRenderTargetAllocation( void )
 {
-	if ( m_bDisableRenderTargetAllocationForever )
+	auto &self = Self( this );
+	if ( self.m_bDisableRenderTargetAllocationForever )
 	{
-		Warning( "Tried BeginRenderTargetAllocation after game startup. If I let you do this, all users would suffer.\n" );
+		Warning( "Tried BeginRenderTargetAllocation after game startup. If I let you do (&self), all users would suffer.\n" );
 		return;
 	}
-	m_nAllocatingRenderTargets++;
+	self.m_nAllocatingRenderTargets++;
 }
 
-void CMaterialSystem::EndRenderTargetAllocation( void )
+void IMaterialSystem::EndRenderTargetAllocation( void )
 {
-	if ( m_bDisableRenderTargetAllocationForever )
+	auto &self = Self( this );
+	if ( self.m_bDisableRenderTargetAllocationForever )
 		return;
-	m_nAllocatingRenderTargets--;
+	self.m_nAllocatingRenderTargets--;
 
-	if ( ! m_nAllocatingRenderTargets )
+	if ( ! self.m_nAllocatingRenderTargets )
 	{
 		if ( CanDownloadTextures() )
 		{
@@ -3967,35 +4089,38 @@ void CMaterialSystem::EndRenderTargetAllocation( void )
 	}
 }
 
-void CMaterialSystem::FinishRenderTargetAllocation( void )
+void IMaterialSystem::FinishRenderTargetAllocation( void )
 {
+	auto &self = Self( this );
 	// disable all future render target allocation to prevent re-load bugs from creeping in.
 	if (
 		( CommandLine()->CheckParm( "-tools" ) == nullptr ) && 
-		( ! m_bRequestedEditorMaterials ) )
+		( ! self.m_bRequestedEditorMaterials ) )
 	{
-		m_bDisableRenderTargetAllocationForever = true;
+		self.m_bDisableRenderTargetAllocationForever = true;
 	}
 }
 	
-void CMaterialSystem::ReEnableRenderTargetAllocation_IRealizeIfICallThisAllTexturesWillBeUnloadedAndLoadTimeWillSufferHorribly( void )
+void IMaterialSystem::ReEnableRenderTargetAllocation_IRealizeIfICallThisAllTexturesWillBeUnloadedAndLoadTimeWillSufferHorribly( void )
 {
-	m_bDisableRenderTargetAllocationForever = false;
+	auto &self = Self( this );
+	self.m_bDisableRenderTargetAllocationForever = false;
 }
 
 
 //-----------------------------------------------------------------------------------------------------
 //
 //-----------------------------------------------------------------------------------------------------
-void CMaterialSystem::UpdateLightmap( int lightmapPageID, int lightmapSize[2],
+void IMaterialSystem::UpdateLightmap( int lightmapPageID, int lightmapSize[2],
 										int offsetIntoLightmapPage[2], 
 										float *pFloatImage, float *pFloatImageBump1,
 										float *pFloatImageBump2, float *pFloatImageBump3 )
 {
+	auto &self = Self( this );
 	CMatCallQueue *pCallQueue = GetRenderCallQueue();
 	if ( !pCallQueue )
 	{
-		m_Lightmaps.UpdateLightmap( lightmapPageID, lightmapSize, offsetIntoLightmapPage, pFloatImage, pFloatImageBump1, pFloatImageBump2, pFloatImageBump3 );
+		self.m_Lightmaps.UpdateLightmap( lightmapPageID, lightmapSize, offsetIntoLightmapPage, pFloatImage, pFloatImageBump1, pFloatImageBump2, pFloatImageBump3 );
 	}
 	else
 	{
@@ -4004,12 +4129,13 @@ void CMaterialSystem::UpdateLightmap( int lightmapPageID, int lightmapSize[2],
 }
 
 
-void CMaterialSystem::UpdatePaintmap( int paintmap, BYTE* pPaintData, int numRects, Rect_t* pRects )
+void IMaterialSystem::UpdatePaintmap( int paintmap, BYTE* pPaintData, int numRects, Rect_t* pRects )
 {
+	auto &self = Self( this );
 	CMatCallQueue *pCallQueue = GetRenderCallQueue();
 	if ( !pCallQueue )
 	{
-		m_Paintmaps.UpdatePaintmap( paintmap, pPaintData, numRects, pRects );
+		self.m_Paintmaps.UpdatePaintmap( paintmap, pPaintData, numRects, pRects );
 	}
 	else
 	{
@@ -4021,26 +4147,29 @@ void CMaterialSystem::UpdatePaintmap( int paintmap, BYTE* pPaintData, int numRec
 //-----------------------------------------------------------------------------------------------------
 // NVIDIA stereo
 //-----------------------------------------------------------------------------------------------------
-void CMaterialSystem::NVStereoUpdate()
+void IMaterialSystem::NVStereoUpdate()
 {
-	g_pShaderAPI->UpdateStereoTexture( TextureManager()->StereoParamTexture()->GetTextureHandle( 0 ), &m_bIsStereoActiveThisFrame );
+	auto &self = Self( this );
+	g_pShaderAPI->UpdateStereoTexture( TextureManager()->StereoParamTexture()->GetTextureHandle( 0 ), &self.m_bIsStereoActiveThisFrame );
 }
 
-bool CMaterialSystem::IsStereoSupported()
+bool IMaterialSystem::IsStereoSupported()
 {
-	if ( !m_bStereoBoolsInitialized )
+	auto &self = Self( this );
+	if ( !self.m_bStereoBoolsInitialized )
 	{
-		m_bIsStereoSupported = g_pShaderAPI->IsStereoSupported();
-		m_bStereoBoolsInitialized = true;
+		self.m_bIsStereoSupported = g_pShaderAPI->IsStereoSupported();
+		self.m_bStereoBoolsInitialized = true;
 	}
 
-	return m_bIsStereoSupported;
+	return self.m_bIsStereoSupported;
 }
 
-bool CMaterialSystem::IsStereoActiveThisFrame() const
+bool IMaterialSystem::IsStereoActiveThisFrame() const
 {
+	auto &self = Self( this );
 	// NOTE: This is updated in NVStereoUpdate above
-	return m_bIsStereoActiveThisFrame;
+	return self.m_bIsStereoActiveThisFrame;
 }
 
 
@@ -4138,22 +4267,23 @@ void CMaterialSystem::ThreadAcquire( )
 //-----------------------------------------------------------------------------------------------------
 //
 //-----------------------------------------------------------------------------------------------------
-MaterialLock_t CMaterialSystem::Lock()
+MaterialLock_t IMaterialSystem::Lock()
 {
-	IMatRenderContextInternal *pCurContext = GetRenderContextInternal();
+	auto &self = Self( this );
+	IMatRenderContext *pCurContext = self.GetRenderContextInternal();
 
-	if ( pCurContext != &m_HardwareRenderContext && m_pActiveAsyncJob )
+	if ( pCurContext != &self.m_HardwareRenderContext && self.m_pActiveAsyncJob )
 	{
-		m_pActiveAsyncJob->WaitForFinishAndRelease();
-		m_pActiveAsyncJob = nullptr;
+		self.m_pActiveAsyncJob->WaitForFinishAndRelease();
+		self.m_pActiveAsyncJob = nullptr;
 	}
 
 	g_MatSysMutex.lock();
 
 	MaterialLock_t hMaterialLock = (MaterialLock_t)pCurContext;
-	m_pRenderContext = &m_HardwareRenderContext;
+	self.m_pRenderContext = &self.m_HardwareRenderContext;
 
-	if ( m_ThreadMode != MATERIAL_SINGLE_THREADED )
+	if ( self.m_ThreadMode != MATERIAL_SINGLE_THREADED )
 	{
 		g_pShaderAPI->SetDisallowAccess( false );
 		if ( pCurContext->GetCallQueueInternal() )
@@ -4170,17 +4300,18 @@ MaterialLock_t CMaterialSystem::Lock()
 //-----------------------------------------------------------------------------------------------------
 //
 //-----------------------------------------------------------------------------------------------------
-void CMaterialSystem::Unlock( MaterialLock_t hMaterialLock )
+void IMaterialSystem::Unlock( MaterialLock_t hMaterialLock )
 {
-	IMatRenderContextInternal *pRenderContext = (IMatRenderContextInternal *)hMaterialLock;
-	m_pRenderContext =  pRenderContext ;
+	auto &self = Self( this );
+	IMatRenderContext *pRenderContext = (IMatRenderContext *)hMaterialLock;
+	self.m_pRenderContext =  pRenderContext ;
 	g_pShaderAPI->ShaderUnlock();
 
-	if ( m_ThreadMode == MATERIAL_QUEUED_SINGLE_THREADED )
+	if ( self.m_ThreadMode == MATERIAL_QUEUED_SINGLE_THREADED )
 	{
 		g_pShaderAPI->SetDisallowAccess( true );
 	}
-	else if ( m_ThreadMode == MATERIAL_QUEUED_THREADED )
+	else if ( self.m_ThreadMode == MATERIAL_QUEUED_THREADED )
 	{
 		if ( pRenderContext->GetCallQueueInternal() )
 		{
@@ -4193,29 +4324,31 @@ void CMaterialSystem::Unlock( MaterialLock_t hMaterialLock )
 //-----------------------------------------------------------------------------------------------------
 //
 //-----------------------------------------------------------------------------------------------------
-CMatCallQueue *CMaterialSystem::GetRenderCallQueue()
+CMatCallQueue *IMaterialSystem::GetRenderCallQueue()
 {
-	IMatRenderContextInternal *pRenderContext = m_pRenderContext;
+	auto &self = Self( this );
+	IMatRenderContext *pRenderContext = self.m_pRenderContext;
 	return pRenderContext ? pRenderContext->GetCallQueueInternal() : nullptr;
 }
 
-void CMaterialSystem::UnbindMaterial( IMaterial *pMaterial )
+void IMaterialSystem::UnbindMaterial( IMaterial *pMaterial )
 {
-	contract_assert( (pMaterial == nullptr) || ((IMaterialInternal *)pMaterial)->IsRealTimeVersion() );
-	if ( m_HardwareRenderContext.GetCurrentMaterial() == pMaterial )
+	auto &self = Self( this );
+	if ( self.m_HardwareRenderContext.GetCurrentMaterial() == pMaterial )
 	{
-		m_HardwareRenderContext.Bind( g_pErrorMaterial, nullptr );
+		self.m_HardwareRenderContext.Bind( g_pErrorMaterial, nullptr );
 	}
 }
 
 //-----------------------------------------------------------------------------
 //
 //-----------------------------------------------------------------------------
-void CMaterialSystem::CompactMemory()
+void IMaterialSystem::CompactMemory()
 {
-	for ( int i = 0; i < std::size( m_QueuedRenderContexts ); i++)
+	auto &self = Self( this );
+	for ( int i = 0; i < std::size( self.m_QueuedRenderContexts ); i++)
 	{
-		m_QueuedRenderContexts[i].CompactMemory();
+		self.m_QueuedRenderContexts[i].CompactMemory();
 	}
 }
 
@@ -4290,15 +4423,16 @@ void CMaterialSystem::ReloadTextures( const CCommand &args )
 }
 
 
-void CMaterialSystem::SpinPresent( uint nFrames )
+void IMaterialSystem::SpinPresent( uint nFrames )
 {
+	auto &self = Self( this );
 	for( uint i = 0; i < nFrames; ++i )
 	{
-		// BeginScene(); // do we need this?
+		// BeginScene(); // do we need (&self)?
 		g_pShaderAPI->ClearColor3ub( 0, 0, 0 );
 		g_pShaderAPI->ClearBuffers( true, true, true, -1, -1 );
 		g_pShaderDevice->Present();
-		// EndScene(); // do we need this?
+		// EndScene(); // do we need (&self)?
 	}
 }
 

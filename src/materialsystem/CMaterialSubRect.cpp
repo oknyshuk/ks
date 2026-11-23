@@ -8,7 +8,6 @@ import ks.math.mathlib;
 import ks.math.vector2d;
 import ks.math.vmatrix;
 import ks.platform;
-import ks.simd;
 import ks.tier1.convar;
 import ks.tier1.filename_table;
 import ks.tier1.fixed_pool;
@@ -22,6 +21,7 @@ import ks.tier1.strtools;
 #include "materialsystem/imaterialvar.h"
 #include "materialsystem/itexture.h"
 import std;
+import std.compat;
 #include "materialsystem_global.h"
 #include "shaderapi/ishaderapi.h"
 #include "materialsystem/imaterialproxy.h"							   
@@ -32,35 +32,32 @@ import std;
 #include "vtf/vtf.h"
 #include "texturemanager.h"
 #include "itextureinternal.h"
-#include "cmaterial_queuefriendly.h"
 
 static IMaterialVar *CreateMaterialVarFromKeyValue( IMaterial* pMaterial, KeyValues* pKeyValue );
 
-#include "cmaterialsubrect.h"
 
 
 
 // NOTE: This must be the last file included
 
-ks::fixed_pool CMaterialSubRect::s_Allocator( sizeof(CMaterialSubRect), 256, ks::fixed_pool::grow::fast, "CMaterialSubRect pool", alignof(CMaterialSubRect) );
 
 //-----------------------------------------------------------------------------
 // Purpose: Static create method for material subrect.
 //-----------------------------------------------------------------------------
-IMaterialInternal* IMaterialInternal::CreateMaterialSubRect( char const* pMaterialName, const char *pTextureGroupName, 
+IMaterial* IMaterial::CreateMaterialSubRect( char const* pMaterialName, const char *pTextureGroupName, 
 															 KeyValues *pVMTKeyValues, KeyValues *pPatchKeyValues, bool bAssumeCreateFromFile )
 {
-	return new CMaterialSubRect( pMaterialName, pTextureGroupName, pVMTKeyValues, pPatchKeyValues, bAssumeCreateFromFile );
+	return new IMaterial( pMaterialName, pTextureGroupName, pVMTKeyValues, pPatchKeyValues, bAssumeCreateFromFile );
 }
 
 //-----------------------------------------------------------------------------
 // Purpose: Static destroy method for material subrect.
 //-----------------------------------------------------------------------------
-void IMaterialInternal::DestroyMaterialSubRect( IMaterialInternal* pMaterial )
+void IMaterial::DestroyMaterialSubRect( IMaterial* pMaterial )
 {
 	if ( pMaterial )
 	{
-		CMaterialSubRect* pMat = static_cast<CMaterialSubRect*>( pMaterial );
+		IMaterial* pMat = static_cast<IMaterial*>( pMaterial );
 		delete pMat;
 	}
 }
@@ -68,12 +65,11 @@ void IMaterialInternal::DestroyMaterialSubRect( IMaterialInternal* pMaterial )
 //-----------------------------------------------------------------------------
 // Purpose: Constructor
 //-----------------------------------------------------------------------------
-CMaterialSubRect::CMaterialSubRect( const char *pMaterialName, const char *pTextureGroupName,
+IMaterial::IMaterial( const char *pMaterialName, const char *pTextureGroupName,
 								    KeyValues *pVMTKeyValues, KeyValues *pPatchKeyValues, bool bAssumeCreateFromFile ) :
-	IMaterialInternal( MaterialKind::SubRect )
+	m_bSubRect( true )
 {
 	ks::ScratchArena<> scratch;
-	m_QueueFriendlyVersion.SetRealTimeVersion( this );
 
 	// Name with extension stripped off.
 	int len = V_strlen( pMaterialName );
@@ -84,8 +80,8 @@ CMaterialSubRect::CMaterialSubRect( const char *pMaterialName, const char *pText
 	m_symName = ks::global_symbols().intern( pTemp );
 
 #ifdef _DEBUG
-	m_pDebugName = new char[V_strlen( pTemp ) + 1];
-	V_strncpy( m_pDebugName, pTemp, V_strlen( pTemp ) + 1 );
+	m_pSubRectDebugName = new char[V_strlen( pTemp ) + 1];
+	V_strncpy( m_pSubRectDebugName, pTemp, V_strlen( pTemp ) + 1 );
 #endif
 
 	m_pMaterialPage = nullptr;
@@ -105,8 +101,8 @@ CMaterialSubRect::CMaterialSubRect( const char *pMaterialName, const char *pText
 	}
 	if ( !bAssumeCreateFromFile )
 	{
-		m_pVMTKeyValues = pVMTKeyValues;
-		if (m_pVMTKeyValues)
+		m_pSubRectVMTKeyValues = pVMTKeyValues;
+		if (m_pSubRectVMTKeyValues)
 		{
 			m_fLocal |= MATERIALSUBRECT_IS_MANUALLY_CREATED; 
 		}
@@ -115,7 +111,7 @@ CMaterialSubRect::CMaterialSubRect( const char *pMaterialName, const char *pText
 	}
 	else
 	{
-		m_pVMTKeyValues = nullptr;
+		m_pSubRectVMTKeyValues = nullptr;
 		PrecacheVars( pVMTKeyValues, pPatchKeyValues );
 		Precache();
 	}
@@ -133,273 +129,194 @@ CMaterialSubRect::CMaterialSubRect( const char *pMaterialName, const char *pText
 //-----------------------------------------------------------------------------
 // Purpose: Deconstructor
 //-----------------------------------------------------------------------------
-CMaterialSubRect::~CMaterialSubRect()
-{
-	Uncache( );
-
-	const bool s_bTextMode = false;
-
-	if( m_nRefCount != 0 && !s_bTextMode )
-	{
-		DevWarning( 1, "Reference Count for Material %s (%d) != 0\n", GetName(), m_nRefCount );
-	}
-
-	if ( m_pMaterialPage )
-	{
-		m_pMaterialPage->DecrementReferenceCount();
-		m_pMaterialPage = nullptr;
-	}
-
-	if ( m_pModelMaterialPage )
-	{
-		m_pModelMaterialPage->DecrementReferenceCount();
-		m_pModelMaterialPage = nullptr;
-	}
-
-	if ( m_pVMTKeyValues )
-	{
-		m_pVMTKeyValues->deleteThis();
-		m_pVMTKeyValues = nullptr;
-	}
-
-#ifdef _DEBUG
-	if ( m_pDebugName )
-	{
-		delete[] m_pDebugName;
-		m_pDebugName = nullptr;
-	}
-#endif
-}
 
 //-----------------------------------------------------------------------------
 // Sets new VMT shader parameters for the material
 //-----------------------------------------------------------------------------
-void CMaterialSubRect::SetShaderAndParams( KeyValues *pKeyValues )
-{
-	Uncache();
 
-	if ( m_pVMTKeyValues )
-	{
-		m_pVMTKeyValues->deleteThis();
-		m_pVMTKeyValues = nullptr;
-	}
-
-	m_pVMTKeyValues = pKeyValues ? pKeyValues->MakeCopy() : nullptr;
-	if (m_pVMTKeyValues)
-	{
-		m_fLocal |= MATERIALSUBRECT_IS_MANUALLY_CREATED; 
-	}
-
-	if ( g_pShaderDevice->IsUsingGraphics() )
-	{
-		Precache();
-	}
-}
 
 
 //-----------------------------------------------------------------------------
 // Purpose:
 //-----------------------------------------------------------------------------
-const char *CMaterialSubRect::GetName() const
-{
-	return m_symName.data();
-}
+
 
 //-----------------------------------------------------------------------------
 // Purpose:
 //-----------------------------------------------------------------------------
-const char *CMaterialSubRect::GetTextureGroupName() const
-{
-	return m_symTextureGroupName.data();
-}
+
 
 //-----------------------------------------------------------------------------
 // Purpose: Return the size of the subrect not the texture page size (width).
 //-----------------------------------------------------------------------------
-int CMaterialSubRect::GetMappingWidth()
-{
-	return int( m_vecSize.x );
-}
+
 
 //-----------------------------------------------------------------------------
 // Purpose: Return the size of the subrect not the texture page size (height).
 //-----------------------------------------------------------------------------
-int CMaterialSubRect::GetMappingHeight()
-{
-	return int( m_vecSize.y );
-}
+
 
 //-----------------------------------------------------------------------------
 // Purpose: Return the texture offset into the texture page.
 //-----------------------------------------------------------------------------
-void CMaterialSubRect::GetMaterialOffset( float *pOffset )
-{
-	pOffset[0] = m_vecOffset.x;
-	pOffset[1] = m_vecOffset.y;
-}
+
 
 //-----------------------------------------------------------------------------
 // Purpose: Return the texture scale (size) within the texture page.
 //-----------------------------------------------------------------------------
-void CMaterialSubRect::GetMaterialScale( float *pScale )
-{
-	pScale[0] = m_vecScale.x;
-	pScale[1] = m_vecScale.y;
-}
-
-//-----------------------------------------------------------------------------
-// Purpose:
-//-----------------------------------------------------------------------------
-void CMaterialSubRect::IncrementReferenceCount( void )
-{
-	++m_nRefCount;
-}
-
-//-----------------------------------------------------------------------------
-// Purpose:
-//-----------------------------------------------------------------------------
-void CMaterialSubRect::DecrementReferenceCount( void )
-{ 
-	--m_nRefCount;
-}
-
-//-----------------------------------------------------------------------------
-// Purpose:
-//-----------------------------------------------------------------------------
-int CMaterialSubRect::GetReferenceCount( void )	const
-{
-	return m_nRefCount;
-}
 
 
 //-----------------------------------------------------------------------------
 // Purpose:
 //-----------------------------------------------------------------------------
-bool CMaterialSubRect::IsPrecached() const
+
+
+//-----------------------------------------------------------------------------
+// Purpose:
+//-----------------------------------------------------------------------------
+
+
+//-----------------------------------------------------------------------------
+// Purpose:
+//-----------------------------------------------------------------------------
+
+
+
+//-----------------------------------------------------------------------------
+// Purpose:
+//-----------------------------------------------------------------------------
+bool IMaterial::IsPrecached() const
 {
-	return ( m_fLocal & MATERIALSUBRECT_IS_PRECACHED ) != 0;
+	if ( m_bSubRect )
+		return ( m_fLocal & MATERIALSUBRECT_IS_PRECACHED ) != 0;
+	return IsPrecached_Inline();
 }
 
 
 //-----------------------------------------------------------------------------
 // Purpose:
 //-----------------------------------------------------------------------------
-bool CMaterialSubRect::IsPrecachedVars( ) const
+bool IMaterial::IsPrecachedVars() const
 {
-	return ( m_fLocal & MATERIALSUBRECT_VARS_IS_PRECACHED ) != 0;
+	if ( m_bSubRect )
+		return ( m_fLocal & MATERIALSUBRECT_VARS_IS_PRECACHED ) != 0;
+	return IsPrecachedVars_Inline();
 }
 
 
 //-----------------------------------------------------------------------------
 // Purpose:
 //-----------------------------------------------------------------------------
-bool CMaterialSubRect::IsManuallyCreated() const
-{
-	return ( m_fLocal & MATERIALSUBRECT_IS_MANUALLY_CREATED ) != 0;
-}
+
 
 
 //-----------------------------------------------------------------------------
 // Do we use a UNC-specified materal name?
 //-----------------------------------------------------------------------------
-bool CMaterialSubRect::UsesUNCFileName() const
-{
-	return ( m_fLocal & MATERIALSUBRECT_USES_UNC_FILENAME ) != 0;
-}
+
 
 
 //-----------------------------------------------------------------------------
 // Purpose:
 //-----------------------------------------------------------------------------
-void CMaterialSubRect::Precache()
+void IMaterial::Precache()
 {
-	// Are we already precached?
-	if ( IsPrecached() )
+	if ( m_bSubRect )
+	{
+		// Are we already precached?
+		if ( IsPrecached() )
+			return;
+
+		// Load data from the .vmt file.
+		if ( !PrecacheVars() )
+			return;
+
+		SyncPendingModulation();
+
+		// Precached.
+		m_fLocal |= MATERIALSUBRECT_IS_PRECACHED;
 		return;
-
-	// Load data from the .vmt file.
-	if ( !PrecacheVars() )
-		return;
-
-	m_QueueFriendlyVersion.UpdateToRealTime();
-
-	// Precached.
-	m_fLocal |= MATERIALSUBRECT_IS_PRECACHED;
+	}
+	Precache_Inline();
 }
 		  
 
 //-----------------------------------------------------------------------------
 // Purpose:
 //-----------------------------------------------------------------------------
-bool CMaterialSubRect::PrecacheVars( KeyValues *pVMTKeyValues, KeyValues *pPatchKeyValues, std::vector< FileNameHandle_t > *pIncludes )
+bool IMaterial::PrecacheVars( KeyValues *pVMTKeyValues, KeyValues *pPatchKeyValues, std::vector< FileNameHandle_t > *pIncludes )
 {
-	// FIXME:  Should call through to the parent material for all of this???
-	// We should get both parameters or neither
-	contract_assert( ( pVMTKeyValues == nullptr ) ? ( pPatchKeyValues == nullptr ) : ( pPatchKeyValues != nullptr ) );
-
-	// Are we already precached?
-	if( IsPrecachedVars() )
-		return true;
-
-	// load data from the vmt file
-	bool bOk = false;
-	KeyValues *vmtKeyValues = nullptr;
-	KeyValues *patchKeyValues = nullptr;
-	if ( m_pVMTKeyValues )
+	if ( m_bSubRect )
 	{
-		// Use the procedural KeyValues
-		vmtKeyValues = m_pVMTKeyValues;
-		patchKeyValues = new KeyValues( "vmt_patches" );
+		// FIXME:  Should call through to the parent material for all of this???
+		// We should get both parameters or neither
+		contract_assert( ( pVMTKeyValues == nullptr ) ? ( pPatchKeyValues == nullptr ) : ( pPatchKeyValues != nullptr ) );
 
-		// The caller should not be passing in KeyValues if we have procedural ones
-		contract_assert( ( pVMTKeyValues == nullptr ) && ( pPatchKeyValues == nullptr ) );
-	}
-	else if ( pVMTKeyValues )
-	{
-		// Use the passed-in (already-loaded) KeyValues
-		vmtKeyValues = pVMTKeyValues;
-		patchKeyValues = pPatchKeyValues;
-	}
-	else
-	{
+		// Are we already precached?
+		if( IsPrecachedVars() )
+			return true;
+
 		// load data from the vmt file
-		vmtKeyValues = new KeyValues( "vmt" );
-		patchKeyValues = new KeyValues( "vmt_patches" );
-		if( !LoadVMTFile( *vmtKeyValues, *patchKeyValues, GetName(), UsesUNCFileName(), nullptr ) )
+		bool bOk = false;
+		KeyValues *vmtKeyValues = nullptr;
+		KeyValues *patchKeyValues = nullptr;
+		if ( m_pSubRectVMTKeyValues )
 		{
-			Warning( "CMaterialSubRect::PrecacheVars: error loading vmt file for %s\n", GetName() );
-			goto precacheVarsDone;
+			// Use the procedural KeyValues
+			vmtKeyValues = m_pSubRectVMTKeyValues;
+			patchKeyValues = new KeyValues( "vmt_patches" );
+
+			// The caller should not be passing in KeyValues if we have procedural ones
+			contract_assert( ( pVMTKeyValues == nullptr ) && ( pPatchKeyValues == nullptr ) );
 		}
+		else if ( pVMTKeyValues )
+		{
+			// Use the passed-in (already-loaded) KeyValues
+			vmtKeyValues = pVMTKeyValues;
+			patchKeyValues = pPatchKeyValues;
+		}
+		else
+		{
+			// load data from the vmt file
+			vmtKeyValues = new KeyValues( "vmt" );
+			patchKeyValues = new KeyValues( "vmt_patches" );
+			if( !LoadVMTFile( *vmtKeyValues, *patchKeyValues, GetName(), UsesUNCFileName(), nullptr ) )
+			{
+				Warning( "IMaterial::PrecacheVars: error loading vmt file for %s\n", GetName() );
+				goto precacheVarsDone;
+			}
+		}
+
+		// Get the "Subrect" material vars.
+		ParseMaterialVars( *vmtKeyValues );
+
+		// Setup the "Subrect" material vars.
+		SetupMaterialVars();
+
+		// Vars are precached.
+		m_fLocal |= MATERIALSUBRECT_VARS_IS_PRECACHED;
+		bOk = true;
+
+	precacheVarsDone:
+		// Clean up
+		if ( ( vmtKeyValues != m_pSubRectVMTKeyValues ) && ( vmtKeyValues != pVMTKeyValues ) )
+		{
+			vmtKeyValues->deleteThis();
+		}
+		if ( patchKeyValues != pPatchKeyValues )
+		{
+			patchKeyValues->deleteThis();
+		}
+
+		return bOk;
 	}
-
-	// Get the "Subrect" material vars.
-	ParseMaterialVars( *vmtKeyValues );
-
-	// Setup the "Subrect" material vars.
-	SetupMaterialVars();
-
-	// Vars are precached.
-	m_fLocal |= MATERIALSUBRECT_VARS_IS_PRECACHED;
-	bOk = true;
-
-precacheVarsDone:
-	// Clean up
-	if ( ( vmtKeyValues != m_pVMTKeyValues ) && ( vmtKeyValues != pVMTKeyValues ) )
-	{
-		vmtKeyValues->deleteThis();
-	}
-	if ( patchKeyValues != pPatchKeyValues )
-	{
-		patchKeyValues->deleteThis();
-	}
-
-	return bOk;
+	return PrecacheVars_Inline( pVMTKeyValues, pPatchKeyValues, pIncludes );
 }
 
 //-----------------------------------------------------------------------------
 // Purpose:
 //-----------------------------------------------------------------------------
-void CMaterialSubRect::ParseMaterialVars( KeyValues &keyValues )
+void IMaterial::ParseMaterialVars( KeyValues &keyValues )
 {
 	KeyValues *pKeyValues = &keyValues;
 
@@ -407,7 +324,7 @@ void CMaterialSubRect::ParseMaterialVars( KeyValues &keyValues )
 	const char *pShaderName = pKeyValues->GetName();
 	if ( !pShaderName )
 	{
-		DevWarning( 1, "CMaterialSubRect::InitializeShader: Shader not specified in material %s.\n", GetName() );
+		DevWarning( 1, "IMaterial::InitializeShader: Shader not specified in material %s.\n", GetName() );
 		contract_assert( 0 );
 		pShaderName = true ? "Wireframe_DX6" : "Wireframe_DX9";
 	}
@@ -429,13 +346,13 @@ void CMaterialSubRect::ParseMaterialVars( KeyValues &keyValues )
 			}
 			else if ( !V_stricmp( pVar->GetName(), "$Material" ) )
 			{
-				m_pMaterialPage = static_cast<IMaterialInternal*>( MaterialSystem()->FindMaterial( pVar->GetString(), TEXTURE_GROUP_DECAL ) );
-				m_pMaterialPage = m_pMaterialPage->GetRealTimeVersion(); //always work with the realtime material internally
+				m_pMaterialPage = static_cast<IMaterial*>( MaterialSystem()->FindMaterial( pVar->GetString(), TEXTURE_GROUP_DECAL ) );
+				m_pMaterialPage = m_pMaterialPage; //always work with the realtime material internally
 			}
 			else if ( !V_stricmp( pVar->GetName(), "$ModelMaterial" ) )
 			{
-				IMaterialInternal *pMaterial = static_cast<IMaterialInternal*>( MaterialSystem()->FindMaterial( pVar->GetString(), TEXTURE_GROUP_DECAL ) );
-				pMaterial = pMaterial->GetRealTimeVersion(); //always work with the realtime material internally
+				IMaterial *pMaterial = static_cast<IMaterial*>( MaterialSystem()->FindMaterial( pVar->GetString(), TEXTURE_GROUP_DECAL ) );
+				pMaterial = pMaterial; //always work with the realtime material internally
 				if ( !pMaterial->IsErrorMaterial() )
 				{
 					m_pModelMaterialPage = pMaterial;
@@ -462,11 +379,11 @@ void CMaterialSubRect::ParseMaterialVars( KeyValues &keyValues )
 //-----------------------------------------------------------------------------
 // Purpose:
 //-----------------------------------------------------------------------------
-void CMaterialSubRect::SetupMaterialVars( void )
+void IMaterial::SetupMaterialVars()
 {
 	if ( !m_pMaterialPage )
 	{
-		DevWarning( 1, "CMaterialSubRect::SetupMaterialVars: Invalid Material Page!\n" );
+		DevWarning( 1, "IMaterial::SetupMaterialVars: Invalid Material Page!\n" );
 		return;
 	}
 
@@ -499,81 +416,14 @@ void CMaterialSubRect::SetupMaterialVars( void )
 //-----------------------------------------------------------------------------
 // Purpose: Look through 
 //-----------------------------------------------------------------------------
-IMaterialVar *CMaterialSubRect::FindVar( char const *varName, bool *found, bool complain ) 
-{ 
-	// Look for the var in the material page - it has precedence.
-	IMaterialVar *pVar = m_pMaterialPage->FindVar( varName, found, false );
-	if ( *found )
-		return pVar;
+ 
 
-	// Look for the var in the local list of vars.
-	MaterialVarSym_t symVar = IMaterialVar::FindSymbol( varName );
-	if ( symVar != INVALID_MATERIAL_VAR_SYMBOL )
-	{
-		int nVarCount = std::ssize( m_aMaterialVars );
-		for ( int iVar = 0; iVar < nVarCount; ++iVar )
-		{
-			if ( m_aMaterialVars[iVar]->GetNameAsSymbol() == symVar )
-			{
-				*found = true;
-				return m_aMaterialVars[iVar];
-			}
-		}
-	}
 
-	// Not found!
-	if( complain )
-	{
-		static int complainCount = 0;
-		if( complainCount < 100 )
-		{
-			DevWarning( 1, "No such variable \"%s\" for material \"%s\"\n", varName, GetName() );
-			complainCount++;
-		}
-	}
-
-	return GetDummyMaterialVar();
-} 
-
-IMaterialVar *CMaterialSubRect::FindVarFast( char const *pVarName, unsigned int *pCacheData )
-{
-	tokencache_t *pToken = reinterpret_cast<tokencache_t *>(pCacheData);
-	PrecacheVars();
-
-	int nVarCount = std::ssize( m_aMaterialVars );
-	if ( pToken->cached && pToken->subrect )
-	{
-		if ( pToken->varIndex < nVarCount && m_aMaterialVars[pToken->varIndex]->GetNameAsSymbol() == pToken->symbol )
-			return m_aMaterialVars[pToken->varIndex];
-	}
-
-	// Look for the var in the material page - it has precedence.
-	IMaterialVar *pVar = m_pMaterialPage->FindVarFast( pVarName, pCacheData );
-	if ( pVar )
-		return pVar;
-
-	contract_assert( pToken->cached );
-
-	if ( pToken->symbol != INVALID_MATERIAL_VAR_SYMBOL )
-	{
-		for ( int iVar = 0; iVar < nVarCount; ++iVar )
-		{
-			if ( m_aMaterialVars[iVar]->GetNameAsSymbol() == pToken->symbol )
-			{
-				pToken->varIndex = iVar;
-				pToken->subrect = true;
-				return m_aMaterialVars[iVar];
-			}
-		}
-	}
-
-	return nullptr;
-}
 
 //-----------------------------------------------------------------------------
 // Purpose:
 //-----------------------------------------------------------------------------
-IMaterialVar *CMaterialSubRect::GetDummyMaterialVar()
+IMaterialVar * IMaterial::GetDummyMaterialVar()
 {
 	static IMaterialVar* pDummyVar = 0;
 	if ( !pDummyVar )
@@ -585,96 +435,30 @@ IMaterialVar *CMaterialSubRect::GetDummyMaterialVar()
 //-----------------------------------------------------------------------------
 // Purpose:
 //-----------------------------------------------------------------------------
-int CMaterialSubRect::GetEnumerationID() const
-{
-	return m_iEnumID;
-}
+
 
 //-----------------------------------------------------------------------------
 // Purpose:
 //-----------------------------------------------------------------------------
-void CMaterialSubRect::SetEnumerationID( int id )
-{
-	m_iEnumID = id;
-}
+
 
 //-----------------------------------------------------------------------------
 // Purpose:
 //-----------------------------------------------------------------------------
-void CMaterialSubRect::Uncache( bool bPreserveVars )
-{
-	MaterialLock_t hMaterialLock = MaterialSystem()->Lock();
 
-	// Don't bother if we're not cached
-	if ( IsPrecached() )
-	{		
-		m_fLocal &= ~MATERIALSUBRECT_IS_PRECACHED;
-	}
-
-	if ( !bPreserveVars )
-	{
-		if ( IsPrecachedVars() )
-		{
-			for ( int i = 0; i < std::ssize( m_aMaterialVars ); ++i )
-			{
-				IMaterialVar::Destroy( m_aMaterialVars[i] );
-			}
-			m_aMaterialVars.clear(); m_aMaterialVars.shrink_to_fit();
-
-			m_fLocal &= ~MATERIALSUBRECT_VARS_IS_PRECACHED;
-		}
-	}
-
-	MaterialSystem()->Unlock( hMaterialLock );
-}
 
 //-----------------------------------------------------------------------------
 // Purpose:
 //-----------------------------------------------------------------------------
-void CMaterialSubRect::AddMaterialVar( IMaterialVar *pMaterialVar )
-{
-	m_aMaterialVars.push_back( pMaterialVar );
-}
 
-void CMaterialSubRect::MarkAsPreloaded( bool bSet )
-{
-	if ( bSet )
-	{
-		m_fLocal |= MATERIALSUBRECT_IS_PRELOADED;
-	}
-	else
-	{
-		m_fLocal &= ~MATERIALSUBRECT_IS_PRELOADED;
-	}
-}
 
-bool CMaterialSubRect::IsPreloaded() const
-{
-	return ( m_fLocal & MATERIALSUBRECT_IS_PRELOADED ) != 0;
-}
 
-void CMaterialSubRect::ArtificialAddRef( void )
-{
-	if ( m_fLocal & MATERIALSUBRECT_ARTIFICIAL_REFCOUNT )
-	{
-		// already done
-		return;
-	}
 
-	m_fLocal |= MATERIALSUBRECT_ARTIFICIAL_REFCOUNT;
-	m_nRefCount++;
-}
 
-void CMaterialSubRect::ArtificialRelease( void )
-{
-	if ( !( m_fLocal & MATERIALSUBRECT_ARTIFICIAL_REFCOUNT ) )
-	{
-		return;
-	}
 
-	m_fLocal &= ~MATERIALSUBRECT_ARTIFICIAL_REFCOUNT;
-	m_nRefCount--;
-}
+
+
+
 
 //-----------------------------------------------------------------------------
 // Parser utilities
@@ -880,9 +664,4 @@ static IMaterialVar *CreateMaterialVarFromKeyValue( IMaterial* pMaterial, KeyVal
 	return 0;
 }
 
-void CMaterialSubRect::DeleteIfUnreferenced()
-{
-	if ( m_nRefCount > 0 )
-		return;
-	MaterialSystem()->RemoveMaterialSubRect( this );
-}
+

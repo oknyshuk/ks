@@ -1,12 +1,12 @@
 // SPDX-License-Identifier: LicenseRef-Valve-Source-1-SDK
 // Copyright (c) 1996-2005 Valve Corporation
 
+import std.compat;
 import ks.core.basetypes;
 import ks.core.color;
 import ks.core.dbg;
 import ks.core.platform;
 import ks.platform;
-import ks.simd;
 import ks.tier1.convar;
 import ks.tier1.fmtstr;
 import ks.tier1.iconvar;

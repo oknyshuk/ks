@@ -1,11 +1,7 @@
 // SPDX-License-Identifier: LicenseRef-Valve-Source-1-SDK
 // Copyright (c) 1996-2005 Valve Corporation
 
-#if defined(CLIENT_DLL)
-#endif
 import std;
-#if defined(CLIENT_DLL)
-#endif
 import ks.core.basetypes;
 import ks.core.numeric;
 import ks.core.platform;
@@ -13,7 +9,6 @@ import ks.core.types;
 import ks.math.compressed_vector;
 import ks.math.vector;
 import ks.platform;
-import ks.simd;
 #include "dt_recv.h"
 #include "dt_utlvector_common.h"
 

@@ -22,30 +22,6 @@ typedef enum
 } escape_sequence_t;
 
 
-class CTextConsoleUnix : public CTextConsole
-{
-public:
-	virtual ~CTextConsoleUnix()
-	{
-	};
-
-	bool		Init();
-	void		ShutDown( void );
-	void		PrintRaw( char * pszMsg, int nChars = 0 );
-	void		Echo( char * pszMsg, int nChars = 0 );
-	char *		GetLine( void );
-	int			GetWidth( void );
-
-private:
-	int kbhit( void );
-
-	bool m_bConDebug;
-
-	ks::platform::terminal_state *termStored = nullptr;
-	std::FILE *tty;
-};
-
-
-
+using CTextConsoleUnix = CTextConsole;
 
 #endif // !defined

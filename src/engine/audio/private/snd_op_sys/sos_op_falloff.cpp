@@ -9,7 +9,6 @@ import ks.core.color;
 import ks.core.logging;
 import ks.math.mathlib;
 import ks.platform;
-import ks.simd;
 import ks.tier1.keyvalues;
 #include "sound.h"
 #include "soundservice.h"
@@ -23,6 +22,7 @@ import ks.tier1.keyvalues;
 
 #include "sos_op.h"
 #include "sos_op_falloff.h"
+#include "sos_op_kinds.h"
 
 #include "snd_dma.h"
 
@@ -41,7 +41,7 @@ SOS_REGISTER_INPUT_FLOAT( CSosOperatorFalloff, m_flInputDist, SO_SINGLE, "input_
 SOS_REGISTER_INPUT_FLOAT( CSosOperatorFalloff, m_flInputLevel, SO_SINGLE, "input_level" )
 SOS_END_OPERATOR_CONSTRUCTOR( CSosOperatorFalloff, "calc_falloff"  )
 
-void CSosOperatorFalloff::SetDefaults( void *pVoidMem ) const
+void CSosOperatorFalloff::SetDefaults_Impl( void *pVoidMem ) const
 {
 	CSosOperatorFalloff_t *pStructMem = (CSosOperatorFalloff_t *)pVoidMem;
 
@@ -51,7 +51,7 @@ void CSosOperatorFalloff::SetDefaults( void *pVoidMem ) const
 
 }
 
-void CSosOperatorFalloff::Execute( void *pVoidMem, channel_t *pChannel, CScratchPad *pScratchPad, CSosOperatorStack *pStack, int nOpIndex ) const
+void CSosOperatorFalloff::Execute_Impl( void *pVoidMem, channel_t *pChannel, CScratchPad *pScratchPad, CSosOperatorStack *pStack, int nOpIndex ) const
 {
 	CSosOperatorFalloff_t *pStructMem = (CSosOperatorFalloff_t *)pVoidMem;
 
@@ -63,16 +63,16 @@ void CSosOperatorFalloff::Execute( void *pVoidMem, channel_t *pChannel, CScratch
 
 }
 
-void CSosOperatorFalloff::Print( void *pVoidMem, CSosOperatorStack *pStack, int nOpIndex, int nLevel ) const
+void CSosOperatorFalloff::Print_Impl( void *pVoidMem, CSosOperatorStack *pStack, int nOpIndex, int nLevel ) const
 {
 	//	CSosOperatorFalloff_t *pStructMem = (CSosOperatorFalloff_t *)pVoidMem;
 	PrintBaseParams( pVoidMem, pStack, nOpIndex, nLevel );
 }
-void CSosOperatorFalloff::OpHelp( ) const
+void CSosOperatorFalloff::OpHelp_Impl( ) const
 {
 }
 
-void CSosOperatorFalloff::ParseKV( CSosOperatorStack *pStack, void *pVoidMem, KeyValues *pOpKeys ) const
+void CSosOperatorFalloff::ParseKV_Impl( CSosOperatorStack *pStack, void *pVoidMem, KeyValues *pOpKeys ) const
 {
 	CSosOperatorFalloff_t *pStructMem = (CSosOperatorFalloff_t *)pVoidMem;
 	KeyValues *pParams = pOpKeys->GetFirstSubKey();
@@ -113,7 +113,7 @@ SOS_REGISTER_INPUT_FLOAT( CSosOperatorFalloffTail, m_flInputAtten, SO_SINGLE, "i
 // SOS_REGISTER_INPUT_FLOAT( CSosOperatorFalloffTail, m_flInputTailMax, SO_SINGLE, "input_tail_max" )
 SOS_END_OPERATOR_CONSTRUCTOR( CSosOperatorFalloffTail, "calc_falloff_curve" )
 
-void CSosOperatorFalloffTail::SetDefaults( void *pVoidMem ) const
+void CSosOperatorFalloffTail::SetDefaults_Impl( void *pVoidMem ) const
 {
 	CSosOperatorFalloffTail_t *pStructMem = (CSosOperatorFalloffTail_t *)pVoidMem;
 
@@ -128,7 +128,7 @@ void CSosOperatorFalloffTail::SetDefaults( void *pVoidMem ) const
 // 	SOS_INIT_INPUT_VAR( m_flInputTailMax, SO_SINGLE, 540.0 )
 }
 constexpr auto SOP_FALLOFF_MIN_EXP = 0.1f;
-void CSosOperatorFalloffTail::Execute( void *pVoidMem, channel_t *pChannel, CScratchPad *pScratchPad, CSosOperatorStack *pStack, int nOpIndex ) const
+void CSosOperatorFalloffTail::Execute_Impl( void *pVoidMem, channel_t *pChannel, CScratchPad *pScratchPad, CSosOperatorStack *pStack, int nOpIndex ) const
 {
 
 	CSosOperatorFalloffTail_t *pStructMem = (CSosOperatorFalloffTail_t *)pVoidMem;
@@ -170,15 +170,15 @@ void CSosOperatorFalloffTail::Execute( void *pVoidMem, channel_t *pChannel, CScr
 	pStructMem->m_flOutput[0] = flResult;
 }
 
-void CSosOperatorFalloffTail::Print( void *pVoidMem, CSosOperatorStack *pStack, int nOpIndex, int nLevel ) const
+void CSosOperatorFalloffTail::Print_Impl( void *pVoidMem, CSosOperatorStack *pStack, int nOpIndex, int nLevel ) const
 {
 	//	CSosOperatorFalloffTail_t *pStructMem = (CSosOperatorFalloffTail_t *)pVoidMem;
 	PrintBaseParams( pVoidMem, pStack, nOpIndex, nLevel );
 }
-void CSosOperatorFalloffTail::OpHelp() const
+void CSosOperatorFalloffTail::OpHelp_Impl() const
 {
 }
-void CSosOperatorFalloffTail::ParseKV( CSosOperatorStack *pStack, void *pVoidMem, KeyValues *pOpKeys ) const
+void CSosOperatorFalloffTail::ParseKV_Impl( CSosOperatorStack *pStack, void *pVoidMem, KeyValues *pOpKeys ) const
 {
 	CSosOperatorFalloffTail_t *pStructMem = (CSosOperatorFalloffTail_t *)pVoidMem;
 	KeyValues *pParams = pOpKeys->GetFirstSubKey();

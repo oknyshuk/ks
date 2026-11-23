@@ -3,10 +3,7 @@
 // Copyright (c) 1996-2005 Valve Corporation
 
 module;
-#include <math.h>
 #include <igameevents.h>
-#include <stdlib.h>
-#include <wchar.h>
 #include "edict.h"
 #include "iclientrenderable.h"
 #include "materialsystem/imaterialvar.h"
@@ -23,7 +20,6 @@ module;
 #include "simple_physics.h"
 #include "tier2/beamsegdraw.h"
 #include "cdll_int.h"
-#include "game/client/iviewport.h"
 #include "game/client/viewport_panel_names.h"
 #include "igameevents.h"
 #include "localize/ilocalize.h"
@@ -32,15 +28,21 @@ module;
 #include "shareddefs.h"
 #include "netmessages.h"
 module ks.client;
+import :gamesystem_kinds;
+import :glow;
+import :info;
+import ks.tier1.closed_set;
 
+
+import :entity_kinds;
 import std;
+import std.compat;
 import ks.core.basetypes;
 import ks.core.types;
 import ks.math.compressed_vector;
 import ks.math.mathlib;
 import ks.math.vector;
 import ks.platform;
-import ks.simd;
 import ks.tier1.convar;
 import ks.tier1.iconvar;
 import ks.tier1.createinterface;
@@ -48,21 +50,39 @@ import ks.tier1.interfaces;
 import ks.tier1.reflect_wirevar;
 import ks.tier1.registry;
 import ks.tier1.vector_ops;
-import :baseentity;
-import :props;
-import :iinput;
-import :baseanimatedtextureproxy;
-import :sharedvar;
-import :util;
-import :cstrike15.cs_player;
+import :animating;
+import :brush;
+import :clientmode;
+import :combat_character;
+import :core_types;
+import :cstrike15.gamerules;
+import :cstrike15.hud;
+import :cstrike15.player;
+import :cstrike15.stats;
+import :cstrike15.weapons;
+import :effects;
+import :entity;
+import :entity_core;
+import :entity_handle;
+import :entity_list;
+import :env_lighting;
+import :flex;
+import :game_system;
+import :gamerules;
+import :hud_core;
+import :particles;
+import :player;
+import :reflect_fields;
+import :render;
+import :shared_defs;
+import :vscript_glue;
+import :weapon_info;
 import :precache;
 import :achievements_and_stats_interface;
 import :cstrike15.cs_player_shared;
 import ks.game.gamemovement;
-import :particlemgr;
 import ks.game.mapentities_shared;
 import ks.game.shareddefs;
-import :noopanimcontroller;
 import ks.core.color;
 import ks.tier1.bitbuf;
 import ks.tier1.intrusive_list;
@@ -85,7 +105,6 @@ import ks.tier1.exprevaluator;
 import ks.tier1.fmtstr;
 import ks.tier1.playerid;
 import ks.tier1.strtools;
-import :cstrike15.cs_shareddefs;
 import :game_controls.baseviewport;
 import :triggers;
 import :econ.econ_item_schema_minimal;
@@ -1021,39 +1040,11 @@ class CBaseEntity;
 
 using namespace ::ks::reflect;
 
-PRECACHE_REGISTER_BEGIN( GLOBAL, PrecacheEffectGlow )
+PRECACHE_REGISTER_BEGIN( CLIENTGLOBAL, PrecacheEffectGlow )
 PRECACHE( MATERIAL, "sun/overlay" )
 PRECACHE( MATERIAL, "sprites/light_glow02_add_noz" )
 PRECACHE_REGISTER_END()
 
-class CGlowOverlaySystem : public CAutoGameSystem
-{
-public:
-	CGlowOverlaySystem() : CAutoGameSystem( "CGlowOverlaySystem" )
-	{
-	}
-	// Level init, shutdown
-	virtual void LevelInitPreEntity() {}
-
-	virtual void LevelShutdownPostEntity()
-	{
-		// each overlay's destructor unlinks itself
-		while ( !m_GlowOverlays.empty() )
-		{
-			delete m_GlowOverlays.front();
-		}
-	}
-
-	std::list<CGlowOverlay*>::iterator AddToOverlayList( CGlowOverlay *pGlow )
-	{
-		return m_GlowOverlays.insert( m_GlowOverlays.end(), pGlow );
-	}
-	void RemoveFromOverlayList( std::list<CGlowOverlay*>::iterator it )
-	{
-		m_GlowOverlays.erase( it );
-	}
-	std::list<CGlowOverlay*> m_GlowOverlays;
-};
 CGlowOverlaySystem g_GlowOverlaySystem;
 
 ConVar cl_ShowSunVectors( side_registry(), "cl_ShowSunVectors", "0", 0 );
@@ -1106,7 +1097,7 @@ CGlowOverlay::CGlowOverlay()
 
 }
 
-CGlowOverlay::~CGlowOverlay()
+CGlowOverlay::~CGlowOverlay() noexcept
 {
 	if ( m_ListIndex )
 	{
@@ -1114,9 +1105,73 @@ CGlowOverlay::~CGlowOverlay()
 	}
 }
 
-bool CGlowOverlay::Update()
+bool CGlowOverlay::Update_Impl()
 {
 	return true;
+}
+
+// The closed set of glow overlay classes: the classes an overlay is created as.
+static constexpr std::meta::info kGlowOverlays[] = {
+	^^CExplosionOverlay,
+	^^CFireOverlay,
+	^^CImpactOverlay,
+	^^CLightGlowOverlay,
+	^^CSunGlowOverlay,
+};
+using GlowOverlayKinds = ks::closed_set< ^^CGlowOverlay, kGlowOverlays >;
+
+bool CGlowOverlay::Update()
+{
+	return GlowOverlayKinds::dispatch< ^^CGlowOverlay::Update_Impl >( this, m_kind );
+}
+
+void CGlowOverlay::CalcSpriteColorAndSize( float flDot, CGlowSprite *pSprite, float *flHorzSize, float *flVertSize, Vector *vColor )
+{
+	GlowOverlayKinds::dispatch< ^^CGlowOverlay::CalcSpriteColorAndSize_Impl >( this, m_kind, flDot, pSprite, flHorzSize, flVertSize, vColor );
+}
+
+void CGlowOverlay::Draw( bool bCacheFullSceneState )
+{
+	GlowOverlayKinds::dispatch< ^^CGlowOverlay::Draw_Impl >( this, m_kind, bCacheFullSceneState );
+}
+
+void CGlowOverlay::DeleteThis()
+{
+	GlowOverlayKinds::visit( m_kind, [this]< class T >()
+	{
+		if constexpr ( std::is_same_v< T, CGlowOverlay > )
+			std::unreachable();
+		else
+			delete static_cast< T * >( this );
+	} );
+}
+
+CExplosionOverlay::CExplosionOverlay()
+{
+	m_kind = GlowOverlayKinds::kind_of< CExplosionOverlay >;
+}
+
+CImpactOverlay::CImpactOverlay()
+{
+	m_kind = GlowOverlayKinds::kind_of< CImpactOverlay >;
+}
+
+CLightGlowOverlay::CLightGlowOverlay()
+{
+	m_kind = GlowOverlayKinds::kind_of< CLightGlowOverlay >;
+}
+
+CSunGlowOverlay::CSunGlowOverlay()
+{
+	m_kind = GlowOverlayKinds::kind_of< CSunGlowOverlay >;
+}
+
+CFireOverlay::CFireOverlay( CFireSmoke *owner )
+{
+	m_kind = GlowOverlayKinds::kind_of< CFireOverlay >;
+	m_pOwner	= owner;
+	m_flScale	= 0.0f;
+	m_nGUID		= random_valve->RandomInt( -999999, 999999 );
 }
 
 void BuildingCubemapsChanged( ConVar *var, const char *pOldValue, float flOldValue )
@@ -1276,7 +1331,7 @@ void CGlowOverlay::UpdateGlowObstruction( const Vector &vToGlow, bool bCacheFull
 	}
 }
 
-void CGlowOverlay::CalcSpriteColorAndSize( 
+void CGlowOverlay::CalcSpriteColorAndSize_Impl( 
 	float flDot,
 	CGlowSprite *pSprite, 
 	float *flHorzSize, 
@@ -1341,7 +1396,7 @@ void CGlowOverlay::CalcBasis(
 }
 
 extern ConVar	r_drawsprites;
-void CGlowOverlay::Draw( bool bCacheFullSceneState )
+void CGlowOverlay::Draw_Impl( bool bCacheFullSceneState )
 {
 	if( !r_drawsprites.GetBool() )
 		return;
@@ -1511,7 +1566,7 @@ void CGlowOverlay::DrawOverlays( bool bCacheFullSceneState )
 		}
 		else
 		{
-			delete pOverlay;
+			pOverlay->DeleteThis();
 		}
 	}
 
@@ -1534,64 +1589,6 @@ class CBasePlayer;
 
 using namespace ::ks::reflect;
 
-class CHairball : public CBaseEntity
-{
-	DECLARE_CLASS( CHairball, CBaseEntity );
-private:
-
-	class CHairballDelegate : public CSimplePhysics::IHelper
-	{
-	public:
-		virtual void	GetNodeForces( CSimplePhysics::CNode *pNodes, int iNode, Vector *pAccel );
-		virtual void	ApplyConstraints( CSimplePhysics::CNode *pNodes, int nNodes );
-	
-		CHairball		*m_pParent;
-	};
-
-public:
-	
-						CHairball();
-
-	void				Init();
-
-// IClientThinkable.
-public:
-	
-	virtual void		ClientThink();
-
-// IClientRenderable.
-public:
-
-	virtual int			DrawModel( int flags, const RenderableInstance_t &instance );
-	virtual RenderableTranslucencyType_t ComputeTranslucencyType();
-
-public:
-
-	float								m_flSphereRadius;
-
-	int									m_nHairs;
-	int									m_nNodesPerHair;
-	float								m_flSpringDist;				// = hair length / (m_nNodesPerHair-1)
-
-	std::vector< CSimplePhysics::CNode >	m_Nodes;					// This is m_nHairs * m_nNodesPerHair large.
-	std::vector< Vector >					m_HairPositions;			// Untransformed base hair positions, distributed on the sphere.
-	std::vector< Vector >					m_TransformedHairPositions;	// Transformed base hair positions, distributed on the sphere.
-
-	CHairballDelegate					m_Delegate;
-	CSimplePhysics						m_Physics;
-
-	IMaterial							*m_pMaterial;
-
-	// Super sophisticated AI.
-	float m_flSitStillTime;
-	Vector m_vMoveDir;
-
-	float	m_flSpinDuration;
-	float	m_flCurSpinTime;
-	float	m_flSpinRateX, m_flSpinRateY;
-	
-	bool	m_bFirstThink;
-};
 
 void CHairball::CHairballDelegate::GetNodeForces( CSimplePhysics::CNode *pNodes, int iNode, Vector *pAccel )
 {
@@ -1685,7 +1682,7 @@ void CHairball::Init()
 	m_flSitStillTime = 5;
 }
 
-void CHairball::ClientThink()
+void CHairball::ClientThink_Impl()
 {
 	// Do some AI-type stuff.. move the entity around.
 	//CBasePlayer *pPlayer = CBasePlayer::GetLocalPlayer();
@@ -1803,12 +1800,12 @@ void CHairball::ClientThink()
 	m_Physics.Simulate( m_Nodes.data(), std::ssize( m_Nodes ), &m_Delegate, gpGlobals->frametime, 0.98 );
 }
 
-RenderableTranslucencyType_t CHairball::ComputeTranslucencyType()
+RenderableTranslucencyType_t CHairball::ComputeTranslucencyType_Impl()
 {
 	return ( m_pMaterial && m_pMaterial->IsTranslucent() ) ? RENDERABLE_IS_TRANSLUCENT : RENDERABLE_IS_OPAQUE;
 }
 
-int CHairball::DrawModel( int flags, const RenderableInstance_t &instance )
+int CHairball::DrawModel_Impl( int flags, const RenderableInstance_t &instance )
 {
 	if ( !m_pMaterial )
 		return 0;
@@ -1843,7 +1840,7 @@ void CreateHairballCallback()
 {
 	for ( int i=0; i < 20; i++ )
 	{
-		CHairball *pHairball = new CHairball;
+		CHairball *pHairball = NewEntity< CHairball >(  );
 		pHairball->Init();
 		
 		// Put it a short distance in front of the player.
@@ -1900,7 +1897,7 @@ CHintMessage::CHintMessage( const char * hintString, std::vector< const char * >
 }
 
 //--------------------------------------------------------------------------------------------------------------
-CHintMessage::~CHintMessage()
+CHintMessage::~CHintMessage() noexcept
 {
 	for ( int i=0; i<std::ssize( m_args ); ++i )
 	{
@@ -2162,7 +2159,7 @@ CHintSystem::CHintSystem( void )
 //-----------------------------------------------------------------------------
 // Purpose: 
 //-----------------------------------------------------------------------------
-CHintSystem::~CHintSystem( void )
+CHintSystem::~CHintSystem() noexcept
 {
 	if ( m_pHintMessageTimers )
 	{
@@ -2455,8 +2452,6 @@ extern ConVar view_recoil_tracking;
 #define CHASE_CAM_DISTANCE		76.0f
 #define WALL_OFFSET				6.0f
 
-static Vector WALL_MIN(-WALL_OFFSET,-WALL_OFFSET,-WALL_OFFSET);
-static Vector WALL_MAX(WALL_OFFSET,WALL_OFFSET,WALL_OFFSET);
 static const ConVar	*tv_transmitall = nullptr;
 
 //////////////////////////////////////////////////////////////////////
@@ -2475,7 +2470,7 @@ CHLTVCamera::CHLTVCamera()
 	m_szTitleText[0] = 0;
 }
 
-CHLTVCamera::~CHLTVCamera()
+CHLTVCamera::~CHLTVCamera() noexcept
 {
 
 }
@@ -2635,7 +2630,7 @@ void CHLTVCamera::CalcChaseCamView( Vector& eyeOrigin, QAngle& eyeAngles, float&
 	}
 #endif*/
 
-	CBaseCSGrenadeProjectile *pGrenade = dynamic_cast< CBaseCSGrenadeProjectile* >( target1 );
+	CBaseCSGrenadeProjectile *pGrenade = entity_cast<CBaseCSGrenadeProjectile>( target1 );
 
 	if ( pGrenade )
 	{
@@ -2857,7 +2852,7 @@ Vector CHLTVCamera::CalcIdealOverviewPosition( Vector vecStartPos, Vector vOldOv
 	for ( int i = 0; i < count; i++ )
 	{
 		CBaseEntity *pOther = pEntList[i];
-		if ( dynamic_cast<CCSPlayer*>(pOther) || dynamic_cast<CPlantedC4*>(pOther) || dynamic_cast<CBaseCSGrenadeProjectile*>(pOther) )
+		if ( entity_cast<CCSPlayer>(pOther) || entity_cast<CPlantedC4>(pOther) || entity_cast<CBaseCSGrenadeProjectile>(pOther) )
 		{
 			pFocusEnts[focusCount] = pOther;
 			focusCount++;
@@ -2891,7 +2886,7 @@ Vector CHLTVCamera::CalcIdealOverviewPosition( Vector vecStartPos, Vector vOldOv
 int CHLTVCamera::GetMode()
 {
 	// hacky....
-	if ( dynamic_cast< CBaseCSGrenadeProjectile* >( GetPrimaryTarget() ) )
+	if ( entity_cast<CBaseCSGrenadeProjectile>( GetPrimaryTarget() ) )
 	{
 		m_bIsFollowingGrenade = true;
 		return OBS_MODE_CHASE;
@@ -2943,7 +2938,7 @@ CBaseEntity* CHLTVCamera::GetPrimaryTarget()
 
 	CBaseEntity* target = ClientEntityList().GetEnt( m_iTarget1 );
 
-	if ( !target || (m_bIsFollowingGrenade && dynamic_cast< CBaseCSGrenadeProjectile* >( target ) == nullptr) )
+	if ( !target || (m_bIsFollowingGrenade && entity_cast<CBaseCSGrenadeProjectile>( target ) == nullptr) )
 	{
 		CBaseEntity* oldTarget = ClientEntityList().GetEnt( m_iLastTarget1 );
 		if ( oldTarget )
@@ -2963,7 +2958,7 @@ CBasePlayer *CHLTVCamera::GetCameraMan()
 
 void CHLTVCamera::CalcInEyeCamView( Vector& eyeOrigin, QAngle& eyeAngles, float& fov )
 {
-	CBasePlayer *pPlayer = dynamic_cast<CCSPlayer*>(GetPrimaryTarget());
+	CBasePlayer *pPlayer = entity_cast<CCSPlayer>(GetPrimaryTarget());
 
 	if ( !pPlayer )
 		return;
@@ -4273,7 +4268,7 @@ CHltvReplaySystem::CHltvReplaySystem()
 	m_bHltvReplayButtonTimedOut = false;
 }
 
-CHltvReplaySystem::~CHltvReplaySystem()
+CHltvReplaySystem::~CHltvReplaySystem() noexcept
 {
 
 }
@@ -5032,7 +5027,7 @@ void CHltvReplaySystem::CacheRagdollBones()
 	int nRagdollsCached = 0;
 	while ( ( pEnt = iterator.Next() ) != nullptr )
 	{
-		if ( CCSRagdoll * pRagdoll = dynamic_cast< CCSRagdoll * >( pEnt ) )
+		if ( CCSRagdoll * pRagdoll = entity_cast<CCSRagdoll>( pEnt ) )
 		{
 			if ( int nEntIndex = pRagdoll->entindex() )
 			{
@@ -5174,4 +5169,9 @@ bool CHltvReplaySystem::UpdateHltvReplayButtonTimeOutState()
 	bool bStateUpdated = ( m_bHltvReplayButtonTimedOut != bTimedOut );
 	m_bHltvReplayButtonTimedOut = bTimedOut;
 	return bStateUpdated;
+}
+
+CGlowOverlaySystem::CGlowOverlaySystem() : CAutoGameSystem( "CGlowOverlaySystem" )
+{
+	m_kind = GameSystemKindIds::kind_of< CGlowOverlaySystem >;
 }

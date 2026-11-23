@@ -9,7 +9,6 @@ import ks.core.types;
 import ks.core.vprof;
 import ks.core.wchartypes;
 import ks.platform;
-import ks.simd;
 import ks.tier1.strtools;
 #include "datalinker.h"
 import std;

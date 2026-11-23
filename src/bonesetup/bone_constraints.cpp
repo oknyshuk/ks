@@ -19,7 +19,6 @@ import ks.math.vector;
 import ks.math.vector2d;
 import ks.math.vmatrix;
 import ks.platform;
-import ks.simd;
 import ks.tier1.strtools;
 #include "bone_setup.h"
 #include "bone_constraints.h"

@@ -2,8 +2,6 @@
 // Copyright (c) 1996-2005 Valve Corporation
 
 module;
-#include <math.h>
-#include <string.h>
 #include "dlight.h"
 #include "edict.h"
 #include "engine/IEngineSound.h"
@@ -22,8 +20,12 @@ module;
 #include "const.h"
 #include "icliententity.h"
 module ks.client;
+import :particle_effect_kinds;
 
+
+import :entity_kinds;
 import std;
+import std.compat;
 import ks.core.numeric;
 import ks.core.random;
 import ks.core.types;
@@ -36,26 +38,45 @@ import ks.math.mathlib;
 import ks.math.vector;
 import ks.math.vector4d;
 import ks.platform;
-import ks.simd;
+import ks.tier1.closed_set;
 import ks.tier1.convar;
 import ks.tier1.iconvar;
 import ks.tier1.createinterface;
 import ks.tier1.intrusive_ptr;
 import ks.tier1.reflect_wirevar;
 import ks.tier1.registry;
-import :iinput;
-import :props;
-import :baseanimatedtextureproxy;
-import :baseentity;
-import :sharedvar;
-import :util;
-import :particlemgr;
+import :animating;
+import :brush;
+import :clientmode;
+import :combat_character;
+import :core_types;
+import :cstrike15.gamerules;
+import :cstrike15.hud;
+import :cstrike15.player;
+import :cstrike15.stats;
+import :cstrike15.weapons;
+import :effects;
+import :entity;
+import :entity_core;
+import :entity_handle;
+import :entity_list;
+import :env_lighting;
+import :flex;
+import :game_system;
+import :gamerules;
+import :hud_core;
+import :particles;
+import :player;
+import :reflect_fields;
+import :render;
+import :shared_defs;
+import :vscript_glue;
+import :weapon_info;
 import :precache;
 import ks.game.shareddefs;
 import :achievements_and_stats_interface;
 import ks.game.gamemovement;
 import ks.game.mapentities_shared;
-import :noopanimcontroller;
 import ks.tier1.exprevaluator;
 import ks.core.basetypes;
 import ks.math.ssemath;
@@ -65,7 +86,6 @@ import ks.tier1.strtools;
 import ks.core.dbg;
 import ks.core.wchartypes;
 import ks.math.vmatrix;
-import :cstrike15.cs_player;
 import ks.game.entity_cast;
 
 class CEffectData;
@@ -78,7 +98,7 @@ class SimpleParticle;
 using namespace ::ks::reflect;
 
 //Precahce the effects
-PRECACHE_REGISTER_BEGIN( GLOBAL, PrecacheMuzzleFlash )
+PRECACHE_REGISTER_BEGIN( CLIENTGLOBAL, PrecacheMuzzleFlash )
 PRECACHE( MATERIAL, "effects/muzzleflash1" )
 PRECACHE( MATERIAL, "effects/muzzleflash2" )
 PRECACHE( MATERIAL, "effects/muzzleflash3" )
@@ -90,42 +110,6 @@ ConVar muzzleflash_light( side_registry(), "muzzleflash_light", "1", FCVAR_ARCHI
 
 extern void FX_TracerSound( const Vector &start, const Vector &end, int iTracerType );
 
-//===================================================================
-//===================================================================
-class CImpactOverlay : public CWarpOverlay
-{
-public:
-	
-	virtual bool Update( void )
-	{
-		m_flLifetime += gpGlobals->frametime;
-		
-		const float flTotalLifetime = 0.1f;
-
-		if ( m_flLifetime < flTotalLifetime )
-		{
-			float flColorScale = 1.0f - ( m_flLifetime / flTotalLifetime );
-
-			for( int i=0; i < m_nSprites; i++ )
-			{
-				m_Sprites[i].m_vColor = m_vBaseColors[i] * flColorScale;
-				
-				m_Sprites[i].m_flHorzSize += 1.0f * gpGlobals->frametime;
-				m_Sprites[i].m_flVertSize += 1.0f * gpGlobals->frametime;
-			}
-	
-			return true;
-		}
-	
-		return false;
-	}
-
-public:
-
-	float	m_flLifetime;
-	Vector	m_vBaseColors[MAX_SUN_LAYERS];
-
-};
 
 //-----------------------------------------------------------------------------
 // Purpose: Play random ricochet sound
@@ -545,49 +529,44 @@ void FX_Smoke( const Vector &origin, const QAngle &angles, float scale, int numP
 //			This is an emitter that keeps spitting out particles for its lifetime
 //			It won't create particles if it's not in view, so it's best when short lived
 //-----------------------------------------------------------------------------
-class CSmokeEmitter : public CSimpleEmitter
+CSmokeEmitter::CSmokeEmitter( ClientEntityHandle_t hEntity, int nAttachment, const char *pDebugName ) : CSimpleEmitter( pDebugName )
 {
-	typedef CSimpleEmitter BaseClass;
-public:
-	CSmokeEmitter( ClientEntityHandle_t hEntity, int nAttachment, const char *pDebugName ) : CSimpleEmitter( pDebugName ) 
-	{
 		m_hEntity = hEntity;
 		m_nAttachmentIndex = nAttachment;
 		m_flDeathTime = 0;
 		m_flLastParticleSpawnTime = 0;
 	}
-	
-	// Create
-	static CSmokeEmitter *Create( ClientEntityHandle_t hEntity, int nAttachment, const char *pDebugName="smoke" )
-	{
-		return new CSmokeEmitter( hEntity, nAttachment, pDebugName );
+
+CSmokeEmitter *CSmokeEmitter::Create( ClientEntityHandle_t hEntity, int nAttachment, const char *pDebugName )
+{
+		return StampParticleKind( new CSmokeEmitter( hEntity, nAttachment, pDebugName ) );
 	}
 
-	void SetLifeTime( float flTime )
-	{
+void CSmokeEmitter::SetLifeTime( float flTime )
+{
 		m_flDeathTime = gpGlobals->curtime + flTime;
 	}
 
-	void SetSpurtAngle( QAngle &vecAngles )
-	{
+void CSmokeEmitter::SetSpurtAngle( QAngle &vecAngles )
+{
 		AngleVectors( vecAngles, &m_vecSpurtForward );
 	}
 
-	void SetSpurtColor( const Vector4D &pColor )
-	{
+void CSmokeEmitter::SetSpurtColor( const Vector4D &pColor )
+{
 		for ( int i = 0; i <= 3; i++ )
 		{
 			m_SpurtColor[i] = pColor[i];
 		}
 	}
 
-	void SetSpawnRate( float flRate )
-	{
+void CSmokeEmitter::SetSpawnRate( float flRate )
+{
 		m_flSpawnRate = flRate;
 	}
 
-	void CreateSpurtParticles( void )
-	{
+void CSmokeEmitter::CreateSpurtParticles( void )
+{
 		SimpleParticle *pParticle;
 		// PMaterialHandle hMaterial = GetPMaterial( "particle/particle_smokegrenade" );
 
@@ -641,8 +620,8 @@ public:
 		m_flLastParticleSpawnTime = gpGlobals->curtime + m_flSpawnRate;
 	}
 
-	virtual void SimulateParticles( CParticleSimulateIterator *pIterator )
-	{
+void CSmokeEmitter::SimulateParticles_Impl( CParticleSimulateIterator *pIterator )
+{
 		Particle *pParticle = pIterator->GetFirst();
 		while ( pParticle )
 		{
@@ -658,20 +637,8 @@ public:
 			pParticle = pIterator->GetNext();
 		}
 
-		BaseClass::SimulateParticles( pIterator );
+		BaseClass::SimulateParticles_Impl( pIterator );
 	}
-
-private:
-	float		m_flDeathTime;
-	float		m_flLastParticleSpawnTime;
-	float		m_flSpawnRate;
-	Vector		m_vecSpurtForward;
-	Vector4D	m_SpurtColor;
-	ClientEntityHandle_t m_hEntity;
-	int			m_nAttachmentIndex;
-
-	CSmokeEmitter( const CSmokeEmitter & ); // not defined, not accessible
-};
 
 //-----------------------------------------------------------------------------
 // Purpose: Small hose gas spurt
@@ -1273,7 +1240,7 @@ using namespace ::ks::reflect;
 // Purpose: A blood spray effect, like a big exit wound, used when people are
 //			violently impaled, skewered, eviscerated, etc.
 
-PRECACHE_REGISTER_BEGIN( GLOBAL, PrecacheEffectBloodSpray )
+PRECACHE_REGISTER_BEGIN( CLIENTGLOBAL, PrecacheEffectBloodSpray )
 PRECACHE( MATERIAL, "effects/blood_core" )
 PRECACHE( MATERIAL, "effects/blood_gore" )
 PRECACHE( MATERIAL, "effects/blood_drop" )
@@ -1838,7 +1805,7 @@ void HunterDamageCallback( const CEffectData &data )
 
 DECLARE_CLIENT_EFFECT( HunterDamage, HunterDamageCallback );
 
-float CBloodSprayEmitter::UpdateRoll( SimpleParticle *pParticle, float timeDelta)
+float CBloodSprayEmitter::UpdateRoll_Impl( SimpleParticle *pParticle, float timeDelta)
 {
 	pParticle->m_flRoll += pParticle->m_flRollDelta * timeDelta;
 	
@@ -1855,7 +1822,7 @@ float CBloodSprayEmitter::UpdateRoll( SimpleParticle *pParticle, float timeDelta
 	return pParticle->m_flRoll;
 }
 
-void CBloodSprayEmitter::UpdateVelocity( SimpleParticle *pParticle, float timeDelta)
+void CBloodSprayEmitter::UpdateVelocity_Impl( SimpleParticle *pParticle, float timeDelta)
 {
 	if ( !( pParticle->m_iFlags & SIMPLE_PARTICLE_FLAG_NO_VEL_DECAY ) )
 	{
@@ -1903,9 +1870,9 @@ CFXDiscreetLine::CFXDiscreetLine( const char *name, const Vector& start, const V
 	m_fLength			= length;
 }
 
-CFXDiscreetLine::~CFXDiscreetLine( void )
+CFXDiscreetLine::~CFXDiscreetLine() noexcept
 {
-	Destroy();
+	Destroy_Impl();
 }
 
 // Does extra calculations to make them more visible over distance
@@ -1917,7 +1884,7 @@ Draw
 ==================================================
 */
 
-void CFXDiscreetLine::Draw( double frametime )
+void CFXDiscreetLine::Draw_Impl( double frametime )
 {
 	Vector			lineDir, viewDir, cross;
 
@@ -2105,7 +2072,7 @@ IsActive
 ==================================================
 */
 
-bool CFXDiscreetLine::IsActive( void )
+bool CFXDiscreetLine::IsActive_Impl( void )
 {
 	return ( m_fLife > 0.0 ) ? true : false;
 }
@@ -2116,7 +2083,7 @@ Destroy
 ==================================================
 */
 
-void CFXDiscreetLine::Destroy( void )
+void CFXDiscreetLine::Destroy_Impl( void )
 {
 	//Release the material
 	if ( m_pMaterial != nullptr )
@@ -2154,7 +2121,7 @@ using namespace ::ks::reflect;
 
 #define	__EXPLOSION_DEBUG	0
 
-PRECACHE_REGISTER_BEGIN( GLOBAL, PrecacheEffectExplosion )
+PRECACHE_REGISTER_BEGIN( CLIENTGLOBAL, PrecacheEffectExplosion )
 	PRECACHE( MATERIAL, "effects/fire_cloud1" )
 	PRECACHE( MATERIAL, "effects/fire_cloud2" )
 	PRECACHE( MATERIAL, "effects/fire_embers1" )
@@ -2170,21 +2137,16 @@ PRECACHE_REGISTER_END()
 // CExplosionParticle
 //
 
-class CExplosionParticle : public CSimpleEmitter
+CExplosionParticle::CExplosionParticle( const char *pDebugName ) : CSimpleEmitter( pDebugName )
+{}
+
+CExplosionParticle *CExplosionParticle::Create( const char *pDebugName )
 {
-public:
-	
-	CExplosionParticle( const char *pDebugName ) : CSimpleEmitter( pDebugName ) {}
-	
-	//Create
-	static CExplosionParticle *Create( const char *pDebugName )
-	{
-		return new CExplosionParticle( pDebugName );
+		return StampParticleKind( new CExplosionParticle( pDebugName ) );
 	}
 
-	//Roll
-	virtual	float UpdateRoll( SimpleParticle *pParticle, float timeDelta )
-	{
+float CExplosionParticle::UpdateRoll_Impl( SimpleParticle *pParticle, float timeDelta )
+{
 		pParticle->m_flRoll += pParticle->m_flRollDelta * timeDelta;
 		
 		pParticle->m_flRollDelta += pParticle->m_flRollDelta * ( timeDelta * -8.0f );
@@ -2198,9 +2160,8 @@ public:
 		return pParticle->m_flRoll;
 	}
 
-	//Velocity
-	virtual void UpdateVelocity( SimpleParticle *pParticle, float timeDelta )
-	{
+void CExplosionParticle::UpdateVelocity_Impl( SimpleParticle *pParticle, float timeDelta )
+{
 		Vector	saveVelocity = pParticle->m_vecVelocity;
 
 		//Decellerate
@@ -2225,18 +2186,16 @@ public:
 		}
 	}
 
-	//Alpha
-	virtual float UpdateAlpha( const SimpleParticle *pParticle )
-	{
+float CExplosionParticle::UpdateAlpha_Impl( const SimpleParticle *pParticle )
+{
 		float	tLifetime = pParticle->m_flLifetime / pParticle->m_flDieTime;
 		float	ramp = 1.0f - tLifetime;
 
 		return Bias( ramp, 0.25f );
 	}
 
-	//Color
-	virtual Vector UpdateColor( const SimpleParticle *pParticle )
-	{
+Vector CExplosionParticle::UpdateColor_Impl( const SimpleParticle *pParticle )
+{
 		Vector	color;
 
 		float	tLifetime = pParticle->m_flLifetime / pParticle->m_flDieTime;
@@ -2249,17 +2208,48 @@ public:
 		return color;
 	}
 
-private:
-	CExplosionParticle( const CExplosionParticle & );
-};
-
 //Singleton static member definition
 CBaseExplosionEffect	CBaseExplosionEffect::m_instance;
 
+// The closed set of explosion effects (one singleton each, and CMegaBombExplosionEffect temporaries).
+static constexpr std::meta::info kExplosionEffects[] = { ^^CBaseExplosionEffect, ^^CWaterExplosionEffect, ^^CMegaBombExplosionEffect };
+using ExplosionEffectKinds = ks::closed_set< ^^CBaseExplosionEffect, kExplosionEffects >;
+
 CBaseExplosionEffect::CBaseExplosionEffect( void ) : m_Material_Smoke( nullptr ), m_Material_FireCloud( nullptr )
 {
+	m_kind = ExplosionEffectKinds::kind_of< CBaseExplosionEffect >;
 	m_Material_Embers[0] = nullptr;
 	m_Material_Embers[1] = nullptr;
+}
+
+CWaterExplosionEffect::CWaterExplosionEffect( void )
+{
+	m_kind = ExplosionEffectKinds::kind_of< CWaterExplosionEffect >;
+}
+
+CMegaBombExplosionEffect::CMegaBombExplosionEffect( void )
+{
+	m_kind = ExplosionEffectKinds::kind_of< CMegaBombExplosionEffect >;
+}
+
+void CBaseExplosionEffect::PlaySound( void )
+{
+	ExplosionEffectKinds::dispatch< ^^CBaseExplosionEffect::PlaySound_Impl >( this, m_kind );
+}
+
+void CBaseExplosionEffect::CreateCore( void )
+{
+	ExplosionEffectKinds::dispatch< ^^CBaseExplosionEffect::CreateCore_Impl >( this, m_kind );
+}
+
+void CBaseExplosionEffect::CreateDebris( void )
+{
+	ExplosionEffectKinds::dispatch< ^^CBaseExplosionEffect::CreateDebris_Impl >( this, m_kind );
+}
+
+void CBaseExplosionEffect::CreateMisc( void )
+{
+	ExplosionEffectKinds::dispatch< ^^CBaseExplosionEffect::CreateMisc_Impl >( this, m_kind );
 }
 
 //Singleton accessor
@@ -2344,7 +2334,7 @@ void CBaseExplosionEffect::Create( const Vector &position, float force, float sc
 //-----------------------------------------------------------------------------
 // Purpose: 
 //-----------------------------------------------------------------------------
-void CBaseExplosionEffect::CreateCore( void )
+void CBaseExplosionEffect::CreateCore_Impl( void )
 {
 	if ( m_fFlags & TE_EXPLFLAG_NOFIREBALL )
 		return;
@@ -2687,7 +2677,7 @@ void CBaseExplosionEffect::CreateCore( void )
 //-----------------------------------------------------------------------------
 // Purpose: 
 //-----------------------------------------------------------------------------
-void CBaseExplosionEffect::CreateDebris( void )
+void CBaseExplosionEffect::CreateDebris_Impl( void )
 {
 	if ( m_fFlags & TE_EXPLFLAG_NOPARTICLES )
 		return;
@@ -2809,7 +2799,7 @@ void CBaseExplosionEffect::CreateDebris( void )
 //-----------------------------------------------------------------------------
 // Purpose: 
 //-----------------------------------------------------------------------------
-void CBaseExplosionEffect::CreateMisc( void )
+void CBaseExplosionEffect::CreateMisc_Impl( void )
 {
 }
 
@@ -2836,7 +2826,7 @@ void CBaseExplosionEffect::CreateDynamicLight( void )
 //-----------------------------------------------------------------------------
 // Purpose: 
 //-----------------------------------------------------------------------------
-void CBaseExplosionEffect::PlaySound( void )
+void CBaseExplosionEffect::PlaySound_Impl( void )
 {
 	if ( m_fFlags & TE_EXPLFLAG_NOSOUND )
 		return;
@@ -2938,21 +2928,16 @@ DECLARE_CLIENT_EFFECT( Explosion, ExplosionCallback );
 // CExplosionParticle
 //
 
-class CWaterExplosionParticle : public CSimpleEmitter
+CWaterExplosionParticle::CWaterExplosionParticle( const char *pDebugName ) : CSimpleEmitter( pDebugName )
+{}
+
+CWaterExplosionParticle *CWaterExplosionParticle::Create( const char *pDebugName )
 {
-public:
-	
-	CWaterExplosionParticle( const char *pDebugName ) : CSimpleEmitter( pDebugName ) {}
-	
-	//Create
-	static CWaterExplosionParticle *Create( const char *pDebugName )
-	{
-		return new CWaterExplosionParticle( pDebugName );
+		return StampParticleKind( new CWaterExplosionParticle( pDebugName ) );
 	}
 
-	//Roll
-	virtual	float UpdateRoll( SimpleParticle *pParticle, float timeDelta )
-	{
+float CWaterExplosionParticle::UpdateRoll_Impl( SimpleParticle *pParticle, float timeDelta )
+{
 		pParticle->m_flRoll += pParticle->m_flRollDelta * timeDelta;
 		
 		pParticle->m_flRollDelta += pParticle->m_flRollDelta * ( timeDelta * -8.0f );
@@ -2966,9 +2951,8 @@ public:
 		return pParticle->m_flRoll;
 	}
 
-	//Velocity
-	virtual void UpdateVelocity( SimpleParticle *pParticle, float timeDelta )
-	{
+void CWaterExplosionParticle::UpdateVelocity_Impl( SimpleParticle *pParticle, float timeDelta )
+{
 		Vector	saveVelocity = pParticle->m_vecVelocity;
 
 		//Decellerate
@@ -2993,9 +2977,8 @@ public:
 		}
 	}
 
-	//Alpha
-	virtual float UpdateAlpha( const SimpleParticle *pParticle )
-	{
+float CWaterExplosionParticle::UpdateAlpha_Impl( const SimpleParticle *pParticle )
+{
 		float	tLifetime = pParticle->m_flLifetime / pParticle->m_flDieTime;
 		float	ramp = 1.0f - tLifetime;
 
@@ -3005,10 +2988,6 @@ public:
 
 		return ramp;
 	}
-
-private:
-	CWaterExplosionParticle( const CWaterExplosionParticle & );
-};
 
 //Singleton static member definition
 CWaterExplosionEffect	CWaterExplosionEffect::m_waterinstance;
@@ -3076,7 +3055,7 @@ void CWaterExplosionEffect::Create( const Vector &position, float force, float s
 //-----------------------------------------------------------------------------
 // Purpose: 
 //-----------------------------------------------------------------------------
-void CWaterExplosionEffect::CreateCore( void )
+void CWaterExplosionEffect::CreateCore_Impl( void )
 {
 	if ( m_fFlags & TE_EXPLFLAG_NOFIREBALL )
 		return;
@@ -3181,7 +3160,7 @@ void CWaterExplosionEffect::CreateCore( void )
 //-----------------------------------------------------------------------------
 // Purpose: 
 //-----------------------------------------------------------------------------
-void CWaterExplosionEffect::CreateDebris( void )
+void CWaterExplosionEffect::CreateDebris_Impl( void )
 {
 	if ( m_fFlags & TE_EXPLFLAG_NOPARTICLES )
 		return;
@@ -3275,7 +3254,7 @@ void CWaterExplosionEffect::CreateDebris( void )
 //-----------------------------------------------------------------------------
 // Purpose: 
 //-----------------------------------------------------------------------------
-void CWaterExplosionEffect::CreateMisc( void )
+void CWaterExplosionEffect::CreateMisc_Impl( void )
 {
 	Vector	offset;
 	float	colorRamp;
@@ -3402,7 +3381,7 @@ void CWaterExplosionEffect::CreateMisc( void )
 //-----------------------------------------------------------------------------
 // Purpose: 
 //-----------------------------------------------------------------------------
-void CWaterExplosionEffect::PlaySound( void )
+void CWaterExplosionEffect::PlaySound_Impl( void )
 {
 	if ( m_fFlags & TE_EXPLFLAG_NOSOUND )
 		return;
@@ -3442,7 +3421,7 @@ CMegaBombExplosionEffect &MegaBombExplosionEffect( void )
 //-----------------------------------------------------------------------------
 // Purpose: 
 //-----------------------------------------------------------------------------
-void CMegaBombExplosionEffect::CreateCore( void )
+void CMegaBombExplosionEffect::CreateCore_Impl( void )
 {
 	if ( m_fFlags & TE_EXPLFLAG_NOFIREBALL )
 		return;
@@ -3650,7 +3629,7 @@ ks::intrusive_ptr<CFleckParticles> CFleckParticles::Create( const char *pDebugNa
 	if ( pMerge )
 		return pMerge;
 
-	CFleckParticles *pRet = new CFleckParticles( pDebugName );
+	CFleckParticles *pRet = StampParticleKind( new CFleckParticles( pDebugName ) );
 	if ( pRet )
 	{
 		pRet->GetBinding().SetBBox( vCenter - extents, vCenter + extents );
@@ -3664,7 +3643,7 @@ CFleckParticles::CFleckParticles( const char *pDebugName ) : CSimpleEmitter( pDe
 	g_FleckMergeList.AddParticleSystem(this);
 }
 
-CFleckParticles::~CFleckParticles()
+CFleckParticles::~CFleckParticles() noexcept
 {
 	g_FleckMergeList.RemoveParticleSystem(this);
 }
@@ -3686,7 +3665,7 @@ void CFleckParticles::Setup( const Vector &origin, const Vector *direction, floa
 	m_ParticleCollision.Setup( origin, direction, angularSpread, minSpeed, maxSpeed, gravity, dampen );
 }
 
-void CFleckParticles::RenderParticles( CParticleRenderIterator *pIterator )
+void CFleckParticles::RenderParticles_Impl( CParticleRenderIterator *pIterator )
 {
 	const FleckParticle *pParticle = (const FleckParticle*)pIterator->GetFirst();
 	while ( pParticle )
@@ -3712,7 +3691,7 @@ void CFleckParticles::RenderParticles( CParticleRenderIterator *pIterator )
 	}
 }
 
-void CFleckParticles::SimulateParticles( CParticleSimulateIterator *pIterator )
+void CFleckParticles::SimulateParticles_Impl( CParticleSimulateIterator *pIterator )
 {
 	FleckParticle *pParticle = (FleckParticle*)pIterator->GetFirst();
 	while ( pParticle )
@@ -3981,7 +3960,7 @@ static ImpactEffect_t s_pImpactEffect2[12] =
 static int s_pImpactEffectIndex[ std::size( s_pImpactEffect ) ][2];
 static int s_pImpactEffect2Index[ std::size( s_pImpactEffect2 ) ][2];
 
-PRECACHE_REGISTER_BEGIN( GLOBAL, PrecacheImpacts )
+PRECACHE_REGISTER_BEGIN( CLIENTGLOBAL, PrecacheImpacts )
 	for ( int i = 0; i < std::size( s_pImpactEffect ); ++i )
 	{
 		if ( s_pImpactEffect[i].m_pName )
@@ -4333,16 +4312,16 @@ CFXLine::CFXLine( const char *name, const FXLineData_t &data )
 	m_FXData.m_flLifeTime = 0.0f;
 }
 
-CFXLine::~CFXLine( void )
+CFXLine::~CFXLine() noexcept
 {
-	Destroy();
+	Destroy_Impl();
 }
 
 //-----------------------------------------------------------------------------
 // Purpose: 
 // Input  : frametime - 
 //-----------------------------------------------------------------------------
-void CFXLine::Draw( double frametime )
+void CFXLine::Draw_Impl( double frametime )
 {
 	// Update the effect
 	Update( frametime );
@@ -4415,7 +4394,7 @@ void CFXLine::Draw( double frametime )
 // Purpose: 
 // Output : Returns true on success, false on failure.
 //-----------------------------------------------------------------------------
-bool CFXLine::IsActive( void )
+bool CFXLine::IsActive_Impl( void )
 {
 	return ( m_FXData.m_flLifeTime < m_FXData.m_flDieTime ) ? true : false;
 }
@@ -4423,7 +4402,7 @@ bool CFXLine::IsActive( void )
 //-----------------------------------------------------------------------------
 // Purpose: 
 //-----------------------------------------------------------------------------
-void CFXLine::Destroy( void )
+void CFXLine::Destroy_Impl( void )
 {
 	//Release the material
 	if ( m_FXData.m_pMaterial != nullptr )
@@ -4616,16 +4595,16 @@ CFXQuad::CFXQuad( const FXQuadData_t &data )
 	m_FXData = data;
 }
 
-CFXQuad::~CFXQuad( void )
+CFXQuad::~CFXQuad() noexcept
 {
-	Destroy();
+	Destroy_Impl();
 }
 
 //-----------------------------------------------------------------------------
 // Purpose: 
 // Input  : frametime - 
 //-----------------------------------------------------------------------------
-void CFXQuad::Draw( double frametime )
+void CFXQuad::Draw_Impl( double frametime )
 {
 	CVProfScope _( "FX_Quad::Draw", 0, VPROF_BUDGETGROUP_PARTICLE_RENDERING, false, BUDGETFLAG_OTHER );
 
@@ -4752,7 +4731,7 @@ void CFXQuad::Draw( double frametime )
 // Purpose: 
 // Output : Returns true on success, false on failure.
 //-----------------------------------------------------------------------------
-bool CFXQuad::IsActive( void )
+bool CFXQuad::IsActive_Impl( void )
 {
 	return ( m_FXData.m_flLifeTime < m_FXData.m_flDieTime ) ? true : false;
 }
@@ -4760,7 +4739,7 @@ bool CFXQuad::IsActive( void )
 //-----------------------------------------------------------------------------
 // Purpose: 
 //-----------------------------------------------------------------------------
-void CFXQuad::Destroy( void )
+void CFXQuad::Destroy_Impl( void )
 {
 	//Release the material
 	if ( m_FXData.m_pMaterial != nullptr )
@@ -4854,7 +4833,7 @@ class SimpleParticle;
 using namespace ::ks::reflect;
 
 //Precahce the effects
-PRECACHE_REGISTER_BEGIN( GLOBAL, PrecacheEffectSparks )
+PRECACHE_REGISTER_BEGIN( CLIENTGLOBAL, PrecacheEffectSparks )
 	PRECACHE( MATERIAL, "effects/spark" )
 	PRECACHE( MATERIAL, "effects/energysplash" )
 	PRECACHE( MATERIAL, "effects/energyball" )
@@ -4908,10 +4887,10 @@ CSimpleGlowEmitter::CSimpleGlowEmitter( const char *pDebugName, const Vector &so
 	
 CSimpleGlowEmitter *CSimpleGlowEmitter::Create( const char *pDebugName, const Vector &sortOrigin, float flDeathTime )
 {
-	return new CSimpleGlowEmitter( pDebugName, sortOrigin, flDeathTime );
+	return StampParticleKind( new CSimpleGlowEmitter( pDebugName, sortOrigin, flDeathTime ) );
 }
 
-void CSimpleGlowEmitter::SimulateParticles( CParticleSimulateIterator *pIterator )
+void CSimpleGlowEmitter::SimulateParticles_Impl( CParticleSimulateIterator *pIterator )
 {
 	if ( gpGlobals->curtime > m_flDeathTime )
 	{
@@ -4922,7 +4901,7 @@ void CSimpleGlowEmitter::SimulateParticles( CParticleSimulateIterator *pIterator
 	if ( !WasTestedInView(1<<0) )
 		return;
 
-	BaseClass::SimulateParticles( pIterator );
+	BaseClass::SimulateParticles_Impl( pIterator );
 }
 
 bool CSimpleGlowEmitter::WasTestedInView( unsigned char viewMask )
@@ -4960,7 +4939,7 @@ unsigned char CSimpleGlowEmitter::CurrentViewMask() const
 	return 1<<viewId;
 }
 
-void CSimpleGlowEmitter::RenderParticles( CParticleRenderIterator *pIterator )
+void CSimpleGlowEmitter::RenderParticles_Impl( CParticleRenderIterator *pIterator )
 {
 	unsigned char viewMask = CurrentViewMask();
 	if ( !WasTestedInView(CurrentViewMask()) )
@@ -4985,7 +4964,7 @@ void CSimpleGlowEmitter::RenderParticles( CParticleRenderIterator *pIterator )
 	if ( !IsVisibleInView(viewMask) )
 		return;
 
-	BaseClass::RenderParticles( pIterator );
+	BaseClass::RenderParticles_Impl( pIterator );
 }
 
 //-----------------------------------------------------------------------------
@@ -5024,7 +5003,7 @@ void CTrailParticles::Setup( const Vector &origin, const Vector *direction, floa
 	m_ParticleCollision.Setup( origin, direction, angularSpread, minSpeed, maxSpeed, gravity, dampen );
 }
 
-void CTrailParticles::RenderParticles( CParticleRenderIterator *pIterator )
+void CTrailParticles::RenderParticles_Impl( CParticleRenderIterator *pIterator )
 {
 	const TrailParticle *pParticle = (const TrailParticle*)pIterator->GetFirst();
 	while ( pParticle )
@@ -5072,7 +5051,7 @@ void CTrailParticles::RenderParticles( CParticleRenderIterator *pIterator )
 	}
 }
 
-void CTrailParticles::SimulateParticles( CParticleSimulateIterator *pIterator )
+void CTrailParticles::SimulateParticles_Impl( CParticleSimulateIterator *pIterator )
 {
 	//Turn off collision if we're not told to do it
 	if (( m_fFlags & bitsPARTICLE_TRAIL_COLLIDE )==false)
@@ -6350,9 +6329,9 @@ CFXStaticLine::CFXStaticLine( const char *name, const Vector& start, const Vecto
 	m_fScale	= scale * 0.5f;
 }
 
-CFXStaticLine::~CFXStaticLine( void )
+CFXStaticLine::~CFXStaticLine() noexcept
 {
-	Destroy();
+	Destroy_Impl();
 }
 
 //==================================================
@@ -6360,7 +6339,7 @@ CFXStaticLine::~CFXStaticLine( void )
 // Input:	frametime - the time, this frame
 //==================================================
 
-void CFXStaticLine::Draw( double frametime )
+void CFXStaticLine::Draw_Impl( double frametime )
 {
 	Vector lineDir, viewDir, cross;
 	Vector tmp;
@@ -6445,7 +6424,7 @@ void CFXStaticLine::Draw( double frametime )
 // Output:	true if active
 //==================================================
 
-bool CFXStaticLine::IsActive( void )
+bool CFXStaticLine::IsActive_Impl( void )
 {
 	return ( m_fLife > 0.0 ) ? true : false;
 }
@@ -6454,7 +6433,7 @@ bool CFXStaticLine::IsActive( void )
 // Purpose:	Destroy the effect and its local resources
 //==================================================
 
-void CFXStaticLine::Destroy( void )
+void CFXStaticLine::Destroy_Impl( void )
 {
 	//Release the material
 	if ( m_pMaterial != nullptr )
@@ -6618,7 +6597,7 @@ void ParticleTracerCallback( const CEffectData &data )
 	CBaseViewModel *pViewModel = ToBaseViewModel(pEntity);
 	if ( pEntity )
 	{
-		pPlayer = dynamic_cast<CBasePlayer*>( pEntity );
+		pPlayer = entity_cast<CBasePlayer>( pEntity );
 		if ( pPlayer && !pViewModel )
 			pViewModel = pPlayer->GetViewModel( 0 );
 
@@ -6722,7 +6701,7 @@ CParticleTrail::CParticleTrail( void )
 {
 }
 
-CParticleTrail::~CParticleTrail( void )
+CParticleTrail::~CParticleTrail() noexcept
 {
 	if ( m_pParticleMgr )
 	{
@@ -6733,7 +6712,7 @@ CParticleTrail::~CParticleTrail( void )
 //-----------------------------------------------------------------------------
 // Purpose: Gets the attachment point to spawn at
 //-----------------------------------------------------------------------------
-void CParticleTrail::GetAimEntOrigin( IClientEntity *pAttachedTo, Vector *pAbsOrigin, QAngle *pAbsAngles )
+void CParticleTrail::GetAimEntOrigin_Impl( IClientEntity *pAttachedTo, Vector *pAbsOrigin, QAngle *pAbsAngles )
 {
 	CBaseEntity *pEnt = EntityCast<CBaseEntity>( pAttachedTo->GetBaseEntity() );
 
@@ -6743,7 +6722,7 @@ void CParticleTrail::GetAimEntOrigin( IClientEntity *pAttachedTo, Vector *pAbsOr
 		return;
 	}
 
-	BaseClass::GetAimEntOrigin( pAttachedTo, pAbsOrigin, pAbsAngles );
+	BaseClass::GetAimEntOrigin_Impl( pAttachedTo, pAbsOrigin, pAbsAngles );
 }
 
 //-----------------------------------------------------------------------------
@@ -6766,9 +6745,9 @@ void CParticleTrail::SetSpawnRate( float rate )
 //-----------------------------------------------------------------------------
 // Purpose: First sent down from the server
 //-----------------------------------------------------------------------------
-void CParticleTrail::OnDataChanged(DataUpdateType_t updateType)
+void CParticleTrail::OnDataChanged_Impl(DataUpdateType_t updateType)
 {
-	CBaseEntity::OnDataChanged(updateType);
+	CBaseEntity::OnDataChanged_Impl(updateType);
 
 	if ( updateType == DATA_UPDATE_CREATED )
 	{
@@ -6779,7 +6758,7 @@ void CParticleTrail::OnDataChanged(DataUpdateType_t updateType)
 //-----------------------------------------------------------------------------
 // Purpose: 
 //-----------------------------------------------------------------------------
-void CParticleTrail::Start( CParticleMgr *pParticleMgr, IPrototypeArgAccess *pArgs )
+void CParticleTrail::Start_Impl( CParticleMgr *pParticleMgr, IPrototypeArgAccess *pArgs )
 {
 	if( pParticleMgr->AddEffect( &m_ParticleEffect, this ) == false )
 		return;
@@ -6794,7 +6773,7 @@ class SimpleParticle;
 
 using namespace ::ks::reflect;
 
-PRECACHE_REGISTER_BEGIN( GLOBAL, PrecacheEffectSplash )
+PRECACHE_REGISTER_BEGIN( CLIENTGLOBAL, PrecacheEffectSplash )
 PRECACHE( MATERIAL, "effects/splash1" )
 PRECACHE( MATERIAL, "effects/splash2" )
 PRECACHE( MATERIAL, "effects/splash4" )
@@ -7094,7 +7073,7 @@ DECLARE_CLIENT_EFFECT_END()
 //			timeDelta - 
 // Output : float
 //-----------------------------------------------------------------------------
-float CSplashParticle::UpdateRoll( SimpleParticle *pParticle, float timeDelta )
+float CSplashParticle::UpdateRoll_Impl( SimpleParticle *pParticle, float timeDelta )
 {
 	pParticle->m_flRoll += pParticle->m_flRollDelta * timeDelta;
 	
@@ -7114,7 +7093,7 @@ float CSplashParticle::UpdateRoll( SimpleParticle *pParticle, float timeDelta )
 // Input  : *pParticle - 
 //			timeDelta - 
 //-----------------------------------------------------------------------------
-void CSplashParticle::UpdateVelocity( SimpleParticle *pParticle, float timeDelta )
+void CSplashParticle::UpdateVelocity_Impl( SimpleParticle *pParticle, float timeDelta )
 {
 	//Decellerate
 	static float dtime;
@@ -7136,7 +7115,7 @@ void CSplashParticle::UpdateVelocity( SimpleParticle *pParticle, float timeDelta
 // Input  : *pParticle - 
 // Output : float
 //-----------------------------------------------------------------------------
-float CSplashParticle::UpdateAlpha( const SimpleParticle *pParticle )
+float CSplashParticle::UpdateAlpha_Impl( const SimpleParticle *pParticle )
 {
 	if ( m_bUseClipHeight )
 	{
@@ -7166,7 +7145,7 @@ void CSplashParticle::SetClipHeight( float flClipHeight )
 // Purpose: 
 // Input  : *pIterator - 
 //-----------------------------------------------------------------------------
-void CSplashParticle::SimulateParticles( CParticleSimulateIterator *pIterator )
+void CSplashParticle::SimulateParticles_Impl( CParticleSimulateIterator *pIterator )
 {
 	float timeDelta = pIterator->GetTimeDelta();
 

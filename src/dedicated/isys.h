@@ -5,34 +5,32 @@
 
 import std;
 import ks.platform;
-import ks.simd;
-
-class CDedicatedAppSystemGroup;
 
 
-class ISys
+class CSys
 {
 public:
-	virtual				~ISys( void ) { } 
+	~CSys();
 
-	virtual bool		LoadModules( CDedicatedAppSystemGroup *pAppSystemGroup ) = 0;
+	bool		LoadModules();
 
-	virtual	void		Sleep( int msec ) = 0;
-	virtual bool		GetExecutableName( char *out ) = 0;
-	virtual void		ErrorMessage( int level, const char *msg ) = 0;
+	void		Sleep( int msec );
+	bool		GetExecutableName( char *out );
+	void		ErrorMessage( int level, const char *msg );
 
-	virtual void		WriteStatusText( char *szText ) = 0;
-	virtual void		UpdateStatus( int force ) = 0;
+	void		WriteStatusText( char *szText );
+	void		UpdateStatus( int force );
 
-	virtual long		LoadLibrary( const char *lib ) = 0;
-	virtual void		FreeLibrary( long library ) = 0;
+	long		LoadLibrary( const char *lib );
+	void		FreeLibrary( long library );
+	void		*GetProcAddress( long library, const char *name );
 
-	virtual bool		CreateConsoleWindow( void ) = 0;
-	virtual void		DestroyConsoleWindow( void ) = 0;
+	bool		CreateConsoleWindow( void );
+	void		DestroyConsoleWindow( void );
 
-	virtual void		ConsoleOutput ( char *string ) = 0;
-	virtual char		*ConsoleInput (void) = 0;
-	[[gnu::format(printf, 2, 3)]] virtual void		Printf( const char *fmt, ...) = 0;
+	void		ConsoleOutput ( char *string );
+	char		*ConsoleInput (void);
+	[[gnu::format(printf, 2, 3)]] void		Printf( const char *fmt, ...);
 };
 
-extern ISys *sys;
+extern CSys *sys;

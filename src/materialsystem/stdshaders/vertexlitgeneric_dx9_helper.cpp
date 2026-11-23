@@ -7,12 +7,12 @@ import ks.core.types;
 import ks.math.compressed_vector;
 import ks.math.vector;
 import ks.platform;
-import ks.simd;
 import ks.tier1.convar;
 import ks.tier1.iconvar;
 import ks.tier1.interfaces;
 #include "BaseVSShader.h"
 #include "vertexlitgeneric_dx9_helper.h"
+#include "shader_context_kinds.h"
 #include "phong_dx9_helper.h"
 
 #include "vertexlit_and_unlit_generic_vs20.inc"
@@ -458,11 +458,8 @@ void InitVertexLitGeneric_DX9( CBaseVSShader *pShader, IMaterialVar** params, bo
 //
 //extern ConVar mat_bumpmap( "mat_bumpmap", "1", FCVAR_MATERIAL_SYSTEM_THREAD );
 
-class CVertexLitGeneric_DX9_Context : public CBasePerMaterialContextData
-{
-public:
-	CCommandBufferBuilder< CFixedCommandStorageBuffer< 800 > > m_SemiStaticCmdsOut;
-};
+CVertexLitGeneric_DX9_Context::CVertexLitGeneric_DX9_Context() : CBasePerMaterialContextData( ShaderContextKinds::kind_of< CVertexLitGeneric_DX9_Context > )
+{}
 
 
 //-----------------------------------------------------------------------------
@@ -872,7 +869,7 @@ static void DrawVertexLitGeneric_DX9_Internal( CBaseVSShader *pShader, IMaterial
 					SET_STATIC_VERTEX_SHADER_COMBO( CASCADED_SHADOW_MAPPING, bCSMEnabled_ps2b );
 					SET_STATIC_VERTEX_SHADER( vertexlit_and_unlit_generic_bump_vs20 );
 				
-					if ( g_pHardwareConfig->SupportsPixelShaders_2_b() || g_pHardwareConfig->ShouldAlwaysUseShaderModel2bShaders() ) // Always send OpenGL this way
+					if ( g_pHardwareConfig->SupportsPixelShaders_2_b() )
 					{
 						DECLARE_STATIC_PIXEL_SHADER( vertexlit_and_unlit_generic_bump_ps20b );
 						SET_STATIC_PIXEL_SHADER_COMBO( SFM, bSFM );
@@ -1009,7 +1006,7 @@ bool bDistanceAlphaFromDetail = false;
 					SET_STATIC_VERTEX_SHADER_COMBO( CSM_BLENDING, bCSMBlending );
 					SET_STATIC_VERTEX_SHADER( vertexlit_and_unlit_generic_vs20 );
 				
-					if ( g_pHardwareConfig->SupportsPixelShaders_2_b() || g_pHardwareConfig->ShouldAlwaysUseShaderModel2bShaders() ) // Always send OpenGL this way
+					if ( g_pHardwareConfig->SupportsPixelShaders_2_b() )
 					{
 						DECLARE_STATIC_PIXEL_SHADER( vertexlit_and_unlit_generic_ps20b );
 						SET_STATIC_PIXEL_SHADER_COMBO( SFM, bSFM );
@@ -1778,7 +1775,7 @@ bool bDistanceAlphaFromDetail = false;
 				SET_DYNAMIC_VERTEX_SHADER_CMD( DynamicCmdsOut, vertexlit_and_unlit_generic_bump_vs20 );
 
 				// Bind ps_2_b shader so we can get shadow mapping...
-				if ( g_pHardwareConfig->SupportsPixelShaders_2_b() || g_pHardwareConfig->ShouldAlwaysUseShaderModel2bShaders() ) // Always send OpenGL this way
+				if ( g_pHardwareConfig->SupportsPixelShaders_2_b() )
 				{
 					if ( bCSMEnabled )
 					{
@@ -1888,7 +1885,7 @@ bool bDistanceAlphaFromDetail = false;
 				SET_DYNAMIC_VERTEX_SHADER_CMD( DynamicCmdsOut, vertexlit_and_unlit_generic_vs20 );
 
 				// Bind ps_2_b shader so we can get shadow mapping
-				if ( g_pHardwareConfig->SupportsPixelShaders_2_b() || g_pHardwareConfig->ShouldAlwaysUseShaderModel2bShaders() ) // Always send OpenGL this way
+				if ( g_pHardwareConfig->SupportsPixelShaders_2_b() )
 				{
 					if ( bCSMEnabled )
 					{
@@ -2314,3 +2311,5 @@ void DrawVertexLitGeneric_DX9_ExecuteFastPath( int *vsDynIndex, int *psDynIndex,
 	DrawVertexLitGeneric_DX9_Internal_ExecuteFastPath( vsDynIndex, psDynIndex, pShader, params, pShaderAPI,
 			info, vertexCompression, pContextDataPtr, bCSMEnabled, bVertexLitGeneric );
 }
+
+

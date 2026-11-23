@@ -4,7 +4,7 @@
 
 import ks.core.platform;
 import ks.platform;
-import ks.simd;
+import ks.tier1.keyvalues;
 class IPlayer;
 class IPlayerFriend;
 class IPlayerLocal;
@@ -29,4 +29,14 @@ public:
 	//	returns player interface by player's XUID or NULL if player not found or not available
 	//
 	IPlayer * FindPlayer( XUID xuid );
+
+	IPlayerManager();
+	~IPlayerManager();
+
+	// Match events
+	void OnEvent( KeyValues *pEvent );
+
+public:
+	IPlayerManager( const IPlayerManager & ) = delete;
+	IPlayerManager &operator=( const IPlayerManager & ) = delete;
 };

@@ -6,27 +6,43 @@ import ks.core.tslist;
 import ks.math.compressed_vector;
 import ks.math.vector;
 import ks.platform;
-import ks.simd;
 #include "disp_vertindex.h"
 #include "bspfile.h"
 import std;
 
 class CPowerInfo;
 class CCoreDispInfo;
+class IDispInfo;
 
 // ----------------------------------------------------------------------------- //
 // Classes.
 // ----------------------------------------------------------------------------- //
 
 // This class provides a set of utility functions for displacements that work in the tools and the engine.
+// A closed set: CCoreDispInfo (builddisp.h) and IDispInfo (engine/idispinfo.h); the
+// dispatchers are defined in engine/disp.cpp, which sees both.
 class CDispUtilsHelper
 {
-// Derived classes must implement these.
+// Derived classes must implement these (as M_Impl).
 public:
-	virtual const CPowerInfo*		GetPowerInfo() const = 0;
-	virtual CDispNeighbor*			GetEdgeNeighbor( int index ) = 0;
-	virtual CDispCornerNeighbors*	GetCornerNeighbors( int index ) = 0;
-	virtual CDispUtilsHelper*		GetDispUtilsByIndex( int index ) = 0;
+	const CPowerInfo*		GetPowerInfo() const;
+	const CPowerInfo*		GetPowerInfo_Impl() const = delete;
+	CDispNeighbor*			GetEdgeNeighbor( int index );
+	CDispNeighbor*			GetEdgeNeighbor_Impl( int index ) = delete;
+	CDispCornerNeighbors*	GetCornerNeighbors( int index );
+	CDispCornerNeighbors*	GetCornerNeighbors_Impl( int index ) = delete;
+	CDispUtilsHelper*		GetDispUtilsByIndex( int index );
+	CDispUtilsHelper*		GetDispUtilsByIndex_Impl( int index ) = delete;
+
+protected:
+	explicit CDispUtilsHelper( std::uint16_t kind ) : m_kind( kind ) {}
+
+	// The kind of each leaf (defined with the set in engine/disp.cpp).
+	static std::uint16_t KindOf( const CCoreDispInfo * );
+	static std::uint16_t KindOf( const IDispInfo * );
+
+private:
+	std::uint16_t m_kind;
 
 // Helper functions.
 public:

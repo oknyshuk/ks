@@ -6,7 +6,6 @@ import ks.core.dbg;
 import ks.math.compressed_vector;
 import ks.math.vector;
 import ks.platform;
-import ks.simd;
 #include "const.h"
 #include "soundflags.h"
 #include "coordsize.h"

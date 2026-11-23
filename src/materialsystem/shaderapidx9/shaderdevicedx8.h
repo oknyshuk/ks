@@ -7,7 +7,6 @@ import ks.core.platform;
 import ks.core.threadtools;
 import ks.core.types;
 import ks.platform;
-import ks.simd;
 import ks.tier1.iappsystem;
 import ks.tier1.createinterface;
 import ks.tier1.interfaces;
@@ -34,27 +33,13 @@ inline constexpr auto MAX_PIX_ERRORS = 3;
 //-----------------------------------------------------------------------------
 class CShaderDeviceMgrDx8 : public CShaderDeviceMgrBase
 {
+	friend IShaderDeviceMgr;
 	typedef CShaderDeviceMgrBase BaseClass;
 
 public:
 	// constructor, destructor
 	CShaderDeviceMgrDx8();
 	~CShaderDeviceMgrDx8();
-
-	// Methods of IAppSystem
-	bool Connect( CreateInterfaceFn factory );
-	void Disconnect();
-	InitReturnVal_t Init();
-	void Shutdown();
-
-	// Methods of IShaderDevice
-	int	 GetAdapterCount() const;
-	void GetAdapterInfo( int adapter, MaterialAdapterInfo_t& info ) const;
-	int	 GetModeCount( int nAdapter ) const;
-	void GetModeInfo( ShaderDisplayMode_t* pInfo, int nAdapter, int mode ) const;
-	void GetCurrentModeInfo( ShaderDisplayMode_t* pInfo, int nAdapter ) const;
-	bool SetAdapter( int nAdapter, int nFlags );
-	CreateInterfaceFn SetMode( void *hWnd, int nAdapter, const ShaderDeviceInfo_t& mode );
 
 	// Determines hardware caps from D3D
 	bool ComputeCapsFromD3D( HardwareCaps_t *pCaps, int nAdapter );
@@ -125,40 +110,11 @@ inline constexpr auto NUM_FRAME_SYNC_FRAMES_LATENCY = 0;
 //-----------------------------------------------------------------------------
 // The Dx8implementation of the shader device
 //-----------------------------------------------------------------------------
+// The members of IShaderDevice are defined on the one CShaderAPIDx8 object (which derives from this).
 class CShaderDeviceDx8 : public CShaderDeviceBase
 {
-	// Methods of IShaderDevice
-public:
-	bool IsUsingGraphics() const;
-	ImageFormat GetBackBufferFormat() const;
-	void GetBackBufferDimensions( int& width, int& height ) const;
-	const AspectRatioInfo_t &GetAspectRatioInfo( void ) const;
-	void Present();
-	IShaderBuffer* CompileShader( const char *pProgram, std::size_t nBufLen, const char *pShaderVersion );
-	VertexShaderHandle_t CreateVertexShader( IShaderBuffer *pBuffer );
-	void DestroyVertexShader( VertexShaderHandle_t hShader );
-	GeometryShaderHandle_t CreateGeometryShader( IShaderBuffer* pShaderBuffer );
-	void DestroyGeometryShader( GeometryShaderHandle_t hShader );
-	PixelShaderHandle_t CreatePixelShader( IShaderBuffer* pShaderBuffer );
-	void DestroyPixelShader( PixelShaderHandle_t hShader );
-	void ReleaseResources( bool bReleaseManagedResources = true );
-	void ReacquireResources();
-	IMesh* CreateStaticMesh( VertexFormat_t format, const char *pBudgetGroup, IMaterial * pMaterial = nullptr, VertexStreamSpec_t *pStreamSpec = nullptr );
-	void DestroyStaticMesh( IMesh* mesh );
-	IVertexBuffer *CreateVertexBuffer( ShaderBufferType_t type, VertexFormat_t fmt, int nVertexCount, const char *pBudgetGroup );
-	void DestroyVertexBuffer( IVertexBuffer *pVertexBuffer );
-	IIndexBuffer *CreateIndexBuffer( ShaderBufferType_t bufferType, MaterialIndexFormat_t fmt, int nIndexCount, const char *pBudgetGroup );
-	void DestroyIndexBuffer( IIndexBuffer *pIndexBuffer );
-	IVertexBuffer *GetDynamicVertexBuffer( int nStreamID, VertexFormat_t vertexFormat, bool bBuffered = true );
-	IIndexBuffer *GetDynamicIndexBuffer();
-	void SetHardwareGammaRamp( float fGamma, float fGammaTVRangeMin, float fGammaTVRangeMax, float fGammaTVExponent, bool bTVEnabled );
-	void SpewDriverInfo() const;
-	int GetCurrentAdapter() const;
-	void EnableNonInteractiveMode( MaterialNonInteractiveMode_t mode, ShaderNonInteractiveInfo_t *pInfo = nullptr );
-	void RefreshFrontBufferNonInteractive();
-
-	// Alternative method for ib/vs
-	// NOTE: If this works, remove GetDynamicVertexBuffer/IndexBuffer
+	friend IShaderDevice;
+	friend IShaderDeviceMgr;
 
 	// Methods of CShaderDeviceBase
 public:
@@ -175,8 +131,6 @@ public:
 	// Call this when another app is initializing or finished initializing
 	void OtherAppInitializing( bool initializing );
 	
-	// This handles any events queued because they were called outside of the owning thread
-	void HandleThreadEvent( uint32 threadEvent );
 
 	// FIXME: Make private
 	// Which device are we using?
@@ -260,7 +214,6 @@ protected:
 
 	// FIXME: This is for backward compat; I still haven't solved a way of decoupling this
 	bool OnAdapterSet();
-	void ResetRenderState( bool bFullReset = true );
 
 	// For measuring if we meed TCR 022 on the XBox (refreshing often enough)
 	void UpdatePresentStats();
@@ -270,7 +223,6 @@ protected:
 	void ReacquireResourcesInternal( bool bResetState = false, bool bForceReacquire = false, char const *pszForceReason = nullptr );
 
 
-	void OnDebugEvent( const char * pEvent = "" );
 
 	IDirect3DDevice9	*m_pD3DDevice;
 

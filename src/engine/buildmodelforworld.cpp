@@ -10,7 +10,6 @@ import ks.math.vector;
 import ks.math.vector2d;
 import ks.math.vector4d;
 import ks.platform;
-import ks.simd;
 import ks.tier1.convar;
 import ks.tier1.exprevaluator;
 import ks.tier1.iconvar;
@@ -19,12 +18,14 @@ import ks.tier1.interfaces;
 import ks.tier1.keyvalues;
 import ks.tier1.strtools;
 #include "materialsystem/imesh.h"
+#include "modelloader.h"
 #include "materialsystem/imaterial.h"
 #include "materialsystem/imaterialvar.h"
 #include "materialsystem/imaterialsystemhardwareconfig.h"
 #include "materialsystem/materialsystem_config.h"
 
 import std;
+import std.compat;
 #include "gl_model.h"
 #include "r_local.h"
 #include "gl_shader.h"
@@ -43,11 +44,9 @@ import std;
 #include "bitmap/tgawriter.h"
 #include "client.h"
 #include "tier2/fileutils.h"
-#include "appframework/IAppSystemGroup.h"
-#include "appframework/AppFramework.h"
 #include "../utils/common/bsplib.h"
 #include "ibsppack.h"
-#include "disp.h"
+#include "idispinfo.h"
 // Set to 0 if you want to be able to see intermediate files in hlmv, etc.
 #define DELETE_INTERMEDIATE_FILES 1
 
@@ -68,7 +67,7 @@ static void LoadBSPPackInterface( void )
 		CreateInterfaceFn factory = Sys_GetFactory( s_pBSPPackModule );
 		if ( factory )
 		{
-			s_pBSPPack = ( IBSPPack * )factory( IBSPPACK_VERSION_STRING, nullptr );
+			s_pBSPPack = IBSPPack::Wrap( factory( IBSPPACK_VERSION_STRING, nullptr ) );
 		}
 	}
 	if( !s_pBSPPack )
@@ -144,7 +143,7 @@ static void SurfComputeAtlasedTextureCoordinate( SurfaceCtx_t const& ctx, Surfac
 	uv.y = clamp(uv.y, 0.0f, 1.0f);
 }
 
-void WriteDisplacementSurfaceToSMD( SurfaceHandle_t surfID, CDispInfo *pDispInfo, const SurfaceCtx_t &ctxAtlased, FileHandle_t smdfp )
+void WriteDisplacementSurfaceToSMD( SurfaceHandle_t surfID, IDispInfo *pDispInfo, const SurfaceCtx_t &ctxAtlased, FileHandle_t smdfp )
 {
 	int nLightmapPageSize[2];
 	materials->GetLightmapPageSize( SortInfoToLightmapPage( MSurf_MaterialSortID( surfID ) ), &nLightmapPageSize[0], &nLightmapPageSize[1] );
@@ -186,7 +185,7 @@ void WriteSurfaceToSMD( worldbrushdata_t *pBrushData, SurfaceHandle_t surfID, in
 
 	if ( surfID->pDispInfo )
 	{
-		CDispInfo *pDispInfo = static_cast<CDispInfo *>(surfID->pDispInfo);
+		IDispInfo *pDispInfo = surfID->pDispInfo;
 		WriteDisplacementSurfaceToSMD( surfID, pDispInfo, ctxAtlased, smdfp );
 		return;
 	}
@@ -632,7 +631,7 @@ public:
 		int nStartVert = 0;
 		for ( int i = 0; i < nDispInfo; i++ )
 		{
-			CDispInfo *pDisp = static_cast<CDispInfo *> ( DispInfo_IndexArray( hDispInfo, i ) );
+			IDispInfo *pDisp = DispInfo_IndexArray( hDispInfo, i );
 			m_nDispStartVert[i] = nStartVert;
 			nStartVert += pDisp->NumVerts();
 		}
@@ -794,14 +793,14 @@ void DrawSurfaceRectToAtlasedTexture( float left, float top, float right, float 
 	int nTexCoordShift = 0;
 	if ( surfID->pDispInfo )
 	{
-		CDispInfo *pDispInfo = static_cast<CDispInfo *>(surfID->pDispInfo);
+		IDispInfo *pDispInfo = surfID->pDispInfo;
 		nTexCoordShift = pDispInfo->m_iPointStart;
 	}
 	DrawTexturedQuad( pMaterial, pRenderContext, surfID, surfaceRect, vColor );
 
 	if ( surfID->pDispInfo && renderMode != RENDER_TO_ATLASED_TEXTURE_LIGHTING_ONLY )
 	{
-		CDispInfo *pDispInfo = static_cast<CDispInfo *>(surfID->pDispInfo);
+		IDispInfo *pDispInfo = surfID->pDispInfo;
 
 		int nLightmapPageSize[2];
 		materials->GetLightmapPageSize( SortInfoToLightmapPage( MSurf_MaterialSortID( surfID ) ), &nLightmapPageSize[0], &nLightmapPageSize[1] );

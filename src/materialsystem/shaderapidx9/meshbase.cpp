@@ -70,7 +70,7 @@ inline Vector &TangentT( VertexDesc_t const &desc, int vert )
 //-----------------------------------------------------------------------------
 // constructor, destructor
 //-----------------------------------------------------------------------------
-CVertexBufferBase::CVertexBufferBase( const char *pBudgetGroupName ) : IVertexBuffer( MeshKind::VertexBuffer )
+CVertexBufferBase::CVertexBufferBase( std::uint16_t kind, const char *pBudgetGroupName ) : IVertexBuffer( kind )
 {
 	m_pBudgetGroupName = pBudgetGroupName;
 }
@@ -162,7 +162,7 @@ int CVertexBufferBase::VertexFormatSize( VertexFormat_t vertexFormat )
 //-----------------------------------------------------------------------------
 // Spews the mesh data
 //-----------------------------------------------------------------------------
-void CVertexBufferBase::Spew( int nVertexCount, const VertexDesc_t &desc )
+void CVertexBufferBase::Spew_Impl( int nVertexCount, const VertexDesc_t &desc )
 {
 
 	char pTempBuf[1024];
@@ -255,7 +255,7 @@ void CVertexBufferBase::Spew( int nVertexCount, const VertexDesc_t &desc )
 //-----------------------------------------------------------------------------
 // Validates vertex buffer data
 //-----------------------------------------------------------------------------
-void CVertexBufferBase::ValidateData( int nVertexCount, const VertexDesc_t &spewDesc )
+void CVertexBufferBase::ValidateData_Impl( int nVertexCount, const VertexDesc_t &spewDesc )
 {
 }
 
@@ -269,7 +269,7 @@ void CVertexBufferBase::ValidateData( int nVertexCount, const VertexDesc_t &spew
 //-----------------------------------------------------------------------------
 // constructor, destructor
 //-----------------------------------------------------------------------------
-CIndexBufferBase::CIndexBufferBase( const char *pBudgetGroupName ) : IIndexBuffer( MeshKind::IndexBuffer ), m_pBudgetGroupName( pBudgetGroupName )
+CIndexBufferBase::CIndexBufferBase( std::uint16_t kind, const char *pBudgetGroupName ) : IIndexBuffer( kind ), m_pBudgetGroupName( pBudgetGroupName )
 {
 }
 
@@ -277,7 +277,7 @@ CIndexBufferBase::CIndexBufferBase( const char *pBudgetGroupName ) : IIndexBuffe
 //-----------------------------------------------------------------------------
 // Spews the mesh data
 //-----------------------------------------------------------------------------
-void CIndexBufferBase::Spew( int nIndexCount, const IndexDesc_t &indexDesc )
+void CIndexBufferBase::IndexSpew_Impl( int nIndexCount, const IndexDesc_t &indexDesc )
 {
 
 	char pTempBuf[512];
@@ -307,7 +307,7 @@ void CIndexBufferBase::Spew( int nIndexCount, const IndexDesc_t &indexDesc )
 //-----------------------------------------------------------------------------
 // Call this in debug mode to make sure our data is good.
 //-----------------------------------------------------------------------------
-void CIndexBufferBase::ValidateData( int nIndexCount, const IndexDesc_t& desc )
+void CIndexBufferBase::IndexValidateData_Impl( int nIndexCount, const IndexDesc_t& desc )
 { 
 	/* FIXME */ 
 	// NOTE: Is there anything reasonable to do here at all? 
@@ -325,7 +325,7 @@ void CIndexBufferBase::ValidateData( int nIndexCount, const IndexDesc_t& desc )
 //-----------------------------------------------------------------------------
 // constructor, destructor
 //-----------------------------------------------------------------------------
-CMeshBase::CMeshBase( MeshKind kind ) : IMesh( kind )
+CMeshBase::CMeshBase( std::uint16_t vertexBufferKind, std::uint16_t indexBufferKind ) : IMesh( vertexBufferKind, indexBufferKind )
 {
 }
 

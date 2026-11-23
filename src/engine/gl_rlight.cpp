@@ -14,7 +14,6 @@ import ks.math.ssemath;
 import ks.math.vector;
 import ks.math.vector2d;
 import ks.platform;
-import ks.simd;
 import ks.tier1.convar;
 import ks.tier1.iconvar;
 #include "materialsystem/imesh.h"
@@ -37,6 +36,7 @@ import ks.tier1.iconvar;
 #include "cl_main.h"
 import std;
 #include "debugoverlay.h"
+#include "idispinfo.h"
 
 //-----------------------------------------------------------------------------
 // Forward declarations

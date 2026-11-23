@@ -6,7 +6,6 @@ import std;
 import ks.math.compressed_vector;
 import ks.math.vector;
 import ks.platform;
-import ks.simd;
 
 // nonlinear transformations which may be applied to model vertices when rendering. must be powers of two
 enum DeformationType_t	

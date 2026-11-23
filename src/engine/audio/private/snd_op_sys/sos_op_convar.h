@@ -3,7 +3,6 @@
 // Copyright (c) Valve Corporation
 
 import ks.platform;
-import ks.simd;
 import ks.tier1.convar;
 #include "sos_op.h"
 import std;

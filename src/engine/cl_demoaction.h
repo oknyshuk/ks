@@ -5,7 +5,6 @@
 // Forward declarations
 import std;
 import ks.platform;
-import ks.simd;
 import ks.tier1.keyvalues;
 import ks.tier1.strtools;
 import ks.tier1.text_writer;
@@ -81,6 +80,9 @@ struct DemoActionTimingContext
 typedef CBaseDemoAction * (*DEMOACTIONFACTORY_FUNC)( void );
 typedef CBaseActionEditDialog *(*DEMOACTIONEDIT_FUNC)( CDemoEditorPanel *parent, CBaseDemoAction *action, bool newaction );
 
+#include "cl_demoaction_types.h"
+
+// One demo action: the common timing/naming state plus the parameters of its type
 class CBaseDemoAction
 {
 public:
@@ -178,13 +180,16 @@ public:
 	DEMOACTIONTIMINGTYPE	m_Timing;
 	int						m_nStartTick;
 	float					m_flStartTime;
+
+	std::variant< std::monostate, CDemoActionSkipAhead, CDemoActionStopPlayback, CDemoActionPlayCommands, CDemoActionScreenFadeStart, CDemoActionTextMessageStart, CDemoActionCDTrackStart, CDemoActionCDTrackStop, CDemoActionPlaySoundStart, CDemoActionChangePlaybackRate, CDemoActionPausePlayback, CDemoActionZoom > m_params;
 };
 
 #define DECLARE_DEMOACTION( type, classname )			\
 static CBaseDemoAction *FnCreate##classname( void )		\
 {														\
-	CBaseDemoAction *item = new classname();			\
-	if ( item ) item->SetType( type );					\
+	CBaseDemoAction *item = new CBaseDemoAction();		\
+	item->m_params.emplace< classname >();				\
+	item->SetType( type );							\
 	return item;										\
 }														\
 class CFactory##classname								\

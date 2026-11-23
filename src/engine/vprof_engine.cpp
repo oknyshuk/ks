@@ -12,7 +12,6 @@ import ks.core.threadtools;
 import ks.core.tslist;
 import ks.core.vprof;
 import ks.platform;
-import ks.simd;
 import ks.tier1.byte_writer;
 import ks.tier1.convar;
 import ks.tier1.iconvar;
@@ -594,26 +593,26 @@ public:
 		return ( GetActiveVProfile()->GetBudgetGroupFlags( iGroup ) & m_BudgetFlagsFilter ) != 0;
 	}
 
-	virtual void AddListener()
+	void AddListener()
 	{
 		++m_nListeners;
 		if ( m_nListeners == 1 )
 			m_bStart = true;		// Defer the command till vprof is ready.
 	}
 
-	virtual void RemoveListener()
+	void RemoveListener()
 	{
 		--m_nListeners;
 		if ( m_nListeners == 0 )
 			m_bStop = true;			// Defer the command till vprof is ready.
 	}
 
-	virtual void SetBudgetFlagsFilter( int filter )
+	void SetBudgetFlagsFilter( int filter )
 	{
 		m_BudgetFlagsFilter = filter;
 	}
 
-	virtual int GetNumBudgetGroups()
+	int GetNumBudgetGroups()
 	{
 		int nTotalGroups = std::min<int>( std::ssize( m_Times ), GetActiveVProfile()->GetNumBudgetGroups() );
 		int nRet = 0;
@@ -625,7 +624,7 @@ public:
 		return nRet;
 	}
 
-	virtual void GetBudgetGroupInfos( CExportedBudgetGroupInfo *pInfos )
+	void GetBudgetGroupInfos( CExportedBudgetGroupInfo *pInfos )
 	{
 		int iOut = 0;
 		int nTotalGroups = std::min<int>( std::ssize( m_Times ), GetActiveVProfile()->GetNumBudgetGroups() );
@@ -645,7 +644,7 @@ public:
 		}
 	}
 
-	virtual void GetBudgetGroupTimes( float times[IVProfExport::MAX_BUDGETGROUP_TIMES] )
+	void GetBudgetGroupTimes( float times[IVProfExport::MAX_BUDGETGROUP_TIMES] )
 	{
 		int nTotalGroups = std::min<int>( std::ssize( m_Times ), GetActiveVProfile()->GetNumBudgetGroups() );
 		int nGroups = std::min<int>( nTotalGroups, IVProfExport::MAX_BUDGETGROUP_TIMES );
@@ -671,7 +670,7 @@ public:
 		}
 	}
 
-	virtual void PauseProfile()
+	void PauseProfile()
 	{
 		if ( materials )
 			materials->Flush();
@@ -679,7 +678,7 @@ public:
 		g_VProfCurrentProfile.Pause();
 	}
 
-	virtual void ResumeProfile()
+	void ResumeProfile()
 	{
 		if ( materials )
 			materials->Flush();
@@ -770,7 +769,6 @@ private:
 };
 
 CVProfExport g_VProfExport;
-IVProfExport *g_pVProfExport = &g_VProfExport;
 
 
 void VProfExport_SnapshotVProfHistory()
@@ -792,26 +790,6 @@ void VProfExport_Pause()
 void VProfExport_Resume()
 {
 	g_VProfExport.ResumeProfile();
-}
-
-
-//-----------------------------------------------------------------------------
-// Used to point the budget panel at remote data
-//-----------------------------------------------------------------------------
-void OverrideVProfExport( IVProfExport *pExport )
-{
-	if ( g_pVProfExport == &g_VProfExport )
-	{
-		g_pVProfExport = pExport;
-	}
-}
-
-void ResetVProfExport( IVProfExport *pExport )
-{
-	if ( g_pVProfExport == pExport )
-	{
-		g_pVProfExport = &g_VProfExport;
-	}
 }
 
 

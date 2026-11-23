@@ -2,7 +2,6 @@
 // Copyright (c) 2026 oknyshuk
 
 module;
-#include <stdlib.h>
 #include "isaverestore.h"
 #include "string_t.h"
 #include "datamap.h"
@@ -11,23 +10,42 @@ module;
 module ks.client;
 
 import std;
+import std.compat;
 import ks.core.basetypes;
 import ks.core.dbg;
 import ks.core.platform;
 import ks.platform;
-import ks.simd;
 import ks.tier1.reflect_wirevar;
 import ks.tier1.strtools;
-import :props;
-import :baseanimatedtextureproxy;
-import :iinput;
-import :sharedvar;
-import :particlemgr;
-import :util;
+import :animating;
+import :brush;
+import :clientmode;
+import :combat_character;
+import :core_types;
+import :cstrike15.gamerules;
+import :cstrike15.hud;
+import :cstrike15.player;
+import :cstrike15.stats;
+import :cstrike15.weapons;
+import :effects;
+import :entity;
+import :entity_core;
+import :entity_handle;
+import :entity_list;
+import :env_lighting;
+import :flex;
+import :game_system;
+import :gamerules;
+import :hud_core;
+import :particles;
+import :player;
+import :reflect_fields;
+import :render;
+import :shared_defs;
+import :vscript_glue;
+import :weapon_info;
 import :precache;
-import :baseentity;
 import ks.game.gamemovement;
-import :noopanimcontroller;
 
 using namespace ::ks::reflect;
 
@@ -316,9 +334,8 @@ RecvProp make_prop( const PropDesc &d, std::span<const PropDesc> all )
 		return RecvPropUtlVector( d.name, d.offset, d.size, d.vec, d.max,
 		                          make_prop( all[d.elem], all ) );
 	default:
-		// Error() is not fatal enough: execution continued into a table built from this empty
-		// prop and the client died on a null dereference, so the gate crashed instead of
-		// reporting. Exit with the same code a table difference uses.
+		// Error() is not fatal enough: execution continued into a table built from this empty prop and the client
+		// died on a null dereference. Exit with the same code a table difference uses.
 		Warning( "reflect: recv make_prop reached an unhandled kind for %s\n", d.name );
 		std::exit( 70 );
 	}

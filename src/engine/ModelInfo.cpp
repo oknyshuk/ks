@@ -11,7 +11,6 @@ import ks.math.mathlib;
 import ks.math.ssemath;
 import ks.math.vector;
 import ks.platform;
-import ks.simd;
 import ks.tier1.convar;
 import ks.tier1.exprevaluator;
 import ks.tier1.filename_table;
@@ -100,127 +99,17 @@ static int ModelFrameCount( model_t *model )
 //-----------------------------------------------------------------------------
 // shared implementation of IVModelInfo
 //-----------------------------------------------------------------------------
-class CModelInfo : public IVModelInfoClient
+int IVModelInfo::GetSurfacepropsForVirtualTerrain( int index ) { return CM_SurfacepropsForDisp(index); }
+
+MDLHandle_t IVModelInfo::GetCacheHandle( const model_t *model ) const { return ( model->type == mod_studio ) ? model->studio : MDLHANDLE_INVALID; }
+
+void IVModelInfo::GrowNetworkedDynamicModels( int netidx )
 {
-public:
-	explicit CModelInfo( kind_t kind ) : IVModelInfoClient( kind ) {}
+	if ( std::ssize( m_NetworkedDynamicModels ) <= netidx )
+		m_NetworkedDynamicModels.resize( netidx + 1, nullptr );
+}
 
-	const model_t *FindOrLoadModel( const char *name ) const;
-	const char *GetModelName( const model_t *model ) const;
-	void GetModelBounds( const model_t *model, Vector& mins, Vector& maxs ) const;
-	void GetModelRenderBounds( const model_t *model, Vector& mins, Vector& maxs ) const;
-	int GetModelFrameCount( const model_t *model ) const;
-	int GetModelType( const model_t *model ) const;
-	void *GetModelExtraData( const model_t *model );
-	bool ModelHasMaterialProxy( const model_t *model ) const;
-	bool IsTranslucent( const model_t *model ) const;
-	bool IsModelVertexLit( const model_t *model ) const;
-	bool UsesEnvCubemap( const model_t *model ) const;
-	bool UsesStaticLighting( const model_t *model ) const;
-	bool IsTranslucentTwoPass( const model_t *model ) const;
-	RenderableTranslucencyType_t ComputeTranslucencyType( const model_t *model, int nSkin, int nBody );
-	int	GetModelMaterialCount( const model_t *model ) const;
-	int GetModelMaterials( const model_t *model, int count, IMaterial** ppMaterials );
-	void GetIlluminationPoint( const model_t *model, IClientRenderable *pRenderable, const Vector& origin, 
-		const QAngle& angles, Vector* pLightingOrigin );
-	int GetModelContents( int modelIndex ) const;
-	vcollide_t *GetVCollide( const model_t *model ) const;
-	vcollide_t *GetVCollide( int modelIndex ) const;
-
-	const char *GetModelKeyValueText( const model_t *model );
-	bool GetModelKeyValue( const model_t *model, ks::text_writer &buf );
-	KeyValues *GetModelKeyValues( const model_t *pModel );
-	float GetModelRadius( const model_t *model );
-	studiohdr_t *GetStudiomodel( const model_t *mod );
-	int GetModelSpriteWidth( const model_t *model ) const;
-	int GetModelSpriteHeight( const model_t *model ) const;
-
-	const studiohdr_t *FindModel( const studiohdr_t *pStudioHdr, void **cache, char const *modelname ) const;
-	const studiohdr_t *FindModel( void *cache ) const;
-	virtualmodel_t *GetVirtualModel( const studiohdr_t *pStudioHdr ) const;
-	byte *GetAnimBlock( const studiohdr_t *pStudioHdr, int nBlock, bool bPreloadIfMissing ) const;
-	bool HasAnimBlockBeenPreloaded( const studiohdr_t *pStudioHdr, int nBlock ) const;
-
-	byte *LoadAnimBlock( model_t *model, const studiohdr_t *pStudioHdr, int iBlock, cache_user_t *cache ) const;
-
-	// NOTE: These aren't in the server version, but putting them here makes this code easier to write
-	// Sets/gets a map-specified fade range
-	void					SetLevelScreenFadeRange( float flMinSize, float flMaxSize ) {}
-	void					GetLevelScreenFadeRange( float *pMinArea, float *pMaxArea ) const { *pMinArea = 0; *pMaxArea = 0; }
-
-	// Sets/gets a map-specified per-view fade range
-	void					SetViewScreenFadeRange( float flMinSize, float flMaxSize ) {}
-
-	// Computes fade alpha based on distance fade + screen fade
-	unsigned char			ComputeLevelScreenFade( const Vector &vecAbsOrigin, float flRadius, float flFadeScale ) const { return 0; }
-	unsigned char			ComputeViewScreenFade( const Vector &vecAbsOrigin, float flRadius, float flFadeScale ) const { return 0; }
-
-	int GetAutoplayList( const studiohdr_t *pStudioHdr, unsigned short **pAutoplayList ) const;
-	CPhysCollide *GetCollideForVirtualTerrain( int index );
-	int GetSurfacepropsForVirtualTerrain( int index ) { return CM_SurfacepropsForDisp(index); }
-
-	bool IsUsingFBTexture( const model_t *model, int nSkin, int nBody, void /*IClientRenderable*/ *pClientRenderable ) const;
-
-	MDLHandle_t	GetCacheHandle( const model_t *model ) const { return ( model->type == mod_studio ) ? model->studio : MDLHANDLE_INVALID; }
-
-	// Returns planes of non-nodraw brush model surfaces
-	int GetBrushModelPlaneCount( const model_t *model ) const;
-	void GetBrushModelPlane( const model_t *model, int nIndex, cplane_t &plane, Vector *pOrigin ) const;
-
-public:
-	int						GetModelIndex( const char *name ) const;
-	int						GetModelClientSideIndex( const char *name ) const;
-	bool					IsDynamicModelLoading( int modelIndex );
-	void					AddRefDynamicModel( int modelIndex );
-	void					ReleaseDynamicModel( int modelIndex );
-	bool					RegisterModelLoadCallback( int modelindex, IModelLoadCallback* pCallback, bool bCallImmediatelyIfLoaded = true );
-	void					UnregisterModelLoadCallback( int modelindex, IModelLoadCallback* pCallback );
-	void					OnLevelChange();
-	void					OnDynamicModelStringTableChanged( int nStringIndex, const char *pString, const void *pData ) { contract_assert( false ); }
-
-	model_t					*ReferenceModel( const char *name ) { return nullptr; }
-	void					UnreferenceModel( model_t *model ) {}
-	void					UnloadUnreferencedModels( void ) {}
-
-public:
-	static int CLIENTSIDE_TO_MODEL( int i ) { return i >= 0 ? (-2 - (i*2 + 1)) : -1; }
-	static int NETDYNAMIC_TO_MODEL( int i ) { return i >= 0 ? (-2 - (i*2)) : -1; }
-	static int MODEL_TO_CLIENTSIDE( int i ) { return ( i <= -2 && (i & 1) ) ? (-2 - i) >> 1 : -1; }
-	static int MODEL_TO_NETDYNAMIC( int i ) { return ( i <= -2 && !(i & 1) ) ? (-2 - i) >> 1 : -1; }
-
-	model_t *LookupDynamicModel( int i );
-
-	// Implemented by CModelInfoServer / CModelInfoClient: dispatch on the kind (see the end of this file)
-	INetworkStringTable *GetDynamicModelStringTable() const;
-	int LookupPrecachedModelIndex( const char *name ) const;
-
-	void GrowNetworkedDynamicModels( int netidx )
-	{
-		if ( std::ssize( m_NetworkedDynamicModels ) <= netidx )
-		{
-			int origCount = std::ssize( m_NetworkedDynamicModels );
-			m_NetworkedDynamicModels.resize( netidx + 1 );
-			for ( int i = origCount; i <= netidx; ++i )
-			{
-				m_NetworkedDynamicModels[i] = nullptr;
-			}
-		}
-	}
-
-	// Networked dynamic model indices are lookup indices for this vector
-	std::vector< model_t* > m_NetworkedDynamicModels;
-
-	// Client-only dynamic model indices are stable slots in m_ClientDynamicModels (only populated by
-	// CModelInfoClient subclass); null slots are free and reused, most recently freed first.
-	std::vector< model_t* > m_ClientDynamicModels;
-	std::vector< int > m_ClientDynamicModelFreeSlots;
-	std::unordered_map< FileNameHandle_t, int > m_ClientDynamicModelSlots; // model file -> slot
-
-	int AddClientDynamicModel( model_t *pModel );
-	void RemoveClientDynamicModel( model_t *pModel );
-};
-
-const model_t *CModelInfo::FindOrLoadModel( const char *name ) const
+const model_t *IVModelInfo::FindOrLoadModel( const char *name ) const
 {
 	// find the cached model from the server or client
 	const model_t *pModel = GetModel( GetModelIndex( name ) );
@@ -231,7 +120,7 @@ const model_t *CModelInfo::FindOrLoadModel( const char *name ) const
 	return modelloader->GetModelForName( name, IModelLoader::FMODELLOADER_CLIENTDLL );
 }
 
-const char *CModelInfo::GetModelName( const model_t *pModel ) const
+const char *IVModelInfo::GetModelName( const model_t *pModel ) const
 {
 	if ( !pModel )
 	{
@@ -241,13 +130,13 @@ const char *CModelInfo::GetModelName( const model_t *pModel ) const
 	return modelloader->GetName( pModel );
 }
 
-void CModelInfo::GetModelBounds( const model_t *model, Vector& mins, Vector& maxs ) const
+void IVModelInfo::GetModelBounds( const model_t *model, Vector& mins, Vector& maxs ) const
 {
 	VectorCopy( model->mins, mins );
 	VectorCopy( model->maxs, maxs );
 }
 
-void CModelInfo::GetModelRenderBounds( const model_t *model, Vector& mins, Vector& maxs ) const
+void IVModelInfo::GetModelRenderBounds( const model_t *model, Vector& mins, Vector& maxs ) const
 {
 	if (!model)
 	{
@@ -291,7 +180,7 @@ void CModelInfo::GetModelRenderBounds( const model_t *model, Vector& mins, Vecto
 	}
 }
 
-int CModelInfo::GetModelSpriteWidth( const model_t *model ) const
+int IVModelInfo::GetModelSpriteWidth( const model_t *model ) const
 {
 	// We must be a sprite to make this query
 	if ( model->type != mod_sprite )
@@ -300,7 +189,7 @@ int CModelInfo::GetModelSpriteWidth( const model_t *model ) const
 	return model->sprite.width;
 }
 
-int CModelInfo::GetModelSpriteHeight( const model_t *model ) const
+int IVModelInfo::GetModelSpriteHeight( const model_t *model ) const
 {
 	// We must be a sprite to make this query
 	if ( model->type != mod_sprite )
@@ -309,17 +198,17 @@ int CModelInfo::GetModelSpriteHeight( const model_t *model ) const
 	return model->sprite.height;
 }
 
-int CModelInfo::GetModelFrameCount( const model_t *model ) const
+int IVModelInfo::GetModelFrameCount( const model_t *model ) const
 {
 	return ModelFrameCount( ( model_t *)model );
 }
 
-int CModelInfo::GetModelType( const model_t *model ) const
+int IVModelInfo::GetModelType( const model_t *model ) const
 {
 	return model ? model->type : -1;
 }
 
-void *CModelInfo::GetModelExtraData( const model_t *model )
+void *IVModelInfo::GetModelExtraData( const model_t *model )
 {
 	return modelloader->GetExtraData( (model_t *)model );
 }
@@ -328,7 +217,7 @@ void *CModelInfo::GetModelExtraData( const model_t *model )
 //-----------------------------------------------------------------------------
 // Purpose: Translate "cache" pointer into model_t, or lookup model by name
 //-----------------------------------------------------------------------------
-const studiohdr_t *CModelInfo::FindModel( const studiohdr_t *pStudioHdr, void **cache, char const *modelname ) const
+const studiohdr_t *IVModelInfo::FindModel( const studiohdr_t *pStudioHdr, void **cache, char const *modelname ) const
 {
 	const model_t *model = (model_t *)*cache;
 
@@ -346,7 +235,7 @@ const studiohdr_t *CModelInfo::FindModel( const studiohdr_t *pStudioHdr, void **
 //-----------------------------------------------------------------------------
 // Purpose: Translate "cache" pointer into model_t
 //-----------------------------------------------------------------------------
-const studiohdr_t *CModelInfo::FindModel( void *cache ) const
+const studiohdr_t *IVModelInfo::FindModel( void *cache ) const
 {
   return g_pMDLCache->GetStudioHdr( VoidPtrToMDLHandle( cache ) );
 }
@@ -355,7 +244,7 @@ const studiohdr_t *CModelInfo::FindModel( void *cache ) const
 //-----------------------------------------------------------------------------
 // Purpose: Return virtualmodel_t block associated with model_t
 //-----------------------------------------------------------------------------
-virtualmodel_t *CModelInfo::GetVirtualModel( const studiohdr_t *pStudioHdr ) const
+virtualmodel_t *IVModelInfo::GetVirtualModel( const studiohdr_t *pStudioHdr ) const
 {
 	MDLHandle_t handle = VoidPtrToMDLHandle( pStudioHdr->VirtualModel() );
 	return g_pMDLCache->GetVirtualModelFast( pStudioHdr, handle );
@@ -364,7 +253,7 @@ virtualmodel_t *CModelInfo::GetVirtualModel( const studiohdr_t *pStudioHdr ) con
 //-----------------------------------------------------------------------------
 // Purpose: 
 //-----------------------------------------------------------------------------
-byte *CModelInfo::GetAnimBlock( const studiohdr_t *pStudioHdr, int nBlock, bool bPreloadIfMissing ) const
+byte *IVModelInfo::GetAnimBlock( const studiohdr_t *pStudioHdr, int nBlock, bool bPreloadIfMissing ) const
 {
 	MDLHandle_t handle = VoidPtrToMDLHandle( pStudioHdr->VirtualModel() );
 	return g_pMDLCache->GetAnimBlock( handle, nBlock, bPreloadIfMissing );
@@ -373,13 +262,13 @@ byte *CModelInfo::GetAnimBlock( const studiohdr_t *pStudioHdr, int nBlock, bool 
 //-----------------------------------------------------------------------------
 // Purpose: Indicates if hte anim block has been preloaded.
 //-----------------------------------------------------------------------------
-bool CModelInfo::HasAnimBlockBeenPreloaded( const studiohdr_t *pStudioHdr, int nBlock ) const
+bool IVModelInfo::HasAnimBlockBeenPreloaded( const studiohdr_t *pStudioHdr, int nBlock ) const
 {
 	MDLHandle_t handle = VoidPtrToMDLHandle( pStudioHdr->VirtualModel() );
 	return g_pMDLCache->HasAnimBlockBeenPreloaded( handle, nBlock );
 }
 
-int CModelInfo::GetAutoplayList( const studiohdr_t *pStudioHdr, unsigned short **pAutoplayList ) const
+int IVModelInfo::GetAutoplayList( const studiohdr_t *pStudioHdr, unsigned short **pAutoplayList ) const
 {
 	MDLHandle_t handle = VoidPtrToMDLHandle( pStudioHdr->VirtualModel() );
 	return g_pMDLCache->GetAutoplayList( handle, pAutoplayList );
@@ -389,29 +278,29 @@ int CModelInfo::GetAutoplayList( const studiohdr_t *pStudioHdr, unsigned short *
 //-----------------------------------------------------------------------------
 // Purpose:
 //-----------------------------------------------------------------------------
-bool CModelInfo::ModelHasMaterialProxy( const model_t *model ) const
+bool IVModelInfo::ModelHasMaterialProxy( const model_t *model ) const
 {
 	// Should we add skin & model to this function like IsUsingFBTexture()?
 	return (model && (model->flags & MODELFLAG_MATERIALPROXY));
 }
 
-bool CModelInfo::IsTranslucent( const model_t *model ) const
+bool IVModelInfo::IsTranslucent( const model_t *model ) const
 {
 	return (model && (model->flags & MODELFLAG_TRANSLUCENT));
 }
 
-bool CModelInfo::IsModelVertexLit( const model_t *model ) const
+bool IVModelInfo::IsModelVertexLit( const model_t *model ) const
 {
 	// Should we add skin & model to this function like IsUsingFBTexture()?
 	return (model && (model->flags & MODELFLAG_VERTEXLIT));
 }
 
-bool CModelInfo::UsesEnvCubemap( const model_t *model ) const
+bool IVModelInfo::UsesEnvCubemap( const model_t *model ) const
 {
 	return (model && (model->flags & MODELFLAG_STUDIOHDR_USES_ENV_CUBEMAP ));
 }
 
-bool CModelInfo::UsesStaticLighting( const model_t *model ) const
+bool IVModelInfo::UsesStaticLighting( const model_t *model ) const
 {
 	if ( !model || ( model->type != mod_studio ) )
 		return false;
@@ -433,12 +322,12 @@ bool CModelInfo::UsesStaticLighting( const model_t *model ) const
 }
 
 
-bool CModelInfo::IsTranslucentTwoPass( const model_t *model ) const
+bool IVModelInfo::IsTranslucentTwoPass( const model_t *model ) const
 {
 	return (model && (model->flags & MODELFLAG_TRANSLUCENT_TWOPASS));
 }
 
-bool CModelInfo::IsUsingFBTexture( const model_t *model, int nSkin, int nBody, void /*IClientRenderable*/ *pClientRenderable ) const
+bool IVModelInfo::IsUsingFBTexture( const model_t *model, int nSkin, int nBody, void /*IClientRenderable*/ *pClientRenderable ) const
 {
 	bool bMightUseFbTextureThisFrame = (model && (model->flags & MODELFLAG_STUDIOHDR_USES_FB_TEXTURE));
 
@@ -490,28 +379,28 @@ bool CModelInfo::IsUsingFBTexture( const model_t *model, int nSkin, int nBody, v
 	return false;
 }
 
-RenderableTranslucencyType_t CModelInfo::ComputeTranslucencyType( const model_t *model, int nSkin, int nBody )
+RenderableTranslucencyType_t IVModelInfo::ComputeTranslucencyType( const model_t *model, int nSkin, int nBody )
 {
 	if ( model != nullptr )
 		return Mod_ComputeTranslucencyType( (model_t *)model, nSkin, nBody );
 	return RENDERABLE_IS_OPAQUE;
 }
 
-int	CModelInfo::GetModelMaterialCount( const model_t *model ) const
+int	IVModelInfo::GetModelMaterialCount( const model_t *model ) const
 {
 	if (!model)
 		return 0;
 	return Mod_GetMaterialCount( (model_t *)model );
 }
 
-int CModelInfo::GetModelMaterials( const model_t *model, int count, IMaterial** ppMaterials )
+int IVModelInfo::GetModelMaterials( const model_t *model, int count, IMaterial** ppMaterials )
 {
 	if (!model)
 		return 0;
 	return Mod_GetModelMaterials( (model_t *)model, count, ppMaterials );
 }
 
-void CModelInfo::GetIlluminationPoint( const model_t *model, IClientRenderable *pRenderable, const Vector& origin, 
+void IVModelInfo::GetIlluminationPoint( const model_t *model, IClientRenderable *pRenderable, const Vector& origin, 
 	const QAngle& angles, Vector* pLightingOrigin )
 {
 	contract_assert( model->type == mod_studio );
@@ -526,7 +415,7 @@ void CModelInfo::GetIlluminationPoint( const model_t *model, IClientRenderable *
 	}
 }
 
-int CModelInfo::GetModelContents( int modelIndex ) const
+int IVModelInfo::GetModelContents( int modelIndex ) const
 {
 	const model_t *pModel = GetModel( modelIndex );
 	if ( pModel )
@@ -546,7 +435,7 @@ int CModelInfo::GetModelContents( int modelIndex ) const
 
 extern double g_flAccumulatedModelLoadTimeVCollideSync;
 
-vcollide_t *CModelInfo::GetVCollide( const model_t *pModel ) const
+vcollide_t *IVModelInfo::GetVCollide( const model_t *pModel ) const
 {
 	if ( !pModel )
 		return nullptr;
@@ -569,7 +458,7 @@ vcollide_t *CModelInfo::GetVCollide( const model_t *pModel ) const
 	return nullptr;
 }
 
-vcollide_t *CModelInfo::GetVCollide( int modelIndex ) const
+vcollide_t *IVModelInfo::GetVCollide( int modelIndex ) const
 {
 	// First model (index 0 )is is empty
 	// Second model( index 1 ) is the world, then brushes/submodels, then players, etc.
@@ -604,7 +493,7 @@ vcollide_t *CModelInfo::GetVCollide( int modelIndex ) const
 }
 
 // Client must instantiate a KeyValues, which will be filled by this method
-const char *CModelInfo::GetModelKeyValueText( const model_t *model )
+const char *IVModelInfo::GetModelKeyValueText( const model_t *model )
 {
 	if (!model || model->type != mod_studio)
 		return nullptr;
@@ -617,7 +506,7 @@ const char *CModelInfo::GetModelKeyValueText( const model_t *model )
 }
 
 static std::recursive_mutex g_ModelKeyValueMutex;
-KeyValues *CModelInfo::GetModelKeyValues( const model_t *pModel )
+KeyValues *IVModelInfo::GetModelKeyValues( const model_t *pModel )
 {
 	// in case we enter this from multiple threads
 	std::scoped_lock lock( g_ModelKeyValueMutex );
@@ -639,7 +528,7 @@ KeyValues *CModelInfo::GetModelKeyValues( const model_t *pModel )
 
 
 
-bool CModelInfo::GetModelKeyValue( const model_t *model, ks::text_writer &buf )
+bool IVModelInfo::GetModelKeyValue( const model_t *model, ks::text_writer &buf )
 {
 	if (!model || model->type != mod_studio)
 		return false;
@@ -676,7 +565,7 @@ bool CModelInfo::GetModelKeyValue( const model_t *model, ks::text_writer &buf )
 // Input  : *model - 
 // Output : float
 //-----------------------------------------------------------------------------
-float CModelInfo::GetModelRadius( const model_t *model )
+float IVModelInfo::GetModelRadius( const model_t *model )
 {
 	if ( !model )
 		return 0.0f;
@@ -687,7 +576,7 @@ float CModelInfo::GetModelRadius( const model_t *model )
 //-----------------------------------------------------------------------------
 // Lovely studiohdrs
 //-----------------------------------------------------------------------------
-studiohdr_t *CModelInfo::GetStudiomodel( const model_t *model )
+studiohdr_t *IVModelInfo::GetStudiomodel( const model_t *model )
 {
 	if ( model->type == mod_studio )
 		return g_pMDLCache->GetStudioHdr( model->studio );
@@ -695,13 +584,13 @@ studiohdr_t *CModelInfo::GetStudiomodel( const model_t *model )
 	return nullptr;
 }
 
-CPhysCollide *CModelInfo::GetCollideForVirtualTerrain( int index )
+CPhysCollide *IVModelInfo::GetCollideForVirtualTerrain( int index )
 {
 	return CM_PhysCollideForDisp( index );
 }
 
 // Returns planes of non-nodraw brush model surfaces
-int CModelInfo::GetBrushModelPlaneCount( const model_t *model ) const
+int IVModelInfo::GetBrushModelPlaneCount( const model_t *model ) const
 {
 	if ( !model || model->type != mod_brush )
 		return 0;
@@ -709,7 +598,7 @@ int CModelInfo::GetBrushModelPlaneCount( const model_t *model ) const
 	return R_GetBrushModelPlaneCount( model );
 }
 
-void CModelInfo::GetBrushModelPlane( const model_t *model, int nIndex, cplane_t &plane, Vector *pOrigin ) const
+void IVModelInfo::GetBrushModelPlane( const model_t *model, int nIndex, cplane_t &plane, Vector *pOrigin ) const
 {
 	if ( !model || model->type != mod_brush )
 		return;
@@ -718,7 +607,7 @@ void CModelInfo::GetBrushModelPlane( const model_t *model, int nIndex, cplane_t 
 }
 
 
-int CModelInfo::GetModelIndex( const char *name ) const
+int IVModelInfo::GetModelIndex( const char *name ) const
 {
 	if ( !name )
 		return -1;
@@ -742,7 +631,7 @@ int CModelInfo::GetModelIndex( const char *name ) const
 	return GetModelClientSideIndex( name );
 }
 
-int CModelInfo::GetModelClientSideIndex( const char *name ) const
+int IVModelInfo::GetModelClientSideIndex( const char *name ) const
 {
 	if ( !m_ClientDynamicModelSlots.empty() )
 	{
@@ -760,7 +649,7 @@ int CModelInfo::GetModelClientSideIndex( const char *name ) const
 	return -1;
 }
 
-int CModelInfo::AddClientDynamicModel( model_t *pModel )
+int IVModelInfo::AddClientDynamicModel( model_t *pModel )
 {
 	auto [it, bInserted] = m_ClientDynamicModelSlots.try_emplace( pModel->fnHandle, 0 );
 	if ( !bInserted )
@@ -783,7 +672,7 @@ int CModelInfo::AddClientDynamicModel( model_t *pModel )
 	return it->second;
 }
 
-void CModelInfo::RemoveClientDynamicModel( model_t *pModel )
+void IVModelInfo::RemoveClientDynamicModel( model_t *pModel )
 {
 	auto it = m_ClientDynamicModelSlots.find( pModel->fnHandle );
 	if ( it == m_ClientDynamicModelSlots.end() || m_ClientDynamicModels[it->second] != pModel )
@@ -794,7 +683,7 @@ void CModelInfo::RemoveClientDynamicModel( model_t *pModel )
 	m_ClientDynamicModelSlots.erase( it );
 }
 
-model_t *CModelInfo::LookupDynamicModel( int i )
+model_t *IVModelInfo::LookupDynamicModel( int i )
 {
 	contract_assert( IsDynamicModelIndex( i ) );
 	if ( IsClientOnlyModelIndex( i ) )
@@ -823,7 +712,7 @@ model_t *CModelInfo::LookupDynamicModel( int i )
 }
 
 
-bool CModelInfo::RegisterModelLoadCallback( int modelIndex, IModelLoadCallback* pCallback, bool bCallImmediatelyIfLoaded )
+bool IVModelInfo::RegisterModelLoadCallback( int modelIndex, IModelLoadCallback* pCallback, bool bCallImmediatelyIfLoaded )
 {
 	const model_t *pModel = GetModel( modelIndex );
 	contract_assert( pModel );
@@ -839,7 +728,7 @@ bool CModelInfo::RegisterModelLoadCallback( int modelIndex, IModelLoadCallback* 
 	return false;
 }
 
-void CModelInfo::UnregisterModelLoadCallback( int modelIndex, IModelLoadCallback* pCallback )
+void IVModelInfo::UnregisterModelLoadCallback( int modelIndex, IModelLoadCallback* pCallback )
 {
 	if ( modelIndex == -1 )
 	{
@@ -857,14 +746,14 @@ void CModelInfo::UnregisterModelLoadCallback( int modelIndex, IModelLoadCallback
 }
 
 
-bool CModelInfo::IsDynamicModelLoading( int modelIndex )
+bool IVModelInfo::IsDynamicModelLoading( int modelIndex )
 {
 	model_t *pModel = LookupDynamicModel( modelIndex );
 	return pModel && modelloader->IsDynamicModelLoading( pModel );
 }
 
 
-void CModelInfo::AddRefDynamicModel( int modelIndex )
+void IVModelInfo::AddRefDynamicModel( int modelIndex )
 {
 	if ( IsDynamicModelIndex( modelIndex ) )
 	{
@@ -877,7 +766,7 @@ void CModelInfo::AddRefDynamicModel( int modelIndex )
 	}
 }
 
-void CModelInfo::ReleaseDynamicModel( int modelIndex )
+void IVModelInfo::ReleaseDynamicModel( int modelIndex )
 {
 	if ( IsDynamicModelIndex( modelIndex ) )
 	{
@@ -890,7 +779,7 @@ void CModelInfo::ReleaseDynamicModel( int modelIndex )
 	}
 }
 
-void CModelInfo::OnLevelChange()
+void IVModelInfo::OnLevelChange()
 {
 	// Network string table has reset
 	m_NetworkedDynamicModels.clear(); m_NetworkedDynamicModels.shrink_to_fit();
@@ -900,210 +789,9 @@ void CModelInfo::OnLevelChange()
 }
 
 //-----------------------------------------------------------------------------
-// implementation of IVModelInfo for server
-//-----------------------------------------------------------------------------
-class CModelInfoServer : public CModelInfo
-{
-public:
-	CModelInfoServer() : CModelInfo( kind_t::server ) {}
-
-	const model_t *GetModel( int modelindex ) const;
-	int LookupPrecachedModelIndex( const char *name ) const;
-	void GetModelMaterialColorAndLighting( const model_t *model, const Vector& origin,
-		const QAngle& angles, trace_t* pTrace, Vector& lighting, Vector& matColor );
-
-	INetworkStringTable *GetDynamicModelStringTable() const { return sv.m_pDynamicModelTable; }
-	int RegisterDynamicModel( const char *name, bool bClientSide );
-	int	RegisterCombinedDynamicModel( const char *pszName, MDLHandle_t Handle );
-	void UpdateCombinedDynamicModel( int nModelIndex, MDLHandle_t Handle );
-	int		BeginCombinedModel( const char *pszName, bool bReuseExisting );
-	bool	SetCombineModels( int nModelIndex, const std::vector< SCombinerModelInput_t > &vecModelsToCombine );
-	bool	FinishCombinedModel( int nModelIndex, CombinedModelLoadedCallback pFunc, void *pUserData );
-	void	ReleaseCombinedModel( int nModelIndex );
-
-	void UpdateViewWeaponModelCache( const char **ppWeaponModels, int nWeaponModels ) {}
-	void TouchWorldWeaponModelCache( const char **ppWeaponModels, int nWeaponModels ) {}
-};
-
-const model_t *CModelInfoServer::GetModel( int modelindex ) const
-{
-	if ( IsDynamicModelIndex( modelindex ) )
-		return const_cast< CModelInfoServer * >( this )->LookupDynamicModel( modelindex );
-
-	return sv.GetModel( modelindex );
-}
-
-int CModelInfoServer::LookupPrecachedModelIndex( const char *name ) const
-{
-	return sv.LookupModelIndex( name );
-}
-
-void CModelInfoServer::GetModelMaterialColorAndLighting( const model_t *model, const Vector& origin,
-	const QAngle& angles, trace_t* pTrace, Vector& lighting, Vector& matColor )
-{
-	Msg( "GetModelMaterialColorAndLighting:  Available on client only!\n" );
-}
-
-int CModelInfoServer::RegisterDynamicModel( const char *name, bool bClientSide )
-{
-	// Server should not know about client-side dynamic models!
-	contract_assert( !bClientSide );
-	if ( bClientSide )
-		return -1;
-
-	char buf[256];
-	V_strncpy( buf, name, std::size( buf ) );
-	V_RemoveDotSlashes( buf, '/' );
-	name = buf;
-
-	contract_assert( StringHasPrefix( name, "models/" ) && V_strstr( name, ".mdl" ) != nullptr );
-
-	// Already known? bClientSide should always be false and is asserted above.
-	int index = GetModelIndex( name );
-	if ( index != -1 )
-		return index;
-
-	INetworkStringTable *pTable = GetDynamicModelStringTable();
-	contract_assert( pTable );
-	if ( !pTable )
-		return -1;
-
-	// Register this model with the dynamic model string table
-	contract_assert( pTable->FindStringIndex( name ) == INVALID_STRING_INDEX );
-	bool bWasLocked = static_cast< CNetworkStringTable* >( pTable )->Lock( false );
-	char nIsLoaded = 0;
-	int netidx = pTable->AddString( true, name, 1, &nIsLoaded );	
-	static_cast< CNetworkStringTable* >( pTable )->Lock( bWasLocked );
-
-	// And also cache the model_t* pointer at this time
-	GrowNetworkedDynamicModels( netidx );
-	m_NetworkedDynamicModels[ netidx ] = modelloader->GetDynamicModel( name, bClientSide );
-
-	contract_assert( MODEL_TO_NETDYNAMIC( ( short ) NETDYNAMIC_TO_MODEL( netidx ) ) == netidx );
-	return NETDYNAMIC_TO_MODEL( netidx );
-}
-
-
-int CModelInfoServer::RegisterCombinedDynamicModel( const char *pszName, MDLHandle_t Handle )
-{
-	return -1;
-}
-
-
-void CModelInfoServer::UpdateCombinedDynamicModel( int nModelIndex, MDLHandle_t Handle )
-{
-
-}
-
-
-int CModelInfoServer::BeginCombinedModel( const char *pszName, bool bReuseExisting )
-{
-	return -1;
-}
-
-
-bool CModelInfoServer::SetCombineModels( int nModelIndex, const std::vector< SCombinerModelInput_t > &vecModelsToCombine )
-{
-	return false;
-}
-
-
-bool CModelInfoServer::FinishCombinedModel( int nModelIndex, CombinedModelLoadedCallback pFunc, void *pUserData ) 
-{
-	return false;
-}
-
-
-void CModelInfoServer::ReleaseCombinedModel( int nModelIndex )
-{
-}
-
-
-
-static CModelInfoServer	g_ModelInfoServer;
-static InterfaceReg s_Reg_CModelInfoServer_IVModelInfo( []() -> void * { return static_cast<IVModelInfo *>( &g_ModelInfoServer ); }, VMODELINFO_SERVER_INTERFACE_VERSION );;
-
-// Expose IVModelInfo to the engine
-IVModelInfo *modelinfo = &g_ModelInfoServer;
-
-
-#ifndef DEDICATED
-//-----------------------------------------------------------------------------
-// implementation of IVModelInfo for client
-//-----------------------------------------------------------------------------
-class CModelInfoClient : public CModelInfo
-{
-public:
-	CModelInfoClient() : CModelInfo( kind_t::client ) {}
-
-	// Sets/gets a map-specified fade range
-	void	SetLevelScreenFadeRange( float flMinSize, float flMaxSize );
-	void	GetLevelScreenFadeRange( float *pMinArea, float *pMaxArea ) const;
-
-	// Sets/gets a map-specified per-view fade range
-	void	SetViewScreenFadeRange( float flMinSize, float flMaxSize );
-
-	// Computes fade alpha based on distance fade + screen fade
-	unsigned char ComputeLevelScreenFade( const Vector &vecAbsOrigin, float flRadius, float flFadeScale ) const;
-	unsigned char ComputeViewScreenFade( const Vector &vecAbsOrigin, float flRadius, float flFadeScale ) const;
-
-	const model_t *GetModel( int modelindex ) const;
-	int LookupPrecachedModelIndex( const char *name ) const;
-	void GetModelMaterialColorAndLighting( const model_t *model, const Vector& origin,
-		const QAngle& angles, trace_t* pTrace, Vector& lighting, Vector& matColor );
-
-	INetworkStringTable *GetDynamicModelStringTable() const { return GetBaseLocalClient().m_pDynamicModelTable; }
-	int RegisterDynamicModel( const char *name, bool bClientSide );
-	int	RegisterCombinedDynamicModel( const char *pszName, MDLHandle_t Handle );
-	void UpdateCombinedDynamicModel( int nModelIndex, MDLHandle_t Handle );
-	int		BeginCombinedModel( const char *pszName, bool bReuseExisting );
-	bool	SetCombineModels( int nModelIndex, const std::vector< SCombinerModelInput_t > &vecModelsToCombine );
-	bool	FinishCombinedModel( int nModelIndex, CombinedModelLoadedCallback pFunc, void *pUserData );
-	void	ReleaseCombinedModel( int nModelIndex );
-	void OnDynamicModelStringTableChanged( int nStringIndex, const char *pString, const void *pData );
-
-	void UpdateViewWeaponModelCache( const char **ppWeaponModels, int nWeaponModels );
-	void TouchWorldWeaponModelCache( const char **ppWeaponModels, int nWeaponModels );
-
-	// Referencing
-	model_t	*ReferenceModel( const char *name );
-	void UnreferenceModel( model_t *model );
-	void UnloadUnreferencedModels( void );
-
-public:
-	struct ScreenFadeInfo_t
-	{
-		float	m_flMinScreenWidth;	
-		float	m_flMaxScreenWidth;	
-		float	m_flFalloffFactor;
-	};
-
-	// Sets/gets a map-specified fade range
-	void SetScreenFadeRange( float flMinSize, float flMaxSize, ScreenFadeInfo_t *pFade );
-	unsigned char ComputeScreenFade( const Vector &vecAbsOrigin, float flRadius, float flFadeScale, const ScreenFadeInfo_t &fade ) const;
-
-	ScreenFadeInfo_t m_LevelFade;
-	ScreenFadeInfo_t m_ViewFade;
-};
-
-const model_t *CModelInfoClient::GetModel( int modelindex ) const
-{
-	if ( IsDynamicModelIndex( modelindex ) )
-		return const_cast< CModelInfoClient * >( this )->LookupDynamicModel( modelindex );
-
-	return GetBaseLocalClient().GetModel( modelindex );
-}
-
-int CModelInfoClient::LookupPrecachedModelIndex( const char *name ) const
-{
-	return GetBaseLocalClient().LookupModelIndex( name );
-}
-
-
-//-----------------------------------------------------------------------------
 // Sets/gets a map-specified fade range
 //-----------------------------------------------------------------------------
-void CModelInfoClient::SetScreenFadeRange( float flMinSize, float flMaxSize, ScreenFadeInfo_t *pFade )
+void IVModelInfo::SetScreenFadeRange( float flMinSize, float flMaxSize, ScreenFadeInfo_t *pFade )
 {
 	pFade->m_flMinScreenWidth = flMinSize;
 	pFade->m_flMaxScreenWidth = flMaxSize;
@@ -1122,13 +810,21 @@ void CModelInfoClient::SetScreenFadeRange( float flMinSize, float flMaxSize, Scr
 	}
 }
 
-void CModelInfoClient::SetLevelScreenFadeRange( float flMinSize, float flMaxSize )
+void IVModelInfo::SetLevelScreenFadeRange( float flMinSize, float flMaxSize )
 {
+	if ( m_kind == kind_t::server )
+		return;
 	SetScreenFadeRange( flMinSize, flMaxSize, &m_LevelFade );
 }
 
-void CModelInfoClient::GetLevelScreenFadeRange( float *pMinArea, float *pMaxArea ) const
+void IVModelInfo::GetLevelScreenFadeRange( float *pMinArea, float *pMaxArea ) const
 {
+	if ( m_kind == kind_t::server )
+	{
+		*pMinArea = 0;
+		*pMaxArea = 0;
+		return;
+	}
 	*pMinArea = m_LevelFade.m_flMinScreenWidth;
 	*pMaxArea = m_LevelFade.m_flMaxScreenWidth;
 }
@@ -1137,8 +833,10 @@ void CModelInfoClient::GetLevelScreenFadeRange( float *pMinArea, float *pMaxArea
 //-----------------------------------------------------------------------------
 // Sets/gets a map-specified per-view fade range
 //-----------------------------------------------------------------------------
-void CModelInfoClient::SetViewScreenFadeRange( float flMinSize, float flMaxSize )
+void IVModelInfo::SetViewScreenFadeRange( float flMinSize, float flMaxSize )
 {
+	if ( m_kind == kind_t::server )
+		return;
 	SetScreenFadeRange( flMinSize, flMaxSize, &m_ViewFade );
 }
 
@@ -1146,8 +844,8 @@ void CModelInfoClient::SetViewScreenFadeRange( float flMinSize, float flMaxSize 
 //-----------------------------------------------------------------------------
 // Computes fade alpha based on distance fade + screen fade
 //-----------------------------------------------------------------------------
-inline unsigned char CModelInfoClient::ComputeScreenFade( const Vector &vecAbsOrigin,
-	float flRadius, float flFadeScale, const ScreenFadeInfo_t &fade ) const
+unsigned char IVModelInfo::ComputeScreenFade( const Vector &vecAbsOrigin,
+	float flRadius, float flFadeScale, const ScreenFadeInfo_t &fade )
 {
 	if ( ( fade.m_flMinScreenWidth <= 0 ) || (flFadeScale <= 0.0f) )
 		return 255;
@@ -1173,13 +871,17 @@ inline unsigned char CModelInfoClient::ComputeScreenFade( const Vector &vecAbsOr
 	return alpha;
 }
 
-unsigned char CModelInfoClient::ComputeLevelScreenFade( const Vector &vecAbsOrigin, float flRadius, float flFadeScale ) const
+unsigned char IVModelInfo::ComputeLevelScreenFade( const Vector &vecAbsOrigin, float flRadius, float flFadeScale ) const
 {
+	if ( m_kind == kind_t::server )
+		return 0;
 	return ComputeScreenFade( vecAbsOrigin, flRadius, flFadeScale, m_LevelFade );
 }
 
-unsigned char CModelInfoClient::ComputeViewScreenFade( const Vector &vecAbsOrigin, float flRadius, float flFadeScale ) const
+unsigned char IVModelInfo::ComputeViewScreenFade( const Vector &vecAbsOrigin, float flRadius, float flFadeScale ) const
 {
+	if ( m_kind == kind_t::server )
+		return 0;
 	return ComputeScreenFade( vecAbsOrigin, flRadius, flFadeScale, m_ViewFade );
 }
 
@@ -1212,9 +914,207 @@ IMaterial* BrushModel_GetLightingAndMaterial( const Vector &start,
 	}
 }
 
-void CModelInfoClient::GetModelMaterialColorAndLighting( const model_t *model, const Vector & origin,
+//-----------------------------------------------------------------------------
+// Server / client specific parts, selected by m_kind
+//-----------------------------------------------------------------------------
+const model_t *IVModelInfo::GetModel( int modelindex ) const
+{
+	if ( IsDynamicModelIndex( modelindex ) )
+		return const_cast< IVModelInfo * >( this )->LookupDynamicModel( modelindex );
+
+	return m_kind == kind_t::server ? sv.GetModel( modelindex ) : GetBaseLocalClient().GetModel( modelindex );
+}
+
+int IVModelInfo::LookupPrecachedModelIndex( const char *name ) const
+{
+	return m_kind == kind_t::server ? sv.LookupModelIndex( name ) : GetBaseLocalClient().LookupModelIndex( name );
+}
+
+INetworkStringTable *IVModelInfo::GetDynamicModelStringTable() const
+{
+	return m_kind == kind_t::server ? sv.m_pDynamicModelTable : GetBaseLocalClient().m_pDynamicModelTable;
+}
+
+int IVModelInfo::RegisterDynamicModel( const char *name, bool bClientSide )
+{
+	if ( m_kind == kind_t::server )
+	{
+		// Server should not know about client-side dynamic models!
+		contract_assert( !bClientSide );
+		if ( bClientSide )
+			return -1;
+
+		char buf[256];
+		V_strncpy( buf, name, std::size( buf ) );
+		V_RemoveDotSlashes( buf, '/' );
+		name = buf;
+
+		contract_assert( StringHasPrefix( name, "models/" ) && V_strstr( name, ".mdl" ) != nullptr );
+
+		// Already known? bClientSide should always be false and is asserted above.
+		int index = GetModelIndex( name );
+		if ( index != -1 )
+			return index;
+
+		INetworkStringTable *pTable = GetDynamicModelStringTable();
+		contract_assert( pTable );
+		if ( !pTable )
+			return -1;
+
+		// Register this model with the dynamic model string table
+		contract_assert( pTable->FindStringIndex( name ) == INVALID_STRING_INDEX );
+		bool bWasLocked = pTable->Lock( false );
+		char nIsLoaded = 0;
+		int netidx = pTable->AddString( true, name, 1, &nIsLoaded );	
+		pTable->Lock( bWasLocked );
+
+		// And also cache the model_t* pointer at this time
+		GrowNetworkedDynamicModels( netidx );
+		m_NetworkedDynamicModels[ netidx ] = modelloader->GetDynamicModel( name, bClientSide );
+
+		contract_assert( MODEL_TO_NETDYNAMIC( ( short ) NETDYNAMIC_TO_MODEL( netidx ) ) == netidx );
+		return NETDYNAMIC_TO_MODEL( netidx );
+	}
+
+	// Clients cannot register non-client-side dynamic models!
+	contract_assert( bClientSide );
+	if ( !bClientSide )
+		return -1;
+
+	char buf[256];
+	V_strncpy( buf, name, std::size( buf ) );
+	V_RemoveDotSlashes( buf, '/' );
+	name = buf;
+
+	contract_assert( V_strstr( name, ".mdl" ) != nullptr );
+
+	// Already known? bClientSide should always be true and is asserted above.
+	int index = GetModelClientSideIndex( name );
+	if ( index != -1 )
+		return index;
+
+	// Lookup (or create) model_t* and register it to get a stable iterator index
+	model_t* pModel = modelloader->GetDynamicModel( name, true );
+	contract_assert( pModel );
+	int localidx = AddClientDynamicModel( pModel );
+	contract_assert( std::ssize( m_ClientDynamicModelSlots ) < ((32767 >> 1) - 2) );
+	contract_assert( MODEL_TO_CLIENTSIDE( (short) CLIENTSIDE_TO_MODEL( localidx ) ) == localidx );
+	return CLIENTSIDE_TO_MODEL( localidx );
+}
+
+int IVModelInfo::RegisterCombinedDynamicModel( const char *pszName, MDLHandle_t Handle )
+{
+	if ( m_kind == kind_t::server )
+		return -1;
+
+	int index = GetModelClientSideIndex( pszName );
+	if ( index != -1 )
+	{
+		model_t *pModel = LookupDynamicModel( index );
+
+//		pModel->studio = MDLHANDLE_INVALID;
+		modelloader->UpdateDynamicCombinedModel( pModel, Handle, true );
+
+		return index;
+	}
+
+	// Lookup (or create) model_t* and register it to get a stable iterator index
+	model_t* pModel = modelloader->GetDynamicCombinedModel( pszName, true );
+	pModel->studio = MDLHANDLE_INVALID;
+	modelloader->UpdateDynamicCombinedModel( pModel, Handle, true );
+	contract_assert( pModel );
+	int localidx = AddClientDynamicModel( pModel );
+	contract_assert( std::ssize( m_ClientDynamicModelSlots ) < ((32767 >> 1) - 2) );
+	contract_assert( MODEL_TO_CLIENTSIDE( (short) CLIENTSIDE_TO_MODEL( localidx ) ) == localidx );
+	return CLIENTSIDE_TO_MODEL( localidx );
+}
+
+void IVModelInfo::UpdateCombinedDynamicModel( int nModelIndex, MDLHandle_t Handle )
+{
+	if ( m_kind == kind_t::server )
+		return;
+
+	model_t *pModel = LookupDynamicModel( nModelIndex );
+	if ( pModel )
+	{
+		modelloader->UpdateDynamicCombinedModel( pModel, Handle, true );
+	}
+}
+
+int IVModelInfo::BeginCombinedModel( const char *pszName, bool bReuseExisting )
+{
+	if ( m_kind == kind_t::server )
+		return -1;
+
+	int iBaseModelIndex = GetModelClientSideIndex( pszName );
+
+	if ( iBaseModelIndex == -1 && !bReuseExisting )
+	{
+		return -1;
+	}
+
+	MDLHandle_t	hHandle = g_pMDLCache->CreateCombinedModel( pszName );
+	if ( hHandle == MDLHANDLE_INVALID )
+	{
+		return -1;
+	}
+
+	if ( iBaseModelIndex == -1 )
+	{
+		iBaseModelIndex = RegisterCombinedDynamicModel( pszName, hHandle );
+	}
+	else
+	{
+		model_t *pModel = LookupDynamicModel( iBaseModelIndex );
+		modelloader->UpdateDynamicCombinedModel( pModel, hHandle, true );
+	}
+
+	return iBaseModelIndex;
+}
+
+bool IVModelInfo::SetCombineModels( int nModelIndex, const std::vector< SCombinerModelInput_t > &vecModelsToCombine )
+{
+	if ( m_kind == kind_t::server )
+		return false;
+
+	model_t *pModel = LookupDynamicModel( nModelIndex );
+
+	return modelloader->SetCombineModels( pModel, vecModelsToCombine );
+}
+
+bool IVModelInfo::FinishCombinedModel( int nModelIndex, CombinedModelLoadedCallback pFunc, void *pUserData )
+{
+	if ( m_kind == kind_t::server )
+		return false;
+
+	model_t *pModel = LookupDynamicModel( nModelIndex );
+
+	return modelloader->FinishCombinedModel( pModel, pFunc, pUserData );
+}
+
+void IVModelInfo::ReleaseCombinedModel( int nModelIndex )
+{
+	if ( m_kind == kind_t::server )
+		return;
+
+	model_t *pModel = LookupDynamicModel( nModelIndex );
+
+	if ( pModel )
+	{
+		modelloader->ReleaseDynamicModel( pModel, true );
+		RemoveClientDynamicModel( pModel );
+	}
+}
+
+void IVModelInfo::GetModelMaterialColorAndLighting( const model_t *model, const Vector & origin,
 	const QAngle & angles, trace_t* pTrace, Vector& lighting, Vector& matColor )
 {
+	if ( m_kind == kind_t::server )
+	{
+		Msg( "GetModelMaterialColorAndLighting:  Available on client only!\n" );
+		return;
+	}
+
 	switch( model->type )
 	{
 	case mod_brush:
@@ -1278,130 +1178,19 @@ void CModelInfoClient::GetModelMaterialColorAndLighting( const model_t *model, c
 	}
 }
 
-int CModelInfoClient::RegisterDynamicModel( const char *name, bool bClientSide )
+void IVModelInfo::UpdateViewWeaponModelCache( const char **ppWeaponModels, int nWeaponModels )
 {
-	// Clients cannot register non-client-side dynamic models!
-	contract_assert( bClientSide );
-	if ( !bClientSide )
-		return -1;
-
-	char buf[256];
-	V_strncpy( buf, name, std::size( buf ) );
-	V_RemoveDotSlashes( buf, '/' );
-	name = buf;
-
-	contract_assert( V_strstr( name, ".mdl" ) != nullptr );
-
-	// Already known? bClientSide should always be true and is asserted above.
-	int index = GetModelClientSideIndex( name );
-	if ( index != -1 )
-		return index;
-
-	// Lookup (or create) model_t* and register it to get a stable iterator index
-	model_t* pModel = modelloader->GetDynamicModel( name, true );
-	contract_assert( pModel );
-	int localidx = AddClientDynamicModel( pModel );
-	contract_assert( std::ssize( m_ClientDynamicModelSlots ) < ((32767 >> 1) - 2) );
-	contract_assert( MODEL_TO_CLIENTSIDE( (short) CLIENTSIDE_TO_MODEL( localidx ) ) == localidx );
-	return CLIENTSIDE_TO_MODEL( localidx );
+	if ( m_kind == kind_t::client )
+		modelloader->UpdateViewWeaponModelCache( ppWeaponModels, nWeaponModels );
 }
 
-
-int CModelInfoClient::RegisterCombinedDynamicModel( const char *pszName, MDLHandle_t Handle )
+void IVModelInfo::TouchWorldWeaponModelCache( const char **ppWeaponModels, int nWeaponModels )
 {
-	int index = GetModelClientSideIndex( pszName );
-	if ( index != -1 )
-	{
-		model_t *pModel = LookupDynamicModel( index );
-
-//		pModel->studio = MDLHANDLE_INVALID;
-		modelloader->UpdateDynamicCombinedModel( pModel, Handle, true );
-
-		return index;
-	}
-
-	// Lookup (or create) model_t* and register it to get a stable iterator index
-	model_t* pModel = modelloader->GetDynamicCombinedModel( pszName, true );
-	pModel->studio = MDLHANDLE_INVALID;
-	modelloader->UpdateDynamicCombinedModel( pModel, Handle, true );
-	contract_assert( pModel );
-	int localidx = AddClientDynamicModel( pModel );
-	contract_assert( std::ssize( m_ClientDynamicModelSlots ) < ((32767 >> 1) - 2) );
-	contract_assert( MODEL_TO_CLIENTSIDE( (short) CLIENTSIDE_TO_MODEL( localidx ) ) == localidx );
-	return CLIENTSIDE_TO_MODEL( localidx );
+	if ( m_kind == kind_t::client )
+		modelloader->TouchWorldWeaponModelCache( ppWeaponModels, nWeaponModels );
 }
 
-
-void CModelInfoClient::UpdateCombinedDynamicModel( int nModelIndex, MDLHandle_t Handle )
-{
-	model_t *pModel = LookupDynamicModel( nModelIndex );
-	if ( pModel )
-	{
-		modelloader->UpdateDynamicCombinedModel( pModel, Handle, true );
-	}
-}
-
-
-int CModelInfoClient::BeginCombinedModel( const char *pszName, bool bReuseExisting )
-{
-	int iBaseModelIndex = GetModelClientSideIndex( pszName );
-
-	if ( iBaseModelIndex == -1 && !bReuseExisting )
-	{
-		return -1;
-	}
-
-	MDLHandle_t	hHandle = g_pMDLCache->CreateCombinedModel( pszName );
-	if ( hHandle == MDLHANDLE_INVALID )
-	{
-		return -1;
-	}
-
-	if ( iBaseModelIndex == -1 )
-	{
-		iBaseModelIndex = RegisterCombinedDynamicModel( pszName, hHandle );
-	}
-	else
-	{
-		model_t *pModel = LookupDynamicModel( iBaseModelIndex );
-		modelloader->UpdateDynamicCombinedModel( pModel, hHandle, true );
-	}
-
-	return iBaseModelIndex;
-}
-
-
-bool CModelInfoClient::SetCombineModels( int nModelIndex, const std::vector< SCombinerModelInput_t > &vecModelsToCombine )
-{
-	model_t *pModel = LookupDynamicModel( nModelIndex );
-
-	return modelloader->SetCombineModels( pModel, vecModelsToCombine );
-}
-
-
-bool CModelInfoClient::FinishCombinedModel( int nModelIndex, CombinedModelLoadedCallback pFunc, void *pUserData )
-{
-	model_t *pModel = LookupDynamicModel( nModelIndex );
-
-	return modelloader->FinishCombinedModel( pModel, pFunc, pUserData );
-}
-
-
-void CModelInfoClient::ReleaseCombinedModel( int nModelIndex )
-{
-	model_t *pModel = LookupDynamicModel( nModelIndex );
-
-	if ( pModel )
-	{
-		modelloader->ReleaseDynamicModel( pModel, true );
-		RemoveClientDynamicModel( pModel );
-	}
-}
-
-
-
-
-void CModelInfoClient::OnDynamicModelStringTableChanged( int nStringIndex, const char *pString, const void *pData )
+void IVModelInfoClient::OnDynamicModelStringTableChanged( int nStringIndex, const char *pString, const void *pData )
 {
 	// Do a lookup to force an immediate insertion into our local lookup tables
 	model_t* pModel = LookupDynamicModel( NETDYNAMIC_TO_MODEL( nStringIndex ) );
@@ -1411,66 +1200,31 @@ void CModelInfoClient::OnDynamicModelStringTableChanged( int nStringIndex, const
 	modelloader->Client_OnServerModelStateChanged( pModel, bServerLoaded );
 }
 
-
-//-----------------------------------------------------------------------------
-// Purpose:
-//-----------------------------------------------------------------------------
-model_t *CModelInfoClient::ReferenceModel( const char *name )
+model_t *IVModelInfoClient::ReferenceModel( const char *name )
 {
 	return modelloader->ReferenceModel( name, IModelLoader::FMODELLOADER_REFERENCEMASK );
 }
 
-
-//-----------------------------------------------------------------------------
-// Purpose:
-//-----------------------------------------------------------------------------
-void CModelInfoClient::UnreferenceModel( model_t *model )
+void IVModelInfoClient::UnreferenceModel( model_t *model )
 {
 	modelloader->UnreferenceModel( model, IModelLoader::FMODELLOADER_REFERENCEMASK );
 }
 
-
-//-----------------------------------------------------------------------------
-// Purpose:
-//-----------------------------------------------------------------------------
-void CModelInfoClient::UnloadUnreferencedModels( void )
+void IVModelInfoClient::UnloadUnreferencedModels( void )
 {
 	modelloader->UnloadUnreferencedModels();
 }
 
-void CModelInfoClient::UpdateViewWeaponModelCache( const char **ppWeaponModels, int nWeaponModels )
-{
-	modelloader->UpdateViewWeaponModelCache( ppWeaponModels, nWeaponModels );
-}
 
-void CModelInfoClient::TouchWorldWeaponModelCache( const char **ppWeaponModels, int nWeaponModels )
-{
-	modelloader->TouchWorldWeaponModelCache( ppWeaponModels, nWeaponModels );
-}
+static IVModelInfo g_ModelInfoServer{ IVModelInfo::kind_t::server };
+#include "engine_entry.h"
+IVModelInfo &ks::eng::model_info_server() { return g_ModelInfoServer; }
 
-static CModelInfoClient	g_ModelInfoClient;
-static InterfaceReg s_Reg_CModelInfoClient_IVModelInfoClient( []() -> void * { return static_cast<IVModelInfoClient *>( &g_ModelInfoClient ); }, VMODELINFO_CLIENT_INTERFACE_VERSION );;
+// Expose IVModelInfo to the engine
+IVModelInfo *modelinfo = &g_ModelInfoServer;
+
+static IVModelInfoClient g_ModelInfoClient;
+IVModelInfoClient &ks::eng::model_info_client() { return g_ModelInfoClient; }
 
 // Expose IVModelInfo to the engine
 IVModelInfoClient *modelinfoclient = &g_ModelInfoClient;
-#endif
-
-
-//-----------------------------------------------------------------------------
-// Calls of the shared implementation to the server / client specific one
-//-----------------------------------------------------------------------------
-INetworkStringTable *CModelInfo::GetDynamicModelStringTable() const
-{
-	if ( m_kind == kind_t::server )
-		return static_cast<const CModelInfoServer *>( this )->GetDynamicModelStringTable();
-	return static_cast<const CModelInfoClient *>( this )->GetDynamicModelStringTable();
-}
-
-int CModelInfo::LookupPrecachedModelIndex( const char *name ) const
-{
-	if ( m_kind == kind_t::server )
-		return static_cast<const CModelInfoServer *>( this )->LookupPrecachedModelIndex( name );
-	return static_cast<const CModelInfoClient *>( this )->LookupPrecachedModelIndex( name );
-}
-
-#include "facade/ivmodelinfo.inl"

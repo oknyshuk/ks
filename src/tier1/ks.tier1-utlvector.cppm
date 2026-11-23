@@ -6,7 +6,6 @@ export module ks.tier1.utlvector;
 
 import std;
 import ks.platform;
-import ks.simd;
 export import ks.tier1.strtools;
 export import ks.tier1.vector_ops;
 export import ks.tier1.small_vector;

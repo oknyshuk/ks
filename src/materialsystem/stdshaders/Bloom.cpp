@@ -6,6 +6,7 @@
 #include "screenspaceeffect_vs20.inc"
 #include "Bloom_ps20.inc"
 #include "Bloom_ps20b.inc"
+#include "shader_classes.h"
 
 BEGIN_VS_SHADER_FLAGS( Bloom, "Help for Bloom", SHADER_NOT_EDITABLE )
 	

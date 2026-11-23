@@ -26,7 +26,6 @@
 			}
 
 import ks.platform;
-import ks.simd;
 		#include "flesh_interior_blended_pass_helper.h"
 
 		In :

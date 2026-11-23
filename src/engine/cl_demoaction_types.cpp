@@ -10,7 +10,6 @@ import ks.core.types;
 import ks.math.compressed_vector;
 import ks.math.vector;
 import ks.platform;
-import ks.simd;
 import ks.tier1.keyvalues;
 import ks.tier1.strtools;
 import ks.tier1.text_writer;
@@ -46,20 +45,20 @@ import ks.tier1.uniqueid;
 #include "sound.h"
 #include "soundflags.h"
 #include "cl_demoaction_types.h"
-#include "facade/demoaction.inl"
+#include "cl_demo.h"
 
 //-----------------------------------------------------------------------------
 // Purpose: 
 // Input  : demoframe - 
 //			demotime - 
 //-----------------------------------------------------------------------------
-bool CDemoActionSkipAhead::Update( const DemoActionTimingContext& tc )
+bool CDemoActionSkipAhead::Update( CBaseDemoAction &self, const DemoActionTimingContext& tc )
 {
 	// Not active yet
-	if ( !BaseClass::UpdateBase( tc ) )
+	if ( !self.UpdateBase( tc ) )
 		return false;
 
-	if ( GetActionFired() )
+	if ( self.GetActionFired() )
 	{
 		return true;
 	}
@@ -72,9 +71,9 @@ bool CDemoActionSkipAhead::Update( const DemoActionTimingContext& tc )
 // Input  : *pInitData - 
 // Output : Returns true on success, false on failure.
 //-----------------------------------------------------------------------------
-bool CDemoActionSkipAhead::Init( KeyValues *pInitData )
+bool CDemoActionSkipAhead::Init( CBaseDemoAction &self, KeyValues *pInitData )
 {
-	if ( !BaseClass::InitBase( pInitData ) )
+	if ( !self.InitBase( pInitData ) )
 		return false;
 
 	SetSkipToTick( pInitData->GetInt( "skiptotick", -1 ) );
@@ -87,20 +86,20 @@ bool CDemoActionSkipAhead::Init( KeyValues *pInitData )
 // Purpose: 
 // Input  : buf - 
 //-----------------------------------------------------------------------------
-void CDemoActionSkipAhead::SaveKeysToBuffer( int depth, ks::text_writer& buf )
+void CDemoActionSkipAhead::SaveKeysToBuffer( CBaseDemoAction &self, int depth, ks::text_writer& buf )
 {
-	BaseClass::SaveKeysToBufferBase( depth, buf );
+	self.SaveKeysToBufferBase( depth, buf );
 
 	if ( m_nSkipToTick != -1 )
 	{
-		BufPrintf( depth, buf, "skiptotick \"%i\"\n",
+		self.BufPrintf( depth, buf, "skiptotick \"%i\"\n",
 			m_nSkipToTick );
 	}
 	else
 	{
 		if ( m_flSkipToTime != -1.0f )
 		{
-			BufPrintf( depth, buf, "skiptotime \"%.3f\"\n",
+			self.BufPrintf( depth, buf, "skiptotime \"%.3f\"\n",
 				m_flSkipToTime );
 		}
 	}
@@ -126,13 +125,13 @@ void CDemoActionSkipAhead::SetSkipToTime( float t )
 	m_flSkipToTime = t;
 }
 
-void CDemoActionSkipAhead::FireAction( void )
+void CDemoActionSkipAhead::FireAction( CBaseDemoAction &self )
 {
 	// demo->StartSkippingAhead( m_bUsingSkipFrame, m_nSkipToFrame, m_flSkipToTime );
-	// demo->PushDemoAction( GetActionName() );
+	// demo->PushDemoAction( self.GetActionName() );
 
 	// Don't this this, instead wait for demo to notify us that it's finished skipping
-	// SetFinishedAction( true );
+	// self.SetFinishedAction( true );
 	if ( m_bUsingSkipTick )
 	{
 		demoplayer->SkipToTick( m_nSkipToTick, false, false );
@@ -142,7 +141,7 @@ void CDemoActionSkipAhead::FireAction( void )
 		demoplayer->SkipToTick( TIME_TO_TICKS(m_flSkipToTime), false, false );
 	}
 
-	SetFinishedAction( true );
+	self.SetFinishedAction( true );
 }
 
 DECLARE_DEMOACTION( DEMO_ACTION_SKIPAHEAD, CDemoActionSkipAhead );
@@ -152,13 +151,13 @@ DECLARE_DEMOACTION( DEMO_ACTION_SKIPAHEAD, CDemoActionSkipAhead );
 // Input  : demoframe - 
 //			demotime - 
 //-----------------------------------------------------------------------------
-bool CDemoActionStopPlayback::Update( const DemoActionTimingContext& tc )
+bool CDemoActionStopPlayback::Update( CBaseDemoAction &self, const DemoActionTimingContext& tc )
 {
 	// Not active yet
-	if ( !BaseClass::UpdateBase( tc ) )
+	if ( !self.UpdateBase( tc ) )
 		return false;
 
-	if ( GetActionFired() )
+	if ( self.GetActionFired() )
 	{
 		return true;
 	}
@@ -166,13 +165,13 @@ bool CDemoActionStopPlayback::Update( const DemoActionTimingContext& tc )
 	return true;
 }
 
-void CDemoActionStopPlayback::FireAction( void )
+void CDemoActionStopPlayback::FireAction( CBaseDemoAction &self )
 {
 	if ( demoplayer->IsPlayingBack() )
 	{
 		Cbuf_AddText( Cbuf_GetCurrentPlayer(), "disconnect\n" );
 	}
-	SetActionFired( true );
+	self.SetActionFired( true );
 }
 
 DECLARE_DEMOACTION( DEMO_ACTION_STOPPLAYBACK, CDemoActionStopPlayback );
@@ -182,9 +181,9 @@ DECLARE_DEMOACTION( DEMO_ACTION_STOPPLAYBACK, CDemoActionStopPlayback );
 // Input  : *pInitData - 
 // Output : Returns true on success, false on failure.
 //-----------------------------------------------------------------------------
-bool CDemoActionPlayCommands::Init( KeyValues *pInitData )
+bool CDemoActionPlayCommands::Init( CBaseDemoAction &self, KeyValues *pInitData )
 {
-	if ( !BaseClass::InitBase( pInitData ) )
+	if ( !self.InitBase( pInitData ) )
 		return false;
 
 	SetCommandStream( pInitData->GetString( "commands", "" ) );
@@ -213,13 +212,13 @@ char const	*CDemoActionPlayCommands::GetCommandStream( void ) const
 //-----------------------------------------------------------------------------
 // Purpose: 
 //-----------------------------------------------------------------------------
-void CDemoActionPlayCommands::FireAction( void )
+void CDemoActionPlayCommands::FireAction( CBaseDemoAction &self )
 {
 	if( GetCommandStream()[0] )
 	{
 		Cbuf_AddText( Cbuf_GetCurrentPlayer(), va( "%s\n", GetCommandStream() ) );
 	}
-	SetFinishedAction( true );
+	self.SetFinishedAction( true );
 }
 
 
@@ -227,11 +226,11 @@ void CDemoActionPlayCommands::FireAction( void )
 // Purpose: 
 // Input  : buf - 
 //-----------------------------------------------------------------------------
-void CDemoActionPlayCommands::SaveKeysToBuffer( int depth, ks::text_writer& buf )
+void CDemoActionPlayCommands::SaveKeysToBuffer( CBaseDemoAction &self, int depth, ks::text_writer& buf )
 {
-	BaseClass::SaveKeysToBufferBase( depth, buf );
+	self.SaveKeysToBufferBase( depth, buf );
 
-	BufPrintf( depth, buf, "commands \"%s\"\n",
+	self.BufPrintf( depth, buf, "commands \"%s\"\n",
 		GetCommandStream() );
 }
 
@@ -242,9 +241,9 @@ DECLARE_DEMOACTION( DEMO_ACTION_PLAYCOMMANDS, CDemoActionPlayCommands );
 // Input  : *pInitData - 
 // Output : Returns true on success, false on failure.
 //-----------------------------------------------------------------------------
-bool CDemoActionScreenFadeStart::Init( KeyValues *pInitData )
+bool CDemoActionScreenFadeStart::Init( CBaseDemoAction &self, KeyValues *pInitData )
 {
-	if ( !BaseClass::InitBase( pInitData ) )
+	if ( !self.InitBase( pInitData ) )
 		return false;
 
 	float duration = pInitData->GetFloat( "duration", 0.0f );
@@ -305,19 +304,19 @@ ScreenFade_t *CDemoActionScreenFadeStart::GetScreenFade( void )
 //-----------------------------------------------------------------------------
 // Purpose: 
 //-----------------------------------------------------------------------------
-void CDemoActionScreenFadeStart::FireAction( void )
+void CDemoActionScreenFadeStart::FireAction( CBaseDemoAction &self )
 {
 	g_ClientDLL->View_Fade( (ScreenFade_t *)GetScreenFade() );
-	SetFinishedAction( true );
+	self.SetFinishedAction( true );
 }
 
 //-----------------------------------------------------------------------------
 // Purpose: 
 // Input  : buf - 
 //-----------------------------------------------------------------------------
-void CDemoActionScreenFadeStart::SaveKeysToBuffer( int depth, ks::text_writer& buf )
+void CDemoActionScreenFadeStart::SaveKeysToBuffer( CBaseDemoAction &self, int depth, ks::text_writer& buf )
 {
-	BaseClass::SaveKeysToBufferBase( depth, buf );
+	self.SaveKeysToBufferBase( depth, buf );
 
 	ScreenFade_t const *f = GetScreenFade();
 
@@ -329,19 +328,19 @@ void CDemoActionScreenFadeStart::SaveKeysToBuffer( int depth, ks::text_writer& b
 	int fadestayout = f->fadeFlags & FFADE_STAYOUT;
 	int fadepurge = f->fadeFlags & FFADE_PURGE;
 
-	BufPrintf( depth, buf, "duration \"%.3f\"\n", duration );
-	BufPrintf( depth, buf, "holdtime \"%.3f\"\n", holdTime );
+	self.BufPrintf( depth, buf, "duration \"%.3f\"\n", duration );
+	self.BufPrintf( depth, buf, "holdtime \"%.3f\"\n", holdTime );
 
-	if ( fadein > 0 ) BufPrintf( depth, buf, "FFADE_IN \"1\"\n" );
-	if ( fadeout > 0 ) BufPrintf( depth, buf, "FFADE_OUT \"1\"\n" );
-	if ( fademodulate > 0 ) BufPrintf( depth, buf, "FFADE_MODULATE \"1\"\n" );
-	if ( fadestayout > 0 ) BufPrintf( depth, buf, "FFADE_STAYOUT \"1\"\n" );
-	if ( fadepurge > 0 ) BufPrintf( depth, buf, "FFADE_PURGE \"1\"\n" );
+	if ( fadein > 0 ) self.BufPrintf( depth, buf, "FFADE_IN \"1\"\n" );
+	if ( fadeout > 0 ) self.BufPrintf( depth, buf, "FFADE_OUT \"1\"\n" );
+	if ( fademodulate > 0 ) self.BufPrintf( depth, buf, "FFADE_MODULATE \"1\"\n" );
+	if ( fadestayout > 0 ) self.BufPrintf( depth, buf, "FFADE_STAYOUT \"1\"\n" );
+	if ( fadepurge > 0 ) self.BufPrintf( depth, buf, "FFADE_PURGE \"1\"\n" );
 
-	BufPrintf( depth, buf, "r \"%i\"\n", f->r );
-	BufPrintf( depth, buf, "g \"%i\"\n", f->g );
-	BufPrintf( depth, buf, "b \"%i\"\n", f->b );
-	BufPrintf( depth, buf, "a \"%i\"\n", f->a );
+	self.BufPrintf( depth, buf, "r \"%i\"\n", f->r );
+	self.BufPrintf( depth, buf, "g \"%i\"\n", f->g );
+	self.BufPrintf( depth, buf, "b \"%i\"\n", f->b );
+	self.BufPrintf( depth, buf, "a \"%i\"\n", f->a );
 }
 
 DECLARE_DEMOACTION( DEMO_ACTION_SCREENFADE_START, CDemoActionScreenFadeStart );
@@ -391,9 +390,9 @@ char const *CDemoActionTextMessageStart::GetFontName( void ) const
 // Input  : *pInitData - 
 // Output : Returns true on success, false on failure.
 //-----------------------------------------------------------------------------
-bool CDemoActionTextMessageStart::Init( KeyValues *pInitData )
+bool CDemoActionTextMessageStart::Init( CBaseDemoAction &self, KeyValues *pInitData )
 {
-	if ( !BaseClass::InitBase( pInitData ) )
+	if ( !self.InitBase( pInitData ) )
 		return false;
 
 	message.fadein = pInitData->GetFloat( "fadein", 0.0f );
@@ -451,22 +450,22 @@ client_textmessage_t *CDemoActionTextMessageStart::GetTextMessage( void )
 //-----------------------------------------------------------------------------
 // Purpose: 
 //-----------------------------------------------------------------------------
-void CDemoActionTextMessageStart::FireAction( void )
+void CDemoActionTextMessageStart::FireAction( CBaseDemoAction &self )
 {
 	GetTextMessage()->pVGuiSchemeFontName = GetFontName();
 
 	TextMessage_DemoMessageFull( GetMessageText(), GetTextMessage() );
 	CL_HudMessage( (const char *)DEMO_MESSAGE );
-	SetFinishedAction( true );
+	self.SetFinishedAction( true );
 }
 
 //-----------------------------------------------------------------------------
 // Purpose: 
 // Input  : buf - 
 //-----------------------------------------------------------------------------
-void CDemoActionTextMessageStart::SaveKeysToBuffer( int depth, ks::text_writer& buf )
+void CDemoActionTextMessageStart::SaveKeysToBuffer( CBaseDemoAction &self, int depth, ks::text_writer& buf )
 {
-	BaseClass::SaveKeysToBufferBase( depth, buf );
+	self.SaveKeysToBufferBase( depth, buf );
 
 	client_textmessage_t const *tm = GetTextMessage();
 
@@ -474,30 +473,30 @@ void CDemoActionTextMessageStart::SaveKeysToBuffer( int depth, ks::text_writer& 
 	int fadeinoutflicker = tm->effect == 1 ? 1 : 0;
 	int fadewriteout  = tm->effect == 2 ? 1 : 0;
 
-	BufPrintf( depth, buf, "message \"%s\"\n", GetMessageText() );
-	BufPrintf( depth, buf, "font \"%s\"\n", GetFontName() );
+	self.BufPrintf( depth, buf, "message \"%s\"\n", GetMessageText() );
+	self.BufPrintf( depth, buf, "font \"%s\"\n", GetFontName() );
 
-	BufPrintf( depth, buf, "fadein \"%.3f\"\n", tm->fadein );
-	BufPrintf( depth, buf, "fadeout \"%.3f\"\n", tm->fadeout );
-	BufPrintf( depth, buf, "holdtime \"%.3f\"\n", tm->holdtime );
-	BufPrintf( depth, buf, "fxtime \"%.3f\"\n", tm->fxtime );
+	self.BufPrintf( depth, buf, "fadein \"%.3f\"\n", tm->fadein );
+	self.BufPrintf( depth, buf, "fadeout \"%.3f\"\n", tm->fadeout );
+	self.BufPrintf( depth, buf, "holdtime \"%.3f\"\n", tm->holdtime );
+	self.BufPrintf( depth, buf, "fxtime \"%.3f\"\n", tm->fxtime );
 
-	if ( fadeinout > 0 ) BufPrintf( depth, buf, "FADEINOUT \"1\"\n" );
-	if ( fadeinoutflicker > 0 ) BufPrintf( depth, buf, "FLICKER \"1\"\n" );
-	if ( fadewriteout > 0 ) BufPrintf( depth, buf, "WRITEOUT \"1\"\n" );
+	if ( fadeinout > 0 ) self.BufPrintf( depth, buf, "FADEINOUT \"1\"\n" );
+	if ( fadeinoutflicker > 0 ) self.BufPrintf( depth, buf, "FLICKER \"1\"\n" );
+	if ( fadewriteout > 0 ) self.BufPrintf( depth, buf, "WRITEOUT \"1\"\n" );
 
-	BufPrintf( depth, buf, "x \"%f\"\n", tm->x );
-	BufPrintf( depth, buf, "y \"%f\"\n", tm->y );
+	self.BufPrintf( depth, buf, "x \"%f\"\n", tm->x );
+	self.BufPrintf( depth, buf, "y \"%f\"\n", tm->y );
 
-	BufPrintf( depth, buf, "r1 \"%i\"\n", tm->r1 );
-	BufPrintf( depth, buf, "g1 \"%i\"\n", tm->g1 );
-	BufPrintf( depth, buf, "b1 \"%i\"\n", tm->b1 );
-	BufPrintf( depth, buf, "a1 \"%i\"\n", tm->a1 );
+	self.BufPrintf( depth, buf, "r1 \"%i\"\n", tm->r1 );
+	self.BufPrintf( depth, buf, "g1 \"%i\"\n", tm->g1 );
+	self.BufPrintf( depth, buf, "b1 \"%i\"\n", tm->b1 );
+	self.BufPrintf( depth, buf, "a1 \"%i\"\n", tm->a1 );
 
-	BufPrintf( depth, buf, "r2 \"%i\"\n", tm->r2 );
-	BufPrintf( depth, buf, "g2 \"%i\"\n", tm->g2 );
-	BufPrintf( depth, buf, "b2 \"%i\"\n", tm->b2 );
-	BufPrintf( depth, buf, "a2 \"%i\"\n", tm->a2 );
+	self.BufPrintf( depth, buf, "r2 \"%i\"\n", tm->r2 );
+	self.BufPrintf( depth, buf, "g2 \"%i\"\n", tm->g2 );
+	self.BufPrintf( depth, buf, "b2 \"%i\"\n", tm->b2 );
+	self.BufPrintf( depth, buf, "a2 \"%i\"\n", tm->a2 );
 
 }
 DECLARE_DEMOACTION( DEMO_ACTION_TEXTMESSAGE_START, CDemoActionTextMessageStart );
@@ -507,9 +506,9 @@ DECLARE_DEMOACTION( DEMO_ACTION_TEXTMESSAGE_START, CDemoActionTextMessageStart )
 // Input  : *pInitData - 
 // Output : Returns true on success, false on failure.
 //-----------------------------------------------------------------------------
-bool CDemoActionCDTrackStart::Init( KeyValues *pInitData )
+bool CDemoActionCDTrackStart::Init( CBaseDemoAction &self, KeyValues *pInitData )
 {
-	if ( !BaseClass::InitBase( pInitData ) )
+	if ( !self.InitBase( pInitData ) )
 		return false;
 
 	SetTrack( pInitData->GetInt( "track", -1 ) );
@@ -538,12 +537,12 @@ int CDemoActionCDTrackStart::GetTrack( void ) const
 //-----------------------------------------------------------------------------
 // Purpose: 
 //-----------------------------------------------------------------------------
-void CDemoActionCDTrackStart::FireAction( void )
+void CDemoActionCDTrackStart::FireAction( CBaseDemoAction &self )
 {
 	if ( GetTrack() != -1 )
 	{
 	}
-	SetFinishedAction( true );
+	self.SetFinishedAction( true );
 }
 
 
@@ -551,11 +550,11 @@ void CDemoActionCDTrackStart::FireAction( void )
 // Purpose: 
 // Input  : buf - 
 //-----------------------------------------------------------------------------
-void CDemoActionCDTrackStart::SaveKeysToBuffer( int depth, ks::text_writer& buf )
+void CDemoActionCDTrackStart::SaveKeysToBuffer( CBaseDemoAction &self, int depth, ks::text_writer& buf )
 {
-	BaseClass::SaveKeysToBufferBase( depth, buf );
+	self.SaveKeysToBufferBase( depth, buf );
 
-	BufPrintf( depth, buf, "track \"%i\"\n",
+	self.BufPrintf( depth, buf, "track \"%i\"\n",
 		GetTrack() );
 }
 
@@ -564,9 +563,9 @@ DECLARE_DEMOACTION( DEMO_ACTION_PLAYCDTRACK_START, CDemoActionCDTrackStart );
 //-----------------------------------------------------------------------------
 // Purpose: 
 //-----------------------------------------------------------------------------
-void CDemoActionCDTrackStop::FireAction( void )
+void CDemoActionCDTrackStop::FireAction( CBaseDemoAction &self )
 {
-	SetFinishedAction( true );
+	self.SetFinishedAction( true );
 }
 
 DECLARE_DEMOACTION( DEMO_ACTION_PLAYCDTRACK_STOP, CDemoActionCDTrackStop );
@@ -576,9 +575,9 @@ DECLARE_DEMOACTION( DEMO_ACTION_PLAYCDTRACK_STOP, CDemoActionCDTrackStop );
 // Input  : *pInitData - 
 // Output : Returns true on success, false on failure.
 //-----------------------------------------------------------------------------
-bool CDemoActionPlaySoundStart::Init( KeyValues *pInitData )
+bool CDemoActionPlaySoundStart::Init( CBaseDemoAction &self, KeyValues *pInitData )
 {
-	if ( !BaseClass::InitBase( pInitData ) )
+	if ( !self.InitBase( pInitData ) )
 		return false;
 
 	SetSoundName( pInitData->GetString( "sound", "" ) );
@@ -609,7 +608,7 @@ char const	*CDemoActionPlaySoundStart::GetSoundName( void ) const
 //-----------------------------------------------------------------------------
 // Purpose: 
 //-----------------------------------------------------------------------------
-void CDemoActionPlaySoundStart::FireAction( void )
+void CDemoActionPlaySoundStart::FireAction( CBaseDemoAction &self )
 {
 	Vector vDummyOrigin;
 	vDummyOrigin.Init();
@@ -631,7 +630,7 @@ void CDemoActionPlaySoundStart::FireAction( void )
 		S_StartSound( params );
 	}
 
-	SetFinishedAction( true );
+	self.SetFinishedAction( true );
 }
 
 
@@ -639,11 +638,11 @@ void CDemoActionPlaySoundStart::FireAction( void )
 // Purpose: 
 // Input  : buf - 
 //-----------------------------------------------------------------------------
-void CDemoActionPlaySoundStart::SaveKeysToBuffer( int depth, ks::text_writer& buf )
+void CDemoActionPlaySoundStart::SaveKeysToBuffer( CBaseDemoAction &self, int depth, ks::text_writer& buf )
 {
-	BaseClass::SaveKeysToBufferBase( depth, buf );
+	self.SaveKeysToBufferBase( depth, buf );
 
-	BufPrintf( depth, buf, "sound \"%s\"\n", GetSoundName() );
+	self.BufPrintf( depth, buf, "sound \"%s\"\n", GetSoundName() );
 }
 
 DECLARE_DEMOACTION( DEMO_ACTION_PLAYSOUND_START, CDemoActionPlaySoundStart );
@@ -653,26 +652,26 @@ DECLARE_DEMOACTION( DEMO_ACTION_PLAYSOUND_START, CDemoActionPlaySoundStart );
 // Input  : demoframe - 
 //			demotime - 
 //-----------------------------------------------------------------------------
-bool CBaseDemoActionWithStopTime::Update( const DemoActionTimingContext& tc )
+bool CBaseDemoActionWithStopTime::Update( CBaseDemoAction &self, const DemoActionTimingContext& tc )
 {
 	// Not active yet
-	if ( !BaseClass::UpdateBase( tc ) )
+	if ( !self.UpdateBase( tc ) )
 		return false;
 
-	if ( GetActionFired() )
+	if ( self.GetActionFired() )
 	{
 		if ( m_bUsingStopTick )
 		{
 			if ( tc.curtick >= m_nStopTick )
 			{
-				SetFinishedAction( true );
+				self.SetFinishedAction( true );
 			}
 		}
 		else
 		{
 			if ( tc.curtime >= m_flStopTime )
 			{
-				SetFinishedAction( true );
+				self.SetFinishedAction( true );
 			}
 		}
 		return true;
@@ -686,9 +685,9 @@ bool CBaseDemoActionWithStopTime::Update( const DemoActionTimingContext& tc )
 // Input  : *pInitData - 
 // Output : Returns true on success, false on failure.
 //-----------------------------------------------------------------------------
-bool CBaseDemoActionWithStopTime::Init( KeyValues *pInitData )
+bool CBaseDemoActionWithStopTime::Init( CBaseDemoAction &self, KeyValues *pInitData )
 {
-	if ( !BaseClass::InitBase( pInitData ) )
+	if ( !self.InitBase( pInitData ) )
 		return false;
 
 	SetStopTick( pInitData->GetInt( "stoptick", -1 ) );
@@ -701,20 +700,20 @@ bool CBaseDemoActionWithStopTime::Init( KeyValues *pInitData )
 // Purpose: 
 // Input  : buf - 
 //-----------------------------------------------------------------------------
-void CBaseDemoActionWithStopTime::SaveKeysToBuffer( int depth, ks::text_writer& buf )
+void CBaseDemoActionWithStopTime::SaveKeysToBuffer( CBaseDemoAction &self, int depth, ks::text_writer& buf )
 {
-	BaseClass::SaveKeysToBufferBase( depth, buf );
+	self.SaveKeysToBufferBase( depth, buf );
 
 	if ( m_nStopTick != -1 )
 	{
-		BufPrintf( depth, buf, "stoptick \"%i\"\n",
+		self.BufPrintf( depth, buf, "stoptick \"%i\"\n",
 			m_nStopTick );
 	}
 	else
 	{
 		if ( m_flStopTime != -1.0f )
 		{
-			BufPrintf( depth, buf, "stoptime \"%.3f\"\n",
+			self.BufPrintf( depth, buf, "stoptime \"%.3f\"\n",
 				m_flStopTime );
 		}
 	}
@@ -743,7 +742,7 @@ void CBaseDemoActionWithStopTime::SetStopTime( float t )
 //-----------------------------------------------------------------------------
 // Purpose: 
 //-----------------------------------------------------------------------------
-CDemoActionChangePlaybackRate::CDemoActionChangePlaybackRate()
+CDemoActionChangePlaybackRate::CDemoActionChangePlaybackRate(  )
 {
 	m_flPlaybackRate = 1.0f;
 	m_flSavePlaybackRate = 1.0f;
@@ -754,9 +753,9 @@ CDemoActionChangePlaybackRate::CDemoActionChangePlaybackRate()
 // Input  : *pInitData - 
 // Output : Returns true on success, false on failure.
 //-----------------------------------------------------------------------------
-bool CDemoActionChangePlaybackRate::Init( KeyValues *pInitData )
+bool CDemoActionChangePlaybackRate::Init( CBaseDemoAction &self, KeyValues *pInitData )
 {
-	if ( !BaseClass::Init( pInitData ) )
+	if ( !CBaseDemoActionWithStopTime::Init( self, pInitData ) )
 		return false;
 
 	SetPlaybackRate( pInitData->GetFloat( "playbackrate", 1.0f ) );
@@ -768,11 +767,11 @@ bool CDemoActionChangePlaybackRate::Init( KeyValues *pInitData )
 // Purpose: 
 // Input  : buf - 
 //-----------------------------------------------------------------------------
-void CDemoActionChangePlaybackRate::SaveKeysToBuffer( int depth, ks::text_writer& buf )
+void CDemoActionChangePlaybackRate::SaveKeysToBuffer( CBaseDemoAction &self, int depth, ks::text_writer& buf )
 {
-	BaseClass::SaveKeysToBuffer( depth, buf );
+	CBaseDemoActionWithStopTime::SaveKeysToBuffer( self, depth, buf );
 
-	BufPrintf( depth, buf, "playbackrate \"%f\"\n", GetPlaybackRate() );
+	self.BufPrintf( depth, buf, "playbackrate \"%f\"\n", GetPlaybackRate() );
 }
 
 //-----------------------------------------------------------------------------
@@ -796,17 +795,17 @@ float CDemoActionChangePlaybackRate::GetPlaybackRate( void ) const
 //-----------------------------------------------------------------------------
 // Purpose: 
 //-----------------------------------------------------------------------------
-void CDemoActionChangePlaybackRate::FireAction( void )
+void CDemoActionChangePlaybackRate::FireAction( CBaseDemoAction &self )
 {
 	// m_flSavePlaybackRate = demoplayer->Get	GetPlaybackRateModifier();
 	demoplayer->SetPlaybackTimeScale( m_flPlaybackRate );
-	SetActionFired( true );
+	self.SetActionFired( true );
 }
 
 //-----------------------------------------------------------------------------
 // Purpose: 
 //-----------------------------------------------------------------------------
-void CDemoActionChangePlaybackRate::OnActionFinished( void )
+void CDemoActionChangePlaybackRate::OnActionFinished( CBaseDemoAction &self )
 {
 	// demo->SetPlaybackRateModifier( m_flSavePlaybackRate );
 }
@@ -816,7 +815,7 @@ DECLARE_DEMOACTION( DEMO_ACTION_CHANGEPLAYBACKRATE, CDemoActionChangePlaybackRat
 //-----------------------------------------------------------------------------
 // Purpose: 
 //-----------------------------------------------------------------------------
-CDemoActionPausePlayback::CDemoActionPausePlayback()
+CDemoActionPausePlayback::CDemoActionPausePlayback(  )
 {
 	m_flPauseTime = 0.0f;
 }
@@ -826,9 +825,9 @@ CDemoActionPausePlayback::CDemoActionPausePlayback()
 // Input  : *pInitData - 
 // Output : Returns true on success, false on failure.
 //-----------------------------------------------------------------------------
-bool CDemoActionPausePlayback::Init( KeyValues *pInitData )
+bool CDemoActionPausePlayback::Init( CBaseDemoAction &self, KeyValues *pInitData )
 {
-	if ( !BaseClass::Init( pInitData ) )
+	if ( !CBaseDemoActionWithStopTime::Init( self, pInitData ) )
 		return false;
 
 	SetPauseTime( pInitData->GetFloat( "pausetime", 1.0f ) );
@@ -840,11 +839,11 @@ bool CDemoActionPausePlayback::Init( KeyValues *pInitData )
 // Purpose: 
 // Input  : buf - 
 //-----------------------------------------------------------------------------
-void CDemoActionPausePlayback::SaveKeysToBuffer( int depth, ks::text_writer& buf )
+void CDemoActionPausePlayback::SaveKeysToBuffer( CBaseDemoAction &self, int depth, ks::text_writer& buf )
 {
-	BaseClass::SaveKeysToBuffer( depth, buf );
+	CBaseDemoActionWithStopTime::SaveKeysToBuffer( self, depth, buf );
 
-	BufPrintf( depth, buf, "pausetime \"%f\"\n", GetPauseTime() );
+	self.BufPrintf( depth, buf, "pausetime \"%f\"\n", GetPauseTime() );
 }
 
 //-----------------------------------------------------------------------------
@@ -868,10 +867,10 @@ float CDemoActionPausePlayback::GetPauseTime( void ) const
 //-----------------------------------------------------------------------------
 // Purpose: 
 //-----------------------------------------------------------------------------
-void CDemoActionPausePlayback::FireAction( void )
+void CDemoActionPausePlayback::FireAction( CBaseDemoAction &self )
 {
 	demoplayer->PausePlayback( GetPauseTime() );
-	SetActionFired( true );
+	self.SetActionFired( true );
 }
 
 DECLARE_DEMOACTION( DEMO_ACTION_PAUSE, CDemoActionPausePlayback );
@@ -879,7 +878,7 @@ DECLARE_DEMOACTION( DEMO_ACTION_PAUSE, CDemoActionPausePlayback );
 extern float	scr_demo_override_fov;
 extern float	host_time;
 
-CDemoActionZoom::CDemoActionZoom()
+CDemoActionZoom::CDemoActionZoom(  )
 {
 	m_bSpline = false;
 	m_bStayout = false;
@@ -894,9 +893,9 @@ CDemoActionZoom::CDemoActionZoom()
 	m_flOriginalFOV = 0.0f;
 }
 
-bool CDemoActionZoom::Init( KeyValues *pInitData )
+bool CDemoActionZoom::Init( CBaseDemoAction &self, KeyValues *pInitData )
 {
-	if ( !BaseClass::InitBase( pInitData ) )
+	if ( !self.InitBase( pInitData ) )
 		return false;
 
 	m_bSpline = pInitData->GetBool( "spline", true );
@@ -915,13 +914,13 @@ bool CDemoActionZoom::Init( KeyValues *pInitData )
 // Input  : tc - 
 // Output : Returns true on success, false on failure.
 //-----------------------------------------------------------------------------
-bool CDemoActionZoom::Update( const DemoActionTimingContext& tc )
+bool CDemoActionZoom::Update( CBaseDemoAction &self, const DemoActionTimingContext& tc )
 {
 	// Not active yet
-	if ( !BaseClass::UpdateBase( tc ) )
+	if ( !self.UpdateBase( tc ) )
 		return false;
 
-	if ( GetActionFired() )
+	if ( self.GetActionFired() )
 	{
 		// See if we're done yet
 		float elapsed = host_time - m_flFOVStartTime;
@@ -930,7 +929,7 @@ bool CDemoActionZoom::Update( const DemoActionTimingContext& tc )
 			if ( m_bStayout )
 			{
 				scr_demo_override_fov = m_flFinalFOV;
-				SetFinishedAction( true );
+				self.SetFinishedAction( true );
 				return true;
 			}
 
@@ -947,7 +946,7 @@ bool CDemoActionZoom::Update( const DemoActionTimingContext& tc )
 			{
 				// Finished now
 				scr_demo_override_fov = 0.0f;
-				SetFinishedAction( true );
+				self.SetFinishedAction( true );
 				return true;
 			}
 
@@ -988,30 +987,77 @@ bool CDemoActionZoom::Update( const DemoActionTimingContext& tc )
 	return true;
 }
 
-void CDemoActionZoom::FireAction( void )
+void CDemoActionZoom::FireAction( CBaseDemoAction &self )
 {
 	m_flOriginalFOV	= g_EngineRenderer->GetFov();
 	scr_demo_override_fov = m_flOriginalFOV;
 	m_flFOVStartTime = host_time;
 }
 
-void CDemoActionZoom::SaveKeysToBuffer( int depth, ks::text_writer& buf )
+void CDemoActionZoom::SaveKeysToBuffer( CBaseDemoAction &self, int depth, ks::text_writer& buf )
 {
-	BaseClass::SaveKeysToBufferBase( depth, buf );
+	self.SaveKeysToBufferBase( depth, buf );
 
-	BufPrintf( depth, buf, "spline \"%i\"\n",
+	self.BufPrintf( depth, buf, "spline \"%i\"\n",
 		m_bSpline ? 1 : 0 );
-	BufPrintf( depth, buf, "stayout \"%i\"\n",
+	self.BufPrintf( depth, buf, "stayout \"%i\"\n",
 		m_bStayout ? 1 : 0 );
 
-	BufPrintf( depth, buf, "finalfov \"%f\"\n",
+	self.BufPrintf( depth, buf, "finalfov \"%f\"\n",
 		m_flFinalFOV );
-	BufPrintf( depth, buf, "fovrateout \"%f\"\n",
+	self.BufPrintf( depth, buf, "fovrateout \"%f\"\n",
 		m_flFOVRateOut );
-	BufPrintf( depth, buf, "fovratein \"%f\"\n",
+	self.BufPrintf( depth, buf, "fovratein \"%f\"\n",
 		m_flFOVRateIn );
-	BufPrintf( depth, buf, "fovhold \"%f\"\n",
+	self.BufPrintf( depth, buf, "fovhold \"%f\"\n",
 		m_flHoldTime );
 }
 
 DECLARE_DEMOACTION( DEMO_ACTION_ZOOM, CDemoActionZoom );
+
+//-----------------------------------------------------------------------------
+// The type specific parts of CBaseDemoAction: the parameters of the type, or the common behaviour
+//-----------------------------------------------------------------------------
+bool CBaseDemoAction::Init( KeyValues *pInitData )
+{
+	return std::visit( [&]( auto &p ) {
+		if constexpr ( requires { p.Init( *this, pInitData ); } ) return p.Init( *this, pInitData );
+		else return InitBase( pInitData );
+	}, m_params );
+}
+
+bool CBaseDemoAction::Update( const DemoActionTimingContext& tc )
+{
+	return std::visit( [&]( auto &p ) {
+		if constexpr ( requires { p.Update( *this, tc ); } ) return p.Update( *this, tc );
+		else return UpdateBase( tc );
+	}, m_params );
+}
+
+void CBaseDemoAction::FireAction()
+{
+	std::visit( [&]( auto &p ) {
+		if constexpr ( requires { p.FireAction( *this ); } ) p.FireAction( *this );
+	}, m_params );
+}
+
+void CBaseDemoAction::SaveKeysToBuffer( int depth, ks::text_writer& buf )
+{
+	std::visit( [&]( auto &p ) {
+		if constexpr ( requires { p.SaveKeysToBuffer( *this, depth, buf ); } ) p.SaveKeysToBuffer( *this, depth, buf );
+		else SaveKeysToBufferBase( depth, buf );
+	}, m_params );
+}
+
+void CBaseDemoAction::OnActionFinished()
+{
+	std::visit( [&]( auto &p ) {
+		if constexpr ( requires { p.OnActionFinished( *this ); } ) p.OnActionFinished( *this );
+		else OnActionFinishedBase();
+	}, m_params );
+}
+
+void CBaseDemoAction::DeleteThis()
+{
+	delete this;
+}

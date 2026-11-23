@@ -52,14 +52,14 @@ static bool TestTextureFormat( D3DFORMAT format, bool bIsRenderTarget,
 										   ( format == ATIFMT_D16 ) || ( format == ATIFMT_D24S8 ) ) )
 	{
 		hr = D3D()->CheckDeviceFormat(
-			g_DisplayAdapter, g_DeviceType, ImageLoader::ImageFormatToD3DFormat( g_DeviceFormat ),
+			g_DisplayAdapter, g_DeviceType, static_cast<D3DFORMAT>(ImageLoader::ImageFormatToD3DFormat( g_DeviceFormat )),
 			D3DUSAGE_DEPTHSTENCIL, D3DRTYPE_TEXTURE, format );
 	}
 	else // general case:
 	{
 		// See if we can do it!
 		hr = D3D()->CheckDeviceFormat( 
-			g_DisplayAdapter, g_DeviceType, ImageLoader::ImageFormatToD3DFormat( g_DeviceFormat ),
+			g_DisplayAdapter, g_DeviceType, static_cast<D3DFORMAT>(ImageLoader::ImageFormatToD3DFormat( g_DeviceFormat )),
 			nUsage, D3DRTYPE_TEXTURE, format );
 	}
 
@@ -247,11 +247,6 @@ D3DFORMAT GetNearestD3DColorFormat( ImageFormat fmt,
 	case IMAGE_FORMAT_D16:
 	case IMAGE_FORMAT_D16_SHADOW:
 	
-		if ( IsOpenGL() )
-		{
-			return D3DFMT_D16;
-		}
-		
 		// Only try ATIFMT_D16 on non-DX10 capable ATI cards (where we use fetch4). On DX10 capable ATI cards we use hardware PCF.
 		if ( g_pHardwareConfigDx8->Caps().m_VendorID == VENDORID_ATI && ( CommandLine()->CheckParm( "-forceatifetch4" ) || !g_pHardwareConfigDx8->Caps().m_bDX10Card ) )
 		{
@@ -330,27 +325,27 @@ void InitializeColorInformation( UINT displayAdapter, D3DDEVTYPE deviceType,
 
 	// Check the depth formats
     HRESULT hr = D3D()->CheckDeviceFormat( 
-		g_DisplayAdapter, g_DeviceType, ImageLoader::ImageFormatToD3DFormat( g_DeviceFormat ),
+		g_DisplayAdapter, g_DeviceType, static_cast<D3DFORMAT>(ImageLoader::ImageFormatToD3DFormat( g_DeviceFormat )),
         D3DUSAGE_DEPTHSTENCIL, D3DRTYPE_SURFACE, D3DFMT_D24S8 );
 	g_bSupportsD24S8 = !FAILED(hr);
 
     hr = D3D()->CheckDeviceFormat( 
-		g_DisplayAdapter, g_DeviceType, ImageLoader::ImageFormatToD3DFormat( g_DeviceFormat ),
+		g_DisplayAdapter, g_DeviceType, static_cast<D3DFORMAT>(ImageLoader::ImageFormatToD3DFormat( g_DeviceFormat )),
         D3DUSAGE_DEPTHSTENCIL, D3DRTYPE_SURFACE, D3DFMT_D24X8 );
 	g_bSupportsD24X8 = !FAILED(hr);
 
     hr = D3D()->CheckDeviceFormat( 
-		g_DisplayAdapter, g_DeviceType, ImageLoader::ImageFormatToD3DFormat( g_DeviceFormat ),
+		g_DisplayAdapter, g_DeviceType, static_cast<D3DFORMAT>(ImageLoader::ImageFormatToD3DFormat( g_DeviceFormat )),
         D3DUSAGE_DEPTHSTENCIL, D3DRTYPE_SURFACE, D3DFMT_D16 );
 	g_bSupportsD16 = !FAILED(hr);
 
 	hr = D3D()->CheckDeviceFormat( 
-		g_DisplayAdapter, g_DeviceType, ImageLoader::ImageFormatToD3DFormat( g_DeviceFormat ),
+		g_DisplayAdapter, g_DeviceType, static_cast<D3DFORMAT>(ImageLoader::ImageFormatToD3DFormat( g_DeviceFormat )),
 		D3DUSAGE_DEPTHSTENCIL, D3DRTYPE_SURFACE, D3DFMT_D24X4S4 );
 	g_bSupportsD24X4S4 = !FAILED(hr);
 
 	hr = D3D()->CheckDeviceFormat( 
-		g_DisplayAdapter, g_DeviceType, ImageLoader::ImageFormatToD3DFormat( g_DeviceFormat ),
+		g_DisplayAdapter, g_DeviceType, static_cast<D3DFORMAT>(ImageLoader::ImageFormatToD3DFormat( g_DeviceFormat )),
 		D3DUSAGE_DEPTHSTENCIL, D3DRTYPE_SURFACE, D3DFMT_D15S1 );
 	g_bSupportsD15S1 = !FAILED(hr);
 }
@@ -383,7 +378,7 @@ bool D3DSupportsDepthTexture(D3DFORMAT format)
 {
 	// See if we can do it!
     HRESULT hr = D3D()->CheckDeviceFormat( 
-		g_DisplayAdapter, g_DeviceType, ImageLoader::ImageFormatToD3DFormat(g_DeviceFormat),
+		g_DisplayAdapter, g_DeviceType, static_cast<D3DFORMAT>(ImageLoader::ImageFormatToD3DFormat(g_DeviceFormat)),
         D3DUSAGE_DEPTHSTENCIL, D3DRTYPE_TEXTURE, format);
 
 	return !FAILED(hr);
@@ -395,8 +390,8 @@ bool D3DSupportsDepthTexture(D3DFORMAT format)
 //-----------------------------------------------------------------------------
 static inline bool IsDepthFormatCompatible( int nAdapter, ImageFormat displayFormat, ImageFormat renderTargetFormat, D3DFORMAT depthFormat )
 {
-	D3DFORMAT d3dDisplayFormat = ImageLoader::ImageFormatToD3DFormat( displayFormat );
-	D3DFORMAT d3dRenderTargetFormat = ImageLoader::ImageFormatToD3DFormat( renderTargetFormat );
+	D3DFORMAT d3dDisplayFormat = static_cast<D3DFORMAT>(ImageLoader::ImageFormatToD3DFormat( displayFormat ));
+	D3DFORMAT d3dRenderTargetFormat = static_cast<D3DFORMAT>(ImageLoader::ImageFormatToD3DFormat( renderTargetFormat ));
 
 	// Verify that the depth format is compatible.
 	HRESULT hr = D3D()->CheckDepthStencilMatch(	nAdapter, DX8_DEVTYPE,
@@ -477,7 +472,7 @@ static inline bool IsFrameBufferFormatValid( UINT displayAdapter, D3DDEVTYPE dev
 ImageFormat FindNearestSupportedBackBufferFormat( UINT displayAdapter, 
 	  D3DDEVTYPE deviceType, ImageFormat displayFormat, ImageFormat backBufferFormat, bool bIsWindowed )
 {
-	D3DFORMAT d3dDisplayFormat = ImageLoader::ImageFormatToD3DFormat( displayFormat );
+	D3DFORMAT d3dDisplayFormat = static_cast<D3DFORMAT>(ImageLoader::ImageFormatToD3DFormat( displayFormat ));
 	switch (backBufferFormat)
 	{
 	case IMAGE_FORMAT_RGBA8888:

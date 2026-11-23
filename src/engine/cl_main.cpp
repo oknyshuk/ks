@@ -5,6 +5,7 @@
 
 
 #include "common.h"
+#include "modelloader.h"
 #include "qlimits.h"
 #include "icliententitylist.h"
 
@@ -53,7 +54,6 @@ import ks.math.mathlib;
 import ks.math.ssemath;
 import ks.math.vector;
 import ks.platform;
-import ks.simd;
 import ks.tier1.bitbuf;
 import ks.tier1.byte_reader;
 import ks.tier1.characterset;
@@ -72,6 +72,7 @@ import ks.tier1.strtools;
 import ks.tier1.timeutils;
 import ks.tier1.uniqueid;
 import std;
+import std.compat;
 #include "checksum_engine.h"
 #include "con_nprint.h"
 #include "r_local.h"
@@ -106,6 +107,7 @@ import std;
 #include "const.h"
 #include "audio/private/snd_sfx.h"
 #include "MapReslistGenerator.h"
+#include "cl_demo.h"
 
 
 extern IVEngineClient *engineClient;
@@ -130,7 +132,7 @@ static ConVar tv_nochat	( "tv_nochat", "0", FCVAR_ARCHIVE | FCVAR_USERINFO, "Don
 // ZOID:  Disabled cl_LocalNetworkBackdoor from the cell optimization code, Dussault is going to fix this later
 static ConVar cl_LocalNetworkBackdoor( "cl_localnetworkbackdoor", "1", 0, "Enable network optimizations for single player games." );
 static ConVar cl_ignorepackets( "cl_ignorepackets", "0", FCVAR_CHEAT, "Force client to ignore packets (for debugging)." );
-static ConVar cl_playback_screenshots( "cl_playback_screenshots", "0", 0, "Allows the client to playback screenshot and jpeg commands in demos." );
+static ConVar cl_playback_screenshots( "cl_playback_screenshots", "0", 0, "Allows the client to playback screenshot commands in demos." );
 
 // Exposing connectivity trouble as a convar so we can display info in the client
 ConVar cl_connection_trouble_info( "cl_connection_trouble_info", "", FCVAR_HIDDEN, "How long until we timeout on our network connection because of connectivity loss (empty if no problem)" );
@@ -150,10 +152,7 @@ int g_nNumActiveELights = 0;
 extern bool g_bClearingClientState;
 
 bool cl_takesnapshot = false;
-bool cl_takejpeg = false;
-
-static int cl_jpegquality = DEFAULT_JPEG_QUALITY;
-static ConVar jpeg_quality( "jpeg_quality", "90", 0, "jpeg screenshot quality." );
+static bool cl_uploadsnapshot = false;
 
 static int	cl_snapshotnum = 0;
 static char cl_snapshotname[MAX_OSPATH];
@@ -1314,7 +1313,7 @@ void CL_TakeScreenshot(const char *name)
 {
 	cl_takesnapshot = true;
 	cl_snapshot_fullpathname[0] = 0;
-	cl_takejpeg = false;
+	cl_uploadsnapshot = false;
 
 	if ( name != nullptr )
 	{
@@ -1369,47 +1368,11 @@ static void devshots_screenshot( const CCommand &args )
 	}
 }
 
-// We'll take a snapshot at the next available opportunity
-void CL_TakeJpeg(const char *name, int quality)
+// rcon asked for a screenshot: take one and upload it once written.
+void CL_TakeRemoteScreenshot()
 {
-	// Don't playback screenshots unless specifically requested.	
-	if ( demoplayer->IsPlayingBack() && !cl_playback_screenshots.GetBool() )
-		return;
-	
-	cl_takesnapshot = true;
-	cl_snapshot_fullpathname[0] = 0;
-	cl_takejpeg = true;
-	cl_jpegquality = clamp( quality, 1, 100 );
-
-	if ( name != nullptr )
-	{
-		V_strncpy( cl_snapshotname, name, sizeof( cl_snapshotname ) );		
-	}
-	else
-	{
-		cl_snapshotname[0] = 0;
-	}
-}
-
-static void jpeg( const CCommand &args );
-static ConCommand jpeg_command( "jpeg", jpeg, "Take a jpeg screenshot:  jpeg <filename> <quality 1-100>." );
-static void jpeg( const CCommand &args )
-{
-	if( args.ArgC() >= 2 )
-	{
-		if ( args.ArgC() == 3 )
-		{
-			CL_TakeJpeg( args[ 1 ], V_atoi( args[2] ) );
-		}
-		else
-		{
-			CL_TakeJpeg( args[ 1 ], jpeg_quality.GetInt() );
-		}
-	}
-	else
-	{
-		CL_TakeJpeg( nullptr, jpeg_quality.GetInt() );
-	}
+	CL_TakeScreenshot( nullptr );
+	cl_uploadsnapshot = true;
 }
 
 static ConVar host_syncfps( "host_syncfps", "0", FCVAR_DEVELOPMENTONLY, "Synchronize real render time to host_framerate if possible." );
@@ -1485,7 +1448,7 @@ void CL_TakeSnapshotAndSwap()
 		}
 
 		char extension[MAX_OSPATH];
-		V_snprintf( extension, sizeof( extension ), "%s.%s", GetPlatformExt(), cl_takejpeg ? "jpg" : "tga" );
+		V_snprintf( extension, sizeof( extension ), "%s.%s", GetPlatformExt(), "tga" );
 
 		// Using a subdir? If so, create it
 		if ( cl_snapshot_subdirname[0] )
@@ -1551,14 +1514,11 @@ void CL_TakeSnapshotAndSwap()
 			cl_snapshot_fullpathname[0] = 0;
 		}
 
-		if ( cl_takejpeg )
+		videomode->TakeSnapshotTGA( filename );
+		if ( cl_uploadsnapshot )
 		{
-			videomode->TakeSnapshotJPEG( filename, cl_jpegquality );
 			g_ServerRemoteAccess.UploadScreenshot( filename );
-		}
-		else
-		{
-			videomode->TakeSnapshotTGA( filename );
+			cl_uploadsnapshot = false;
 		}
 		cl_takesnapshot = false;
 		GetTestScriptMgr()->CheckPoint( "screenshot" );
@@ -1607,7 +1567,7 @@ void CL_TakeSnapshotAndSwap()
 }
 
 static float s_flPreviousHostFramerate = 0;
-void CL_StartMovie( const char *filename, int flags, int nWidth, int nHeight, float flFrameRate, int jpeg_quality )
+void CL_StartMovie( const char *filename, int flags, int nWidth, int nHeight, float flFrameRate )
 {
 
 	// StartMove depends on host_framerate not being 0.
@@ -1617,7 +1577,6 @@ void CL_StartMovie( const char *filename, int flags, int nWidth, int nHeight, fl
 	cl_movieinfo.Reset();
 	V_strncpy( cl_movieinfo.moviename, filename, sizeof( cl_movieinfo.moviename ) );
 	cl_movieinfo.type = flags;
-	cl_movieinfo.jpeg_quality = jpeg_quality;
 
 	SND_MovieStart();
 }
@@ -1658,11 +1617,9 @@ static void startmovie( const CCommand &args )
 		ConMsg( " (default = TGAs + .wav file)\n" );
 		ConMsg( " raw = TGAs + .wav file, same as default\n" );
 		ConMsg( " tga = TGAs\n" );
-		ConMsg( " jpg/jpeg = JPegs\n" );
 		ConMsg( " wav = Write .wav audio file\n" );
-		ConMsg( " jpeg_quality nnn = set jpeq quality to nnn (range 1 to 100), default %d\n", DEFAULT_JPEG_QUALITY );
 		ConMsg( " ]\n" );
-		ConMsg( "e.g.:  startmovie testmovie jpg wav jpeg_qality 75\n" );
+		ConMsg( "e.g.:  startmovie testmovie tga wav\n" );
 		return;
 	}
 
@@ -1673,7 +1630,6 @@ static void startmovie( const CCommand &args )
 	}
 
 	int flags = MovieInfo_t::FMOVIE_TGA | MovieInfo_t::FMOVIE_WAV;
-	int jpeg_quality = DEFAULT_JPEG_QUALITY;
 
 	if ( args.ArgC() > 2 )
 	{
@@ -1688,15 +1644,6 @@ static void startmovie( const CCommand &args )
 			{
 				flags |= MovieInfo_t::FMOVIE_TGA;
 			}
-			if ( !V_stricmp( args[ i ], "jpeg" ) || !V_stricmp( args[ i ], "jpg" ) )
-			{
-				flags &= ~MovieInfo_t::FMOVIE_TGA;
-				flags |= MovieInfo_t::FMOVIE_JPG;
-			}
-			if ( !V_stricmp( args[ i ], "jpeg_quality" ) )
-			{
-				jpeg_quality = clamp( V_atoi( args[ ++i ] ), 1, 100 );
-			}
 			if ( !V_stricmp( args[ i ], "wav" ) )
 			{
 				flags |= MovieInfo_t::FMOVIE_WAV;
@@ -1707,7 +1654,7 @@ static void startmovie( const CCommand &args )
 
 	if ( flags == 0 )
 	{
-		Warning( "Missing or unknown recording types, must specify one of 'raw', 'tga', 'jpg' or 'wav'\n" );
+		Warning( "Missing or unknown recording types, must specify one of 'raw', 'tga' or 'wav'\n" );
 		return;
 	}
 
@@ -1716,7 +1663,7 @@ static void startmovie( const CCommand &args )
 	{
 		flFrameRate = 30.0f;
 	}
-	CL_StartMovie( args[ 1 ], flags, videomode->GetModeWidth(), videomode->GetModeHeight(), flFrameRate, jpeg_quality );
+	CL_StartMovie( args[ 1 ], flags, videomode->GetModeWidth(), videomode->GetModeHeight(), flFrameRate );
 	ConMsg( "Started recording movie, frames will record after console is cleared...\n" );
 }
 
@@ -2530,7 +2477,7 @@ void CL_GetStartupImage( char *pOutBuffer, int nOutBufferSize )
 {
 	// CStrike15 uses a specific startup image instead of the random image.
 	// CSGO always uses a widescreen format image, regardless of the screen resolution,
-	// to match how the Scaleform background is drawn.  CVideoMode_Common::DrawStartupGraphic
+	// to match how the Scaleform background is drawn.  IVideoMode::DrawStartupGraphic
 	// takes care of repositioning and scaling this image to match the method
 	// used in Scaleform.
 	V_strncpy( pOutBuffer, "console/background01_widescreen", nOutBufferSize );
@@ -3088,8 +3035,8 @@ void CL_HookClientStringTables()
 	for ( int i =0; i<numTables; i++)
 	{
 		// iterate through server tables
-		CNetworkStringTable *pTable = 
-			(CNetworkStringTable*)GetBaseLocalClient().m_StringTableContainer->GetTable( i );
+		INetworkStringTable *pTable = 
+			GetBaseLocalClient().m_StringTableContainer->GetTable( i );
 
 		if ( !pTable )
 			continue;
@@ -3108,8 +3055,8 @@ void CL_InstallAndInvokeClientStringTableCallbacks()
 	for ( int i =0; i<numTables; i++)
 	{
 		// iterate through server tables
-		CNetworkStringTable *pTable = 
-			(CNetworkStringTable*)GetBaseLocalClient().m_StringTableContainer->GetTable( i );
+		INetworkStringTable *pTable = 
+			GetBaseLocalClient().m_StringTableContainer->GetTable( i );
 
 		if ( !pTable )
 			continue;

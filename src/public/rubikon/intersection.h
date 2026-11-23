@@ -4,7 +4,6 @@
 
 import ks.core.types;
 import ks.platform;
-import ks.simd;
 import std;
 
 static const uint32 INTERSECTION_ENTITY_ID_NONE = 0xFFFFFFFF;

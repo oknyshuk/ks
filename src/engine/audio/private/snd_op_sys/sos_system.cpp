@@ -2,6 +2,7 @@
 // Copyright (c) Valve Corporation
 
 import std;
+import std.compat;
 
 
 import ks.core.color;
@@ -10,7 +11,6 @@ import ks.core.logging;
 import ks.core.memalloc;
 import ks.core.vprof;
 import ks.platform;
-import ks.simd;
 import ks.tier1.checksum_crc;
 import ks.tier1.convar;
 import ks.tier1.iconvar;
@@ -112,7 +112,7 @@ int CSosOperatorStack::FindOperatorViaOffset( std::size_t nOffset )
 		CSosOperator *pOp = m_vStack[i];
 		if ( pOp )
 		{
-			memOffset += SosOps::GetSize( pOp );
+			memOffset += pOp->GetSize();
 			if( memOffset > nOffset )
 			{
 				break;
@@ -134,7 +134,7 @@ CSosOperator *CSosOperatorStack::FindOperator( const char *pName, void **pStruct
 		CSosOperator *pOp = m_vStack[i];
 		if ( pOp )
 		{
-			memOffset += SosOps::GetSize( pOp );
+			memOffset += pOp->GetSize();
 			char *pStructMem = ((char *)m_pMemPool) + memOffset;
 			*pStructHandle = (void *)pStructMem;
 		}
@@ -173,7 +173,7 @@ int CSosOperatorStack::GetOperatorOffset( int nIndex )
 		CSosOperator *pOp = m_vStack[i];
 		if ( pOp )
 		{
-			memOffset += SosOps::GetSize( pOp );
+			memOffset += pOp->GetSize();
 		}
 	}
 	return memOffset;
@@ -202,8 +202,8 @@ void CSosOperatorStack::Init( )
 		char *pCharMem = ((char *)m_pMemPool) + TotalSize;
 
 		m_vStack[i]->ResolveInputValues( (void *)pCharMem, m_pMemPool );
-		SosOps::StackInit( m_vStack[i], (void *)pCharMem, this, i );
-		TotalSize += SosOps::GetSize( m_vStack[i] );
+		m_vStack[i]->StackInit( (void *)pCharMem, this, i );
+		TotalSize += m_vStack[i]->GetSize();
 	}
 
 
@@ -223,8 +223,8 @@ void CSosOperatorStack::Shutdown( )
 		char *pCharMem = ((char *)m_pMemPool) + TotalSize;
 
 		m_vStack[i]->ResolveInputValues( (void *)pCharMem, m_pMemPool );
-		SosOps::StackShutdown( m_vStack[i], (void *)pCharMem, this, i );
-		TotalSize += SosOps::GetSize( m_vStack[i] );
+		m_vStack[i]->StackShutdown( (void *)pCharMem, this, i );
+		TotalSize += m_vStack[i]->GetSize();
 	}
 }
 
@@ -278,22 +278,22 @@ void CSosOperatorStack::Execute( channel_t *pChannel, CScratchPad *pScratchPad )
 		if( pStructMem->m_flExecute[0] > 0.0 && !( pStructMem->m_bExecuteOnce && pStructMem->m_bHasExecuted ) )
 		{
 			m_pCurrentOperatorName = m_vOperatorNames[ i ];
-			SosOps::Execute( m_vStack[i], (void *)pCharMem, pChannel, pScratchPad, this, i );
+			m_vStack[i]->Execute( (void *)pCharMem, pChannel, pScratchPad, this, i );
 			pStructMem->m_bHasExecuted = true;
 
 			if( ShouldPrintOperatorUpdates( ) )
 			{
-				SosOps::Print( m_vStack[i], (void *)pCharMem, this, i, 0 );
+				m_vStack[i]->Print( (void *)pCharMem, this, i, 0 );
 			}
 			// diagnostics
 	
 		}
 		else if( ShouldPrintOperatorUpdates( ) )
 		{
-			SosOps::Print( m_vStack[i], (void *)pCharMem, this, i, 1 );
+			m_vStack[i]->Print( (void *)pCharMem, this, i, 1 );
 		}
 
-		TotalSize += SosOps::GetSize( m_vStack[i] );
+		TotalSize += m_vStack[i]->GetSize();
 	}
 
 }
@@ -334,13 +334,13 @@ void CSosOperatorStack::ExecuteIterator( channel_t *pChannel, CScratchPad *pScra
 			if( pStructMem->m_flExecute[0] > 0.0 && !( pStructMem->m_bExecuteOnce && pStructMem->m_bHasExecuted ) )
 			{
 				m_pCurrentOperatorName = m_vOperatorNames[ i ];
-				SosOps::Execute( m_vStack[i], (void *)pCharMem, pChannel, pScratchPad, this, i );
+				m_vStack[i]->Execute( (void *)pCharMem, pChannel, pScratchPad, this, i );
 				pStructMem->m_bHasExecuted = true;
 
 				// diagnostics
 				if ( ShouldPrintOperatorUpdates( ) )
 				{
-					SosOps::Print( m_vStack[i], (void *)pCharMem, this, i, 0 );
+					m_vStack[i]->Print( (void *)pCharMem, this, i, 0 );
 				}
 			}
 			else if( ShouldPrintOperatorUpdates( ) )
@@ -349,7 +349,7 @@ void CSosOperatorStack::ExecuteIterator( channel_t *pChannel, CScratchPad *pScra
 				if( pFilterString && pFilterString[0] && 
 					V_stristr( g_pSoundEmitterSystem->GetSoundNameForHash( GetScriptHash() ), pFilterString ) )
 				{
-					SosOps::Print( m_vStack[i], (void *)pCharMem, this, i, 1 );
+					m_vStack[i]->Print( (void *)pCharMem, this, i, 1 );
 				}
 			}
 			if( pCharMem == pStopMemBlock )
@@ -357,7 +357,7 @@ void CSosOperatorStack::ExecuteIterator( channel_t *pChannel, CScratchPad *pScra
 				return;
 			}
 		}
-		TotalSize += SosOps::GetSize( m_vStack[i] );
+		TotalSize += m_vStack[i]->GetSize();
 	}
 }
 
@@ -383,7 +383,7 @@ void CSosOperatorStack::Copy( CSosOperatorStack *pSrcStack, std::size_t nMemOffs
 		AddToTail( pOperator, pName );
 		pOperator->OffsetConnections( (char *)m_pMemPool + nMemOffset + nTotalOffset, nMemOffset );
 
-		nTotalOffset += SosOps::GetSize( pOperator ); 
+		nTotalOffset += pOperator->GetSize(); 
 	}
 }
 
@@ -397,8 +397,8 @@ void CSosOperatorStack::Print( int nLevel )
 	std::size_t TotalSize = 0;
 	for ( int i = 0 ; i < std::ssize( m_vStack ); i++ )
 	{
-		SosOps::Print( m_vStack[i], (void *)((char *)m_pMemPool + TotalSize), this, i, nLevel );
-		TotalSize += SosOps::GetSize( m_vStack[i] );
+		m_vStack[i]->Print( (void *)((char *)m_pMemPool + TotalSize), this, i, nLevel );
+		TotalSize += m_vStack[i]->GetSize();
 	}
 }
 
@@ -455,7 +455,7 @@ void CSosOperatorStack::ParseKV( KeyValues *pOperatorsKV )
 						void *pStructMem;
 						CSosOperator *pNewOp = FindOperator( pOpName, &pStructMem );
 						// only overwriting
-						SosOps::ParseKV( pNewOp, this, pStructMem, pOperator );
+						pNewOp->ParseKV( this, pStructMem, pOperator );
 					}
 				}
 				else if( !( bNewStackOp && i == SND_SOS_MEMORY_ALLOCATION_PASS ) ) // do nothing if override of new op on first memory accumulating pass
@@ -492,11 +492,11 @@ void CSosOperatorStack::ParseKV( KeyValues *pOperatorsKV )
 								// new operator
 								m_pCurrentOperatorName = pOpName;
 								pNewOp->SetBaseDefaults( (void *)(((char *)m_pMemPool) + TotalSize) );
-								SosOps::SetDefaults( pNewOp, (void *)(((char *)m_pMemPool) + TotalSize) );
-								SosOps::ParseKV( pNewOp, this, (void *)(((char *)m_pMemPool) + TotalSize), pOperator );
+								pNewOp->SetDefaults( (void *)(((char *)m_pMemPool) + TotalSize) );
+								pNewOp->ParseKV( this, (void *)(((char *)m_pMemPool) + TotalSize), pOperator );
 								AddToTail( pNewOp, pOperator->GetName() );
 							}
-							TotalSize += SosOps::GetSize( pNewOp );
+							TotalSize += pNewOp->GetSize();
 						}
 					}
 				}

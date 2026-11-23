@@ -56,7 +56,7 @@ static void mm_debugprint( const CCommand &args )
 {
 	if ( IMatchSession *pIMatchSession = g_pMMF->GetMatchSession() )
 	{
-		( ( IMatchSessionInternal * ) pIMatchSession )->DebugPrint();
+		pIMatchSession->DebugPrint();
 	}
 	else
 	{

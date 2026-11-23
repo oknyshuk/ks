@@ -2,8 +2,6 @@
 // Copyright (c) 1996-2007 Valve Corporation
 
 module;
-#include <math.h>
-#include <time.h>
 #include "eiface.h"
 #include "networkvar.h"
 #include "reflect.h"
@@ -11,9 +9,6 @@ module;
 #include "studio.h"
 #include "vphysics_interface.h"
 #include "baseentity.h"
-#include "entity_dispatch.h"
-#include "entity_dispatch_list.h"
-#include "entity_kinds_dump.h"
 #include "reflect_datamap.h"
 #include "util.h"
 #include "igameevents.h"
@@ -27,35 +22,57 @@ module;
 module ks.server;
 
 import std;
+import std.compat;
 import ks.core.basetypes;
 import ks.core.dbg;
 import ks.math.compressed_vector;
 import ks.math.ssemath;
 import ks.math.vector;
 import ks.platform;
-import ks.simd;
 import ks.tier1.convar;
 import ks.tier1.interfaces;
 import ks.tier1.reflect_wirevar;
 import ks.tier1.strtools;
 import ks.tier1.vector_ops;
-import :fish;
-import :vscript;
-import :sharedvar;
-import :baseentity;
+import :shared_defs;
+import :game_system;
+import :entity_handle;
+import :entity_io;
+import :physics;
+import :animating;
+import :flex;
+import :combat_character;
+import :breakable;
+import :brush;
+import :env;
+import :effects;
+import :tempent;
+import :logic;
 import :player;
-import :entity_dispatch;
-import :entity_kind;
-import :nav_4;
-import :entity_2;
+import :gamerules;
+import :nav;
+import :vscript_glue;
+import :weapon_info;
+import :entity_list;
+import :props;
+import :triggers;
+import :entity;
+import :sharedvar;
+import :sound;
+import :reflect_fields;
+import :phys_objects;
 import ks.game.shareddefs;
 import :cstrike15.bot.bot;
-import :entityutil;
+import :functors;
 import ks.game.gamemovement;
 import ks.game.mapentities_shared;
 import ks.core.vprof;
 import :cstrike15.bot.cs_bot;
-import :cstrike15.cs_player;
+import :cstrike15.weapons;
+import :cstrike15.gamerules;
+import :cstrike15.nav;
+import :cstrike15.player;
+import :cstrike15.stats;
 import ks.core.threadtools;
 import ks.game.tempentity;
 import ks.math.mathlib;
@@ -64,6 +81,9 @@ import ks.tier1.registry;
 import ks.core.random;
 import ks.tier1.iconvar;
 import ks.game.triggers_shared;
+import :envmicrophone_ents;
+import :entity_kinds;
+import :gamesystem_kinds;
 
 class CBaseEntity;
 class CBaseFilter;
@@ -152,7 +172,7 @@ void CEnvMicrophone::Activate_Impl(void)
 	// Get a handle to my filter entity if there is one
 	if (m_iszListenFilter != NULL_STRING)
 	{
-		m_hListenFilter = dynamic_cast<CBaseFilter *>(gEntList.FindEntityByName( nullptr, m_iszListenFilter ));
+		m_hListenFilter = entity_cast<CBaseFilter>(gEntList.FindEntityByName( nullptr, m_iszListenFilter ));
 	}
 
 	if (m_target != NULL_STRING)
@@ -705,7 +725,7 @@ void CTempEntTester::Think_Impl( void )
 		return;
 	}
 
-	m_pCurrent->Test( GetLocalOrigin(), GetLocalAngles() );
+	m_pCurrent->TestDispatch( GetLocalOrigin(), GetLocalAngles() );
 	SetNextThink( gpGlobals->curtime + TEMPENT_TEST_GAP );
 
 	// Time to destroy?
@@ -794,7 +814,7 @@ void CEventLog::FireGameEvent( IGameEvent *event )
 	PrintEvent ( event );
 }
 
-bool CEventLog::PrintEvent( IGameEvent *event )
+bool CEventLog::PrintEvent_Impl( IGameEvent *event )
 {
 	const char * name = event->GetName();
 
@@ -986,7 +1006,7 @@ bool CEventLog::PrintOtherEvent( IGameEvent *event )
 	return false;
 }
 
-bool CEventLog::Init()
+bool CEventLog::Init_Impl()
 {
 	ListenForGameEvent( "player_changename" );
 	ListenForGameEvent( "player_activate" );
@@ -1294,16 +1314,6 @@ using namespace ::ks::reflect;
 //-----------------------------------------------------------------------------
 // Purpose: Spark shower, created by the explosion entity.
 //-----------------------------------------------------------------------------
-class CShower : public CPointEntity
-{
-public:
-	DECLARE_CLASS( CShower, CPointEntity );
-
-	void Spawn_Impl( void );
-	void Think_Impl( void );
-	void Touch_Impl( CBaseEntity *pOther );
-	int ObjectCaps_Impl( void ) { return FCAP_DONT_SAVE; }
-};
 
 LINK_ENTITY_TO_CLASS( spark_shower, CShower );
 
@@ -1360,45 +1370,6 @@ void CShower::Touch_Impl( CBaseEntity *pOther )
 	SetAbsVelocity( vecNewVelocity );
 }
 
-class CEnvExplosion : public CPointEntity
-{
-public:
-	DECLARE_CLASS( CEnvExplosion, CPointEntity );
-
-	CEnvExplosion( void )
-	{
-		// Default to invalid.
-		m_sFireballSprite = -1;
-	};
-
-	void Precache_Impl( void );
-	void Spawn_Impl( );
-	void Smoke ( void );
-	void SetCustomDamageType( int iType ) { m_iCustomDamageType = iType; }
-	using BaseClass::KeyValue_Impl;
-	bool KeyValue_Impl( const char *szKeyName, const char *szValue );
-
-	int DrawDebugTextOverlays_Impl(void);
-
-	// Input handlers
-	[[= ks::reflect::Input{ .name = "Explode", .type = FIELD_VOID } ]] void InputExplode( inputdata_t &inputdata );
-
-	DECLARE_DATADESC();
-
-	[[= ks::reflect::Key{ .name = "iMagnitude" } ]] int m_iMagnitude;// how large is the fireball? how much damage?
-	[[= ks::reflect::Key{ .name = "iRadiusOverride" } ]] int m_iRadiusOverride;// For use when m_iMagnitude results in larger radius than designer desires.
-	int m_spriteScale; // what's the exact fireball sprite scale? 
-	[[= ks::reflect::Key{ .name = "DamageForce" } ]] float m_flDamageForce;	// How much damage force should we use?
-	string_t m_iszFireballSprite;
-	short m_sFireballSprite;
-	EHANDLE m_hInflictor;
-	int m_iCustomDamageType;
-
-	// passed along to the RadiusDamage call
-	[[= ks::reflect::Key{ .name = "ignoredClass" } ]] int m_iClassIgnore;
-	[[= ks::reflect::Key{ .name = "ignoredEntity" } ]] EHANDLE m_hEntityIgnore;
-
-};
 
 LINK_ENTITY_TO_CLASS( env_explosion, CEnvExplosion );
 
@@ -1763,7 +1734,7 @@ IMPLEMENT_REFLECT_DATAMAP( CBaseFilter )
 
 //-----------------------------------------------------------------------------
 
-bool CBaseFilter::PassesFilterImpl( CBaseEntity *pCaller, CBaseEntity *pEntity )
+bool CBaseFilter::PassesFilterImpl_Impl( CBaseEntity *pCaller, CBaseEntity *pEntity )
 {
 	return true;
 }
@@ -1780,7 +1751,7 @@ bool CBaseFilter::PassesDamageFilter_Impl(const CTakeDamageInfo &info)
 	return (m_bNegated) ? !baseResult : baseResult;
 }
 
-bool CBaseFilter::PassesDamageFilterImpl( const CTakeDamageInfo &info )
+bool CBaseFilter::PassesDamageFilterImpl_Impl( const CTakeDamageInfo &info )
 {
 	return PassesFilterImpl( nullptr, info.GetAttacker() );
 }
@@ -1806,27 +1777,7 @@ void CBaseFilter::InputTestActivator( inputdata_t &inputdata )
 //
 //   Allows one to filter through mutiple filters
 // ###################################################################
-static constexpr auto MAX_FILTERS = 10;
-enum filter_t
-{
-	FILTER_AND,
-	FILTER_OR,
-};
 
-class CFilterMultiple : public CBaseFilter
-{
-	DECLARE_CLASS( CFilterMultiple, CBaseFilter );
-	DECLARE_DATADESC();
-
-	[[= ks::reflect::Key{ .name = "FilterType" } ]] filter_t	m_nFilterType;
-	[[= ks::reflect::Key{ .name = "Filter10", .index = 9 } ]] [[= ks::reflect::Key{ .name = "Filter09", .index = 8 } ]] [[= ks::reflect::Key{ .name = "Filter08", .index = 7 } ]] [[= ks::reflect::Key{ .name = "Filter07", .index = 6 } ]] [[= ks::reflect::Key{ .name = "Filter06", .index = 5 } ]] [[= ks::reflect::Key{ .name = "Filter05", .index = 4 } ]] [[= ks::reflect::Key{ .name = "Filter04", .index = 3 } ]] [[= ks::reflect::Key{ .name = "Filter03", .index = 2 } ]] [[= ks::reflect::Key{ .name = "Filter02", .index = 1 } ]] [[= ks::reflect::Key{ .name = "Filter01", .index = 0 } ]] string_t	m_iFilterName[MAX_FILTERS];
-	EHANDLE		m_hFilter[MAX_FILTERS];
-
-	bool PassesFilterImpl( CBaseEntity *pCaller, CBaseEntity *pEntity );
-	bool PassesDamageFilterImpl(const CTakeDamageInfo &info);
-	public: void Activate_Impl(void);
-	private:
-};
 
 LINK_ENTITY_TO_CLASS(filter_multi, CFilterMultiple);
 
@@ -1848,7 +1799,7 @@ void CFilterMultiple::Activate_Impl( void )
 		if ( m_iFilterName[i] != NULL_STRING )
 		{
 			CBaseEntity *pEntity = gEntList.FindEntityByName( nullptr, m_iFilterName[i] );
-			CBaseFilter *pFilter = dynamic_cast<CBaseFilter *>(pEntity);
+			CBaseFilter *pFilter = entity_cast<CBaseFilter>(pEntity);
 			if ( pFilter == nullptr )
 			{
 				Warning("filter_multi: Tried to add entity (%s) which is not a filter entity!\n", STRING( m_iFilterName[i] ) );
@@ -1866,7 +1817,7 @@ void CFilterMultiple::Activate_Impl( void )
 // Purpose: Returns true if the entity passes our filter, false if not.
 // Input  : pEntity - Entity to test.
 //-----------------------------------------------------------------------------
-bool CFilterMultiple::PassesFilterImpl( CBaseEntity *pCaller, CBaseEntity *pEntity )
+bool CFilterMultiple::PassesFilterImpl_Impl( CBaseEntity *pCaller, CBaseEntity *pEntity )
 {
 	// Test against each filter
 	if (m_nFilterType == FILTER_AND)
@@ -1905,7 +1856,7 @@ bool CFilterMultiple::PassesFilterImpl( CBaseEntity *pCaller, CBaseEntity *pEnti
 // Purpose: Returns true if the entity passes our filter, false if not.
 // Input  : pEntity - Entity to test.
 //-----------------------------------------------------------------------------
-bool CFilterMultiple::PassesDamageFilterImpl(const CTakeDamageInfo &info)
+bool CFilterMultiple::PassesDamageFilterImpl_Impl(const CTakeDamageInfo &info)
 {
 	// Test against each filter
 	if (m_nFilterType == FILTER_AND)
@@ -1943,27 +1894,6 @@ bool CFilterMultiple::PassesDamageFilterImpl(const CTakeDamageInfo &info)
 // ###################################################################
 //	> FilterName
 // ###################################################################
-class CFilterName : public CBaseFilter
-{
-	DECLARE_CLASS( CFilterName, CBaseFilter );
-	DECLARE_DATADESC();
-
-public:
-	[[= ks::reflect::Key{ .name = "filtername" } ]] string_t m_iFilterName;
-
-	bool PassesFilterImpl( CBaseEntity *pCaller, CBaseEntity *pEntity )
-	{
-		// special check for !player as GetEntityName for player won't return "!player" as a name
-		if (FStrEq(STRING(m_iFilterName), "!player"))
-		{
-			return pEntity->IsPlayer();
-		}
-		else
-		{
-			return pEntity->NameMatches( STRING(m_iFilterName) );
-		}
-	}
-};
 
 LINK_ENTITY_TO_CLASS( filter_activator_name, CFilterName );
 
@@ -1972,20 +1902,6 @@ IMPLEMENT_REFLECT_DATAMAP( CFilterName )
 // ###################################################################
 //	> FilterModel
 // ###################################################################
-class CFilterModel : public CBaseFilter
-{
-	DECLARE_CLASS( CFilterModel, CBaseFilter );
-	DECLARE_DATADESC();
-
-public:
-	[[= ks::reflect::Key{ .name = "model" } ]] string_t m_iFilterModel;
-
-	bool PassesFilterImpl( CBaseEntity *pCaller, CBaseEntity *pEntity )
-	{
-		return ( FStrEq( STRING( m_iFilterModel ), STRING( pEntity->GetModelName() ) ) );
-
-	}
-};
 
 LINK_ENTITY_TO_CLASS( filter_activator_model, CFilterModel );
 
@@ -1994,20 +1910,6 @@ IMPLEMENT_REFLECT_DATAMAP( CFilterModel )
 // ###################################################################
 //	> FilterContext
 // ###################################################################
-class CFilterContext : public CBaseFilter
-{
-	DECLARE_CLASS( CFilterContext, CBaseFilter );
-	DECLARE_DATADESC();
-
-public:
-	[[= ks::reflect::Key{ .name = "ResponseContext" } ]] string_t m_iFilterContext;
-
-	bool PassesFilterImpl( CBaseEntity *pCaller, CBaseEntity *pEntity )
-	{
-		int i = pEntity->FindContextByName( STRING( m_iFilterContext ) );
-		return ( ( i != -1 && std::atoi( pEntity->GetContextValue( i ) ) > 0 ) );
-	}
-};
 
 LINK_ENTITY_TO_CLASS( filter_activator_context, CFilterContext );
 
@@ -2016,19 +1918,6 @@ IMPLEMENT_REFLECT_DATAMAP( CFilterContext )
 // ###################################################################
 //	> FilterClass
 // ###################################################################
-class CFilterClass : public CBaseFilter
-{
-	DECLARE_CLASS( CFilterClass, CBaseFilter );
-	DECLARE_DATADESC();
-
-public:
-	[[= ks::reflect::Key{ .name = "filterclass" } ]] string_t m_iFilterClass;
-
-	bool PassesFilterImpl( CBaseEntity *pCaller, CBaseEntity *pEntity )
-	{
-		return pEntity->ClassMatches( STRING(m_iFilterClass) );
-	}
-};
 
 LINK_ENTITY_TO_CLASS( filter_activator_class, CFilterClass );
 
@@ -2037,19 +1926,6 @@ IMPLEMENT_REFLECT_DATAMAP( CFilterClass )
 // ###################################################################
 //	> FilterTeam
 // ###################################################################
-class FilterTeam : public CBaseFilter
-{
-	DECLARE_CLASS( FilterTeam, CBaseFilter );
-	DECLARE_DATADESC();
-
-public:
-	[[= ks::reflect::Key{ .name = "filterteam" } ]] int		m_iFilterTeam;
-
-	bool PassesFilterImpl( CBaseEntity *pCaller, CBaseEntity *pEntity )
-	{
-	 	return ( pEntity != nullptr && pEntity->GetTeamNumber() == m_iFilterTeam );
-	}
-};
 
 LINK_ENTITY_TO_CLASS( filter_activator_team, FilterTeam );
 
@@ -2058,22 +1934,6 @@ IMPLEMENT_REFLECT_DATAMAP( FilterTeam )
 // ###################################################################
 //	> FilterMassGreater
 // ###################################################################
-class CFilterMassGreater : public CBaseFilter
-{
-	DECLARE_CLASS( CFilterMassGreater, CBaseFilter );
-	DECLARE_DATADESC();
-
-public:
-	[[= ks::reflect::Key{ .name = "filtermass" } ]] float m_fFilterMass;
-
-	bool PassesFilterImpl( CBaseEntity *pCaller, CBaseEntity *pEntity )
-	{
-		if ( pEntity->VPhysicsGetObject() == nullptr )
-			return false;
-
-		return ( pEntity->VPhysicsGetObject()->GetMass() > m_fFilterMass );
-	}
-};
 
 LINK_ENTITY_TO_CLASS( filter_activator_mass_greater, CFilterMassGreater );
 
@@ -2082,26 +1942,6 @@ IMPLEMENT_REFLECT_DATAMAP( CFilterMassGreater )
 // ###################################################################
 //	> FilterDamageType
 // ###################################################################
-class FilterDamageType : public CBaseFilter
-{
-	DECLARE_CLASS( FilterDamageType, CBaseFilter );
-	DECLARE_DATADESC();
-
-protected:
-
-	bool PassesFilterImpl(CBaseEntity *pCaller, CBaseEntity *pEntity )
-	{
-		ASSERT( false );
-	 	return true;
-	}
-
-	bool PassesDamageFilterImpl(const CTakeDamageInfo &info)
-	{
-	 	return (info.GetDamageType() & ~DMG_DIRECT) == m_iDamageType;
-	}
-
-	[[= ks::reflect::Key{ .name = "damagetype" } ]] int m_iDamageType;
-};
 
 LINK_ENTITY_TO_CLASS( filter_damage_type, FilterDamageType );
 
@@ -2113,36 +1953,11 @@ IMPLEMENT_REFLECT_DATAMAP( FilterDamageType )
 
 static constexpr auto SF_FILTER_ENEMY_NO_LOSE_AQUIRED = (1<<0);
 
-class CFilterEnemy : public CBaseFilter
-{
-	DECLARE_CLASS( CFilterEnemy, CBaseFilter );
-		// NOT SAVED	
-		// m_iszPlayerName
-	DECLARE_DATADESC();
-
-public:
-
-	virtual bool PassesFilterImpl( CBaseEntity *pCaller, CBaseEntity *pEntity );
-	virtual bool PassesDamageFilterImpl( const CTakeDamageInfo &info );
-
-private:
-
-	bool	PassesNameFilter( CBaseEntity *pCaller );
-	bool	PassesProximityFilter( CBaseEntity *pCaller, CBaseEntity *pEnemy );
-	bool	PassesMobbedFilter( CBaseEntity *pCaller, CBaseEntity *pEnemy );
-
-	[[= ks::reflect::Key{ .name = "filtername" } ]] string_t	m_iszEnemyName;				// Name or classname
-	[[= ks::reflect::Key{ .name = "filter_radius" } ]] float		m_flRadius;					// Radius (enemies are acquired at this range)
-	[[= ks::reflect::Key{ .name = "filter_outer_radius" } ]] float		m_flOuterRadius;			// Outer radius (enemies are LOST at this range)
-	[[= ks::reflect::Key{ .name = "filter_max_per_enemy" } ]] int			m_nMaxSquadmatesPerEnemy;	// Maximum number of squadmates who may share the same enemy
-	string_t	m_iszPlayerName;			// "!player"
-
-};
 
 //-----------------------------------------------------------------------------
 // Purpose: 
 //-----------------------------------------------------------------------------
-bool CFilterEnemy::PassesFilterImpl( CBaseEntity *pCaller, CBaseEntity *pEntity )
+bool CFilterEnemy::PassesFilterImpl_Impl( CBaseEntity *pCaller, CBaseEntity *pEntity )
 {
 	if ( pCaller == nullptr || pEntity == nullptr )
 		return false;
@@ -2173,7 +1988,7 @@ bool CFilterEnemy::PassesFilterImpl( CBaseEntity *pCaller, CBaseEntity *pEntity 
 //-----------------------------------------------------------------------------
 // Purpose: 
 //-----------------------------------------------------------------------------
-bool CFilterEnemy::PassesDamageFilterImpl( const CTakeDamageInfo &info )
+bool CFilterEnemy::PassesDamageFilterImpl_Impl( const CTakeDamageInfo &info )
 {
 	// NOTE: This function has no meaning to this implementation of the filter class!
 	contract_assert( 0 );
@@ -2360,134 +2175,14 @@ ConVar fire_dmgbase( side_registry(), "fire_dmgbase", "1" );
 ConVar fire_growthrate( side_registry(), "fire_growthrate", "1.0" );
 ConVar fire_dmginterval( side_registry(), "fire_dmginterval", "1.0" );
 
-class CFire : public CBaseEntity
-{
-public:
-	DECLARE_CLASS( CFire, CBaseEntity );
-	
-	int DrawDebugTextOverlays_Impl(void);
 
-	CFire( void );
-	
-	void UpdateOnRemove_Impl( void );
-
-	void	Precache_Impl( void );
-	void	Init( const Vector &position, float scale, float attackTime, float fuel, int flags, int fireType );
-	bool	GoOut();
-	
-	void	BurnThink();
-	void	GoOutThink();
-	void	GoOutInSeconds( float seconds );
-
-	void	SetOwner( CBaseEntity *hOwner ) { m_hOwner = hOwner; }
-	
-	void	Scale( float end, float time );
-	void	AddHeat( float heat, bool selfHeat = false );
-	int		OnTakeDamage_Impl( const CTakeDamageInfo &info );
-
-	bool	IsBurning( void ) const;
-
-	bool	GetFireDimensions( Vector *pFireMins, Vector *pFireMaxs );
-	
-	void	Extinguish( float heat );
-	void	DestroyEffect();
-
-	virtual	void Update( float simTime );
-
-	void	Spawn_Impl( void );
-	void	Activate_Impl( void );
-	void	StartFire( void );
-	void	Start();
-	void	SetToOutSize()
-	{
-		UTIL_SetSize( this, Vector(-8,-8,0), Vector(8,8,8) );
-	}
-
-	float	GetHeatLevel()	{ return m_flHeatLevel; }
-
-	int UpdateTransmitState_Impl();
-
-	void DrawDebugGeometryOverlays_Impl(void) 
-	{
-		if (m_debugOverlays & OVERLAY_BBOX_BIT) 
-		{	
-			if ( m_lastDamage > gpGlobals->curtime && m_flHeatAbsorb > 0 )
-			{
-				NDebugOverlay::EntityBounds(this, 88, 255, 128, 0 ,0);
-				char tempstr[512];
-				V_snprintf( tempstr, sizeof(tempstr), "Heat: %.1f", m_flHeatAbsorb );
-				EntityText(1,tempstr, 0);
-			}
-			else if ( !IsBurning() )
-			{
-				NDebugOverlay::EntityBounds(this, 88, 88, 128, 0 ,0);
-			}
-
-			if ( IsBurning() )
-			{
-				Vector mins, maxs;
-				if ( GetFireDimensions( &mins, &maxs ) )
-				{
-					NDebugOverlay::Box(GetAbsOrigin(), mins, maxs, 128, 0, 0, 10, 0);
-				}
-			}
-
-		}
-		BaseClass::DrawDebugGeometryOverlays_Impl();
-	}
-
-	void Disable();
-
-	//Inputs
-	[[= ks::reflect::Input{ .name = "StartFire", .type = FIELD_VOID } ]] void	InputStartFire( inputdata_t &inputdata );
-	[[= ks::reflect::Input{ .name = "Extinguish", .type = FIELD_FLOAT } ]] void	InputExtinguish( inputdata_t &inputdata );
-	[[= ks::reflect::Input{ .name = "ExtinguishTemporary", .type = FIELD_FLOAT } ]] void	InputExtinguishTemporary( inputdata_t &inputdata );
-	[[= ks::reflect::Input{ .name = "Enable", .type = FIELD_VOID } ]] void	InputEnable( inputdata_t &inputdata );
-	[[= ks::reflect::Input{ .name = "Disable", .type = FIELD_VOID } ]] void	InputDisable( inputdata_t &inputdata );
-
-protected:
-	
-	void	Spread( void );
-	void	SpawnEffect( fireType_e type, float scale );
-
-	CHandle<CBaseFire>	m_hEffect;
-	EHANDLE		m_hOwner;
-	
-	[[= ks::reflect::Key{ .name = "firetype" } ]] int		m_nFireType;
-
-	float	m_flFuel;
-	float	m_flDamageTime;
-	float	m_lastDamage;
-	[[= ks::reflect::Key{ .name = "firesize" } ]] float	m_flFireSize;	// size of the fire in world units
-	float	m_flLastNavUpdateTime;	// last time we told the nav mesh about ourselves
-
-	[[= ks::reflect::Key{ .name = "ignitionpoint" } ]] float	m_flHeatLevel;	// Used as a "health" for the fire.  > 0 means the fire is burning
-	float	m_flHeatAbsorb;	// This much heat must be "absorbed" before it gets transferred to the flame size
-	[[= ks::reflect::Key{ .name = "damagescale" } ]] float	m_flDamageScale;
-
-	float	m_flMaxHeat;
-	float	m_flLastHeatLevel;
-
-	//NOTENOTE: Lifetime is an expression of the sum total of these amounts plus the global time when started
-	[[= ks::reflect::Key{ .name = "fireattack" } ]] float	m_flAttackTime;	//Amount of time to scale up
-
-	bool	m_bEnabled;
-	[[= ks::reflect::Key{ .name = "StartDisabled" } ]] bool	m_bStartDisabled;
-	bool	m_bDidActivate;
-
-	[[= ks::reflect::Key{ .name = "OnIgnited" } ]] COutputEvent	m_OnIgnited;
-	[[= ks::reflect::Key{ .name = "OnExtinguished" } ]] COutputEvent	m_OnExtinguished;
-
-	DECLARE_DATADESC();
-};
-
-class CFireSphere : public IPartitionEnumerator
+class CFireSphere
 {
 public:
 	CFireSphere( CFire **pList, int listMax, bool onlyActiveFires, const Vector &origin, float radius );
 	// This gets called	by the enumeration methods with each element
 	// that passes the test.
-	virtual IterationRetval_t EnumElement( IHandleEntity *pHandleEntity );
+	IterationRetval_t EnumElement( IHandleEntity *pHandleEntity );
 	
 	int GetCount() { return m_count; }
 	bool AddToList( CFire *pEntity );
@@ -2526,7 +2221,7 @@ IterationRetval_t CFireSphere::EnumElement( IHandleEntity *pHandleEntity )
 	if ( pEntity )
 	{
 		// UNDONE: Measure which of these is faster
-//		CFire *pFire = dynamic_cast<CFire *>(pEntity);
+//		CFire *pFire = entity_cast<CFire>(pEntity);
 		if ( !FClassnameIs( pEntity, "env_fire" ) )
 			return ITERATION_CONTINUE;
 
@@ -2788,7 +2483,7 @@ void FireSystem_AddHeatInRadius( const Vector &origin, float radius, float heat 
 
 bool FireSystem_GetFireDamageDimensions( CBaseEntity *pEntity, Vector *pFireMins, Vector *pFireMaxs )
 {
-	CFire *pFire = dynamic_cast<CFire *>(pEntity);
+	CFire *pFire = entity_cast<CFire>(pEntity);
 
 	if ( pFire && pFire->GetFireDimensions( pFireMins, pFireMaxs ) )
 	{
@@ -3446,24 +3141,6 @@ static constexpr auto FIRESOURCE_THINK_TIME = 0.25; // seconds to
 
 static constexpr auto SF_FIRESOURCE_START_ON = 0x0001;
 
-class CEnvFireSource : public CBaseEntity
-{
-	DECLARE_CLASS( CEnvFireSource, CBaseEntity );
-public:
-	void Spawn_Impl();
-	void Think_Impl();
-	void TurnOn();
-	void TurnOff();
-	[[= ks::reflect::Input{ .name = "Enable", .type = FIELD_VOID } ]] void InputEnable( inputdata_t &inputdata );
-	[[= ks::reflect::Input{ .name = "Disable", .type = FIELD_VOID } ]] void InputDisable( inputdata_t &inputdata );
-
-	DECLARE_DATADESC();
-
-private:
-	bool		m_bEnabled;
-	[[= ks::reflect::Key{ .name = "fireradius" } ]] float		m_radius;
-	[[= ks::reflect::Key{ .name = "firedamage" } ]] float		m_damage;
-};
 
 IMPLEMENT_REFLECT_DATAMAP( CEnvFireSource )
 
@@ -3527,30 +3204,6 @@ void CEnvFireSource::InputDisable( inputdata_t &inputdata )
 //==================================================
 static constexpr auto SF_FIRESENSOR_START_ON = 1;
 
-class CEnvFireSensor : public CBaseEntity
-{
-	DECLARE_CLASS( CEnvFireSensor, CBaseEntity );
-public:
-	void Spawn_Impl();
-	void Think_Impl();
-	void TurnOn();
-	void TurnOff();
-	[[= ks::reflect::Input{ .name = "Enable", .type = FIELD_VOID } ]] void InputEnable( inputdata_t &inputdata );
-	[[= ks::reflect::Input{ .name = "Disable", .type = FIELD_VOID } ]] void InputDisable( inputdata_t &inputdata );
-
-	DECLARE_DATADESC();
-
-private:
-	bool			m_bEnabled;
-	bool			m_bHeatAtLevel;
-	[[= ks::reflect::Key{ .name = "fireradius" } ]] float			m_radius;
-	[[= ks::reflect::Key{ .name = "heatlevel" } ]] float			m_targetLevel;
-	[[= ks::reflect::Key{ .name = "heattime" } ]] float			m_targetTime;
-	float			m_levelTime;
-
-	[[= ks::reflect::Key{ .name = "OnHeatLevelStart" } ]] COutputEvent	m_OnHeatLevelStart;
-	[[= ks::reflect::Key{ .name = "OnHeatLevelEnd" } ]] COutputEvent	m_OnHeatLevelEnd;
-};
 
 IMPLEMENT_REFLECT_DATAMAP( CEnvFireSensor )
 
@@ -3720,7 +3373,7 @@ void CBaseFire::Scale( float start, float size, float time )
 // Purpose: 
 // Input  : state - 
 //-----------------------------------------------------------------------------
-void CBaseFire::Enable( int state )
+void CBaseFire::Enable_Impl( int state )
 {
 	if ( state )
 	{
@@ -3822,8 +3475,6 @@ void CFireSmoke::EnableVisibleFromAbove( int state )
 		m_nFlags &= ~bitsFIRESMOKE_VISIBLE_FROM_ABOVE;
 	}
 }
-
-KS_ENTITY_ABSTRACT_KIND( CBaseFire )
 
 class CBaseEntity;
 class CBasePlayer;
@@ -4789,7 +4440,7 @@ void CFogController::SetLerpValues( void )
 //-----------------------------------------------------------------------------
 // Purpose: Clear out the fog controller.
 //-----------------------------------------------------------------------------
-void CFogSystem::LevelInitPreEntity( void )
+void CFogSystem::LevelInitPreEntity_Impl( void )
 {
 	m_hMasterController = nullptr;
 	ListenForGameEvent( "round_start" );
@@ -4839,7 +4490,7 @@ void CFogSystem::FireGameEvent( IGameEvent *pEvent )
 // Purpose: On level load find the master fog controller.  If no controller is 
 //			set as Master, use the first fog controller found.
 //-----------------------------------------------------------------------------
-void CFogSystem::LevelInitPostEntity( void )
+void CFogSystem::LevelInitPostEntity_Impl( void )
 {
 	InitMasterController();
 
@@ -4858,34 +4509,6 @@ void CFogSystem::LevelInitPostEntity( void )
 }
 
 //--------------------------------------------------------------------------------------------------------
-class CFogTrigger : public CBaseTrigger
-{
-	[[= ks::reflect::KeyFrom<"m_fog.colorPrimary", ks::reflect::Key{ .name = "fogcolor" } >{} ]]
-	[[= ks::reflect::KeyFrom<"m_fog.colorSecondary", ks::reflect::Key{ .name = "fogcolor2" } >{} ]]
-	[[= ks::reflect::KeyFrom<"m_fog.dirPrimary", ks::reflect::Key{ .name = "fogdir" } >{} ]]
-	[[= ks::reflect::KeyFrom<"m_fog.enable", ks::reflect::Key{ .name = "fogenable" } >{} ]]
-	[[= ks::reflect::KeyFrom<"m_fog.blend", ks::reflect::Key{ .name = "fogblend" } >{} ]]
-	[[= ks::reflect::KeyFrom<"m_fog.start", ks::reflect::Key{ .name = "fogstart" } >{} ]]
-	[[= ks::reflect::KeyFrom<"m_fog.end", ks::reflect::Key{ .name = "fogend" } >{} ]]
-	[[= ks::reflect::KeyFrom<"m_fog.farz", ks::reflect::Key{ .name = "farz" } >{} ]]
-	static constexpr bool ks_class = true;
-
-public:
-	DECLARE_CLASS( CFogTrigger, CBaseTrigger );
-	DECLARE_DATADESC();
-
-	void Spawn_Impl( void );
-	void StartTouch_Impl( CBaseEntity *other );
-	void EndTouch_Impl( CBaseEntity *other );
-
-	fogparams_t *GetFog( void )
-	{
-		return &m_fog;
-	}
-
-private:
-	fogparams_t	m_fog;
-};
 
 LINK_ENTITY_TO_CLASS( trigger_fog, CFogTrigger );
 
@@ -4937,7 +4560,7 @@ bool GetWorldFogParams( CBaseCombatCharacter *character, fogparams_t &fog )
 	fogparams_t *targetFog = nullptr;
 	if ( character && character->GetFogTrigger() )
 	{
-		CFogTrigger *trigger = dynamic_cast< CFogTrigger * >(character->GetFogTrigger());
+		CFogTrigger *trigger = entity_cast<CFogTrigger>(character->GetFogTrigger());
 		if ( trigger )
 		{
 			targetFog = trigger->GetFog();
@@ -4969,4 +4592,34 @@ bool GetWorldFogParams( CBaseCombatCharacter *character, fogparams_t &fog )
 	}
 
 	return false;
+}
+
+
+CShower::~CShower() = default;
+CEnvExplosion::~CEnvExplosion() = default;
+CFilterMultiple::~CFilterMultiple() = default;
+CFilterName::~CFilterName() = default;
+CFilterModel::~CFilterModel() = default;
+CFilterContext::~CFilterContext() = default;
+CFilterClass::~CFilterClass() = default;
+FilterTeam::~FilterTeam() = default;
+CFilterMassGreater::~CFilterMassGreater() = default;
+FilterDamageType::~FilterDamageType() = default;
+CFilterEnemy::~CFilterEnemy() = default;
+CFire::~CFire() = default;
+CEnvFireSource::~CEnvFireSource() = default;
+CEnvFireSensor::~CEnvFireSensor() = default;
+CFogTrigger::~CFogTrigger() = default;
+
+CFogSystem::CFogSystem( char const *name) : CAutoGameSystem( name )
+{
+	m_kind = GameSystemKinds::kind_of< CFogSystem >;
+		m_hMasterController = nullptr;
+	
+}
+
+// the former virtuals of CEventLog, dispatched over the entity kinds (entity_kinds.cppm)
+auto CEventLog::PrintEvent( IGameEvent * event ) -> bool
+{
+	return GameSystemKinds::dispatch< ^^CEventLog::PrintEvent_Impl >( this, m_kind, event );
 }

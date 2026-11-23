@@ -13,7 +13,6 @@ import ks.math.compressed_vector;
 import ks.math.mathlib;
 import ks.math.vector;
 import ks.platform;
-import ks.simd;
 import ks.tier1.convar;
 import ks.tier1.iappsystem;
 import ks.tier1.iconvar;
@@ -43,8 +42,8 @@ ConVar dev_force_selected_device( "dev_force_selected_device", "0", FCVAR_DEVELO
 //-----------------------------------------------------------------------------
 // Singleton instance
 //-----------------------------------------------------------------------------
-static CInputSystem g_InputSystem;
-static InterfaceReg s_Reg_CInputSystem_IInputSystem( []() -> void * { return static_cast<IInputSystem *>( &g_InputSystem ); }, INPUTSYSTEM_INTERFACE_VERSION );;
+static IInputSystem g_InputSystem;
+IInputSystem *g_pInputSystem = &g_InputSystem;
 
 
 
@@ -54,7 +53,7 @@ extern int countBits( uint32 iValue );
 //-----------------------------------------------------------------------------
 // Constructor, destructor
 //-----------------------------------------------------------------------------
-CInputSystem::CInputSystem()
+IInputSystem::IInputSystem()
 {
 	m_nLastPollTick = m_nLastSampleTick = m_StartupTimeTick = 0;
 	m_ChainedWndProc = 0;
@@ -95,18 +94,18 @@ CInputSystem::CInputSystem()
 }
 
 
-void CInputSystem::DisableHardwareCursor(  )
+void IInputSystem::DisableHardwareCursor(  )
 {
 	m_pLauncherMgr->SetMouseVisible(false);
 }
 
-void CInputSystem::EnableHardwareCursor( )
+void IInputSystem::EnableHardwareCursor( )
 {
 	m_pLauncherMgr->SetMouseVisible(true);
 
 }
 
-CInputSystem::~CInputSystem()
+IInputSystem::~IInputSystem()
 {
 	if ( m_pXInputDLL )
 	{
@@ -126,11 +125,9 @@ CInputSystem::~CInputSystem()
 //-----------------------------------------------------------------------------
 // Initialization
 //-----------------------------------------------------------------------------
-InitReturnVal_t CInputSystem::Init()
+InitReturnVal_t IInputSystem::Init()
 {
-	InitReturnVal_t nRetVal = AppSystemTier1Init();
-	if ( nRetVal != INIT_OK )
-		return nRetVal;
+	ConVar_Register();
 
 	m_StartupTimeTick = Plat_MSTime();
 
@@ -167,38 +164,33 @@ InitReturnVal_t CInputSystem::Init()
 	return INIT_OK; 
 }
 
-bool CInputSystem::Connect( CreateInterfaceFn factory )
+bool IInputSystem::Connect()
 {
-	if ( !AppSystemTier2Connect( factory ) )
-		return false;
-
-	m_pLauncherMgr = (ILauncherMgr *)factory(  SDLMGR_INTERFACE_VERSION, nullptr );
-
-return true;
+	m_pLauncherMgr = g_pLauncherMgr;
+	return true;
 }
 
-void CInputSystem::Disconnect()
+void IInputSystem::Disconnect()
 {
-	AppSystemTier2Disconnect();
 }
 
 
 //-----------------------------------------------------------------------------
 // Shutdown
 //-----------------------------------------------------------------------------
-void CInputSystem::Shutdown()
+void IInputSystem::Shutdown()
 {
 
 	ShutdownCursors();
 
-	AppSystemTier1Shutdown();
+	ConVar_Unregister();
 }
 
 
 //-----------------------------------------------------------------------------
 // Sleep until input
 //-----------------------------------------------------------------------------
-void CInputSystem::SleepUntilInput( int nMaxSleepTimeMS )
+void IInputSystem::SleepUntilInput( int nMaxSleepTimeMS )
 {
 	SDL_WaitEventTimeout( nullptr, nMaxSleepTimeMS );
 }
@@ -207,12 +199,12 @@ void CInputSystem::SleepUntilInput( int nMaxSleepTimeMS )
 //-----------------------------------------------------------------------------
 // Tells the input system to generate UI-related events, defined
 //-----------------------------------------------------------------------------
-void CInputSystem::AddUIEventListener()
+void IInputSystem::AddUIEventListener()
 {
 	++m_nUIEventClientCount;
 }
 
-void CInputSystem::RemoveUIEventListener()
+void IInputSystem::RemoveUIEventListener()
 {
 	--m_nUIEventClientCount;
 }
@@ -221,7 +213,7 @@ void CInputSystem::RemoveUIEventListener()
 //-----------------------------------------------------------------------------
 // Returns the currently attached window
 //-----------------------------------------------------------------------------
-PlatWindow_t CInputSystem::GetAttachedWindow() const
+PlatWindow_t IInputSystem::GetAttachedWindow() const
 {
 	return (PlatWindow_t)m_hAttachedHWnd;
 }
@@ -235,12 +227,12 @@ PlatWindow_t CInputSystem::GetAttachedWindow() const
 //-----------------------------------------------------------------------------
 // Hooks input listening up to a window
 //-----------------------------------------------------------------------------
-void CInputSystem::AttachToWindow( void* hWnd )
+void IInputSystem::AttachToWindow( void* hWnd )
 {
 	contract_assert( m_hAttachedHWnd == 0 );
 	if ( m_hAttachedHWnd )
 	{
-		Warning( "CInputSystem::AttachToWindow: Cannot attach to two windows at once!\n" );
+		Warning( "IInputSystem::AttachToWindow: Cannot attach to two windows at once!\n" );
 		return;
 	}
 
@@ -255,7 +247,7 @@ void CInputSystem::AttachToWindow( void* hWnd )
 //-----------------------------------------------------------------------------
 // Unhooks input listening from a window
 //-----------------------------------------------------------------------------
-void CInputSystem::DetachFromWindow( )
+void IInputSystem::DetachFromWindow( )
 {
 	if ( !m_hAttachedHWnd )
 		return;
@@ -270,7 +262,7 @@ void CInputSystem::DetachFromWindow( )
 //-----------------------------------------------------------------------------
 // Enables/disables input
 //-----------------------------------------------------------------------------
-void CInputSystem::EnableInput( bool bEnable )
+void IInputSystem::EnableInput( bool bEnable )
 {
 	m_bEnabled = bEnable;
 }
@@ -279,7 +271,7 @@ void CInputSystem::EnableInput( bool bEnable )
 //-----------------------------------------------------------------------------
 // Enables/disables the inputsystem windows message pump
 //-----------------------------------------------------------------------------
-void CInputSystem::EnableMessagePump( bool bEnable )
+void IInputSystem::EnableMessagePump( bool bEnable )
 {
 	m_bPumpEnabled = bEnable;
 }
@@ -288,7 +280,7 @@ void CInputSystem::EnableMessagePump( bool bEnable )
 //-----------------------------------------------------------------------------
 // Clears the input state, doesn't generate key-up messages
 //-----------------------------------------------------------------------------
-void CInputSystem::ClearInputState( bool bPurgeState )
+void IInputSystem::ClearInputState( bool bPurgeState )
 {
 	for ( int i = 0; i < INPUT_STATE_COUNT; ++i )
 	{
@@ -304,7 +296,7 @@ void CInputSystem::ClearInputState( bool bPurgeState )
 			state.m_bDirty = false;
 		}
 	}
-	memset( m_appXKeys, 0, XUSER_MAX_COUNT * XK_MAX_KEYS * sizeof(appKey_t) );
+	memset( m_appXKeys, 0, INPUT_XUSER_MAX_COUNT * XK_MAX_KEYS * sizeof(appKey_t) );
 	m_mouseRawAccumX = m_mouseRawAccumY = 0;
 	// Must follow m_ButtonState, or the next SDL button-up clears our bit, finds
 	// m_ButtonState already clear, and posts no IE_ButtonReleased.
@@ -315,7 +307,7 @@ void CInputSystem::ClearInputState( bool bPurgeState )
 //-----------------------------------------------------------------------------
 // Resets the input state
 //-----------------------------------------------------------------------------
-void CInputSystem::ResetInputState()
+void IInputSystem::ResetInputState()
 {
 	ReleaseAllButtons();
 	ZeroAnalogState( 0, ANALOG_CODE_LAST - 1 );
@@ -326,22 +318,22 @@ void CInputSystem::ResetInputState()
 //-----------------------------------------------------------------------------
 // Convert back + forth between ButtonCode/AnalogCode + strings
 //-----------------------------------------------------------------------------
-const char *CInputSystem::ButtonCodeToString( ButtonCode_t code ) const
+const char *IInputSystem::ButtonCodeToString( ButtonCode_t code ) const
 {
 	return ButtonCode_ButtonCodeToString( code, m_bXController );
 }
 
-const char *CInputSystem::AnalogCodeToString( AnalogCode_t code ) const
+const char *IInputSystem::AnalogCodeToString( AnalogCode_t code ) const
 {
 	return AnalogCode_AnalogCodeToString( code );
 }
 
-ButtonCode_t CInputSystem::StringToButtonCode( const char *pString ) const
+ButtonCode_t IInputSystem::StringToButtonCode( const char *pString ) const
 {
 	return ButtonCode_StringToButtonCode( pString, true );
 }
 
-AnalogCode_t CInputSystem::StringToAnalogCode( const char *pString ) const
+AnalogCode_t IInputSystem::StringToAnalogCode( const char *pString ) const
 {
 	return AnalogCode_StringToAnalogCode( pString );
 }
@@ -351,24 +343,24 @@ AnalogCode_t CInputSystem::StringToAnalogCode( const char *pString ) const
 // Convert back + forth between virtual codes + button codes
 // FIXME: This is a temporary piece of code
 //-----------------------------------------------------------------------------
-ButtonCode_t CInputSystem::VirtualKeyToButtonCode( int nVirtualKey ) const
+ButtonCode_t IInputSystem::VirtualKeyToButtonCode( int nVirtualKey ) const
 {
 	return ButtonCode_VirtualKeyToButtonCode( nVirtualKey );
 }
 
-int CInputSystem::ButtonCodeToVirtualKey( ButtonCode_t code ) const
+int IInputSystem::ButtonCodeToVirtualKey( ButtonCode_t code ) const
 {
 	return ButtonCode_ButtonCodeToVirtualKey( code );
 }
 
-ButtonCode_t CInputSystem::XKeyToButtonCode( int nPort, int nXKey ) const
+ButtonCode_t IInputSystem::XKeyToButtonCode( int nPort, int nXKey ) const
 {
 	if ( m_bXController )
 		return ButtonCode_XKeyToButtonCode( nPort, nXKey );
 	return KEY_NONE;
 }
 
-ButtonCode_t CInputSystem::ScanCodeToButtonCode( int lParam ) const
+ButtonCode_t IInputSystem::ScanCodeToButtonCode( int lParam ) const
 {
 	return ButtonCode_ScanCodeToButtonCode( lParam );
 }
@@ -376,7 +368,7 @@ ButtonCode_t CInputSystem::ScanCodeToButtonCode( int lParam ) const
 //-----------------------------------------------------------------------------
 // Post an event to the queue
 //-----------------------------------------------------------------------------
-void CInputSystem::PostEvent( int nType, int nTick, int nData, int nData2, int nData3 )
+void IInputSystem::PostEvent( int nType, int nTick, int nData, int nData2, int nData3 )
 {
 	InputState_t &state = m_InputState[ m_bIsPolling ];
 	int i = std::ssize( state.m_Events ); state.m_Events.emplace_back();
@@ -393,7 +385,7 @@ void CInputSystem::PostEvent( int nType, int nTick, int nData, int nData2, int n
 //-----------------------------------------------------------------------------
 // Post an button press event to the queue
 //-----------------------------------------------------------------------------
-void CInputSystem::PostButtonPressedEvent( InputEventType_t nType, int nTick, ButtonCode_t scanCode, ButtonCode_t virtualCode )
+void IInputSystem::PostButtonPressedEvent( InputEventType_t nType, int nTick, ButtonCode_t scanCode, ButtonCode_t virtualCode )
 {
 	InputState_t &state = m_InputState[ m_bIsPolling ];
 	if ( !state.m_ButtonState[scanCode] )
@@ -412,7 +404,7 @@ void CInputSystem::PostButtonPressedEvent( InputEventType_t nType, int nTick, Bu
 //-----------------------------------------------------------------------------
 // Post an button release event to the queue
 //-----------------------------------------------------------------------------
-void CInputSystem::PostButtonReleasedEvent( InputEventType_t nType, int nTick, ButtonCode_t scanCode, ButtonCode_t virtualCode )
+void IInputSystem::PostButtonReleasedEvent( InputEventType_t nType, int nTick, ButtonCode_t scanCode, ButtonCode_t virtualCode )
 {
 	InputState_t &state = m_InputState[ m_bIsPolling ];
 	if ( state.m_ButtonState[scanCode] )
@@ -430,7 +422,7 @@ void CInputSystem::PostButtonReleasedEvent( InputEventType_t nType, int nTick, B
 //-----------------------------------------------------------------------------
 //	Purpose: Pass Joystick button events through the engine's window procs
 //-----------------------------------------------------------------------------
-void CInputSystem::ProcessEvent( UINT uMsg, WPARAM wParam, LPARAM lParam )
+void IInputSystem::ProcessEvent( UINT uMsg, WPARAM wParam, LPARAM lParam )
 {
 }
 
@@ -438,7 +430,7 @@ void CInputSystem::ProcessEvent( UINT uMsg, WPARAM wParam, LPARAM lParam )
 //-----------------------------------------------------------------------------
 // Copies the input state record over
 //-----------------------------------------------------------------------------
-void CInputSystem::CopyInputState( InputState_t *pDest, const InputState_t &src, bool bCopyEvents )
+void IInputSystem::CopyInputState( InputState_t *pDest, const InputState_t &src, bool bCopyEvents )
 {
 	pDest->m_Events.clear();
 	pDest->m_bDirty = false;
@@ -533,7 +525,7 @@ static void initKeymap(void)
 
 // SDL scancode -> Source ButtonCode_t.
 //
-// NOT named ScanCodeToButtonCode(): CInputSystem has a member of that name, so an
+// NOT named ScanCodeToButtonCode(): IInputSystem has a member of that name, so an
 // unqualified call from a member function silently binds to the member, which
 // decodes a Win32 lParam and maps every SDL scancode to KEY_NONE.
 static ButtonCode_t SDLScanCodeToButtonCode( int nScanCode )
@@ -564,7 +556,7 @@ static ButtonCode_t MouseButtonToButtonCode( Uint8 nSDLButton )
 
 
 
-void CInputSystem::PollInputState_Linux()
+void IInputSystem::PollInputState_Linux()
 {
 	InputState_t &state = m_InputState[ m_bIsPolling ];
 
@@ -714,7 +706,7 @@ void CInputSystem::PollInputState_Linux()
 				case SDL_EVENT_WINDOW_PIXEL_SIZE_CHANGED:
 				{
 					// Pixel size, which is what the engine's mode/backbuffer bookkeeping
-					// works in (CVideoMode_Common uses SDL_GetWindowSizeInPixels).
+					// works in (IVideoMode uses SDL_GetWindowSizeInPixels).
 					InputEvent_t ev;
 					memset( &ev, 0, sizeof(ev) );
 					ev.m_nType = IE_WindowSizeChanged;
@@ -740,7 +732,7 @@ void CInputSystem::PollInputState_Linux()
 //-----------------------------------------------------------------------------
 // Polls the current input state
 //-----------------------------------------------------------------------------
-void CInputSystem::PollInputState( bool bIsInGame )
+void IInputSystem::PollInputState( bool bIsInGame )
 {
 
 	m_bIsPolling = true;
@@ -773,7 +765,7 @@ void CInputSystem::PollInputState( bool bIsInGame )
 //-----------------------------------------------------------------------------
 // Computes the sample tick
 //-----------------------------------------------------------------------------
-int CInputSystem::ComputeSampleTick()
+int IInputSystem::ComputeSampleTick()
 {
 	// This logic will only fail if the app has been running for 49.7 days
 	int nSampleTick;
@@ -795,7 +787,7 @@ int CInputSystem::ComputeSampleTick()
 //-----------------------------------------------------------------------------
 // How many times has poll been called?
 //-----------------------------------------------------------------------------
-int CInputSystem::GetPollCount() const
+int IInputSystem::GetPollCount() const
 {
 	return m_nPollCount;
 }
@@ -804,7 +796,7 @@ int CInputSystem::GetPollCount() const
 //-----------------------------------------------------------------------------
 // Samples attached devices and appends events to the input queue
 //-----------------------------------------------------------------------------
-void CInputSystem::SampleDevices( void )
+void IInputSystem::SampleDevices( void )
 {
 	m_nLastSampleTick = ComputeSampleTick();
 
@@ -819,7 +811,7 @@ void CInputSystem::SampleDevices( void )
 //-----------------------------------------------------------------------------
 //	Purpose: Forwards rumble info to attached devices
 //-----------------------------------------------------------------------------
-void CInputSystem::SetRumble( float fLeftMotor, float fRightMotor, int userId )
+void IInputSystem::SetRumble( float fLeftMotor, float fRightMotor, int userId )
 {
 }
 
@@ -827,7 +819,7 @@ void CInputSystem::SetRumble( float fLeftMotor, float fRightMotor, int userId )
 //-----------------------------------------------------------------------------
 //	Purpose: Force an immediate stop, transmits immediately to all devices
 //-----------------------------------------------------------------------------
-void CInputSystem::StopRumble( int userId )
+void IInputSystem::StopRumble( int userId )
 {
 	{
 	}
@@ -837,19 +829,19 @@ void CInputSystem::StopRumble( int userId )
 //-----------------------------------------------------------------------------
 // Joystick interface
 //-----------------------------------------------------------------------------
-int CInputSystem::GetJoystickCount() const
+int IInputSystem::GetJoystickCount() const
 {
 	return m_nJoystickCount;
 }
 
-void CInputSystem::EnableJoystickInput( int nJoystick, bool bEnable )
+void IInputSystem::EnableJoystickInput( int nJoystick, bool bEnable )
 {
 	unsigned short nMask = 1 << nJoystick;
 	contract_assert( nMask == ( 1 << nJoystick ) );
 	m_JoysticksEnabled = bEnable ? ( m_JoysticksEnabled | nMask ) : ( m_JoysticksEnabled & ~nMask );
 }
 
-void CInputSystem::EnableJoystickDiagonalPOV( int nJoystick, bool bEnable )
+void IInputSystem::EnableJoystickDiagonalPOV( int nJoystick, bool bEnable )
 {
 	m_pJoystickInfo[ nJoystick ].m_bDiagonalPOVControlEnabled = bEnable;
 }
@@ -857,37 +849,37 @@ void CInputSystem::EnableJoystickDiagonalPOV( int nJoystick, bool bEnable )
 //-----------------------------------------------------------------------------
 // Poll current state
 //-----------------------------------------------------------------------------
-int CInputSystem::GetPollTick() const
+int IInputSystem::GetPollTick() const
 {
 	return m_nLastPollTick;
 }
 	
-bool CInputSystem::IsButtonDown( ButtonCode_t code ) const
+bool IInputSystem::IsButtonDown( ButtonCode_t code ) const
 {
 	return m_InputState[INPUT_STATE_CURRENT].m_ButtonState[code];
 }
 
-int CInputSystem::GetAnalogValue( AnalogCode_t code ) const
+int IInputSystem::GetAnalogValue( AnalogCode_t code ) const
 {
 	return m_InputState[INPUT_STATE_CURRENT].m_pAnalogValue[code];
 }
 
-int CInputSystem::GetAnalogDelta( AnalogCode_t code ) const
+int IInputSystem::GetAnalogDelta( AnalogCode_t code ) const
 {
 	return m_InputState[INPUT_STATE_CURRENT].m_pAnalogDelta[code];
 }
 
-int CInputSystem::GetButtonPressedTick( ButtonCode_t code ) const
+int IInputSystem::GetButtonPressedTick( ButtonCode_t code ) const
 {
 	return m_InputState[INPUT_STATE_CURRENT].m_ButtonPressedTick[code];
 }
 
-int CInputSystem::GetButtonReleasedTick( ButtonCode_t code ) const
+int IInputSystem::GetButtonReleasedTick( ButtonCode_t code ) const
 {
 	return m_InputState[INPUT_STATE_CURRENT].m_ButtonReleasedTick[code];
 }
 
-bool CInputSystem::MotionControllerActive( ) const
+bool IInputSystem::MotionControllerActive( ) const
 {
 	bool isReadingMotionControllerInput = IsDeviceReadingInput( INPUT_DEVICE_HYDRA )  ||
 									IsDeviceReadingInput( INPUT_DEVICE_PLAYSTATION_MOVE ) || 
@@ -896,50 +888,50 @@ bool CInputSystem::MotionControllerActive( ) const
 	return ( isReadingMotionControllerInput && m_bMotionControllerActive );
 }
 
-Quaternion CInputSystem::GetMotionControllerOrientation( ) const
+Quaternion IInputSystem::GetMotionControllerOrientation( ) const
 {
 	return m_qMotionControllerOrientation;
 }
 
 
-float CInputSystem::GetMotionControllerPosX( ) const
+float IInputSystem::GetMotionControllerPosX( ) const
 {
 	return m_fMotionControllerPosX;
 }
 
-float CInputSystem::GetMotionControllerPosY( ) const
+float IInputSystem::GetMotionControllerPosY( ) const
 {
 	return m_fMotionControllerPosY;
 }
 
 
-int CInputSystem::GetMotionControllerDeviceStatus( ) const
+int IInputSystem::GetMotionControllerDeviceStatus( ) const
 {
 	return m_nMotionControllerStatus;
 }
 
-void CInputSystem::SetMotionControllerDeviceStatus( int nStatus )
+void IInputSystem::SetMotionControllerDeviceStatus( int nStatus )
 {
 	m_nMotionControllerStatus = nStatus;
 }
 
-uint64 CInputSystem::GetMotionControllerDeviceStatusFlags( ) const
+uint64 IInputSystem::GetMotionControllerDeviceStatusFlags( ) const
 {
 	return m_nMotionControllerStatusFlags;
 }
 
 // this is defined in xcontroller.cpp, but that file isn't included
 // in posix builds
-void CInputSystem::SetMotionControllerCalibrationInvalid( void )
+void IInputSystem::SetMotionControllerCalibrationInvalid( void )
 {
 }
 
-void CInputSystem::StepMotionControllerCalibration( void )
+void IInputSystem::StepMotionControllerCalibration( void )
 {
 
 }
 
-void CInputSystem::ResetMotionControllerScreenCalibration( void )
+void IInputSystem::ResetMotionControllerScreenCalibration( void )
 {
 
 }
@@ -948,12 +940,12 @@ void CInputSystem::ResetMotionControllerScreenCalibration( void )
 //-----------------------------------------------------------------------------
 // Returns the input events since the last poll
 //-----------------------------------------------------------------------------
-int CInputSystem::GetEventCount() const
+int IInputSystem::GetEventCount() const
 {
 	return std::ssize( m_InputState[INPUT_STATE_CURRENT].m_Events );
 }
 
-const InputEvent_t* CInputSystem::GetEventData( ) const
+const InputEvent_t* IInputSystem::GetEventData( ) const
 {
 	return m_InputState[INPUT_STATE_CURRENT].m_Events.data();
 }
@@ -963,7 +955,7 @@ const InputEvent_t* CInputSystem::GetEventData( ) const
 // Posts a user-defined event into the event queue; this is expected
 // to be called in overridden wndprocs connected to the root panel.
 //-----------------------------------------------------------------------------
-void CInputSystem::PostUserEvent( const InputEvent_t &event )
+void IInputSystem::PostUserEvent( const InputEvent_t &event )
 {
 	InputState_t &state = m_InputState[ m_bIsPolling ];
 	state.m_Events.push_back( event );
@@ -974,7 +966,7 @@ void CInputSystem::PostUserEvent( const InputEvent_t &event )
 //-----------------------------------------------------------------------------
 // Chains the window message to the previous wndproc
 //-----------------------------------------------------------------------------
-inline LRESULT CInputSystem::ChainWindowMessage( HWND hwnd, UINT uMsg, WPARAM wParam, LPARAM lParam )
+inline LRESULT IInputSystem::ChainWindowMessage( HWND hwnd, UINT uMsg, WPARAM wParam, LPARAM lParam )
 {
 	// FIXME: This comment is lifted from vguimatsurface; 
 	// may not apply in future when the system is completed.
@@ -989,7 +981,7 @@ inline LRESULT CInputSystem::ChainWindowMessage( HWND hwnd, UINT uMsg, WPARAM wP
 //-----------------------------------------------------------------------------
 // Release all buttons
 //-----------------------------------------------------------------------------
-void CInputSystem::ReleaseAllButtons( int nFirstButton, int nLastButton )
+void IInputSystem::ReleaseAllButtons( int nFirstButton, int nLastButton )
 {
 	// Force button up messages for all down buttons
 	for ( int i = nFirstButton; i <= nLastButton; ++i )
@@ -1002,7 +994,7 @@ void CInputSystem::ReleaseAllButtons( int nFirstButton, int nLastButton )
 //-----------------------------------------------------------------------------
 // Zero analog state
 //-----------------------------------------------------------------------------
-void CInputSystem::ZeroAnalogState( int nFirstState, int nLastState )
+void IInputSystem::ZeroAnalogState( int nFirstState, int nLastState )
 {
 	InputState_t &state = m_InputState[ m_bIsPolling ];
 	memset( &state.m_pAnalogDelta[nFirstState], 0, ( nLastState - nFirstState + 1 ) * sizeof(int) );
@@ -1013,7 +1005,7 @@ void CInputSystem::ZeroAnalogState( int nFirstState, int nLastState )
 //-----------------------------------------------------------------------------
 // Determines all mouse button presses
 //-----------------------------------------------------------------------------
-int CInputSystem::ButtonMaskFromMouseWParam( WPARAM wParam, ButtonCode_t code, bool bDown ) const
+int IInputSystem::ButtonMaskFromMouseWParam( WPARAM wParam, ButtonCode_t code, bool bDown ) const
 {
 	int nButtonMask = 0;
 
@@ -1034,7 +1026,7 @@ int CInputSystem::ButtonMaskFromMouseWParam( WPARAM wParam, ButtonCode_t code, b
 //-----------------------------------------------------------------------------
 // Updates the state of all mouse buttons
 //-----------------------------------------------------------------------------
-void CInputSystem::UpdateMouseButtonState( int nButtonMask, ButtonCode_t dblClickCode )
+void IInputSystem::UpdateMouseButtonState( int nButtonMask, ButtonCode_t dblClickCode )
 {
 	for ( int i = 0; i < 5; ++i )
 	{
@@ -1056,7 +1048,7 @@ void CInputSystem::UpdateMouseButtonState( int nButtonMask, ButtonCode_t dblClic
 //-----------------------------------------------------------------------------
 // Handles input messages
 //-----------------------------------------------------------------------------
-void CInputSystem::SetCursorPosition( int x, int y )
+void IInputSystem::SetCursorPosition( int x, int y )
 {
 	if ( !m_hAttachedHWnd )
 		return;
@@ -1086,7 +1078,7 @@ void CInputSystem::SetCursorPosition( int x, int y )
 	}
 }
  
-void CInputSystem::GetCursorPosition( int *pX, int *pY )
+void IInputSystem::GetCursorPosition( int *pX, int *pY )
 {
 	if ( !m_hAttachedHWnd )
 	{
@@ -1098,13 +1090,13 @@ void CInputSystem::GetCursorPosition( int *pX, int *pY )
 	*pY = m_InputState[INPUT_STATE_CURRENT].m_pAnalogValue[MOUSE_Y];
 }
 
-void CInputSystem::SetMouseCursorVisible( bool bVisible )
+void IInputSystem::SetMouseCursorVisible( bool bVisible )
 {
 	m_bCursorVisible = bVisible;
 }
 
 
-void CInputSystem::UpdateMousePositionState( InputState_t &state, short x, short y )
+void IInputSystem::UpdateMousePositionState( InputState_t &state, short x, short y )
 {
 	int nOldX = state.m_pAnalogValue[ MOUSE_X ];
 	int nOldY = state.m_pAnalogValue[ MOUSE_Y ];
@@ -1134,11 +1126,11 @@ void CInputSystem::UpdateMousePositionState( InputState_t &state, short x, short
 //-----------------------------------------------------------------------------
 // Initializes, shuts down cursors
 //-----------------------------------------------------------------------------
-void CInputSystem::InitCursors()
+void IInputSystem::InitCursors()
 {
 }
 
-void CInputSystem::ShutdownCursors()
+void IInputSystem::ShutdownCursors()
 {
 }
 
@@ -1146,12 +1138,12 @@ void CInputSystem::ShutdownCursors()
 //-----------------------------------------------------------------------------
 // Gets the cursor
 //-----------------------------------------------------------------------------
-InputCursorHandle_t CInputSystem::GetStandardCursor( InputStandardCursor_t id )
+InputCursorHandle_t IInputSystem::GetStandardCursor( InputStandardCursor_t id )
 {
 	return m_pDefaultCursors[id];
 }
 
-InputCursorHandle_t CInputSystem::LoadCursorFromFile( const char *pFileName, const char *pPathID )
+InputCursorHandle_t IInputSystem::LoadCursorFromFile( const char *pFileName, const char *pPathID )
 {
 	if ( !g_pFullFileSystem )
 		return INPUT_CURSOR_HANDLE_INVALID;
@@ -1169,21 +1161,21 @@ InputCursorHandle_t CInputSystem::LoadCursorFromFile( const char *pFileName, con
 	return 0;
 }
 
-void CInputSystem::SetCursorIcon( InputCursorHandle_t hCursor )
+void IInputSystem::SetCursorIcon( InputCursorHandle_t hCursor )
 {
 }
 
-void CInputSystem::ResetCursorIcon()
+void IInputSystem::ResetCursorIcon()
 {
 	SetCursorIcon( m_hCursor );
 }
 
-void CInputSystem::EnableMouseCapture( PlatWindow_t hWnd )
+void IInputSystem::EnableMouseCapture( PlatWindow_t hWnd )
 {
 }
 
 
-void CInputSystem::GetRawMouseAccumulators( float& accumX, float& accumY )
+void IInputSystem::GetRawMouseAccumulators( float& accumX, float& accumY )
 {
 
 	if ( m_pLauncherMgr )
@@ -1193,7 +1185,7 @@ void CInputSystem::GetRawMouseAccumulators( float& accumX, float& accumY )
 
 }
 
-void CInputSystem::DisableMouseCapture()
+void IInputSystem::DisableMouseCapture()
 {
 }
 
@@ -1206,7 +1198,7 @@ void CInputSystem::DisableMouseCapture()
 //  Also: Add name to GetInputDeviceNameUI/Internal() in 
 //  PlatformInputDevice.cpp
 // ===================================================================
-void  CInputSystem::InitPlatfromInputDeviceInfo( void )
+void  IInputSystem::InitPlatfromInputDeviceInfo( void )
 {
 	PlatformInputDevice::InitPlatfromInputDeviceInfo();
 
@@ -1222,20 +1214,20 @@ void  CInputSystem::InitPlatfromInputDeviceInfo( void )
 }
 
 
-void CInputSystem::ResetCurrentInputDevice( void )
+void IInputSystem::ResetCurrentInputDevice( void )
 {
 	m_currentInputDevice = INPUT_DEVICE_KEYBOARD_MOUSE;
 
 }
 
 
-InputDevice_t CInputSystem::GetConnectedInputDevices( void )
+InputDevice_t IInputSystem::GetConnectedInputDevices( void )
 {
 	return m_currentlyConnectedInputDevices;
 }
 
 
-bool CInputSystem::IsInputDeviceConnected( InputDevice_t device )
+bool IInputSystem::IsInputDeviceConnected( InputDevice_t device )
 {
 	if ( countBits( device ) != 1 || ( device & PlatformInputDevice::s_AllInputDevices ) != device )
 	{
@@ -1247,7 +1239,7 @@ bool CInputSystem::IsInputDeviceConnected( InputDevice_t device )
 }
 
 
-void CInputSystem::SetInputDeviceConnected( InputDevice_t device, bool connected )
+void IInputSystem::SetInputDeviceConnected( InputDevice_t device, bool connected )
 {
 	if ( ( countBits( device ) != 1 ) || ( device & PlatformInputDevice::s_validPlatformInputDevices[PlatformInputDevice::s_LocalInputPlatform] ) != device   )
 	{
@@ -1268,7 +1260,7 @@ void CInputSystem::SetInputDeviceConnected( InputDevice_t device, bool connected
 }
 
 
-InputDevice_t CInputSystem::IsOnlySingleDeviceConnected( void )
+InputDevice_t IInputSystem::IsOnlySingleDeviceConnected( void )
 {
 	int32 mask = 1;
 
@@ -1293,19 +1285,19 @@ InputDevice_t CInputSystem::IsOnlySingleDeviceConnected( void )
 }
 
 
-bool CInputSystem::IsDeviceReadingInput( InputDevice_t device ) const
+bool IInputSystem::IsDeviceReadingInput( InputDevice_t device ) const
 {
 	return true;
 }
 
 
-InputDevice_t CInputSystem::GetCurrentInputDevice( void )
+InputDevice_t IInputSystem::GetCurrentInputDevice( void )
 {
 	return m_currentInputDevice;
 }
 
 
-void CInputSystem::SetCurrentInputDevice( InputDevice_t device )
+void IInputSystem::SetCurrentInputDevice( InputDevice_t device )
 {
 	if ( ( device != INPUT_DEVICE_NONE ) && 
 		( ( countBits( device ) != 1 ) || ( device & PlatformInputDevice::s_validPlatformInputDevices[PlatformInputDevice::s_LocalInputPlatform] ) != device   ) )
@@ -1317,18 +1309,13 @@ void CInputSystem::SetCurrentInputDevice( InputDevice_t device )
 	m_currentInputDevice = device;
 }
 
-void CInputSystem::SampleInputToFindCurrentDevice( bool doSample )
+void IInputSystem::SampleInputToFindCurrentDevice( bool doSample )
 {
 	m_setCurrentInputDeviceOnNextButtonPress = doSample;
 }
 
-bool CInputSystem::IsSamplingForCurrentDevice( void )
+bool IInputSystem::IsSamplingForCurrentDevice( void )
 {
 	return m_setCurrentInputDeviceOnNextButtonPress;
 }
 
-
-//-----------------------------------------------------------------------------
-// The IInputSystem members forward to CInputSystem
-//-----------------------------------------------------------------------------
-#include "facade/iinputsystem.inl"

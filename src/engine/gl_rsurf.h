@@ -12,7 +12,6 @@ import ks.math.vector2d;
 import ks.math.vmatrix;
 import ks.math.volumeculler;
 import ks.platform;
-import ks.simd;
 import ks.tier1.interfaces;
 #include "bsptreedata.h"
 #include "materialsystem/imesh.h"
@@ -23,7 +22,7 @@ import ks.tier1.interfaces;
 struct WorldListInfo_t;
 class IMaterial;
 class IClientRenderable;
-class IBrushRenderer;
+#include "ivrenderview.h"
 class IClientEntity;
 struct model_t;
 struct VisibleFogVolumeInfo_t;
@@ -45,15 +44,7 @@ struct LightmapTransformInfo_t
 extern std::vector< LightmapUpdateInfo_t > g_LightmapUpdateList;
 extern std::vector< LightmapTransformInfo_t > g_LightmapTransformList;
 
-//-----------------------------------------------------------------------------
-// Helper class to iterate over leaves
-//-----------------------------------------------------------------------------
-class IEngineSpatialQuery : public ISpatialQuery
-{
-public:
-};
-
-extern IEngineSpatialQuery* g_pToolBSPTree;
+extern ISpatialQuery* g_pToolBSPTree;
 
 class IWorldRenderList;
 IWorldRenderList *AllocWorldRenderList();
@@ -93,7 +84,7 @@ void ResetWorldRenderList( IWorldRenderList *pRenderList );
 void Surf_ComputeCentroid( SurfaceHandle_t surfID, Vector *pVecCentroid );
 
 // Installs a client-side renderer for brush models
-void R_InstallBrushRenderOverride( IBrushRenderer* pBrushRenderer );
+void R_InstallBrushRenderOverride( IBrushRenderer pBrushRenderer );
 
 // update dlight status on a brush model
 extern int R_MarkDlightsOnBrushModel( model_t *model, IClientRenderable *pRenderable );

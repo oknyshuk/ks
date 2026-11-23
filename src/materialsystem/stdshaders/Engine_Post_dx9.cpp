@@ -11,6 +11,7 @@
 #include "engine_post_ps20b.inc"
 
 #include "../materialsystem_global.h"
+#include "shader_classes.h"
 import ks.core.basetypes;
 import ks.tier1.convar;
 import ks.tier1.iconvar;

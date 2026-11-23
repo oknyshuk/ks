@@ -26,7 +26,6 @@ import ks.math.vector;
 import ks.math.vmatrix;
 import ks.math.vplane;
 import ks.platform;
-import ks.simd;
 import ks.tier1.convar;
 import ks.tier1.cvar;
 import ks.tier1.icvar;
@@ -36,6 +35,8 @@ import ks.tier1.keyvalues;
 import ks.tier1.strtools;
 
 #include "common.h"
+#include "Overlay.h"
+#include "modelloader.h"
 #include "qlimits.h"
 #include "iprediction.h"
 #include "icliententitylist.h"
@@ -129,6 +130,7 @@ import ks.tier1.strtools;
 #include "igame.h"
 #include "sys_mainwind.h"
 #include "game_entry.h"
+#include "idispinfo.h"
 
 
 //-----------------------------------------------------------------------------
@@ -138,7 +140,6 @@ IMaterial* BrushModel_GetLightingAndMaterial( const Vector &start,
 	const Vector &end, Vector &diffuseLightColor, Vector &baseColor );
 const char *Key_NameForBinding( const char *pBinding, int userId );
 void CL_GetBackgroundLevelName( char *pszBackgroundName, int bufSize, bool bMapName );
-CreateInterfaceFn g_ClientFactory = nullptr;
 extern	CGlobalVars g_ServerGlobalVariables;
 
 extern ConVar host_timescale;
@@ -364,381 +365,37 @@ void DebugDrawPhysCollide( const CPhysCollide *pCollide, IMaterial *pMaterial, c
 //-----------------------------------------------------------------------------
 
 // UNDONE: Move this to hud export code, subsume previous functions
-class CEngineClient : public IVEngineClient
-{
-public:
-	CEngineClient();
-	~CEngineClient();
+unsigned int IVEngineClient::GetEngineBuildNumber()
+{ return GetHostVersion(); }
 
-	int		GetIntersectingSurfaces(
-		const model_t *model,
-		const Vector &vCenter, 
-		const float radius,
-		const bool bOnlyVisible,
-		SurfInfo *pInfos, 
-		const int nMaxInfos);
+const char * IVEngineClient::GetProductVersionString()
+{ return Sys_GetVersionString(); }
 
-	Vector	GetLightForPoint(const Vector &pos, bool bClamp);
-	Vector	GetLightForPointFast(const Vector &pos, bool bClamp);
-	const char *ParseFile( const char *data, char *token, int maxlen );
-	bool CopyLocalFile( const char *source, const char *destination );
-	void GetScreenSize( int& w, int &h );
-	void ServerCmd( const char *szCmdString, bool bReliable );
-	void ClientCmd( const char *szCmdString );
-	void ClientCmd_Unrestricted( const char *szCmdString, bool fromConsoleOrKeybind = false );
-	void ClientCmd_Unrestricted( const char *szCmdString, bool fromConsoleOrKeybind, int nUserSlot, bool bCheckValidSlot = true );
-	void SetRestrictServerCommands( bool bRestrict );
-	void SetRestrictClientCommands( bool bRestrict );
-	bool GetPlayerInfo( int ent_num, player_info_t *pinfo );
-	client_textmessage_t *TextMessageGet( const char *pName );
-	bool Con_IsVisible( void );
-	int GetLocalPlayer( void );
-	float GetLastTimeStamp( void );
-	int GetLastAcknowledgedCommand( void );
-	int GetServerTick( void );
-	const model_t *LoadModel( const char *pName, bool bProp );
-	void UnloadModel( const model_t *model, bool bProp );
-	CSentence *GetSentence( CAudioSource *pAudioSource );
-	float GetSentenceLength( CAudioSource *pAudioSource );
-	bool IsStreaming( CAudioSource *pAudioSource ) const;
 
-	// FIXME, move entirely to client .dll
-	void GetViewAngles( QAngle& va );
-	void SetViewAngles( QAngle& va );
-	int GetMaxClients( void );
-	void Key_Event( ButtonCode_t key, int down );
-	const char *Key_LookupBinding( const char *pBinding );
-	const char *Key_BindingForKey( ButtonCode_t code );
-	void Key_SetBinding( ButtonCode_t code, const char *pBinding );
-	void StartKeyTrapMode( void );
-	bool CheckDoneKeyTrapping( ButtonCode_t &key );
-	bool IsInGame( void );
-	bool IsConnected( void );
-	bool IsDrawingLoadingImage( void );
-	void HideLoadingPlaque( void );
-	void Con_NPrintfV( int pos, const char *fmt, std::va_list argptr );
-	void Con_NXPrintfV( const struct con_nprint_s *info, const char *fmt, std::va_list argptr );
-	IMaterial *TraceLineMaterialAndLighting( const Vector &start, const Vector &end, 
-		                                     Vector &diffuseLightColor, Vector &baseColor );
-	int		IsBoxVisible( const Vector& mins, const Vector& maxs );
-	int		IsBoxInViewCluster( const Vector& mins, const Vector& maxs );
-
-	void Sound_ExtraUpdate( void );
-
-	bool CullBox ( const Vector& mins, const Vector& maxs );
-	const char *GetGameDirectory( void );
-	const VMatrix& WorldToScreenMatrix();
-	const VMatrix& WorldToViewMatrix();
-
-	// Loads a game lump off disk
-	int		GameLumpVersion( int lumpId ) const;
-	int		GameLumpSize( int lumpId ) const;
-	bool	LoadGameLump( int lumpId, void* pBuffer, int size );
-
-	// Returns the number of leaves in the level
-	int		LevelLeafCount() const;
-	ISpatialQuery* GetBSPTreeQuery();
-
-	// Convert texlight to gamma...
-	void LinearToGamma( float* linear, float* gamma );
-
-	// Get the lightstyle value
-	float LightStyleValue( int style );
-	void DrawPortals();
-
-	// Computes light due to dynamic lighting at a point
-	// If the normal isn't specified, then it'll return the maximum lighting
-	void ComputeDynamicLighting( Vector const& pt, Vector const* pNormal, Vector& color );
-
-	// Computes light due to dynamic lighting at a point
-	// If the normal isn't specified, then it'll return the maximum lighting
-	// If pBoxColors is specified (it's an array of 6), then it'll copy the light contribution at each box side.
-	void ComputeLighting( const Vector& pt, const Vector* pNormal, bool bClamp, Vector& color, Vector *pBoxColors );
-
-	// Returns the color of the ambient light
-	void GetAmbientLightColor( Vector& color );
-
-	// Returns the dx support level
-	int	GetDXSupportLevel();
-	
-	bool SupportsHDR();
-
-	// menu display
-	void GetChapterName( char *pchBuff, int iMaxLength );
-	char const *GetLevelName( void );
-	char const *GetLevelNameShort( void );
-	char const *GetMapGroupName( void );	
-	bool IsLevelMainMenuBackground( void );
-	void GetMainMenuBackgroundName( char *dest, int destlen );
-
-	// Occlusion system control
-	void SetOcclusionParameters( const OcclusionParams_t &params );
-
-	//-----------------------------------------------------------------------------
-	// Purpose: Takes a trackerID and returns which player slot that user is in
-	//			returns 0 if no player found with that ID
-	//-----------------------------------------------------------------------------
-	int	GetPlayerForUserID(int userID);
-	struct IVoiceTweak_s *GetVoiceTweakAPI( void );
-	void SetVoiceCasterID( uint32 casterID );
-	void EngineStats_BeginFrame( void );
-	void EngineStats_EndFrame( void );
-	void FireEvents();
-	void ClearEvents();
-	void CheckPoint( const char *pName );
-	int GetLeavesArea( unsigned short *pLeaves, int nLeaves );
-	bool DoesBoxTouchAreaFrustum( const Vector &mins, const Vector &maxs, int iArea );
-	int GetFrustumList( Frustum_t **pList, int listMax );
-	bool ShouldUseAreaFrustum( int area );
-
-	// Sets the hearing origin
-	void SetAudioState( const AudioState_t &audioState );
-
-	//-----------------------------------------------------------------------------
-	//
-	// Sentence API
-	//
-	//-----------------------------------------------------------------------------
-
-	int SentenceGroupPick( int groupIndex, char *name, int nameLen );
-	int SentenceGroupPickSequential( int groupIndex, char *name, int nameLen, int sentenceIndex, int reset );
-	int SentenceIndexFromName( const char *pSentenceName );
-	const char *SentenceNameFromIndex( int sentenceIndex );
-	int SentenceGroupIndexFromName( const char *pGroupName );
-	const char *SentenceGroupNameFromIndex( int groupIndex );
-	float SentenceLength( int sentenceIndex );
-	void DebugDrawPhysCollide( const CPhysCollide *pCollide, IMaterial *pMaterial, const matrix3x4_t& transform, const color32 &color );
-
-	// Activates/deactivates an occluder...
-	void ActivateOccluder( int nOccluderIndex, bool bActive );
-	bool IsOccluded( int occlusionViewId, const Vector &vecAbsMins, const Vector &vecAbsMaxs );
-	int	GetOcclusionViewId() const;
-	INetChannelInfo *GetNetChannelInfo( void );
-	bool IsPlayingDemo( void );
-	bool IsRecordingDemo( void );
-	bool IsPlayingTimeDemo( void );
-	int  GetDemoRecordingTick( void );
-	int  GetDemoPlaybackTick( void );
-	int  GetDemoPlaybackStartTick( void );
-	float GetDemoPlaybackTimeScale( void );
-	int  GetDemoPlaybackTotalTicks( void );
-	CDemoPlaybackParameters_t const * GetDemoPlaybackParameters();
-	bool IsDemoSkipping( void );
-	int GetConnectionDataProtocol() const;
-	bool EngineGotvSyncPacket( const ks::net::CEngineGotvSyncPacket *pPkt );
-	void SetDemoImportantEventData( const KeyValues *pData );
-	bool IsPaused( void );
-	float GetTimescale( void ) const;
-	bool IsTakingScreenshot( void );
-	void WriteScreenshot( const char *pFilename );
-	bool IsHLTV( void );
-	bool IsReplay( void );
-	void GetUILanguage( char *dest, int destlen );
-
-	// Can skybox be seen from a particular point?
-	SkyboxVisibility_t IsSkyboxVisibleFromPoint( const Vector &vecPoint );
-
-	const char* GetMapEntitiesString();
-	bool		IsInEditMode( void );
-	float		GetScreenAspectRatio( int viewportWidth, int viewportHeight );
-
-	unsigned int		GetEngineBuildNumber() { return GetHostVersion(); }
-	const char *		GetProductVersionString() { return Sys_GetVersionString(); }
-	void				GrabPreColorCorrectedFrame( int x, int y, int width, int height );
-	bool				IsHammerRunning( ) const;
-
-	// Stuffs the cmd into the buffer & executes it immediately (vs ClientCmd() which executes it next frame)
-	void				ExecuteClientCmd( const char *szCmdString );
-
-	bool MapHasHDRLighting( void) ;
-	bool MapHasLightMapAlphaData(void);
-	int GetAppID();
-
-	void				SetOverlayBindProxy( int iOverlayID, void *pBindProxy );
-
-	bool				CopyFrameBufferToMaterial( const char *pMaterialName );
-
-	// Matchmaking
-	void				ReadConfiguration( const int iController, const bool readDefault );
-
-	void SetAchievementMgr( IAchievementMgr *pAchievementMgr );
-	IAchievementMgr *GetAchievementMgr();
-
-	bool				MapLoadFailed( void );
-	void				SetMapLoadFailed( bool bState );
-
-	bool				IsLowViolence();
-
-	void				StartXboxExitingProcess();
-
-
-
-	
-	uint				OnStorageDeviceAttached( int iController );
-	void				OnStorageDeviceDetached( int iController );
-
-	void				ResetDemoInterpolation( void );
-
-
-// For non-split screen games this will always be zero
-	int				GetActiveSplitScreenPlayerSlot();
-	int				SetActiveSplitScreenPlayerSlot( int slot );
-	bool			SetLocalPlayerIsResolvable( char const *pchContext, int nLine, bool bResolvable );
-	bool			IsLocalPlayerResolvable();
-
-	int				GetSplitScreenPlayer( int nSlot );
-	bool			IsSplitScreenActive();
-	bool			IsValidSplitScreenSlot( int nSlot );
-	int				FirstValidSplitScreenSlot(); // -1 == invalid
-	int				NextValidSplitScreenSlot( int nPreviousSlot ); // -1 == invalid
-
-	ISPSharedMemory *	GetSinglePlayerSharedMemorySpace( const char *handle, int ent_num = MAX_EDICTS );
-
-	// Computes an ambient cube that includes ALL dynamic lights
-	void ComputeLightingCube( const Vector& pt, bool bClamp, Vector *pBoxColors );
-
-	//All callbacks have to be registered before demo recording begins. TODO: Macro'ize a way to do it at startup
-	void RegisterDemoCustomDataCallback( string_t szCallbackSaveID, pfnDemoCustomDataCallback pCallback );
-	void RecordDemoCustomData( pfnDemoCustomDataCallback pCallback, const void *pData, std::size_t iDataLength );
-
-	void SetLeafFlag( int nLeafIndex, int nFlagBits );
-
-	// you must call this once done modifying flags. Not super fast.
-	void RecalculateBSPLeafFlags( void );
-
-	bool DSPGetCurrentDASRoomNew(void);
-	bool DSPGetCurrentDASRoomChanged(void);
-	bool DSPGetCurrentDASRoomSkyAbove(void);
-	float DSPGetCurrentDASRoomSkyPercent(void);
-	void SetMixGroupOfCurrentMixer( const char *szgroupname, const char *szparam, float val, int setMixerType );
-	int GetMixLayerIndex( const char *szmixlayername );
-	void SetMixLayerLevel(int index, float level );
-	int GetMixGroupIndex( const char *pMixGroupName );
-	void SetMixLayerTriggerFactor( int nMixLayerIndex, int nMixGroupIndex, float flFactor );
-	void SetMixLayerTriggerFactor( const char *pMixLayerIndex, const char *pMixGroupIndex, float flFactor );
-
-
-	bool IsCreatingReslist();
-
-	void SetTimescale( float flTimescale );
-
-	void SetGamestatsData( void *pGamestatsData );
-	void *GetGamestatsData();
-
-	const char *Key_LookupBindingEx( const char *pBinding, int iUserId = -1, int iStartCount = 0, BindingLookupOption_t nFlags = BINDINGLOOKUP_ALL );
-	int	Key_CodeForBinding( const char *pBinding, int iUserId = -1, int iStartCount = 0, BindingLookupOption_t nFlags = BINDINGLOOKUP_ALL );
-
-	void UpdateDAndELights( void );
-
-	// Methods to get bug count for internal dev work stat tracking.
-	// Will get the bug count and clear it every map transition
-	int			GetBugSubmissionCount() const;
-	void		ClearBugSubmissionCount();
-
-	bool	DoesLevelContainWater() const;
-	float	GetServerSimulationFrameTime() const;
-	void SolidMoved( IClientEntity *pSolidEnt, ICollideable *pSolidCollide, const Vector* pPrevAbsOrigin, bool accurateBboxTriggerChecks );
-	void TriggerMoved( IClientEntity *pTriggerEnt, bool accurateBboxTriggerChecks );
-	void ComputeLeavesConnected( const Vector &vecOrigin, int nCount, const int *pLeaves, bool *pIsConnected );
-
-	void	SetBlurFade( float scale );
-	bool	IsTransitioningToLoad();
-	void	SearchPathsChangedAfterInstall();
-	void ConfigureSystemLevel( int nCPULevel, int nGPULevel );
-	void SetConnectionPassword( char const *pchCurrentPW );
-
-	void ServerCmdKeyValues( KeyValues *pKeyValues );
-	void SendMessageToServer( INetMessage *pMessage, bool bForceReliable, bool bVoice );
-
-	// global sound pitch scaling
-	void SetPitchScale( float flPitchScale );
-	float GetPitchScale( void );
-
-	// Load/unload the SFM - used by Replay
-	bool LoadFilmmaker();
-	void UnloadFilmmaker();
-
-	//paint stuff
-	bool SpherePaintSurface( const model_t *pModel, const Vector& vPosition, BYTE color, float flSphereRadius, float flPaintCoatPercent );
-	bool HasPaintmap();
-	void EnablePaintmapRender();
-	void SphereTracePaintSurface( const model_t *pModel, const Vector& vPosition, const Vector& vContactNormal, float flSphereRadius, std::vector< BYTE >& surfColors );
-	void RemoveAllPaint();
-	void PaintAllSurfaces( BYTE color );
-	void RemovePaint( const model_t *pModel );
-
-	bool IsActiveApp();
-
-	// is this client running inside the same process as an active server?
-	bool IsClientLocalToActiveServer();
-	
-	void GetMouseDelta( float &x, float &y, bool bIgnoreNextMouseDelta );
-
-	// Callback for LevelInit to tick the progress bar during time consuming operations
-	void TickProgressBar();
-	// Returns the requested input context
-	InputContextHandle_t GetInputContext( EngineInputContextId_t id );
-
-	void GetStartupImage( char *pOutBuffer, int nOutBufferSize );
-
-	bool IsUsingLocalNetworkBackdoor();
-
-
-	// Request 'generic' memory stats (returns a list of N named values; caller should assume this list will change over time)
-	int GetGenericMemoryStats( GenericMemoryStat_t **ppMemoryStats );
-
-	// On exit from a map, this becomes true once all map-related assets are flushed from memory:
-	bool GameHasShutdownAndFlushedMemory();
-
-	void FinishContainerWrites( int iController );
-
-
-	const char *GetModDirectory( void );
-
-	void AudioLanguageChanged();
-
-	void StartLoadingScreenForCommand( const char* command );
-	
-	void StartLoadingScreenForKeyValues( KeyValues* keyValues );
-
-	bool SOSSetOpvarFloat( const char *pOpVarName, float flValue );
-	bool SOSGetOpvarFloat( const char *pOpVarName, float &flValue );
-
-
-
-	int GetClientVersion() const;
-
-	float GetSafeZoneXMin( void ) const;
-
-	bool IsVoiceRecording() const;
-	void ForceVoiceRecordOn() const;
-	const char* AliasToCommandString( const char* szAliasName );
-};
-
-#include "facade/ivengineclient.inl"
 
 
 
 //-----------------------------------------------------------------------------
 // Singleton
 //-----------------------------------------------------------------------------
-static CEngineClient s_VEngineClient;
+static IVEngineClient s_VEngineClient;
 IVEngineClient *engineClient = &s_VEngineClient;
-static InterfaceReg s_Reg_CEngineClient_IVEngineClient( []() -> void * { return static_cast<IVEngineClient *>( &s_VEngineClient ); }, VENGINE_CLIENT_INTERFACE_VERSION );;
+#include "engine_entry.h"
+IVEngineClient &ks::eng::engine_client() { return s_VEngineClient; }
 
 
 //-----------------------------------------------------------------------------
 // Constructor
 //-----------------------------------------------------------------------------
-CEngineClient::CEngineClient()
+IVEngineClient::IVEngineClient()
 {
 }
 
-CEngineClient::~CEngineClient()
+IVEngineClient::~IVEngineClient()
 {
 }
 
-int	CEngineClient::GetIntersectingSurfaces(
+int	IVEngineClient::GetIntersectingSurfaces(
 	const model_t *model,
 	const Vector &vCenter, 
 	const float radius,
@@ -768,14 +425,14 @@ int	CEngineClient::GetIntersectingSurfaces(
 	return theStruct.m_nSetInfos;
 }
 
-Vector	CEngineClient::GetLightForPoint(const Vector &pos, bool bClamp)
+Vector	IVEngineClient::GetLightForPoint(const Vector &pos, bool bClamp)
 {
 	Vector vRet;
 	ComputeLighting( pos, nullptr, bClamp, vRet, nullptr );
 	return vRet;
 }
 
-Vector CEngineClient::GetLightForPointFast(const Vector &pos, bool bClamp)
+Vector IVEngineClient::GetLightForPointFast(const Vector &pos, bool bClamp)
 {
 	Vector vRet;
 	int leafIndex = CM_PointLeafnum(pos);
@@ -801,28 +458,28 @@ Vector CEngineClient::GetLightForPointFast(const Vector &pos, bool bClamp)
 }
 
 
-void CEngineClient::GetMouseDelta( float &x, float &y, bool bIgnoreNextMouseDelta )
+void IVEngineClient::GetMouseDelta( float &x, float &y, bool bIgnoreNextMouseDelta )
 {
 	g_pLauncherMgr->GetMouseDelta( x, y, bIgnoreNextMouseDelta );
 }
 
-const char *CEngineClient::ParseFile( const char *data, char *token, int maxlen )
+const char *IVEngineClient::ParseFile( const char *data, char *token, int maxlen )
 {
 	return ::COM_ParseFile( data, token, maxlen );
 }
 
-bool CEngineClient::CopyLocalFile( const char *source, const char *destination )
+bool IVEngineClient::CopyLocalFile( const char *source, const char *destination )
 {
 	return ::COM_CopyFile( source, destination );
 }
 
-void CEngineClient::GetScreenSize( int& w, int &h )
+void IVEngineClient::GetScreenSize( int& w, int &h )
 {
 	CMatRenderContextPtr pRenderContext( materials );
 	pRenderContext->GetWindowSize( w, h );
 }
 
-void CEngineClient::ServerCmd( const char *szCmdString, bool bReliable )
+void IVEngineClient::ServerCmd( const char *szCmdString, bool bReliable )
 {
 	// info handling
 	char buf[255];
@@ -837,7 +494,7 @@ void CEngineClient::ServerCmd( const char *szCmdString, bool bReliable )
 //       You will want to use g_pVEngineServer->ClientCommand() for that, but that is subject to the
 //       much more rigorous restriction of FCVAR_SERVER_CAN_EXECUTE since it is a remote command
 //       execution path.
-void CEngineClient::ClientCmd( const char *szCmdString )
+void IVEngineClient::ClientCmd( const char *szCmdString )
 {
 	cmd_source_t commandSrc = kCommandSrcClientCmd;
 
@@ -850,7 +507,7 @@ void CEngineClient::ClientCmd( const char *szCmdString )
 
 extern ConVar in_forceuser;
 
-void CEngineClient::ClientCmd_Unrestricted( const char *szCmdString, bool fromConsoleOrKeybind )
+void IVEngineClient::ClientCmd_Unrestricted( const char *szCmdString, bool fromConsoleOrKeybind )
 {
 	int nSplitScreenPlayerSlot = 0;
 	if ( splitscreen->IsValidSplitScreenSlot( in_forceuser.GetInt() ) )
@@ -863,7 +520,7 @@ void CEngineClient::ClientCmd_Unrestricted( const char *szCmdString, bool fromCo
 	Cbuf_AddText( Cbuf_GetCurrentPlayer(), szCmdString, fromConsoleOrKeybind ? kCommandSrcUserInput : kCommandSrcCode );
 }
 
-void CEngineClient::ClientCmd_Unrestricted( const char *szCmdString, bool fromConsoleOrKeybind, int nUserSlot, bool bCheckValidSlot )
+void IVEngineClient::ClientCmd_Unrestricted( const char *szCmdString, bool fromConsoleOrKeybind, int nUserSlot, bool bCheckValidSlot )
 {
 	if ( nUserSlot < 0 || nUserSlot >= host_state.max_splitscreen_players )
 	{
@@ -883,23 +540,23 @@ void CEngineClient::ClientCmd_Unrestricted( const char *szCmdString, bool fromCo
 	Cbuf_AddText( Cbuf_GetCurrentPlayer(), szCmdString, fromConsoleOrKeybind ? kCommandSrcUserInput : kCommandSrcCode );
 }
 
-void CEngineClient::SetRestrictServerCommands( bool bRestrict )
+void IVEngineClient::SetRestrictServerCommands( bool bRestrict )
 {
 	GetBaseLocalClient().m_bRestrictServerCommands = bRestrict;
 }
 
-void CEngineClient::SetRestrictClientCommands( bool bRestrict )
+void IVEngineClient::SetRestrictClientCommands( bool bRestrict )
 {
 	GetBaseLocalClient().m_bRestrictClientCommands = bRestrict;
 }
 
-void CEngineClient::ExecuteClientCmd( const char *szCmdString )
+void IVEngineClient::ExecuteClientCmd( const char *szCmdString )
 {
 	Cbuf_AddText( Cbuf_GetCurrentPlayer(), szCmdString );
 	Cbuf_Execute();
 }
 
-bool CEngineClient::GetPlayerInfo( int ent_num, player_info_t *pinfo )
+bool IVEngineClient::GetPlayerInfo( int ent_num, player_info_t *pinfo )
 {
 	ent_num--; // player list if offset by 1 from ents
 
@@ -957,52 +614,52 @@ bool CEngineClient::GetPlayerInfo( int ent_num, player_info_t *pinfo )
 	return true;
 }
 
-client_textmessage_t *CEngineClient::TextMessageGet( const char *pName )
+client_textmessage_t *IVEngineClient::TextMessageGet( const char *pName )
 {
 	return ::TextMessageGet( pName );
 }
 
-bool CEngineClient::Con_IsVisible( void )
+bool IVEngineClient::Con_IsVisible( void )
 {
 	return ::Con_IsVisible();
 }
 
-int CEngineClient::GetLocalPlayer( void )
+int IVEngineClient::GetLocalPlayer( void )
 {
 	return GetLocalClient().m_nPlayerSlot + 1;
 }
 
-float CEngineClient::GetLastTimeStamp( void )
+float IVEngineClient::GetLastTimeStamp( void )
 {
 	return GetBaseLocalClient().m_flLastServerTickTime;
 }
 
-int CEngineClient::GetLastAcknowledgedCommand( void )
+int IVEngineClient::GetLastAcknowledgedCommand( void )
 {
 	return GetBaseLocalClient().command_ack;
 }
 
-int CEngineClient::GetServerTick( void )
+int IVEngineClient::GetServerTick( void )
 {
 	return GetBaseLocalClient().GetServerTickCount();
 }
 
-bool CEngineClient::MapHasHDRLighting( void)
+bool IVEngineClient::MapHasHDRLighting( void)
 {
 	return modelloader->LastLoadedMapHasHDRLighting();
 }
 
-bool CEngineClient::MapHasLightMapAlphaData( void)
+bool IVEngineClient::MapHasLightMapAlphaData( void)
 {
 	return modelloader->LastLoadedMapHasLightmapAlphaData();
 }
 
-const model_t *CEngineClient::LoadModel( const char *pName, bool bProp )
+const model_t *IVEngineClient::LoadModel( const char *pName, bool bProp )
 {
 	return modelloader->GetModelForName( pName, bProp ? IModelLoader::FMODELLOADER_DETAILPROP : IModelLoader::FMODELLOADER_CLIENTDLL );
 }
 
-CSentence *CEngineClient::GetSentence( CAudioSource *pAudioSource )
+CSentence *IVEngineClient::GetSentence( CAudioSource *pAudioSource )
 {
 	if (pAudioSource)
 	{
@@ -1011,7 +668,7 @@ CSentence *CEngineClient::GetSentence( CAudioSource *pAudioSource )
 	return nullptr;
 }
 
-float CEngineClient::GetSentenceLength( CAudioSource *pAudioSource )
+float IVEngineClient::GetSentenceLength( CAudioSource *pAudioSource )
 {
 	if (pAudioSource && pAudioSource->SampleRate() > 0 )
 	{
@@ -1021,7 +678,7 @@ float CEngineClient::GetSentenceLength( CAudioSource *pAudioSource )
 	return 0.0f;
 }
 
-bool CEngineClient::IsStreaming( CAudioSource *pAudioSource ) const
+bool IVEngineClient::IsStreaming( CAudioSource *pAudioSource ) const
 {
 	if ( pAudioSource )
 	{
@@ -1031,12 +688,12 @@ bool CEngineClient::IsStreaming( CAudioSource *pAudioSource ) const
 }
 
 // FIXME, move entirely to client .dll
-void CEngineClient::GetViewAngles( QAngle& va )
+void IVEngineClient::GetViewAngles( QAngle& va )
 {
 	VectorCopy( GetLocalClient().viewangles, va );
 }
 
-void CEngineClient::SetViewAngles( QAngle& va )
+void IVEngineClient::SetViewAngles( QAngle& va )
 {
 	if ( !va.IsValid() )
 	{
@@ -1051,72 +708,72 @@ void CEngineClient::SetViewAngles( QAngle& va )
 	GetLocalClient().viewangles.z = AngleNormalize( va.z );
 }
 
-int CEngineClient::GetMaxClients( void )
+int IVEngineClient::GetMaxClients( void )
 {
 	return GetBaseLocalClient().m_nMaxClients;
 }
 
-void CEngineClient::SetMapLoadFailed( bool bState )
+void IVEngineClient::SetMapLoadFailed( bool bState )
 {
 	g_ServerGlobalVariables.bMapLoadFailed = bState;
 }
 
-bool CEngineClient::MapLoadFailed( void )
+bool IVEngineClient::MapLoadFailed( void )
 {
 	return g_ServerGlobalVariables.bMapLoadFailed;
 }
 
-void CEngineClient::ReadConfiguration( const int iController, const bool readDefault )
+void IVEngineClient::ReadConfiguration( const int iController, const bool readDefault )
 {
 	Host_ReadConfiguration( iController, readDefault );
 }
 
-const char *CEngineClient::Key_LookupBinding( const char *pBinding )
+const char *IVEngineClient::Key_LookupBinding( const char *pBinding )
 {
 	return ::Key_NameForBinding( pBinding );
 }
 
-const char *CEngineClient::Key_BindingForKey( ButtonCode_t code )
+const char *IVEngineClient::Key_BindingForKey( ButtonCode_t code )
 {
 	return ::Key_BindingForKey( code );
 }
 
-void CEngineClient::Key_SetBinding( ButtonCode_t code, const char *pBinding )
+void IVEngineClient::Key_SetBinding( ButtonCode_t code, const char *pBinding )
 {
 	::Key_SetBinding( code, pBinding );
 }
 
-void CEngineClient::StartKeyTrapMode( void )
+void IVEngineClient::StartKeyTrapMode( void )
 {
 	Key_StartTrapMode();
 }
 
-bool CEngineClient::CheckDoneKeyTrapping( ButtonCode_t &code )
+bool IVEngineClient::CheckDoneKeyTrapping( ButtonCode_t &code )
 {
 	return Key_CheckDoneTrapping( code );
 }
 
-bool CEngineClient::IsInGame( void )
+bool IVEngineClient::IsInGame( void )
 {
 	return GetBaseLocalClient().IsActive();
 }
 
-bool CEngineClient::IsConnected( void )
+bool IVEngineClient::IsConnected( void )
 {
 	return GetBaseLocalClient().IsConnected();
 }
 
-bool CEngineClient::GameHasShutdownAndFlushedMemory( void )
+bool IVEngineClient::GameHasShutdownAndFlushedMemory( void )
 {
 	return HostState_GameHasShutDownAndFlushedMemory();
 }
 
-bool CEngineClient::IsDrawingLoadingImage( void )
+bool IVEngineClient::IsDrawingLoadingImage( void )
 {
 	return scr_drawloading;
 }
 
-void CEngineClient::HideLoadingPlaque( void )
+void IVEngineClient::HideLoadingPlaque( void )
 {
 	// Now the client DLL should let us actually shutdown the loading plaque
 	if ( !scr_drawloading )
@@ -1132,7 +789,7 @@ void CEngineClient::HideLoadingPlaque( void )
 	SCR_EndLoadingPlaque();
 }
 
-void CEngineClient::Con_NPrintfV( int pos, const char *fmt, std::va_list argptr )
+void IVEngineClient::Con_NPrintfV( int pos, const char *fmt, std::va_list argptr )
 {
 	char		text[4096];
 	V_vsnprintf(text, sizeof( text ), fmt, argptr);
@@ -1140,7 +797,7 @@ void CEngineClient::Con_NPrintfV( int pos, const char *fmt, std::va_list argptr 
 	::Con_NPrintf( pos, "%s", text );
 }
 
-void CEngineClient::Con_NXPrintfV( const struct con_nprint_s *info, const char *fmt, std::va_list argptr )
+void IVEngineClient::Con_NXPrintfV( const struct con_nprint_s *info, const char *fmt, std::va_list argptr )
 {
 	char		text[4096];
 	V_vsnprintf(text, sizeof( text ), fmt, argptr);
@@ -1148,18 +805,18 @@ void CEngineClient::Con_NXPrintfV( const struct con_nprint_s *info, const char *
 	::Con_NXPrintf( info, "%s", text );
 }
 
-IMaterial *CEngineClient::TraceLineMaterialAndLighting( const Vector &start, const Vector &end, 
+IMaterial *IVEngineClient::TraceLineMaterialAndLighting( const Vector &start, const Vector &end, 
 		                                 Vector &diffuseLightColor, Vector &baseColor )
 {
 	return BrushModel_GetLightingAndMaterial( start, end, diffuseLightColor, baseColor );
 }
 
-int	CEngineClient::IsBoxVisible( const Vector& mins, const Vector& maxs ) 
+int	IVEngineClient::IsBoxVisible( const Vector& mins, const Vector& maxs ) 
 {
 	return CM_BoxVisible( mins, maxs, Map_VisCurrent(), CM_ClusterPVSSize() );
 }
 
-int	CEngineClient::IsBoxInViewCluster( const Vector& mins, const Vector& maxs )
+int	IVEngineClient::IsBoxInViewCluster( const Vector& mins, const Vector& maxs )
 {
 	// See comments in Map_VisCurrentCluster for why we might get a negative number.
 	int curCluster = Map_VisCurrentCluster();
@@ -1171,7 +828,7 @@ int	CEngineClient::IsBoxInViewCluster( const Vector& mins, const Vector& maxs )
 	return CM_BoxVisible(mins, maxs, ppvs, sizeof(pvs) );
 }
 
-void CEngineClient::Sound_ExtraUpdate( void )
+void IVEngineClient::Sound_ExtraUpdate( void )
 {
 	// On xbox, sound is mixed on another thread, this is not necessary ever
 
@@ -1179,51 +836,51 @@ void CEngineClient::Sound_ExtraUpdate( void )
 }
 
 
-bool CEngineClient::CullBox ( const Vector& mins, const Vector& maxs )
+bool IVEngineClient::CullBox ( const Vector& mins, const Vector& maxs )
 {
 	return g_Frustum.CullBox( mins, maxs );
 }
 
-const char *CEngineClient::GetGameDirectory( void )
+const char *IVEngineClient::GetGameDirectory( void )
 {
 	return com_gamedir;
 }
 
-const char *CEngineClient::GetModDirectory( void )
+const char *IVEngineClient::GetModDirectory( void )
 {
 	return COM_GetModDirectory();
 }
 
-const VMatrix& CEngineClient::WorldToScreenMatrix()
+const VMatrix& IVEngineClient::WorldToScreenMatrix()
 {
 	// FIXME: this is only valid if we're currently rendering.  If not, it should use the player, or it really should pass one in.
 	return g_EngineRenderer->WorldToScreenMatrix();
 }
 
-const VMatrix& CEngineClient::WorldToViewMatrix()
+const VMatrix& IVEngineClient::WorldToViewMatrix()
 {
 	// FIXME: this is only valid if we're currently rendering.  If not, it should use the player, or it really should pass one in.
 	return g_EngineRenderer->ViewMatrix();
 }
 
 // Loads a game lump off disk
-int	CEngineClient::GameLumpVersion( int lumpId ) const
+int	IVEngineClient::GameLumpVersion( int lumpId ) const
 {
 	return Mod_GameLumpVersion( lumpId ); 
 }
 
-int	CEngineClient::GameLumpSize( int lumpId ) const 
+int	IVEngineClient::GameLumpSize( int lumpId ) const 
 { 
 	return Mod_GameLumpSize( lumpId ); 
 }
 
-bool CEngineClient::LoadGameLump( int lumpId, void* pBuffer, int size ) 
+bool IVEngineClient::LoadGameLump( int lumpId, void* pBuffer, int size ) 
 { 
 	return Mod_LoadGameLump( lumpId, pBuffer, size ); 
 }
 
 // Returns the number of leaves in the level
-int	CEngineClient::LevelLeafCount() const
+int	IVEngineClient::LevelLeafCount() const
 {
 	return host_state.worldbrush->numleafs;
 }
@@ -1242,25 +899,25 @@ static void SetNodeFlagBits( mnode_t *node )
 
 
 
-void CEngineClient::SetLeafFlag( int nLeafIndex, int nFlagBits )
+void IVEngineClient::SetLeafFlag( int nLeafIndex, int nFlagBits )
 {
 	contract_assert( nLeafIndex < host_state.worldbrush->numleafs );
 	host_state.worldbrush->leafs[nLeafIndex].flags |= nFlagBits;
 }
 
-void CEngineClient::RecalculateBSPLeafFlags( void )
+void IVEngineClient::RecalculateBSPLeafFlags( void )
 {
 	SetNodeFlagBits( host_state.worldbrush->nodes );
 }
 
 
-ISpatialQuery* CEngineClient::GetBSPTreeQuery()
+ISpatialQuery* IVEngineClient::GetBSPTreeQuery()
 {
 	return g_pToolBSPTree;
 }
 
 // Convert texlight to gamma...
-void CEngineClient::LinearToGamma( float* linear, float* gamma )
+void IVEngineClient::LinearToGamma( float* linear, float* gamma )
 {
 	gamma[0] = LinearToTexture( linear[0] ) / 255.0f;
 	gamma[1] = LinearToTexture( linear[1] ) / 255.0f;
@@ -1268,41 +925,41 @@ void CEngineClient::LinearToGamma( float* linear, float* gamma )
 }
 
 // Get the lightstyle value
-float CEngineClient::LightStyleValue( int style )
+float IVEngineClient::LightStyleValue( int style )
 {
 	return ::LightStyleValue( style );
 }
 
 
-void CEngineClient::DrawPortals()
+void IVEngineClient::DrawPortals()
 {
 	R_DrawPortals();
 }
 
 // Computes light due to dynamic lighting at a point
 // If the normal isn't specified, then it'll return the maximum lighting
-void CEngineClient::ComputeDynamicLighting( Vector const& pt, Vector const* pNormal, Vector& color )
+void IVEngineClient::ComputeDynamicLighting( Vector const& pt, Vector const* pNormal, Vector& color )
 {
 	::ComputeDynamicLighting( pt, pNormal, color );
 }
 
 // Computes light due to dynamic lighting at a point
 // If the normal isn't specified, then it'll return the maximum lighting
-void CEngineClient::ComputeLighting( const Vector& pt, const Vector* pNormal, bool bClamp, Vector& color, Vector *pBoxColors )
+void IVEngineClient::ComputeLighting( const Vector& pt, const Vector* pNormal, bool bClamp, Vector& color, Vector *pBoxColors )
 {
 	::ComputeLighting( pt, pNormal, bClamp, false, color, pBoxColors );
 }
 
 
 // Computes an ambient cube that includes ALL dynamic lights
-void CEngineClient::ComputeLightingCube( const Vector& pt, bool bClamp, Vector *pBoxColors )
+void IVEngineClient::ComputeLightingCube( const Vector& pt, bool bClamp, Vector *pBoxColors )
 {
 	Vector dummy;
 	::ComputeLighting( pt, nullptr, bClamp, true, dummy, pBoxColors );
 }
 
 // Returns the color of the ambient light
-void CEngineClient::GetAmbientLightColor( Vector& color )
+void IVEngineClient::GetAmbientLightColor( Vector& color )
 {
 	dworldlight_t* pWorldLight = FindAmbientLight();
 	if (!pWorldLight)
@@ -1312,24 +969,24 @@ void CEngineClient::GetAmbientLightColor( Vector& color )
 }
 
 // Returns the dx support level
-int	CEngineClient::GetDXSupportLevel()
+int	IVEngineClient::GetDXSupportLevel()
 {
 	return g_pMaterialSystemHardwareConfig->GetDXSupportLevel();
 }
 
-bool CEngineClient::SupportsHDR()
+bool IVEngineClient::SupportsHDR()
 {
 	// deprecated.
 //	Assert( 0 );
 	return false;
 }
 
-void CEngineClient::GetChapterName( char *pchBuff, int iMaxLength )
+void IVEngineClient::GetChapterName( char *pchBuff, int iMaxLength )
 {
 	if ( pchBuff && iMaxLength > 0 ) pchBuff[0] = 0;
 }
 
-char const *CEngineClient::GetLevelName( void )
+char const *IVEngineClient::GetLevelName( void )
 {
 	if ( sv.IsDedicated() )
 	{
@@ -1343,7 +1000,7 @@ char const *CEngineClient::GetLevelName( void )
 	return GetBaseLocalClient().m_szLevelName;
 }
 
-char const *CEngineClient::GetLevelNameShort( void )
+char const *IVEngineClient::GetLevelNameShort( void )
 {
 	if ( sv.IsDedicated() )
 	{
@@ -1357,7 +1014,7 @@ char const *CEngineClient::GetLevelNameShort( void )
 	return GetBaseLocalClient().m_szLevelNameShort;
 }
 
-char const *CEngineClient::GetMapGroupName( void )
+char const *IVEngineClient::GetMapGroupName( void )
 {	
 	if ( !GetBaseLocalClient().IsConnected() )
 	{
@@ -1367,28 +1024,28 @@ char const *CEngineClient::GetMapGroupName( void )
 	return GetBaseLocalClient().m_szMapGroupName;
 }
 
-bool CEngineClient::IsLevelMainMenuBackground( void )
+bool IVEngineClient::IsLevelMainMenuBackground( void )
 {
 	return sv.IsLevelMainMenuBackground();
 }
 
-void CEngineClient::GetMainMenuBackgroundName( char *dest, int destlen )
+void IVEngineClient::GetMainMenuBackgroundName( char *dest, int destlen )
 {
 	CL_GetBackgroundLevelName( dest, destlen, false );
 }
 
-void CEngineClient::GetStartupImage( char *dest, int destlen )
+void IVEngineClient::GetStartupImage( char *dest, int destlen )
 {
 	CL_GetStartupImage( dest, destlen );
 }
 
-bool CEngineClient::IsUsingLocalNetworkBackdoor()
+bool IVEngineClient::IsUsingLocalNetworkBackdoor()
 {
 	return ( g_pLocalNetworkBackdoor != nullptr );
 }
 
 // Occlusion system control
-void CEngineClient::SetOcclusionParameters( const OcclusionParams_t &params )
+void IVEngineClient::SetOcclusionParameters( const OcclusionParams_t &params )
 {
 	OcclusionSystem()->SetOcclusionParameters( params.m_flMaxOccludeeArea, params.m_flMinOccluderArea );
 }
@@ -1397,7 +1054,7 @@ void CEngineClient::SetOcclusionParameters( const OcclusionParams_t &params )
 // Purpose: Takes a trackerID and returns which player slot that user is in
 //			returns 0 if no player found with that ID
 //-----------------------------------------------------------------------------
-int	CEngineClient::GetPlayerForUserID(int userID)
+int	IVEngineClient::GetPlayerForUserID(int userID)
 {
 	if ( !GetBaseLocalClient().m_pUserInfoTable )
 		return 0;
@@ -1415,43 +1072,43 @@ int	CEngineClient::GetPlayerForUserID(int userID)
 	return 0;
 }
 
-struct IVoiceTweak_s *CEngineClient::GetVoiceTweakAPI( void )
+struct IVoiceTweak_s *IVEngineClient::GetVoiceTweakAPI( void )
 {
 	return &g_VoiceTweakAPI;
 }
-void CEngineClient::SetVoiceCasterID( uint32 casterID )
+void IVEngineClient::SetVoiceCasterID( uint32 casterID )
 {
 	Voice_SetCaster( casterID );
 }
 
-void CEngineClient::EngineStats_BeginFrame( void )
+void IVEngineClient::EngineStats_BeginFrame( void )
 {
 	g_EngineStats.BeginFrame();
 }
 
-void CEngineClient::EngineStats_EndFrame( void )
+void IVEngineClient::EngineStats_EndFrame( void )
 {
 	g_EngineStats.EndFrame();
 }
 
-void CEngineClient::FireEvents()
+void IVEngineClient::FireEvents()
 {
 	// Run any events queued up for this frame
 	CL_FireEvents();
 }
 
-void CEngineClient::ClearEvents()
+void IVEngineClient::ClearEvents()
 {
 	// clear any queued up events
 	GetBaseLocalClient().events.clear();
 }
 
-void CEngineClient::CheckPoint( const char *pName )
+void IVEngineClient::CheckPoint( const char *pName )
 {
 	GetTestScriptMgr()->CheckPoint( pName );
 }
 
-int CEngineClient::GetLeavesArea( unsigned short *pLeaves, int nLeaves )
+int IVEngineClient::GetLeavesArea( unsigned short *pLeaves, int nLeaves )
 {
 	if ( nLeaves == 0 )
 		return -1;
@@ -1467,20 +1124,20 @@ int CEngineClient::GetLeavesArea( unsigned short *pLeaves, int nLeaves )
 	return iArea;
 }
 
-bool CEngineClient::DoesBoxTouchAreaFrustum( const Vector &mins, const Vector &maxs, int iArea )
+bool IVEngineClient::DoesBoxTouchAreaFrustum( const Vector &mins, const Vector &maxs, int iArea )
 {
 	const Frustum_t *pFrustum = GetAreaFrustum( iArea );
 	return !pFrustum->CullBox( mins, maxs );
 }
 
-int CEngineClient::GetFrustumList( Frustum_t **pList, int listMax )
+int IVEngineClient::GetFrustumList( Frustum_t **pList, int listMax )
 {
 	pList[0] = &g_Frustum;
 	int count = GetAllAreaFrustums( pList + 1, listMax-1 );
 	return count+1;
 }
 
-bool CEngineClient::ShouldUseAreaFrustum( int area )
+bool IVEngineClient::ShouldUseAreaFrustum( int area )
 {
 	return R_ShouldUseAreaFrustum( area );
 }
@@ -1488,7 +1145,7 @@ bool CEngineClient::ShouldUseAreaFrustum( int area )
 //-----------------------------------------------------------------------------
 // Sets the hearing origin
 //-----------------------------------------------------------------------------
-void CEngineClient::SetAudioState( const AudioState_t &audioState )
+void IVEngineClient::SetAudioState( const AudioState_t &audioState )
 {
 	Host_SetAudioState( audioState );
 }
@@ -1500,18 +1157,18 @@ void CEngineClient::SetAudioState( const AudioState_t &audioState )
 //
 //-----------------------------------------------------------------------------
 
-int CEngineClient::SentenceGroupPick( int groupIndex, char *name, int nameLen )
+int IVEngineClient::SentenceGroupPick( int groupIndex, char *name, int nameLen )
 {
 	return VOX_GroupPick( groupIndex, name, nameLen );
 }
 
 
-int CEngineClient::SentenceGroupPickSequential( int groupIndex, char *name, int nameLen, int sentenceIndex, int reset )
+int IVEngineClient::SentenceGroupPickSequential( int groupIndex, char *name, int nameLen, int sentenceIndex, int reset )
 {
 	return VOX_GroupPickSequential( groupIndex, name, nameLen, sentenceIndex, reset );
 }
 
-int CEngineClient::SentenceIndexFromName( const char *pSentenceName )
+int IVEngineClient::SentenceIndexFromName( const char *pSentenceName )
 {
 	int sentenceIndex = -1;
 	
@@ -1520,158 +1177,150 @@ int CEngineClient::SentenceIndexFromName( const char *pSentenceName )
 	return sentenceIndex;
 }
 
-const char *CEngineClient::SentenceNameFromIndex( int sentenceIndex )
+const char *IVEngineClient::SentenceNameFromIndex( int sentenceIndex )
 {
 	return VOX_SentenceNameFromIndex( sentenceIndex );
 }
 
 
-int CEngineClient::SentenceGroupIndexFromName( const char *pGroupName )
+int IVEngineClient::SentenceGroupIndexFromName( const char *pGroupName )
 {
 	return VOX_GroupIndexFromName( pGroupName );
 }
 
-const char *CEngineClient::SentenceGroupNameFromIndex( int groupIndex )
+const char *IVEngineClient::SentenceGroupNameFromIndex( int groupIndex )
 {
 	return VOX_GroupNameFromIndex( groupIndex );
 }
 
 
-float CEngineClient::SentenceLength( int sentenceIndex )
+float IVEngineClient::SentenceLength( int sentenceIndex )
 {
 	return VOX_SentenceLength( sentenceIndex );
 }
 
-void CEngineClient::DebugDrawPhysCollide( const CPhysCollide *pCollide, IMaterial *pMaterial, const matrix3x4_t& transform, const color32 &color )
+void IVEngineClient::DebugDrawPhysCollide( const CPhysCollide *pCollide, IMaterial *pMaterial, const matrix3x4_t& transform, const color32 &color )
 {
 	::DebugDrawPhysCollide( pCollide, pMaterial, transform, color, false );
 }
 
 // Activates/deactivates an occluder...
-void CEngineClient::ActivateOccluder( int nOccluderIndex, bool bActive )
+void IVEngineClient::ActivateOccluder( int nOccluderIndex, bool bActive )
 {
 	OcclusionSystem()->ActivateOccluder( nOccluderIndex, bActive );
 }
 
-bool CEngineClient::IsOccluded( int occlusionViewId, const Vector &vecAbsMins, const Vector &vecAbsMaxs )
+bool IVEngineClient::IsOccluded( int occlusionViewId, const Vector &vecAbsMins, const Vector &vecAbsMaxs )
 {
 	return OcclusionSystem()->IsOccluded( occlusionViewId, vecAbsMins, vecAbsMaxs );
 }
 
-int	CEngineClient::GetOcclusionViewId() const
+int	IVEngineClient::GetOcclusionViewId() const
 {
 	return OcclusionSystem()->GetViewId();
 }
 
 
 
-INetChannelInfo *CEngineClient::GetNetChannelInfo( void )
+INetChannel *IVEngineClient::GetNetChannelInfo( void )
 {
-	return (INetChannelInfo*) GetBaseLocalClient().m_NetChannel;
+	return GetBaseLocalClient().m_NetChannel;
 }
 
-bool CEngineClient::IsPlayingDemo( void )
+bool IVEngineClient::IsPlayingDemo( void )
 {
 	return demoplayer->IsPlayingBack();
 }
 
-bool CEngineClient::IsRecordingDemo( void )
+bool IVEngineClient::IsRecordingDemo( void )
 {
 	return demorecorder->IsRecording();
 }
 
-bool CEngineClient::IsPlayingTimeDemo( void )
+bool IVEngineClient::IsPlayingTimeDemo( void )
 {
 	return demoplayer->IsPlayingTimeDemo();
 }
 
-CDemoPlaybackParameters_t const * CEngineClient::GetDemoPlaybackParameters()
+CDemoPlaybackParameters_t const * IVEngineClient::GetDemoPlaybackParameters()
 {
 	return demoplayer->GetDemoPlaybackParameters();
 }
 
-bool CEngineClient::IsDemoSkipping()
+bool IVEngineClient::IsDemoSkipping()
 {
 	return demoplayer->IsSkipping();
 }
 
-int CEngineClient::GetConnectionDataProtocol() const
+int IVEngineClient::GetConnectionDataProtocol() const
 {
 	return GetBaseLocalClient().m_nServerInfoMsgProtocol;
 }
 
-bool CEngineClient::EngineGotvSyncPacket( const ks::net::CEngineGotvSyncPacket *pPkt )
+bool IVEngineClient::EngineGotvSyncPacket( const ks::net::CEngineGotvSyncPacket *pPkt )
 {
 	return false;
 }
 
 
-void CEngineClient::SetDemoImportantEventData( const KeyValues *pData )
+void IVEngineClient::SetDemoImportantEventData( const KeyValues *pData )
 {
 	demoplayer->SetImportantEventData( pData );
 }
 
-bool CEngineClient::IsPaused( void )
+bool IVEngineClient::IsPaused( void )
 {
 	return  GetBaseLocalClient().IsPaused();
 }
 
-float  CEngineClient::GetTimescale( void ) const
+float  IVEngineClient::GetTimescale( void ) const
 {
 	extern float CL_GetHltvReplayTimeScale();
 	return sv.GetTimescale() * host_timescale.GetFloat() * CL_GetHltvReplayTimeScale();
 }
 
-bool CEngineClient::IsTakingScreenshot( void )
+bool IVEngineClient::IsTakingScreenshot( void )
 {
 	return cl_takesnapshot;
 }
 
 extern bool cl_takesnapshot;
-extern bool cl_takejpeg;
-extern char cl_snapshot_fullpathname[MAX_OSPATH];
-void CEngineClient::WriteScreenshot( const char *pFilename )
-{
-	cl_takesnapshot = true;
-	cl_takejpeg = true;
-	V_strncpy( cl_snapshot_fullpathname, pFilename, MAX_OSPATH );
-}
-int CEngineClient::GetDemoRecordingTick( void )	
+int IVEngineClient::GetDemoRecordingTick( void )	
 {
 	return demorecorder->GetRecordingTick();
 }
 
-int CEngineClient::GetDemoPlaybackTick( void )
+int IVEngineClient::GetDemoPlaybackTick( void )
 {
 	return demoplayer->GetPlaybackTick();
 }
 
-int CEngineClient::GetDemoPlaybackStartTick( void )
+int IVEngineClient::GetDemoPlaybackStartTick( void )
 {
 	return demoplayer->GetPlaybackStartTick();
 }
 
-float CEngineClient::GetDemoPlaybackTimeScale( void )
+float IVEngineClient::GetDemoPlaybackTimeScale( void )
 {
 	return demoplayer->GetPlaybackTimeScale();
 }
 
-int CEngineClient::GetDemoPlaybackTotalTicks( void )
+int IVEngineClient::GetDemoPlaybackTotalTicks( void )
 {
 	return demoplayer->GetDemoStream()->GetTotalTicks();
 }
 
-bool CEngineClient::IsHLTV( void )
+bool IVEngineClient::IsHLTV( void )
 {
 	return GetBaseLocalClient().ishltv || GetBaseLocalClient().GetHltvReplayDelay() > 0;
 }
 
-bool CEngineClient::IsReplay( void )
+bool IVEngineClient::IsReplay( void )
 {
 	return false;
 }
 
-void CEngineClient::GetUILanguage( char *dest, int destlen )
+void IVEngineClient::GetUILanguage( char *dest, int destlen )
 {
 	const char *pStr = cl_language.GetString();
 	if ( pStr )
@@ -1687,7 +1336,7 @@ void CEngineClient::GetUILanguage( char *dest, int destlen )
 //-----------------------------------------------------------------------------
 // Can skybox be seen from a particular point?
 //-----------------------------------------------------------------------------
-SkyboxVisibility_t CEngineClient::IsSkyboxVisibleFromPoint( const Vector &vecPoint )
+SkyboxVisibility_t IVEngineClient::IsSkyboxVisibleFromPoint( const Vector &vecPoint )
 {
 	// In the mat_fullbright 1 case, it's always visible 
 	// (we may have no lighting in the level, and vrad is where LEAF_FLAGS_SKY is computed)
@@ -1701,27 +1350,27 @@ SkyboxVisibility_t CEngineClient::IsSkyboxVisibleFromPoint( const Vector &vecPoi
 	return ( nFlags & LEAF_FLAGS_SKY2D ) ? SKYBOX_2DSKYBOX_VISIBLE : SKYBOX_NOT_VISIBLE;
 }
 
-const char* CEngineClient::GetMapEntitiesString()
+const char* IVEngineClient::GetMapEntitiesString()
 {
 	return CM_EntityString();
 }
 
-bool CEngineClient::IsInEditMode( void )
+bool IVEngineClient::IsInEditMode( void )
 {
 	return g_bInEditMode;
 }
 
-float CEngineClient::GetScreenAspectRatio( int viewportWidth, int viewportHeight )
+float IVEngineClient::GetScreenAspectRatio( int viewportWidth, int viewportHeight )
 {
 	return GetScreenAspect( viewportWidth, viewportHeight );
 }
 
-int CEngineClient::GetAppID()
+int IVEngineClient::GetAppID()
 {
 	return GetGameAppID();
 }
 
-void CEngineClient::SetOverlayBindProxy( int iOverlayID, void *pBindProxy )
+void IVEngineClient::SetOverlayBindProxy( int iOverlayID, void *pBindProxy )
 {
 	OverlayMgr()->SetOverlayBindProxy( iOverlayID, pBindProxy );
 }
@@ -1729,7 +1378,7 @@ void CEngineClient::SetOverlayBindProxy( int iOverlayID, void *pBindProxy )
 //-----------------------------------------------------------------------------
 // Returns true if copy occured
 //-----------------------------------------------------------------------------
-bool CEngineClient::CopyFrameBufferToMaterial( const char *pMaterialName )
+bool IVEngineClient::CopyFrameBufferToMaterial( const char *pMaterialName )
 {
 	// not for PC
 	contract_assert( 0 );
@@ -1740,7 +1389,7 @@ bool CEngineClient::CopyFrameBufferToMaterial( const char *pMaterialName )
 //-----------------------------------------------------------------------------
 // Used by the color correction UI
 //-----------------------------------------------------------------------------
-void CEngineClient::GrabPreColorCorrectedFrame( int x, int y, int width, int height )
+void IVEngineClient::GrabPreColorCorrectedFrame( int x, int y, int width, int height )
 {
 	colorcorrectiontools->GrabPreColorCorrectedFrame( x, y, width, height );
 }
@@ -1748,35 +1397,18 @@ void CEngineClient::GrabPreColorCorrectedFrame( int x, int y, int width, int hei
 //-----------------------------------------------------------------------------
 // Is hammer running?
 //-----------------------------------------------------------------------------
-bool CEngineClient::IsHammerRunning( ) const
+bool IVEngineClient::IsHammerRunning( ) const
 {
 	return InEditMode();
 }
 
-extern IAchievementMgr *g_pAchievementMgr;
-
-//-----------------------------------------------------------------------------
-// Sets achievement mgr
-//-----------------------------------------------------------------------------
-void CEngineClient::SetAchievementMgr( IAchievementMgr *pAchievementMgr )
-{
-	g_pAchievementMgr = pAchievementMgr;
-}
-
-//-----------------------------------------------------------------------------
-// Gets achievement mgr
-//-----------------------------------------------------------------------------
-IAchievementMgr *CEngineClient::GetAchievementMgr() 
-{
-	return g_pAchievementMgr;
-}
 
 
 //-----------------------------------------------------------------------------
 // Called by the client to determine violence settings for things like ragdoll
 // fading.
 //-----------------------------------------------------------------------------
-bool CEngineClient::IsLowViolence()
+bool IVEngineClient::IsLowViolence()
 {
 	return g_bLowViolence;
 }
@@ -1786,7 +1418,7 @@ bool CEngineClient::IsLowViolence()
 // The Engine needs to stabilize to a safe quiet state. More frames are going
 // to and have to run, but the true exit will occur.
 //-----------------------------------------------------------------------------
-void CEngineClient::StartXboxExitingProcess()
+void IVEngineClient::StartXboxExitingProcess()
 {
 	// not for PC
 	return;
@@ -1796,20 +1428,20 @@ void CEngineClient::StartXboxExitingProcess()
 //-----------------------------------------------------------------------------
 // Purpose: Xbox storage device stubs (not used on PC/Linux)
 //-----------------------------------------------------------------------------
-uint CEngineClient::OnStorageDeviceAttached( int iController )
+uint IVEngineClient::OnStorageDeviceAttached( int iController )
 {
 	return 0;
 }
 
-void CEngineClient::OnStorageDeviceDetached( int iController )
+void IVEngineClient::OnStorageDeviceDetached( int iController )
 {
 }
 
-void CEngineClient::FinishContainerWrites( int iController )
+void IVEngineClient::FinishContainerWrites( int iController )
 {
 }
 
-void CEngineClient::ResetDemoInterpolation( void )
+void IVEngineClient::ResetDemoInterpolation( void )
 {
 	if( demorecorder->IsRecording() )
 		demorecorder->ResetDemoInterpolation();
@@ -1818,32 +1450,32 @@ void CEngineClient::ResetDemoInterpolation( void )
 }
 
 // For non-split screen games this will always be zero
-int CEngineClient::GetActiveSplitScreenPlayerSlot()
+int IVEngineClient::GetActiveSplitScreenPlayerSlot()
 {
 	return GET_ACTIVE_SPLITSCREEN_SLOT();
 }
 
-int CEngineClient::SetActiveSplitScreenPlayerSlot( int slot )
+int IVEngineClient::SetActiveSplitScreenPlayerSlot( int slot )
 {
 	return splitscreen->SetActiveSplitScreenPlayerSlot( slot );
 }
 
-int CEngineClient::GetSplitScreenPlayer( int nSlot )
+int IVEngineClient::GetSplitScreenPlayer( int nSlot )
 {
 	return splitscreen->GetSplitScreenPlayerEntity( nSlot );
 }
 
-bool CEngineClient::SetLocalPlayerIsResolvable( char const *pchContext, int nLine, bool bResolvable )
+bool IVEngineClient::SetLocalPlayerIsResolvable( char const *pchContext, int nLine, bool bResolvable )
 {
 	return splitscreen->SetLocalPlayerIsResolvable( pchContext, nLine, bResolvable );
 }
 
-bool CEngineClient::IsLocalPlayerResolvable()
+bool IVEngineClient::IsLocalPlayerResolvable()
 {
 	return splitscreen->IsLocalPlayerResolvable();
 }
 
-bool CEngineClient::IsSplitScreenActive()
+bool IVEngineClient::IsSplitScreenActive()
 {
 	// Need a smarter way of doing this
 	for ( int i = 1; i < splitscreen->GetNumSplitScreenPlayers(); i++ )
@@ -1857,28 +1489,28 @@ bool CEngineClient::IsSplitScreenActive()
 	return false;
 }
 
-bool CEngineClient::IsValidSplitScreenSlot( int nSlot )
+bool IVEngineClient::IsValidSplitScreenSlot( int nSlot )
 {
 	return splitscreen->IsValidSplitScreenSlot( nSlot );
 }
 
-int CEngineClient::FirstValidSplitScreenSlot()
+int IVEngineClient::FirstValidSplitScreenSlot()
 {
 	return splitscreen->FirstValidSplitScreenSlot();
 }
 
-int	CEngineClient::NextValidSplitScreenSlot( int nPreviousSlot )
+int	IVEngineClient::NextValidSplitScreenSlot( int nPreviousSlot )
 {
 	return splitscreen->NextValidSplitScreenSlot( nPreviousSlot );
 }
 
-ISPSharedMemory *CEngineClient::GetSinglePlayerSharedMemorySpace( const char *szName, int ent_num )
+ISPSharedMemory *IVEngineClient::GetSinglePlayerSharedMemorySpace( const char *szName, int ent_num )
 {
 	return g_pSinglePlayerSharedMemoryManager->GetSharedMemory( szName, ent_num );
 }
 
 
-void CEngineClient::RegisterDemoCustomDataCallback( string_t szCallbackSaveID, pfnDemoCustomDataCallback pCallback )
+void IVEngineClient::RegisterDemoCustomDataCallback( string_t szCallbackSaveID, pfnDemoCustomDataCallback pCallback )
 {
 	if( demorecorder->IsRecording() )
 	{
@@ -1916,7 +1548,7 @@ void CEngineClient::RegisterDemoCustomDataCallback( string_t szCallbackSaveID, p
 }
 
 
-void CEngineClient::RecordDemoCustomData( pfnDemoCustomDataCallback pCallback, const void *pData, std::size_t iDataLength )
+void IVEngineClient::RecordDemoCustomData( pfnDemoCustomDataCallback pCallback, const void *pData, std::size_t iDataLength )
 {
 	contract_assert( demorecorder->IsRecording() );
 	if( !demorecorder->IsRecording() )
@@ -1951,28 +1583,28 @@ void CEngineClient::RecordDemoCustomData( pfnDemoCustomDataCallback pCallback, c
 	contract_assert( false && "Demo recording custom data for unregistered callback." );
 }
 
-void CEngineClient::SetTimescale( float flTimescale )
+void IVEngineClient::SetTimescale( float flTimescale )
 {
 	sv.SetTimescale( flTimescale );
 }
 
 extern void *g_pGamestatsData;
-void CEngineClient::SetGamestatsData( void *pGamestatsData )
+void IVEngineClient::SetGamestatsData( void *pGamestatsData )
 {
 	g_pGamestatsData = pGamestatsData;
 }
 
-void *CEngineClient::GetGamestatsData()
+void *IVEngineClient::GetGamestatsData()
 {
 	return g_pGamestatsData;
 }
 
-const char *CEngineClient::Key_LookupBindingEx( const char *pBinding, int iUserId, int iStartCount, BindingLookupOption_t nFlags )
+const char *IVEngineClient::Key_LookupBindingEx( const char *pBinding, int iUserId, int iStartCount, BindingLookupOption_t nFlags )
 {
 	return ::Key_NameForBinding( pBinding, iUserId, iStartCount, nFlags );
 }
 
-int	CEngineClient::Key_CodeForBinding( const char *pBinding, int iUserId, int iStartCount, BindingLookupOption_t nFlags )
+int	IVEngineClient::Key_CodeForBinding( const char *pBinding, int iUserId, int iStartCount, BindingLookupOption_t nFlags )
 {
 	return ::Key_CodeForBinding( pBinding, iUserId, iStartCount, nFlags );
 }
@@ -1981,19 +1613,19 @@ int	CEngineClient::Key_CodeForBinding( const char *pBinding, int iUserId, int iS
 // --------------------------------------------------------------------
 // ADSP
 // --------------------------------------------------------------------
-bool CEngineClient::DSPGetCurrentDASRoomNew(void)
+bool IVEngineClient::DSPGetCurrentDASRoomNew(void)
 {
 	return S_DSPGetCurrentDASRoomNew();
 }
-bool CEngineClient::DSPGetCurrentDASRoomChanged(void)
+bool IVEngineClient::DSPGetCurrentDASRoomChanged(void)
 {
 	return S_DSPGetCurrentDASRoomChanged();
 }
-bool CEngineClient::DSPGetCurrentDASRoomSkyAbove(void)
+bool IVEngineClient::DSPGetCurrentDASRoomSkyAbove(void)
 {
 	return S_DSPGetCurrentDASRoomSkyAbove();
 }
-float CEngineClient::DSPGetCurrentDASRoomSkyPercent(void)
+float IVEngineClient::DSPGetCurrentDASRoomSkyPercent(void)
 {
 	return S_DSPGetCurrentDASRoomSkyPercent();
 }
@@ -2001,40 +1633,40 @@ float CEngineClient::DSPGetCurrentDASRoomSkyPercent(void)
 // --------------------------------------------------------------------
 // soundmixer
 // --------------------------------------------------------------------
-void CEngineClient::SetMixGroupOfCurrentMixer( const char *szgroupname, const char *szparam, float val, int setMixerType )
+void IVEngineClient::SetMixGroupOfCurrentMixer( const char *szgroupname, const char *szparam, float val, int setMixerType )
 {
 	S_SetMixGroupOfCurrentMixer (szgroupname, szparam, val, setMixerType );
 }
 
-int CEngineClient::GetMixGroupIndex( const char *szmixgroupname )
+int IVEngineClient::GetMixGroupIndex( const char *szmixgroupname )
 {
 	return  S_GetMixGroupIndex( szmixgroupname );
 }
-int CEngineClient::GetMixLayerIndex( const char *szmixlayername )
+int IVEngineClient::GetMixLayerIndex( const char *szmixlayername )
 {
 	return  S_GetMixLayerIndex( szmixlayername );
 }
 
-void CEngineClient::SetMixLayerLevel( int index, float level )
+void IVEngineClient::SetMixLayerLevel( int index, float level )
 {
 	S_SetMixLayerLevel( index, level );
 }
 
-void CEngineClient::SetMixLayerTriggerFactor( const char *pLayerName, const char *pMixGroupName, float flFactor )
+void IVEngineClient::SetMixLayerTriggerFactor( const char *pLayerName, const char *pMixGroupName, float flFactor )
 {
 	S_SetMixLayerTriggerFactor( pLayerName, pMixGroupName, flFactor );
 }
 
-void CEngineClient::SetMixLayerTriggerFactor( int nLayerIndex, int nMixGroupIndex, float flFactor )
+void IVEngineClient::SetMixLayerTriggerFactor( int nLayerIndex, int nMixGroupIndex, float flFactor )
 {
 	S_SetMixLayerTriggerFactor( nLayerIndex, nMixGroupIndex, flFactor );
 }
 
-bool CEngineClient::SOSSetOpvarFloat( const char *pOpVarName, float flValue )
+bool IVEngineClient::SOSSetOpvarFloat( const char *pOpVarName, float flValue )
 {
 	return S_SOSSetOpvarFloat( pOpVarName, flValue );
 }
-bool CEngineClient::SOSGetOpvarFloat( const char *pOpVarName, float &flValue )
+bool IVEngineClient::SOSGetOpvarFloat( const char *pOpVarName, float &flValue )
 {
 	return S_SOSGetOpvarFloat( pOpVarName, flValue );
 }
@@ -2043,32 +1675,32 @@ bool CEngineClient::SOSGetOpvarFloat( const char *pOpVarName, float &flValue )
 // 
 // --------------------------------------------------------------------
 
-bool CEngineClient::IsCreatingReslist()
+bool IVEngineClient::IsCreatingReslist()
 {
 	return MapReslistGenerator().IsEnabled();
 }
 
-void CEngineClient::UpdateDAndELights( void )
+void IVEngineClient::UpdateDAndELights( void )
 {
 	CL_UpdateDAndELights( false );
 }
 
-int CEngineClient::GetBugSubmissionCount( void ) const
+int IVEngineClient::GetBugSubmissionCount( void ) const
 {
 	return 0;
 }
 
-void CEngineClient::ClearBugSubmissionCount( void )
+void IVEngineClient::ClearBugSubmissionCount( void )
 {
 }
 
-bool CEngineClient::DoesLevelContainWater()	const
+bool IVEngineClient::DoesLevelContainWater()	const
 {
 	return host_state.worldbrush->numleafwaterdata != 0;
 }
 
 float Host_GetServerSimulationFrameTime();
-float CEngineClient::GetServerSimulationFrameTime() const
+float IVEngineClient::GetServerSimulationFrameTime() const
 {
 	return Host_GetServerSimulationFrameTime();
 }
@@ -2076,95 +1708,95 @@ float CEngineClient::GetServerSimulationFrameTime() const
 //-----------------------------------------------------------------------------
 // Adds a handle to the list of entities to update when a partition query occurs
 //-----------------------------------------------------------------------------
-void CEngineClient::SolidMoved( IClientEntity *pSolidEnt, ICollideable *pSolidCollide, const Vector* pPrevAbsOrigin, bool accurateBboxTriggerChecks )
+void IVEngineClient::SolidMoved( IClientEntity *pSolidEnt, ICollideable *pSolidCollide, const Vector* pPrevAbsOrigin, bool accurateBboxTriggerChecks )
 {
 	CL_SolidMoved( pSolidEnt, pSolidCollide, pPrevAbsOrigin, accurateBboxTriggerChecks );
 }
 
-void CEngineClient::TriggerMoved( IClientEntity *pTriggerEnt, bool accurateBboxTriggerChecks )
+void IVEngineClient::TriggerMoved( IClientEntity *pTriggerEnt, bool accurateBboxTriggerChecks )
 {
 	CL_TriggerMoved( pTriggerEnt, accurateBboxTriggerChecks );
 }
 
-void CEngineClient::ComputeLeavesConnected( const Vector &vecOrigin, int nCount, const int *pLeaves, bool *pIsConnected )
+void IVEngineClient::ComputeLeavesConnected( const Vector &vecOrigin, int nCount, const int *pLeaves, bool *pIsConnected )
 {
 	CM_LeavesConnected( vecOrigin, nCount, pLeaves, pIsConnected );
 }
 
-void CEngineClient::SetBlurFade( float scale )
+void IVEngineClient::SetBlurFade( float scale )
 {
 	g_ClientDLL->SetBlurFade( scale );
 }
 
-bool CEngineClient::IsTransitioningToLoad( void )
+bool IVEngineClient::IsTransitioningToLoad( void )
 {
 	return HostState_IsTransitioningToLoad();
 }
 
-void CEngineClient::SearchPathsChangedAfterInstall( void )
+void IVEngineClient::SearchPathsChangedAfterInstall( void )
 {
 	// close caption system needs to re-establish
 	g_ClientDLL->ResetHudCloseCaption();
 }
 
-void CEngineClient::ConfigureSystemLevel( int nCPULevel, int nGPULevel )
+void IVEngineClient::ConfigureSystemLevel( int nCPULevel, int nGPULevel )
 {
 	StaticPropMgr()->ConfigureSystemLevel( nCPULevel, nGPULevel );
 	OverlayMgr()->UpdateOverlayRenderLevels( nCPULevel, nGPULevel );
 }
 
-void CEngineClient::SetConnectionPassword( char const *pchCurrentPW )
+void IVEngineClient::SetConnectionPassword( char const *pchCurrentPW )
 {
 	GetBaseLocalClient().SetConnectionPassword( pchCurrentPW );
 }
 
-void CEngineClient::ServerCmdKeyValues( KeyValues *pKeyValues )
+void IVEngineClient::ServerCmdKeyValues( KeyValues *pKeyValues )
 {
 	GetLocalClient().SendServerCmdKeyValues( pKeyValues );
 }
 
-void CEngineClient::SendMessageToServer( INetMessage *pMessage, bool bForceReliable, bool bVoice )
+void IVEngineClient::SendMessageToServer( INetMessage *pMessage, bool bForceReliable, bool bVoice )
 {
 	GetLocalClient().SendNetMsg( *pMessage, bForceReliable, bVoice );
 }
 
 
-void CEngineClient::SetPitchScale( float flPitchScale )
+void IVEngineClient::SetPitchScale( float flPitchScale )
 {
 	S_SoundSetPitchScale( flPitchScale );
 }
 
-float CEngineClient::GetPitchScale( void )
+float IVEngineClient::GetPitchScale( void )
 {
 	return S_SoundGetPitchScale();
 }
-bool CEngineClient::LoadFilmmaker()
+bool IVEngineClient::LoadFilmmaker()
 {
 	return false;
 }
 
-void CEngineClient::UnloadFilmmaker()
+void IVEngineClient::UnloadFilmmaker()
 {
 }
 
-bool CEngineClient::SpherePaintSurface( const model_t *pModel, const Vector& vPosition, BYTE colorIndex, float flSphereRadius, float flPaintCoatPercent )
+bool IVEngineClient::SpherePaintSurface( const model_t *pModel, const Vector& vPosition, BYTE colorIndex, float flSphereRadius, float flPaintCoatPercent )
 {
 	return ShootPaintSphere( pModel, vPosition, colorIndex, flSphereRadius, flPaintCoatPercent );
 }
 
-bool CEngineClient::HasPaintmap()
+bool IVEngineClient::HasPaintmap()
 {
 	return g_PaintManager.m_bShouldRegister;
 }
 
 
-void CEngineClient::PaintAllSurfaces( BYTE color )
+void IVEngineClient::PaintAllSurfaces( BYTE color )
 {
 	g_PaintManager.PaintAllSurfaces( color );
 }
 
 
-void CEngineClient::EnablePaintmapRender()
+void IVEngineClient::EnablePaintmapRender()
 {
 	ConVar *cv = g_pCVar->FindVar("mat_paint_enabled");
 	if (cv)
@@ -2173,42 +1805,42 @@ void CEngineClient::EnablePaintmapRender()
 	}
 }
 
-void CEngineClient::SphereTracePaintSurface( const model_t *pModel, const Vector& vPosition, const Vector& vContactNormal, float flSphereRadius, std::vector< BYTE >& surfColors )
+void IVEngineClient::SphereTracePaintSurface( const model_t *pModel, const Vector& vPosition, const Vector& vContactNormal, float flSphereRadius, std::vector< BYTE >& surfColors )
 {
 	TracePaintSphere( pModel, vPosition, vContactNormal, flSphereRadius, surfColors );
 }
 
 
-void CEngineClient::RemoveAllPaint()
+void IVEngineClient::RemoveAllPaint()
 {
 	g_PaintManager.RemoveAllPaint();
 }
 
 
-void CEngineClient::RemovePaint( const model_t *pModel )
+void IVEngineClient::RemovePaint( const model_t *pModel )
 {
 	g_PaintManager.RemovePaint( pModel );
 }
 
 
-bool CEngineClient::IsClientLocalToActiveServer()
+bool IVEngineClient::IsClientLocalToActiveServer()
 {
 	return sv.IsActive() || sv.IsLoading();
 }
 
-bool CEngineClient::IsActiveApp( void )
+bool IVEngineClient::IsActiveApp( void )
 {
 	return game->IsActiveApp();
 }
 
 // Callback for LevelInit to tick the progress bar during time consuming operations
-void CEngineClient::TickProgressBar()
+void IVEngineClient::TickProgressBar()
 {
 	EngineUI()->UpdateProgressBar( PROGRESS_DEFAULT );
 }
 
 // Returns the requested input context
-InputContextHandle_t CEngineClient::GetInputContext( EngineInputContextId_t id )
+InputContextHandle_t IVEngineClient::GetInputContext( EngineInputContextId_t id )
 {
 	switch( id )
 	{
@@ -2237,7 +1869,7 @@ static inline int AddGenericMemoryStat( const char *name, int value )
 	return g_nEngineMemStats;
 }
 
-int CEngineClient::GetGenericMemoryStats( GenericMemoryStat_t **ppMemoryStats )
+int IVEngineClient::GetGenericMemoryStats( GenericMemoryStat_t **ppMemoryStats )
 {
 	if ( !ppMemoryStats )
 		return 0;
@@ -2250,28 +1882,28 @@ int CEngineClient::GetGenericMemoryStats( GenericMemoryStat_t **ppMemoryStats )
 	return g_nEngineMemStats;
 }
 
-void CEngineClient::AudioLanguageChanged()
+void IVEngineClient::AudioLanguageChanged()
 {
 	S_PurgeSoundsDueToLanguageChange();
 }
 
-void CEngineClient::StartLoadingScreenForCommand( const char* command )
+void IVEngineClient::StartLoadingScreenForCommand( const char* command )
 {
 	EngineUI()->StartLoadingScreenForCommand( command );
 }
 
-void CEngineClient::StartLoadingScreenForKeyValues( KeyValues* keyValues )
+void IVEngineClient::StartLoadingScreenForKeyValues( KeyValues* keyValues )
 {
 	EngineUI()->StartLoadingScreenForKeyValues( keyValues );
 }
 
 
-int	CEngineClient::GetClientVersion() const
+int	IVEngineClient::GetClientVersion() const
 {
 	return ::GetClientVersion();
 }
 
-float CEngineClient::GetSafeZoneXMin( void ) const
+float IVEngineClient::GetSafeZoneXMin( void ) const
 {
 	float flMin = 0.85f;
 
@@ -2285,12 +1917,12 @@ float CEngineClient::GetSafeZoneXMin( void ) const
 	return flMin;
 }
 
-bool CEngineClient::IsVoiceRecording() const
+bool IVEngineClient::IsVoiceRecording() const
 {
 	return Voice_IsRecording();
 }
 
-void CEngineClient::ForceVoiceRecordOn() const
+void IVEngineClient::ForceVoiceRecordOn() const
 {
 	if ( GetBaseLocalClient().IsActive() && Voice_IsRecording() == false )
 	{
@@ -2313,7 +1945,7 @@ void CEngineClient::ForceVoiceRecordOn() const
 	}
 }
 
-const char* CEngineClient::AliasToCommandString( const char* szAliasName )
+const char* IVEngineClient::AliasToCommandString( const char* szAliasName )
 {
 	return Cmd_AliasToCommandString( szAliasName );
 }
@@ -2326,7 +1958,6 @@ IPrediction	*g_pClientSidePrediction = nullptr;
 IClientRenderTargets *g_pClientRenderTargets = nullptr;
 IClientEntityList *entitylist = nullptr;
 IClientLeafSystemEngine *clientleafsystem = nullptr;
-IClientAlphaPropertyMgr *g_pClientAlphaPropertyMgr = nullptr;
 ClientClass *g_pClientClassHead = nullptr;
 
 ClientClass *ClientDLL_GetAllClasses( void )
@@ -2359,21 +1990,15 @@ static void ClientDLL_ShutdownRecvTableMgr()
 	RecvTable_Term();
 }
 
-CreateInterfaceFn ClientDLL_GetFactory( void )
-{
-	return g_ClientFactory;
-}
-
 //-----------------------------------------------------------------------------
 // Purpose: Loads the client DLL. Must return false if failed on PS3, to let the game output error screen before quitting to XMB
 // Input  :  - 
 //-----------------------------------------------------------------------------
 bool ClientDLL_Load()
 {
-	g_ClientFactory = ClientGameFactory();
-	if ( g_ClientFactory )
+	if ( ks::client::linked() )
 	{
-		g_ClientDLL = (IBaseClientDLL *)g_ClientFactory( CLIENT_DLL_INTERFACE_VERSION, nullptr );
+		g_ClientDLL = &BaseClientDLLEntry;
 		// this is to ensure the old format of the string table is used for clients version 13 and older.
 		// when the client version gets revved, there will need to be an else that sets this bool to true
 		// TERROR: g_bClientGameDLLGreaterThanV13 is true, so we get better stringtables
@@ -2388,10 +2013,8 @@ bool ClientDLL_Load()
 		Sys_Error( "No game client in this executable" );
 	}
 
-	// Load the client render targets interface from the client .dll
-	// NOTE: Its OK if this returns NULL, as some mods won't provide the interface and will just use the default behavior of the engine
-	g_pClientRenderTargets = ( IClientRenderTargets * )g_ClientFactory( CLIENTRENDERTARGETS_INTERFACE_VERSION, nullptr );
-	return g_pClientRenderTargets != nullptr;
+	g_pClientRenderTargets = &ks::client::render_targets();
+	return true;
 }
 
 void ClientDLL_GameInit()
@@ -2435,7 +2058,6 @@ void ClientDLL_Init( void )
 
 	// Assert ClientDLL_Load successfully created these interfaces, as we need them to init properly
 	contract_assert( g_ClientDLL );
-	contract_assert( g_ClientFactory );
 
 	// this will get updated after we load a map, but this gets video info if we sys_error() prior to loading a map
 	CL_SetCrashComment();
@@ -2449,35 +2071,19 @@ void ClientDLL_Init( void )
 			Sys_Error("Client.dll Init() in library client failed.");
 		}
 
-		if ( g_ClientFactory )
 		{
 			COM_TimestampedLog( "g_pClientSidePrediction->Init" );
 
 			// Load the prediction interface from the client .dll
-			g_pClientSidePrediction = (IPrediction *)g_ClientFactory( VCLIENT_PREDICTION_INTERFACE_VERSION, nullptr );
+			g_pClientSidePrediction = &PredictionEntry;
 			if ( !g_pClientSidePrediction )
 			{
 				Sys_Error( "Could not get IPrediction interface from library client" );
 			}
 			g_pClientSidePrediction->Init();
 
-			entitylist = ( IClientEntityList  *)g_ClientFactory( VCLIENTENTITYLIST_INTERFACE_VERSION, nullptr );
-			if ( !entitylist )
-			{
-				Sys_Error( "Could not get client entity list interface from library client" );
-			}
-
-			clientleafsystem = ( IClientLeafSystemEngine *)g_ClientFactory( CLIENTLEAFSYSTEM_INTERFACE_VERSION, nullptr );
-			if ( !clientleafsystem )
-			{
-				Sys_Error( "Could not get client leaf system interface from library client" );
-			}
-
-			g_pClientAlphaPropertyMgr = ( IClientAlphaPropertyMgr* )g_ClientFactory( CLIENT_ALPHA_PROPERTY_MGR_INTERFACE_VERSION, nullptr );
-			if ( !g_pClientAlphaPropertyMgr )
-			{
-				Sys_Error( "Could not get client alpha property mgr interface from library client" );
-			}
+			entitylist = &ks::client::entity_list();
+			clientleafsystem = &ks::client::leaf_system();
 		}
 		 		
 		if ( g_pMaterialSystemHardwareConfig )
@@ -2488,7 +2094,7 @@ void ClientDLL_Init( void )
 		
 			// We only run on hardware that supports shader model 3.0 (dxlevel 95) or later
 			// @wge: HACK FIXME - Not doing this on MacOSX for now...
-			if ( ( g_pMaterialSystemHardwareConfig->GetDXSupportLevel() < 95 ) && !IsOpenGL() ) // TODO: Need to remove the true before shipping once the Mac work is complete (mac is 92 right now)
+			if ( ( g_pMaterialSystemHardwareConfig->GetDXSupportLevel() < 95 ) )
 			{
 				wchar_t wcMessage[512];
 				g_pLocalize->ConstructString( wcMessage, sizeof( wcMessage ), g_pLocalize->Find( "#Valve_MinShaderModel3" ), 0 );
@@ -2553,7 +2159,6 @@ void ClientDLL_Shutdown( void )
 
 	entitylist = nullptr;
 	g_pClientSidePrediction = nullptr;
-	g_ClientFactory = nullptr;
 
 	g_ClientDLL->Shutdown();
 }
@@ -2572,7 +2177,6 @@ void ClientDLL_Unload()
 	ClientDLL_Disconnect();
 
 	g_ClientDLL = nullptr;
-	g_ClientFactory = nullptr;
 	g_pClientRenderTargets = nullptr;
 
 }
@@ -2673,4 +2277,20 @@ int  ClientDLL_GetSpectatorTarget( ClientDLLObserverMode_t *pObserverMode )
 		*pObserverMode = CLIENT_DLL_OBSERVER_NONE;
 	}
 	return -1;
+}
+
+void IVEngineClient::Con_NPrintf( int pos, const char *fmt, ... )
+{
+	std::va_list args;
+	__builtin_va_start( args, fmt );
+	Con_NPrintfV( pos, fmt, args );
+	__builtin_va_end( args );
+}
+
+void IVEngineClient::Con_NXPrintf( const struct con_nprint_s *info, const char *fmt, ... )
+{
+	std::va_list args;
+	__builtin_va_start( args, fmt );
+	Con_NXPrintfV( info, fmt, args );
+	__builtin_va_end( args );
 }

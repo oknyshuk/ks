@@ -2,11 +2,11 @@
 // Copyright (c) 1996-2005 Valve Corporation
 
 import ks.platform;
-import ks.simd;
 #include "BaseVSShader.h"
 #include "screenspaceeffect_vs20.inc"
 #include "accumbuff5sample_ps20.inc"
 #include "accumbuff5sample_ps20b.inc"
+#include "shader_classes.h"
 import std;
 
 BEGIN_VS_SHADER_FLAGS( accumbuff5sample, "Help for AccumBuff5Sample", SHADER_NOT_EDITABLE )

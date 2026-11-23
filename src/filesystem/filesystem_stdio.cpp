@@ -13,13 +13,13 @@ import ks.core.types;
 import ks.core.vprof;
 import ks.core.wchartypes;
 import ks.platform;
-import ks.simd;
 import ks.tier1.appinstance;
 import ks.tier1.convar;
 import ks.tier1.createinterface;
 import ks.tier1.interfaces;
 import ks.tier1.keyvalues;
-#include "basefilesystem.h"
+#include "filesystem_impl.h"
+#include "packfile.h"
 
 
 import std;
@@ -87,10 +87,8 @@ std::map< int, std::atomic<int> > CStdioFile::m_LockedFDMap;
 //-----------------------------------------------------------------------------
 // singleton
 //-----------------------------------------------------------------------------
-CBaseFileSystem g_FileSystem_Stdio;
-
-static InterfaceReg s_Reg_CFileSystem_Stdio_IFileSystem( []() -> void * { return static_cast<IFileSystem *>( &g_FileSystem_Stdio ); }, FILESYSTEM_INTERFACE_VERSION );;
-static InterfaceReg s_Reg_CFileSystem_Stdio_IBaseFileSystem( []() -> void * { return static_cast<IBaseFileSystem *>( &g_FileSystem_Stdio ); }, BASEFILESYSTEM_INTERFACE_VERSION );;
+IFileSystem g_FileSystem_Stdio;
+IFileSystem *g_pFullFileSystem = &g_FileSystem_Stdio;
 
 
 //-----------------------------------------------------------------------------
@@ -110,7 +108,7 @@ ConVar filesystem_report_buffered_io( "filesystem_report_buffered_io", "0" );
 
 //-----------------------------------------------------------------------------
 //-----------------------------------------------------------------------------
-bool CBaseFileSystem::GetOptimalIOConstraints( FileHandle_t hFile, unsigned *pOffsetAlign, unsigned *pSizeAlign, unsigned *pBufferAlign )
+bool IFileSystem::GetOptimalIOConstraints( FileHandle_t hFile, unsigned *pOffsetAlign, unsigned *pSizeAlign, unsigned *pBufferAlign )
 {
 	unsigned sectorSize;
 	
@@ -161,7 +159,7 @@ const char* GetGameMode()
 
 //-----------------------------------------------------------------------------
 //-----------------------------------------------------------------------------
-void *CBaseFileSystem::AllocOptimalReadBuffer( FileHandle_t hFile, unsigned nSize, unsigned nOffset )
+void *IFileSystem::AllocOptimalReadBuffer( FileHandle_t hFile, unsigned nSize, unsigned nOffset )
 {
 	if ( !UseOptimalBufferAllocation() )
 	{
@@ -204,7 +202,7 @@ void *CBaseFileSystem::AllocOptimalReadBuffer( FileHandle_t hFile, unsigned nSiz
 
 //-----------------------------------------------------------------------------
 //-----------------------------------------------------------------------------
-void CBaseFileSystem::FreeOptimalReadBuffer( void *p )
+void IFileSystem::FreeOptimalReadBuffer( void *p )
 {
 	if ( !UseOptimalBufferAllocation() )
 	{
@@ -223,7 +221,7 @@ void CBaseFileSystem::FreeOptimalReadBuffer( void *p )
 //-----------------------------------------------------------------------------
 // Purpose: low-level filesystem wrapper
 //-----------------------------------------------------------------------------
-std::FILE *CBaseFileSystem::FS_fopen( const char *filename, const char *options, unsigned flags, int64 *size, CFileLoadInfo *pInfo )
+std::FILE *IFileSystem::FS_fopen( const char *filename, const char *options, unsigned flags, int64 *size, CFileLoadInfo *pInfo )
 {
 	if( ShouldFailIo() )
 		return nullptr;
@@ -238,7 +236,7 @@ std::FILE *CBaseFileSystem::FS_fopen( const char *filename, const char *options,
 //-----------------------------------------------------------------------------
 // Purpose: low-level filesystem wrapper
 //-----------------------------------------------------------------------------
-void CBaseFileSystem::FS_setbufsize( std::FILE *fp, unsigned nBytes )
+void IFileSystem::FS_setbufsize( std::FILE *fp, unsigned nBytes )
 {
 	CStdioFile *pFile = ((CStdioFile *)fp);
 	pFile->FS_setbufsize( nBytes );
@@ -247,7 +245,7 @@ void CBaseFileSystem::FS_setbufsize( std::FILE *fp, unsigned nBytes )
 //-----------------------------------------------------------------------------
 // Purpose: low-level filesystem wrapper
 //-----------------------------------------------------------------------------
-void CBaseFileSystem::FS_fclose( std::FILE *fp )
+void IFileSystem::FS_fclose( std::FILE *fp )
 {
 	CStdioFile *pFile = ((CStdioFile *)fp);
 
@@ -261,7 +259,7 @@ void CBaseFileSystem::FS_fclose( std::FILE *fp )
 //-----------------------------------------------------------------------------
 // Purpose: low-level filesystem wrapper
 //-----------------------------------------------------------------------------
-void CBaseFileSystem::FS_fseek( std::FILE *fp, int64 pos, int seekType )
+void IFileSystem::FS_fseek( std::FILE *fp, int64 pos, int seekType )
 {
 	CStdioFile *pFile = ((CStdioFile *)fp);
 
@@ -274,7 +272,7 @@ void CBaseFileSystem::FS_fseek( std::FILE *fp, int64 pos, int seekType )
 //-----------------------------------------------------------------------------
 // Purpose: low-level filesystem wrapper
 //-----------------------------------------------------------------------------
-long CBaseFileSystem::FS_ftell( std::FILE *fp )
+long IFileSystem::FS_ftell( std::FILE *fp )
 {
 	CStdioFile *pFile = ((CStdioFile *)fp);
 	return pFile->FS_ftell();
@@ -283,7 +281,7 @@ long CBaseFileSystem::FS_ftell( std::FILE *fp )
 //-----------------------------------------------------------------------------
 // Purpose: low-level filesystem wrapper
 //-----------------------------------------------------------------------------
-int CBaseFileSystem::FS_feof( std::FILE *fp )
+int IFileSystem::FS_feof( std::FILE *fp )
 {
 	CStdioFile *pFile = ((CStdioFile *)fp);
 	return pFile->FS_feof();
@@ -292,7 +290,7 @@ int CBaseFileSystem::FS_feof( std::FILE *fp )
 //-----------------------------------------------------------------------------
 // Purpose: low-level filesystem wrapper
 //-----------------------------------------------------------------------------
-std::size_t CBaseFileSystem::FS_fread( void *dest, std::size_t destSize, std::size_t size, std::FILE *fp )
+std::size_t IFileSystem::FS_fread( void *dest, std::size_t destSize, std::size_t size, std::FILE *fp )
 {
 	if( ShouldFailIo() )
 		return 0;
@@ -311,7 +309,7 @@ std::size_t CBaseFileSystem::FS_fread( void *dest, std::size_t destSize, std::si
 //-----------------------------------------------------------------------------
 // Purpose: low-level filesystem wrapper
 //-----------------------------------------------------------------------------
-std::size_t CBaseFileSystem::FS_fwrite( const void *src, std::size_t size, std::FILE *fp )
+std::size_t IFileSystem::FS_fwrite( const void *src, std::size_t size, std::FILE *fp )
 {
 	if( ShouldFailIo() )
 		return 0;
@@ -326,7 +324,7 @@ std::size_t CBaseFileSystem::FS_fwrite( const void *src, std::size_t size, std::
 //-----------------------------------------------------------------------------
 // Purpose: low-level filesystem wrapper
 //-----------------------------------------------------------------------------
-bool CBaseFileSystem::FS_setmode( std::FILE *fp, FileMode_t mode )
+bool IFileSystem::FS_setmode( std::FILE *fp, FileMode_t mode )
 {
 	CStdioFile *pFile = ((CStdioFile *)fp);
 	return pFile->FS_setmode( mode );
@@ -335,7 +333,7 @@ bool CBaseFileSystem::FS_setmode( std::FILE *fp, FileMode_t mode )
 //-----------------------------------------------------------------------------
 // Purpose: low-level filesystem wrapper
 //-----------------------------------------------------------------------------
-std::size_t CBaseFileSystem::FS_vfprintf( std::FILE *fp, const char *fmt, std::va_list list )
+std::size_t IFileSystem::FS_vfprintf( std::FILE *fp, const char *fmt, std::va_list list )
 {
 	if( ShouldFailIo() )
 		return 0;
@@ -346,7 +344,7 @@ std::size_t CBaseFileSystem::FS_vfprintf( std::FILE *fp, const char *fmt, std::v
 //-----------------------------------------------------------------------------
 // Purpose: low-level filesystem wrapper
 //-----------------------------------------------------------------------------
-int CBaseFileSystem::FS_ferror( std::FILE *fp )
+int IFileSystem::FS_ferror( std::FILE *fp )
 {
 	CStdioFile *pFile = ((CStdioFile *)fp);
 	return pFile->FS_ferror();
@@ -355,7 +353,7 @@ int CBaseFileSystem::FS_ferror( std::FILE *fp )
 //-----------------------------------------------------------------------------
 // Purpose: low-level filesystem wrapper
 //-----------------------------------------------------------------------------
-int CBaseFileSystem::FS_fflush( std::FILE *fp )
+int IFileSystem::FS_fflush( std::FILE *fp )
 {
 	CStdioFile *pFile = ((CStdioFile *)fp);
 	return pFile->FS_fflush();
@@ -364,7 +362,7 @@ int CBaseFileSystem::FS_fflush( std::FILE *fp )
 //-----------------------------------------------------------------------------
 // Purpose: low-level filesystem wrapper
 //-----------------------------------------------------------------------------
-char *CBaseFileSystem::FS_fgets( char *dest, int destSize, std::FILE *fp )
+char *IFileSystem::FS_fgets( char *dest, int destSize, std::FILE *fp )
 {
 	CStdioFile *pFile = ((CStdioFile *)fp);
 	return pFile->FS_fgets(dest, destSize);
@@ -376,7 +374,7 @@ char *CBaseFileSystem::FS_fgets( char *dest, int destSize, std::FILE *fp )
 //			pmode - 
 // Output : int
 //-----------------------------------------------------------------------------
-bool CBaseFileSystem::FS_setwritable( const char *path, bool writable )
+bool IFileSystem::FS_setwritable( const char *path, bool writable )
 {
 	if ( !path )
 		return false;
@@ -396,7 +394,7 @@ bool CBaseFileSystem::FS_setwritable( const char *path, bool writable )
 //-----------------------------------------------------------------------------
 // Purpose: low-level filesystem wrapper
 //-----------------------------------------------------------------------------
-int CBaseFileSystem::FS_stat( const char *path, ks::platform::file_info *buf )
+int IFileSystem::FS_stat( const char *path, ks::platform::file_info *buf )
 {
 	if ( !path )
 	{
@@ -418,7 +416,7 @@ int CBaseFileSystem::FS_stat( const char *path, ks::platform::file_info *buf )
 //-----------------------------------------------------------------------------
 // Purpose: low-level filesystem wrapper
 //-----------------------------------------------------------------------------
-HANDLE CBaseFileSystem::FS_FindFirstFile(const char *findname, WIN32_FIND_DATA *dat)
+HANDLE IFileSystem::FS_FindFirstFile(const char *findname, WIN32_FIND_DATA *dat)
 {
 	return ::FindFirstFile(const_cast<char *>(findname), dat);
 }
@@ -426,7 +424,7 @@ HANDLE CBaseFileSystem::FS_FindFirstFile(const char *findname, WIN32_FIND_DATA *
 //-----------------------------------------------------------------------------
 // Purpose: low-level filesystem wrapper
 //-----------------------------------------------------------------------------
-bool CBaseFileSystem::FS_FindNextFile(HANDLE handle, WIN32_FIND_DATA *dat)
+bool IFileSystem::FS_FindNextFile(HANDLE handle, WIN32_FIND_DATA *dat)
 {
 	return (::FindNextFile(handle, dat) != 0);
 }
@@ -434,7 +432,7 @@ bool CBaseFileSystem::FS_FindNextFile(HANDLE handle, WIN32_FIND_DATA *dat)
 //-----------------------------------------------------------------------------
 // Purpose: low-level filesystem wrapper
 //-----------------------------------------------------------------------------
-bool CBaseFileSystem::FS_FindClose(HANDLE handle)
+bool IFileSystem::FS_FindClose(HANDLE handle)
 {
 	return (::FindClose(handle) != 0);
 }
@@ -442,7 +440,7 @@ bool CBaseFileSystem::FS_FindClose(HANDLE handle)
 //-----------------------------------------------------------------------------
 // 
 //-----------------------------------------------------------------------------
-int CBaseFileSystem::FS_GetSectorSize( std::FILE *fp )
+int IFileSystem::FS_GetSectorSize( std::FILE *fp )
 {
 	CStdioFile *pFile = ((CStdioFile *)fp);
 	return pFile->FS_GetSectorSize();
@@ -451,7 +449,7 @@ int CBaseFileSystem::FS_GetSectorSize( std::FILE *fp )
 //-----------------------------------------------------------------------------
 // Purpose: files are always immediately available on disk
 //-----------------------------------------------------------------------------
-bool CBaseFileSystem::IsFileImmediatelyAvailable(const char *pFileName)
+bool IFileSystem::IsFileImmediatelyAvailable(const char *pFileName)
 {
 	return true;
 }
@@ -459,7 +457,7 @@ bool CBaseFileSystem::IsFileImmediatelyAvailable(const char *pFileName)
 //-----------------------------------------------------------------------------
 // Purpose: unnecessary in stdio
 //-----------------------------------------------------------------------------
-WaitForResourcesHandle_t CBaseFileSystem::WaitForResources( const char *resourcelist )
+WaitForResourcesHandle_t IFileSystem::WaitForResources( const char *resourcelist )
 {
 
 	return 1;
@@ -468,7 +466,7 @@ WaitForResourcesHandle_t CBaseFileSystem::WaitForResources( const char *resource
 //-----------------------------------------------------------------------------
 // Purpose: unnecessary in stdio
 //-----------------------------------------------------------------------------
-bool CBaseFileSystem::GetWaitForResourcesProgress( WaitForResourcesHandle_t handle, float *progress /* out */ , bool *complete /* out */ )
+bool IFileSystem::GetWaitForResourcesProgress( WaitForResourcesHandle_t handle, float *progress /* out */ , bool *complete /* out */ )
 {
 	CVProfScope _( "GetWaitForResourcesProgress (stdio)", 0, VPROF_BUDGETGROUP_OTHER_FILESYSTEM, false, BUDGETFLAG_OTHER );
 
@@ -481,14 +479,14 @@ bool CBaseFileSystem::GetWaitForResourcesProgress( WaitForResourcesHandle_t hand
 //-----------------------------------------------------------------------------
 // Purpose: unnecessary in stdio
 //-----------------------------------------------------------------------------
-void CBaseFileSystem::CancelWaitForResources( WaitForResourcesHandle_t handle )
+void IFileSystem::CancelWaitForResources( WaitForResourcesHandle_t handle )
 {
 }
 
 //-----------------------------------------------------------------------------
 // Purpose: 
 //-----------------------------------------------------------------------------
-int CBaseFileSystem::HintResourceNeed( const char *hintlist, int forgetEverything )
+int IFileSystem::HintResourceNeed( const char *hintlist, int forgetEverything )
 {
 	// do nothing. . everything is local.
 	return 0;

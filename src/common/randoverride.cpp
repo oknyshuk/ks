@@ -5,7 +5,6 @@ import std;
 import ks.core.platform;
 import ks.core.random;
 import ks.platform;
-import ks.simd;
 
 void srand(unsigned int)
 {

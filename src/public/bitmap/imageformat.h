@@ -6,7 +6,6 @@ import std;
 import ks.core.types;
 import ks.core.wchartypes;
 import ks.platform;
-import ks.simd;
 
 #include "bitmap/imageformat_declarations.h"
 
@@ -451,8 +450,10 @@ namespace ImageLoader
 	// whether it's supported or not
 	// FIXME: Move into shaderapidx8/rendersystemdx9
 	//-----------------------------------------------------------------------------
-	ImageFormat D3DFormatToImageFormat( D3DFORMAT format );
-	D3DFORMAT ImageFormatToD3DFormat( ImageFormat format );
+	// D3DFORMAT is an unscoped enum from d3d9.h and cannot be forward-declared, so it crosses
+	// this header as its underlying integer. The implementation and the D3D callers cast.
+	ImageFormat D3DFormatToImageFormat( int format );
+	int ImageFormatToD3DFormat( ImageFormat format );
 
 	// Flags for ResampleRGBA8888
 	enum

@@ -7,23 +7,9 @@ import ks.math.compressed_vector;
 import ks.math.vector;
 
 //-----------------------------------------------------------------------------
-// These methods of the spatial partition manager are only used in the engine
-//-----------------------------------------------------------------------------
-class ISpatialPartitionInternal : public ISpatialPartition
-{
-public:
-	// Call this to clear out the spatial partition and to re-initialize
-	// it given a particular world size
-	void Init( const Vector& worldmin, const Vector& worldmax );
-
-	void DrawDebugOverlays();
-};
-
-
-//-----------------------------------------------------------------------------
 // Method to get at the singleton implementation of the spatial partition mgr
 //-----------------------------------------------------------------------------
-ISpatialPartitionInternal* SpatialPartition();
+ISpatialPartition* SpatialPartition();
 
 //-----------------------------------------------------------------------------
 // Create/destroy a custom spatial partition
@@ -35,7 +21,7 @@ void DestroySpatialPartition( ISpatialPartition * );
 //-----------------------------------------------------------------------------
 // Method to get at the singleton implementation of the spatial partition mgr
 //-----------------------------------------------------------------------------
-ISpatialPartitionInternal* SpatialPartitionOld();
+ISpatialPartition* SpatialPartitionOld();
 
 //-----------------------------------------------------------------------------
 // Create/destroy a custom spatial partition

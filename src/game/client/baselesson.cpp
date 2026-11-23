@@ -2,8 +2,6 @@
 // Copyright (c) Valve Corporation
 
 module;
-#include <stdlib.h>
-#include <string.h>
 #include "edict.h"
 #include "engine/ivmodelinfo.h"
 #include "igameevents.h"
@@ -13,7 +11,12 @@ module;
 #include "reflect_datamap.h"
 module ks.client;
 
+
+import :entity_kinds;
+import ks.tier1.closed_set;
+
 import std;
+import std.compat;
 import ks.core.basetypes;
 import ks.core.color;
 import ks.core.dbg;
@@ -24,7 +27,6 @@ import ks.math.compressed_vector;
 import ks.math.mathlib;
 import ks.math.vector;
 import ks.platform;
-import ks.simd;
 import ks.tier1.convar;
 import ks.tier1.intern_pool;
 import ks.tier1.keyvalues;
@@ -33,15 +35,34 @@ import ks.tier1.reflect_wirevar;
 import ks.tier1.strtools;
 import ks.tier1.vector_ops;
 import ks.vstdlib.ikeyvaluessystem;
-import :baseentity;
-import :iinput;
-import :props;
-import :baseanimatedtextureproxy;
-import :util;
-import :sharedvar;
-import :particlemgr;
+import :animating;
+import :brush;
+import :clientmode;
+import :combat_character;
+import :core_types;
+import :cstrike15.gamerules;
+import :cstrike15.hud;
+import :cstrike15.player;
+import :cstrike15.stats;
+import :cstrike15.weapons;
+import :effects;
+import :entity;
+import :entity_core;
+import :entity_handle;
+import :entity_list;
+import :env_lighting;
+import :flex;
+import :game_system;
+import :gamerules;
+import :hud_core;
+import :particles;
+import :player;
+import :reflect_fields;
+import :render;
+import :shared_defs;
+import :vscript_glue;
+import :weapon_info;
 import :precache;
-import :noopanimcontroller;
 import ks.game.shareddefs;
 import :achievements_and_stats_interface;
 import ks.game.gamemovement;
@@ -98,7 +119,7 @@ CBaseLesson::CBaseLesson( const char *pchName, bool bIsDefaultHolder, bool bIsOp
 	Init();
 }
 
-CBaseLesson::~CBaseLesson( void )
+CBaseLesson::~CBaseLesson() noexcept
 {
 	if ( m_pRoot )
 	{
@@ -323,7 +344,7 @@ void CBaseLesson::Init( void )
 	m_iNumDelayedPlayerSwaps = 0;
 }
 
-void CBaseLesson::TakePlaceOf( CBaseLesson *pLesson )
+void CBaseLesson::TakePlaceOf_Impl( CBaseLesson *pLesson )
 {
 	// Transfer over marked as displayed so a replaced lesson won't count as an extra display
 	m_bWasDisplayed = pLesson->m_bWasDisplayed;
@@ -389,13 +410,13 @@ void CTextLesson::Init( void )
 	m_szGamepadBinding = "";
 }
 
-void CTextLesson::Start( void )
+void CTextLesson::Start_Impl( void )
 {
 	// TODO: Display some text
 	//m_szDisplayText
 }
 
-void CTextLesson::Stop( void )
+void CTextLesson::Stop_Impl( void )
 {
 	// TODO: Clean up text
 }
@@ -440,7 +461,7 @@ void CIconLesson::Init( void )
 	m_szCaptionColor = "255,255,255";// Default to white
 }
 
-void CIconLesson::Start( void )
+void CIconLesson::Start_Impl( void )
 {
 	if ( !DoDelayedPlayerSwaps() )
 	{
@@ -509,7 +530,7 @@ void CIconLesson::Start( void )
 	Locator_ComputeTargetIconPositionFromHandle( m_hLocatorTarget );
 }
 
-void CIconLesson::Stop( void )
+void CIconLesson::Stop_Impl( void )
 {
 	if ( !DoDelayedPlayerSwaps() )
 	{
@@ -524,7 +545,7 @@ void CIconLesson::Stop( void )
 	m_fOnScreenStartTime = 0.0f;
 }
 
-void CIconLesson::Update( void )
+void CIconLesson::Update_Impl( void )
 {
 	if ( !DoDelayedPlayerSwaps() )
 	{
@@ -609,7 +630,7 @@ void CIconLesson::Update( void )
 	}
 }
 
-void CIconLesson::UpdateInactive( void )
+void CIconLesson::UpdateInactive_Impl( void )
 {
 	if ( m_fUpdateDistanceTime < gpGlobals->curtime )
 	{
@@ -656,7 +677,7 @@ void CIconLesson::UpdateInactive( void )
 	}
 }
 
-bool CIconLesson::ShouldDisplay( void ) const
+bool CIconLesson::ShouldDisplay_Impl( void ) const
 {
 	CVProfScope _( "CIconLesson::ShouldDisplay", 0, "GameInstructor", false, BUDGETFLAG_OTHER );
 
@@ -703,7 +724,7 @@ bool CIconLesson::ShouldDisplay( void ) const
 	return true;
 }
 
-bool CIconLesson::IsVisible( void ) const
+bool CIconLesson::IsVisible_Impl( void ) const
 {
 	CVProfScope _( "CIconLesson::IsVisible", 0, "GameInstructor", false, BUDGETFLAG_OTHER );
 
@@ -722,9 +743,9 @@ bool CIconLesson::IsVisible( void ) const
 	return pLocatorTarget->IsVisible();
 }
 
-void CIconLesson::SwapOutPlayers( int iOldUserID, int iNewUserID )
+void CIconLesson::SwapOutPlayers_Impl( int iOldUserID, int iNewUserID )
 {
-	BaseClass::SwapOutPlayers( iOldUserID, iNewUserID );
+	BaseClass::SwapOutPlayers_Impl( iOldUserID, iNewUserID );
 
 	if ( m_bNoIconTarget )
 		return;
@@ -751,11 +772,11 @@ void CIconLesson::SwapOutPlayers( int iOldUserID, int iNewUserID )
 	}
 }
 
-void CIconLesson::TakePlaceOf( CBaseLesson *pLesson )
+void CIconLesson::TakePlaceOf_Impl( CBaseLesson *pLesson )
 {
-	BaseClass::TakePlaceOf( pLesson );
+	BaseClass::TakePlaceOf_Impl( pLesson );
 
-	const CIconLesson *pIconLesson = dynamic_cast<const CIconLesson*>( pLesson );
+	const CIconLesson *pIconLesson = static_cast< const CIconLesson * >( pLesson );
 
 	if ( pIconLesson )
 	{
@@ -1543,7 +1564,7 @@ ks::idict< int > CScriptedIconLesson::LessonActionMap;
 
 IMPLEMENT_REFLECT_DATAMAP_SIMPLE( CScriptedIconLesson )
 
-CScriptedIconLesson::~CScriptedIconLesson( void )
+CScriptedIconLesson::~CScriptedIconLesson() noexcept
 {
 	if ( m_pDefaultHolder )
 	{
@@ -1694,7 +1715,7 @@ void CScriptedIconLesson::Init( void )
 	}
 }
 
-void CScriptedIconLesson::InitPrerequisites( void )
+void CScriptedIconLesson::InitPrerequisites_Impl( void )
 {
 	if ( gameinstructor_verbose.GetInt() > 0 && ShouldShowSpew() )
 	{
@@ -1711,7 +1732,7 @@ void CScriptedIconLesson::InitPrerequisites( void )
 	}
 }
 
-void CScriptedIconLesson::OnOpen( void )
+void CScriptedIconLesson::OnOpen_Impl( void )
 {
 	CVProfScope _( "CScriptedIconLesson::OnOpen", 0, "GameInstructor", false, BUDGETFLAG_OTHER );
 
@@ -1738,10 +1759,10 @@ void CScriptedIconLesson::OnOpen( void )
 		ProcessElements( nullptr, &(pLessonEvent->elements) );
 	}
 
-	BaseClass::OnOpen();
+	BaseClass::OnOpen_Impl();
 }
 
-void CScriptedIconLesson::Update( void )
+void CScriptedIconLesson::Update_Impl( void )
 {
 	CVProfScope _( "CScriptedIconLesson::Update", 0, "GameInstructor", false, BUDGETFLAG_OTHER );
 
@@ -1785,12 +1806,12 @@ void CScriptedIconLesson::Update( void )
 		m_fUpdateEventTime = gpGlobals->curtime + m_fUpdateInterval;
 	}
 
-	BaseClass::Update();
+	BaseClass::Update_Impl();
 }
 
-void CScriptedIconLesson::SwapOutPlayers( int iOldUserID, int iNewUserID )
+void CScriptedIconLesson::SwapOutPlayers_Impl( int iOldUserID, int iNewUserID )
 {
-	BaseClass::SwapOutPlayers( iOldUserID, iNewUserID );
+	BaseClass::SwapOutPlayers_Impl( iOldUserID, iNewUserID );
 
 	// Get the player pointers from the user IDs
 	CBasePlayer *pOldPlayer = UTIL_PlayerByUserId( iOldUserID );
@@ -1877,7 +1898,7 @@ void CScriptedIconLesson::FireGameEvent( IGameEvent *event )
 	const std::vector< CBaseLesson * > *pChildren = GetChildren();
 	for ( int iChild = 0; iChild < std::ssize( *pChildren ); ++iChild )
 	{
-		CScriptedIconLesson *pScriptedChild = dynamic_cast<CScriptedIconLesson*>( (*pChildren)[ iChild ] );
+		CScriptedIconLesson *pScriptedChild = static_cast< CScriptedIconLesson * >( (*pChildren)[ iChild ] );
 		
 		pScriptedChild->ProcessCloseGameEvents( this, name, event );
 		pScriptedChild->ProcessSuccessGameEvents( this, name, event );
@@ -4152,7 +4173,7 @@ bool CScriptedIconLesson::ProcessElementAction( int iAction, bool bNot, const ch
 
 		case LESSON_ACTION_MODELNAME_IS:
 		{
-			CBaseAnimating *pBaseAnimating = dynamic_cast<CBaseAnimating *>( pVar );
+			CBaseAnimating *pBaseAnimating = entity_cast<CBaseAnimating>( pVar );
 
 			if ( !pBaseAnimating )
 			{
@@ -4772,7 +4793,7 @@ bool CScriptedIconLesson::ProcessElementAction( int iAction, bool bNot, const ch
 
 		case LESSON_ACTION_WEAPON_CAN_USE:
 		{
-			CBaseCombatWeapon *pBaseCombatWeapon = dynamic_cast<CBaseCombatWeapon*>( pParam );
+			CBaseCombatWeapon *pBaseCombatWeapon = entity_cast<CBaseCombatWeapon>( pParam );
 			CBasePlayer *pBasePlayer = ToBasePlayer( pVar );
 
 			if ( !pBasePlayer )
@@ -5263,4 +5284,65 @@ LessonElement_t::LessonElement_t( const LessonElement_t &p_LessonElement)
 	szParam = p_LessonElement.szParam;
 	iParamVarIndex = p_LessonElement.iParamVarIndex;
 	paramType = p_LessonElement.paramType;
+}
+
+// CBaseLesson has one implementation, CScriptedIconLesson: its former virtuals dispatch to it statically.
+static constexpr std::meta::info kBaseLessonKinds[] = { ^^CScriptedIconLesson };
+using BaseLessonKinds = ks::closed_set< ^^CBaseLesson, kBaseLessonKinds >;
+
+void CBaseLesson::Delete( CBaseLesson *pLesson )
+{
+	if ( pLesson )
+		BaseLessonKinds::destroy( pLesson, BaseLessonKinds::kind_of< CScriptedIconLesson > );
+}
+
+// the former virtuals of CBaseLesson, dispatched to CScriptedIconLesson
+auto CBaseLesson::InitPrerequisites(  ) -> void
+{
+	return BaseLessonKinds::dispatch< ^^CBaseLesson::InitPrerequisites_Impl >( this, BaseLessonKinds::kind_of< CScriptedIconLesson > );
+}
+
+auto CBaseLesson::IsVisible(  ) const -> bool
+{
+	return BaseLessonKinds::dispatch< ^^CBaseLesson::IsVisible_Impl >( this, BaseLessonKinds::kind_of< CScriptedIconLesson > );
+}
+
+auto CBaseLesson::OnOpen(  ) -> void
+{
+	return BaseLessonKinds::dispatch< ^^CBaseLesson::OnOpen_Impl >( this, BaseLessonKinds::kind_of< CScriptedIconLesson > );
+}
+
+auto CBaseLesson::ShouldDisplay(  ) const -> bool
+{
+	return BaseLessonKinds::dispatch< ^^CBaseLesson::ShouldDisplay_Impl >( this, BaseLessonKinds::kind_of< CScriptedIconLesson > );
+}
+
+auto CBaseLesson::Start(  ) -> void
+{
+	return BaseLessonKinds::dispatch< ^^CBaseLesson::Start_Impl >( this, BaseLessonKinds::kind_of< CScriptedIconLesson > );
+}
+
+auto CBaseLesson::Stop(  ) -> void
+{
+	return BaseLessonKinds::dispatch< ^^CBaseLesson::Stop_Impl >( this, BaseLessonKinds::kind_of< CScriptedIconLesson > );
+}
+
+auto CBaseLesson::SwapOutPlayers( int iOldUserID, int iNewUserID ) -> void
+{
+	return BaseLessonKinds::dispatch< ^^CBaseLesson::SwapOutPlayers_Impl >( this, BaseLessonKinds::kind_of< CScriptedIconLesson >, iOldUserID, iNewUserID );
+}
+
+auto CBaseLesson::TakePlaceOf( CBaseLesson *pLesson ) -> void
+{
+	return BaseLessonKinds::dispatch< ^^CBaseLesson::TakePlaceOf_Impl >( this, BaseLessonKinds::kind_of< CScriptedIconLesson >, pLesson );
+}
+
+auto CBaseLesson::Update(  ) -> void
+{
+	return BaseLessonKinds::dispatch< ^^CBaseLesson::Update_Impl >( this, BaseLessonKinds::kind_of< CScriptedIconLesson > );
+}
+
+auto CBaseLesson::UpdateInactive(  ) -> void
+{
+	return BaseLessonKinds::dispatch< ^^CBaseLesson::UpdateInactive_Impl >( this, BaseLessonKinds::kind_of< CScriptedIconLesson > );
 }

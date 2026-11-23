@@ -4,8 +4,8 @@
 
 import ks.core.platform;
 import ks.platform;
-import ks.simd;
 import ks.tier1.bitbuf;
+import ks.tier1.byte_reader;
 import ks.tier1.checksum_crc;
 #include "networkstringtabledefs.h"
 #include "networkstringtableitem.h"
@@ -18,205 +18,155 @@ class CBaseClient;
 class INetworkStringDict
 {
 public:
+	INetworkStringDict( const INetworkStringDict & ) = delete;
+	INetworkStringDict &operator=( const INetworkStringDict & ) = delete;
+	INetworkStringDict( bool bUseDictionary );
+
+	~INetworkStringDict();
 
 	unsigned int Count();
+
 	void Purge();
+
 	const char *String( int index );
+
 	bool IsValidIndex( int index );
+
 	int Insert( const char *pString );
+
 	int Find( const char *pString );
-	void UpdateDictionary( int index );
-	int DictionaryIndex( int index );
+
 	CNetworkStringTableItem	&Element( int index );
+
 	const CNetworkStringTableItem &Element( int index ) const;
+
+	void UpdateDictionary( int index );
+
+	int DictionaryIndex( int index );
+
+public:
+	bool	m_bUseDictionary;
+
+	// We use this type of item to avoid having two copies of the strings in memory --
+	//  either we have a dictionary slot and point to that, or we have a m_Name std::string that gets
+	//  wiped between levels
+	class CTableItem
+	{
+	public:
+
+		CTableItem() : m_DictionaryIndex( -1 ), m_StringHash( 0u )
+		{
+		}
+
+		char const *GetName() const
+		{
+			return m_Name.c_str();
+		}
+
+		void Update();
+
+		int GetDictionaryIndex() const
+		{
+			return m_DictionaryIndex;
+		}
+
+		void SetName( bool bUseDictionary, char const *pString );
+
+		CRC32_t GetHash() const
+		{
+			return m_StringHash;
+		}
+		
+	public:
+
+		void					ComputeHash();
+
+		int						m_DictionaryIndex;
+		std::string				m_Name;
+		CRC32_t					m_StringHash;
+	};
+	struct Entry
+	{
+		CTableItem key;
+		CNetworkStringTableItem value;
+	};
+	std::deque< Entry > m_Items;					// index = network string number; deque: items never move
+	std::multimap< CRC32_t, int > m_ItemsByHash;
 };
 
 class INetworkStringTableDictionaryMananger
 {
 public:
-	bool OnLevelLoadStart( char const *pchMapName, CRC32_t *pStringTableCRC );
-	// Indicates .bsp file is fully unloaded, safe to overwrite.
-	void OnBSPFullyUnloaded();
+	INetworkStringTableDictionaryMananger( const INetworkStringTableDictionaryMananger & ) = delete;
+	INetworkStringTableDictionaryMananger &operator=( const INetworkStringTableDictionaryMananger & ) = delete;
 
+	INetworkStringTableDictionaryMananger();
+
+	// INetworkStringTableDictionaryMananger
+	bool OnLevelLoadStart( char const *pchMapName, CRC32_t *pStringTableCRC );
+	void OnBSPFullyUnloaded();
 	CRC32_t GetCRC();
+
+	// Returns -1 if string can't be found in db
+	int	 Find( char const *pchString ) const;
+	char const *Lookup( int index ) const;
+
+	int		GetEncodeBits() const;
+	bool	ShouldRecreateDictionary( char const *pchMapName );
+	bool	IsValid() const;
+	void	ProcessBuffer( ks::byte_reader &buf );
+	void	SetLoadedFallbacks( bool bLoadedFromFallbacks );
+
+	bool	WriteDictionaryToBSP( char const *pchMapName, std::span< const std::byte > buf, bool bCreatingFor360 );
+	void	CacheNewStringTableForWriteToBSPOnLevelShutdown( char const *pchMapName, std::span< const std::byte > buf, bool bCreatingFor360 );
+
+public:
+
+	void LoadMapStrings( char const *pchMapName, bool bServer );
+	void Clear();
+	std::optional< std::vector< std::byte > > LoadDictionaryFile( char const *pchMapName );
+
+	CRC32_t HashStringCaselessIgnoreSlashes( char const *pString ) const;
+
+	std::string							m_sCurrentMap;
+
+	// NOTE NOTE:  These need to be 'persistent' objects since our code stores off raw ptrs to these strings when 
+	//  precaching, etc.  Can't be constructed on stack buffer or with va( "%s", xxx ), etc.!!!!!
+	// Otherwise we could use FileNameHandle_t type stuff.
+
+	// Raw strings in order from the data file
+	std::vector< std::string >			m_Strings;
+	// Mapping of string back to index in CUtlVector
+	std::map< CRC32_t, int >				m_StringHashToIndex;
+	CRC32_t								m_CRC;
+	int									m_nEncodeBits;
+	bool								m_bForceRebuildDictionaries;
+	bool								m_bLoadedFallbacks;
+
+	struct CStringTableDictionaryCache
+	{
+		CStringTableDictionaryCache() 
+		{ 
+			Reset();
+		}
+
+		void Reset()
+		{
+			m_bActive = false;
+			m_sBSPName = "";
+			m_bCreatingForX360 = false;
+			m_Buffer.clear();
+		}
+
+		bool		m_bActive;
+		std::string	m_sBSPName;
+		std::vector< std::byte >	m_Buffer;
+		bool		m_bCreatingForX360;
+	};
+
+	CStringTableDictionaryCache		m_BuildStringTableDictionaryCache;
 };
 
 extern INetworkStringTableDictionaryMananger *g_pStringTableDictionary;
 
-//-----------------------------------------------------------------------------
-// Purpose: Client/Server shared string table definition
-//-----------------------------------------------------------------------------
-class CNetworkStringTable  : public INetworkStringTable
-{
-	enum ConstEnum_t {MIRROR_TABLE_MAX_COUNT = 2};
 
-public:
-	// Construction
-					CNetworkStringTable( TABLEID id, const char *tableName, int maxentries, int userdatafixedsize, int userdatanetworkbits, int flags );
-	~CNetworkStringTable( void );
-
-public:
-	// INetworkStringTable interface:
-
-	const char		*GetTableName( void ) const;
-	TABLEID			GetTableId( void ) const;
-	int				GetNumStrings( void ) const;
-	int				GetMaxStrings( void ) const;
-	int				GetEntryBits( void ) const;
-
-	// Networking
-	void			SetTick( int tick );
-	bool			ChangedSinceTick( int tick ) const;
-
-	int				AddString( bool bIsServer, const char *value, int length = -1, const void *userdata = nullptr ); 
-	const char		*GetString( int stringNumber ) const;
-
-	void			SetStringUserData( int stringNumber, int length, const void *userdata );
-	const void		*GetStringUserData( int stringNumber, int *length ) const;
-	int				FindStringIndex( char const *string );
-
-	void			SetStringChangedCallback( void *object, pfnStringChanged changeFunc );
-
-// other public apis
-	bool			IsUserDataFixedSize() const;
-	int				GetUserDataSizeBits() const;
-	int				GetUserDataSize() const;
-
-	bool			IsUsingDictionary() const;
-	void			UpdateDictionaryString( int stringNumber );
-
-public:
-	
-	int				WriteUpdate( CBaseClient *client, bf_write &buf, int tick_ack ) const;
-	void			ParseUpdate( bf_read &buf, int entries );
-
-	// HLTV change history & rollback
-	void			EnableRollback();
-	void			RestoreTick(int tick);
-	
-	// local backdoor tables
-	void			SetMirrorTable( uint nIndex, INetworkStringTable *table );
-	void			UpdateMirrorTable( int tick_ack  );
-	void			CopyStringTable(CNetworkStringTable * table);
-	// buffer IO
-	void			WriteStringTable( bf_write& buf );
-	bool			ReadStringTable( bf_read& buf );
-
-	bool			WriteBaselines( CSVCMsg_CreateStringTable_t &msg );
-
-	void			TriggerCallbacks( int tick_ack  );
-	
-	CNetworkStringTableItem *GetItem( int i );
-	
-	// debug ouptput
-	void	Dump( void );
-	bool	Lock( bool bLock );
-	
-	void SetAllowClientSideAddString( bool state );
-	pfnStringChanged	GetCallback();
-
-public:
-	void			DataChanged( int stringNumber, CNetworkStringTableItem *item );
-
-	// Destroy string table
-	void			DeleteAllStrings( void );
-	void			CheckDictionary( int stringNumber );
-
-	CNetworkStringTable( const CNetworkStringTable & ); // not implemented, not allowed
-
-	TABLEID					m_id;
-	char					*m_pszTableName;
-	// Must be a power of 2, so encoding can determine # of bits to use based on log2
-	int						m_nMaxEntries;
-	int						m_nEntryBits;
-	int						m_nTickCount;
-	int						m_nLastChangedTick;
-
-	bool					m_bChangeHistoryEnabled : 1;
-	bool					m_bLocked : 1;
-	bool					m_bAllowClientSideAddString : 1;
-	bool					m_bUserDataFixedSize : 1;
-
-	int						m_nFlags; // NSF_*
-
-	int						m_nUserDataSize;
-	int						m_nUserDataSizeBits;
-
-	// Change function callback
-	pfnStringChanged		m_changeFunc;
-	// Optional context/object
-	void					*m_pObject;
-
-	// pointer to local backdoor table 
-	INetworkStringTable		*m_pMirrorTable[ MIRROR_TABLE_MAX_COUNT ];
-
-	INetworkStringDict		*m_pItems;
-	INetworkStringDict		*m_pItemsClientSide;	 // For m_bAllowClientSideAddString, these items are non-networked and are referenced by a negative string index!!!
-};
-
-//-----------------------------------------------------------------------------
-// Purpose: Implements game .dll string table interface
-//-----------------------------------------------------------------------------
-class CNetworkStringTableContainer : public INetworkStringTableContainer
-{
-public:
-	// Construction
-							CNetworkStringTableContainer( void );
-							~CNetworkStringTableContainer( void );
-
-public:
-
-	// Implement INetworkStringTableContainer
-	INetworkStringTable	*CreateStringTable( const char *tableName, int maxentries, int userdatafixedsize = 0, int userdatanetworkbits = 0, int flags = NSF_NONE );
-	void				RemoveAllTables( void );
-	
-	// table infos
-	INetworkStringTable	*FindTable( const char *tableName ) const ;
-	INetworkStringTable	*GetTable( TABLEID stringTable ) const;
-	int					GetNumTables( void ) const;
-
-	void				SetAllowClientSideAddString( INetworkStringTable *table, bool bAllowClientSideAddString );
-	void				CreateDictionary( char const *pchMapName );
-	void						UpdateDictionaryStrings();
-
-public:
-
-	// Update a client (called once during packet sending per client)
-	void		SetTick( int tick_count);
-
-	// rollback feature
-	void		EnableRollback( bool bState );
-	void		RestoreTick( int tick );
-
-	// Buffer I/O
-	void		WriteStringTables( bf_write& buf );
-	bool		ReadStringTables( bf_read& buf );
-
-	void		WriteUpdateMessage( CBaseClient *client, int tick_ack, bf_write &buf );
-	void		WriteBaselines( char const *pchMapName, bf_write &buf );
-	void		DirectUpdate( int tick_ack );	// fill mirror table directly with updates
-
-	void		TriggerCallbacks( int tick_ack ); // fire callback functions 
-
-	
-		
-	// Guards so game .dll can't create tables at the wrong time
-	void		AllowCreation( bool state );
-
-	
-	
-	// Print table data to console
-	void		Dump( void );
-	// Sets the lock and returns the previous lock state
-	bool		Lock( bool bLock );
-
-	void		SetAllowClientSideAddString( bool state );
-
-public:
-	bool		m_bAllowCreation;	// creat guard Guard
-	int			m_nTickCount;		// current tick
-	bool		m_bLocked;			// currently locked?
-	bool		m_bEnableRollback;	// enables rollback feature
-
-	std::vector< CNetworkStringTable* > m_Tables;	// the string tables
-};

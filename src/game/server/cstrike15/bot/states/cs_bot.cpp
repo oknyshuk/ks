@@ -13,23 +13,45 @@ import ks.core.random;
 import ks.math.compressed_vector;
 import ks.math.vector;
 import ks.platform;
-import ks.simd;
 import ks.tier1.exprevaluator;
 import ks.tier1.interfaces;
 import ks.tier1.reflect_wirevar;
 import :cstrike15.bot.bot;
 import :cstrike15.bot.cs_bot;
-import :cstrike15.cs_player;
-import :cstrike15.cs_playeranimstate;
-import :fish;
-import :nav_4;
+import :shared_defs;
+import :gamerules;
+import :cstrike15.weapons;
+import :cstrike15.gamerules;
+import :cstrike15.nav;
+import :cstrike15.player;
+import :cstrike15.stats;
+import :weapon_info;
+import :game_system;
+import :entity_handle;
+import :entity_io;
+import :physics;
+import :animating;
+import :flex;
+import :combat_character;
+import :breakable;
+import :brush;
+import :env;
+import :effects;
+import :tempent;
+import :logic;
 import :player;
+import :nav;
+import :entity_list;
+import :phys_objects;
+import :props;
+import :entity;
+import :sound;
 import :sharedvar;
-import :baseentity;
-import :vscript;
-import :cstrike15.cs_player_2;
+import :triggers;
+import :vscript_glue;
+import :reflect_fields;
 import :cstrike15.hostage.cs_simple_hostage;
-import :entityutil;
+import :functors;
 import ks.game.gamemovement;
 import std;
 import ks.core.dbg;
@@ -42,11 +64,9 @@ import ks.tier1.registry;
 import ks.tier1.strtools;
 import ks.game.shareddefs;
 import :econ.econ_item_schema_minimal;
-import :entity_2;
 import ks.game.mapentities_shared;
 import ks.core.vprof;
 import ks.math.vector2d;
-import :cstrike15.cs_team;
 
 class CBasePlayer;
 class CCSBot;
@@ -75,7 +95,7 @@ static const float repathRange = 100.0f;		// repath when enemy has moved this fa
 /**
  * Begin attacking
  */
-void AttackState::OnEnter( CCSBot *me )
+void AttackState::OnEnter_Impl( CCSBot *me )
 {
 	CBasePlayer *enemy = me->GetBotEnemy();
 
@@ -351,7 +371,7 @@ void AttackState::Dodge( CCSBot *me )
 /**
  * Perform attack behavior
  */
-void AttackState::OnUpdate( CCSBot *me )
+void AttackState::OnUpdate_Impl( CCSBot *me )
 {
 	// can't be stuck while attacking
 	me->ResetStuckMonitor();
@@ -739,7 +759,7 @@ void AttackState::OnUpdate( CCSBot *me )
 /**
  * Finish attack
  */
-void AttackState::OnExit( CCSBot *me )
+void AttackState::OnExit_Impl( CCSBot *me )
 {
 	me->PrintIfWatched( "AttackState:OnExit()\n" );
 
@@ -874,7 +894,7 @@ static bool HasDefaultPistol( CCSBot *me )
 /**
  * Buy weapons, armor, etc.
  */
-void BuyState::OnEnter( CCSBot *me )
+void BuyState::OnEnter_Impl( CCSBot *me )
 {
 	m_retries = 0;
 	m_prefRetries = 0;
@@ -1083,7 +1103,7 @@ inline WeaponType GetWeaponType( const char *alias )
 }
 
 //--------------------------------------------------------------------------------------------------------------
-void BuyState::OnUpdate( CCSBot *me )
+void BuyState::OnUpdate_Impl( CCSBot *me )
 {
 	char cmdBuffer[256];
 
@@ -1434,7 +1454,7 @@ void BuyState::OnUpdate( CCSBot *me )
 }
 
 //--------------------------------------------------------------------------------------------------------------
-void BuyState::OnExit( CCSBot *me )
+void BuyState::OnExit_Impl( CCSBot *me )
 {
 	me->ResetStuckMonitor();
 	me->EquipBestWeapon();
@@ -1450,7 +1470,7 @@ using namespace ::ks::reflect;
 /**
  * Begin defusing the bomb
  */
-void DefuseBombState::OnEnter( CCSBot *me )
+void DefuseBombState::OnEnter_Impl( CCSBot *me )
 {
 	me->SetDisposition( CCSBot::SELF_DEFENSE );
 	me->GetChatter()->Say( "DefusingBomb" );
@@ -1460,7 +1480,7 @@ void DefuseBombState::OnEnter( CCSBot *me )
 /**
  * Defuse the bomb
  */
-void DefuseBombState::OnUpdate( CCSBot *me )
+void DefuseBombState::OnUpdate_Impl( CCSBot *me )
 {
 	const Vector *bombPos = me->GetGameState()->GetBombPosition();
 
@@ -1507,7 +1527,7 @@ void DefuseBombState::OnUpdate( CCSBot *me )
 }
 
 //--------------------------------------------------------------------------------------------------------------
-void DefuseBombState::OnExit( CCSBot *me )
+void DefuseBombState::OnExit_Impl( CCSBot *me )
 {
 	me->ResetStuckMonitor();
 	me->SetTask( CCSBot::SEEK_AND_DESTROY );
@@ -1526,7 +1546,7 @@ using namespace ::ks::reflect;
 /**
  * Escape from the bomb.
  */
-void EscapeFromBombState::OnEnter( CCSBot *me )
+void EscapeFromBombState::OnEnter_Impl( CCSBot *me )
 {
 	me->StandUp();
 	me->Run();
@@ -1538,7 +1558,7 @@ void EscapeFromBombState::OnEnter( CCSBot *me )
 /**
  * Escape from the bomb.
  */
-void EscapeFromBombState::OnUpdate( CCSBot *me )
+void EscapeFromBombState::OnUpdate_Impl( CCSBot *me )
 {
 	const Vector *bombPos = me->GetGameState()->GetBombPosition();
 
@@ -1570,7 +1590,7 @@ void EscapeFromBombState::OnUpdate( CCSBot *me )
 /**
  * Escape from the bomb.
  */
-void EscapeFromBombState::OnExit( CCSBot *me )
+void EscapeFromBombState::OnExit_Impl( CCSBot *me )
 {
 	me->EquipBestWeapon();
 }
@@ -1584,7 +1604,7 @@ using namespace ::ks::reflect;
 /**
  * Escape from flames we're standing in!
  */
-void EscapeFromFlamesState::OnEnter( CCSBot *me )
+void EscapeFromFlamesState::OnEnter_Impl( CCSBot *me )
 {
 	me->StandUp();
 	me->Run();
@@ -1641,7 +1661,7 @@ CNavArea *EscapeFromFlamesState::FindNearestNonDamagingArea( CCSBot *me ) const
 }
 
 //--------------------------------------------------------------------------------------------------------------
-void EscapeFromFlamesState::OnUpdate( CCSBot *me )
+void EscapeFromFlamesState::OnUpdate_Impl( CCSBot *me )
 {
 	// default behavior if we're safe
 	if ( me->GetTimeSinceBurnedByFlames() > 1.5f )
@@ -1674,7 +1694,7 @@ void EscapeFromFlamesState::OnUpdate( CCSBot *me )
 }
 
 //--------------------------------------------------------------------------------------------------------------
-void EscapeFromFlamesState::OnExit( CCSBot *me )
+void EscapeFromFlamesState::OnExit_Impl( CCSBot *me )
 {
 	me->EquipBestWeapon();
 }
@@ -1690,7 +1710,7 @@ using namespace ::ks::reflect;
 /**
  * Move to the bomb on the floor and pick it up
  */
-void FetchBombState::OnEnter( CCSBot *me )
+void FetchBombState::OnEnter_Impl( CCSBot *me )
 {
 	me->DestroyPath();
 }
@@ -1699,7 +1719,7 @@ void FetchBombState::OnEnter( CCSBot *me )
 /**
  * Move to the bomb on the floor and pick it up
  */
-void FetchBombState::OnUpdate( CCSBot *me )
+void FetchBombState::OnUpdate_Impl( CCSBot *me )
 {
 	if (me->HasC4())
 	{
@@ -1751,7 +1771,7 @@ using namespace ::ks::reflect;
 /**
  * Follow our leader
  */
-void FollowState::OnEnter( CCSBot *me )
+void FollowState::OnEnter_Impl( CCSBot *me )
 {
 	me->StandUp();
 	me->Run();
@@ -1902,7 +1922,7 @@ public:
  * Follow our leader
  * @todo Clean up this nasty mess
  */
-void FollowState::OnUpdate( CCSBot *me )
+void FollowState::OnUpdate_Impl( CCSBot *me )
 {
 	// if we lost our leader, give up
 	if (m_leader == nullptr || !m_leader->IsAlive())
@@ -2092,7 +2112,7 @@ void FollowState::OnUpdate( CCSBot *me )
 }
 
 //--------------------------------------------------------------------------------------------------------------
-void FollowState::OnExit( CCSBot *me )
+void FollowState::OnExit_Impl( CCSBot *me )
 {
 }
 
@@ -2112,7 +2132,7 @@ using namespace ::ks::reflect;
  * Begin moving to a nearby hidey-hole.
  * NOTE: Do not forget this state may include a very long "move-to" time to get to our hidey spot!
  */
-void HideState::OnEnter( CCSBot *me )
+void HideState::OnEnter_Impl( CCSBot *me )
 {
 	m_isAtSpot = false;
 	m_isLookingOutward = false;
@@ -2162,7 +2182,7 @@ void HideState::OnEnter( CCSBot *me )
  * Move to a nearby hidey-hole.
  * NOTE: Do not forget this state may include a very long "move-to" time to get to our hidey spot!
  */
-void HideState::OnUpdate( CCSBot *me )
+void HideState::OnUpdate_Impl( CCSBot *me )
 {
 	Vector myOrigin = GetCentroid( me );
 
@@ -2625,7 +2645,7 @@ void HideState::OnUpdate( CCSBot *me )
 }
 
 //--------------------------------------------------------------------------------------------------------------
-void HideState::OnExit( CCSBot *me )
+void HideState::OnExit_Impl( CCSBot *me )
 {
 	m_isHoldingPosition = false;
 
@@ -2654,7 +2674,7 @@ using namespace ::ks::reflect;
 /**
  * Begin the hunt
  */
-void HuntState::OnEnter( CCSBot *me )
+void HuntState::OnEnter_Impl( CCSBot *me )
 {
 	// lurking death
 	if (me->IsUsingKnife() && me->IsWellPastSafe() && !me->IsHurrying())
@@ -2673,7 +2693,7 @@ void HuntState::OnEnter( CCSBot *me )
 /**
  * Hunt down our enemies
  */
-void HuntState::OnUpdate( CCSBot *me )
+void HuntState::OnUpdate_Impl( CCSBot *me )
 {
 	// if we've been hunting for a long time, drop into Idle for a moment to
 	// select something else to do
@@ -2865,7 +2885,7 @@ void HuntState::OnUpdate( CCSBot *me )
 /**
  * Done hunting
  */
-void HuntState::OnExit( CCSBot *me )
+void HuntState::OnExit_Impl( CCSBot *me )
 {
 }
 
@@ -2890,7 +2910,7 @@ extern ConVar mp_guardian_target_site;
  * We never stay in the Idle state - it is a "home base" for the state machine that
  * does various checks to determine what we should do next.
  */
-void IdleState::OnEnter( CCSBot *me )
+void IdleState::OnEnter_Impl( CCSBot *me )
 {
 	me->DestroyPath();
 	me->SetBotEnemy( nullptr );
@@ -2910,7 +2930,7 @@ void IdleState::OnEnter( CCSBot *me )
 /**
  * Determine what we should do next
  */
-void IdleState::OnUpdate( CCSBot *me )
+void IdleState::OnUpdate_Impl( CCSBot *me )
 {
 	// all other states assume GetLastKnownArea() is valid, ensure that it is
 	if (me->GetLastKnownArea() == nullptr && me->StayOnNavMesh() == false)
@@ -4055,7 +4075,7 @@ void InvestigateNoiseState::AttendCurrentNoise( CCSBot *me )
 }
 
 //--------------------------------------------------------------------------------------------------------------
-void InvestigateNoiseState::OnEnter( CCSBot *me )
+void InvestigateNoiseState::OnEnter_Impl( CCSBot *me )
 {
 	AttendCurrentNoise( me );
 }
@@ -4064,7 +4084,7 @@ void InvestigateNoiseState::OnEnter( CCSBot *me )
 /**
  * @todo Use TravelDistance instead of distance...
  */
-void InvestigateNoiseState::OnUpdate( CCSBot *me )
+void InvestigateNoiseState::OnUpdate_Impl( CCSBot *me )
 {
 	Vector myOrigin = GetCentroid( me );
 
@@ -4143,7 +4163,7 @@ void InvestigateNoiseState::OnUpdate( CCSBot *me )
 }
 
 //--------------------------------------------------------------------------------------------------------------
-void InvestigateNoiseState::OnExit( CCSBot *me )
+void InvestigateNoiseState::OnExit_Impl( CCSBot *me )
 {
 	// reset to run mode in case we were sneaking about
 	me->Run();
@@ -4164,7 +4184,7 @@ extern ConVar mp_hostages_moveable;
 /**
  * Move to a potentially far away position.
  */
-void MoveToState::OnEnter( CCSBot *me )
+void MoveToState::OnEnter_Impl( CCSBot *me )
 {
 	if ( ( me->IsUsingKnife() && me->IsWellPastSafe() && !me->IsHurrying() ) || 
 		( me->HasHeavyArmor() && me->GetBotEnemy() ) )
@@ -4202,7 +4222,7 @@ void MoveToState::OnEnter( CCSBot *me )
 /**
  * Move to a potentially far away position.
  */
-void MoveToState::OnUpdate( CCSBot *me )
+void MoveToState::OnUpdate_Impl( CCSBot *me )
 {
 	Vector myOrigin = GetCentroid( me );
 
@@ -4539,7 +4559,7 @@ void MoveToState::OnUpdate( CCSBot *me )
 }
 
 //--------------------------------------------------------------------------------------------------------------
-void MoveToState::OnExit( CCSBot *me )
+void MoveToState::OnExit_Impl( CCSBot *me )
 {
 	// reset to run in case we were walking near our goal position
 	me->Run();
@@ -4562,7 +4582,7 @@ using namespace ::ks::reflect;
  * Face the door and open it.
  * NOTE: This state assumes we are standing in range of the door to be opened, with no obstructions.
  */
-void OpenDoorState::OnEnter( CCSBot *me )
+void OpenDoorState::OnEnter_Impl( CCSBot *me )
 {
 	m_isDone = false;
 	m_timeout.Start( 0.5f );
@@ -4588,7 +4608,7 @@ void OpenDoorState::SetDoor( CBaseEntity *door )
 }
 
 //-------------------------------------------------------------------------------------------------
-void OpenDoorState::OnUpdate( CCSBot *me )
+void OpenDoorState::OnUpdate_Impl( CCSBot *me )
 {
 	me->ResetStuckMonitor();
 
@@ -4649,7 +4669,7 @@ void OpenDoorState::OnUpdate( CCSBot *me )
 }
 
 //-------------------------------------------------------------------------------------------------
-void OpenDoorState::OnExit( CCSBot *me )
+void OpenDoorState::OnExit_Impl( CCSBot *me )
 {
 	me->ClearLookAt();
 	me->ResetStuckMonitor();
@@ -4666,7 +4686,7 @@ using namespace ::ks::reflect;
 /**
  * Plant the bomb.
  */
-void PickupHostageState::OnEnter( CCSBot *me )
+void PickupHostageState::OnEnter_Impl( CCSBot *me )
 {
 	me->Crouch();
 	me->SetDisposition( CCSBot::SELF_DEFENSE );
@@ -4677,7 +4697,7 @@ void PickupHostageState::OnEnter( CCSBot *me )
 /**
  * Plant the bomb.
  */
-void PickupHostageState::OnUpdate( CCSBot *me )
+void PickupHostageState::OnUpdate_Impl( CCSBot *me )
 {
 	const float timeout = 7.0f;
 	if (gpGlobals->curtime - me->GetStateTimestamp() > timeout)
@@ -4707,7 +4727,7 @@ void PickupHostageState::OnUpdate( CCSBot *me )
 }
 
 //--------------------------------------------------------------------------------------------------------------
-void PickupHostageState::OnExit( CCSBot *me )
+void PickupHostageState::OnExit_Impl( CCSBot *me )
 {
 	// equip our rifle (in case we were interrupted while holding C4)
 	me->EquipBestWeapon();
@@ -4733,7 +4753,7 @@ using namespace ::ks::reflect;
 /**
  * Plant the bomb.
  */
-void PlantBombState::OnEnter( CCSBot *me )
+void PlantBombState::OnEnter_Impl( CCSBot *me )
 {
 	me->Crouch();
 	me->SetDisposition( CCSBot::SELF_DEFENSE );
@@ -4753,7 +4773,7 @@ void PlantBombState::OnEnter( CCSBot *me )
 /**
  * Plant the bomb.
  */
-void PlantBombState::OnUpdate( CCSBot *me )
+void PlantBombState::OnUpdate_Impl( CCSBot *me )
 {
 	// can't be stuck while planting
 	me->ResetStuckMonitor();
@@ -4802,7 +4822,7 @@ void PlantBombState::OnUpdate( CCSBot *me )
 }
 
 //--------------------------------------------------------------------------------------------------------------
-void PlantBombState::OnExit( CCSBot *me )
+void PlantBombState::OnExit_Impl( CCSBot *me )
 {
 	// equip our rifle (in case we were interrupted while holding C4)
 	me->EquipBestWeapon();
@@ -4823,11 +4843,11 @@ using namespace ::ks::reflect;
  * Face the entity and "use" it
  * NOTE: This state assumes we are standing in range of the entity to be used, with no obstructions.
  */
-void UseEntityState::OnEnter( CCSBot *me )
+void UseEntityState::OnEnter_Impl( CCSBot *me )
 {
 }
 
-void UseEntityState::OnUpdate( CCSBot *me )
+void UseEntityState::OnUpdate_Impl( CCSBot *me )
 {
 	// in the case when an entity we were supposed to +use is deleted we shouldn't try to
 	// dereference a NULL pointer and should just go to a higher level objective
@@ -4866,7 +4886,7 @@ void UseEntityState::OnUpdate( CCSBot *me )
 	}
 }
 
-void UseEntityState::OnExit( CCSBot *me )
+void UseEntityState::OnExit_Impl( CCSBot *me )
 {
 	me->ClearLookAt();
 	me->ResetStuckMonitor();

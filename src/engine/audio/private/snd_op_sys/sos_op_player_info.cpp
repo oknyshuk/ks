@@ -12,7 +12,6 @@ import ks.math.compressed_vector;
 import ks.math.mathlib;
 import ks.math.vector;
 import ks.platform;
-import ks.simd;
 import ks.tier1.keyvalues;
 #include "sound.h"
 #include "soundservice.h"
@@ -27,6 +26,7 @@ import ks.tier1.keyvalues;
 
 #include "sos_op.h"
 #include "sos_op_player_info.h"
+#include "sos_op_kinds.h"
 
 extern Color OpColor;
 extern Color ConnectColor;
@@ -62,7 +62,7 @@ SOS_REGISTER_INPUT_FLOAT( CSosOperatorViewInfo, m_flInputSourceIndex, SO_SINGLE,
 SOS_END_OPERATOR_CONSTRUCTOR( CSosOperatorViewInfo, "game_view_info"  )
 
 
-void CSosOperatorViewInfo::SetDefaults( void *pVoidMem ) const
+void CSosOperatorViewInfo::SetDefaults_Impl( void *pVoidMem ) const
 {
 	CSosOperatorViewInfo_t *pStructMem = (CSosOperatorViewInfo_t *)pVoidMem;
 
@@ -89,7 +89,7 @@ void CSosOperatorViewInfo::SetDefaults( void *pVoidMem ) const
 	pStructMem->m_flPrevTime = g_pSoundServices->GetHostTime();
 }
 
-void CSosOperatorViewInfo::Execute( void *pVoidMem, channel_t *pChannel, CScratchPad *pScratchPad, CSosOperatorStack *pStack, int nOpIndex ) const
+void CSosOperatorViewInfo::Execute_Impl( void *pVoidMem, channel_t *pChannel, CScratchPad *pScratchPad, CSosOperatorStack *pStack, int nOpIndex ) const
 {
 #ifndef DEDICATED
 	CSosOperatorViewInfo_t *pStructMem = (CSosOperatorViewInfo_t *)pVoidMem;
@@ -164,17 +164,17 @@ void CSosOperatorViewInfo::Execute( void *pVoidMem, channel_t *pChannel, CScratc
 
 
 
-void CSosOperatorViewInfo::Print( void *pVoidMem, CSosOperatorStack *pStack, int nOpIndex, int nLevel ) const
+void CSosOperatorViewInfo::Print_Impl( void *pVoidMem, CSosOperatorStack *pStack, int nOpIndex, int nLevel ) const
 {
 //	CSosOperatorViewInfo_t *pStructMem = (CSosOperatorViewInfo_t *)pVoidMem;
 	PrintBaseParams( pVoidMem, pStack, nOpIndex, nLevel );
 }
 
-void CSosOperatorViewInfo::OpHelp( ) const
+void CSosOperatorViewInfo::OpHelp_Impl( ) const
 {
 }
 
-void CSosOperatorViewInfo::ParseKV( CSosOperatorStack *pStack, void *pVoidMem, KeyValues *pOpKeys ) const
+void CSosOperatorViewInfo::ParseKV_Impl( CSosOperatorStack *pStack, void *pVoidMem, KeyValues *pOpKeys ) const
 {
 	CSosOperatorViewInfo_t *pStructMem = (CSosOperatorViewInfo_t *)pVoidMem;
 

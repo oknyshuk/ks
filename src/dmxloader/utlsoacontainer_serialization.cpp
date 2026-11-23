@@ -9,7 +9,6 @@ import ks.core.dbg;
 import ks.core.types;
 import ks.core.wchartypes;
 import ks.platform;
-import ks.simd;
 import ks.tier1.serialization;
 import ks.tier1.timeutils;
 import ks.tier1.uniqueid;

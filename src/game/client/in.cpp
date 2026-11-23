@@ -2,9 +2,6 @@
 // Copyright (c) 1996-2005 Valve Corporation
 
 module;
-#include <stdlib.h>
-#include <string.h>
-#include <math.h>
 #include "bspflags.h"
 #include "const.h"
 #include "inputsystem/iinputsystem.h"
@@ -17,6 +14,7 @@ module;
 module ks.client;
 
 import std;
+import std.compat;
 import ks.core.basetypes;
 import ks.core.dbg;
 import ks.core.vprof;
@@ -24,7 +22,6 @@ import ks.math.compressed_vector;
 import ks.math.mathlib;
 import ks.math.vector;
 import ks.platform;
-import ks.simd;
 import ks.tier1.convar;
 import ks.tier1.cvar;
 import ks.tier1.iconvar;
@@ -34,19 +31,38 @@ import ks.tier1.interfaces;
 import ks.tier1.reflect_wirevar;
 import ks.tier1.registry;
 import ks.tier1.strtools;
-import :props;
-import :iinput;
-import :baseentity;
-import :sharedvar;
-import :util;
-import :particlemgr;
+import :animating;
+import :brush;
+import :clientmode;
+import :combat_character;
+import :core_types;
+import :cstrike15.gamerules;
+import :cstrike15.hud;
+import :cstrike15.player;
+import :cstrike15.stats;
+import :cstrike15.weapons;
+import :effects;
+import :entity;
+import :entity_core;
+import :entity_handle;
+import :entity_list;
+import :env_lighting;
+import :flex;
+import :game_system;
+import :gamerules;
+import :hud_core;
+import :particles;
+import :player;
+import :reflect_fields;
+import :render;
+import :shared_defs;
+import :vscript_glue;
+import :weapon_info;
 import :precache;
 import ks.game.shareddefs;
 import :achievements_and_stats_interface;
-import :baseanimatedtextureproxy;
 import ks.game.gamemovement;
 import ks.game.mapentities_shared;
-import :noopanimcontroller;
 import ks.core.numeric;
 import ks.core.platform;
 import ks.math.ssemath;
@@ -54,7 +70,6 @@ import ks.math.vector2d;
 import ks.tier1.convar_serverbounded;
 import ks.tier1.envelope;
 import ks.tier1.exprevaluator;
-import :cstrike15.cs_player;
 import :cstrike15.cs_player_shared;
 import ks.core.memalloc;
 import ks.game.in_buttons;
@@ -3302,7 +3317,7 @@ CInput::CInput( void )
 //-----------------------------------------------------------------------------
 // Purpose: 
 //-----------------------------------------------------------------------------
-CInput::~CInput( void )
+CInput::~CInput() noexcept
 {
 }
 

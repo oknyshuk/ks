@@ -14,8 +14,9 @@ class IServerUnknown : public IHandleEntity
 {
 public:
 	// Gets the interface to the collideable + networkable representation of the entity
-	virtual ICollideable*		GetCollideable() = 0;
-	virtual IServerNetworkable*	GetNetworkable() = 0;
+	// the methods are defined by the server (CBaseEntity is the one implementor; game/server/baseentity.cpp)
+	[[gnu::weak]] ICollideable*		GetCollideable();
+	[[gnu::weak]] IServerNetworkable*	GetNetworkable();
 	// The game's entity object; the game casts it to its entity class.
-	virtual IServerUnknown*		GetBaseEntity() = 0;
+	[[gnu::weak]] IServerUnknown*		GetBaseEntity();
 };

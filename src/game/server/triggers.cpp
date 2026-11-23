@@ -2,8 +2,6 @@
 // Copyright (c) 1996-2005 Valve Corporation
 
 module;
-#include <math.h>
-#include <stdlib.h>
 #include "eiface.h"
 #include "networkvar.h"
 #include "reflect.h"
@@ -13,18 +11,15 @@ module;
 #include "vphysics_interface.h"
 #include "vscript/ivscript.h"
 #include "baseentity.h"
-#include "entity_dispatch.h"
-#include "entity_dispatch_list.h"
-#include "entity_kinds_dump.h"
 #include "reflect_datamap.h"
 #include "reflect_sendtable.h"
 #include "util.h"
 #include "vscript_game.h"
-#include "vscript_shared.h"
 #include "reflect_annotations.h"
 module ks.server;
 
 import std;
+import std.compat;
 import ks.core.basetypes;
 import ks.core.dbg;
 import ks.core.platform;
@@ -40,7 +35,6 @@ import ks.math.transform;
 import ks.math.vector;
 import ks.math.vmatrix;
 import ks.platform;
-import ks.simd;
 import ks.tier1.convar;
 import ks.tier1.iconvar;
 import ks.tier1.createinterface;
@@ -49,21 +43,45 @@ import ks.tier1.reflect_wirevar;
 import ks.tier1.registry;
 import ks.tier1.strtools;
 import ks.tier1.vector_ops;
-import :fish;
-import :sharedvar;
-import :vscript;
+import :shared_defs;
+import :game_system;
+import :entity_handle;
+import :entity_io;
+import :physics;
+import :animating;
+import :flex;
+import :combat_character;
+import :breakable;
+import :brush;
+import :env;
+import :effects;
+import :tempent;
+import :logic;
 import :player;
-import :baseentity;
-import :cstrike15.cs_player;
-import :nav_4;
-import :entity_dispatch;
-import :entity_kind;
-import :entity_2;
+import :gamerules;
+import :nav;
+import :entity;
+import :sharedvar;
+import :triggers;
+import :sound;
+import :vscript_glue;
+import :weapon_info;
+import :entity_list;
+import :props;
+import :reflect_fields;
+import :cstrike15.weapons;
+import :cstrike15.gamerules;
+import :cstrike15.nav;
+import :cstrike15.player;
+import :cstrike15.stats;
+import :phys_objects;
 import ks.game.shareddefs;
 import :cstrike15.bot.bot;
-import :entityutil;
+import :functors;
 import ks.game.gamemovement;
 import ks.game.mapentities_shared;
+import :triggers_ents;
+import :entity_kinds;
 
 class CBaseAnimating;
 class CBaseCombatCharacter;
@@ -140,6 +158,8 @@ LINK_ENTITY_TO_CLASS( trigger, CBaseTrigger );
 
 IMPLEMENT_REFLECT_SERVERCLASS( CBaseTrigger, DT_BaseTrigger )
 
+CBaseTrigger::~CBaseTrigger() = default;
+
 CBaseTrigger::CBaseTrigger()
 {
 	AddEFlags( EFL_USE_PARTITION_WHEN_NOT_SOLID );
@@ -149,7 +169,7 @@ CBaseTrigger::CBaseTrigger()
 //------------------------------------------------------------------------------
 // Purpose: Input handler to turn on this trigger.
 //------------------------------------------------------------------------------
-void CBaseTrigger::InputEnable( inputdata_t &inputdata )
+void CBaseTrigger::InputEnable_Impl( inputdata_t &inputdata )
 { 
 	Enable();
 }
@@ -157,7 +177,7 @@ void CBaseTrigger::InputEnable( inputdata_t &inputdata )
 //------------------------------------------------------------------------------
 // Purpose: Input handler to turn off this trigger.
 //------------------------------------------------------------------------------
-void CBaseTrigger::InputDisable( inputdata_t &inputdata )
+void CBaseTrigger::InputDisable_Impl( inputdata_t &inputdata )
 { 
 	Disable();
 }
@@ -206,7 +226,7 @@ void CBaseTrigger::UpdateOnRemove_Impl( void )
 //------------------------------------------------------------------------------
 // Purpose: Turns on this trigger.
 //------------------------------------------------------------------------------
-void CBaseTrigger::Enable( void )
+void CBaseTrigger::Enable_Impl( void )
 {
 	m_bDisabled = false;
 
@@ -230,7 +250,7 @@ void CBaseTrigger::Activate_Impl( void )
 	// Get a handle to my filter entity if there is one
 	if (m_iFilterName != NULL_STRING)
 	{
-		m_hFilter = dynamic_cast<CBaseFilter *>(gEntList.FindEntityByName( nullptr, m_iFilterName ));
+		m_hFilter = entity_cast<CBaseFilter>(gEntList.FindEntityByName( nullptr, m_iFilterName ));
 	}
 
 	BaseClass::Activate_Impl();
@@ -252,7 +272,7 @@ void CBaseTrigger::PostClientActive_Impl( void )
 //------------------------------------------------------------------------------
 // Purpose: Turns off this trigger.
 //------------------------------------------------------------------------------
-void CBaseTrigger::Disable( void )
+void CBaseTrigger::Disable_Impl( void )
 { 
 	m_bDisabled = true;
 
@@ -350,7 +370,7 @@ void CBaseTrigger::InitTrigger( )
 // Purpose: Returns true if this entity passes the filter criteria, false if not.
 // Input  : pOther - The entity to be filtered.
 //-----------------------------------------------------------------------------
-bool CBaseTrigger::PassesTriggerFilters(CBaseEntity *pOther)
+bool CBaseTrigger::PassesTriggerFilters_Impl(CBaseEntity *pOther)
 {
 	// First test spawn flag filters
 	if ( HasSpawnFlags(SF_TRIGGER_ALLOW_ALL) ||
@@ -420,7 +440,7 @@ void CBaseTrigger::OnStartTouchAll(CBaseEntity *pOther)
 // Purpose: Called when the last entity stops touching us
 // Input  : pOther - The entity that is touching us.
 //-----------------------------------------------------------------------------
-void CBaseTrigger::OnEndTouchAll(CBaseEntity *pOther)
+void CBaseTrigger::OnEndTouchAll_Impl(CBaseEntity *pOther)
 {
 	m_OnEndTouchAll.FireOutput(pOther, this);
 }
@@ -546,19 +566,6 @@ void CBaseTrigger::InputToggle( inputdata_t &inputdata )
 // Purpose: Removes anything that touches it. If the trigger has a targetname,
 //			firing it will toggle state.
 //-----------------------------------------------------------------------------
-class CTriggerRemove : public CBaseTrigger
-{
-public:
-	DECLARE_CLASS( CTriggerRemove, CBaseTrigger );
-
-	void Spawn_Impl( void );
-	void Touch_Impl( CBaseEntity *pOther );
-	
-	DECLARE_DATADESC();
-	
-	// Outputs
-	[[= ks::reflect::Key{ .name = "OnRemove" } ]] COutputEvent m_OnRemove;
-};
 
 IMPLEMENT_REFLECT_DATAMAP( CTriggerRemove )
 
@@ -910,13 +917,6 @@ void CTriggerMultiple::MultiWaitOver( void )
 // ##################################################################################
 //	>> TriggerOnce
 // ##################################################################################
-class CTriggerOnce : public CTriggerMultiple
-{
-	DECLARE_CLASS( CTriggerOnce, CTriggerMultiple );
-public:
-
-	void Spawn_Impl( void );
-};
 
 LINK_ENTITY_TO_CLASS( trigger_once, CTriggerOnce );
 
@@ -936,37 +936,6 @@ void CTriggerOnce::Spawn_Impl( void )
 static constexpr auto SF_TRIGGERLOOK_FIREONCE = 128;
 static constexpr auto SF_TRIGGERLOOK_USEVELOCITY = 256;
 
-class CTriggerLook : public CTriggerOnce
-{
-	DECLARE_CLASS( CTriggerLook, CTriggerOnce );
-public:
-
-	EHANDLE m_hLookTarget;
-	[[= ks::reflect::Key{ .name = "FieldOfView", .input = true } ]] float m_flFieldOfView;
-	[[= ks::reflect::Key{ .name = "LookTime", .input = true } ]] float m_flLookTime;			// How long must I look for
-	float m_flLookTimeTotal;	// How long have I looked
-	float m_flLookTimeLast;		// When did I last look
-	[[= ks::reflect::Key{ .name = "timeout" } ]] float m_flTimeoutDuration;	// Number of seconds after start touch to fire anyway
-	bool m_bTimeoutFired;		// True if the OnTimeout output fired since the last StartTouch.
-	EHANDLE m_hActivator;		// The entity that triggered us.
-
-	void Spawn_Impl( void );
-	void Activate_Impl( void );
-	void Touch_Impl( CBaseEntity *pOther );
-	void StartTouch_Impl(CBaseEntity *pOther);
-	void EndTouch_Impl( CBaseEntity *pOther );
-	virtual void OnEndTouchAll(CBaseEntity *pOther);
-	int	 DrawDebugTextOverlays_Impl(void);
-
-	DECLARE_DATADESC();
-
-private:
-
-	void Trigger(CBaseEntity *pActivator, bool bTimeout);
-	void TimeoutThink();
-
-	[[= ks::reflect::Key{ .name = "OnTimeout" } ]] COutputEvent m_OnTimeout;
-};
 
 LINK_ENTITY_TO_CLASS( trigger_look, CTriggerLook );
 IMPLEMENT_REFLECT_DATAMAP( CTriggerLook )
@@ -1029,9 +998,9 @@ void CTriggerLook::EndTouch_Impl(CBaseEntity *pOther)
 	BaseClass::EndTouch_Impl(pOther);
 }
 
-void CTriggerLook::OnEndTouchAll( CBaseEntity *pOther )
+void CTriggerLook::OnEndTouchAll_Impl( CBaseEntity *pOther )
 {
-	BaseClass::OnEndTouchAll(pOther);
+	BaseClass::OnEndTouchAll_Impl(pOther);
 
 	SetThink( nullptr );
 	SetNextThink( TICK_NEVER_THINK );
@@ -1166,14 +1135,6 @@ int CTriggerLook::DrawDebugTextOverlays_Impl(void)
 // ##################################################################################
 //	>> TriggerVolume
 // ##################################################################################
-class CTriggerVolume : public CPointEntity	// Derive from point entity so this doesn't move across levels
-{
-public:
-	DECLARE_CLASS( CTriggerVolume, CPointEntity );
-
-	void	Spawn_Impl( void );
-	void	Activate_Impl( void );
-};
 
 LINK_ENTITY_TO_CLASS( trigger_transition, CTriggerVolume );
 
@@ -1200,7 +1161,6 @@ void CTriggerVolume::Activate_Impl( void )
 static constexpr auto SF_CHANGELEVEL_NOTOUCH = 0x0002;
 static constexpr auto SF_CHANGELEVEL_CHAPTER = 0x0004;
 
-static constexpr auto cchMapNameMost = 32;
 
 enum
 {
@@ -1212,55 +1172,6 @@ enum
 //------------------------------------------------------------------------------
 // Reesponsible for changing levels when the player touches it
 //------------------------------------------------------------------------------
-class CChangeLevel : public CBaseTrigger
-{
-	DECLARE_DATADESC();
-
-public:
-	DECLARE_CLASS( CChangeLevel, CBaseTrigger );
-
-	void Spawn_Impl( void );
-	void Activate_Impl( void );
-	using BaseClass::KeyValue_Impl;
-	bool KeyValue_Impl( const char *szKeyName, const char *szValue );
-
-	static int ChangeList( levellist_t *pLevelList, int maxList );
-
-private:
-	void TouchChangeLevel( CBaseEntity *pOther );
-	void ChangeLevelNow( CBaseEntity *pActivator );
-
-	[[= ks::reflect::Input{ .name = "ChangeLevel", .type = FIELD_VOID } ]] void InputChangeLevel( inputdata_t &inputdata );
-
-	bool IsEntityInTransition( CBaseEntity *pEntity );
-	void NotifyEntitiesOutOfTransition();
-
-	static CBaseEntity *FindLandmark( const char *pLandmarkName );
-	static int AddTransitionToList( levellist_t *pLevelList, int listCount, const char *pMapName, const char *pLandmarkName, edict_t *pentLandmark );
-	static int InTransitionVolume( CBaseEntity *pEntity, const char *pVolumeName );
-
-	// Builds the list of entities to save when moving across a transition
-	static int BuildChangeLevelList( levellist_t *pLevelList, int maxList );
-
-	// Builds the list of entities to bring across a particular transition
-	static int BuildEntityTransitionList( CBaseEntity *pLandmarkEntity, const char *pLandmarkName, CBaseEntity **ppEntList, int *pEntityFlags, int nMaxList );
-
-	// Adds a single entity to the transition list, if appropriate. Returns the new count
-	static int AddEntityToTransitionList( CBaseEntity *pEntity, int flags, int nCount, CBaseEntity **ppEntList, int *pEntityFlags );
-
-	// Adds in all entities depended on by entities near the transition
-
-	// Figures out save flags for the entity
-	static int ComputeEntitySaveFlags( CBaseEntity *pEntity );
-
-private:
-	char m_szMapName[cchMapNameMost];		// trigger_changelevel only:  next map
-	char m_szLandmarkName[cchMapNameMost];		// trigger_changelevel only:  landmark on next map
-	bool m_bTouched;
-
-	// Outputs
-	[[= ks::reflect::Key{ .name = "OnChangeLevel" } ]] COutputEvent m_OnChangeLevel;
-};
 
 LINK_ENTITY_TO_CLASS( trigger_changelevel, CChangeLevel );
 
@@ -1714,7 +1625,7 @@ int CChangeLevel::BuildChangeLevelList( levellist_t *pLevelList, int maxList )
 	CBaseEntity *pentChangelevel = gEntList.FindEntityByClassname( nullptr, "trigger_changelevel" );
 	while ( pentChangelevel )
 	{
-		CChangeLevel *pTrigger = dynamic_cast<CChangeLevel *>(pentChangelevel);
+		CChangeLevel *pTrigger = entity_cast<CChangeLevel>(pentChangelevel);
 		if ( pTrigger )
 		{
 			// Find the corresponding landmark
@@ -1898,33 +1809,7 @@ int CChangeLevel::ChangeList( levellist_t *pLevelList, int maxList )
 // Useful for 'softly' stopping players without them feeling like they've hit an invisible wall.
 //-----------------------------------------------------------------------------
 
-struct softbarrierplane_t
-{
-	cplane_t m_plane;
-	Vector m_vecWorldPointOnPlane;
-};
 
-class CTriggerSoftBarrier : public CBaseTrigger
-{
-public:
-	DECLARE_CLASS( CTriggerSoftBarrier, CBaseTrigger );
-
-	void Spawn_Impl( void );
-	void Activate_Impl( void );
-	void Touch_Impl( CBaseEntity *pOther );
-	void Untouch( CBaseEntity *pOther );
-	[[= ks::reflect::Input{ .name = "SetPushDirection", .type = FIELD_VECTOR } ]] void InputSetPushDirection( inputdata_t &inputdata );
-
-	[[= ks::reflect::Key{ .name = "pushdir" } ]] Vector m_vecPushDir;
-
-	DECLARE_DATADESC();
-
-	void SetupFrontAndBackPlanes( void );
-	float GetDistanceToPlane( int nPlaneIdx, Vector vecWorldPos );
-
-	softbarrierplane_t m_planes[2];
-	bool m_bInitialized;
-};
 
 IMPLEMENT_REFLECT_DATAMAP( CTriggerSoftBarrier )
 
@@ -2117,26 +2002,6 @@ void CTriggerSoftBarrier::InputSetPushDirection( inputdata_t &inputdata )
 //-----------------------------------------------------------------------------
 // Purpose: A trigger that pushes the player, NPCs, or objects.
 //-----------------------------------------------------------------------------
-class CTriggerPush : public CBaseTrigger
-{
-public:
-	DECLARE_CLASS( CTriggerPush, CBaseTrigger );
-
-	void Spawn_Impl( void );
-	void Activate_Impl( void );
-	void Touch_Impl( CBaseEntity *pOther );
-	void Untouch( CBaseEntity *pOther );
-	void DrawDebugGeometryOverlays_Impl();
-
-	[[= ks::reflect::Input{ .name = "SetPushDirection", .type = FIELD_VECTOR } ]] void InputSetPushDirection( inputdata_t &inputdata );
-
-	[[= ks::reflect::Key{ .name = "pushdir" } ]] Vector m_vecPushDir;
-
-	DECLARE_DATADESC();
-	
-	[[= ks::reflect::Key{ .name = "alternateticksfix" } ]] float m_flAlternateTicksFix; // Scale factor to apply to the push speed when running with alternate ticks
-	float m_flPushSpeed;
-};
 
 IMPLEMENT_REFLECT_DATAMAP( CTriggerPush )
 
@@ -2306,15 +2171,6 @@ void CTriggerPush::DrawDebugGeometryOverlays_Impl()
 //-----------------------------------------------------------------------------
 // Bomb reset trigger - places dropped bomb at the last valid player-held location
 //-----------------------------------------------------------------------------
-class CTriggerBombReset : public CBaseTrigger
-{
-public:
-	DECLARE_CLASS(CTriggerBombReset, CBaseTrigger);
-
-	void Spawn_Impl(void);
-	void Touch_Impl(CBaseEntity *pOther);
-
-};
 
 LINK_ENTITY_TO_CLASS(trigger_bomb_reset, CTriggerBombReset);
 
@@ -2329,7 +2185,7 @@ void CTriggerBombReset::Spawn_Impl(void)
 void CTriggerBombReset::Touch_Impl(CBaseEntity *pOther)
 {
 	// If the bomb touches this trigger, tell it to reset to its last known valid position.
-	CC4 *pC4 = dynamic_cast< CC4* > (pOther);
+	CC4 *pC4 = entity_cast<CC4>(pOther);
 	if (pC4)
 	{
 		pC4->ResetToLastValidPlayerHeldPosition();
@@ -2341,26 +2197,6 @@ void CTriggerBombReset::Touch_Impl(CBaseEntity *pOther)
 //-----------------------------------------------------------------------------
 static const int SF_TELEPORT_PRESERVE_ANGLES = 0x20;	// Preserve angles even when a local landmark is not specified
 
-class CTriggerTeleport : public CBaseTrigger
-{
-public:
-	DECLARE_CLASS( CTriggerTeleport, CBaseTrigger );
-
-	void Spawn_Impl( void );
-	void Touch_Impl( CBaseEntity *pOther );
-
-	[[= ks::reflect::Input{ .name = "SetRemoteDestination", .type = FIELD_STRING } ]] void InputSetTarget( inputdata_t &inputdata );
-
-	[[= ks::reflect::Key{ .name = "landmark" } ]] string_t m_iLandmark;
-
-private:
-	[[= ks::reflect::Key{ .name = "UseLandmarkAngles" } ]] bool							m_bUseLandmarkAngles;
-	[[= ks::reflect::Key{ .name = "CheckDestIfClearForPlayer" } ]] bool							m_bCheckDestIfClearForPlayer;
-
-	CBaseEntity						*m_pentTarget;
-
-	DECLARE_DATADESC();
-};
 
 LINK_ENTITY_TO_CLASS( trigger_teleport, CTriggerTeleport );
 
@@ -2507,28 +2343,6 @@ LINK_ENTITY_TO_CLASS_ALIAS( info_teleport_destination, CPointEntity );
 //-----------------------------------------------------------------------------
 // Purpose: Saves the game when the player touches the trigger. Can be enabled or disabled
 //-----------------------------------------------------------------------------
-class CTriggerToggleSave : public CBaseTrigger
-{
-public:
-	DECLARE_CLASS( CTriggerToggleSave, CBaseTrigger );
-
-	void Spawn_Impl( void );
-	void Touch_Impl( CBaseEntity *pOther );
-
-	[[= ks::reflect::Input{ .name = "Enable", .type = FIELD_VOID } ]] void InputEnable( inputdata_t &inputdata )
-	{
-		m_bDisabled = false;
-	}
-
-	[[= ks::reflect::Input{ .name = "Disable", .type = FIELD_VOID } ]] void InputDisable( inputdata_t &inputdata )
-	{
-		m_bDisabled = true;
-	}
-
-	[[= ks::reflect::Key{ .name = "StartDisabled" } ]] bool	m_bDisabled;		// Initial state
-	
-	DECLARE_DATADESC();
-};
 
 IMPLEMENT_REFLECT_DATAMAP( CTriggerToggleSave )
 
@@ -2570,19 +2384,6 @@ void CTriggerToggleSave::Touch_Impl( CBaseEntity *pOther )
 //-----------------------------------------------------------------------------
 // Purpose: Saves the game when the player touches the trigger.
 //-----------------------------------------------------------------------------
-class CTriggerSave : public CBaseTrigger
-{
-public:
-	DECLARE_CLASS( CTriggerSave, CBaseTrigger );
-
-	void Spawn_Impl( void );
-	void Touch_Impl( CBaseEntity *pOther );
-	DECLARE_DATADESC();
-
-	[[= ks::reflect::Key{ .name = "NewLevelUnit" } ]] bool m_bForceNewLevelUnit;
-	[[= ks::reflect::Key{ .name = "DangerousTimer" } ]] float m_fDangerousTimer;
-	[[= ks::reflect::Key{ .name = "MinimumHitPoints" } ]] int m_minHitPoints;
-};
 
 IMPLEMENT_REFLECT_DATAMAP( CTriggerSave )
 LINK_ENTITY_TO_CLASS( trigger_autosave, CTriggerSave );
@@ -2650,15 +2451,6 @@ void CTriggerSave::Touch_Impl( CBaseEntity *pOther )
 	}
 }
 
-class CTriggerGravity : public CBaseTrigger
-{
-public:
-	DECLARE_CLASS( CTriggerGravity, CBaseTrigger );
-
-	void Spawn_Impl( void );
-	void GravityTouch( CBaseEntity *pOther );
-	void EndTouch_Impl(CBaseEntity *pOther);
-};
 LINK_ENTITY_TO_CLASS( trigger_gravity, CTriggerGravity );
 
 void CTriggerGravity::Spawn_Impl( void )
@@ -2707,10 +2499,12 @@ LINK_ENTITY_TO_CLASS( point_viewcontrol, CTriggerCamera );
 IMPLEMENT_REFLECT_DATAMAP( CTriggerCamera )
 
 // VScript: publish class and select members to script language
-BEGIN_ENT_SCRIPTDESC( CTriggerCamera, CBaseEntity, "Server-side camera entity" )
+BEGIN_SCRIPTDESC( CTriggerCamera, CBaseEntity, "Server-side camera entity" )
 	DEFINE_SCRIPTFUNC_NAMED( ScriptGetFov, "GetFov", "get camera's current fov setting as integer"  )
 	DEFINE_SCRIPTFUNC_NAMED( ScriptSetFov, "SetFov", "set camera's current fov in integer degrees and fov change rate as float"  )
 END_SCRIPTDESC();
+
+ScriptClassDesc_t *CTriggerCamera::GetScriptDesc_Impl() { return ::GetScriptDesc( this ); }
 
 //-----------------------------------------------------------------------------
 // Purpose: 
@@ -2936,7 +2730,7 @@ void CTriggerCamera::Enable( void )
 		CBaseEntity *pPrevViewControl = pPlayer->GetViewEntity();
 		if (pPrevViewControl && pPrevViewControl != pPlayer)
 		{
-			CTriggerCamera *pOtherCamera = dynamic_cast<CTriggerCamera *>(pPrevViewControl);
+			CTriggerCamera *pOtherCamera = entity_cast<CTriggerCamera>(pPrevViewControl);
 			if ( pOtherCamera )
 			{
 				if ( pOtherCamera == this )
@@ -3403,37 +3197,6 @@ static constexpr auto SF_CAMERA_MULTIPLAYER_DISABLE_ON_MOVEEND = 1;
 static constexpr auto SF_CAMERA_MULTIPLAYER_PLAYER_SETFOV = 2;
 
 //-----------------------------------------------------------------------------
-class CMoveableCamera : public CBaseEntity
-{
-public:
-	DECLARE_CLASS( CMoveableCamera, CBaseEntity );
-
-	CMoveableCamera();
-
-	void Spawn_Impl( void );
-
-	virtual void Enable( void );
-	virtual void Disable( void );
-	virtual Vector GetEndPos( EHANDLE hTarget );
-	virtual float MoveTime( float flTime );
-	void SetTarget( EHANDLE hTarget );
-
-	void StartMovement( void );
-	void FollowTarget( void );
-	void Move( void );
-
-	bool  m_bEnabled;
-	bool  m_bDisableOnMoveEnd;
-	bool  m_bMovementStarted;
-
-	// these are interpolation vars used for interpolating the camera over time
-	Vector m_vStartPos;
-	QAngle m_vStartAngles;
-	float m_flInterpStartTime;
-	float m_flInterpTime;
-
-	EHANDLE m_hTargetEnt;
-};
 
 //-----------------------------------------------------------------------------
 CMoveableCamera::CMoveableCamera()
@@ -3495,7 +3258,7 @@ void CMoveableCamera::StartMovement( void )
 }
 
 //-----------------------------------------------------------------------------
-void CMoveableCamera::Enable( void )
+void CMoveableCamera::Enable_Impl( void )
 {
 	m_bEnabled = true;
 
@@ -3508,7 +3271,7 @@ void CMoveableCamera::Enable( void )
 }
 
 //-----------------------------------------------------------------------------
-void CMoveableCamera::Disable( void )
+void CMoveableCamera::Disable_Impl( void )
 {
 	m_bEnabled = false;
 
@@ -3518,7 +3281,7 @@ void CMoveableCamera::Disable( void )
 }
 
 //-----------------------------------------------------------------------------
-float CMoveableCamera::MoveTime( float flTime )
+float CMoveableCamera::MoveTime_Impl( float flTime )
 {
 	// default is no change
 	return flTime;
@@ -3593,48 +3356,6 @@ void CMoveableCamera::Move( void )
 }
 
 //--------------------------------------------------------------------------------------------------------
-class CTriggerCameraMultiplayer : public CMoveableCamera
-{
-	[[= ks::reflect::KeyFrom<"m_flInterpTime", ks::reflect::Key{ .name = "interp_time" } >{} ]]
-	static constexpr bool ks_class = true;
-
-public:
-	DECLARE_CLASS( CTriggerCameraMultiplayer, CMoveableCamera );
-
-	CTriggerCameraMultiplayer()
-	{
-		m_fov = 90;
-		m_fovSpeed = 1;
-		m_nTeamNum = -1;
-	}
-
-	void Spawn_Impl( void );
-	void Enable( void );
-	void Disable( void );
-	void AddPlayer( CBasePlayer *player );
-	void RemovePlayer( CBasePlayer *player );
-	float MoveTime( float flTime );
-
-	// Always transmit to clients so they know where to move the view to
-	int UpdateTransmitState_Impl();
-
-	DECLARE_DATADESC();
-
-	// Input handlers
-	[[= ks::reflect::Input{ .name = "Enable", .type = FIELD_VOID } ]] void InputEnable( inputdata_t &inputdata );
-	[[= ks::reflect::Input{ .name = "Disable", .type = FIELD_VOID } ]] void InputDisable( inputdata_t &inputdata );
-	[[= ks::reflect::Input{ .name = "AddPlayer", .type = FIELD_VOID } ]] void InputAddPlayer( inputdata_t &inputdata );
-	[[= ks::reflect::Input{ .name = "RemovePlayer", .type = FIELD_VOID } ]] void InputRemovePlayer( inputdata_t &inputdata );
-	[[= ks::reflect::Input{ .name = "StartMovement", .type = FIELD_VOID } ]] void InputStartMovement( inputdata_t &inputdata );
-
-private:
-	std::vector< EHANDLE > m_players;
-	[[= ks::reflect::Key{ .name = "fov" } ]] float m_fov;
-	[[= ks::reflect::Key{ .name = "fov_rate" } ]] float m_fovSpeed;
-	float m_fMoveTime;
-	[[= ks::reflect::Key{ .name = "target_entity" } ]] string_t m_targetEntName;
-	[[= ks::reflect::Key{ .name = "target_team" } ]] int m_nTeamNum;
-};
 
 //--------------------------------------------------------------------------------------------------------
 LINK_ENTITY_TO_CLASS( point_viewcontrol_multiplayer, CTriggerCameraMultiplayer );
@@ -3743,9 +3464,9 @@ void CTriggerCameraMultiplayer::RemovePlayer( CBasePlayer *player )
 }
 
 //--------------------------------------------------------------------------------------------------------
-void CTriggerCameraMultiplayer::Enable( void )
+void CTriggerCameraMultiplayer::Enable_Impl( void )
 {
-	BaseClass::Enable();
+	BaseClass::Enable_Impl();
 
 	for( int i = 1; i <= gpGlobals->maxClients; ++i )
 	{
@@ -3765,9 +3486,9 @@ void CTriggerCameraMultiplayer::Enable( void )
 }
 
 //--------------------------------------------------------------------------------------------------------
-void CTriggerCameraMultiplayer::Disable( void )
+void CTriggerCameraMultiplayer::Disable_Impl( void )
 {
-	BaseClass::Disable();
+	BaseClass::Disable_Impl();
 
 	for ( int i = 0; i < std::ssize( m_players ); ++i )
 	{
@@ -3784,7 +3505,7 @@ void CTriggerCameraMultiplayer::Disable( void )
 }
 
 //-----------------------------------------------------------------------------
-float CTriggerCameraMultiplayer::MoveTime( float flTime )
+float CTriggerCameraMultiplayer::MoveTime_Impl( float flTime )
 {
 	return SmoothCurve( flTime );
 }
@@ -4139,17 +3860,6 @@ void CTriggerViewProxy::Move()
 //-----------------------------------------------------------------------------
 // Purpose: Starts/stops cd audio tracks
 //-----------------------------------------------------------------------------
-class CTriggerCDAudio : public CBaseTrigger
-{
-public:
-	DECLARE_CLASS( CTriggerCDAudio, CBaseTrigger );
-
-	void Spawn_Impl( void );
-
-	void Use_Impl( CBaseEntity *pActivator, CBaseEntity *pCaller, USE_TYPE useType, float value );
-	void PlayTrack( void );
-	void Touch_Impl ( CBaseEntity *pOther );
-};
 
 LINK_ENTITY_TO_CLASS( trigger_cdaudio, CTriggerCDAudio );
 
@@ -4230,31 +3940,6 @@ void CTriggerCDAudio::PlayTrack( void )
 //			the trigger, provided they are within a given radius of the specified
 //			entity. The nearest entity distance is output as a number from [0 - 1].
 //-----------------------------------------------------------------------------
-class CTriggerProximity : public CBaseTrigger
-{
-public:
-
-	DECLARE_CLASS( CTriggerProximity, CBaseTrigger );
-
-	void Spawn_Impl(void);
-	void Activate_Impl(void);
-	void StartTouch_Impl(CBaseEntity *pOther);
-	void EndTouch_Impl(CBaseEntity *pOther);
-
-	void MeasureThink(void);
-
-protected:
-
-	EHANDLE m_hMeasureTarget;
-	[[= ks::reflect::Key{ .name = "measuretarget" } ]] string_t m_iszMeasureTarget;		// The entity from which we measure proximities.
-	[[= ks::reflect::Key{ .name = "radius" } ]] float m_fRadius;			// The radius around the measure target that we measure within.
-	int m_nTouchers;			// Number of entities touching us.
-
-	// Outputs
-	[[= ks::reflect::Key{ .name = "NearestEntityDistance" } ]] COutputFloat m_NearestEntityDistance;
-
-	DECLARE_DATADESC();
-};
 
 IMPLEMENT_REFLECT_DATAMAP( CTriggerProximity )
 
@@ -4403,37 +4088,6 @@ static constexpr auto MAX_WIND_CHANGE = 5.0f;
 // Input   :
 // Output  :
 //------------------------------------------------------------------------------
-class CPhysicsWind : public IMotionEvent
-{
-	DECLARE_SIMPLE_DATADESC();
-
-public:
-	simresult_e Simulate( IPhysicsMotionController *pController, IPhysicsObject *pObject, float deltaTime, Vector &linear, AngularImpulse &angular )
-	{
-		// If we have no windspeed, we're not doing anything
-		if ( !m_flWindSpeed )
-			return IMotionEvent::SIM_NOTHING;
-
-		// Get a cosine modulated noise between 5 and 20 that is object specific
-		int nNoiseMod = 5+(int)(intp)pObject%15; // 
-
-		// Turn wind yaw direction into a vector and add noise
-		QAngle vWindAngle = vec3_angle;	
-		vWindAngle[1] = m_nWindYaw+(30*std::cos(nNoiseMod * gpGlobals->curtime + nNoiseMod));
-		Vector vWind;
-		AngleVectors(vWindAngle,&vWind);
-
-		// Add lift with noise
-		vWind.z = 1.1 + (1.0 * std::sin(nNoiseMod * gpGlobals->curtime + nNoiseMod));
-
-		linear = 3*vWind*m_flWindSpeed;
-		angular = vec3_origin;
-		return IMotionEvent::SIM_GLOBAL_FORCE;	
-	}
-
-	int		m_nWindYaw;
-	float	m_flWindSpeed;
-};
 
 IMPLEMENT_REFLECT_DATAMAP_SIMPLE( CPhysicsWind )
 
@@ -4444,47 +4098,6 @@ inline constexpr const char *WIND_THINK_CONTEXT = "WindThinkContext";
 //-----------------------------------------------------------------------------
 // Purpose: 
 //-----------------------------------------------------------------------------
-class CTriggerWind : public CBaseVPhysicsTrigger
-{
-	DECLARE_CLASS( CTriggerWind, CBaseVPhysicsTrigger );
-public:
-	DECLARE_DATADESC();
-
-	void	Spawn_Impl( void );
-	using BaseClass::KeyValue_Impl;
-	bool	KeyValue_Impl( const char *szKeyName, const char *szValue );
-	void	OnRestore_Impl();
-	void	UpdateOnRemove_Impl();
-	bool	CreateVPhysics_Impl();
-	void	StartTouch_Impl( CBaseEntity *pOther );
-	void	EndTouch_Impl( CBaseEntity *pOther );
-	void	WindThink( void );
-	int		DrawDebugTextOverlays_Impl( void );
-
-	// Input handlers
-	void	InputEnable( inputdata_t &inputdata );
-	[[= ks::reflect::Input{ .name = "SetSpeed", .type = FIELD_INTEGER } ]] void	InputSetSpeed( inputdata_t &inputdata );
-
-private:
-	int 	m_nSpeedBase;	// base line for how hard the wind blows
-	[[= ks::reflect::Key{ .name = "SpeedNoise" } ]] int		m_nSpeedNoise;	// noise added to wind speed +/-
-	int		m_nSpeedCurrent;// current wind speed
-	int		m_nSpeedTarget;	// wind speed I'm approaching
-
-	int		m_nDirBase;		// base line for direction the wind blows (yaw)
-	[[= ks::reflect::Key{ .name = "DirectionNoise" } ]] int		m_nDirNoise;	// noise added to wind direction
-	int		m_nDirCurrent;	// the current wind direction
-	int		m_nDirTarget;	// wind direction I'm approaching
-
-	[[= ks::reflect::Key{ .name = "HoldTime" } ]] int		m_nHoldBase;	// base line for how long to wait before changing wind
-	[[= ks::reflect::Key{ .name = "HoldNoise" } ]] int		m_nHoldNoise;	// noise added to how long to wait before changing wind
-
-	bool	m_bSwitch;		// when does wind change
-
-	IPhysicsMotionController*	m_pWindController;
-	CPhysicsWind				m_WindCallback;
-
-};
 
 LINK_ENTITY_TO_CLASS( trigger_wind, CTriggerWind );
 
@@ -4704,20 +4317,6 @@ int CTriggerWind::DrawDebugTextOverlays_Impl(void)
 //  Triggers when touching entities children that match a given filter
 //
 // ##################################################################################
-class CTriggerHierarchy : public CTriggerMultiple
-{
-	DECLARE_CLASS( CTriggerHierarchy, CTriggerMultiple );
-public:
-	DECLARE_DATADESC();
-
-	[[= ks::reflect::Key{ .name = "childfiltername" } ]] string_t					m_iChildFilterName;
-	CHandle<class CBaseFilter>	m_hChildFilter;
-
-	void Activate_Impl( void );
-	virtual bool PassesTriggerFilters( CBaseEntity *pOther );
-
-	bool HasChildThatPassesChildFilter( CBaseEntity *pEnt );
-};
 
 LINK_ENTITY_TO_CLASS( trigger_hierarchy, CTriggerHierarchy );
 
@@ -4729,13 +4328,13 @@ void CTriggerHierarchy::Activate_Impl( void )
 
 	if ( m_iChildFilterName != NULL_STRING )
 	{
-		m_hChildFilter = dynamic_cast<CBaseFilter *>( gEntList.FindEntityByName( nullptr, m_iChildFilterName ) );
+		m_hChildFilter = entity_cast<CBaseFilter>( gEntList.FindEntityByName( nullptr, m_iChildFilterName ) );
 	}
 }
 
-bool CTriggerHierarchy::PassesTriggerFilters( CBaseEntity *pOther )
+bool CTriggerHierarchy::PassesTriggerFilters_Impl( CBaseEntity *pOther )
 {
-	bool bPass = BaseClass::PassesTriggerFilters( pOther );
+	bool bPass = BaseClass::PassesTriggerFilters_Impl( pOther );
 
 	if ( !bPass )
 		return false;
@@ -4777,29 +4376,6 @@ bool CTriggerHierarchy::HasChildThatPassesChildFilter( CBaseEntity *pEnt )
 // ##################################################################################
 static constexpr auto TRIGGERIMPACT_VIEWKICK_SCALE = 0.1;
 
-class CTriggerImpact : public CTriggerMultiple
-{
-	DECLARE_CLASS( CTriggerImpact, CTriggerMultiple );
-public:
-	DECLARE_DATADESC();
-
-	[[= ks::reflect::Key{ .name = "Magnitude" } ]] float	m_flMagnitude;
-	[[= ks::reflect::Key{ .name = "Noise" } ]] float	m_flNoise;
-	[[= ks::reflect::Key{ .name = "Viewkick" } ]] float	m_flViewkick;
-
-	void	Spawn_Impl( void );
-	void	StartTouch_Impl( CBaseEntity *pOther );
-
-	// Inputs
-	[[= ks::reflect::Input{ .name = "SetMagnitude", .type = FIELD_FLOAT } ]] void InputSetMagnitude( inputdata_t &inputdata );
-	[[= ks::reflect::Input{ .name = "Impact", .type = FIELD_VOID } ]] void InputImpact( inputdata_t &inputdata );
-
-	// Outputs
-	[[= ks::reflect::Key{ .name = "ImpactForce" } ]] COutputVector	m_pOutputForce;		// Output force in case anyone else wants to use it
-
-	// Debug
-	int		DrawDebugTextOverlays_Impl(void);
-};
 
 LINK_ENTITY_TO_CLASS( trigger_impact, CTriggerImpact );
 
@@ -4889,20 +4465,6 @@ int CTriggerImpact::DrawDebugTextOverlays_Impl(void)
 //-----------------------------------------------------------------------------
 // Purpose: Disables auto movement on players that touch it
 //-----------------------------------------------------------------------------
-class CTriggerPlayerMovement : public CBaseTrigger
-{
-	[[= ks::reflect::NetTable{ .name = "DT_TriggerPlayerMovement" } ]]
-	static constexpr bool ks_class = true;
-
-	DECLARE_CLASS( CTriggerPlayerMovement, CBaseTrigger );
-	DECLARE_SERVERCLASS();
-public:
-
-	void Spawn_Impl( void );
-	void StartTouch_Impl( CBaseEntity *pOther );
-	void EndTouch_Impl( CBaseEntity *pOther );
-	
-};
 
 IMPLEMENT_REFLECT_SERVERCLASS( CTriggerPlayerMovement, DT_TriggerPlayerMovement )
 
@@ -4991,24 +4553,6 @@ void CTriggerPlayerMovement::EndTouch_Impl( CBaseEntity *pOther )
 //-----------------------------------------------------------------------------
 // Purpose: Disables auto movement on players that touch it
 //-----------------------------------------------------------------------------
-class CTriggerSoundOperator : public CBaseTrigger
-{
-	[[= ks::reflect::NetTable{ .name = "DT_TriggerSoundOperator" } ]]
-	static constexpr bool ks_class = true;
-
-	DECLARE_CLASS( CTriggerSoundOperator, CBaseTrigger );
-	DECLARE_SERVERCLASS();
-public:
-
-	void Spawn_Impl( void );
-	void StartTouch_Impl( CBaseEntity *pOther );
-	void EndTouch_Impl( CBaseEntity *pOther );
-
-	DECLARE_DATADESC();
-
-protected:
-	CNetworkVar( int, m_nSoundOperator, [[= ks::reflect::Net{ .bits = -1, .flags = SPROP_NOSCALE } ]] [[= ks::reflect::Key{ .name = "sosvar" } ]] );
-};
 
 IMPLEMENT_REFLECT_SERVERCLASS( CTriggerSoundOperator, DT_TriggerSoundOperator )
 
@@ -5126,7 +4670,7 @@ void CBaseVPhysicsTrigger::Activate_Impl( void )
 	// Get a handle to my filter entity if there is one
 	if (m_iFilterName != NULL_STRING)
 	{
-		m_hFilter = dynamic_cast<CBaseFilter *>(gEntList.FindEntityByName( nullptr, m_iFilterName ));
+		m_hFilter = entity_cast<CBaseFilter>(gEntList.FindEntityByName( nullptr, m_iFilterName ));
 	}
 
 	BaseClass::Activate_Impl();
@@ -5194,7 +4738,7 @@ void CBaseVPhysicsTrigger::EndTouch_Impl( CBaseEntity *pOther )
 //-----------------------------------------------------------------------------
 // Purpose: 
 //-----------------------------------------------------------------------------
-bool CBaseVPhysicsTrigger::PassesTriggerFilters( CBaseEntity *pOther )
+bool CBaseVPhysicsTrigger::PassesTriggerFilters_Impl( CBaseEntity *pOther )
 {
 	if ( pOther->GetMoveType() != MOVETYPE_VPHYSICS && !pOther->IsPlayer() )
 		return false;
@@ -5230,57 +4774,6 @@ bool CBaseVPhysicsTrigger::PassesTriggerFilters( CBaseEntity *pOther )
 //-----------------------------------------------------------------------------
 // Purpose: VPhysics trigger that changes the motion of vphysics objects that touch it
 //-----------------------------------------------------------------------------
-class CTriggerVPhysicsMotion : public CBaseVPhysicsTrigger, public IMotionEvent
-{
-	DECLARE_CLASS( CTriggerVPhysicsMotion, CBaseVPhysicsTrigger );
-
-public:
-	void Spawn_Impl();
-	void Precache_Impl();
-	void UpdateOnRemove_Impl();
-	bool CreateVPhysics_Impl();
-	void OnRestore_Impl();
-
-	// UNDONE: Pass trigger event in or change Start/EndTouch.  Add ITriggerVPhysics perhaps?
-	// BUGBUG: If a player touches two of these, his movement will screw up.
-	// BUGBUG: If a player uses crouch/uncrouch it will generate touch events and clear the motioncontroller flag
-	void StartTouch_Impl( CBaseEntity *pOther );
-	void EndTouch_Impl( CBaseEntity *pOther );
-
-	[[= ks::reflect::Input{ .name = "SetVelocityLimitTime", .type = FIELD_STRING } ]] void InputSetVelocityLimitTime( inputdata_t &inputdata );
-
-	float LinearLimit();
-
-	inline bool HasGravityScale() { return m_gravityScale != 1.0 ? true : false; }
-	inline bool HasAirDensity() { return m_addAirDensity != 0 ? true : false; }
-	inline bool HasLinearLimit() { return LinearLimit() != 0.0f; }
-	inline bool HasLinearScale() { return m_linearScale != 1.0 ? true : false; }
-	inline bool HasAngularLimit() { return m_angularLimit != 0 ? true : false; }
-	inline bool HasAngularScale() { return m_angularScale != 1.0 ? true : false; }
-	inline bool HasLinearForce() { return m_linearForce != 0.0 ? true : false; }
-
-	DECLARE_DATADESC();
-
-	virtual simresult_e	Simulate( IPhysicsMotionController *pController, IPhysicsObject *pObject, float deltaTime, Vector &linear, AngularImpulse &angular );
-
-private:
-	IPhysicsMotionController	*m_pController;
-
-	EntityParticleTrailInfo_t	m_ParticleTrail;
-
-	[[= ks::reflect::Key{ .name = "SetGravityScale", .input = true } ]] float						m_gravityScale;
-	[[= ks::reflect::Key{ .name = "SetAdditionalAirDensity", .input = true } ]] float						m_addAirDensity;
-	[[= ks::reflect::Key{ .name = "SetVelocityLimit", .input = true } ]] float						m_linearLimit;
-	[[= ks::reflect::Key{ .name = "SetVelocityLimitDelta", .input = true } ]] float						m_linearLimitDelta;
-	float						m_linearLimitTime;
-	float						m_linearLimitStart;
-	float						m_linearLimitStartTime;
-	[[= ks::reflect::Key{ .name = "SetVelocityScale", .input = true } ]] float						m_linearScale;
-	[[= ks::reflect::Key{ .name = "SetAngVelocityLimit", .input = true } ]] float						m_angularLimit;
-	[[= ks::reflect::Key{ .name = "SetAngVelocityScale", .input = true } ]] float						m_angularScale;
-	[[= ks::reflect::Key{ .name = "SetLinearForce", .input = true } ]] float						m_linearForce;
-	[[= ks::reflect::Key{ .name = "SetLinearForceAngles", .input = true } ]] QAngle						m_linearForceAngles;
-};
 
 //------------------------------------------------------------------------------
 // Save/load
@@ -5543,17 +5036,6 @@ IMotionEvent::simresult_e CTriggerVPhysicsMotion::Simulate( IPhysicsMotionContro
 	return SIM_GLOBAL_ACCELERATION;
 }
 
-class CServerRagdollTrigger : public CBaseTrigger
-{
-	DECLARE_CLASS( CServerRagdollTrigger, CBaseTrigger );
-
-public:
-
-	void StartTouch_Impl( CBaseEntity *pOther );
-	void EndTouch_Impl( CBaseEntity *pOther );
-	void Spawn_Impl( void );
-
-};
 
 LINK_ENTITY_TO_CLASS( trigger_serverragdoll, CServerRagdollTrigger );
 
@@ -5596,22 +5078,6 @@ void CServerRagdollTrigger::EndTouch_Impl(CBaseEntity *pOther)
 
 //--------------------------------------------------------------------------------------------------------
 // Allows players touching it to auto-crouch.
-class CTriggerAutoCrouch : public CBaseTrigger
-{
-public:
-	DECLARE_CLASS( CTriggerAutoCrouch, CBaseTrigger );
-
-	void Spawn_Impl( void );
-
-	virtual bool PassesTriggerFilters( CBaseEntity *pOther )
-	{
-		return pOther && pOther->IsPlayer();
-	}
-
-	void StartTouch_Impl( CBaseEntity *pOther );
-	void EndTouch_Impl( CBaseEntity *pOther );
-
-};
 
 LINK_ENTITY_TO_CLASS( trigger_auto_crouch, CTriggerAutoCrouch );
 
@@ -5695,13 +5161,13 @@ IMPLEMENT_REFLECT_DATAMAP( CTriggerCallback )
 
 bool IsTriggerClass( CBaseEntity *pEntity )
 {
-	if ( nullptr != dynamic_cast<CBaseTrigger *>(pEntity) )
+	if ( nullptr != entity_cast<CBaseTrigger>(pEntity) )
 		return true;
 
-	if ( nullptr != dynamic_cast<CTriggerVPhysicsMotion *>(pEntity) )
+	if ( nullptr != entity_cast<CTriggerVPhysicsMotion>(pEntity) )
 		return true;
 
-	if ( nullptr != dynamic_cast<CTriggerVolume *>(pEntity) )
+	if ( nullptr != entity_cast<CTriggerVolume>(pEntity) )
 		return true;
 	
 	return false;
@@ -5733,6 +5199,46 @@ CTriggerCallback * CTriggerCallback::Create( const Vector &vecOrigin, const QAng
 	return pTrigger;
 }
 
-KS_ENTITY_ABSTRACT_KIND( CBaseVPhysicsTrigger )
 
-KS_ENTITY_ABSTRACT_KIND( CMoveableCamera )
+CTriggerRemove::~CTriggerRemove() = default;
+CTriggerOnce::~CTriggerOnce() = default;
+CTriggerLook::~CTriggerLook() = default;
+CTriggerVolume::~CTriggerVolume() = default;
+CChangeLevel::~CChangeLevel() = default;
+CTriggerSoftBarrier::~CTriggerSoftBarrier() = default;
+CTriggerPush::~CTriggerPush() = default;
+CTriggerBombReset::~CTriggerBombReset() = default;
+CTriggerTeleport::~CTriggerTeleport() = default;
+CTriggerToggleSave::~CTriggerToggleSave() = default;
+CTriggerSave::~CTriggerSave() = default;
+CTriggerGravity::~CTriggerGravity() = default;
+CMoveableCamera::~CMoveableCamera() = default;
+CTriggerCameraMultiplayer::~CTriggerCameraMultiplayer() = default;
+CTriggerCDAudio::~CTriggerCDAudio() = default;
+CTriggerProximity::~CTriggerProximity() = default;
+CTriggerWind::~CTriggerWind() = default;
+CTriggerHierarchy::~CTriggerHierarchy() = default;
+CTriggerImpact::~CTriggerImpact() = default;
+CTriggerPlayerMovement::~CTriggerPlayerMovement() = default;
+CTriggerSoundOperator::~CTriggerSoundOperator() = default;
+CTriggerVPhysicsMotion::~CTriggerVPhysicsMotion() = default;
+CServerRagdollTrigger::~CServerRagdollTrigger() = default;
+CTriggerAutoCrouch::~CTriggerAutoCrouch() = default;
+
+// the former virtuals of CMoveableCamera, dispatched over the entity kinds (entity_kinds.cppm)
+auto CMoveableCamera::Disable(  ) -> void
+{
+	return EntityKinds::dispatch< ^^CMoveableCamera::Disable_Impl >( this, m_kind );
+}
+
+auto CMoveableCamera::Enable(  ) -> void
+{
+	return EntityKinds::dispatch< ^^CMoveableCamera::Enable_Impl >( this, m_kind );
+}
+
+auto CMoveableCamera::MoveTime( float flTime ) -> float
+{
+	return EntityKinds::dispatch< ^^CMoveableCamera::MoveTime_Impl >( this, m_kind, flTime );
+}
+
+// the former virtuals of CTriggerVPhysicsMotion, dispatched over the entity kinds (entity_kinds.cppm)

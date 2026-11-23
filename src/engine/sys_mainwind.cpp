@@ -8,7 +8,6 @@ import ks.core.platform;
 import ks.core.threadtools;
 import ks.core.vprof;
 import ks.platform;
-import ks.simd;
 import ks.tier1.byte_reader;
 import ks.tier1.characterset;
 import ks.tier1.commandbuffer;
@@ -69,97 +68,17 @@ enum GameInputEventType_t
 //-----------------------------------------------------------------------------
 // Purpose: Main game interface, including message pump and window creation
 //-----------------------------------------------------------------------------
-class CGame : public IGame
-{
-public:
-					CGame( void );
-	~CGame( void );
-
-	bool			Init( void *pvInstance );
-	bool			Shutdown( void );
-
-	bool			CreateGameWindow( void );
-	void			DestroyGameWindow();
-	void			SetGameWindow( void* hWnd );
-
-	// This is used in edit mode to override the default wnd proc associated w/
-	bool			InputAttachToGameWindow();
-	void			InputDetachFromGameWindow();
-
-	void			PlayStartupVideos( void );
-
-	void*			GetMainWindow( void );
-	void**			GetMainWindowAddress( void );
-
-	void			GetDesktopInfo( int &width, int &height, int &refreshrate );
+InputContextHandle_t IGame::GetInputContext()
+{ return m_hInputContext; }
 
 
-	void			SetWindowXY( int x, int y );
-	void			SetWindowSize( int w, int h );
-	void			GetWindowRect( int *x, int *y, int *w, int *h );
-
-	bool			IsActiveApp( void );
-
-	void			SetCanPostActivateEvents( bool bEnable );
-	bool			CanPostActivateEvents();
-
-	void    OnScreenSizeChanged( int nOldWidth, int nOldHeight );
-
-public:
-	void			SetMainWindow( HWND window );
-	void			SetActiveApp( bool active );
-	// plays a video file and waits until completed. Can be interrupted by user input.
-	void	PlayVideoListAndWait( const char *szVideoFileList, bool bNeedHealthWarning = false );
-	void	PlayVideoAndWait(const char *filename, bool bNeedHealthWarning = false);
-
-// Message handlers.
-public:
-	void	HandleMsg_WindowMove( const InputEvent_t &event );
-	void	HandleMsg_ActivateApp( const InputEvent_t &event );
-	void	HandleMsg_Close( const InputEvent_t &event );
-	void	HandleMsg_WindowSizeChanged( const InputEvent_t &event );
-
-	// Call the appropriate HandleMsg_ function.
-	void	DispatchInputEvent( const InputEvent_t &event );
-
-	// Dispatch all the queued up messages.
-	void	DispatchAllStoredGameMessages();
-
-	InputContextHandle_t GetInputContext() { return m_hInputContext; }
-
-public:
-	void			AppActivate( bool fActive );
-
-public:
-	void AttachToWindow();
-	void DetachFromWindow();
-
-	static const wchar_t CLASSNAME[];
-
-	bool			m_bExternallySuppliedWindow;
-
-	ks::desktop::window	*m_hWindow;
-
-	int				m_x;
-	int				m_y;
-	int				m_width;
-	int				m_height;
-	bool			m_bActiveApp;
-	bool			m_bCanPostActivateEvents;
-
-	int				m_iDesktopWidth, m_iDesktopHeight, m_iDesktopRefreshRate;
-	void			UpdateDesktopInformation( HWND hWnd );
-	InputContextHandle_t m_hInputContext;
-};
-
-#include "facade/igame.inl"
 
 
-static CGame g_Game;
+static IGame g_Game;
 IGame *game = ( IGame * )&g_Game;
 
 
-const wchar_t CGame::CLASSNAME[] = L"Valve001";
+const wchar_t IGame::CLASSNAME[] = L"Valve001";
 
 // In VCR playback mode, it sleeps this amount each frame.
 int g_iVCRPlaybackSleepInterval = 0;
@@ -177,24 +96,24 @@ InputContextHandle_t GetGameInputContext()
 }
 
 // These are all the windows messages that can change game state.
-// See CGame::WindowProc for a description of how they work.
+// See IGame::WindowProc for a description of how they work.
 struct GameMessageHandler_t
 {
 	int	m_nEventType;
-	void (CGame::*pFn)( const InputEvent_t &event );
+	void (IGame::*pFn)( const InputEvent_t &event );
 };
 
 GameMessageHandler_t g_GameMessageHandlers[] =
 {
-	{ IE_AppActivated,			&CGame::HandleMsg_ActivateApp },
-	{ IE_WindowMove,			&CGame::HandleMsg_WindowMove },
-	{ IE_Close,					&CGame::HandleMsg_Close },
-	{ IE_Quit,					&CGame::HandleMsg_Close },
-	{ IE_WindowSizeChanged,		&CGame::HandleMsg_WindowSizeChanged },
+	{ IE_AppActivated,			&IGame::HandleMsg_ActivateApp },
+	{ IE_WindowMove,			&IGame::HandleMsg_WindowMove },
+	{ IE_Close,					&IGame::HandleMsg_Close },
+	{ IE_Quit,					&IGame::HandleMsg_Close },
+	{ IE_WindowSizeChanged,		&IGame::HandleMsg_WindowSizeChanged },
 };
 
 
-void CGame::AppActivate( bool fActive )
+void IGame::AppActivate( bool fActive )
 {
 	// If text mode, force it to be active.
 	if ( g_bTextMode )
@@ -250,7 +169,7 @@ void CGame::AppActivate( bool fActive )
 	SetCanPostActivateEvents( true );
 }
 
-void CGame::HandleMsg_WindowMove( const InputEvent_t &event )
+void IGame::HandleMsg_WindowMove( const InputEvent_t &event )
 {
 	game->SetWindowXY( event.m_nData, event.m_nData2 );
 #ifndef DEDICATED
@@ -258,12 +177,12 @@ void CGame::HandleMsg_WindowMove( const InputEvent_t &event )
 #endif
 }
 
-void CGame::HandleMsg_ActivateApp( const InputEvent_t &event )
+void IGame::HandleMsg_ActivateApp( const InputEvent_t &event )
 {
 	AppActivate( event.m_nData ? true : false );
 }
 
-void CGame::HandleMsg_Close( const InputEvent_t &event )
+void IGame::HandleMsg_Close( const InputEvent_t &event )
 {
 	if ( eng->GetState() == IEngine::DLL_ACTIVE )
 	{
@@ -271,7 +190,7 @@ void CGame::HandleMsg_Close( const InputEvent_t &event )
 	}
 }
 
-void CGame::HandleMsg_WindowSizeChanged( const InputEvent_t &event )
+void IGame::HandleMsg_WindowSizeChanged( const InputEvent_t &event )
 {
 #ifndef DEDICATED
 	// Window size changed - this happens on Wayland when moving between displays
@@ -285,7 +204,7 @@ void CGame::HandleMsg_WindowSizeChanged( const InputEvent_t &event )
 #endif
 }
 
-void CGame::DispatchInputEvent( const InputEvent_t &event )
+void IGame::DispatchInputEvent( const InputEvent_t &event )
 {
 	switch( event.m_nType )
 	{
@@ -339,7 +258,7 @@ void CGame::DispatchInputEvent( const InputEvent_t &event )
 }
 
 
-void CGame::DispatchAllStoredGameMessages()
+void IGame::DispatchAllStoredGameMessages()
 {
 	int nEventCount = g_pInputSystem->GetEventCount();
 	const InputEvent_t* pEvents = g_pInputSystem->GetEventData( );
@@ -370,7 +289,7 @@ void XBX_HandleInvite( DWORD nUserId )
 
 
 
-bool CGame::CreateGameWindow( void )
+bool IGame::CreateGameWindow( void )
 {
 	// get the window name
 	char windowName[256];
@@ -384,11 +303,6 @@ bool CGame::CreateGameWindow( void )
 	if (!windowName[0])
 	{
 		V_strncpy( windowName, "HALF-LIFE 2", sizeof(windowName) );
-	}
-
-	if ( IsOpenGL() )
-	{
-		V_strcat( windowName, " - OpenGL", sizeof( windowName ) );
 	}
 
 		V_strcat( windowName, " - Vulkan", sizeof( windowName ) );
@@ -445,7 +359,7 @@ bool CGame::CreateGameWindow( void )
 //-----------------------------------------------------------------------------
 // Destroys the game window
 //-----------------------------------------------------------------------------
-void CGame::DestroyGameWindow()
+void IGame::DestroyGameWindow()
 {
 	g_pLauncherMgr->DestroyGameWindow();
 }
@@ -454,7 +368,7 @@ void CGame::DestroyGameWindow()
 //-----------------------------------------------------------------------------
 // This is used in edit mode to specify a particular game window (created by hammer)
 //-----------------------------------------------------------------------------
-void CGame::SetGameWindow( void *hWnd )
+void IGame::SetGameWindow( void *hWnd )
 {
 	m_bExternallySuppliedWindow = true;
 	ks::desktop::raise_window( reinterpret_cast< ks::desktop::window * >( hWnd ) );
@@ -464,7 +378,7 @@ void CGame::SetGameWindow( void *hWnd )
 //-----------------------------------------------------------------------------
 //
 //-----------------------------------------------------------------------------
-void CGame::AttachToWindow()
+void IGame::AttachToWindow()
 {
 	if ( !m_hWindow )
 		return;
@@ -478,7 +392,7 @@ void CGame::AttachToWindow()
 	}
 }
 
-void CGame::DetachFromWindow()
+void IGame::DetachFromWindow()
 {
 
 	if ( g_pInputSystem )
@@ -495,7 +409,7 @@ void CGame::DetachFromWindow()
 // This is used in edit mode to override the default wnd proc associated w/
 // the game window specified in SetGameWindow.
 //-----------------------------------------------------------------------------
-bool CGame::InputAttachToGameWindow()
+bool IGame::InputAttachToGameWindow()
 {
 	// We can't use this feature unless we didn't control the creation of the window
 	if ( !m_bExternallySuppliedWindow )
@@ -511,7 +425,7 @@ bool CGame::InputAttachToGameWindow()
 	return true;
 }
 
-void CGame::InputDetachFromGameWindow()
+void IGame::InputDetachFromGameWindow()
 {
 	// We can't use this feature unless we didn't control the creation of the window
 	if ( !m_bExternallySuppliedWindow )
@@ -525,7 +439,7 @@ void CGame::InputDetachFromGameWindow()
 	DetachFromWindow();
 }
 
-void CGame::PlayStartupVideos( void )
+void IGame::PlayStartupVideos( void )
 {
 	if ( Plat_IsInBenchmarkMode() )
 		return;
@@ -586,7 +500,7 @@ bool UserRequestingMovieSkip( void )
 }
 
 
-void CGame::PlayVideoListAndWait( const char *szVideoFileList, bool bNeedHealthWarning /* = false */ )
+void IGame::PlayVideoListAndWait( const char *szVideoFileList, bool bNeedHealthWarning /* = false */ )
 {
 #ifndef DEDICATED
 
@@ -626,7 +540,7 @@ void CGame::PlayVideoListAndWait( const char *szVideoFileList, bool bNeedHealthW
 //-----------------------------------------------------------------------------
 // Plays a Bink video until the video completes or user input cancels
 //-----------------------------------------------------------------------------
-void CGame::PlayVideoAndWait( const char *filename, bool bNeedHealthWarning )
+void IGame::PlayVideoAndWait( const char *filename, bool bNeedHealthWarning )
 {
 }
 
@@ -634,7 +548,7 @@ void CGame::PlayVideoAndWait( const char *filename, bool bNeedHealthWarning )
 //-----------------------------------------------------------------------------
 // Purpose: Constructor
 //-----------------------------------------------------------------------------
-CGame::CGame()
+IGame::IGame()
 {
 	m_x = m_y = 0;
 	m_width = m_height = 0;
@@ -650,14 +564,14 @@ CGame::CGame()
 //-----------------------------------------------------------------------------
 // Purpose: Destructor
 //-----------------------------------------------------------------------------
-CGame::~CGame()
+IGame::~IGame()
 {
 }
 
 //-----------------------------------------------------------------------------
 // Purpose:
 //-----------------------------------------------------------------------------
-bool CGame::Init( void *pvInstance )
+bool IGame::Init( void *pvInstance )
 {
 	m_bExternallySuppliedWindow = false;
 
@@ -674,7 +588,7 @@ bool CGame::Init( void *pvInstance )
 }
 
 
-bool CGame::Shutdown( void )
+bool IGame::Shutdown( void )
 {
 	if ( m_hInputContext != INPUT_CONTEXT_HANDLE_INVALID )
 	{
@@ -687,18 +601,18 @@ bool CGame::Shutdown( void )
 	return true;
 }
 
-void *CGame::GetMainWindow( void )
+void *IGame::GetMainWindow( void )
 {
 	return (void*)m_hWindow;
 }
 
-void** CGame::GetMainWindowAddress( void )
+void** IGame::GetMainWindowAddress( void )
 {
 	m_hWindow = ks::desktop::game_window();
 	return (void**)&m_hWindow;
 }
 
-void CGame::GetDesktopInfo( int &width, int &height, int &refreshrate )
+void IGame::GetDesktopInfo( int &width, int &height, int &refreshrate )
 {
 
 	width = 1920;
@@ -725,7 +639,7 @@ void CGame::GetDesktopInfo( int &width, int &height, int &refreshrate )
 
 }
 
-void CGame::UpdateDesktopInformation( HWND hWnd )
+void IGame::UpdateDesktopInformation( HWND hWnd )
 {
 	ks::desktop::display_mode mode;
 	if ( ks::desktop::desktop_mode( ks::desktop::display_of( reinterpret_cast< ks::desktop::window * >( hWnd ) ), &mode ) )
@@ -737,7 +651,7 @@ void CGame::UpdateDesktopInformation( HWND hWnd )
 }
 
 
-void CGame::SetMainWindow( HWND window )
+void IGame::SetMainWindow( HWND window )
 {
 	m_hWindow = reinterpret_cast< ks::desktop::window * >( window );
 
@@ -748,19 +662,19 @@ void CGame::SetMainWindow( HWND window )
 	}
 }
 
-void CGame::SetWindowXY( int x, int y )
+void IGame::SetWindowXY( int x, int y )
 {
 	m_x = x;
 	m_y = y;
 }
 
-void CGame::SetWindowSize( int w, int h )
+void IGame::SetWindowSize( int w, int h )
 {
 	m_width = w;
 	m_height = h;
 }
 
-void CGame::GetWindowRect( int *x, int *y, int *w, int *h )
+void IGame::GetWindowRect( int *x, int *y, int *w, int *h )
 {
 	if ( x )
 	{
@@ -780,27 +694,27 @@ void CGame::GetWindowRect( int *x, int *y, int *w, int *h )
 	}
 }
 
-bool CGame::IsActiveApp( void )
+bool IGame::IsActiveApp( void )
 {
 	return m_bActiveApp;
 }
 
-void CGame::SetCanPostActivateEvents( bool bEnabled )
+void IGame::SetCanPostActivateEvents( bool bEnabled )
 {
 	m_bCanPostActivateEvents = bEnabled;
 }
 
-bool CGame::CanPostActivateEvents()
+bool IGame::CanPostActivateEvents()
 {
 	return m_bCanPostActivateEvents;
 }
 
-void CGame::SetActiveApp( bool active )
+void IGame::SetActiveApp( bool active )
 {
 	m_bActiveApp = active;
 }
 
-void CGame::OnScreenSizeChanged( int nOldWidth, int nOldHeight )
+void IGame::OnScreenSizeChanged( int nOldWidth, int nOldHeight )
 {
 	if ( g_ClientDLL )
 	{

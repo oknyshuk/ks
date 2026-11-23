@@ -4,28 +4,28 @@
 #include "mm_framework.h"
 
 
-PlayerManager::PlayerManager()
+IPlayerManager::IPlayerManager()
 {
 }
 
-PlayerManager::~PlayerManager()
+IPlayerManager::~IPlayerManager()
 {
 }
 
-static PlayerManager g_PlayerManager;
-PlayerManager *g_pPlayerManager = &g_PlayerManager;
+static IPlayerManager g_PlayerManager;
+IPlayerManager *g_pPlayerManager = &g_PlayerManager;
 
-IPlayerLocal * PlayerManager::GetLocalPlayer(int playerIndex)
-{
-	return nullptr;
-}
-
-IPlayerFriend * PlayerManager::GetFriendByXUID( XUID xuid )
+IPlayerLocal * IPlayerManager::GetLocalPlayer(int playerIndex)
 {
 	return nullptr;
 }
 
-IPlayer * PlayerManager::FindPlayer( XUID xuid )
+IPlayerFriend * IPlayerManager::GetFriendByXUID( XUID xuid )
+{
+	return nullptr;
+}
+
+IPlayer * IPlayerManager::FindPlayer( XUID xuid )
 {
 	return nullptr;
 }
@@ -78,7 +78,7 @@ static void SyncKeyValueWithStatField( KeyValues *kvValue, IPlayerLocal *pPlayer
 	}
 }
 
-void PlayerManager::OnEvent( KeyValues *pEvent )
+void IPlayerManager::OnEvent( KeyValues *pEvent )
 {
 	char const *szName = pEvent->GetName();
 
@@ -157,7 +157,6 @@ void PlayerManager::OnEvent( KeyValues *pEvent )
 }
 
 //-----------------------------------------------------------------------------
-#include "facade/iplayermanager.inl"
 import ks.core.dbg;
 import ks.core.platform;
 import ks.core.threadtools;

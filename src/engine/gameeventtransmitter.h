@@ -6,7 +6,6 @@
 // of the play tests and to be able to index into the recorded video based on events.
 
 import ks.platform;
-import ks.simd;
 import ks.tier1.netadr;
 #include "igameevents.h"
 import std;

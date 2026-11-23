@@ -7,7 +7,6 @@ import ks.math.compressed_vector;
 import ks.math.mathlib;
 import ks.math.vector;
 import ks.platform;
-import ks.simd;
 import ks.tier1.createinterface;
 import ks.tier1.strtools;
 #include "engine/IEngineSound.h"
@@ -33,8 +32,13 @@ extern float g_flReplaySoundFade;
 //-----------------------------------------------------------------------------
 // Client-server neutral sound interface accessor
 //-----------------------------------------------------------------------------
-static CEngineSoundClient s_EngineSoundClient;
-static InterfaceReg s_Reg_CEngineSoundClient_IEngineSound( []() -> void * { return static_cast<IEngineSound *>( &s_EngineSoundClient ); }, IENGINESOUND_CLIENT_INTERFACE_VERSION );;
+static IEngineSound s_EngineSoundClient{ IEngineSound::kind_t::client };
+#include "engine_entry.h"
+IEngineSound &ks::eng::sound_client() { return s_EngineSoundClient; }
+
+extern void dsp_player_set( int val );
+
+static bool s_bMoviePlaying = false;
 
 IEngineSound *EngineSoundClient()
 {
@@ -42,24 +46,12 @@ IEngineSound *EngineSoundClient()
 }
 
 
-//-----------------------------------------------------------------------------
-// constructor, destructor
-//-----------------------------------------------------------------------------
-CEngineSoundClient::CEngineSoundClient() :
-	IEngineSound( kind_t::client ),
-	m_bMoviePlaying( false )
-{
-}
-
-CEngineSoundClient::~CEngineSoundClient()
-{
-}
 
 
 //-----------------------------------------------------------------------------
 // Precache a particular sample
 //-----------------------------------------------------------------------------
-bool CEngineSoundClient::PrecacheSound( const char *pSample, bool bPreload, bool bIsUISound )
+bool sound_cl::PrecacheSound( const char *pSample, bool bPreload, bool bIsUISound )
 {
 	CSfxTable *pTable = S_PrecacheSound( pSample );
 	if ( pTable )
@@ -78,7 +70,7 @@ bool CEngineSoundClient::PrecacheSound( const char *pSample, bool bPreload, bool
 // Purpose: 
 // Input  : *pSample - 
 //-----------------------------------------------------------------------------
-void CEngineSoundClient::PrefetchSound( const char *pSample )
+void sound_cl::PrefetchSound( const char *pSample )
 {
 	S_PrefetchSound( pSample, true );
 }
@@ -88,7 +80,7 @@ void CEngineSoundClient::PrefetchSound( const char *pSample )
 // Input  : *pSample - 
 // Output : Returns true on success, false on failure.
 //-----------------------------------------------------------------------------
-bool CEngineSoundClient::IsSoundPrecached( const char *pSample )
+bool sound_cl::IsSoundPrecached( const char *pSample )
 {
 	if ( pSample && TestSoundChar(pSample, CHAR_SENTENCE) )
 	{
@@ -104,7 +96,7 @@ bool CEngineSoundClient::IsSoundPrecached( const char *pSample )
 //-----------------------------------------------------------------------------
 // Returns if the sound is looping
 //-----------------------------------------------------------------------------
-bool CEngineSoundClient::IsLoopingSound( const char *pSample )
+bool sound_cl::IsLoopingSound( const char *pSample )
 {
 	CSfxTable *pTable = S_PrecacheSound( pSample );
 	if ( !pTable || !pTable->pSource )
@@ -118,7 +110,7 @@ extern IBaseClientDLL *g_ClientDLL;
 //-----------------------------------------------------------------------------
 // Actually does the work of emitting a sound
 //-----------------------------------------------------------------------------
-int CEngineSoundClient::EmitSoundInternal( IRecipientFilter& filter, int iEntIndex, int iChannel, const char *pSoundEntry, HSOUNDSCRIPTHASH nSoundEntryHash, const char *pSample, 
+int sound_cl::EmitSoundInternal( IRecipientFilter& filter, int iEntIndex, int iChannel, const char *pSoundEntry, HSOUNDSCRIPTHASH nSoundEntryHash, const char *pSample, 
 	float flVolume, soundlevel_t iSoundLevel, int nSeed, int iFlags, int iPitch, 
 	const Vector *pOrigin, const Vector *pDirection, std::vector< Vector >* pUtlVecOrigins, bool bUpdatePositions, float soundtime /*= 0.0f*/, int speakerentity /*= -1*/ )
 {
@@ -276,7 +268,7 @@ int CEngineSoundClient::EmitSoundInternal( IRecipientFilter& filter, int iEntInd
 //-----------------------------------------------------------------------------
 // Plays a sentence
 //-----------------------------------------------------------------------------
-void CEngineSoundClient::EmitSentenceByIndex( IRecipientFilter& filter, int iEntIndex, int iChannel, 
+void sound_cl::EmitSentenceByIndex( IRecipientFilter& filter, int iEntIndex, int iChannel, 
 	int iSentenceIndex, float flVolume, soundlevel_t iSoundLevel, int nSeed, int iFlags, int iPitch,
 	const Vector *pOrigin, const Vector *pDirection, std::vector< Vector >* pUtlVecOrigins, bool bUpdatePosition, float soundtime /*= 0.0f*/, int speakerentity /*= -1*/ )
 {
@@ -293,7 +285,7 @@ void CEngineSoundClient::EmitSentenceByIndex( IRecipientFilter& filter, int iEnt
 //-----------------------------------------------------------------------------
 // Emits a sound
 //-----------------------------------------------------------------------------
-int CEngineSoundClient::EmitSound( IRecipientFilter& filter, int iEntIndex, int iChannel, const char *pSoundEntry, HSOUNDSCRIPTHASH nSoundEntryHash, const char *pSample, 
+int sound_cl::EmitSound( IRecipientFilter& filter, int iEntIndex, int iChannel, const char *pSoundEntry, HSOUNDSCRIPTHASH nSoundEntryHash, const char *pSample, 
 	float flVolume, float flAttenuation, int nSeed, int iFlags, int iPitch, 
 	const Vector *pOrigin, const Vector *pDirection, std::vector< Vector >* pUtlVecOrigins, bool bUpdatePositions, float soundtime /*= 0.0f*/, int speakerentity /*= -1*/ )
 {
@@ -304,7 +296,7 @@ int CEngineSoundClient::EmitSound( IRecipientFilter& filter, int iEntIndex, int 
 }
 
 
-int CEngineSoundClient::EmitSound( IRecipientFilter& filter, int iEntIndex, int iChannel, const char *pSoundEntry, HSOUNDSCRIPTHASH nSoundEntryHash, const char *pSample, 
+int sound_cl::EmitSound( IRecipientFilter& filter, int iEntIndex, int iChannel, const char *pSoundEntry, HSOUNDSCRIPTHASH nSoundEntryHash, const char *pSample, 
 	float flVolume, soundlevel_t iSoundLevel, int nSeed, int iFlags, int iPitch, 
 	const Vector *pOrigin, const Vector *pDirection, std::vector< Vector >* pUtlVecOrigins, bool bUpdatePositions, float soundtime /*= 0.0f*/, int speakerentity /*= -1*/ )
 {
@@ -334,7 +326,7 @@ int CEngineSoundClient::EmitSound( IRecipientFilter& filter, int iEntIndex, int 
 //-----------------------------------------------------------------------------
 // Stops a sound
 //-----------------------------------------------------------------------------
-void CEngineSoundClient::StopSound( int iEntIndex, int iChannel, const char *pSample, HSOUNDSCRIPTHASH nSoundEntryHash )
+void sound_cl::StopSound( int iEntIndex, int iChannel, const char *pSample, HSOUNDSCRIPTHASH nSoundEntryHash )
 {
 	;
 
@@ -344,13 +336,12 @@ void CEngineSoundClient::StopSound( int iEntIndex, int iChannel, const char *pSa
 }
 
 
-void CEngineSoundClient::SetRoomType( IRecipientFilter& filter, int roomType )
+void sound_cl::SetRoomType( IRecipientFilter& filter, int roomType )
 {
 }
 
-void CEngineSoundClient::SetPlayerDSP( IRecipientFilter& filter, int dspType, bool fastReset )
+void sound_cl::SetPlayerDSP( IRecipientFilter& filter, int dspType, bool fastReset )
 {
-	extern void dsp_player_set( int val );
 	dsp_player_set( dspType );
 	if ( fastReset )
 	{
@@ -359,7 +350,7 @@ void CEngineSoundClient::SetPlayerDSP( IRecipientFilter& filter, int dspType, bo
 }
 
 
-int CEngineSoundClient::EmitAmbientSound( const char *pSample, float flVolume, 
+int sound_cl::EmitAmbientSound( const char *pSample, float flVolume, 
 										  int iPitch, int flags, float soundtime /*= 0.0f*/ )
 {
 	float delay = 0.0f;
@@ -386,17 +377,17 @@ int CEngineSoundClient::EmitAmbientSound( const char *pSample, float flVolume,
 	return S_StartSound( params );
 }
 
-void CEngineSoundClient::StopAllSounds(bool bClearBuffers)
+void sound_cl::StopAllSounds(bool bClearBuffers)
 {
 	S_StopAllSounds( bClearBuffers );
 }
 
-bool CEngineSoundClient::GetPreventSound( void )
+bool sound_cl::GetPreventSound( void )
 {
 	return S_GetPreventSound( );
 }
 
-float CEngineSoundClient::GetDistGainFromSoundLevel( soundlevel_t soundlevel, float dist )
+float sound_cl::GetDistGainFromSoundLevel( soundlevel_t soundlevel, float dist )
 {
 	return S_GetGainFromSoundLevel( soundlevel, dist );
 }
@@ -406,7 +397,7 @@ float CEngineSoundClient::GetDistGainFromSoundLevel( soundlevel_t soundlevel, fl
 // Input  : *pSample - 
 // Output : float
 //-----------------------------------------------------------------------------
-float CEngineSoundClient::GetSoundDuration( const char *pSample )
+float sound_cl::GetSoundDuration( const char *pSample )
 {
 	return AudioSource_GetSoundDuration( pSample );
 }
@@ -417,7 +408,7 @@ float CEngineSoundClient::GetSoundDuration( const char *pSample )
 // Input  :  - 
 // Output : int	
 //-----------------------------------------------------------------------------
-int CEngineSoundClient::GetGuidForLastSoundEmitted()
+int sound_cl::GetGuidForLastSoundEmitted()
 {
 	return S_GetGuidForLastSoundEmitted();
 }
@@ -427,7 +418,7 @@ int CEngineSoundClient::GetGuidForLastSoundEmitted()
 // Input  : guid - 
 // Output : Returns true on success, false on failure.
 //-----------------------------------------------------------------------------
-bool CEngineSoundClient::IsSoundStillPlaying( int guid )
+bool sound_cl::IsSoundStillPlaying( int guid )
 {
 	return S_IsSoundStillPlaying( guid );
 }
@@ -436,7 +427,7 @@ bool CEngineSoundClient::IsSoundStillPlaying( int guid )
 // Purpose: 
 // Input  : guid - 
 //-----------------------------------------------------------------------------
-void CEngineSoundClient::StopSoundByGuid( int guid, bool bForceSync )
+void sound_cl::StopSoundByGuid( int guid, bool bForceSync )
 {
 	S_StopSoundByGuid( guid, bForceSync );
 }
@@ -445,7 +436,7 @@ void CEngineSoundClient::StopSoundByGuid( int guid, bool bForceSync )
 // Purpose: Retrieves list of all active sounds
 // Input  : sndlist - 
 //-----------------------------------------------------------------------------
-void CEngineSoundClient::GetActiveSounds( std::vector< SndInfo_t >& sndlist )
+void sound_cl::GetActiveSounds( std::vector< SndInfo_t >& sndlist )
 {
 	S_GetActiveSounds( sndlist );
 }
@@ -455,7 +446,7 @@ void CEngineSoundClient::GetActiveSounds( std::vector< SndInfo_t >& sndlist )
 // Input  : guid - 
 //			fvol - 
 //-----------------------------------------------------------------------------
-void CEngineSoundClient::SetVolumeByGuid( int guid, float fvol )
+void sound_cl::SetVolumeByGuid( int guid, float fvol )
 {
 	S_SetVolumeByGuid( guid, fvol );
 }
@@ -464,7 +455,7 @@ void CEngineSoundClient::SetVolumeByGuid( int guid, float fvol )
 // Purpose: Returns sound's current elapsed time
 // Input  : guid - 
 //-----------------------------------------------------------------------------
-float CEngineSoundClient::GetElapsedTimeByGuid( int guid )
+float sound_cl::GetElapsedTimeByGuid( int guid )
 {
 	return S_GetElapsedTimeByGuid( guid );
 }
@@ -472,30 +463,40 @@ float CEngineSoundClient::GetElapsedTimeByGuid( int guid )
 
 //-----------------------------------------------------------------------------
 //-----------------------------------------------------------------------------
-void CEngineSoundClient::PrecacheSentenceGroup( const char *pGroupName )
+void sound_cl::PrecacheSentenceGroup( const char *pGroupName )
 {
-	VOX_PrecacheSentenceGroup( this, pGroupName );
+	VOX_PrecacheSentenceGroup( EngineSoundClient(), pGroupName );
 }
 
-void CEngineSoundClient::NotifyBeginMoviePlayback()
+void sound_cl::NotifyBeginMoviePlayback()
 {
 	StopAllSounds(true);
 
-	m_bMoviePlaying = true;
+	s_bMoviePlaying = true;
 }
 
-void CEngineSoundClient::NotifyEndMoviePlayback()
+void sound_cl::NotifyEndMoviePlayback()
 {
 
-	m_bMoviePlaying = false;
+	s_bMoviePlaying = false;
 }
 
-bool CEngineSoundClient::IsMoviePlaying()
+bool sound_cl::IsMoviePlaying()
 {
-	return m_bMoviePlaying;
+	return s_bMoviePlaying;
 }
 
-bool CEngineSoundClient::GetSoundChannelVolume( const char* sound, float &flVolumeLeft, float &flVolumeRight )
+bool sound_cl::GetSoundChannelVolume( const char* sound, float &flVolumeLeft, float &flVolumeRight )
 {
 	return S_GetSoundChannelVolume( sound, flVolumeLeft, flVolumeRight );
+}
+
+void sound_cl::SetReplaySoundFade( float flReplayVolume )
+{
+	g_flReplaySoundFade = flReplayVolume;
+}
+
+float sound_cl::GetReplaySoundFade()
+{
+	return g_flReplaySoundFade;
 }

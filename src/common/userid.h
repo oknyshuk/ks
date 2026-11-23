@@ -5,7 +5,6 @@
 import std;
 import ks.core.types;
 import ks.platform;
-import ks.simd;
 import ks.tier1.playerid;
 
 inline constexpr auto IDTYPE_WON = 0;

@@ -4,6 +4,7 @@
 // Purpose: model loading and caching
 
 
+import std.compat;
 import ks.core.basetypes;
 import ks.core.cmdline;
 import ks.core.dbg;
@@ -18,7 +19,6 @@ import ks.math.compressed_vector;
 import ks.math.polyhedron;
 import ks.math.vector;
 import ks.platform;
-import ks.simd;
 import ks.tier1.byte_reader;
 import ks.tier1.convar;
 import ks.tier1.exprevaluator;
@@ -38,7 +38,7 @@ import ks.tier1.uniqueid;
 import ks.tier1.vector_ops;
 import std;
 #include "datacache/imdlcache.h"
-#include "appframework/apptiers.h"
+import ks.tier1.convar;
 #include "istudiorender.h"
 #include "filesystem.h"
 #include "optimize.h"
@@ -187,136 +187,106 @@ static const char *s_ModelSwapperExtensions[] =
 	".ani",
 };
 
+
 //
-// Class to swap out models based on GPU level (PC-only)
+// Swaps out models based on GPU level (PC-only)
 //
-class CModelSwapper
+IMDLCache::CModelSwapper::CModelSwapper() :
+	m_ModelLookup( 256 ),
+	m_nMaxExtensionLength( 0 ),
+	m_nGPULevel( -1 )
+{	
+	
+	for ( int i = 0; i < std::size( s_ModelSwapperExtensions ); ++ i )
+	{
+		int nLen = V_strlen( s_ModelSwapperExtensions[ i ] );
+		if ( m_nMaxExtensionLength < nLen )
+		{
+			m_nMaxExtensionLength = nLen;
+		}
+	}
+}
+
+void IMDLCache::CModelSwapper::LoadSubstitutionFile( const char *pSubstitutionDefinitionFile )
 {
-public:
-	CModelSwapper() :
-		m_ModelLookup( 256 ),
-		m_nMaxExtensionLength( 0 ),
-		m_nGPULevel( -1 )
-	{	
-		
-		for ( int i = 0; i < std::size( s_ModelSwapperExtensions ); ++ i )
-		{
-			int nLen = V_strlen( s_ModelSwapperExtensions[ i ] );
-			if ( m_nMaxExtensionLength < nLen )
-			{
-				m_nMaxExtensionLength = nLen;
-			}
-		}
-	}
-	
-	~CModelSwapper()
-	{
-		Cleanup();
-	}
+	Cleanup();
 
-	void LoadSubstitutionFile( const char *pSubstitutionDefinitionFile )
+	KeyValues *pKV = new KeyValues( "ModelSubstitution" );
+	if ( pKV->LoadFromFile( g_pFullFileSystem, pSubstitutionDefinitionFile ) )
 	{
-		Cleanup();
-
-		KeyValues *pKV = new KeyValues( "ModelSubstitution" );
-		if ( pKV->LoadFromFile( g_pFullFileSystem, pSubstitutionDefinitionFile ) )
+		for ( KeyValues *pSubKV = pKV->GetFirstSubKey(); pSubKV != nullptr; pSubKV = pSubKV->GetNextKey() )
 		{
-			for ( KeyValues *pSubKV = pKV->GetFirstSubKey(); pSubKV != nullptr; pSubKV = pSubKV->GetNextKey() )
+			if ( V_stricmp( pSubKV->GetName(), "sub" ) == 0 )
 			{
-				if ( V_stricmp( pSubKV->GetName(), "sub" ) == 0 )
+				// max GPU level for which this substitution will be performed (default: 1)
+				int nMaxGPULevel = pSubKV->GetInt( "maxgpulevel", 1 );
+				const char *pOriginalModelName = pSubKV->GetString( "original", "" );
+				const char *pSubstituteModelName = pSubKV->GetString( "substitute", "" );
+
+				int nOriginalModelNameLength = V_strlen( pOriginalModelName );
+				int nSubstituteModelNameLength = V_strlen( pSubstituteModelName );
+
+				if ( nOriginalModelNameLength >= ( MAX_PATH - m_nMaxExtensionLength ) || 
+					nSubstituteModelNameLength >= ( MAX_PATH - m_nMaxExtensionLength ) )
 				{
-					// max GPU level for which this substitution will be performed (default: 1)
-					int nMaxGPULevel = pSubKV->GetInt( "maxgpulevel", 1 );
-					const char *pOriginalModelName = pSubKV->GetString( "original", "" );
-					const char *pSubstituteModelName = pSubKV->GetString( "substitute", "" );
-
-					int nOriginalModelNameLength = V_strlen( pOriginalModelName );
-					int nSubstituteModelNameLength = V_strlen( pSubstituteModelName );
-
-					if ( nOriginalModelNameLength >= ( MAX_PATH - m_nMaxExtensionLength ) || 
-						nSubstituteModelNameLength >= ( MAX_PATH - m_nMaxExtensionLength ) )
-					{
-						Warning( "PERF WARNING: error parsing " MODEL_SUBSTITUTION_FILENAME "\n" );
-						continue;
-					}
-					
-					// Create substitution entries for .mdl, .ani, .vvd, .dx90.vtx
-					for ( int i = 0; i < std::size( s_ModelSwapperExtensions ); ++ i )
-					{
-						char pOriginalName[ MAX_PATH ], pSubstituteName[ MAX_PATH ];
-
-						V_strncpy( pOriginalName, pOriginalModelName, MAX_PATH );
-						V_strncat( pOriginalName, s_ModelSwapperExtensions[ i ], MAX_PATH );
-						V_FixSlashes( pOriginalName );
-
-						V_strncpy( pSubstituteName, pSubstituteModelName, MAX_PATH );
-						V_strncat( pSubstituteName, s_ModelSwapperExtensions[ i ], MAX_PATH );
-						V_FixSlashes( pSubstituteName );
-
-						// the first substitution for a name wins
-						m_ModelLookup.try_emplace( pOriginalName, ModelSubstitution_t{ pSubstituteName, nMaxGPULevel } );
-					}
+					Warning( "PERF WARNING: error parsing " MODEL_SUBSTITUTION_FILENAME "\n" );
+					continue;
 				}
-			}			
-		}
-		else
-		{
-			Warning( "PERF WARNING: Failed to open model substitution file, cannot swap models out based on gpu_level!\n" );
-		}
+				
+				// Create substitution entries for .mdl, .ani, .vvd, .dx90.vtx
+				for ( int i = 0; i < std::size( s_ModelSwapperExtensions ); ++ i )
+				{
+					char pOriginalName[ MAX_PATH ], pSubstituteName[ MAX_PATH ];
 
-		pKV->deleteThis();
-	}
-	
-	void Cleanup()
-	{
-		m_ModelLookup.clear();
-	}
+					V_strncpy( pOriginalName, pOriginalModelName, MAX_PATH );
+					V_strncat( pOriginalName, s_ModelSwapperExtensions[ i ], MAX_PATH );
+					V_FixSlashes( pOriginalName );
 
-	const char * TranslateModelName( const char *pOriginalModelName )
-	{
-		const ModelSubstitution_t *pSub = ks::find_ptr( m_ModelLookup, pOriginalModelName );
-		if ( pSub && GetEffectiveGPULevel() <= pSub->nMaxGPULevel )
-		{
-			DevMsg( "Substituting model %s for %s because gpu_level is %d\n", pSub->substituteModelName.c_str(), pOriginalModelName, GetEffectiveGPULevel() );
-			return pSub->substituteModelName.c_str();
-		}
-		return pOriginalModelName;		
+					V_strncpy( pSubstituteName, pSubstituteModelName, MAX_PATH );
+					V_strncat( pSubstituteName, s_ModelSwapperExtensions[ i ], MAX_PATH );
+					V_FixSlashes( pSubstituteName );
+
+					// the first substitution for a name wins
+					m_ModelLookup.try_emplace( pOriginalName, ModelSubstitution_t{ pSubstituteName, nMaxGPULevel } );
+				}
+			}
+		}			
 	}
-	
-	// We explicitly set and get the cached GPU level because
-	// if it changes mid-level, bad things can happen to the model swapping logic.
-	// Specifically, we'll try and re-load mesh data from the wrong models and
-	// likely crash and/or corrupt memory.
-	void LatchEffectiveGPULevel()
+	else
 	{
-		static ConVarRef gpu_level( "gpu_level" );
-		m_nGPULevel = gpu_level.GetInt();
+		Warning( "PERF WARNING: Failed to open model substitution file, cannot swap models out based on gpu_level!\n" );
 	}
 
-	int GetEffectiveGPULevel()
-	{
-		// Latch on first request if this has not yet been initialized
-		if ( m_nGPULevel == -1 )
-		{
-			LatchEffectiveGPULevel();
-		}
+	pKV->deleteThis();
+}
 
-		return m_nGPULevel;
+const char *IMDLCache::CModelSwapper::TranslateModelName( const char *pOriginalModelName )
+{
+	const ModelSubstitution_t *pSub = ks::find_ptr( m_ModelLookup, pOriginalModelName );
+	if ( pSub && GetEffectiveGPULevel() <= pSub->nMaxGPULevel )
+	{
+		DevMsg( "Substituting model %s for %s because gpu_level is %d\n", pSub->substituteModelName.c_str(), pOriginalModelName, GetEffectiveGPULevel() );
+		return pSub->substituteModelName.c_str();
+	}
+	return pOriginalModelName;		
+}
+
+void IMDLCache::CModelSwapper::LatchEffectiveGPULevel()
+{
+	static ConVarRef gpu_level( "gpu_level" );
+	m_nGPULevel = gpu_level.GetInt();
+}
+
+int IMDLCache::CModelSwapper::GetEffectiveGPULevel()
+{
+	// Latch on first request if this has not yet been initialized
+	if ( m_nGPULevel == -1 )
+	{
+		LatchEffectiveGPULevel();
 	}
 
-private:
-	
-	struct ModelSubstitution_t
-	{
-		std::string substituteModelName;
-		int nMaxGPULevel;
-	};
-
-	// original model name -> its substitute
-	ks::ihash_map< ModelSubstitution_t > m_ModelLookup;
-	int m_nMaxExtensionLength;
-	int m_nGPULevel;
-};
+	return m_nGPULevel;
+}
 
 //-----------------------------------------------------------------------------
 // AnimBlock allocator - Provides a fixed block pooling strategy for anim blocks
@@ -406,18 +376,9 @@ static void StudioHdrSetAnimEventFlag( studiohdr_t *pStudioHdrIn )
 // Async support
 //-----------------------------------------------------------------------------
 
-struct AsyncInfo_t
-{
-	AsyncInfo_t() : hControl( nullptr ), hModel( MDLHANDLE_INVALID ), type( MDLCACHE_NONE ), iAnimBlock( 0 ) {}
-
-	FSAsyncControl_t	hControl;
-	MDLHandle_t			hModel;
-	MDLCacheDataType_t	type;
-	int					iAnimBlock;
-};
 
 const intp NO_ASYNC = -1;
-static_assert( ks::linked_slot_pool< AsyncInfo_t, intp >::invalid == NO_ASYNC );
+static_assert( ks::linked_slot_pool< IMDLCache::AsyncInfo_t, intp >::invalid == NO_ASYNC );
 
 //-------------------------------------
 
@@ -471,409 +432,19 @@ inline intp SetAsyncInfoIndex( MDLHandle_t hModel, MDLCacheDataType_t type, intp
 // should yield miss free behaviour.
 //-----------------------------------------------------------------------------
 
-struct ModelParts_t
-{
-	enum BufferType_t
-	{
-		BUFFER_MDL = 0,
-		BUFFER_VTX = 1,
-		BUFFER_VVD = 2,
-		BUFFER_PHY = 3,
-		BUFFER_MAXPARTS,
-	};
 
-	ModelParts_t()
-	{
-		nLoadedParts = 0;
-		nExpectedParts = 0;
-		hMDL = MDLHANDLE_INVALID;
-	}
-
-	// thread safe, only one thread will get a positive result
-	bool DoFinalProcessing()
-	{
-		// indicates that all buffers have arrived
-		// when all parts are present, returns true ( guaranteed once ), and marked as completed
-		int expected = nExpectedParts;
-		return nLoadedParts.compare_exchange_strong( expected, nExpectedParts | 0x80000000 );
-	}
-
-	struct Buffer_t
-	{
-		void	*pData = nullptr;
-		int		nSize = 0;
-	};
-
-	Buffer_t		Buffers[BUFFER_MAXPARTS];
-	MDLHandle_t		hMDL;
-
-	// bit flags
-	std::atomic<int>	nLoadedParts;
-	int				nExpectedParts;
-};
-
-struct AsyncHardwareLoad_t
-{
-	ModelParts_t	*m_pModelParts;
-};
-
-class CMDLCacheData;
 
 //-----------------------------------------------------------------------------
 // Implementation of the simple studio data cache (no caching)
-// Models by MDLHandle_t. Handles are slot indices, handed to other DLLs and folded into cache ids, so they stay
-// stable until the model's last reference goes; freed handles are reused most-recent first.
-class CMDLHandleTable
-{
-public:
-	studiodata_t *&operator[]( MDLHandle_t h )				{ return m_Slots[h].pData; }
-	studiodata_t *operator[]( MDLHandle_t h ) const			{ return m_Slots[h].pData; }
-	studiodata_t *&Element( MDLHandle_t h )					{ return m_Slots[h].pData; }
 
-	bool IsValidIndex( MDLHandle_t h ) const				{ return h < m_Slots.size() && m_Slots[h].bUsed; }
-	int Count() const										{ return (int)m_ByName.size(); }
-	const char *GetElementName( MDLHandle_t h ) const		{ return m_Slots[h].name.c_str(); }
 
-	MDLHandle_t Find( const char *pName ) const
-	{
-		auto it = m_ByName.find( pName );
-		return it == m_ByName.end() ? MDLHANDLE_INVALID : it->second;
-	}
-
-	MDLHandle_t Insert( const char *pName, studiodata_t *pData )
-	{
-		MDLHandle_t h;
-		if ( !m_Free.empty() )
-		{
-			h = m_Free.back();
-			m_Free.pop_back();
-		}
-		else
-		{
-			h = (MDLHandle_t)m_Slots.size();
-			m_Slots.emplace_back();
-		}
-		m_Slots[h] = { pName, pData, true };
-		m_ByName.emplace( m_Slots[h].name, h );
-		return h;
-	}
-
-	void RemoveAt( MDLHandle_t h )
-	{
-		m_ByName.erase( m_Slots[h].name );
-		m_Slots[h] = {};
-		m_Free.push_back( h );
-	}
-
-	void Purge()
-	{
-		m_Slots.clear();
-		m_Free.clear();
-		m_ByName.clear();
-	}
-
-	// Handles in name order.
-	auto Handles() const									{ return std::views::values( m_ByName ); }
-
-private:
-	struct Slot
-	{
-		std::string name;
-		studiodata_t *pData = nullptr;
-		bool bUsed = false;
-	};
-	std::vector< Slot > m_Slots;
-	std::vector< MDLHandle_t > m_Free;
-	ks::idict< MDLHandle_t > m_ByName;
-};
-
-
-//-----------------------------------------------------------------------------
-class CMDLCache : public IMDLCache, public IStudioDataCache
-{
-
-public:
-	CMDLCache();
-
-	// App system protocol (IMDLCache and IStudioDataCache are both added to the app system group, so these run twice)
-	bool Connect( CreateInterfaceFn factory );
-	void Disconnect();
-	void *QueryInterface( const char *pInterfaceName );
-	InitReturnVal_t Init();
-	void Shutdown();
-
-	// Inherited from IStudioDataCache
-	bool VerifyHeaders( studiohdr_t *pStudioHdr );
-	vertexFileHeader_t *CacheVertexData( studiohdr_t *pStudioHdr );
-
-	// Inherited from IMDLCache
-	MDLHandle_t FindMDL( const char *pMDLRelativePath );
-	int AddRef( MDLHandle_t handle );
-	int Release( MDLHandle_t handle );
-	int GetRef( MDLHandle_t handle );
-	void MarkAsLoaded(MDLHandle_t handle);
-
-	studiohdr_t *GetStudioHdr( MDLHandle_t handle );
-	studiohwdata_t *GetHardwareData( MDLHandle_t handle );
-	vcollide_t *GetVCollide( MDLHandle_t handle ) { return GetVCollideEx( handle, true); }
-	vcollide_t *GetVCollideEx( MDLHandle_t handle, bool synchronousLoad = true );
-	unsigned char *GetAnimBlock( MDLHandle_t handle, int nBlock, bool preloadIfMissing );
-	bool HasAnimBlockBeenPreloaded( MDLHandle_t handle, int nBlock );
-	virtualmodel_t *GetVirtualModel( MDLHandle_t handle );
-	virtualmodel_t *GetVirtualModelFast( const studiohdr_t *pStudioHdr, MDLHandle_t handle );
-	int GetAutoplayList( MDLHandle_t handle, unsigned short **pOut );
-	void TouchAllData( MDLHandle_t handle );
-	void SetUserData( MDLHandle_t handle, void* pData );
-	void *GetUserData( MDLHandle_t handle );
-	bool IsErrorModel( MDLHandle_t handle );
-	bool IsOverBudget( MDLHandle_t handle );
-	void SetCacheNotify( IMDLCacheNotify *pNotify );
-	vertexFileHeader_t *GetVertexData( MDLHandle_t handle );
-	void Flush( MDLCacheFlush_t nFlushFlags = MDLCACHE_FLUSH_ALL );
-	void Flush( MDLHandle_t handle, int nFlushFlags = MDLCACHE_FLUSH_ALL );
-	const char *GetModelName( MDLHandle_t handle );
-
-	IDataCacheSection *GetCacheSection( MDLCacheDataType_t type )
-	{
-		switch ( type )
-		{
-		case MDLCACHE_STUDIOHWDATA:
-		case MDLCACHE_VERTEXES:
-			// meshes and vertexes are isolated to their own section
-			return m_pMeshCacheSection;
-
-		case MDLCACHE_ANIMBLOCK:
-			// anim blocks have their own section
-			return m_pAnimBlocksCacheSection;
-
-		default:
-			// everybody else
-			return m_pModelCacheSection;
-		}
-	}
-
-	void *AllocData( MDLCacheDataType_t type, int size );
-	void FreeData( MDLCacheDataType_t type, void *pData );
-	void CacheData( DataCacheHandle_t *c, void *pData, int size, const char *name, MDLCacheDataType_t type, DataCacheClientID_t id = (DataCacheClientID_t)-1 );
-	void *CheckData( DataCacheHandle_t c, MDLCacheDataType_t type );
-	void *CheckDataNoTouch( DataCacheHandle_t c, MDLCacheDataType_t type );
-	void UncacheData( DataCacheHandle_t c, MDLCacheDataType_t type, bool bLockedOk = false );
-
-	void DisableAsync() { mod_load_mesh_async.SetValue( 0 ); mod_load_anims_async.SetValue( 0 ); }
-
-	void BeginLock();
-	void EndLock();
-	void BeginCoarseLock();
-	void EndCoarseLock();
-	int *GetFrameUnlockCounterPtrOLD();
-	int *GetFrameUnlockCounterPtr( MDLCacheDataType_t type );
-
-	void FinishPendingLoads();
-
-	// Task switch
-	void ReleaseMaterialSystemObjects( int nChangeFlags );
-	void RestoreMaterialSystemObjects( int nChangeFlags );
-	bool GetVCollideSize( MDLHandle_t handle, int *pVCollideSize );
-
-	void BeginMapLoad();
-	void EndMapLoad();
-
-	void InitPreloadData( bool rebuild );
-	void ShutdownPreloadData();
-
-	bool IsDataLoaded( MDLHandle_t handle, MDLCacheDataType_t type );
-
-	studiohdr_t *LockStudioHdr( MDLHandle_t handle );
-	void UnlockStudioHdr( MDLHandle_t handle );
-
-	void UnloadQueuedHardwareData( );
-
-	bool PreloadModel( MDLHandle_t handle );
-	void ResetErrorModelStatus( MDLHandle_t handle );
-
-	void MarkFrame();
-
-	// Queued loading
-	void ProcessQueuedData( ModelParts_t *pModelParts );
-
-	// combined models
-	MDLHandle_t	CreateCombinedModel( const char *pszModelName );
-	bool		CreateCombinedModel( MDLHandle_t handle );
-	bool		SetCombineModels( MDLHandle_t handle, const std::vector< SCombinerModelInput_t > &vecModelsToCombine );
-	bool		FinishCombinedModel( MDLHandle_t handle, CombinedModelLoadedCallback pFunc, void *pUserData );
-	bool		IsCombinedPlaceholder( MDLHandle_t handle );
-	bool		IsCombinedModel( MDLHandle_t handle );
-	int			GetNumCombinedSubModels( MDLHandle_t handle );
-	void		GetCombinedSubModelFilename( MDLHandle_t handle, int nSubModelIndex, char *pszResult, int nResultSize );
-	KeyValues	*GetCombinedMaterialKV( MDLHandle_t handle, int nAtlasGroup = 0 );	
-	void		UpdateCombiner( );
-	void		*GetCombinedInternalAsset( ECombinedAsset AssetType, const char *pszAssetID, int *nSize );
-	void		SetCombinerFlags( unsigned nFlags );
-	void		ClearCombinerFlags( unsigned nFlags );
-	void		DebugCombinerInfo( );
-
-	bool ReleaseAnimBlockAllocator();
-
-	bool RestoreHardwareData( MDLHandle_t handle, FSAsyncControl_t *pAsyncVTXControl, FSAsyncControl_t *pAsyncVVDControl );
-	bool ProcessPendingHardwareRestore();
-
-	void OnAsyncHardwareDataComplete( ModelParts_t::BufferType_t bufferType, ModelParts_t *pContext, void *pData, int nNumReadBytes, FSAsyncStatus_t asyncStatus );
-
-	void DumpDictionaryState();
-
-public:	// the IMDLCache members forward here (see facade/imdlcache.inl)
-	// Inits, shuts downs studiodata_t
-	void InitStudioData( MDLHandle_t handle );
-	void ShutdownStudioData( MDLHandle_t handle, bool bImmediate );
-
-	// Returns the *actual* name of the model (could be an error model if the requested model didn't load)
-	const char *GetActualModelName( MDLHandle_t handle );
-
-	// Attempts to load a MDL file, validates that it's ok.
-	bool ReadMDLFile( MDLHandle_t handle, const char *pMDLFileName, CMDLCacheData &cacheData );
-
-	void FlushImmediate( studiodata_t *pStudioData, MDLCacheFlush_t nFlushFlags = MDLCACHE_FLUSH_ALL );
-	void Flush( studiodata_t *pStudioData, MDLCacheFlush_t nFlushFlags = MDLCACHE_FLUSH_ALL );
-
-	// Unserializes the VCollide file associated w/ models (the vphysics representation)
-	void UnserializeVCollide( MDLHandle_t handle, bool bUseAsync, bool synchronousLoad );
-	
-	void LoadPhysics2Collision( MDLHandle_t handle, bool synchronousLoad );
-
-	// Destroys the VCollide associated w/ models
-	void DestroyVCollide( studiodata_t *pStudioData );
-
-	// Unserializes the MDL
-	studiohdr_t *UnserializeMDL( MDLHandle_t handle, CMDLCacheData &cacheData );
-
-	// Unserializes an animation block from disk
-	unsigned char *UnserializeAnimBlock( MDLHandle_t handle, bool bUseAsync, int nBlock );
-
-	// Allocates/frees the anim blocks
-	void AllocateAnimBlocks( studiodata_t *pStudioData, int nCount );
-	void FreeAnimBlocks( studiodata_t *pStudioData );
-
-	// Allocates/frees the model
-	void AllocateVirtualModel( MDLHandle_t handle );
-	void FreeVirtualModel( studiodata_t *pStudioData );
-
-	// Purpose: Pulls all submodels/.ani file models into the cache
-	void UnserializeAllVirtualModelsAndAnimBlocks( MDLHandle_t handle );
-
-	// Loads/unloads the static meshes
-	bool UnserializeHardwareData( MDLHandle_t handle, bool bUseAsync ); // returns false if not ready
-	void UnloadHardwareData( studiodata_t *pStudioData );
-
-	// Allocates/frees autoplay sequence list
-	void AllocateAutoplaySequences( studiodata_t *pStudioData, int nCount );
-	void FreeAutoplaySequences( studiodata_t *pStudioData );
-
-	FSAsyncStatus_t LoadData( const char *pszFilename, const char *pszPathID, bool bAsync, FSAsyncControl_t *pControl, MDLHandle_t hModel ) { return LoadData( pszFilename, pszPathID, nullptr, 0, 0, bAsync, pControl, hModel ); }
-	FSAsyncStatus_t LoadData( const char *pszFilename, const char *pszPathID, void *pDest, int nBytes, int nOffset, bool bAsync, FSAsyncControl_t *pControl, MDLHandle_t hModel );
-	vertexFileHeader_t *LoadVertexData( studiohdr_t *pStudioHdr );
-	vertexFileHeader_t *BuildAndCacheVertexData( studiohdr_t *pStudioHdr, CMDLCacheData &cacheData );
-	bool BuildHardwareData( MDLHandle_t handle, studiodata_t *pStudioData, studiohdr_t *pStudioHdr, CMDLCacheData &cacheData );
-	void ConvertFlexData( studiohdr_t *pStudioHdr );
-
-	int ProcessPendingAsync( intp iAsync );
-	void ProcessPendingAsyncs( MDLCacheDataType_t type = MDLCACHE_NONE );
-	bool ClearAsync( MDLHandle_t handle, MDLCacheDataType_t type, int iAnimBlock, bool bAbort = false );
-
-	const char *GetVTXExtension();
-
-	bool HandleCacheNotification( const DataCacheNotification_t &notification  );
-	bool GetItemName( DataCacheClientID_t clientId, const void *pItem, char *pDest, unsigned nMaxLen  );
-
-	// Owner side of the cache sections: the data cache calls back into HandleCacheNotification and GetItemName
-	IDataCacheClient m_CacheClient;
-
-	bool GetAsyncLoad( MDLCacheDataType_t type );
-	bool SetAsyncLoad( MDLCacheDataType_t type, bool bAsync );
-
-	// Attempts to read the platform native file
-	std::optional< std::vector< std::byte > > ReadFileNative( char *pFileName, const char *pPath, int nMaxBytes = 0 );
-
-	// Creates a thin cache entry (to be used for model decals) from fat vertex data
-	vertexFileHeader_t * CreateThinVertexes( vertexFileHeader_t * originalData, const studiohdr_t * pStudioHdr, int * cacheLength );
-
-	// Creates a null cache entry (showing that vertex data has been loaded, turned into VBs/IBs, and discarded)
-	vertexFileHeader_t * CreateNullVertexes( vertexFileHeader_t * originalData, const studiohdr_t * pStudioHdr, int * cacheLength );
-
-	// Processes raw data (from an I/O source) into the cache. Sets the cache state as expected for bad data.
-	bool ProcessDataIntoCache( MDLHandle_t handle, CMDLCacheData &cacheData, int iAnimBlock = 0 );
-
-	void BreakFrameLock( bool bModels = true, bool bMesh = true, bool bAnimBlock = true );
-	void RestoreFrameLock();
-
-	void ReloadVCollide( MDLHandle_t handle );
-
-	void DisableVCollideLoad( void ) {m_bDisableVCollideLoad = true;}
-	void EnableVCollideLoad( void )  {m_bDisableVCollideLoad = false;}
-
-	void DisableFileNotFoundWarnings( void ) {m_bFileNotFoundAllowed = true;}
-	void EnableFileNotFoundWarnings( void ) {m_bFileNotFoundAllowed = false;}
-
-	// combined models
-	TCombinedStudioData	*GetCombinedData( MDLHandle_t handle );
-	void				CheckCombinerFlagChanges( int nNewFlags );
-	void				InitCombiner( );
-	void				ShutdownCombiner( );
-	void				CombinerThread( );
-	static uintp		StaticCombinerThread( void *pParam );
-	bool				UnserializeCombinedHardwareData( MDLHandle_t handle );
-	void				FreeCombinedGeneratedData( studiodata_t *pStudioData );
-
-private:
-	IDataCacheSection *m_pModelCacheSection;
-	IDataCacheSection *m_pMeshCacheSection;
-	IDataCacheSection *m_pAnimBlocksCacheSection;
-
-	int m_nModelCacheFrameLocks;
-	int m_nMeshCacheFrameLocks;
-	int m_nAnimBlockCacheFrameLocks;
-
-	CMDLHandleTable m_MDLDict;
-
-	IMDLCacheNotify *m_pCacheNotify;
-
-	// Submission order; elements never move, so pointers taken under m_AsyncMutex outlive the lock.
-	ks::linked_slot_pool< AsyncInfo_t, intp > m_PendingAsyncs;
-
-	std::recursive_mutex m_QueuedLoadingMutex;
-	std::recursive_mutex m_AsyncMutex;
-
-	CTSQueue< studiodata_t * > m_UnloadHandles;
-
-	// combined functionality
-	CTSQueue< TCombinedStudioData * >		m_CombinerToBeCombined;
-	bool									m_bCombinerReady;
-	unsigned								m_nCombinerFlags;
-	std::atomic<bool>						m_bCombinerShutdown;
-	ThreadHandle_t							m_hCombinerThread;
-	CThreadEvent							m_CombinerEvent;
-	CThreadEvent							m_CombinerShutdownEvent;
-	std::atomic< TCombinedStudioData * >	m_pToBeCombined;
-	std::atomic< TCombinedStudioData * >	m_pCombinedCompleted;
-
-	bool m_bLostVideoMemory : 1;
-	bool m_bConnected : 1;
-	bool m_bInitialized : 1;
-	bool m_bDisableVCollideLoad : 1;
-	bool m_bFileNotFoundAllowed : 1;
-
-	CModelSwapper m_ModelSwapper;
-
-	CTSQueue< AsyncHardwareLoad_t >	m_QueuedAsyncHardwareLoads;
-
-	friend class CMDLCacheData; // Needs to access ReadFileNative
-};
 
 //-----------------------------------------------------------------------------
 // Singleton interface
 //-----------------------------------------------------------------------------
-static CMDLCache g_MDLCache;
-static InterfaceReg s_Reg_CMDLCache_IMDLCache( []() -> void * { return static_cast<IMDLCache *>( &g_MDLCache ); }, MDLCACHE_INTERFACE_VERSION );;
-static InterfaceReg s_Reg_CMDLCache_IStudioDataCache( []() -> void * { return static_cast<IStudioDataCache *>( &g_MDLCache ); }, STUDIO_DATA_CACHE_INTERFACE_VERSION );;
+static IMDLCache g_MDLCache;
+IMDLCache *g_pMDLCache = &g_MDLCache;
+IMDLCache *mdlcache = &g_MDLCache;
 
 
 //-----------------------------------------------------------------------------
@@ -1041,7 +612,7 @@ private:
 				Warning( "%s(%d): MDL Cache allocation outside the pool. Size allocated: %d.\n", __FILE__, __LINE__, nDataSize );
 
 				// If an animblock was compressed, its decompressed size could exceed ANIMBLOCK_SIZE,
-				// so deal with that the same manner as CMDLCache::UnserializeAnimBlock():
+				// so deal with that the same manner as IMDLCache::UnserializeAnimBlock():
 				m_AllocType = ALLOC_OPTIMALREADBUFFER;
 				return Allocate( nDataSize );
 			}
@@ -1117,7 +688,7 @@ private:
 //-----------------------------------------------------------------------------
 // Constructor
 //-----------------------------------------------------------------------------
-CMDLCache::CMDLCache()
+IMDLCache::IMDLCache()
 	: m_CacheClient( [this]( const DataCacheNotification_t &notification ) { return HandleCacheNotification( notification ); },
 					 [this]( DataCacheClientID_t clientId, const void *pItem, char *pDest, unsigned nMaxLen ) { return GetItemName( clientId, pItem, pDest, nMaxLen ); } )
 {
@@ -1147,16 +718,12 @@ CMDLCache::CMDLCache()
 //-----------------------------------------------------------------------------
 // Connect, disconnect
 //-----------------------------------------------------------------------------
-bool CMDLCache::Connect( CreateInterfaceFn factory )
+bool IMDLCache::Connect()
 {
-	if ( !AppSystemTier3Connect( factory ) )
-		return false;
-
-	// Connect can be called twice, because this inherits from 2 appsystems.
 	if ( m_bConnected )
 		return true;
 
-	physprops = (IPhysicsSurfaceProps *)factory( VPHYSICS_SURFACEPROPS_INTERFACE_VERSION, nullptr  );
+	physprops = &IPhysicsSurfaceProps::GetInstance();
 	//if ( !physprops )
 	//	return false;
 
@@ -1173,7 +740,7 @@ bool CMDLCache::Connect( CreateInterfaceFn factory )
 	return true;
 }
 
-void CMDLCache::Disconnect()
+void IMDLCache::Disconnect()
 {
 	if ( g_pMaterialSystem && m_bConnected )
 	{
@@ -1184,24 +751,9 @@ void CMDLCache::Disconnect()
 
 		m_bConnected = false;
 	}
-
-	AppSystemTier3Disconnect();
 }
 
 
-//-----------------------------------------------------------------------------
-// Query Interface
-//-----------------------------------------------------------------------------
-void *CMDLCache::QueryInterface( const char *pInterfaceName )
-{
-	if (!V_strncmp(	pInterfaceName, STUDIO_DATA_CACHE_INTERFACE_VERSION, V_strlen(STUDIO_DATA_CACHE_INTERFACE_VERSION) + 1))
-		return (IStudioDataCache*)this;
-
-	if (!V_strncmp(	pInterfaceName, MDLCACHE_INTERFACE_VERSION, V_strlen(MDLCACHE_INTERFACE_VERSION) + 1))
-		return (IMDLCache*)this;
-
-	return nullptr;
-}
 
 
 //-----------------------------------------------------------------------------
@@ -1214,15 +766,12 @@ inline constexpr const char *MODEL_CACHE_ANIMBLOCK_SECTION_NAME = "AnimBlock";
 
 // #define ENABLE_CACHE_WATCH 1
 
-InitReturnVal_t CMDLCache::Init()
+InitReturnVal_t IMDLCache::Init()
 {
-	// Can be called twice since it inherits from 2 appsystems
 	if ( m_bInitialized )
 		return INIT_OK;
 
-	InitReturnVal_t nRetVal = AppSystemTier1Init();
-	if ( nRetVal != INIT_OK )
-		return nRetVal;
+	ConVar_Register();
 
 	if ( !m_pModelCacheSection )
 	{
@@ -1256,7 +805,7 @@ InitReturnVal_t CMDLCache::Init()
 	return INIT_OK;
 }
 
-void CMDLCache::Shutdown()
+void IMDLCache::Shutdown()
 {
 	if ( !m_bInitialized )
 		return;
@@ -1290,10 +839,10 @@ void CMDLCache::Shutdown()
 		m_pAnimBlocksCacheSection = nullptr;
 	}
 
-	AppSystemTier1Shutdown();
+	ConVar_Unregister();
 }
 
-void CMDLCache::FlushImmediate( studiodata_t *pStudioData, MDLCacheFlush_t nFlushFlags )
+void IMDLCache::FlushImmediate( studiodata_t *pStudioData, MDLCacheFlush_t nFlushFlags )
 {
 	if ( nFlushFlags & MDLCACHE_FLUSH_STUDIOHWDATA )
 	{
@@ -1309,7 +858,7 @@ void CMDLCache::FlushImmediate( studiodata_t *pStudioData, MDLCacheFlush_t nFlus
 	}
 }
 
-void CMDLCache::Flush( studiodata_t *pStudioData, MDLCacheFlush_t nFlushFlags )
+void IMDLCache::Flush( studiodata_t *pStudioData, MDLCacheFlush_t nFlushFlags )
 {
 	contract_assert( pStudioData != nullptr );
 
@@ -1399,7 +948,7 @@ void CMDLCache::Flush( studiodata_t *pStudioData, MDLCacheFlush_t nFlushFlags )
 //-----------------------------------------------------------------------------
 // Flushes an MDLHandle_t
 //-----------------------------------------------------------------------------
-void CMDLCache::Flush( MDLHandle_t handle, int nFlushFlags )
+void IMDLCache::Flush( MDLHandle_t handle, int nFlushFlags )
 {
 	studiodata_t *pStudioData = m_MDLDict[handle];
 
@@ -1410,7 +959,7 @@ void CMDLCache::Flush( MDLHandle_t handle, int nFlushFlags )
 //-----------------------------------------------------------------------------
 // Inits, shuts downs studiodata_t
 //-----------------------------------------------------------------------------
-void CMDLCache::InitStudioData( MDLHandle_t handle )
+void IMDLCache::InitStudioData( MDLHandle_t handle )
 {
 	contract_assert( m_MDLDict[handle] == nullptr );
 
@@ -1419,7 +968,7 @@ void CMDLCache::InitStudioData( MDLHandle_t handle )
 	pStudioData->m_Handle = handle;
 }
 
-void CMDLCache::ShutdownStudioData( MDLHandle_t handle, bool bImmediate )
+void IMDLCache::ShutdownStudioData( MDLHandle_t handle, bool bImmediate )
 {
 
 	FlushImmediate( m_MDLDict[ handle ] );
@@ -1436,7 +985,7 @@ void CMDLCache::ShutdownStudioData( MDLHandle_t handle, bool bImmediate )
 //-----------------------------------------------------------------------------
 // Sets the cache notify
 //-----------------------------------------------------------------------------
-void CMDLCache::SetCacheNotify( IMDLCacheNotify *pNotify )
+void IMDLCache::SetCacheNotify( IMDLCacheNotify *pNotify )
 {
 	m_pCacheNotify = pNotify;
 }
@@ -1445,7 +994,7 @@ void CMDLCache::SetCacheNotify( IMDLCacheNotify *pNotify )
 //-----------------------------------------------------------------------------
 // Returns the name of the model
 //-----------------------------------------------------------------------------
-const char *CMDLCache::GetModelName( MDLHandle_t handle )
+const char *IMDLCache::GetModelName( MDLHandle_t handle )
 {
 	if ( handle == MDLHANDLE_INVALID || !m_MDLDict.IsValidIndex( handle ) )
 		return ERROR_MODEL;
@@ -1457,7 +1006,7 @@ const char *CMDLCache::GetModelName( MDLHandle_t handle )
 //-----------------------------------------------------------------------------
 // Returns the *actual* name of the model (could be an error model)
 //-----------------------------------------------------------------------------
-const char *CMDLCache::GetActualModelName( MDLHandle_t handle )
+const char *IMDLCache::GetActualModelName( MDLHandle_t handle )
 {
 	if ( handle == MDLHANDLE_INVALID )
 		return ERROR_MODEL;
@@ -1472,7 +1021,7 @@ const char *CMDLCache::GetActualModelName( MDLHandle_t handle )
 //-----------------------------------------------------------------------------
 // Finds an MDL
 //-----------------------------------------------------------------------------
-MDLHandle_t CMDLCache::FindMDL( const char *pMDLRelativePath )
+MDLHandle_t IMDLCache::FindMDL( const char *pMDLRelativePath )
 {
 	// can't trust provided path
 	// ensure provided path correctly resolves (Dictionary is case-insensitive)
@@ -1502,12 +1051,12 @@ MDLHandle_t CMDLCache::FindMDL( const char *pMDLRelativePath )
 //-----------------------------------------------------------------------------
 // Reference counting
 //-----------------------------------------------------------------------------
-int CMDLCache::AddRef( MDLHandle_t handle )
+int IMDLCache::AddRef( MDLHandle_t handle )
 {
 	return ++m_MDLDict[handle]->m_nRefCount;
 }
 
-int CMDLCache::Release( MDLHandle_t handle )
+int IMDLCache::Release( MDLHandle_t handle )
 {
 	// Deal with shutdown order issues (i.e. datamodel shutting down after mdlcache)
 	if ( !m_bInitialized )
@@ -1530,7 +1079,7 @@ int CMDLCache::Release( MDLHandle_t handle )
 	return nRefCount;
 }
 
-int CMDLCache::GetRef( MDLHandle_t handle )
+int IMDLCache::GetRef( MDLHandle_t handle )
 {
 	if ( !m_bInitialized )
 		return 0;
@@ -1544,9 +1093,9 @@ int CMDLCache::GetRef( MDLHandle_t handle )
 //-----------------------------------------------------------------------------
 // Unserializes the PHY file associated w/ models (the vphysics representation)
 //-----------------------------------------------------------------------------
-void CMDLCache::UnserializeVCollide( MDLHandle_t handle, bool bUseAsync, bool synchronousLoad )
+void IMDLCache::UnserializeVCollide( MDLHandle_t handle, bool bUseAsync, bool synchronousLoad )
 {
-	CVProfScope _( "CMDLCache::UnserializeVCollide", 1, VPROF_BUDGETGROUP_OTHER_UNACCOUNTED, false, 0 );
+	CVProfScope _( "IMDLCache::UnserializeVCollide", 1, VPROF_BUDGETGROUP_OTHER_UNACCOUNTED, false, 0 );
 
 	// FIXME: Should the vcollde be played into cacheable memory?
 	studiodata_t *pStudioData = m_MDLDict[handle];
@@ -1628,7 +1177,7 @@ void CMDLCache::UnserializeVCollide( MDLHandle_t handle, bool bUseAsync, bool sy
 //-----------------------------------------------------------------------------
 // Free model's collision data
 //-----------------------------------------------------------------------------
-void CMDLCache::DestroyVCollide( studiodata_t *pStudioData )
+void IMDLCache::DestroyVCollide( studiodata_t *pStudioData )
 {
 	if ( pStudioData->m_nFlags & STUDIODATA_FLAGS_VCOLLISION_LOADED )
 	{
@@ -1649,7 +1198,7 @@ void CMDLCache::DestroyVCollide( studiodata_t *pStudioData )
 }
 
 
-void CMDLCache::ReloadVCollide( MDLHandle_t handle )
+void IMDLCache::ReloadVCollide( MDLHandle_t handle )
 {
 	studiodata_t *pStudioData = m_MDLDict[handle];
 	ExecuteNTimes( 1, [&]{ Warning( "ReloadVCollide invoked and will leak memory\n" ); } );
@@ -1675,7 +1224,7 @@ void CMDLCache::ReloadVCollide( MDLHandle_t handle )
 //-----------------------------------------------------------------------------
 // Unserializes the PHY file associated w/ models (the vphysics representation)
 //-----------------------------------------------------------------------------
-vcollide_t *CMDLCache::GetVCollideEx( MDLHandle_t handle, bool synchronousLoad /*= true*/ )
+vcollide_t *IMDLCache::GetVCollideEx( MDLHandle_t handle, bool synchronousLoad /*= true*/ )
 {
 	if ( mod_test_not_available.GetBool() )
 		return nullptr;
@@ -1728,7 +1277,7 @@ vcollide_t *CMDLCache::GetVCollideEx( MDLHandle_t handle, bool synchronousLoad /
 }
 
 
-bool CMDLCache::GetVCollideSize( MDLHandle_t handle, int *pVCollideSize )
+bool IMDLCache::GetVCollideSize( MDLHandle_t handle, int *pVCollideSize )
 {
 	*pVCollideSize = 0;
 
@@ -1748,7 +1297,7 @@ bool CMDLCache::GetVCollideSize( MDLHandle_t handle, int *pVCollideSize )
 //-----------------------------------------------------------------------------
 // Allocates/frees the anim blocks
 //-----------------------------------------------------------------------------
-void CMDLCache::AllocateAnimBlocks( studiodata_t *pStudioData, int nCount )
+void IMDLCache::AllocateAnimBlocks( studiodata_t *pStudioData, int nCount )
 {
 	contract_assert( std::ssize( pStudioData->m_vecAnimBlocks ) == 0 );
 
@@ -1760,7 +1309,7 @@ void CMDLCache::AllocateAnimBlocks( studiodata_t *pStudioData, int nCount )
 
 }
 
-void CMDLCache::FreeAnimBlocks( studiodata_t *pStudioData )
+void IMDLCache::FreeAnimBlocks( studiodata_t *pStudioData )
 {
 	for ( int i = 0; i < std::ssize( pStudioData->m_vecAnimBlocks ); ++i )
 	{
@@ -1780,9 +1329,9 @@ void CMDLCache::FreeAnimBlocks( studiodata_t *pStudioData )
 //-----------------------------------------------------------------------------
 // Unserializes an animation block from disk
 //-----------------------------------------------------------------------------
-unsigned char *CMDLCache::UnserializeAnimBlock( MDLHandle_t handle, bool bUseAsync, int nBlock )
+unsigned char *IMDLCache::UnserializeAnimBlock( MDLHandle_t handle, bool bUseAsync, int nBlock )
 {
-	CVProfScope _( "CMDLCache::UnserializeAnimBlock", 1, VPROF_BUDGETGROUP_OTHER_UNACCOUNTED, false, 0 );
+	CVProfScope _( "IMDLCache::UnserializeAnimBlock", 1, VPROF_BUDGETGROUP_OTHER_UNACCOUNTED, false, 0 );
 
 	// Block 0 is never used!!!
 	contract_assert( nBlock > 0 );
@@ -1848,7 +1397,7 @@ unsigned char *CMDLCache::UnserializeAnimBlock( MDLHandle_t handle, bool bUseAsy
 //-----------------------------------------------------------------------------
 // Gets at an animation block associated with an MDL
 //-----------------------------------------------------------------------------
-unsigned char *CMDLCache::GetAnimBlock( MDLHandle_t handle, int nBlock, bool preloadIfMissing )
+unsigned char *IMDLCache::GetAnimBlock( MDLHandle_t handle, int nBlock, bool preloadIfMissing )
 {
 	if ( mod_test_not_available.GetBool() )
 		return nullptr;
@@ -1912,7 +1461,7 @@ unsigned char *CMDLCache::GetAnimBlock( MDLHandle_t handle, int nBlock, bool pre
 //-----------------------------------------------------------------------------
 // Indicates if an anim block has been preloaded (either already in memory or in asynchronous loading).
 //-----------------------------------------------------------------------------
-bool CMDLCache::HasAnimBlockBeenPreloaded( MDLHandle_t handle, int nBlock )
+bool IMDLCache::HasAnimBlockBeenPreloaded( MDLHandle_t handle, int nBlock )
 {
 	if ( mod_test_not_available.GetBool() )
 		return false;
@@ -1957,14 +1506,14 @@ bool CMDLCache::HasAnimBlockBeenPreloaded( MDLHandle_t handle, int nBlock )
 //-----------------------------------------------------------------------------
 // Allocates/frees autoplay sequence list
 //-----------------------------------------------------------------------------
-void CMDLCache::AllocateAutoplaySequences( studiodata_t *pStudioData, int nCount )
+void IMDLCache::AllocateAutoplaySequences( studiodata_t *pStudioData, int nCount )
 {
 	FreeAutoplaySequences( pStudioData );
 
 	ks::ensure_size( pStudioData->m_vecAutoplaySequenceList, nCount );
 }
 
-void CMDLCache::FreeAutoplaySequences( studiodata_t *pStudioData )
+void IMDLCache::FreeAutoplaySequences( studiodata_t *pStudioData )
 {
 	pStudioData->m_vecAutoplaySequenceList.clear(); pStudioData->m_vecAutoplaySequenceList.shrink_to_fit();
 }
@@ -1973,7 +1522,7 @@ void CMDLCache::FreeAutoplaySequences( studiodata_t *pStudioData )
 //-----------------------------------------------------------------------------
 // Gets the autoplay list
 //-----------------------------------------------------------------------------
-int CMDLCache::GetAutoplayList( MDLHandle_t handle, unsigned short **pAutoplayList )
+int IMDLCache::GetAutoplayList( MDLHandle_t handle, unsigned short **pAutoplayList )
 {
 	if ( pAutoplayList )
 	{
@@ -2007,7 +1556,7 @@ int CMDLCache::GetAutoplayList( MDLHandle_t handle, unsigned short **pAutoplayLi
 //-----------------------------------------------------------------------------
 // Allocates/frees the virtual model
 //-----------------------------------------------------------------------------
-void CMDLCache::AllocateVirtualModel( MDLHandle_t handle )
+void IMDLCache::AllocateVirtualModel( MDLHandle_t handle )
 {
 	studiodata_t *pStudioData = m_MDLDict[handle];
 	contract_assert( pStudioData->m_pVirtualModel == nullptr );
@@ -2018,7 +1567,7 @@ void CMDLCache::AllocateVirtualModel( MDLHandle_t handle )
 	contract_assert( std::ssize( pStudioData->m_vecAnimBlocks ) == 0 );
 }
 
-void CMDLCache::FreeVirtualModel( studiodata_t *pStudioData )
+void IMDLCache::FreeVirtualModel( studiodata_t *pStudioData )
 {
 	if ( pStudioData && pStudioData->m_pVirtualModel )
 	{
@@ -2042,7 +1591,7 @@ void CMDLCache::FreeVirtualModel( studiodata_t *pStudioData )
 //-----------------------------------------------------------------------------
 // Returns the virtual model
 //-----------------------------------------------------------------------------
-virtualmodel_t *CMDLCache::GetVirtualModel( MDLHandle_t handle )
+virtualmodel_t *IMDLCache::GetVirtualModel( MDLHandle_t handle )
 {
 	if ( mod_test_not_available.GetBool() )
 		return nullptr;
@@ -2058,7 +1607,7 @@ virtualmodel_t *CMDLCache::GetVirtualModel( MDLHandle_t handle )
 	return GetVirtualModelFast( pStudioHdr, handle );
 }
 
-virtualmodel_t *CMDLCache::GetVirtualModelFast( const studiohdr_t *pStudioHdr, MDLHandle_t handle )
+virtualmodel_t *IMDLCache::GetVirtualModelFast( const studiohdr_t *pStudioHdr, MDLHandle_t handle )
 {
 	if (pStudioHdr->numincludemodels == 0)
 		return nullptr;
@@ -2096,7 +1645,7 @@ virtualmodel_t *CMDLCache::GetVirtualModelFast( const studiohdr_t *pStudioHdr, M
 // Purpose: Pulls all submodels/.ani file models into the cache
 // to avoid runtime hitches and load animations at load time, set mod_forcedata to be 1
 //-----------------------------------------------------------------------------
-void CMDLCache::UnserializeAllVirtualModelsAndAnimBlocks( MDLHandle_t handle )
+void IMDLCache::UnserializeAllVirtualModelsAndAnimBlocks( MDLHandle_t handle )
 {
 	if ( handle == MDLHANDLE_INVALID )
 		return;
@@ -2127,7 +1676,7 @@ void CMDLCache::UnserializeAllVirtualModelsAndAnimBlocks( MDLHandle_t handle )
 //-----------------------------------------------------------------------------
 // Loads the static meshes
 //-----------------------------------------------------------------------------
-bool CMDLCache::UnserializeHardwareData( MDLHandle_t handle, bool bUseAsync )
+bool IMDLCache::UnserializeHardwareData( MDLHandle_t handle, bool bUseAsync )
 {
 	contract_assert( handle != MDLHANDLE_INVALID );
 
@@ -2229,7 +1778,7 @@ static bool SortLessFuncWrinkle(const mstudiovertanim_wrinkle_t &left, const mst
 	return left.index < right.index;
 }
 
-void CMDLCache::ConvertFlexData( studiohdr_t *pStudioHdr )
+void IMDLCache::ConvertFlexData( studiohdr_t *pStudioHdr )
 {
 	float flVertAnimFixedPointScale = pStudioHdr->VertAnimFixedPointScale();
 
@@ -2281,7 +1830,7 @@ void CMDLCache::ConvertFlexData( studiohdr_t *pStudioHdr )
 //-----------------------------------------------------------------------------
 //
 //-----------------------------------------------------------------------------
-bool CMDLCache::BuildHardwareData( MDLHandle_t handle, studiodata_t *pStudioData, studiohdr_t *pStudioHdr, CMDLCacheData &cacheData )
+bool IMDLCache::BuildHardwareData( MDLHandle_t handle, studiodata_t *pStudioData, studiohdr_t *pStudioHdr, CMDLCacheData &cacheData )
 {
 	OptimizedModel::FileHeader_t *pVtxHdr = (OptimizedModel::FileHeader_t *)cacheData.Data();
 
@@ -2338,7 +1887,7 @@ bool CMDLCache::BuildHardwareData( MDLHandle_t handle, studiodata_t *pStudioData
 //-----------------------------------------------------------------------------
 // Loads the static meshes
 //-----------------------------------------------------------------------------
-void CMDLCache::UnloadHardwareData( studiodata_t *pStudioData )
+void IMDLCache::UnloadHardwareData( studiodata_t *pStudioData )
 {
 	// Don't load it if it's loaded
 	if ( pStudioData && pStudioData->m_nFlags & STUDIODATA_FLAGS_STUDIOMESH_LOADED )
@@ -2362,7 +1911,7 @@ void CMDLCache::UnloadHardwareData( studiodata_t *pStudioData )
 }
 
 
-void CMDLCache::UnloadQueuedHardwareData( )
+void IMDLCache::UnloadQueuedHardwareData( )
 {
 	studiodata_t *handle = nullptr;
 
@@ -2381,7 +1930,7 @@ void CMDLCache::UnloadQueuedHardwareData( )
 //-----------------------------------------------------------------------------
 // Returns the hardware data associated with an MDL
 //-----------------------------------------------------------------------------
-studiohwdata_t *CMDLCache::GetHardwareData( MDLHandle_t handle )
+studiohwdata_t *IMDLCache::GetHardwareData( MDLHandle_t handle )
 {
 	if ( mod_test_not_available.GetBool() )
 		return nullptr;
@@ -2414,7 +1963,7 @@ studiohwdata_t *CMDLCache::GetHardwareData( MDLHandle_t handle )
 //-----------------------------------------------------------------------------
 // Task switch
 //-----------------------------------------------------------------------------
-void CMDLCache::ReleaseMaterialSystemObjects( int nChangeFlags )
+void IMDLCache::ReleaseMaterialSystemObjects( int nChangeFlags )
 {
 	contract_assert( !m_bLostVideoMemory );
 	m_bLostVideoMemory = true;
@@ -2432,7 +1981,7 @@ void CMDLCache::ReleaseMaterialSystemObjects( int nChangeFlags )
 	RestoreFrameLock();
 }
 
-void CMDLCache::RestoreMaterialSystemObjects( int nChangeFlags )
+void IMDLCache::RestoreMaterialSystemObjects( int nChangeFlags )
 {
 	contract_assert( m_bLostVideoMemory );
 	m_bLostVideoMemory = false;
@@ -2475,7 +2024,7 @@ void CMDLCache::RestoreMaterialSystemObjects( int nChangeFlags )
 //-----------------------------------------------------------------------------
 // Finalization step of loading. Part of an intricate loading control flow.
 //-----------------------------------------------------------------------------
-void CMDLCache::MarkAsLoaded( MDLHandle_t handle )
+void IMDLCache::MarkAsLoaded( MDLHandle_t handle )
 {
 	// For the 360...
 	// This should only be occurring at the very end of loading. The queued loader will have
@@ -2511,7 +2060,7 @@ void CMDLCache::MarkAsLoaded( MDLHandle_t handle )
 //-----------------------------------------------------------------------------
 // Purpose: Attempts to read a file native to the current platform
 //-----------------------------------------------------------------------------
-std::optional< std::vector< std::byte > > CMDLCache::ReadFileNative( char *pFileName, const char *pPath, int nMaxBytes )
+std::optional< std::vector< std::byte > > IMDLCache::ReadFileNative( char *pFileName, const char *pPath, int nMaxBytes )
 {
 	const char *pActualFilename = m_ModelSwapper.TranslateModelName( pFileName );
 
@@ -2522,7 +2071,7 @@ std::optional< std::vector< std::byte > > CMDLCache::ReadFileNative( char *pFile
 //-----------------------------------------------------------------------------
 // Purpose:
 //-----------------------------------------------------------------------------
-studiohdr_t *CMDLCache::UnserializeMDL( MDLHandle_t handle, CMDLCacheData &cacheData )
+studiohdr_t *IMDLCache::UnserializeMDL( MDLHandle_t handle, CMDLCacheData &cacheData )
 {
 	studiohdr_t	*pStudioHdrIn = (studiohdr_t *)cacheData.Data();
 	contract_assert( pStudioHdrIn );
@@ -2597,9 +2146,9 @@ studiohdr_t *CMDLCache::UnserializeMDL( MDLHandle_t handle, CMDLCacheData &cache
 //-----------------------------------------------------------------------------
 // Attempts to load a MDL file, validates that it's ok.
 //-----------------------------------------------------------------------------
-bool CMDLCache::ReadMDLFile( MDLHandle_t handle, const char *pMDLFileName, CMDLCacheData &cacheData )
+bool IMDLCache::ReadMDLFile( MDLHandle_t handle, const char *pMDLFileName, CMDLCacheData &cacheData )
 {
-	CVProfScope _( "CMDLCache::ReadMDLFile", 1, VPROF_BUDGETGROUP_OTHER_UNACCOUNTED, false, 0 );
+	CVProfScope _( "IMDLCache::ReadMDLFile", 1, VPROF_BUDGETGROUP_OTHER_UNACCOUNTED, false, 0 );
 
 	char pFileName[ MAX_PATH ];
 	V_strncpy( pFileName, pMDLFileName, sizeof( pFileName ) );
@@ -2658,7 +2207,7 @@ bool CMDLCache::ReadMDLFile( MDLHandle_t handle, const char *pMDLFileName, CMDLC
 //-----------------------------------------------------------------------------
 //
 //-----------------------------------------------------------------------------
-studiohdr_t *CMDLCache::LockStudioHdr( MDLHandle_t handle )
+studiohdr_t *IMDLCache::LockStudioHdr( MDLHandle_t handle )
 {
 	if ( handle == MDLHANDLE_INVALID )
 	{
@@ -2692,7 +2241,7 @@ studiohdr_t *CMDLCache::LockStudioHdr( MDLHandle_t handle )
 	return pStdioHdr;
 }
 
-void CMDLCache::UnlockStudioHdr( MDLHandle_t handle )
+void IMDLCache::UnlockStudioHdr( MDLHandle_t handle )
 {
 	if ( handle == MDLHANDLE_INVALID )
 	{
@@ -2717,7 +2266,7 @@ void CMDLCache::UnlockStudioHdr( MDLHandle_t handle )
 //-----------------------------------------------------------------------------
 // Loading the data in
 //-----------------------------------------------------------------------------
-studiohdr_t *CMDLCache::GetStudioHdr( MDLHandle_t handle )
+studiohdr_t *IMDLCache::GetStudioHdr( MDLHandle_t handle )
 {
 	if ( handle == MDLHANDLE_INVALID )
 		return nullptr;
@@ -2729,7 +2278,7 @@ studiohdr_t *CMDLCache::GetStudioHdr( MDLHandle_t handle )
 		// <sergiy> this happens on quit during map load. Safeguarding to prevent immediate crash, as the cause is unknown.
 		Warning(
 			"-------------------------------------------------------------------------------\n"
-			"CMDLCache::GetStudioHdr(0x%X) : invalid handle, not in dictionary (of size %u).\n"
+			"IMDLCache::GetStudioHdr(0x%X) : invalid handle, not in dictionary (of size %u).\n"
 			"-------------------------------------------------------------------------------\n",
 			(int)handle, m_MDLDict.Count() );
 		return nullptr;
@@ -2827,7 +2376,7 @@ studiohdr_t *CMDLCache::GetStudioHdr( MDLHandle_t handle )
 //-----------------------------------------------------------------------------
 // Gets/sets user data associated with the MDL
 //-----------------------------------------------------------------------------
-void CMDLCache::SetUserData( MDLHandle_t handle, void* pData )
+void IMDLCache::SetUserData( MDLHandle_t handle, void* pData )
 {
 	if ( handle == MDLHANDLE_INVALID )
 		return;
@@ -2835,7 +2384,7 @@ void CMDLCache::SetUserData( MDLHandle_t handle, void* pData )
 	m_MDLDict[handle]->m_pUserData = pData;
 }
 
-void *CMDLCache::GetUserData( MDLHandle_t handle )
+void *IMDLCache::GetUserData( MDLHandle_t handle )
 {
 	if ( handle == MDLHANDLE_INVALID )
 		return nullptr;
@@ -2846,7 +2395,7 @@ void *CMDLCache::GetUserData( MDLHandle_t handle )
 //-----------------------------------------------------------------------------
 // Polls information about a particular mdl
 //-----------------------------------------------------------------------------
-bool CMDLCache::IsErrorModel( MDLHandle_t handle )
+bool IMDLCache::IsErrorModel( MDLHandle_t handle )
 {
 	if ( handle == MDLHANDLE_INVALID )
 		return false;
@@ -2855,7 +2404,7 @@ bool CMDLCache::IsErrorModel( MDLHandle_t handle )
 }
 
 
-bool CMDLCache::IsOverBudget( MDLHandle_t handle )
+bool IMDLCache::IsOverBudget( MDLHandle_t handle )
 {
 	if ( handle == MDLHANDLE_INVALID )
 	{
@@ -2871,7 +2420,7 @@ bool CMDLCache::IsOverBudget( MDLHandle_t handle )
 //-----------------------------------------------------------------------------
 // Brings all data associated with an MDL into memory
 //-----------------------------------------------------------------------------
-void CMDLCache::TouchAllData( MDLHandle_t handle )
+void IMDLCache::TouchAllData( MDLHandle_t handle )
 {
 	studiohdr_t *pStudioHdr = GetStudioHdr( handle );
 	virtualmodel_t *pVModel = GetVirtualModel( handle );
@@ -2912,7 +2461,7 @@ void CMDLCache::TouchAllData( MDLHandle_t handle )
 //-----------------------------------------------------------------------------
 // Flushes all data
 //-----------------------------------------------------------------------------
-void CMDLCache::Flush( MDLCacheFlush_t nFlushFlags )
+void IMDLCache::Flush( MDLCacheFlush_t nFlushFlags )
 {
 	// Free all MDLs that haven't been cleaned up
 	for ( MDLHandle_t i : m_MDLDict.Handles() )
@@ -2935,7 +2484,7 @@ static const char *g_ppszTypes[] =
 	"decodedanim",		// MDLCACHE_DECODEDANIMBLOCK
 };
 
-bool CMDLCache::HandleCacheNotification( const DataCacheNotification_t &notification  )
+bool IMDLCache::HandleCacheNotification( const DataCacheNotification_t &notification  )
 {
 	switch ( notification.type )
 	{
@@ -2963,7 +2512,7 @@ bool CMDLCache::HandleCacheNotification( const DataCacheNotification_t &notifica
 	return IDataCacheClient::DefaultHandleCacheNotification( notification );
 }
 
-bool CMDLCache::GetItemName( DataCacheClientID_t clientId, const void *pItem, char *pDest, unsigned nMaxLen  )
+bool IMDLCache::GetItemName( DataCacheClientID_t clientId, const void *pItem, char *pDest, unsigned nMaxLen  )
 {
 	if ( (DataCacheClientID_t)pItem == clientId )
 	{
@@ -2983,14 +2532,14 @@ bool CMDLCache::GetItemName( DataCacheClientID_t clientId, const void *pItem, ch
 //-----------------------------------------------------------------------------
 // Flushes all data
 //-----------------------------------------------------------------------------
-void CMDLCache::BeginCoarseLock()
+void IMDLCache::BeginCoarseLock()
 {
 }
 
 //-----------------------------------------------------------------------------
 // Flushes all data
 //-----------------------------------------------------------------------------
-void CMDLCache::EndCoarseLock()
+void IMDLCache::EndCoarseLock()
 {
 }
 
@@ -2998,7 +2547,7 @@ void CMDLCache::EndCoarseLock()
 //-----------------------------------------------------------------------------
 // Flushes all data
 //-----------------------------------------------------------------------------
-void CMDLCache::BeginLock()
+void IMDLCache::BeginLock()
 {
 	m_pModelCacheSection->BeginFrameLocking();
 	m_pMeshCacheSection->BeginFrameLocking();
@@ -3008,7 +2557,7 @@ void CMDLCache::BeginLock()
 //-----------------------------------------------------------------------------
 // Flushes all data
 //-----------------------------------------------------------------------------
-void CMDLCache::EndLock()
+void IMDLCache::EndLock()
 {
 	m_pModelCacheSection->EndFrameLocking();
 	m_pMeshCacheSection->EndFrameLocking();
@@ -3019,7 +2568,7 @@ void CMDLCache::EndLock()
 //-----------------------------------------------------------------------------
 //
 //-----------------------------------------------------------------------------
-void CMDLCache::BreakFrameLock( bool bModels, bool bMesh, bool bAnimBlock )
+void IMDLCache::BreakFrameLock( bool bModels, bool bMesh, bool bAnimBlock )
 {
 	if ( bModels )
 	{
@@ -3062,7 +2611,7 @@ void CMDLCache::BreakFrameLock( bool bModels, bool bMesh, bool bAnimBlock )
 	}
 }
 
-void CMDLCache::RestoreFrameLock()
+void IMDLCache::RestoreFrameLock()
 {
 	while ( m_nModelCacheFrameLocks )
 	{
@@ -3084,12 +2633,12 @@ void CMDLCache::RestoreFrameLock()
 //-----------------------------------------------------------------------------
 //
 //-----------------------------------------------------------------------------
-int *CMDLCache::GetFrameUnlockCounterPtrOLD()
+int *IMDLCache::GetFrameUnlockCounterPtrOLD()
 {
 	return GetCacheSection( MDLCACHE_STUDIOHDR )->GetFrameUnlockCounterPtr();
 }
 
-int *CMDLCache::GetFrameUnlockCounterPtr( MDLCacheDataType_t type )
+int *IMDLCache::GetFrameUnlockCounterPtr( MDLCacheDataType_t type )
 {
 	return GetCacheSection( type )->GetFrameUnlockCounterPtr();
 }
@@ -3097,7 +2646,7 @@ int *CMDLCache::GetFrameUnlockCounterPtr( MDLCacheDataType_t type )
 //-----------------------------------------------------------------------------
 // Completes all pending async operations
 //-----------------------------------------------------------------------------
-void CMDLCache::FinishPendingLoads()
+void IMDLCache::FinishPendingLoads()
 {
 	if ( !ThreadInMainThread() )
 	{
@@ -3124,7 +2673,7 @@ void CMDLCache::FinishPendingLoads()
 //-----------------------------------------------------------------------------
 // Notify map load has started
 //-----------------------------------------------------------------------------
-void CMDLCache::BeginMapLoad()
+void IMDLCache::BeginMapLoad()
 {
 	BreakFrameLock();
 
@@ -3165,7 +2714,7 @@ void CMDLCache::BeginMapLoad()
 //-----------------------------------------------------------------------------
 // Notify map load is complete
 //-----------------------------------------------------------------------------
-void CMDLCache::EndMapLoad()
+void IMDLCache::EndMapLoad()
 {
 	FinishPendingLoads();
 
@@ -3197,7 +2746,7 @@ void CMDLCache::EndMapLoad()
 //-----------------------------------------------------------------------------
 // Is a particular part of the model data loaded?
 //-----------------------------------------------------------------------------
-bool CMDLCache::IsDataLoaded( MDLHandle_t handle, MDLCacheDataType_t type )
+bool IMDLCache::IsDataLoaded( MDLHandle_t handle, MDLCacheDataType_t type )
 {
 	if ( handle == MDLHANDLE_INVALID || !m_MDLDict.IsValidIndex( handle ) )
 		return false;
@@ -3243,7 +2792,7 @@ bool CMDLCache::IsDataLoaded( MDLHandle_t handle, MDLCacheDataType_t type )
 //-----------------------------------------------------------------------------
 // Get the correct extension for our dx
 //-----------------------------------------------------------------------------
-const char *CMDLCache::GetVTXExtension()
+const char *IMDLCache::GetVTXExtension()
 {
 	return ".dx90.vtx";
 }
@@ -3252,9 +2801,9 @@ const char *CMDLCache::GetVTXExtension()
 // Minimal presence and header validation, no data loads
 // Return true if successful, false otherwise.
 //-----------------------------------------------------------------------------
-bool CMDLCache::VerifyHeaders( studiohdr_t *pStudioHdr )
+bool IMDLCache::VerifyHeaders( studiohdr_t *pStudioHdr )
 {
-	CVProfScope _( "CMDLCache::VerifyHeaders", 1, VPROF_BUDGETGROUP_OTHER_UNACCOUNTED, false, 0 );
+	CVProfScope _( "IMDLCache::VerifyHeaders", 1, VPROF_BUDGETGROUP_OTHER_UNACCOUNTED, false, 0 );
 
 	// model has no vertex data
 	if ( !pStudioHdr->numbodyparts )
@@ -3315,9 +2864,9 @@ bool CMDLCache::VerifyHeaders( studiohdr_t *pStudioHdr )
 //-----------------------------------------------------------------------------
 // Cache model's specified dynamic data
 //-----------------------------------------------------------------------------
-vertexFileHeader_t *CMDLCache::CacheVertexData( studiohdr_t *pStudioHdr )
+vertexFileHeader_t *IMDLCache::CacheVertexData( studiohdr_t *pStudioHdr )
 {
-	CVProfScope _( "CMDLCache::CacheVertexData", 1, VPROF_BUDGETGROUP_OTHER_UNACCOUNTED, false, 0 );
+	CVProfScope _( "IMDLCache::CacheVertexData", 1, VPROF_BUDGETGROUP_OTHER_UNACCOUNTED, false, 0 );
 
 	vertexFileHeader_t	*pVvdHdr;
 	MDLHandle_t			handle;
@@ -3346,7 +2895,7 @@ vertexFileHeader_t *CMDLCache::CacheVertexData( studiohdr_t *pStudioHdr )
 //-----------------------------------------------------------------------------
 // Start an async transfer
 //-----------------------------------------------------------------------------
-FSAsyncStatus_t CMDLCache::LoadData( const char *pszFilename, const char *pszPathID, void *pDest, int nBytes, int nOffset, bool bAsync, FSAsyncControl_t *pControl, MDLHandle_t hModel )
+FSAsyncStatus_t IMDLCache::LoadData( const char *pszFilename, const char *pszPathID, void *pDest, int nBytes, int nOffset, bool bAsync, FSAsyncControl_t *pControl, MDLHandle_t hModel )
 {
 	if ( !*pControl )
 	{
@@ -3412,7 +2961,7 @@ int ComputeMaxRealBoneInfluences( vertexFileHeader_t * vertexFile, int lod )
 //-----------------------------------------------------------------------------
 // Generate thin vertices (containing just the data needed to do model decals)
 //-----------------------------------------------------------------------------
-vertexFileHeader_t * CMDLCache::CreateThinVertexes( vertexFileHeader_t * originalData, const studiohdr_t * pStudioHdr, int * cacheLength )
+vertexFileHeader_t * IMDLCache::CreateThinVertexes( vertexFileHeader_t * originalData, const studiohdr_t * pStudioHdr, int * cacheLength )
 {
 	int rootLod = std::min<std::common_type_t<byte, int>>( pStudioHdr->rootLOD, ( originalData->numLODs - 1 ) );
 	contract_assert( rootLod >= 0 && rootLod < std::size( originalData->numLODVertexes ) );
@@ -3484,7 +3033,7 @@ vertexFileHeader_t * CMDLCache::CreateThinVertexes( vertexFileHeader_t * origina
 //-----------------------------------------------------------------------------
 // Generate null vertices (containing no data - just a header to say verts have been loaded, converted into VBs/IBs and discarded)
 //-----------------------------------------------------------------------------
-vertexFileHeader_t * CMDLCache::CreateNullVertexes( vertexFileHeader_t * originalData, const studiohdr_t * pStudioHdr, int * cacheLength )
+vertexFileHeader_t * IMDLCache::CreateNullVertexes( vertexFileHeader_t * originalData, const studiohdr_t * pStudioHdr, int * cacheLength )
 {
 	// Allocate cache space for the thin data
 	*cacheLength = sizeof( vertexFileHeader_t );
@@ -3511,7 +3060,7 @@ vertexFileHeader_t * CMDLCache::CreateNullVertexes( vertexFileHeader_t * origina
 // Process the provided raw data into the cache. Distributes to low level
 // unserialization or build methods.
 //-----------------------------------------------------------------------------
-bool CMDLCache::ProcessDataIntoCache( MDLHandle_t handle, CMDLCacheData &cacheData, int iAnimBlock )
+bool IMDLCache::ProcessDataIntoCache( MDLHandle_t handle, CMDLCacheData &cacheData, int iAnimBlock )
 {
 	studiohdr_t *pStudioHdrCurrent = nullptr;
 	if ( cacheData.DataType() != MDLCACHE_STUDIOHDR )
@@ -3692,7 +3241,7 @@ bool CMDLCache::ProcessDataIntoCache( MDLHandle_t handle, CMDLCacheData &cacheDa
 //	=0: pending
 //	>0:	completed
 //-----------------------------------------------------------------------------
-int CMDLCache::ProcessPendingAsync( intp iAsync )
+int IMDLCache::ProcessPendingAsync( intp iAsync )
 {
 	if ( !ThreadInMainThread() || iAsync == NO_ASYNC )
 	{
@@ -3751,7 +3300,7 @@ int CMDLCache::ProcessPendingAsync( intp iAsync )
 		{
 			// NOTES: - 'cacheData' deals with decompression/freeing of the incoming data
 			//        - the cache assumes ownership of valid async'd data (invalid data gets freed)
-			//        - see CMDLCache::UnserializeAnimBlock for how the incoming data was allocated (FreeAnimBlock will work in either case)
+			//        - see IMDLCache::UnserializeAnimBlock for how the incoming data was allocated (FreeAnimBlock will work in either case)
 			CMDLCacheData cacheData( pInfo->type, CMDLCacheData::ALLOC_ANIMBLOCK, pData, nBytesRead );
 			if ( status != FSASYNC_OK )
 				cacheData.Purge();
@@ -3772,7 +3321,7 @@ int CMDLCache::ProcessPendingAsync( intp iAsync )
 //-----------------------------------------------------------------------------
 //
 //-----------------------------------------------------------------------------
-void CMDLCache::ProcessPendingAsyncs( MDLCacheDataType_t type )
+void IMDLCache::ProcessPendingAsyncs( MDLCacheDataType_t type )
 {
 	if ( !ThreadInMainThread() )
 	{
@@ -3821,7 +3370,7 @@ void CMDLCache::ProcessPendingAsyncs( MDLCacheDataType_t type )
 //-----------------------------------------------------------------------------
 //
 //-----------------------------------------------------------------------------
-bool CMDLCache::ClearAsync( MDLHandle_t handle, MDLCacheDataType_t type, int iAnimBlock, bool bAbort )
+bool IMDLCache::ClearAsync( MDLHandle_t handle, MDLCacheDataType_t type, int iAnimBlock, bool bAbort )
 {
 	intp iAsyncInfo = GetAsyncInfoIndex( handle, type, iAnimBlock );
 	if ( iAsyncInfo != NO_ASYNC )
@@ -3867,7 +3416,7 @@ bool CMDLCache::ClearAsync( MDLHandle_t handle, MDLCacheDataType_t type, int iAn
 
 //-----------------------------------------------------------------------------
 //-----------------------------------------------------------------------------
-bool CMDLCache::GetAsyncLoad( MDLCacheDataType_t type )
+bool IMDLCache::GetAsyncLoad( MDLCacheDataType_t type )
 {
 	switch ( type )
 	{
@@ -3889,7 +3438,7 @@ bool CMDLCache::GetAsyncLoad( MDLCacheDataType_t type )
 
 //-----------------------------------------------------------------------------
 //-----------------------------------------------------------------------------
-bool CMDLCache::SetAsyncLoad( MDLCacheDataType_t type, bool bAsync )
+bool IMDLCache::SetAsyncLoad( MDLCacheDataType_t type, bool bAsync )
 {
 	bool bRetVal = false;
 	switch ( type )
@@ -3922,7 +3471,7 @@ bool CMDLCache::SetAsyncLoad( MDLCacheDataType_t type, bool bAsync )
 //-----------------------------------------------------------------------------
 // Cache model's specified dynamic data
 //-----------------------------------------------------------------------------
-vertexFileHeader_t *CMDLCache::BuildAndCacheVertexData( studiohdr_t *pStudioHdr, CMDLCacheData &cacheData )
+vertexFileHeader_t *IMDLCache::BuildAndCacheVertexData( studiohdr_t *pStudioHdr, CMDLCacheData &cacheData )
 {
 	MDLHandle_t	handle = VoidPtrToMDLHandle( pStudioHdr->VirtualModel() );
 	vertexFileHeader_t *pRawVvdHdr, *pVvdHdr;
@@ -3988,7 +3537,7 @@ vertexFileHeader_t *CMDLCache::BuildAndCacheVertexData( studiohdr_t *pStudioHdr,
 //-----------------------------------------------------------------------------
 // Load and cache model's specified dynamic data
 //-----------------------------------------------------------------------------
-vertexFileHeader_t *CMDLCache::LoadVertexData( studiohdr_t *pStudioHdr )
+vertexFileHeader_t *IMDLCache::LoadVertexData( studiohdr_t *pStudioHdr )
 {
 	char				pFileName[MAX_PATH];
 	MDLHandle_t			handle;
@@ -4042,7 +3591,7 @@ vertexFileHeader_t *CMDLCache::LoadVertexData( studiohdr_t *pStudioHdr )
 //-----------------------------------------------------------------------------
 //
 //-----------------------------------------------------------------------------
-vertexFileHeader_t *CMDLCache::GetVertexData( MDLHandle_t handle )
+vertexFileHeader_t *IMDLCache::GetVertexData( MDLHandle_t handle )
 {
 	if ( mod_test_not_available.GetBool() )
 		return nullptr;
@@ -4062,13 +3611,13 @@ vertexFileHeader_t *CMDLCache::GetVertexData( MDLHandle_t handle )
 //-----------------------------------------------------------------------------
 // Allocates a cacheable item
 //-----------------------------------------------------------------------------
-void *CMDLCache::AllocData( MDLCacheDataType_t type, int size )
+void *IMDLCache::AllocData( MDLCacheDataType_t type, int size )
 {
 	void *pData = MemAlloc_AllocAlignedUnattributed( size, 32 );
 
 	if ( !pData )
 	{
-		Error( "CMDLCache:: Out of memory" );
+		Error( "IMDLCache:: Out of memory" );
 		return nullptr;
 	}
 
@@ -4079,7 +3628,7 @@ void *CMDLCache::AllocData( MDLCacheDataType_t type, int size )
 //-----------------------------------------------------------------------------
 // Caches an item
 //-----------------------------------------------------------------------------
-void CMDLCache::CacheData( DataCacheHandle_t *c, void *pData, int size, const char *name, MDLCacheDataType_t type, DataCacheClientID_t id )
+void IMDLCache::CacheData( DataCacheHandle_t *c, void *pData, int size, const char *name, MDLCacheDataType_t type, DataCacheClientID_t id )
 {
 	if ( !pData )
 	{
@@ -4096,7 +3645,7 @@ void CMDLCache::CacheData( DataCacheHandle_t *c, void *pData, int size, const ch
 // returns the cached data, and moves to the head of the LRU list
 // if present, otherwise returns NULL
 //-----------------------------------------------------------------------------
-void *CMDLCache::CheckData( DataCacheHandle_t c, MDLCacheDataType_t type )
+void *IMDLCache::CheckData( DataCacheHandle_t c, MDLCacheDataType_t type )
 {
 	return GetCacheSection( type )->Get( c, true );
 }
@@ -4104,7 +3653,7 @@ void *CMDLCache::CheckData( DataCacheHandle_t c, MDLCacheDataType_t type )
 //-----------------------------------------------------------------------------
 // returns the cached data, if present, otherwise returns NULL
 //-----------------------------------------------------------------------------
-void *CMDLCache::CheckDataNoTouch( DataCacheHandle_t c, MDLCacheDataType_t type )
+void *IMDLCache::CheckDataNoTouch( DataCacheHandle_t c, MDLCacheDataType_t type )
 {
 	return GetCacheSection( type )->GetNoTouch( c, true );
 }
@@ -4112,7 +3661,7 @@ void *CMDLCache::CheckDataNoTouch( DataCacheHandle_t c, MDLCacheDataType_t type 
 //-----------------------------------------------------------------------------
 // Frees a cache item
 //-----------------------------------------------------------------------------
-void CMDLCache::UncacheData( DataCacheHandle_t c, MDLCacheDataType_t type, bool bLockedOk )
+void IMDLCache::UncacheData( DataCacheHandle_t c, MDLCacheDataType_t type, bool bLockedOk )
 {
 	if ( c == DC_INVALID_HANDLE )
 		return;
@@ -4141,7 +3690,7 @@ void CMDLCache::UncacheData( DataCacheHandle_t c, MDLCacheDataType_t type, bool 
 //-----------------------------------------------------------------------------
 // Frees memory for an item
 //-----------------------------------------------------------------------------
-void CMDLCache::FreeData( MDLCacheDataType_t type, void *pData )
+void IMDLCache::FreeData( MDLCacheDataType_t type, void *pData )
 {
 	if ( type != MDLCACHE_ANIMBLOCK )
 	{
@@ -4154,11 +3703,11 @@ void CMDLCache::FreeData( MDLCacheDataType_t type, void *pData )
 }
 
 
-void CMDLCache::InitPreloadData( bool rebuild )
+void IMDLCache::InitPreloadData( bool rebuild )
 {
 }
 
-void CMDLCache::ShutdownPreloadData()
+void IMDLCache::ShutdownPreloadData()
 {
 }
 
@@ -4166,7 +3715,7 @@ void CMDLCache::ShutdownPreloadData()
 // Work function for processing a model delivered by the queued loader.
 // ProcessDataIntoCache() is invoked for each MDL datum.
 //-----------------------------------------------------------------------------
-void CMDLCache::ProcessQueuedData( ModelParts_t *pModelParts )
+void IMDLCache::ProcessQueuedData( ModelParts_t *pModelParts )
 {
 	// the studiohdr is critical, ensure it's setup as expected
 	MDLHandle_t handle = pModelParts->hMDL;
@@ -4186,7 +3735,7 @@ void CMDLCache::ProcessQueuedData( ModelParts_t *pModelParts )
 	{
 		// huh?, the header is expected to be loaded and locked, everything depends on it!
 		contract_assert( 0 );
-		DevWarning( "CMDLCache:: Error MDLCACHE_STUDIOHDR not present for '%s'\n", GetModelName( handle ) );
+		DevWarning( "IMDLCache:: Error MDLCACHE_STUDIOHDR not present for '%s'\n", GetModelName( handle ) );
 
 		// cannot unravel any of this model's dependant data, abort any further processing
 		bAbort = true;
@@ -4233,13 +3782,13 @@ void CMDLCache::ProcessQueuedData( ModelParts_t *pModelParts )
 //-----------------------------------------------------------------------------
 // Build a queued loader job to get the MDL ant all of its components into the cache.
 //-----------------------------------------------------------------------------
-bool CMDLCache::PreloadModel( MDLHandle_t handle )
+bool IMDLCache::PreloadModel( MDLHandle_t handle )
 {
 	// the console queued loader is gone; nothing to preload
 	return false;
 }
 
-bool CMDLCache::ProcessPendingHardwareRestore()
+bool IMDLCache::ProcessPendingHardwareRestore()
 {
 	if ( !m_QueuedAsyncHardwareLoads.Count() )
 	{
@@ -4300,7 +3849,7 @@ bool CMDLCache::ProcessPendingHardwareRestore()
 	return bDataProcessed;
 }
 
-void CMDLCache::OnAsyncHardwareDataComplete( ModelParts_t::BufferType_t bufferType, ModelParts_t *pModelParts, void *pData, int nNumReadBytes, FSAsyncStatus_t asyncStatus )
+void IMDLCache::OnAsyncHardwareDataComplete( ModelParts_t::BufferType_t bufferType, ModelParts_t *pModelParts, void *pData, int nNumReadBytes, FSAsyncStatus_t asyncStatus )
 {
 	// validity is denoted by a nonzero buffer
 	// error handling is deferred until the processing stage drains the queue
@@ -4322,18 +3871,18 @@ void CMDLCache::OnAsyncHardwareDataComplete( ModelParts_t::BufferType_t bufferTy
 
 static void IOAsyncVTXCallback( const FileAsyncRequest_t &asyncRequest, int numReadBytes, FSAsyncStatus_t asyncStatus )
 {
-	g_MDLCache.OnAsyncHardwareDataComplete( ModelParts_t::BUFFER_VTX, (ModelParts_t *)asyncRequest.pContext, asyncRequest.pData, numReadBytes, asyncStatus );
+	g_MDLCache.OnAsyncHardwareDataComplete( IMDLCache::ModelParts_t::BUFFER_VTX, static_cast<IMDLCache::ModelParts_t *>( asyncRequest.pContext ), asyncRequest.pData, numReadBytes, asyncStatus );
 }
 
 static void IOAsyncVVDCallback( const FileAsyncRequest_t &asyncRequest, int numReadBytes, FSAsyncStatus_t asyncStatus )
 {
-	g_MDLCache.OnAsyncHardwareDataComplete( ModelParts_t::BUFFER_VVD, (ModelParts_t *)asyncRequest.pContext, asyncRequest.pData, numReadBytes, asyncStatus );
+	g_MDLCache.OnAsyncHardwareDataComplete( IMDLCache::ModelParts_t::BUFFER_VVD, static_cast<IMDLCache::ModelParts_t *>( asyncRequest.pContext ), asyncRequest.pData, numReadBytes, asyncStatus );
 }
 
 //-----------------------------------------------------------------------------
 // Very specialized back door for the weapon model cache to restore the HW data  it evicted.
 //-----------------------------------------------------------------------------
-bool CMDLCache::RestoreHardwareData( MDLHandle_t handle, FSAsyncControl_t *pAsyncVTXControl, FSAsyncControl_t *pAsyncVVDControl )
+bool IMDLCache::RestoreHardwareData( MDLHandle_t handle, FSAsyncControl_t *pAsyncVTXControl, FSAsyncControl_t *pAsyncVVDControl )
 {
 	// the console queued loader is gone; nothing to preload
 	return false;
@@ -4342,7 +3891,7 @@ bool CMDLCache::RestoreHardwareData( MDLHandle_t handle, FSAsyncControl_t *pAsyn
 //-----------------------------------------------------------------------------
 // Purpose: Clear the STUDIODATA_ERROR_MODEL flag.
 //-----------------------------------------------------------------------------
-void CMDLCache::ResetErrorModelStatus( MDLHandle_t handle )
+void IMDLCache::ResetErrorModelStatus( MDLHandle_t handle )
 {
 	if ( handle == MDLHANDLE_INVALID )
 		return;
@@ -4355,12 +3904,12 @@ void CMDLCache::ResetErrorModelStatus( MDLHandle_t handle )
 //-----------------------------------------------------------------------------
 //
 //-----------------------------------------------------------------------------
-void CMDLCache::MarkFrame()
+void IMDLCache::MarkFrame()
 {
 	ProcessPendingAsyncs();
 }
 
-bool CMDLCache::ReleaseAnimBlockAllocator()
+bool IMDLCache::ReleaseAnimBlockAllocator()
 {
 	if ( !g_AnimBlockAllocator.empty() )
 	{
@@ -4413,7 +3962,7 @@ const studiohdr_t *virtualgroup_t::GetStudioHdr( void ) const
 
 
 // combined models
-MDLHandle_t CMDLCache::CreateCombinedModel( const char *pszModelName )
+MDLHandle_t IMDLCache::CreateCombinedModel( const char *pszModelName )
 {
 	char szPlaceholderName[ MAX_PATH ];
 	char szFinalName[ MAX_PATH ];
@@ -4470,7 +4019,7 @@ MDLHandle_t CMDLCache::CreateCombinedModel( const char *pszModelName )
 }
 
 
-bool CMDLCache::CreateCombinedModel( MDLHandle_t handle )
+bool IMDLCache::CreateCombinedModel( MDLHandle_t handle )
 {
 	studiodata_t		*pFinalStudioData = m_MDLDict[ handle ];
 
@@ -4521,7 +4070,7 @@ bool CMDLCache::CreateCombinedModel( MDLHandle_t handle )
 }
 
 
-bool CMDLCache::SetCombineModels( MDLHandle_t handle, const std::vector< SCombinerModelInput_t > &vecModelsToCombine )
+bool IMDLCache::SetCombineModels( MDLHandle_t handle, const std::vector< SCombinerModelInput_t > &vecModelsToCombine )
 {
 	if ( handle == MDLHANDLE_INVALID || vecModelsToCombine[ 0 ].m_iszModelName == NULL_STRING || STRING( vecModelsToCombine[ 0 ].m_iszModelName )[ 0 ] == '\0' )
 	{
@@ -4541,7 +4090,7 @@ bool CMDLCache::SetCombineModels( MDLHandle_t handle, const std::vector< SCombin
 }
 
 
-bool CMDLCache::FinishCombinedModel( MDLHandle_t handle, CombinedModelLoadedCallback pFunc, void *pUserData )
+bool IMDLCache::FinishCombinedModel( MDLHandle_t handle, CombinedModelLoadedCallback pFunc, void *pUserData )
 {
 	if ( handle == MDLHANDLE_INVALID )
 	{
@@ -4560,7 +4109,7 @@ bool CMDLCache::FinishCombinedModel( MDLHandle_t handle, CombinedModelLoadedCall
 }
 
 
-bool CMDLCache::IsCombinedPlaceholder( MDLHandle_t handle )
+bool IMDLCache::IsCombinedPlaceholder( MDLHandle_t handle )
 {
 	studiodata_t *pTempStudioData = m_MDLDict[ handle ];
 
@@ -4568,7 +4117,7 @@ bool CMDLCache::IsCombinedPlaceholder( MDLHandle_t handle )
 }
 
 
-bool CMDLCache::IsCombinedModel( MDLHandle_t handle )
+bool IMDLCache::IsCombinedModel( MDLHandle_t handle )
 {
 	studiodata_t *pTempStudioData = m_MDLDict[ handle ];
 
@@ -4576,7 +4125,7 @@ bool CMDLCache::IsCombinedModel( MDLHandle_t handle )
 }
 
 
-TCombinedStudioData	*CMDLCache::GetCombinedData( MDLHandle_t handle )
+TCombinedStudioData	*IMDLCache::GetCombinedData( MDLHandle_t handle )
 {
 	if ( handle == MDLHANDLE_INVALID )
 	{
@@ -4594,7 +4143,7 @@ TCombinedStudioData	*CMDLCache::GetCombinedData( MDLHandle_t handle )
 }
 
 
-int CMDLCache::GetNumCombinedSubModels( MDLHandle_t handle )
+int IMDLCache::GetNumCombinedSubModels( MDLHandle_t handle )
 {
 	TCombinedStudioData	*pCombinedStudioData = GetCombinedData( handle );
 	if ( !pCombinedStudioData )
@@ -4606,7 +4155,7 @@ int CMDLCache::GetNumCombinedSubModels( MDLHandle_t handle )
 }
 
 
-void CMDLCache::GetCombinedSubModelFilename( MDLHandle_t handle, int nSubModelIndex, char *pszResult, int nResultSize )
+void IMDLCache::GetCombinedSubModelFilename( MDLHandle_t handle, int nSubModelIndex, char *pszResult, int nResultSize )
 {
 	pszResult[ 0 ] = 0;
 
@@ -4625,7 +4174,7 @@ void CMDLCache::GetCombinedSubModelFilename( MDLHandle_t handle, int nSubModelIn
 }
 
 
-KeyValues *CMDLCache::GetCombinedMaterialKV( MDLHandle_t handle, int nAtlasGroup )
+KeyValues *IMDLCache::GetCombinedMaterialKV( MDLHandle_t handle, int nAtlasGroup )
 {
 	TCombinedStudioData	*pCombinedStudioData = GetCombinedData( handle );
 	if ( !pCombinedStudioData )
@@ -4642,7 +4191,7 @@ KeyValues *CMDLCache::GetCombinedMaterialKV( MDLHandle_t handle, int nAtlasGroup
 }
 
 
-void CMDLCache::CheckCombinerFlagChanges( int nNewFlags )
+void IMDLCache::CheckCombinerFlagChanges( int nNewFlags )
 {
 	unsigned nFlagsChanged = m_nCombinerFlags ^ nNewFlags;
 
@@ -4660,19 +4209,19 @@ void CMDLCache::CheckCombinerFlagChanges( int nNewFlags )
 }
 
 
-void CMDLCache::SetCombinerFlags( unsigned nFlags )
+void IMDLCache::SetCombinerFlags( unsigned nFlags )
 {
 	CheckCombinerFlagChanges( m_nCombinerFlags | nFlags );
 }
 
 
-void CMDLCache::ClearCombinerFlags( unsigned nFlags )
+void IMDLCache::ClearCombinerFlags( unsigned nFlags )
 {
 	CheckCombinerFlagChanges( m_nCombinerFlags & ( ~nFlags ) );
 }
 
 
-void CMDLCache::UpdateCombiner( )
+void IMDLCache::UpdateCombiner( )
 {
 	// non-threaded approach
 	BeginLock();
@@ -4766,7 +4315,7 @@ void CMDLCache::UpdateCombiner( )
 		if ( pCombinedStudioData->m_nReferenceFlags == 0 )
 		{
 			contract_assert( 0 );
-			Error( "CMDLCache::UpdateCombiner - model handles have been freed" );
+			Error( "IMDLCache::UpdateCombiner - model handles have been freed" );
 		}
 
 		m_pCombinedCompleted = nullptr;
@@ -4792,7 +4341,7 @@ void CMDLCache::UpdateCombiner( )
 }
 
 
-void *CMDLCache::GetCombinedInternalAsset( ECombinedAsset AssetType, const char *pszAssetID, int *nSize )
+void *IMDLCache::GetCombinedInternalAsset( ECombinedAsset AssetType, const char *pszAssetID, int *nSize )
 {
 	if ( nSize != nullptr )
 	{
@@ -5008,7 +4557,7 @@ void *CMDLCache::GetCombinedInternalAsset( ECombinedAsset AssetType, const char 
 }
 
 
-void CMDLCache::CombinerThread( )
+void IMDLCache::CombinerThread( )
 {
 	while( !m_bCombinerShutdown )
 	{
@@ -5032,7 +4581,7 @@ void CMDLCache::CombinerThread( )
 }
 
 
-uintp CMDLCache::StaticCombinerThread( void *pParam )
+uintp IMDLCache::StaticCombinerThread( void *pParam )
 {
 	g_MDLCache.CombinerThread();
 
@@ -5040,7 +4589,7 @@ uintp CMDLCache::StaticCombinerThread( void *pParam )
 }
 
 
-void CMDLCache::InitCombiner( )
+void IMDLCache::InitCombiner( )
 {
 	if ( m_bCombinerReady )
 	{
@@ -5052,7 +4601,7 @@ void CMDLCache::InitCombiner( )
 		m_bCombinerShutdown = false;
 		m_CombinerShutdownEvent.Reset();
 
-		m_hCombinerThread = CreateSimpleThread( CMDLCache::StaticCombinerThread, nullptr, 10240 );
+		m_hCombinerThread = CreateSimpleThread( IMDLCache::StaticCombinerThread, nullptr, 10240 );
 		ThreadSetDebugName( m_hCombinerThread, "Combiner" );
 	}
 
@@ -5060,7 +4609,7 @@ void CMDLCache::InitCombiner( )
 }
 
 
-void CMDLCache::ShutdownCombiner( )
+void IMDLCache::ShutdownCombiner( )
 {
 	if ( !m_bCombinerReady )
 	{
@@ -5079,7 +4628,7 @@ void CMDLCache::ShutdownCombiner( )
 }
 
 
-void CMDLCache::FreeCombinedGeneratedData( studiodata_t *pStudioData )
+void IMDLCache::FreeCombinedGeneratedData( studiodata_t *pStudioData )
 {
 	for ( int nGroup = 0; nGroup < pStudioData->m_pCombinedStudioData->m_nNumAtlasGroups; nGroup++ )
 	{
@@ -5103,7 +4652,7 @@ void CMDLCache::FreeCombinedGeneratedData( studiodata_t *pStudioData )
 }
 
 
-bool CMDLCache::UnserializeCombinedHardwareData( MDLHandle_t handle )
+bool IMDLCache::UnserializeCombinedHardwareData( MDLHandle_t handle )
 {
 	if ( m_bCombinerReady )
 	{	// we should be doing this only when the combiner is shut down
@@ -5167,7 +4716,7 @@ bool CMDLCache::UnserializeCombinedHardwareData( MDLHandle_t handle )
 }
 
 
-void CMDLCache::DebugCombinerInfo( )
+void IMDLCache::DebugCombinerInfo( )
 {
 	Msg( "MDLCache:\n" );
 
@@ -5241,7 +4790,7 @@ void CMDLCache::DebugCombinerInfo( )
 	}
 }
 
-void CMDLCache::DumpDictionaryState()
+void IMDLCache::DumpDictionaryState()
 {
 	int nDataCount = 0;
 	int nMeshCount = 0;
@@ -5314,8 +4863,4 @@ static void clear_anim_cache( const CCommand &args )
 
 #pragma GCC diagnostic pop
 
-
-//-----------------------------------------------------------------------------
-// The IMDLCache and IStudioDataCache members forward to CMDLCache
-//-----------------------------------------------------------------------------
-#include "facade/imdlcache.inl"
+void IMDLCache::DisableAsync() { mod_load_mesh_async.SetValue( 0 ); mod_load_anims_async.SetValue( 0 ); }

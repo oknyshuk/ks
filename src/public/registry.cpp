@@ -2,44 +2,16 @@
 // Copyright (c) 1996-2005 Valve Corporation
 
 import ks.platform;
-import ks.simd;
 import ks.tier1.strtools;
 #include "iregistry.h"
 import std;
 
 //-----------------------------------------------------------------------------
 // Purpose: Exposes registry interface to rest of launcher
-//-----------------------------------------------------------------------------
-class CRegistry : public IRegistry
-{
-public:
-							CRegistry( void );
-	virtual					~CRegistry( void );
-
-	virtual bool			Init( const char *platformName );
-	virtual bool			DirectInit( const char *subDirectoryUnderValve );
-	virtual void			Shutdown( void );
-	
-	virtual int				ReadInt( const char *key, int defaultValue = 0);
-	virtual void			WriteInt( const char *key, int value );
-
-	virtual const char		*ReadString( const char *key, const char *defaultValue = nullptr );
-	virtual void			WriteString( const char *key, const char *value );
-
-	// Read/write helper methods
-	virtual int				ReadInt( const char *pKeyBase, const char *pKey, int defaultValue = 0 );
-	virtual void			WriteInt( const char *pKeyBase, const char *key, int value );
-	virtual const char		*ReadString( const char *pKeyBase, const char *key, const char *defaultValue );
-	virtual void			WriteString( const char *pKeyBase, const char *key, const char *value );
-
-private:
-	bool			m_bValid;
-};
-
 // Creates it and calls Init
 IRegistry *InstanceRegistry( char const *subDirectoryUnderValve )
 {
-	CRegistry *instance = new CRegistry();
+	IRegistry *instance = new IRegistry();
 	instance->DirectInit( subDirectoryUnderValve );
 	return instance;
 }
@@ -58,13 +30,13 @@ void ReleaseInstancedRegistry( IRegistry *reg )
 }
 
 // Expose to launcher
-static CRegistry g_Registry;
-IRegistry *registry = ( IRegistry * )&g_Registry;
+static IRegistry g_Registry;
+IRegistry *registry = &g_Registry;
 
 //-----------------------------------------------------------------------------
 // Read/write helper methods
 //-----------------------------------------------------------------------------
-int CRegistry::ReadInt( const char *pKeyBase, const char *pKey, int defaultValue )
+int IRegistry::ReadInt( const char *pKeyBase, const char *pKey, int defaultValue )
 {
 	int nLen = std::strlen( pKeyBase );
 	int nKeyLen = std::strlen( pKey );
@@ -73,7 +45,7 @@ int CRegistry::ReadInt( const char *pKeyBase, const char *pKey, int defaultValue
 	return ReadInt( pFullKey, defaultValue );
 }
 
-void CRegistry::WriteInt( const char *pKeyBase, const char *pKey, int value )
+void IRegistry::WriteInt( const char *pKeyBase, const char *pKey, int value )
 {
 	int nLen = std::strlen( pKeyBase );
 	int nKeyLen = std::strlen( pKey );
@@ -82,7 +54,7 @@ void CRegistry::WriteInt( const char *pKeyBase, const char *pKey, int value )
 	WriteInt( pFullKey, value );
 }
 
-const char *CRegistry::ReadString( const char *pKeyBase, const char *pKey, const char *defaultValue )
+const char *IRegistry::ReadString( const char *pKeyBase, const char *pKey, const char *defaultValue )
 {
 	int nLen = std::strlen( pKeyBase );
 	int nKeyLen = std::strlen( pKey );
@@ -91,7 +63,7 @@ const char *CRegistry::ReadString( const char *pKeyBase, const char *pKey, const
 	return ReadString( pFullKey, defaultValue );
 }
 
-void CRegistry::WriteString( const char *pKeyBase, const char *pKey, const char *value )
+void IRegistry::WriteString( const char *pKeyBase, const char *pKey, const char *value )
 {
 	int nLen = std::strlen( pKeyBase );
 	int nKeyLen = std::strlen( pKey );
@@ -109,7 +81,7 @@ void CRegistry::WriteString( const char *pKeyBase, const char *pKey, const char 
 //-----------------------------------------------------------------------------
 // Purpose: 
 //-----------------------------------------------------------------------------
-CRegistry::CRegistry( void )
+IRegistry::IRegistry( void )
 {
 	// Assume failure
 	m_bValid	= false;
@@ -118,9 +90,7 @@ CRegistry::CRegistry( void )
 //-----------------------------------------------------------------------------
 // Purpose: 
 //-----------------------------------------------------------------------------
-CRegistry::~CRegistry( void )
-{
-}
+
 
 //-----------------------------------------------------------------------------
 // Purpose: Read integer from registry
@@ -128,7 +98,7 @@ CRegistry::~CRegistry( void )
 //			defaultValue - 
 // Output : int
 //-----------------------------------------------------------------------------
-int CRegistry::ReadInt( const char *key, int defaultValue /*= 0*/ )
+int IRegistry::ReadInt( const char *key, int defaultValue /*= 0*/ )
 {
 	return 0;
 }
@@ -138,7 +108,7 @@ int CRegistry::ReadInt( const char *key, int defaultValue /*= 0*/ )
 // Input  : *key - 
 //			value - 
 //-----------------------------------------------------------------------------
-void CRegistry::WriteInt( const char *key, int value )
+void IRegistry::WriteInt( const char *key, int value )
 {
 }
 
@@ -148,7 +118,7 @@ void CRegistry::WriteInt( const char *key, int value )
 //			*defaultValue - 
 // Output : const char
 //-----------------------------------------------------------------------------
-const char *CRegistry::ReadString( const char *key, const char *defaultValue /* = NULL */ )
+const char *IRegistry::ReadString( const char *key, const char *defaultValue /* = NULL */ )
 {
 	return 0;
 }
@@ -158,13 +128,13 @@ const char *CRegistry::ReadString( const char *key, const char *defaultValue /* 
 // Input  : *key - 
 //			*value - 
 //-----------------------------------------------------------------------------
-void CRegistry::WriteString( const char *key, const char *value )
+void IRegistry::WriteString( const char *key, const char *value )
 {
 }
 
 
 
-bool CRegistry::DirectInit( const char *subDirectoryUnderValve )
+bool IRegistry::DirectInit( const char *subDirectoryUnderValve )
 {
 
 	return true;
@@ -173,7 +143,7 @@ bool CRegistry::DirectInit( const char *subDirectoryUnderValve )
 //-----------------------------------------------------------------------------
 // Purpose: Open default launcher key based on game directory
 //-----------------------------------------------------------------------------
-bool CRegistry::Init( const char *platformName )
+bool IRegistry::Init( const char *platformName )
 {
 	char subDir[ 512 ];
 	std::snprintf( subDir, sizeof(subDir), "%s\\Settings", platformName );
@@ -183,7 +153,7 @@ bool CRegistry::Init( const char *platformName )
 //-----------------------------------------------------------------------------
 // Purpose: 
 //-----------------------------------------------------------------------------
-void CRegistry::Shutdown( void )
+void IRegistry::Shutdown( void )
 {
 	if ( !m_bValid )
 		return;

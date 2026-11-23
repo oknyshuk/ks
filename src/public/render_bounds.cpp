@@ -8,7 +8,6 @@ import std;
 import ks.math.compressed_vector;
 import ks.math.vector;
 import ks.platform;
-import ks.simd;
 #include "iclientrenderable.h"
 
 void (*g_pfnClientRenderBoundsWorldspace)( IClientRenderable *pRenderable, Vector &absMins, Vector &absMaxs ) = nullptr;

@@ -6,7 +6,6 @@ import ks.core.basetypes;
 import ks.core.platform;
 import ks.core.wchartypes;
 import ks.platform;
-import ks.simd;
 import ks.tier1.createinterface;
 #include "dt_common.h"
 #include "const.h"
@@ -175,15 +174,13 @@ inline constexpr auto SENDPROP_CHANGES_OFTEN_PRIORITY = ((byte)64);
 inline constexpr auto SENDPROP_NETWORKVAR_FLAGS_SHIFT = 20; // We store the networkvar flags in SendProp::m_Offset and this is what we shift it by.
 inline constexpr auto SENDPROP_OFFSET_MASK = ( ( 1 << SENDPROP_NETWORKVAR_FLAGS_SHIFT ) - 1 );
 
-#define NETWORKVAR_OFFSET_FLAGS( className, varName ) \
-	( className::NetworkVarType_##varName::GetNetworkVarFlags() << SENDPROP_NETWORKVAR_FLAGS_SHIFT )
 
 
 class SendProp
 {
 public:
 						SendProp();
-	virtual				~SendProp();
+	~SendProp();
 
 	void				Clear();
 

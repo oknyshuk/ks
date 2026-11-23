@@ -3,9 +3,9 @@
 
 module;
 
-#include <stdio.h>
 
 export module ks.core.wchartypes;
+import std.compat;
 
 export extern "C++" {
 

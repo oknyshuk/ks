@@ -2,7 +2,6 @@
 // Copyright (c) 1996-2005 Valve Corporation
 
 module;
-#include <string.h>
 #include "eiface.h"
 #include "networkvar.h"
 #include "vphysics_interface.h"
@@ -15,9 +14,6 @@ module;
 #include "vphysics/constraints.h"
 #include "ai_criteria.h"
 #include "baseentity.h"
-#include "entity_dispatch.h"
-#include "entity_dispatch_list.h"
-#include "entity_kinds_dump.h"
 #include "reflect_datamap.h"
 #include "reflect_sendtable.h"
 #include "util.h"
@@ -31,6 +27,7 @@ module;
 module ks.server;
 
 import std;
+import std.compat;
 import ks.core.basetypes;
 import ks.core.dbg;
 import ks.core.vprof;
@@ -40,7 +37,6 @@ import ks.math.mathlib;
 import ks.math.ssemath;
 import ks.math.vector;
 import ks.platform;
-import ks.simd;
 import ks.tier1.convar;
 import ks.tier1.fixed_pool;
 import ks.tier1.iconvar;
@@ -50,20 +46,39 @@ import ks.tier1.reflect_wirevar;
 import ks.tier1.registry;
 import ks.tier1.strtools;
 import ks.vstdlib.callqueue;
-import :vscript;
-import :fish;
-import :sharedvar;
-import :baseentity;
+import :shared_defs;
+import :vscript_glue;
+import :game_system;
+import :weapon_info;
+import :entity_list;
+import :physics;
+import :animating;
+import :combat_character;
+import :breakable;
+import :props;
+import :triggers;
+import :env;
+import :effects;
+import :logic;
 import :player;
-import :cstrike15.cs_playeranimstate;
-import :nav_4;
+import :gamerules;
+import :entity_handle;
+import :entity_io;
+import :flex;
+import :brush;
+import :tempent;
+import :nav;
+import :entity;
+import :sharedvar;
+import :sound;
+import :reflect_fields;
+import :phys_objects;
 import ks.game.shareddefs;
 import :cstrike15.bot.bot;
 import :econ.econ_item_schema_minimal;
-import :entityutil;
+import :functors;
 import ks.game.gamemovement;
 import ks.game.mapentities_shared;
-import :entity_2;
 import ks.core.platform;
 import ks.core.threadtools;
 import ks.math.aabb;
@@ -72,9 +87,10 @@ import ks.math.vmatrix;
 import ks.tier1.fmtstr;
 import ks.tier1.keyvalues;
 import ks.game.ai_activity;
-import :entity_dispatch;
-import :entity_kind;
 import ks.core.scratcharena;
+import :physics_2_ents;
+import :entity_kinds;
+import :gamesystem_kinds;
 
 class CBaseEntity;
 class CBasePlayer;
@@ -87,27 +103,7 @@ using namespace ::ks::reflect;
 static ks::fixed_pool g_EdictTouchLinks( sizeof(touchlink_t), MAX_EDICTS, ks::fixed_pool::grow::none, "g_EdictTouchLinks", alignof(touchlink_t) );
 static ks::fixed_pool g_EntityGroundLinks( sizeof( groundlink_t ), MAX_EDICTS, ks::fixed_pool::grow::none, "g_EntityGroundLinks", alignof(groundlink_t) );
 
-struct watcher_t
-{
-	EHANDLE				hWatcher;
-	IWatcherCallback	*pWatcherCallback;
-};
 
-class CWatcherList
-{
-public:
-	void NotifyPositionChanged( CBaseEntity *pEntity );
-	void NotifyVPhysicsStateChanged( IPhysicsObject *pPhysics, CBaseEntity *pEntity, bool bAwake );
-
-	void AddToList( CBaseEntity *pWatcher );
-	void RemoveWatcher( CBaseEntity *pWatcher );
-
-private:
-	int GetCallbackObjects( IWatcherCallback **pList, int listMax );
-
-	std::vector<watcher_t>::iterator Find( CBaseEntity *pEntity );
-	std::vector<watcher_t> m_list;
-};
 
 int linksallocated = 0;
 int groundlinksallocated = 0;
@@ -166,110 +162,6 @@ CPortalTouchScope::~CPortalTouchScope()
 // Purpose: System for hanging objects off of CBaseEntity, etc.
 //  Externalized data objects ( see sharreddefs.h for enum )
 //-----------------------------------------------------------------------------
-class CDataObjectAccessSystem : public CAutoGameSystem
-{
-public:
-
-	enum
-	{
-		MAX_ACCESSORS = 32,
-	};
-
-	CDataObjectAccessSystem()
-	{
-    	static_assert( (int)NUM_DATAOBJECT_TYPES <= (int)MAX_ACCESSORS );
-
-		V_memset( m_Accessors, 0, sizeof( m_Accessors ) );
-	}
-
-	virtual bool Init()
-	{
-		AddDataAccessor( TOUCHLINK, new CEntityDataInstantiator< touchlink_t > );
-		AddDataAccessor( GROUNDLINK, new CEntityDataInstantiator< groundlink_t > );
-		AddDataAccessor( STEPSIMULATION, new CEntityDataInstantiator< StepSimulationData > );
-		AddDataAccessor( MODELSCALE, new CEntityDataInstantiator< ModelScale > );
-		AddDataAccessor( POSITIONWATCHER, new CEntityDataInstantiator< CWatcherList > );
-		AddDataAccessor( PHYSICSPUSHLIST, new CEntityDataInstantiator< physicspushlist_t > );
-		AddDataAccessor( VPHYSICSUPDATEAI, new CEntityDataInstantiator< vphysicsupdateai_t > );
-		AddDataAccessor( VPHYSICSWATCHER, new CEntityDataInstantiator< CWatcherList > );
-		
-		return true;
-	}
-
-	virtual void Shutdown()
-	{
-		for ( int i = 0; i < MAX_ACCESSORS; i++ )
-		{
-			delete m_Accessors[ i ];
-			m_Accessors[ i ]  = 0;
-		}
-	}
-
-	void *GetDataObject( int type, const CBaseEntity *instance )
-	{
-		if ( !IsValidType( type ) )
-		{
-			contract_assert( !"Bogus type" );
-			return nullptr;
-		}
-		return m_Accessors[ type ]->GetDataObject( instance );
-	}
-
-	void *CreateDataObject( int type, CBaseEntity *instance )
-	{
-		if ( !IsValidType( type ) )
-		{
-			contract_assert( !"Bogus type" );
-			return nullptr;
-		}
-
-		return m_Accessors[ type ]->CreateDataObject( instance );
-	}
-
-	void DestroyDataObject( int type, CBaseEntity *instance )
-	{
-		if ( !IsValidType( type ) )
-		{
-			contract_assert( !"Bogus type" );
-			return;
-		}
-
-		m_Accessors[ type ]->DestroyDataObject( instance );
-	}
-
-private:
-
-	bool IsValidType( int type ) const
-	{
-		if ( type < 0 || type >= MAX_ACCESSORS )
-			return false;
-
-		if ( m_Accessors[ type ] == nullptr )
-			return false;
-		return true;
-	}
-
-	void AddDataAccessor( int type, IEntityDataInstantiator *instantiator )
-	{
-		if ( type < 0 || type >= MAX_ACCESSORS )
-		{
-			contract_assert( !"AddDataAccessor with out of range type!!!\n" );
-			return;
-		}
-
-		contract_assert( instantiator );
-
-		if ( m_Accessors[ type ] != nullptr )
-		{
-			contract_assert( !"AddDataAccessor, duplicate adds!!!\n" );
-			return;
-		}
-
-		m_Accessors[ type ] = instantiator;
-	}
-
-	IEntityDataInstantiator *m_Accessors[ MAX_ACCESSORS ];
-};
 
 static CDataObjectAccessSystem g_DataObjectAccessSystem;
 
@@ -388,7 +280,7 @@ void CWatcherList::AddToList( CBaseEntity *pWatcher )
 		watcher_t watcher;
 		watcher.hWatcher = pWatcher;
 			// save this separately so we can use the EHANDLE to test for deletion
-		watcher.pWatcherCallback = dynamic_cast<IWatcherCallback *> (pWatcher);
+		watcher.pWatcherCallback = mixin_cast<IWatcherCallback>(pWatcher);
 
 		if ( watcher.pWatcherCallback )
 		{
@@ -2232,7 +2124,7 @@ void CRagdollProp::Spawn_Impl( void )
 	}
 
 	matrix3x4a_t pBoneToWorld[MAXSTUDIOBONES];
-	BaseClass::SetupBones( pBoneToWorld, BONE_USED_BY_ANYTHING ); // FIXME: shouldn't this be a subset of the bones
+	BaseClass::SetupBones_Impl( pBoneToWorld, BONE_USED_BY_ANYTHING ); // FIXME: shouldn't this be a subset of the bones
 	// this is useless info after the initial conditions are set
 	SetAbsAngles( vec3_angle );
 	int collisionGroup = (m_spawnflags & SF_RAGDOLLPROP_DEBRIS) ? COLLISION_GROUP_DEBRIS : COLLISION_GROUP_NONE;
@@ -2382,7 +2274,7 @@ void CRagdollProp::ModifyOrAppendCriteria_Impl( AI_CriteriaSet& set )
 //-----------------------------------------------------------------------------
 // Purpose: 
 //-----------------------------------------------------------------------------
-void CRagdollProp::OnPhysGunPickup( CBasePlayer *pPhysGunUser, PhysGunPickup_t reason )
+void CRagdollProp::OnPhysGunPickup_Impl( CBasePlayer *pPhysGunUser, PhysGunPickup_t reason )
 {
 	m_hPhysicsAttacker = pPhysGunUser;
 	m_flLastPhysicsInfluenceTime = gpGlobals->curtime;
@@ -2427,9 +2319,9 @@ void CRagdollProp::OnPhysGunPickup( CBasePlayer *pPhysGunUser, PhysGunPickup_t r
 //-----------------------------------------------------------------------------
 // Purpose: 
 //-----------------------------------------------------------------------------
-void CRagdollProp::OnPhysGunDrop( CBasePlayer *pPhysGunUser, PhysGunDrop_t Reason )
+void CRagdollProp::OnPhysGunDrop_Impl( CBasePlayer *pPhysGunUser, PhysGunDrop_t Reason )
 {
-	CDefaultPlayerPickupVPhysics::OnPhysGunDrop( pPhysGunUser, Reason );
+	CDefaultPlayerPickupVPhysics::OnPhysGunDrop_Impl( pPhysGunUser, Reason );
 	m_hPhysicsAttacker = pPhysGunUser;
 	m_flLastPhysicsInfluenceTime = gpGlobals->curtime;
 
@@ -2674,7 +2566,7 @@ void CRagdollProp::ClearFlagsThink( void )
 
 //-----------------------------------------------------------------------------
 //-----------------------------------------------------------------------------
-AngularImpulse CRagdollProp::PhysGunLaunchAngularImpulse()
+AngularImpulse CRagdollProp::PhysGunLaunchAngularImpulse_Impl()
 {
 	if( HasPhysgunInteraction( "onlaunch", "spin_zaxis" ) )
 	{
@@ -2683,7 +2575,7 @@ AngularImpulse CRagdollProp::PhysGunLaunchAngularImpulse()
 		return ang;
 	}
 
-	return CDefaultPlayerPickupVPhysics::PhysGunLaunchAngularImpulse();
+	return CDefaultPlayerPickupVPhysics::PhysGunLaunchAngularImpulse_Impl();
 }
 
 //-----------------------------------------------------------------------------
@@ -2848,12 +2740,12 @@ void CRagdollProp::TraceAttack_Impl( const CTakeDamageInfo &info, const Vector &
 	BaseClass::TraceAttack_Impl( info, dir, ptr );
 }
 
-void CRagdollProp::SetupBones( matrix3x4a_t *pBoneToWorld, int boneMask )
+void CRagdollProp::SetupBones_Impl( matrix3x4a_t *pBoneToWorld, int boneMask )
 {
 	// no ragdoll, fall through to base class 
 	if ( !m_ragdoll.listCount )
 	{
-		BaseClass::SetupBones( pBoneToWorld, boneMask );
+		BaseClass::SetupBones_Impl( pBoneToWorld, boneMask );
 		return;
 	}
 
@@ -3222,40 +3114,6 @@ void CRagdollProp::SetUnragdoll( CBaseAnimating *pOther )
 //===============================================================================================================
 // RagdollPropAttached
 //===============================================================================================================
-class CRagdollPropAttached : public CRagdollProp
-{
-	[[= ks::reflect::NetTable{ .name = "DT_Ragdoll_Attached" } ]]
-	static constexpr bool ks_class = true;
-
-	DECLARE_CLASS( CRagdollPropAttached, CRagdollProp );
-public:
-
-	CRagdollPropAttached()
-	{
-		m_bShouldDetach = false;
-	}
-
-	~CRagdollPropAttached()
-	{
-		physenv->DestroyConstraint( m_pAttachConstraint );
-		m_pAttachConstraint = nullptr;
-	}
-
-	void InitRagdollAttached( IPhysicsObject *pAttached, const Vector &forceVector, int forceBone, matrix3x4_t *pPrevBones, matrix3x4_t *pBoneToWorld, float dt, int collisionGroup, CBaseAnimating *pFollow, int boneIndexRoot, const Vector &boneLocalOrigin, int parentBoneAttach, const Vector &worldAttachOrigin );
-	void DetachOnNextUpdate();
-	void VPhysicsUpdate_Impl( IPhysicsObject *pPhysics );
-
-	DECLARE_SERVERCLASS();
-
-private:
-	void Detach();
-	CNetworkVar( int, m_boneIndexAttached, [[= ks::reflect::Net{ .bits = MAXSTUDIOBONEBITS, .flags = SPROP_UNSIGNED } ]] );
-	CNetworkVar( int, m_ragdollAttachedObjectIndex, [[= ks::reflect::Net{ .bits = RAGDOLL_INDEX_BITS, .flags = SPROP_UNSIGNED } ]] );
-	CNetworkVector( m_attachmentPointBoneSpace, [[= ks::reflect::Net{ .bits = -1, .flags = SPROP_COORD, .enc = ks::reflect::WireEnc::Vector } ]] );
-	CNetworkVector( m_attachmentPointRagdollSpace, [[= ks::reflect::Net{ .bits = -1, .flags = SPROP_COORD, .enc = ks::reflect::WireEnc::Vector } ]] );
-	bool		m_bShouldDetach;
-	IPhysicsConstraint	*m_pAttachConstraint;
-};
 
 LINK_ENTITY_TO_CLASS( prop_ragdoll_attached, CRagdollPropAttached );
 EXTERN_SEND_TABLE(DT_Ragdoll_Attached)
@@ -3564,7 +3422,7 @@ CRagdollProp *CreateServerRagdollAttached( CBaseAnimating *pAnimating, const Vec
 
 void DetachAttachedRagdoll( CBaseEntity *pRagdollIn )
 {
-	CRagdollPropAttached *pRagdoll = dynamic_cast<CRagdollPropAttached *>(pRagdollIn);
+	CRagdollPropAttached *pRagdoll = entity_cast<CRagdollPropAttached>(pRagdollIn);
 
 	if ( pRagdoll )
 	{
@@ -3584,14 +3442,14 @@ void DetachAttachedRagdollsForEntity( CBaseEntity *pRagdollParent )
 
 bool Ragdoll_IsPropRagdoll( CBaseEntity *pEntity )
 {
-	if ( dynamic_cast<CRagdollProp *>(pEntity) != nullptr )
+	if ( entity_cast<CRagdollProp>(pEntity) != nullptr )
 		return true;
 	return false;
 }
 
 ragdoll_t *Ragdoll_GetRagdoll( CBaseEntity *pEntity )
 {
-	CRagdollProp *pProp = dynamic_cast<CRagdollProp *>(pEntity);
+	CRagdollProp *pProp = entity_cast<CRagdollProp>(pEntity);
 	if ( pProp )
 		return pProp->GetRagdoll();
 	return nullptr;
@@ -3682,7 +3540,7 @@ void CRagdollProp::InputFadeAndRemove( inputdata_t &inputdata )
 
 void Ragdoll_GetAngleOverrideString( char *pOut, int size, CBaseEntity *pEntity )
 {
-	CRagdollProp *pRagdoll = dynamic_cast<CRagdollProp *>(pEntity);
+	CRagdollProp *pRagdoll = entity_cast<CRagdollProp>(pEntity);
 	if ( pRagdoll )
 	{
 		pRagdoll->GetAngleOverrideFromCurrentState( pOut, size );
@@ -3852,7 +3710,7 @@ void CStatueProp::Event_Killed_Impl( const CTakeDamageInfo &info )
 	SetThink( &CBaseEntity::SUB_Remove );
 }
 
-void CStatueProp::Freeze( float flFreezeAmount, CBaseEntity *pFreezer, Ray_t *pFreezeRay )
+void CStatueProp::Freeze_Impl( float flFreezeAmount, CBaseEntity *pFreezer, Ray_t *pFreezeRay )
 {
 	// Can't freeze a statue
 	TakeDamage( CTakeDamageInfo( pFreezer, pFreezer, 1, DMG_GENERIC ) );
@@ -4027,7 +3885,7 @@ bool CStatueProp::CreateVPhysicsFromHitBoxes( CBaseAnimating *pInitBaseAnimating
 
 		while ( pChild )
 		{
-			CEntityFreezing *pFreezing = dynamic_cast<CEntityFreezing*>( pChild );
+			CEntityFreezing *pFreezing = entity_cast<CEntityFreezing>( pChild );
 			if ( pFreezing )
 			{
 				pFreezing->FinishFreezing();
@@ -4245,7 +4103,7 @@ const objectparams_t g_PhysDefaultObjectParams =
 	true,// enable collisions?
 };
 
-PRECACHE_REGISTER_BEGIN( GLOBAL, PhysFrictionEffect )
+PRECACHE_REGISTER_BEGIN( SERVERGLOBAL, PhysFrictionEffect )
 	PRECACHE( PARTICLE_SYSTEM, "impact_physics_dust" )
 	PRECACHE( PARTICLE_SYSTEM, "impact_physics_sparks" )
 PRECACHE_REGISTER_END()
@@ -4874,48 +4732,6 @@ IPhysicsObject *PhysCreateWorld_Shared( CBaseEntity *pWorld, vcollide_t *pWorldC
 	return pWorldPhysics;
 }
 
-//=============================================================================
-//
-// Physics Game Trace
-//
-class CPhysicsGameTrace : public IPhysicsGameTrace
-{
-public:
-
-	void VehicleTraceRay( const Ray_t &ray, void *pVehicle, trace_t *pTrace );
-	void VehicleTraceRayWithWater( const Ray_t &ray, void *pVehicle, trace_t *pTrace );
-	bool VehiclePointInWater( const Vector &vecPoint );
-};
-
-CPhysicsGameTrace g_PhysGameTrace;
-IPhysicsGameTrace *physgametrace = &g_PhysGameTrace;
-
-//-----------------------------------------------------------------------------
-// Purpose: Game ray-traces in vphysics.
-//-----------------------------------------------------------------------------
-void CPhysicsGameTrace::VehicleTraceRay( const Ray_t &ray, void *pVehicle, trace_t *pTrace )
-{
-	CBaseEntity *pBaseEntity = static_cast<CBaseEntity*>( pVehicle );
-	UTIL_TraceRay( ray, MASK_SOLID, pBaseEntity, COLLISION_GROUP_NONE, pTrace );
-}
-
-//-----------------------------------------------------------------------------
-// Purpose: Game ray-traces in vphysics.
-//-----------------------------------------------------------------------------
-void CPhysicsGameTrace::VehicleTraceRayWithWater( const Ray_t &ray, void *pVehicle, trace_t *pTrace )
-{
-	CBaseEntity *pBaseEntity = static_cast<CBaseEntity*>( pVehicle );
-	UTIL_TraceRay( ray, MASK_SOLID|MASK_WATER, pBaseEntity, COLLISION_GROUP_NONE, pTrace );
-}
-
-//-----------------------------------------------------------------------------
-// Purpose: Test to see if a vehicle point is in water.
-//-----------------------------------------------------------------------------
-bool CPhysicsGameTrace::VehiclePointInWater( const Vector &vecPoint )
-{
-	return ( ( UTIL_PointContents( vecPoint, MASK_WATER ) & MASK_WATER ) != 0 );
-}
-
 void PhysRecheckObjectPair( IPhysicsObject *pObject0, IPhysicsObject *pObject1 )
 {
 	if ( !pObject0->IsStatic() )
@@ -5217,4 +5033,25 @@ float PhysGetEntityMass( CBaseEntity *pEntity )
 	}
 
 	return otherMass;
+}
+
+
+CDataObjectAccessSystem::~CDataObjectAccessSystem() = default;
+
+// declared in :nav_4 and defined here for the same reason
+CEntityDataInstantiator::CEntityDataInstantiator( void *( *pfnCreate )(), void ( *pfnDestroy )( void * ) )
+	: m_pfnCreate( pfnCreate ), m_pfnDestroy( pfnDestroy )
+{
+	m_HashTable.reserve( 64 );
+}
+
+CEntityDataInstantiator::~CEntityDataInstantiator() = default;
+
+CDataObjectAccessSystem::CDataObjectAccessSystem()
+{
+	m_kind = GameSystemKindIds::kind_of< CDataObjectAccessSystem >;
+    	static_assert( (int)NUM_DATAOBJECT_TYPES <= (int)MAX_ACCESSORS );
+
+		V_memset( m_Accessors, 0, sizeof( m_Accessors ) );
+	
 }

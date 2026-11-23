@@ -2,6 +2,7 @@
 // Copyright 2022 Joshua Ashton and Josh Dowell (Slartibarty)
 
 
+#include "vjolt_jolt.h"
 #include <Jolt/Jolt.h>
 #include <Jolt/RegisterTypes.h>
 #include <Jolt/Core/JobSystemWithBarrier.h>
@@ -38,7 +39,6 @@ import ks.math.compressed_vector;
 import ks.math.mathlib;
 import ks.math.vector;
 import ks.platform;
-import ks.simd;
 #include "bspfile.h"
 #include "cmodel.h"
 #include "vphysics/collision_set.h"
@@ -50,7 +50,7 @@ import ks.simd;
 
 //-------------------------------------------------------------------------------------------------
 
-JoltPhysicsShadowController::JoltPhysicsShadowController( JoltPhysicsObject *pObject, bool allowTranslation, bool allowRotation )
+IPhysicsShadowController::IPhysicsShadowController( IPhysicsObject *pObject, bool allowTranslation, bool allowRotation )
 	: m_pObject( pObject ), m_allowTranslation( allowTranslation ), m_allowRotation( allowRotation )
 {
 	// Make our object kinematic
@@ -60,7 +60,7 @@ JoltPhysicsShadowController::JoltPhysicsShadowController( JoltPhysicsObject *pOb
 	m_pObject->SetCallbackFlags( m_savedCallbackFlags | CALLBACK_SHADOW_COLLISION );
 }
 
-JoltPhysicsShadowController::~JoltPhysicsShadowController()
+IPhysicsShadowController::~IPhysicsShadowController()
 {
 	if ( !( m_pObject->GetCallbackFlags() & CALLBACK_MARKED_FOR_DELETE ) )
 	{
@@ -70,23 +70,23 @@ JoltPhysicsShadowController::~JoltPhysicsShadowController()
 
 //-------------------------------------------------------------------------------------------------
 
-void JoltPhysicsShadowController::Update( const Vector &position, const QAngle &angles, float timeOffset )
+void IPhysicsShadowController::Update( const Vector &position, const QAngle &angles, float timeOffset )
 {
 	// timeOffset == secondsToArrival
 
 	JPH::Vec3 targetPosition = SourceToJolt::Distance( position );
 	JPH::Quat targetRotation = SourceToJolt::Angle( angles );
 
-	if ( targetPosition.IsClose( m_targetPosition, 1e-8f ) && targetRotation.IsClose( m_targetRotation, 1e-8f ) )
+	if ( targetPosition.IsClose( SourceToJolt::Unitless( m_targetPosition ), 1e-8f ) && targetRotation.IsClose( SourceToJolt::Quat( m_targetRotation ), 1e-8f ) )
 		return;
 
-	m_targetPosition = targetPosition;
-	m_targetRotation = targetRotation;
+	m_targetPosition = JoltToSource::Unitless( targetPosition );
+	m_targetRotation = JoltToSource::Quat( targetRotation );
 	m_secondsToArrival = Max( timeOffset, 0.0f );
 	m_enabled = true;
 }
 
-void JoltPhysicsShadowController::MaxSpeed( float maxSpeed, float maxAngularSpeed )
+void IPhysicsShadowController::MaxSpeed( float maxSpeed, float maxAngularSpeed )
 {
 	m_maxSpeed = maxSpeed;
 	m_maxDampSpeed = maxSpeed;
@@ -94,7 +94,7 @@ void JoltPhysicsShadowController::MaxSpeed( float maxSpeed, float maxAngularSpee
 	m_maxDampAngular = maxAngularSpeed;
 }
 
-void JoltPhysicsShadowController::StepUp( float height )
+void IPhysicsShadowController::StepUp( float height )
 {
 	if ( height == 0.0f )
 		return;
@@ -104,34 +104,34 @@ void JoltPhysicsShadowController::StepUp( float height )
 
 //-------------------------------------------------------------------------------------------------
 	
-void JoltPhysicsShadowController::SetTeleportDistance( float teleportDistance )
+void IPhysicsShadowController::SetTeleportDistance( float teleportDistance )
 {
 	m_teleportDistance = SourceToJolt::Distance( teleportDistance );
 }
 
-bool JoltPhysicsShadowController::AllowsTranslation()
+bool IPhysicsShadowController::AllowsTranslation()
 {
 	return m_allowTranslation;
 }
 
-bool JoltPhysicsShadowController::AllowsRotation()
+bool IPhysicsShadowController::AllowsRotation()
 {
 	return m_allowRotation;
 }
 
 //-------------------------------------------------------------------------------------------------
 
-void JoltPhysicsShadowController::SetPhysicallyControlled( bool isPhysicallyControlled )
+void IPhysicsShadowController::SetPhysicallyControlled( bool isPhysicallyControlled )
 {
 	m_isPhysicallyControlled = isPhysicallyControlled;
 }
 
-bool JoltPhysicsShadowController::IsPhysicallyControlled()
+bool IPhysicsShadowController::IsPhysicallyControlled()
 {
 	return m_isPhysicallyControlled;
 }
 
-void JoltPhysicsShadowController::GetLastImpulse( Vector *pOut )
+void IPhysicsShadowController::GetLastImpulse( Vector *pOut )
 {
 	//*pOut = JoltToSource::Distance( m_lastImpulse );
 	VectorClear( *pOut );
@@ -141,14 +141,14 @@ void JoltPhysicsShadowController::GetLastImpulse( Vector *pOut )
 // IMPLEMENT ME!
 static constexpr int ShadowMaterialIndex = 0xF000;
 
-void JoltPhysicsShadowController::UseShadowMaterial( bool bUseShadowMaterial )
+void IPhysicsShadowController::UseShadowMaterial( bool bUseShadowMaterial )
 {
 	if ( !m_pObject )
 		return;
 
 }
 
-void JoltPhysicsShadowController::ObjectMaterialChanged( int materialIndex )
+void IPhysicsShadowController::ObjectMaterialChanged( int materialIndex )
 {
 	if ( !m_pObject )
 		return;
@@ -158,24 +158,24 @@ void JoltPhysicsShadowController::ObjectMaterialChanged( int materialIndex )
 
 //-------------------------------------------------------------------------------------------------
 
-float JoltPhysicsShadowController::GetTargetPosition( Vector *pPositionOut, QAngle *pAnglesOut )
+float IPhysicsShadowController::GetTargetPosition( Vector *pPositionOut, QAngle *pAnglesOut )
 {
 	if ( pPositionOut )
-		*pPositionOut = JoltToSource::Distance( m_targetPosition );
+		*pPositionOut = JoltToSource::Distance( SourceToJolt::Unitless( m_targetPosition ) );
 	if ( pAnglesOut )
-		*pAnglesOut = JoltToSource::Angle( m_targetRotation );
+		*pAnglesOut = JoltToSource::Angle( SourceToJolt::Quat( m_targetRotation ) );
 
 	return m_secondsToArrival;
 }
 
 //-------------------------------------------------------------------------------------------------
 	
-float JoltPhysicsShadowController::GetTeleportDistance()
+float IPhysicsShadowController::GetTeleportDistance()
 {
 	return JoltToSource::Distance( m_teleportDistance );
 }
 
-void JoltPhysicsShadowController::GetMaxSpeed( float *pMaxSpeedOut, float *pMaxAngularSpeedOut )
+void IPhysicsShadowController::GetMaxSpeed( float *pMaxSpeedOut, float *pMaxAngularSpeedOut )
 {
 	if ( pMaxSpeedOut )
 		*pMaxSpeedOut = m_maxSpeed;
@@ -186,7 +186,7 @@ void JoltPhysicsShadowController::GetMaxSpeed( float *pMaxSpeedOut, float *pMaxA
 
 //-------------------------------------------------------------------------------------------------
 
-void JoltPhysicsShadowController::OnPreSimulate( float flDeltaTime )
+void IPhysicsShadowController::OnPreSimulate( float flDeltaTime )
 {
 	if (!m_enabled)
 		return;
@@ -195,10 +195,10 @@ void JoltPhysicsShadowController::OnPreSimulate( float flDeltaTime )
 
 	JPH::BodyInterface &bodyInterface = m_pObject->GetEnvironment()->GetPhysicsSystem()->GetBodyInterfaceNoLock();
 	if ( m_secondsToArrival > 0.0f )
-		bodyInterface.MoveKinematic( m_pObject->GetBodyID(), m_targetPosition, m_targetRotation, m_secondsToArrival );
+		bodyInterface.MoveKinematic( m_pObject->GetBodyID(), SourceToJolt::Unitless( m_targetPosition ), SourceToJolt::Quat( m_targetRotation ), m_secondsToArrival );
 	else
 	{
-		bodyInterface.SetPositionAndRotation( m_pObject->GetBodyID(), m_targetPosition, m_targetRotation, JPH::EActivation::Activate );
+		bodyInterface.SetPositionAndRotation( m_pObject->GetBodyID(), SourceToJolt::Unitless( m_targetPosition ), SourceToJolt::Quat( m_targetRotation ), JPH::EActivation::Activate );
 		bodyInterface.SetLinearAndAngularVelocity( m_pObject->GetBodyID(), JPH::Vec3::sZero(), JPH::Vec3::sZero() );
 		m_enabled = false;
 	}
@@ -207,4 +207,3 @@ void JoltPhysicsShadowController::OnPreSimulate( float flDeltaTime )
 }
 
 //-------------------------------------------------------------------------------------------------
-#include "facade/iphysicsshadowcontroller.inl"

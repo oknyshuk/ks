@@ -4,7 +4,6 @@
 import ks.core.cmdline;
 import ks.core.dbg;
 import ks.platform;
-import ks.simd;
 import ks.tier1.bitbuf;
 import ks.tier1.strtools;
 import ks.tier1.vector_ops;
@@ -34,25 +33,27 @@ bool DataTable_SetupReceiveTableFromSendTable( SendTable *sendTable, bool bNeeds
 	// Create a decoder for it if necessary.
 	if ( bNeedsDecoder )
 	{
-		// Make a decoder for it.
-		CRecvDecoder *pDecoder = g_RecvDecoders.emplace_back( std::make_unique< CRecvDecoder >() ).get();
-		
 		RecvTable *pRecvTable = FindRecvTable( pTable->m_pNetTableName );
+
 		if ( !pRecvTable )
 		{
 			DataTable_Warning( "No matching RecvTable for SendTable '%s'.\n", pTable->m_pNetTableName );
-			return false;
 		}
+		else
+		{
+			// Make a decoder for it.
+			CRecvDecoder *pDecoder = g_RecvDecoders.emplace_back( std::make_unique< CRecvDecoder >() ).get();
 
-		pRecvTable->m_pDecoder = pDecoder;
-		pDecoder->m_pTable = pRecvTable;
+			pRecvTable->m_pDecoder = pDecoder;
+			pDecoder->m_pTable = pRecvTable;
 
-		pDecoder->m_pClientSendTable = pClientSendTable;
-		pDecoder->m_Precalc.m_pSendTable = pClientSendTable->GetSendTable();
-		pClientSendTable->GetSendTable()->m_pPrecalc = &pDecoder->m_Precalc;
+			pDecoder->m_pClientSendTable = pClientSendTable;
+			pDecoder->m_Precalc.m_pSendTable = pClientSendTable->GetSendTable();
+			pClientSendTable->GetSendTable()->m_pPrecalc = &pDecoder->m_Precalc;
 
-		// Initialize array properties.
-		SetupArrayProps_R<RecvTable, RecvTable::PropType>( pRecvTable );
+			// Initialize array properties.
+			SetupArrayProps_R<RecvTable, RecvTable::PropType>( pRecvTable );
+		}
 	}
 
 	// Read the property list.
@@ -171,7 +172,7 @@ void DataTable_CreateClientTablesFromServerTables()
 	}
 }
 
-void DataTable_CreateClientClassInfosFromServerClasses( CBaseClientState *pState )
+void DataTable_CreateClientClassInfosFromServerClasses( CClientState *pState )
 {
 	if ( !serverGameDLL )
 	{

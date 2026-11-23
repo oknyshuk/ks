@@ -2,7 +2,6 @@
 // Copyright (c) 1996-2005 Valve Corporation
 
 import ks.platform;
-import ks.simd;
 import ks.tier1.convar;
 import ks.tier1.iconvar;
 #include "BaseVSShader.h"
@@ -13,6 +12,7 @@ import ks.tier1.iconvar;
 #include "sky_hdr_compressed_ps20b.inc"
 #include "sky_hdr_compressed_rgbs_ps20.inc"
 #include "sky_hdr_compressed_rgbs_ps20b.inc"
+#include "shader_classes.h"
 
 import std;
 

@@ -4,7 +4,6 @@
 
 import std;
 import ks.platform;
-import ks.simd;
 import ks.tier1.iappsystem;
 import ks.tier1.createinterface;
 import ks.tier1.interfaces;
@@ -23,15 +22,12 @@ class IResourceAccessControl
 {
 public:
 	//--------------------------------------------------------
-	// App system protocol. Not an IAppSystem: CAppSystemGroup drives it by kind (see AppSystemRef).
+	// Lifetime: the startup code calls Connect, Init, Shutdown, Disconnect in a fixed order.
 	//--------------------------------------------------------
-	bool Connect( CreateInterfaceFn factory );
+	bool Connect();
 	void Disconnect();
-	void *QueryInterface( const char *pInterfaceName );
 	InitReturnVal_t Init();
 	void Shutdown();
-	const AppSystemInfo_t *GetDependencies() { return nullptr; }
-	void Reconnect( CreateInterfaceFn factory, const char *pInterfaceName ) { ReconnectInterface( factory, pInterfaceName ); }
 
 	// Creates, destroys a resource list
 	ResourceList_t CreateResourceList( const char *pDebugName );
@@ -46,4 +42,30 @@ public:
 
 	// Is access to this resource allowed?
 	bool IsAccessAllowed( ResourceTypeOld_t nType, const char *pResource );
+
+	IResourceAccessControl();
+	IResourceAccessControl( const IResourceAccessControl & ) = delete;
+	IResourceAccessControl &operator=( const IResourceAccessControl & ) = delete;
+
+private:
+	enum
+	{
+		MAX_THREADS = 16
+	};
+
+	struct ResourceInfo_t
+	{
+		std::string m_DebugName;
+		std::vector< std::string > m_Resources[RESOURCE_TYPE_OLD_COUNT]; 
+	};
+
+	bool ContainsResource( ResourceList_t hResourceList, ResourceTypeOld_t nType, const char *pResourceName );
+	int FindOrAddCurrentThreadID();
+	void FixupResourceName( const char *pResourceName, char *pBuf, int nBufLen );
+
+	std::vector< ResourceInfo_t > m_ResourceLists;
+	int m_pLimitAccess[MAX_THREADS];
+	unsigned long m_pThread[MAX_THREADS];
+	int m_nThreadCount;
+	std::recursive_mutex m_Mutex;
 };

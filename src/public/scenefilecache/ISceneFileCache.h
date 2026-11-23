@@ -5,7 +5,6 @@
 import ks.core.basetypes;
 import ks.core.wchartypes;
 import ks.platform;
-import ks.simd;
 import ks.tier1.iappsystem;
 import ks.tier1.createinterface;
 import ks.tier1.interfaces;
@@ -24,15 +23,12 @@ class ISceneFileCache
 {
 public:
 	//--------------------------------------------------------
-	// App system protocol. Not an IAppSystem: CAppSystemGroup drives it by kind (see AppSystemRef).
+	// Lifetime: the startup code calls Connect, Init, Shutdown, Disconnect in a fixed order.
 	//--------------------------------------------------------
-	bool Connect( CreateInterfaceFn factory );
+	bool Connect();
 	void Disconnect();
-	void *QueryInterface( const char *pInterfaceName );
 	InitReturnVal_t Init();
 	void Shutdown();
-	const AppSystemInfo_t *GetDependencies() { return nullptr; }
-	void Reconnect( CreateInterfaceFn factory, const char *pInterfaceName ) { ReconnectInterface( factory, pInterfaceName ); }
 
 
 	// async implemenation
@@ -46,6 +42,19 @@ public:
 
 	// Physically reloads image from disk
 	void		Reload();
+
+	ISceneFileCache() = default;
+	ISceneFileCache( const ISceneFileCache & ) = delete;
+	ISceneFileCache &operator=( const ISceneFileCache & ) = delete;
+
+private:
+	// alternate implementation - uses a resident baked image of the file cache, contains all the compiled VCDs
+	// single i/o read at startup to mount the image
+	int			FindSceneInImage( const char *pSceneName );
+	bool		GetSceneDataFromImage( const char *pSceneName, int iIndex, byte *pData, std::size_t *pLength );
+
+	std::vector< std::byte >	m_SceneImageFile;
 };
 
-inline constexpr const char *SCENE_FILE_CACHE_INTERFACE_VERSION = "SceneFileCache002";
+// The one scene file cache (SceneFileCache.cpp)
+extern ISceneFileCache g_SceneFileCache;

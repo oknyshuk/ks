@@ -4,7 +4,6 @@
 
 import std;
 import ks.platform;
-import ks.simd;
 #include "input_device.h"
 
 class PlatformInputDevice

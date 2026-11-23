@@ -11,7 +11,6 @@ import ks.math.vector;
 import ks.math.vector2d;
 import ks.math.vector4d;
 import ks.platform;
-import ks.simd;
 import ks.tier1.bit_ops;
 import ks.tier1.createinterface;
 #include "bspfile.h"
@@ -662,7 +661,7 @@ inline void CCoreDispNode::GetRayBoundingBox( int index, Vector& bMin, Vector& b
 //
 // CCoreInfoBuilder - the primary data necessay to derive a displacement surface
 //                    used by WorldCraft (CMapFace, CMapDisp), VRAD (dface_t, ddispinto_t),
-//                    and the engine (msurface_t, CDispInfo)
+//                    and the engine (msurface_t, IDispInfo)
 //
 
 struct CoreDispVert_t
@@ -744,10 +743,14 @@ public:
 // CDispUtilsHelper implementation.
 public:
 
-	virtual CDispNeighbor*			GetEdgeNeighbor( int index );
-	virtual CDispCornerNeighbors*	GetCornerNeighbors( int index );
-	virtual const CPowerInfo* 		GetPowerInfo() const;
-	virtual CDispUtilsHelper*		GetDispUtilsByIndex( int index );
+	CDispNeighbor*			GetEdgeNeighbor_Impl( int index );
+	CDispCornerNeighbors*	GetCornerNeighbors_Impl( int index );
+	const CPowerInfo* 		GetPowerInfo_Impl() const;
+	CDispUtilsHelper*		GetDispUtilsByIndex_Impl( int index );
+
+	// The dispatchers, overloaded below by const accessors of the same names.
+	using CDispUtilsHelper::GetEdgeNeighbor;
+	using CDispUtilsHelper::GetCornerNeighbors;
 
 
 public:

@@ -2,6 +2,7 @@
 // Copyright (c) 1996-2005 Valve Corporation
 
 import std;
+import std.compat;
 import ks.core.cmdline;
 import ks.core.dbg;
 import ks.core.numeric;
@@ -17,7 +18,6 @@ import ks.math.vector4d;
 import ks.math.vmatrix;
 import ks.math.vplane;
 import ks.platform;
-import ks.simd;
 import ks.tier1.convar;
 import ks.tier1.iconvar;
 import ks.tier1.interfaces;
@@ -42,9 +42,6 @@ constexpr auto DEFAULT_MAX_OCCLUDEE_AREA = 5.0f;
 
 inline constexpr const char *DEFAULT_OCCLUSION_STATE = "1";
 
-// Used by ViewData ring buffer
-constexpr auto OCCLUSION_SYSTEM_VIEWDATA_MAX = 32;
-
 ConVar r_visocclusion( "r_visocclusion", "0", FCVAR_CHEAT, "Activate/deactivate wireframe rendering of what the occlusion system is doing." );
 ConVar r_occlusion( "r_occlusion", DEFAULT_OCCLUSION_STATE, 0, "Activate/deactivate the occlusion system." );
 static ConVar r_occludermincount( "r_occludermincount", "0", 0, "At least this many occluders will be used, no matter how big they are." );
@@ -68,113 +65,6 @@ struct EdgeVisualizationInfo_t
 static std::vector< EdgeVisualizationInfo_t > g_EdgeVisualization;
 
 
-//-----------------------------------------------------------------------------
-//
-// Edge list that's fast to iterate over, fast to insert into
-//
-//-----------------------------------------------------------------------------
-class CWingedEdgeList
-{
-public:
-	struct WingedEdge_t
-	{
-		Vector m_vecPosition;		// of the upper point in y, measured in screen space
-		Vector m_vecPositionEnd;	// of the lower point in y, measured in screen space
-		float m_flDxDy;				// Change in x per unit in y.
-		float m_flOODy;
-		float m_flX;
-		short m_nLeaveSurfID;		// Unique index of the surface this is a part of
-		short m_nEnterSurfID;		// Unique index of the surface this is a part of
-		WingedEdge_t *m_pPrevActiveEdge;
-		WingedEdge_t *m_pNextActiveEdge;
-	};
-
-public:
-	CWingedEdgeList();
-
-	// Clears out the edge list
-	void Clear();
-
-	// Iteration
-	int EdgeCount() const;
-	WingedEdge_t &WingedEdge( int i );
-
-	// Adds an edge
-	int AddEdge( );
-	int AddEdge( const Vector &vecStartVert, const Vector &vecEndVert, int nLeaveSurfID, int nEnterSurfID );
-
-	// Adds a surface
-	int AddSurface( const cplane_t &plane );
-
-	// Does this edge list occlude another winged edge list?
-	bool IsOccludingEdgeList( CWingedEdgeList &testList );
-
-	// Queues up stuff to visualize
-	void QueueVisualization( unsigned char *pColor );
-
-	// Renders the winged edge list
-	void Visualize( unsigned char *pColor );
-
-	// Checks consistency of the edge list...
-	void CheckConsistency();
-
-private:
-	struct Surface_t
-	{
-		cplane_t m_Plane;			// measured in projection space
-	};
-
-private:
-	// Active edges...
-	WingedEdge_t *FirstActiveEdge( );
-	WingedEdge_t *LastActiveEdge( );
-	bool AtListEnd( const WingedEdge_t* pEdge ) const;
-	bool AtListStart( const WingedEdge_t* pEdge ) const;
-	void LinkActiveEdgeAfter( WingedEdge_t *pPrevEdge, WingedEdge_t *pInsertEdge );
-	void UnlinkActiveEdge( WingedEdge_t *pEdge );
-
-	// Used to insert an edge into the active edge list
-	bool IsEdgeXGreater( const WingedEdge_t *pEdge1, const WingedEdge_t *pEdge2 );
-
-	// Clears the active edge list
-	void ResetActiveEdgeList();
-
-	// Spew active edge list
-	void SpewActiveEdgeList( float y, bool bHex = false );
-
-	// Inserts an edge into the active edge list, sorted by X
-	void InsertActiveEdge( WingedEdge_t *pPrevEdge, WingedEdge_t *pInsertEdge );
-
-	// Returns true if this active edge list occludes another active edge list
-	bool IsOccludingActiveEdgeList( CWingedEdgeList &testList, float y );
-
-	// Advances the X values of the active edge list, with no reordering
-	bool AdvanceActiveEdgeList( float flCurrY );
-
-	// Advance the active edge list until a particular X value is reached.
-	WingedEdge_t *AdvanceActiveEdgeListToX( WingedEdge_t *pEdge, float x );
-
-	// Returns the z value of a surface given and x,y coordinate
-	float ComputeZValue( const Surface_t *pSurface, float x, float y ) const;
-
-	// Returns the next time in Y the edge list will undergo a change
-	float NextDiscontinuity() const;
-
-private:
-	// Active Edge list...
-	WingedEdge_t m_StartTerminal;
-	WingedEdge_t m_EndTerminal;
-
-	// Back surface...
-	Surface_t m_BackSurface;
-
-	// Next discontinuity..
-	float m_flNextDiscontinuity;
-	int m_nCurrentEdgeIndex;
-
-	std::vector< WingedEdge_t > m_WingedEdges;
-	std::vector< Surface_t > m_Surfaces;
-};
 
 
 
@@ -783,189 +673,6 @@ void CWingedEdgeList::Visualize( unsigned char *pColor )
 }
 
 
-//-----------------------------------------------------------------------------
-// Edge list that's fast to iterate over, fast to insert into
-//-----------------------------------------------------------------------------
-class CEdgeList
-{
-public:
-	struct Edge_t
-	{
-		Vector m_vecPosition;		// of the upper point in y, measured in screen space
-		Vector m_vecPositionEnd;	// of the lower point in y, measured in screen space
-		float m_flDxDy;				// Change in x per unit in y.
-		float m_flOODy;
-		float m_flX;
-		int   m_nSurfID;			// Unique index of the surface this is a part of
-
-		// Active edge list
-		Edge_t *m_pPrevActiveEdge;
-		Edge_t *m_pNextActiveEdge;
-	};
-
-public:
-	CEdgeList();
-
-	// Insertion
-	void AddEdge( Vector **ppEdgeVertices, int nSurfID );
-
-	// Surface ID management
-	int AddSurface( const cplane_t &plane );
-	void SetSurfaceArea( int nSurfID, float flArea );
-
-	// Removal
-	void RemoveAll();
-
-	// Visualization
-	void QueueVisualization( unsigned char *pColor );
-	void Visualize( unsigned char *pColor );
-
-	// Access
-	int EdgeCount() const;
-	int ActualEdgeCount() const;
-	const Edge_t &EdgeFromSortIndex( int nSortIndex ) const;
-	Edge_t &EdgeFromSortIndex( int nSortIndex );
-
-	// Is the test edge list occluded by this edge list
-	bool IsOccludingEdgeList( CEdgeList &testList );
-
-	// Reduces the active occlusion edge list to the bare minimum set of edges
-	void ReduceActiveList( CWingedEdgeList &newEdgeList );
-
-	// Removal of small occluders
-	void CullSmallOccluders();
-
-private:
-	struct Surface_t
-	{
-		cplane_t m_Plane;		// measured in projection space
-		float m_flOOz;
-		Surface_t *m_pPrevSurface;
-		Surface_t *m_pNextSurface;
-		int m_nSurfID;
-		float m_flArea;			// Area in screen space
-	};
-
-	struct ReduceInfo_t
-	{
-		short m_hEdge;
-		short m_nWingedEdge;
-		const Edge_t *m_pEdge;
-	};
-
-	enum
-	{
-		MAX_EDGE_CROSSINGS = 64
-	};
-
-	typedef std::vector< Edge_t > EdgeList_t;
-	 
-private:
-	// Gets an edge
-	const Edge_t &Edge( int nIndex ) const;
-
-	// Active edges...
-	const Edge_t *FirstActiveEdge( ) const;
-	Edge_t *FirstActiveEdge( );
-	const Edge_t *LastActiveEdge( ) const;
-	Edge_t *LastActiveEdge( );
-	bool AtListEnd( const Edge_t* pEdge ) const;
-	bool AtListStart( const Edge_t* pEdge ) const;
-	void LinkActiveEdgeAfter( Edge_t *pPrevEdge, Edge_t *pInsertEdge );
-	void UnlinkActiveEdge( Edge_t *pEdge );
-
-	// Surface list
-	Surface_t* TopSurface();
-	bool AtSurfListEnd( const Surface_t* pSurface ) const;
-	void CleanupCurrentSurfaceList();
-
-	// Active edge list
-	void ResetActiveEdgeList();
-	float NextDiscontinuity() const;
-
-	// Clears the current scan line
-	float ClearCurrentSurfaceList();
-
-	// Returns the z value of a surface given and x,y coordinate
-	float ComputeZValue( const Surface_t *pSurface, float x, float y ) const;
-
-	// Computes a point at a specified y value along an edge
-	void ComputePointAlongEdge( const Edge_t *pEdge, int nSurfID, float y, Vector *pPoint ) const;
-
-	// Inserts an edge into the active edge list, sorted by X
-	void InsertActiveEdge( Edge_t *pPrevEdge, Edge_t *pInsertEdge );
-
-	// Used to insert an edge into the active edge list
-	bool IsEdgeXGreater( const Edge_t *pEdge1, const Edge_t *pEdge2 );
-
-	// Reduces the active edge list into a subset of ones we truly care about
-	void ReduceActiveEdgeList( CWingedEdgeList &newEdgeList, float flMinY, float flMaxY );
-
-	// Discovers the first edge crossing discontinuity
-	float LocateEdgeCrossingDiscontinuity( float flNextY, float flPrevY, int &nCount, Edge_t **pInfo );
-
-	// Generates a list of surfaces on the current scan line
-	void UpdateCurrentSurfaceZValues( float x, float y );
-
-	// Intoruces a single new edge
-	void IntroduceSingleActiveEdge( const Edge_t *pEdge, float flCurrY );
-
-	// Returns true if pTestSurf is closer (lower z value)
-	bool IsSurfaceBehind( Surface_t *pTestSurf, Surface_t *pSurf );
-
-	// Advances the X values of the active edge list, with no reordering
-	void AdvanceActiveEdgeList( float flNextY );
-
-	void IntroduceNewActiveEdges( float y );
-	void ReorderActiveEdgeList( int nCount, Edge_t **ppInfo );
-
-	// Debugging spew
-	void SpewActiveEdgeList( float y, bool bHex = false );
-
-	// Checks consistency of the edge list...
-	void CheckConsistency();
-
-	struct EdgeLess
-	{
-		const EdgeList_t *m_pEdges;
-		bool operator()( unsigned short src1, unsigned short src2 ) const;
-	};
-
-	static int SurfCompare( const void *elem1, const void *elem2 );
-
-private:
-	// Used to sort surfaces by screen area
-	static Surface_t *s_pSortSurfaces;
-
-	// List of all edges
-	EdgeList_t m_Edges;
-	std::flat_multiset< unsigned short, EdgeLess > m_OrigSortIndices;
-	std::vector< unsigned short > m_SortIndices;
-	Edge_t m_StartTerminal;
-	Edge_t m_EndTerminal;
-
-	// Surfaces
-	std::vector< Surface_t > m_Surfaces;
-	std::vector< int > m_SurfaceSort;
-	Surface_t m_StartSurfTerminal;
-	Surface_t m_EndSurfTerminal;
-
-	// Active edges
-	int m_nCurrentEdgeIndex;
-	float m_flNextDiscontinuity;
-
-	// List of edges on the current Y scan-line
-	Edge_t *m_pCurrentActiveEdge;
-
-	// Last X on the current scan line
-	float m_flLastX;
-
-	// Reduce list
-	ReduceInfo_t *m_pNewReduceInfo;
-	ReduceInfo_t *m_pPrevReduceInfo;
-	int m_nNewReduceCount;
-	int m_nPrevReduceCount;
-};
 
 		
 //-----------------------------------------------------------------------------
@@ -1999,98 +1706,9 @@ void CEdgeList::Visualize( unsigned char *pColor )
 }
 
 
-//-----------------------------------------------------------------------------
-// Implementation of IOcclusionSystem
-//-----------------------------------------------------------------------------
-class COcclusionSystem : public IOcclusionSystem
-{
-public:
-	COcclusionSystem();
-	~COcclusionSystem();
-
-	// Inherited from IOcclusionSystem
-	void ActivateOccluder( int nOccluderIndex, bool bActive );
-	void SetView( const Vector &vecCameraPos, float flFOV, const VMatrix &worldToCamera, const VMatrix &cameraToProjection, const VPlane &nearClipPlane );
-	int GetViewId() const;
-	bool IsOccluded( int occlusionViewId, const Vector &vecAbsMins, const Vector &vecAbsMaxs );
-	void SetOcclusionParameters( float flMaxOccludeeArea, float flMinOccluderArea );
-	float MinOccluderArea() const;
-	void DrawDebugOverlays();
-
-public:
-	struct AxisAlignedPlane_t
-	{
-		int m_nAxis;
-		float m_flSign;
-		float m_flDist;
-	};
-
-	struct ViewData_t
-	{
-		bool m_bEdgeListDirty;
-		VMatrix m_WorldToProjection;
-		VMatrix m_WorldToCamera;
-		float m_flXProjScale;
-		float m_flYProjScale;
-		float m_flProjDistScale;
-		float m_flProjDistOffset;
-		Vector m_vecCameraPosition;		// in world space
-		cplane_t m_NearClipPlane;
-		float m_flNearPlaneDist;
-		float m_flFOVFactor;
-	};
-
-	// Recomputes the edge list for occluders
-	void RecomputeOccluderEdgeList( ViewData_t& viewData );
-
-	// Is the point inside the near plane?
-	bool IsPointInsideNearPlane( const ViewData_t& viewData, const Vector &vecPos ) const;
-	void IntersectWithNearPlane( const ViewData_t& viewData, const Vector &vecStart, const Vector &vecEnd, Vector &outPos ) const;
-
-	// Clips a polygon to the near clip plane
-	int ClipPolygonToNearPlane( const ViewData_t& viewData, Vector **ppVertices, int nVertexCount, Vector **ppOutVerts, bool *pClipped ) const;
-
-	// Project world-space verts + add into the edge list
-	void AddPolygonToEdgeList( const ViewData_t& viewData, CEdgeList &edgeList, Vector **ppPolygon, int nCount, int nSurfID, bool bClipped );
-
-	// Computes the plane equation of a polygon in screen space from a camera-space plane
-	void ComputeScreenSpacePlane( const ViewData_t& viewData, const cplane_t &cameraSpacePlane, cplane_t *pScreenSpacePlane );
-
-	// Used to clip the screen space polygons to the screen
-	void ResetClipTempVerts();
-	int ClipPolygonToAxisAlignedPlane( Vector **ppVertices, int nVertexCount, 
-								const AxisAlignedPlane_t &plane, Vector **ppOutVerts ) const;
-
-	// Is the point within an axis-aligned plane?
-	bool IsPointInsideAAPlane( const Vector &vecPos, const AxisAlignedPlane_t &plane ) const;
-	void IntersectWithAAPlane( const Vector &vecStart, const Vector &vecEnd, const AxisAlignedPlane_t &plane, Vector &outPos ) const;
-
-	// Stitches up clipped vertices
-	void StitchClippedVertices( Vector *pVertices, int nCount );
-
-public:
-
-	// Per-frame information
-	int			m_nCurrentViewId;
-	// ring buffer
-	ViewData_t	m_viewData[OCCLUSION_SYSTEM_VIEWDATA_MAX];
-	
-	CEdgeList m_EdgeList;
-	CWingedEdgeList m_WingedEdgeList;
-	std::vector< Vector > m_ClippedVerts;
-
-	float m_flMaxOccludeeArea;
-	float m_flMinOccluderArea;
-
-	// Stats
-	int m_nTests;
-	int m_nOccluded;
-};
-
-#include "facade/iocclusionsystem.inl"
 
 
-static COcclusionSystem g_OcclusionSystem;
+static IOcclusionSystem g_OcclusionSystem;
 
 
 
@@ -2106,7 +1724,7 @@ IOcclusionSystem *OcclusionSystem()
 //-----------------------------------------------------------------------------
 // Constructor, destructor
 //-----------------------------------------------------------------------------
-COcclusionSystem::COcclusionSystem()
+IOcclusionSystem::IOcclusionSystem()
 {
 	m_nCurrentViewId = 0;
 	for (int i = 0; i < OCCLUSION_SYSTEM_VIEWDATA_MAX; ++i)
@@ -2119,7 +1737,7 @@ COcclusionSystem::COcclusionSystem()
 	m_flMaxOccludeeArea = DEFAULT_MAX_OCCLUDEE_AREA;
 }
 
-COcclusionSystem::~COcclusionSystem()
+IOcclusionSystem::~IOcclusionSystem()
 {
 }
 
@@ -2127,13 +1745,13 @@ COcclusionSystem::~COcclusionSystem()
 //-----------------------------------------------------------------------------
 // Occlusion parameters?
 //-----------------------------------------------------------------------------
-void COcclusionSystem::SetOcclusionParameters( float flMaxOccludeeArea, float flMinOccluderArea )
+void IOcclusionSystem::SetOcclusionParameters( float flMaxOccludeeArea, float flMinOccluderArea )
 {
 	m_flMaxOccludeeArea = (flMaxOccludeeArea ? flMaxOccludeeArea : DEFAULT_MAX_OCCLUDEE_AREA) * 0.01f;
 	m_flMinOccluderArea = (flMinOccluderArea ? flMinOccluderArea : DEFAULT_MIN_OCCLUDER_AREA);
 }
 
-float COcclusionSystem::MinOccluderArea() const
+float IOcclusionSystem::MinOccluderArea() const
 {
 	return m_flMinOccluderArea;
 }
@@ -2142,12 +1760,12 @@ float COcclusionSystem::MinOccluderArea() const
 //-----------------------------------------------------------------------------
 // Is the point within the near plane?
 //-----------------------------------------------------------------------------
-inline bool COcclusionSystem::IsPointInsideNearPlane( const ViewData_t& viewData, const Vector &vecPos ) const
+inline bool IOcclusionSystem::IsPointInsideNearPlane( const ViewData_t& viewData, const Vector &vecPos ) const
 {
 	return DotProduct( vecPos, viewData.m_NearClipPlane.normal ) >= viewData.m_NearClipPlane.dist;
 }
 
-inline void COcclusionSystem::IntersectWithNearPlane( const ViewData_t& viewData, const Vector &vecStart, const Vector &vecEnd, Vector &outPos ) const
+inline void IOcclusionSystem::IntersectWithNearPlane( const ViewData_t& viewData, const Vector &vecStart, const Vector &vecEnd, Vector &outPos ) const
 {
 	Vector vecDir;
 	VectorSubtract( vecEnd, vecStart, vecDir );
@@ -2163,7 +1781,7 @@ inline void COcclusionSystem::IntersectWithNearPlane( const ViewData_t& viewData
 //-----------------------------------------------------------------------------
 static Vector s_TempVertMemory[256];
 
-int COcclusionSystem::ClipPolygonToNearPlane( const ViewData_t& viewData, Vector **ppVertices, int nVertexCount, Vector **ppOutVerts, bool *pClipped ) const
+int IOcclusionSystem::ClipPolygonToNearPlane( const ViewData_t& viewData, Vector **ppVertices, int nVertexCount, Vector **ppOutVerts, bool *pClipped ) const
 {
 	*pClipped = false;
 
@@ -2214,12 +1832,12 @@ int COcclusionSystem::ClipPolygonToNearPlane( const ViewData_t& viewData, Vector
 //-----------------------------------------------------------------------------
 // Is the point within an axis-aligned plane?
 //-----------------------------------------------------------------------------
-inline bool COcclusionSystem::IsPointInsideAAPlane( const Vector &vecPos, const AxisAlignedPlane_t &plane ) const
+inline bool IOcclusionSystem::IsPointInsideAAPlane( const Vector &vecPos, const AxisAlignedPlane_t &plane ) const
 {
 	return vecPos[plane.m_nAxis] * plane.m_flSign >= plane.m_flDist;
 }
 
-inline void COcclusionSystem::IntersectWithAAPlane( const Vector &vecStart, const Vector &vecEnd, const AxisAlignedPlane_t &plane, Vector &outPos ) const
+inline void IOcclusionSystem::IntersectWithAAPlane( const Vector &vecStart, const Vector &vecEnd, const AxisAlignedPlane_t &plane, Vector &outPos ) const
 {
 	float t = IntersectRayWithAAPlane( vecStart, vecEnd, plane.m_nAxis, plane.m_flSign, plane.m_flDist );
 	VectorLerp( vecStart, vecEnd, t, outPos );
@@ -2231,12 +1849,12 @@ inline void COcclusionSystem::IntersectWithAAPlane( const Vector &vecStart, cons
 //-----------------------------------------------------------------------------
 static int s_nTempVertCount = 0;
 
-void COcclusionSystem::ResetClipTempVerts()
+void IOcclusionSystem::ResetClipTempVerts()
 {
 	s_nTempVertCount = 0;
 }
 
-int COcclusionSystem::ClipPolygonToAxisAlignedPlane( Vector **ppVertices, int nVertexCount, 
+int IOcclusionSystem::ClipPolygonToAxisAlignedPlane( Vector **ppVertices, int nVertexCount, 
 							const AxisAlignedPlane_t &plane, Vector **ppOutVerts ) const
 {
 	// Ye Olde Sutherland-Hodgman clipping algorithm
@@ -2280,7 +1898,7 @@ int COcclusionSystem::ClipPolygonToAxisAlignedPlane( Vector **ppVertices, int nV
 //-----------------------------------------------------------------------------
 // Computes the plane equation of a polygon in screen space from a world-space plane
 //-----------------------------------------------------------------------------
-void COcclusionSystem::ComputeScreenSpacePlane( const ViewData_t& viewData, const cplane_t &cameraSpacePlane, cplane_t *pScreenSpacePlane )
+void IOcclusionSystem::ComputeScreenSpacePlane( const ViewData_t& viewData, const cplane_t &cameraSpacePlane, cplane_t *pScreenSpacePlane )
 {
 	// Here's how this is computed:
 	// If the *camera* space plane is Ax+By+Cz = D, 
@@ -2307,7 +1925,7 @@ void COcclusionSystem::ComputeScreenSpacePlane( const ViewData_t& viewData, cons
 //-----------------------------------------------------------------------------
 // Stitches up clipped vertices
 //-----------------------------------------------------------------------------
-void COcclusionSystem::StitchClippedVertices( Vector *pVertices, int nCount )
+void IOcclusionSystem::StitchClippedVertices( Vector *pVertices, int nCount )
 {
 	for ( int i = 0; i < nCount; ++i )
 	{
@@ -2337,7 +1955,7 @@ void COcclusionSystem::StitchClippedVertices( Vector *pVertices, int nCount )
 //-----------------------------------------------------------------------------
 // Project world-space verts + add into the edge list
 //-----------------------------------------------------------------------------
-void COcclusionSystem::AddPolygonToEdgeList( const ViewData_t& viewData, CEdgeList &edgeList, Vector **ppPolygon, int nCount, int nSurfID, bool bClipped )
+void IOcclusionSystem::AddPolygonToEdgeList( const ViewData_t& viewData, CEdgeList &edgeList, Vector **ppPolygon, int nCount, int nSurfID, bool bClipped )
 {
 	ks::ScratchArena<> scratch;
 	// Transform the verts into projection space
@@ -2430,7 +2048,7 @@ void COcclusionSystem::AddPolygonToEdgeList( const ViewData_t& viewData, CEdgeLi
 //-----------------------------------------------------------------------------
 // Recomputes the occluder edge list
 //-----------------------------------------------------------------------------
-void COcclusionSystem::RecomputeOccluderEdgeList( ViewData_t& viewData )
+void IOcclusionSystem::RecomputeOccluderEdgeList( ViewData_t& viewData )
 {
 	ks::ScratchArena<> scratch;
 #ifndef DEDICATED
@@ -2515,7 +2133,7 @@ void COcclusionSystem::RecomputeOccluderEdgeList( ViewData_t& viewData )
 //-----------------------------------------------------------------------------
 // Occluder list management
 //-----------------------------------------------------------------------------
-void COcclusionSystem::ActivateOccluder( int nOccluderIndex, bool bActive )
+void IOcclusionSystem::ActivateOccluder( int nOccluderIndex, bool bActive )
 {
 	if ( ( nOccluderIndex >= host_state.worldbrush->numoccluders ) || ( nOccluderIndex < 0 ) )
 		return;
@@ -2536,7 +2154,7 @@ void COcclusionSystem::ActivateOccluder( int nOccluderIndex, bool bActive )
 }
 
 
-void COcclusionSystem::SetView( const Vector &vecCameraPos, float flFOV, const VMatrix &worldToCamera, 
+void IOcclusionSystem::SetView( const Vector &vecCameraPos, float flFOV, const VMatrix &worldToCamera, 
 			const VMatrix &cameraToProjection, const VPlane &nearClipPlane )
 {
 	m_nCurrentViewId = ( m_nCurrentViewId + 1 ) % OCCLUSION_SYSTEM_VIEWDATA_MAX;
@@ -2575,7 +2193,7 @@ void COcclusionSystem::SetView( const Vector &vecCameraPos, float flFOV, const V
 	}
 }
 
-int COcclusionSystem::GetViewId() const
+int IOcclusionSystem::GetViewId() const
 {
 	return m_nCurrentViewId;
 }
@@ -2610,6 +2228,9 @@ static unsigned char s_VisualizationColor[2][4] =
 	{ 0, 255, 0, 255 } 
 };
 
+// TU-local: public/expressionsample.h has an unrelated global EdgeInfo_t (ODR violation under LTO)
+namespace
+{
 struct EdgeInfo_t
 {
 	unsigned char m_nVert[2];
@@ -2617,6 +2238,7 @@ struct EdgeInfo_t
 	int m_nTestCount;
 	int m_nMinVert;
 };
+}
 
 // NOTE: The face indices here have to very carefully ordered for the algorithm
 // to work. They must be ordered so that vert0 -> vert1 is clockwise
@@ -2687,7 +2309,7 @@ struct WingedEdgeLess
 	}
 };
 
-bool COcclusionSystem::IsOccluded( int occlusionViewId, const Vector &vecAbsMins, const Vector &vecAbsMaxs )
+bool IOcclusionSystem::IsOccluded( int occlusionViewId, const Vector &vecAbsMins, const Vector &vecAbsMaxs )
 {
 	if ( r_occlusion.GetInt() == 0 )
 		return false;
@@ -2697,7 +2319,7 @@ bool COcclusionSystem::IsOccluded( int occlusionViewId, const Vector &vecAbsMins
 
 	ViewData_t* pActiveView = &m_viewData[occlusionViewId];
 
-	CVProfScope _( "COcclusionSystem::IsOccluded", 0, VPROF_BUDGETGROUP_OCCLUSION, false, BUDGETFLAG_OTHER );
+	CVProfScope _( "IOcclusionSystem::IsOccluded", 0, VPROF_BUDGETGROUP_OCCLUSION, false, BUDGETFLAG_OTHER );
 
 	// @MULTICORE (toml 9/11/2006): need to eliminate this mutex
 	static std::recursive_mutex mutex;
@@ -2937,7 +2559,7 @@ void VisualizeQueuedEdges( )
 //-----------------------------------------------------------------------------
 // Render debugging overlay
 //-----------------------------------------------------------------------------
-void COcclusionSystem::DrawDebugOverlays()
+void IOcclusionSystem::DrawDebugOverlays()
 {
 	// Draw the occludees
 	VisualizeQueuedEdges();

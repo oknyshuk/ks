@@ -10,7 +10,6 @@ import ks.math.compressed_vector;
 import ks.math.vector;
 import ks.math.vplane;
 import ks.platform;
-import ks.simd;
 import ks.tier1.bitbuf;
 import ks.tier1.convar;
 import ks.tier1.cvar;
@@ -43,12 +42,10 @@ struct  Ray_t;
 struct	studiohdr_t;
 struct	vcollide_t;
 class	IRecipientFilter;
-class	ITraceFilter;
 struct	client_textmessage_t;
-class	INetChannelInfo;
+class	INetChannel;
 class	ISpatialPartition;
 class CStandardSendProxies;
-class IAchievementMgr;
 class ISPSharedMemory;
 namespace ks::net { struct CEngineGotvSyncPacket; }
 
@@ -175,7 +172,7 @@ public:
 	int			GetEntityCount( void );
 	
 	// Get stats info interface for a client netchannel
-	INetChannelInfo* GetPlayerNetInfo( int playerIndex );
+	INetChannel* GetPlayerNetInfo( int playerIndex );
 	
 	// Allocate space for string and return index/offset of string in global string list
 	// If iForceEdictIndex is not -1, then it will return the edict with that index. If that edict index
@@ -380,8 +377,6 @@ public:
 	// Cleans up the cluster list
 	void CleanUpEntityClusterList( PVSInfo_t *pPVSInfo );
 
-	void SetAchievementMgr( IAchievementMgr *pAchievementMgr );
-	IAchievementMgr *GetAchievementMgr();
 
 	int	GetAppID();
 	
@@ -510,6 +505,19 @@ public:
 	void ClientResetReplayRequestTime( int nClientIndex );
 	bool AnyClientsInHltvReplayMode();
 	int GetLocalClientIndex( void );
+
+public:
+	IVEngineServer() = default;
+	IVEngineServer( const IVEngineServer & ) = delete;
+	IVEngineServer &operator=( const IVEngineServer & ) = delete;
+
+	// Sends text over to the client's execution buffer
+	void ClientCommandV( edict_t* pEdict, const char* szFmt, std::va_list argptr );
+	// Validates user message type and checks to see if it's variable length
+	// returns true if variable length
+	int Message_CheckMessageLength();
+	void Con_NPrintfV( int pos, const char *fmt, std::va_list argptr );
+	void Con_NXPrintfV( const struct con_nprint_s *info, const char *fmt, std::va_list argptr );
 };
 
 inline constexpr const char *INTERFACEVERSION_SERVERGAMEDLL = "ServerGameDLL005";
@@ -522,174 +530,170 @@ class IServerGameDLL
 public:
 	// Initialize the game (one-time call when the DLL is first loaded )
 	// Return false if there is an error during startup.
-	virtual bool			DLLInit(	CreateInterfaceFn engineFactory, 
+	bool			DLLInit(	CreateInterfaceFn engineFactory, 
 										CreateInterfaceFn physicsFactory, 
 										CreateInterfaceFn fileSystemFactory, 
-										CGlobalVars *pGlobals) = 0;
+										CGlobalVars *pGlobals); 
 
 	// This is called when a new game is started. (restart, map)
-	virtual bool			GameInit( void ) = 0;
+	bool			GameInit( void ); 
 
 	// Called any time a new level is started (after GameInit() also on level transitions within a game)
-	virtual bool			LevelInit( char const *pMapName, 
+	bool			LevelInit( char const *pMapName, 
 									char const *pMapEntities, char const *pOldLevel, 
-									char const *pLandmarkName, bool loadGame, bool background ) = 0;
+									char const *pLandmarkName, bool loadGame, bool background ); 
 
 	// The server is about to activate
-	virtual void			ServerActivate( edict_t *pEdictList, int edictCount, int clientMax ) = 0;
+	void			ServerActivate( edict_t *pEdictList, int edictCount, int clientMax ); 
 
 	// The server should run physics/think on all edicts
-	virtual void			GameFrame( bool simulating ) = 0;
+	void			GameFrame( bool simulating ); 
 
 	// Called once per simulation frame on the final tick
-	virtual void			PreClientUpdate( bool simulating ) = 0;
+	void			PreClientUpdate( bool simulating ); 
 
 	// Called when a level is shutdown (including changing levels)
-	virtual void			LevelShutdown( void ) = 0;
+	void			LevelShutdown( void ); 
 	// This is called when a game ends (server disconnect, death, restart, load)
 	// NOT on level transitions within a game
-	virtual void			GameShutdown( void ) = 0;
+	void			GameShutdown( void ); 
 
 	// Called once during DLL shutdown
-	virtual void			DLLShutdown( void ) = 0;
+	void			DLLShutdown( void ); 
 
 	// Get the simulation interval (must be compiled with identical values into both client and game .dll for MOD!!!)
 	// Right now this is only requested at server startup time so it can't be changed on the fly, etc.
-	virtual float			GetTickInterval( void ) const = 0;
+	float			GetTickInterval( void ) const; 
 
 	// Give the list of datatable classes to the engine.  The engine matches class names from here with
 	//  edict_t::classname to figure out how to encode a class's data for networking
-	virtual ServerClass*	GetAllServerClasses( void ) = 0;
+	ServerClass*	GetAllServerClasses( void ); 
 
 	// Returns string describing current .dll.  e.g., TeamFortress 2, Half-Life 2.  
 	//  Hey, it's more descriptive than just the name of the game directory
-	virtual const char     *GetGameDescription( void ) = 0;      
+	const char     *GetGameDescription( void );       
 	
 	// Let the game .dll allocate it's own network/shared string tables
-	virtual void			CreateNetworkStringTables( void ) = 0;
+	void			CreateNetworkStringTables( void ); 
 	
 	// Save/restore system hooks
-	virtual bool			IsRestoring() = 0;
+	bool			IsRestoring(); 
 
 	// Returns the number of entities moved across the transition
 	// Build the list of maps adjacent to the current map
 
 	// Hand over the StandardSendProxies in the game DLL's module.
-	virtual CStandardSendProxies*	GetStandardSendProxies() = 0;
+	CStandardSendProxies*	GetStandardSendProxies(); 
 
 	// Called once during startup, after the game .dll has been loaded and after the client .dll has also been loaded
-	virtual void			PostInit() = 0;
+	void			PostInit(); 
 	// Called once per frame even when no level is loaded...
-	virtual void			Think( bool finalTick ) = 0;
+	void			Think( bool finalTick ); 
 
 
 	// Returns true if the game DLL wants the server not to be made public.
 	// Used by commentary system to hide multiplayer commentary servers from the master.
-	virtual bool			ShouldHideServer( void ) = 0;
+	bool			ShouldHideServer( void ); 
 
-	virtual void			InvalidateMdlCache() = 0;
+	void			InvalidateMdlCache(); 
 
 	// * This function is new with version 6 of the interface.
 	//
 	// This is called when a query from IServerPluginHelpers::StartQueryCvarValue is finished.
 	// iCookie is the value returned by IServerPluginHelpers::StartQueryCvarValue.
 	// Added with version 2 of the interface.
-	virtual void			OnQueryCvarValueFinished( QueryCvarCookie_t iCookie, edict_t *pPlayerEntity, EQueryCvarValueStatus eStatus, const char *pCvarName, const char *pCvarValue ) = 0;
+	void			OnQueryCvarValueFinished( QueryCvarCookie_t iCookie, edict_t *pPlayerEntity, EQueryCvarValueStatus eStatus, const char *pCvarName, const char *pCvarValue ); 
 
 	// Called to apply lobby settings to a dedicated server
-	virtual void			ApplyGameSettings( KeyValues *pKV ) = 0;
+	void			ApplyGameSettings( KeyValues *pKV ); 
 
 	// 
-	virtual void			GetMatchmakingTags( char *buf, std::size_t bufSize ) = 0;
+	void			GetMatchmakingTags( char *buf, std::size_t bufSize ); 
 
-	virtual void			ServerHibernationUpdate( bool bHibernating ) = 0;
+	void			ServerHibernationUpdate( bool bHibernating ); 
 
 	// Added for CS:GO - 
 	// In Competetive mode we do not want to allow direct-connect to Valve servers
-	virtual bool			ShouldAllowDirectConnect() = 0;
-	virtual bool			FriendsReqdForDirectConnect() = 0;
-	virtual bool			IsLoadTestServer() = 0;
+	bool			ShouldAllowDirectConnect(); 
+	bool			FriendsReqdForDirectConnect(); 
+	bool			IsLoadTestServer(); 
 
 	// Is this an Official dedicated server for ranked matchmaking?
-	virtual bool			IsValveDS() = 0;
+	bool			IsValveDS(); 
 
 	// Builds extended server info for new connecting client
-	virtual KeyValues*		GetExtendedServerInfoForNewClient() = 0;
+	KeyValues*		GetExtendedServerInfoForNewClient(); 
 
 	// Marks the queue matchmaking game as starting
-	virtual void ReportGCQueuedMatchStart( int32 iReservationStage, uint32 *puiConfirmedAccounts, int numConfirmedAccounts ) = 0;
+	void ReportGCQueuedMatchStart( int32 iReservationStage, uint32 *puiConfirmedAccounts, int numConfirmedAccounts ); 
 
 	// Matchmaking game data buffer
-	virtual void			GetMatchmakingGameData( char *buf, std::size_t bufSize ) = 0;
+	void			GetMatchmakingGameData( char *buf, std::size_t bufSize ); 
 
 	// Returns which encryption key to use for messages to be encrypted for TV
-	virtual EncryptedMessageKeyType_t GetMessageEncryptionKey( INetMessage *pMessage ) = 0;
+	EncryptedMessageKeyType_t GetMessageEncryptionKey( INetMessage *pMessage ); 
 
 	// If server game dll needs more time before server process quits then
 	// it should return true to hold game server reservation from this interface method.
 	// If this method returns false then the server process will clear the reservation
 	// and might shutdown to meet uptime or memory limit requirements.
-	virtual bool ShouldHoldGameServerReservation( float flTimeElapsedWithoutClients ) = 0;
+	bool ShouldHoldGameServerReservation( float flTimeElapsedWithoutClients ); 
 
 	// Pure server validation failed for the given client, client supplied
 	// data is included in the payload
-	virtual void OnPureServerFileValidationFailure( edict_t *edictClient, const char *path, const char *fileName, uint32 crc, int32 hashType, int32 len, int packNumber, int packFileID ) = 0;
+	void OnPureServerFileValidationFailure( edict_t *edictClient, const char *path, const char *fileName, uint32 crc, int32 hashType, int32 len, int packNumber, int packFileID ); 
 
 	// Precaches particle systems defined in the specific file
-	virtual void PrecacheParticleSystemFile( const char *pParticleSystemFile ) = 0;
+	void PrecacheParticleSystemFile( const char *pParticleSystemFile ); 
 
 	// Last chance validation on connect packet for the client, non-NULL return value
 	// causes the client connect to be aborted with the provided error
-	virtual char const * ClientConnectionValidatePreNetChan( bool bGameServer, char const *adr, int nAuthProtocol, uint64 ullPlayerID ) = 0;
+	char const * ClientConnectionValidatePreNetChan( bool bGameServer, char const *adr, int nAuthProtocol, uint64 ullPlayerID ); 
 
 	// Network channel notification from engine to game server code
-	virtual void OnEngineClientNetworkEvent( edict_t *edictClient, uint64 ullPlayerID, int nEventType, void *pvParam ) = 0;
+	void OnEngineClientNetworkEvent( edict_t *edictClient, uint64 ullPlayerID, int nEventType, void *pvParam ); 
 
 	// Engine notifying GC with a message
-	virtual void EngineGotvSyncPacket( const ks::net::CEngineGotvSyncPacket *pPkt ) = 0;
+	void EngineGotvSyncPacket( const ks::net::CEngineGotvSyncPacket *pPkt ); 
 
 	// GOTV client attempt redirect over SDR
-	virtual bool OnEngineClientProxiedRedirect( uint64 ullClient, const char *adrProxiedRedirect, const char *adrRegular ) = 0;
+	bool OnEngineClientProxiedRedirect( uint64 ullClient, const char *adrProxiedRedirect, const char *adrRegular ); 
 };
+// The stateless entry to the game side; the game side defines the members.
+inline IServerGameDLL ServerGameDLLEntry;
 
-//-----------------------------------------------------------------------------
-// Just an interface version name for the random number interface
-// See vstdlib/random.h for the interface definition
-// NOTE: If you change this, also change VENGINE_CLIENT_RANDOM_INTERFACE_VERSION in cdll_int.h
-//-----------------------------------------------------------------------------
-inline constexpr const char *VENGINE_SERVER_RANDOM_INTERFACE_VERSION = "VEngineRandom001";
 
-inline constexpr const char *INTERFACEVERSION_SERVERGAMEENTS = "ServerGameEnts001";
 //-----------------------------------------------------------------------------
 // Purpose: Interface to get at server entities
 //-----------------------------------------------------------------------------
 class IServerGameEnts
 {
 public:
-	virtual					~IServerGameEnts()	{}
+	
 
 	// The engine wants to mark two entities as touching
-	virtual void			MarkEntitiesAsTouching( edict_t *e1, edict_t *e2 ) = 0;
+	void			MarkEntitiesAsTouching( edict_t *e1, edict_t *e2 ); 
 
 	// Frees the entity attached to this edict
-	virtual void			FreeContainingEntity( edict_t * ) = 0; 
+	void			FreeContainingEntity( edict_t * );  
 
 	// This allows the engine to get at edicts in a CGameTrace.
-	virtual edict_t*		BaseEntityToEdict( IServerUnknown *pEnt ) = 0;
-	virtual IServerUnknown*	EdictToBaseEntity( edict_t *pEdict ) = 0;
+	edict_t*		BaseEntityToEdict( IServerUnknown *pEnt ); 
+	IServerUnknown*	EdictToBaseEntity( edict_t *pEdict ); 
 
 	// This sets a bit in pInfo for each edict in the list that wants to be transmitted to the 
 	// client specified in pInfo.
 	//
 	// This is also where an entity can force other entities to be transmitted if it refers to them
 	// with ehandles.
-	virtual void			CheckTransmit( CCheckTransmitInfo *pInfo, const unsigned short *pEdictIndices, int nEdicts ) = 0;
+	void			CheckTransmit( CCheckTransmitInfo *pInfo, const unsigned short *pEdictIndices, int nEdicts ); 
 
 	// TERROR: Perform any PVS cleanup before a full update
-	virtual void			PrepareForFullUpdate( edict_t *pEdict ) = 0;
+	void			PrepareForFullUpdate( edict_t *pEdict ); 
 };
+// The stateless entry to the game side; the game side defines the members.
+inline IServerGameEnts ServerGameEntsEntry;
 
-inline constexpr const char *INTERFACEVERSION_SERVERGAMECLIENTS = "ServerGameClients004";
 
 //-----------------------------------------------------------------------------
 // Purpose: Player / Client related functions
@@ -698,83 +702,84 @@ class IServerGameClients
 {
 public:
 	// Get server maxplayers and lower bound for same
-	virtual void			GetPlayerLimits( int& minplayers, int& maxplayers, int &defaultMaxPlayers ) const = 0;
+	void			GetPlayerLimits( int& minplayers, int& maxplayers, int &defaultMaxPlayers ) const; 
 
 	// Client is connecting to server ( return false to reject the connection )
 	//	You can specify a rejection message by writing it into reject
-	virtual bool			ClientConnect( edict_t *pEntity, const char *pszName, const char *pszAddress, char *reject, int maxrejectlen ) = 0;
+	bool			ClientConnect( edict_t *pEntity, const char *pszName, const char *pszAddress, char *reject, int maxrejectlen ); 
 
 	// Client is going active
 	// If bLoadGame is true, don't spawn the player because its state is already setup.
-	virtual void			ClientActive( edict_t *pEntity, bool bLoadGame ) = 0;
+	void			ClientActive( edict_t *pEntity, bool bLoadGame ); 
 	
-	virtual void			ClientFullyConnect( edict_t *pEntity ) = 0;
+	void			ClientFullyConnect( edict_t *pEntity ); 
 
 	// Client is disconnecting from server
-	virtual void			ClientDisconnect( edict_t *pEntity ) = 0;
+	void			ClientDisconnect( edict_t *pEntity ); 
 	
 	// Client is connected and should be put in the game
-	virtual void			ClientPutInServer( edict_t *pEntity, char const *playername ) = 0;
+	void			ClientPutInServer( edict_t *pEntity, char const *playername ); 
 	
 	// The client has typed a command at the console
-	virtual void			ClientCommand( edict_t *pEntity, const CCommand &args ) = 0;
+	void			ClientCommand( edict_t *pEntity, const CCommand &args ); 
 
 	// Sets the client index for the client who typed the command into his/her console
-	virtual void			SetCommandClient( int index ) = 0;
+	void			SetCommandClient( int index ); 
 	
 	// A player changed one/several replicated cvars (name etc)
-	virtual void			ClientSettingsChanged( edict_t *pEdict ) = 0;
+	void			ClientSettingsChanged( edict_t *pEdict ); 
 	
 	// Determine PVS origin and set PVS for the player/viewentity
-	virtual void			ClientSetupVisibility( edict_t *pViewEntity, edict_t *pClient, unsigned char *pvs, int pvssize ) = 0;
+	void			ClientSetupVisibility( edict_t *pViewEntity, edict_t *pClient, unsigned char *pvs, int pvssize ); 
 	
 	// A block of CUserCmds has arrived from the user, decode them and buffer for execution during player simulation
-	virtual float			ProcessUsercmds( edict_t *player, bf_read *buf, int numcmds, int totalcmds,
-								int dropped_packets, bool ignore, bool paused ) = 0;
+	float			ProcessUsercmds( edict_t *player, bf_read *buf, int numcmds, int totalcmds,
+								int dropped_packets, bool ignore, bool paused ); 
 	
 	// Let the game .dll do stuff after messages have been sent to all of the clients once the server frame is complete
-	virtual void			PostClientMessagesSent( void ) = 0;
+	void			PostClientMessagesSent( void ); 
 
 	// For players, looks up the CPlayerState structure corresponding to the player (the engine
 	// and the game each define it, so it is passed untyped)
-	virtual void			*GetPlayerState( edict_t *player ) = 0;
+	void			*GetPlayerState( edict_t *player ); 
 
 	// Get the ear position for a specified client
-	virtual void			ClientEarPosition( edict_t *pEntity, Vector *pEarOrigin ) = 0;
+	void			ClientEarPosition( edict_t *pEntity, Vector *pEarOrigin ); 
 
-	virtual bool			ClientReplayEvent( edict_t *pEntity, const ClientReplayEventParams_t &params ) = 0;
+	bool			ClientReplayEvent( edict_t *pEntity, const ClientReplayEventParams_t &params ); 
 
 	// returns number of delay ticks if player is in Replay mode (0 = no delay)
-	virtual int				GetReplayDelay( edict_t *player, int& entity ) = 0;
+	int				GetReplayDelay( edict_t *player, int& entity ); 
 
 	// Anything this game .dll wants to add to the bug reporter text (e.g., the entity/model under the picker crosshair)
 	//  can be added here
-	virtual void			GetBugReportInfo( char *buf, int buflen ) = 0;
+	void			GetBugReportInfo( char *buf, int buflen ); 
 
 	// TERROR: A player sent a voice packet
-	virtual void			ClientVoice( edict_t *pEdict ) = 0;
+	void			ClientVoice( edict_t *pEdict ); 
 
 	// A user has had their network id setup and validated 
-	virtual void			NetworkIDValidated( const char *pszUserName, const char *pszNetworkID, CPlayerId playerUID ) = 0;
+	void			NetworkIDValidated( const char *pszUserName, const char *pszNetworkID, CPlayerId playerUID ); 
 
 	// Returns max splitscreen slot count ( 1 == no splits, 2 for 2-player split screen )
-	virtual int				GetMaxSplitscreenPlayers() = 0;
+	int				GetMaxSplitscreenPlayers(); 
 
 	// Return # of human slots, -1 if can't determine or don't care (engine will assume it's == maxplayers )
-	virtual int				GetMaxHumanPlayers() = 0;
+	int				GetMaxHumanPlayers(); 
 
 	// The client has submitted a keyvalues command
-	virtual void			ClientCommandKeyValues( edict_t *pEntity, KeyValues *pKeyValues ) = 0;
+	void			ClientCommandKeyValues( edict_t *pEntity, KeyValues *pKeyValues ); 
 
 	// Server override for supplied client name
-	virtual const char *	ClientNameHandler( uint64 xuid, const char *pchName ) = 0;
+	const char *	ClientNameHandler( uint64 xuid, const char *pchName ); 
 
 	// Client submitted a user command
-	virtual void			ClientSvcUserMessage( edict_t *pEntity, int nType, int nPassthrough, uint32 cbSize, const void *pvBuffer ) = 0;
+	void			ClientSvcUserMessage( edict_t *pEntity, int nType, int nPassthrough, uint32 cbSize, const void *pvBuffer ); 
 
 };
+// The stateless entry to the game side; the game side defines the members.
+inline IServerGameClients ServerGameClientsEntry;
 
-inline constexpr const char *INTERFACEVERSION_UPLOADGAMESTATS = "ServerUploadGameStats001";
 
 class IUploadGameStats
 {
@@ -807,7 +812,6 @@ public:
 	bool IsHDREnabled( void );
 };
 
-inline constexpr const char *INTERFACEVERSION_PLUGINHELPERSCHECK = "PluginHelpersCheck001";
 
 //-----------------------------------------------------------------------------
 // Purpose: allows the game dll to control which plugin functions can be run
@@ -815,23 +819,13 @@ inline constexpr const char *INTERFACEVERSION_PLUGINHELPERSCHECK = "PluginHelper
 class IPluginHelpersCheck
 {
 public:
-	virtual bool CreateMessage( const char *plugin, edict_t *pEntity, DIALOG_TYPE type, KeyValues *data ) = 0;
+	bool CreateMessage( const char *plugin, edict_t *pEntity, DIALOG_TYPE type, KeyValues *data ); 
 };
+// The stateless entry to the game side; the game side defines the members.
+inline IPluginHelpersCheck PluginHelpersCheckEntry;
 
-//-----------------------------------------------------------------------------
-// Purpose: Interface exposed from the client .dll back to the engine for specifying shared .dll IAppSystems (e.g., ISoundEmitterSystem)
-//-----------------------------------------------------------------------------
-class IServerDLLSharedAppSystems
-{
-public:
-	virtual int	Count() = 0;
-	virtual char const *GetDllName( int idx ) = 0;
-	virtual char const *GetInterfaceName( int idx ) = 0;
-};
 
-inline constexpr const char *SERVER_DLL_SHARED_APPSYSTEMS = "VServerDllSharedAppSystems001";
 
-inline constexpr const char *INTERFACEVERSION_SERVERGAMETAGS = "ServerGameTags001";
 
 //-----------------------------------------------------------------------------
 // Purpose: querying the game dll for Server cvar tags
@@ -840,5 +834,7 @@ class IServerGameTags
 {
 public:
 	// Get the list of cvars that require tags to show differently in the server browser
-	virtual void			GetTaggedConVarList( KeyValues *pCvarTagList ) = 0;
+	void			GetTaggedConVarList( KeyValues *pCvarTagList ); 
 };
+// The stateless entry to the game side; the game side defines the members.
+inline IServerGameTags ServerGameTagsEntry;

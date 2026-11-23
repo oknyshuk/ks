@@ -6,7 +6,6 @@
 import ks.math.vector4d;
 import ks.math.vmatrix;
 import ks.platform;
-import ks.simd;
 import ks.tier1.convar;
 import ks.tier1.iconvar;
 #include "BaseVSShader.h"
@@ -15,6 +14,7 @@ import std;
 #include "unlitgeneric_vs20.inc"
 #include "shadowbuildtexture_ps20.inc"
 #include "shadowbuildtexture_ps20b.inc"
+#include "shader_classes.h"
 
 	#include "shadowbuildtexture_ps30.inc"
 	#include "unlitgeneric_vs30.inc"

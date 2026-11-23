@@ -7,7 +7,6 @@
 import std;
 import ks.core.logging;
 import ks.platform;
-import ks.simd;
 import ks.tier1.icvar;
 import ks.tier1.keyvalues;
 
@@ -17,7 +16,6 @@ const int INVALID_LOGGING_FILE_HANDLE = -1;
 typedef int LoggingFileHandle_t;
 typedef void * FileHandle_t;
 
-inline constexpr const char *FILELOGGINGLISTENER_INTERFACE_VERSION = "FileLoggingListener001";
 
 class CFileLoggingListener : public ILoggingListener
 {

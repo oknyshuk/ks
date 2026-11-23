@@ -12,7 +12,6 @@ import ks.core.tslist;
 import ks.core.vprof;
 import ks.core.wchartypes;
 import ks.platform;
-import ks.simd;
 import ks.tier1.bitbuf;
 import ks.tier1.convar;
 import ks.tier1.strtools;

@@ -7,7 +7,6 @@ import ks.math.mathlib;
 import ks.math.transform;
 import ks.math.vector;
 import ks.platform;
-import ks.simd;
 #include "vphysics_interface.h"
 import std;
 
@@ -302,6 +301,19 @@ struct constraint_lengthparams_t
 	}
 };
 
+// The Jolt constraint an IPhysicsConstraint wraps.
+enum constraintType_t
+{
+	CONSTRAINT_UNKNOWN = 0,
+	CONSTRAINT_RAGDOLL,
+	CONSTRAINT_HINGE,
+	CONSTRAINT_FIXED,
+	CONSTRAINT_BALLSOCKET,
+	CONSTRAINT_SLIDING,
+	CONSTRAINT_PULLEY,
+	CONSTRAINT_LENGTH,
+};
+
 class IPhysicsConstraint
 {
 public:
@@ -330,8 +342,44 @@ public:
 	bool			GetConstraintParams( constraint_breakableparams_t *pParams ) const;
 
 	void			OutputDebugInfo();
-};
 
+	// vphysics (vjolt_constraints.cpp)
+
+	IPhysicsConstraint( IPhysicsEnvironment *pPhysicsEnvironment, IPhysicsObject *pReferenceObject, IPhysicsObject *pAttachedObject, constraintType_t Type = CONSTRAINT_UNKNOWN, JPH::Constraint *pConstraint = nullptr, void *pGameData = nullptr );
+	~IPhysicsConstraint();
+	IPhysicsConstraint( const IPhysicsConstraint & ) = delete;
+	IPhysicsConstraint &operator=( const IPhysicsConstraint & ) = delete;
+
+	// JoltObjectListener
+	void OnJoltPhysicsObjectDestroyed( IPhysicsObject *pObject );
+	void OnJoltPhysicsObjectTeleported( IPhysicsObject *pObject );
+
+	bool InitialiseHingeFromRagdoll( IPhysicsConstraintGroup *pGroup, const constraint_ragdollparams_t &ragdoll );
+	void InitialiseRagdoll( IPhysicsConstraintGroup *pGroup, const constraint_ragdollparams_t &ragdoll );
+	void InitialiseHinge( IPhysicsConstraintGroup *pGroup, const constraint_hingeparams_t &hinge );
+	void InitialiseSliding( IPhysicsConstraintGroup *pGroup, const constraint_slidingparams_t &sliding );
+	void InitialiseBallsocket( IPhysicsConstraintGroup *pGroup, const constraint_ballsocketparams_t &ballsocket );
+	void InitialiseFixed( IPhysicsConstraintGroup *pGroup, const constraint_fixedparams_t &fixed );
+	void InitialiseLength( IPhysicsConstraintGroup *pGroup, const constraint_lengthparams_t &length );
+
+private:
+	friend class IPhysicsConstraintGroup; // [CS_PATCH]
+
+	void SetGroup( IPhysicsConstraintGroup *pGroup );
+
+	void DestroyConstraint();
+
+	IPhysicsObject				*m_pObjReference = nullptr;
+	IPhysicsObject				*m_pObjAttached = nullptr;
+	JoltRef< JPH::Constraint >	m_pConstraint;
+	constraintType_t			m_ConstraintType = CONSTRAINT_UNKNOWN;
+
+	IPhysicsConstraintGroup		*m_pGroup = nullptr;
+
+	void						*m_pGameData = nullptr;
+	IPhysicsEnvironment		*m_pPhysicsEnvironment = nullptr;
+	JPH::PhysicsSystem			*m_pPhysicsSystem = nullptr;
+};
 
 class IPhysicsConstraintGroup
 {
@@ -342,4 +390,19 @@ public:
 	void GetErrorParams( constraint_groupparams_t *pParams );
 	void SetErrorParams( const constraint_groupparams_t &params );
 	void SolvePenetration( IPhysicsObject *pObj0, IPhysicsObject *pObj1 );
+
+	IPhysicsConstraintGroup();
+	~IPhysicsConstraintGroup();
+	IPhysicsConstraintGroup( const IPhysicsConstraintGroup & ) = delete;
+	IPhysicsConstraintGroup &operator=( const IPhysicsConstraintGroup & ) = delete;
+
+	void AddConstraint( IPhysicsConstraint *pConstraint );
+	void RemoveConstraint( IPhysicsConstraint *pConstraint );
+
+	// [CS_PATCH]
+	void DetachAllConstraints();
+
+private:
+	std::vector< IPhysicsConstraint * >	m_pConstraints;
+	constraint_groupparams_t				m_ErrorParams = {};
 };

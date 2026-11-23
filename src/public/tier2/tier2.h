@@ -7,18 +7,13 @@
 import std;
 import ks.core.types;
 import ks.platform;
-import ks.simd;
-import ks.tier1.iappsystem;
-import ks.tier1.createinterface;
 import ks.tier1.interfaces;
 import ks.tier1.tier1;
 
 //-----------------------------------------------------------------------------
-// Call this to connect to/disconnect from all tier 2 libraries.
-// It's up to the caller to check the globals it cares about to see if ones are missing
+// Makes all the PRECACHE_ macros register with the precache system (once).
 //-----------------------------------------------------------------------------
-void ConnectTier2Libraries( CreateInterfaceFn *pFactoryList, int nFactoryCount );
-void DisconnectTier2Libraries();
+void Tier2_RegisterPrecachers();
 
 
 //-----------------------------------------------------------------------------
@@ -34,51 +29,6 @@ void ShutdownDefaultFileSystem(void);
 // may modify argc/argv because it filters out arguments (like -allowdebug).
 //-----------------------------------------------------------------------------
 void InitCommandLineProgram( int &argc, char ** &argv );
-
-
-//-----------------------------------------------------------------------------
-// Helper empty implementation of an IAppSystem for tier2 libraries
-//-----------------------------------------------------------------------------
-template< class IInterface, int ConVarFlag = 0 > 
-class CTier2AppSystem : public CTier1AppSystem< IInterface, ConVarFlag >
-{
-	typedef CTier1AppSystem< IInterface, ConVarFlag > BaseClass;
-
-public:
-	virtual bool Connect( CreateInterfaceFn factory ) 
-	{
-		if ( !BaseClass::Connect( factory ) )
-			return false;
-
-		ConnectTier2Libraries( &factory, 1 );
-		return true;
-	}
-
-	virtual InitReturnVal_t Init()
-	{
-		InitReturnVal_t nRetVal = BaseClass::Init();
-		if ( nRetVal != INIT_OK )
-			return nRetVal;
-
-		return INIT_OK;
-	}
-
-	virtual AppSystemTier_t GetTier()
-	{
-		return APP_SYSTEM_TIER2;
-	}
-
-	virtual void Shutdown()
-	{
-		BaseClass::Shutdown();
-	}
-
-	virtual void Disconnect() 
-	{
-		DisconnectTier2Libraries();
-		BaseClass::Disconnect();
-	}
-};
 
 
 //-----------------------------------------------------------------------------

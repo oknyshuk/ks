@@ -7,7 +7,6 @@ import ks.core.basetypes;
 import ks.core.types;
 import ks.core.vprof;
 import ks.platform;
-import ks.simd;
 import ks.tier1.createinterface;
 #include "dt_recv.h"
 
@@ -69,8 +68,9 @@ public:
 };
 
 #define DECLARE_CLIENTCLASS() \
-	virtual int YouForgotToImplementOrDeclareClientClass();\
-	virtual ClientClass* GetClientClass();\
+	public: /* the dispatch thunks are not members */ \
+	int YouForgotToImplementOrDeclareClientClass();\
+	ClientClass* GetClientClass_Impl();\
 	static RecvTable *m_pClassRecvTable; \
 	DECLARE_CLIENTCLASS_NOBASE()
 
@@ -90,7 +90,7 @@ public:
 	INTERNAL_IMPLEMENT_CLIENTCLASS_PROLOGUE(clientClassName, dataTable, serverClassName) \
 	static IClientNetworkable* _##clientClassName##_CreateObject( int entnum, int serialNum ) \
 	{ \
-		clientClassName *pRet = new clientClassName; \
+		clientClassName *pRet = NewEntity< clientClassName >(); \
 		if ( !pRet ) \
 			return 0; \
 		pRet->Init( entnum, serialNum ); \
@@ -116,9 +116,15 @@ public:
 
 // Using IMPLEMENT_CLIENTCLASS_EVENT means the engine thinks the entity is an event so the entity
 // is responsible for freeing itself.
+// A temp entity class tags its singleton with its kind (game/client/tempent_kinds.cppm), which
+// CBaseTempEntity's dispatchers use.
+#define KS_TEMPENT_REGISTER( clientClassName ) \
+	static const bool _##clientClassName##_TempEntKind = ( __g_##clientClassName.m_kind = TempEntKinds::kind_of< clientClassName >, true );
+
 #define IMPLEMENT_CLIENTCLASS_EVENT(clientClassName, dataTable, serverClassName)\
 	INTERNAL_IMPLEMENT_CLIENTCLASS_PROLOGUE(clientClassName, dataTable, serverClassName)\
 	static clientClassName __g_##clientClassName; \
+	KS_TEMPENT_REGISTER( clientClassName ) \
 	static IClientNetworkable* _##clientClassName##_CreateObject() {return &__g_##clientClassName;}\
 	ClientClass __g_##clientClassName##ClientClass(#serverClassName, \
 													nullptr,\
@@ -158,4 +164,4 @@ public:
 	extern ClientClass __g_##clientClassName##ClientClass;\
 	RecvTable*		clientClassName::m_pClassRecvTable = &dataTable::g_RecvTable;\
 	int				clientClassName::YouForgotToImplementOrDeclareClientClass() {return 0;}\
-	ClientClass*	clientClassName::GetClientClass() {return &__g_##clientClassName##ClientClass;}
+	ClientClass*	clientClassName::GetClientClass_Impl() {return &__g_##clientClassName##ClientClass;}

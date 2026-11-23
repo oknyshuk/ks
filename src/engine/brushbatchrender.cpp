@@ -14,12 +14,12 @@ import ks.math.ssemath;
 import ks.math.transform;
 import ks.math.vector;
 import ks.platform;
-import ks.simd;
 import ks.tier1.exprevaluator;
 import ks.tier1.small_vector;
 import ks.tier1.strtools;
 import ks.tier1.vector_ops;
 #include "materialsystem/imesh.h"
+#include "modelloader.h"
 #include "materialsystem/imaterial.h"
 #include "materialsystem/imaterialvar.h"
 #include "materialsystem/imaterialsystemhardwareconfig.h"
@@ -35,6 +35,7 @@ import ks.tier1.vector_ops;
 #include "gl_rsurf.h"
 #include "render.h"
 import std;
+import std.compat;
 #include "brushbatchrender.h"
 #include "icliententity.h"
 #include "r_decal.h"

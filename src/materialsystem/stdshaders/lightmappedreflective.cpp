@@ -6,6 +6,7 @@
 #include "lightmappedreflective_vs20.inc"
 #include "lightmappedreflective_ps20.inc"
 #include "lightmappedreflective_ps20b.inc"
+#include "shader_classes.h"
 import ks.core.basetypes;
 
 DEFINE_FALLBACK_SHADER( LightmappedReflective, LightmappedReflective_DX90 )
@@ -79,8 +80,7 @@ BEGIN_VS_SHADER( LightmappedReflective_DX90, "Help for Lightmapped Reflective" )
 		}
 	}
 
-	inline void DrawReflectionRefraction( IMaterialVar **params, IShaderShadow *pShaderShadow,
-		IShaderDynamicAPI *pShaderAPI, bool bReflection, bool bRefraction )
+	void CShader::DrawReflectionRefraction( IMaterialVar **params, IShaderShadow *pShaderShadow, IShaderDynamicAPI *pShaderAPI, bool bReflection, bool bRefraction )
 	{
 		BlendType_t nBlendType = EvaluateBlendRequirements( BASETEXTURE, true );
 		bool bFullyOpaque = ( nBlendType != BT_BLENDADD ) && ( nBlendType != BT_BLEND ) && !IS_FLAG_SET( MATERIAL_VAR_ALPHATEST ); //dest alpha is free for special use

@@ -13,10 +13,8 @@ module;
 #include "reflect_sendtable.h"
 #include "reflect_annotations.h"
 #include "predictable_entity.h"
-#include "entity_dispatch.h"
 module ks.server;
 
-import :entity_dispatch;
 import std;
 import ks.core.basetypes;
 import ks.core.dbg;
@@ -24,25 +22,48 @@ import ks.core.wchartypes;
 import ks.math.mathlib;
 import ks.math.vector;
 import ks.platform;
-import ks.simd;
 import ks.tier1.convar;
 import ks.tier1.createinterface;
 import ks.tier1.reflect_wirevar;
 import ks.tier1.registry;
-import :fish;
-import ks.game.ai_activity;
-import :vscript;
-import :sharedvar;
-import :baseentity;
+import :shared_defs;
+import :game_system;
+import :entity_handle;
+import :entity_io;
+import :physics;
+import :animating;
+import :flex;
+import :combat_character;
+import :breakable;
+import :brush;
+import :env;
+import :effects;
+import :tempent;
+import :logic;
 import :player;
-import :cstrike15.cs_player;
-import :nav_4;
-import :entity_2;
+import :gamerules;
+import :nav;
+import ks.game.ai_activity;
+import :vscript_glue;
+import :weapon_info;
+import :entity_list;
+import :props;
+import :triggers;
+import :entity;
+import :sharedvar;
+import :sound;
+import :reflect_fields;
+import :cstrike15.weapons;
+import :cstrike15.gamerules;
+import :cstrike15.nav;
+import :cstrike15.player;
+import :cstrike15.stats;
+import :phys_objects;
 import ks.game.shareddefs;
 import :cstrike15.bot.cs_bot;
-import :cstrike15.cs_player_2;
 import ks.game.mapentities_shared;
 import ks.core.vprof;
+import :entity_kinds;
 
 class CAnimationLayer;
 class CBaseAnimating;
@@ -192,6 +213,9 @@ void CAnimationLayer::MarkActive( void )
 
 //------------------------------------------------------------------------------
 ConVar debug_dispatch_server_dump( side_registry(), "debug_dispatch_server_dump", "0" );
+CBaseAnimatingOverlay::CBaseAnimatingOverlay() = default;
+CBaseAnimatingOverlay::~CBaseAnimatingOverlay() = default;
+
 void CBaseAnimatingOverlay::AccumulateDispatchedLayers( CBaseAnimatingOverlay *pWeapon, CStudioHdr *pWeaponStudioHdr, IBoneSetup &boneSetup, BoneVector pos[], BoneQuaternion q[], float currentTime )
 {
 	if ( !pWeapon->m_pBoneMergeCache )
@@ -312,13 +336,13 @@ void CBaseAnimatingOverlay::SetModel_Impl( const char *szModelName )
 // Output  :
 //------------------------------------------------------------------------------
 
-void CBaseAnimatingOverlay::StudioFrameAdvance ()
+void CBaseAnimatingOverlay::StudioFrameAdvance_Impl ()
 {
 	float flAdvance = GetAnimTimeInterval();
 
 	VerifyOrder();
 
-	BaseClass::StudioFrameAdvance();
+	BaseClass::StudioFrameAdvance_Impl();
 
 	for ( int i = 0; i < std::ssize( m_AnimOverlay ); i++ )
 	{
@@ -397,9 +421,9 @@ void CBaseAnimatingOverlay::StudioFrameAdvance ()
 //=========================================================
 // DispatchAnimEvents
 //=========================================================
-void CBaseAnimatingOverlay::DispatchAnimEvents ( CBaseAnimating *eventHandler )
+void CBaseAnimatingOverlay::DispatchAnimEvents_Impl ( CBaseAnimating *eventHandler )
 {
-	BaseClass::DispatchAnimEvents( eventHandler );
+	BaseClass::DispatchAnimEvents_Impl( eventHandler );
 
 	for ( int i = 0; i < std::ssize( m_AnimOverlay ); i++ )
 	{
@@ -486,7 +510,7 @@ void CAnimationLayer::DispatchAnimEvents( CBaseAnimating *eventHandler, CBaseAni
 	}
 }
 
-void CBaseAnimatingOverlay::GetSkeleton( CStudioHdr *pStudioHdr, BoneVector pos[], BoneQuaternionAligned q[], int boneMask )
+void CBaseAnimatingOverlay::GetSkeleton_Impl( CStudioHdr *pStudioHdr, BoneVector pos[], BoneQuaternionAligned q[], int boneMask )
 {
 	if(!pStudioHdr)
 	{
@@ -1306,7 +1330,7 @@ bool CBaseAnimatingOverlay::HasActiveLayer( void )
 	return false;
 }
 
-bool CBaseAnimatingOverlay::UpdateDispatchLayer( CAnimationLayer *pLayer, CStudioHdr *pWeaponStudioHdr, int iSequence )
+bool CBaseAnimatingOverlay::UpdateDispatchLayer_Impl( CAnimationLayer *pLayer, CStudioHdr *pWeaponStudioHdr, int iSequence )
 {
 	if ( !pWeaponStudioHdr || !pLayer )
 	{
@@ -1379,5 +1403,3 @@ void CAnimationLayer::NetworkStateChanged( void *pVar )
 	if ( m_pOwnerEntity )
 		m_pOwnerEntity->NetworkStateChanged();
 }
-
-KS_ENTITY_ABSTRACT_KIND( CBaseAnimatingOverlay )

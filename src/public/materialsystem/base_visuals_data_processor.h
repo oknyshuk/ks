@@ -5,8 +5,6 @@
 // Purpose: Provide custom texture generation (compositing)
 
 import ks.platform;
-import ks.simd;
-#include "ivisualsdataprocessor.h"
 
 import std;
 

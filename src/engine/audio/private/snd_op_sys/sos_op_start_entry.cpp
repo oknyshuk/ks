@@ -10,7 +10,6 @@ import ks.core.logging;
 import ks.math.mathlib;
 import ks.math.vector;
 import ks.platform;
-import ks.simd;
 import ks.tier1.interfaces;
 import ks.tier1.keyvalues;
 import ks.tier1.strtools;
@@ -28,6 +27,7 @@ import ks.tier1.strtools;
 
 #include "sos_op.h"
 #include "sos_op_start_entry.h"
+#include "sos_op_kinds.h"
 
 #include "snd_dma.h"
 // #include "cdll_engine_int.h"
@@ -44,7 +44,7 @@ SOS_REGISTER_INPUT_FLOAT( CSosOperatorStartEntry, m_flInputStart, SO_SINGLE, "in
 SOS_REGISTER_INPUT_FLOAT( CSosOperatorStartEntry, m_flInputStartDelay, SO_SINGLE, "input_start_delay")
 SOS_END_OPERATOR_CONSTRUCTOR( CSosOperatorStartEntry, "sys_start_entry"  )
 
-void CSosOperatorStartEntry::SetDefaults( void *pVoidMem ) const
+void CSosOperatorStartEntry::SetDefaults_Impl( void *pVoidMem ) const
 {
 	CSosOperatorStartEntry_t *pStructMem = (CSosOperatorStartEntry_t *)pVoidMem;
 
@@ -57,7 +57,7 @@ void CSosOperatorStartEntry::SetDefaults( void *pVoidMem ) const
 
 }
 
-void CSosOperatorStartEntry::Execute( void *pVoidMem, channel_t *pChannel, CScratchPad *pScratchPad, CSosOperatorStack *pStack, int nOpIndex ) const
+void CSosOperatorStartEntry::Execute_Impl( void *pVoidMem, channel_t *pChannel, CScratchPad *pScratchPad, CSosOperatorStack *pStack, int nOpIndex ) const
 {
 	CSosOperatorStartEntry_t *pStructMem = (CSosOperatorStartEntry_t *)pVoidMem;
 
@@ -123,7 +123,7 @@ void CSosOperatorStartEntry::Execute( void *pVoidMem, channel_t *pChannel, CScra
 }
 
 
-void CSosOperatorStartEntry::Print( void *pVoidMem, CSosOperatorStack *pStack, int nOpIndex, int nLevel ) const
+void CSosOperatorStartEntry::Print_Impl( void *pVoidMem, CSosOperatorStack *pStack, int nOpIndex, int nLevel ) const
 {
 	CSosOperatorStartEntry_t *pStructMem = (CSosOperatorStartEntry_t *)pVoidMem;
 	PrintBaseParams( pVoidMem, pStack, nOpIndex, nLevel );
@@ -133,11 +133,11 @@ void CSosOperatorStartEntry::Print( void *pVoidMem, CSosOperatorStack *pStack, i
 
 }
 
-void CSosOperatorStartEntry::OpHelp( ) const
+void CSosOperatorStartEntry::OpHelp_Impl( ) const
 {
 }
 
-void CSosOperatorStartEntry::ParseKV( CSosOperatorStack *pStack, void *pVoidMem, KeyValues *pOpKeys ) const
+void CSosOperatorStartEntry::ParseKV_Impl( CSosOperatorStack *pStack, void *pVoidMem, KeyValues *pOpKeys ) const
 {
 	CSosOperatorStartEntry_t *pStructMem = (CSosOperatorStartEntry_t *)pVoidMem;
 

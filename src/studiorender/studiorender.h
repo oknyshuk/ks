@@ -58,11 +58,6 @@ namespace OptimizedModel
 }
 
 
-//-----------------------------------------------------------------------------
-// FIXME: Remove
-//-----------------------------------------------------------------------------
-class IStudioDataCache;
-extern IStudioDataCache *g_pStudioDataCache;
 
 
 //-----------------------------------------------------------------------------
@@ -74,9 +69,6 @@ extern CStudioRender g_StudioRender;
 //-----------------------------------------------------------------------------
 // Defines + structs
 //-----------------------------------------------------------------------------
-#define MAXLOCALLIGHTS 4
-inline constexpr auto MAXLIGHTCOMPUTE = 16;
-inline constexpr auto MAX_MAT_OVERRIDES = 4;
 
 enum StudioModelLighting_t
 {
@@ -85,18 +77,6 @@ enum StudioModelLighting_t
 	LIGHTING_MOUTH
 };
 
-struct lightpos_t
-{
-	Vector	delta;		// unit vector from vertex to light
-	float	falloff;	// light distance falloff
-	float	dot;		// light direction * delta;
-
-	lightpos_t() {}
-
-private:
-	// Copy constructors are not allowed
-	lightpos_t( const lightpos_t& src );
-};
 
 struct eyeballstate_t
 {
@@ -723,7 +703,7 @@ private:
 
 	friend class CGlintTextureRegenerator;
 	friend struct mstudiomodel_t;
-	friend class CStudioRenderContext;
+	friend class IStudioRender;
 };
 
 

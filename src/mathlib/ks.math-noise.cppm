@@ -6,7 +6,6 @@ export module ks.math.noise;
 
 import std;
 import ks.platform;
-import ks.simd;
 export import ks.math.vector;
 
 export extern "C++" {

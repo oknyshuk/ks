@@ -1,17 +1,11 @@
 // SPDX-License-Identifier: LicenseRef-Valve-Source-1-SDK
 // Copyright (c) 1996-2005 Valve Corporation
 
-#if defined(GAME_DLL)
-#endif
-#if defined(GAME_DLL)
-import std;
-#endif
 #include "bspfile.h"
 import ks.math.compressed_vector;
 import ks.math.mathlib;
 import ks.math.vector;
 import ks.platform;
-import ks.simd;
 
 void SetupLightNormalFromProps( const QAngle &angles, float angle, float pitch, Vector &output )
 {

@@ -4,16 +4,9 @@
 
 // Purpose: Defines the entry point for the application.
 
-class IResListGenerator
-{
-public:
-
-	virtual void Init( char const *pchBaseDir, char const *pchGameDir ) = 0;
-	virtual void Shutdown() = 0;
-	virtual bool IsActive() = 0;
-	// Returns true if processing should continue, otherwise false
-	virtual bool TickAndFixupCommandLine() = 0;
-	virtual bool ShouldContinue() = 0;
-};
-
-extern IResListGenerator *reslistgenerator;
+void ResListGenerator_Init( char const *pchBaseDir, char const *pchGameDir );
+void ResListGenerator_Shutdown();
+bool ResListGenerator_IsActive();
+// Returns true if processing should continue, otherwise false
+bool ResListGenerator_TickAndFixupCommandLine();
+bool ResListGenerator_ShouldContinue();

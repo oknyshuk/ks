@@ -3,16 +3,12 @@
 // Copyright (c) Valve Corporation
 
 module;
-#include <math.h>
 #include "eiface.h"
 #include "networkvar.h"
 #include "responserules/response_types.h"
 #include "studio.h"
 #include "vphysics_interface.h"
 #include "../../ai_criteria.h"
-#include "../../entity_dispatch.h"
-#include "../../entity_dispatch_list.h"
-#include "../../entity_kinds_dump.h"
 #include "../../util.h"
 #include "declare_class.h"
 #include "edict.h"
@@ -21,6 +17,7 @@ module;
 module ks.server;
 
 import std;
+import std.compat;
 import ks.core.basetypes;
 import ks.core.random;
 import ks.core.wchartypes;
@@ -30,28 +27,48 @@ import ks.math.mathlib;
 import ks.math.ssemath;
 import ks.math.vector;
 import ks.platform;
-import ks.simd;
 import ks.tier1.exprevaluator;
 import ks.tier1.generichash;
 import ks.tier1.interfaces;
 import ks.tier1.reflect_wirevar;
-import :fish;
-import :vscript;
-import :sharedvar;
-import :baseentity;
+import :shared_defs;
+import :game_system;
+import :entity_handle;
+import :entity_io;
+import :physics;
+import :animating;
+import :flex;
+import :combat_character;
+import :breakable;
+import :brush;
+import :env;
+import :effects;
+import :tempent;
+import :logic;
 import :player;
+import :gamerules;
+import :nav;
+import :vscript_glue;
+import :weapon_info;
+import :entity_list;
+import :props;
+import :triggers;
+import :entity;
+import :sharedvar;
+import :sound;
+import :reflect_fields;
 import :cstrike15.bot.bot;
 import :cstrike15.bot.cs_bot;
-import :cstrike15.cs_player;
-import :cstrike15.cs_playeranimstate;
+import :cstrike15.weapons;
+import :cstrike15.gamerules;
+import :cstrike15.nav;
+import :cstrike15.player;
+import :cstrike15.stats;
 import :cstrike15.hostage.cs_simple_hostage;
-import :entity_dispatch;
-import :entity_kind;
-import :nav_4;
+import :phys_objects;
 import ks.game.shareddefs;
-import :cstrike15.cs_player_2;
 import :econ.econ_item_schema_minimal;
-import :entityutil;
+import :functors;
 import ks.game.gamemovement;
 import ks.game.mapentities_shared;
 import ks.core.vprof;
@@ -60,7 +77,7 @@ import ks.core.platform;
 import ks.tier1.convar;
 import ks.tier1.keyvalues;
 import ks.tier1.strtools;
-import :cstrike15.cs_team;
+import :entity_kinds;
 
 class CBaseEntity;
 class CBasePlayer;
@@ -1908,28 +1925,6 @@ bool GetRandomSpotAtPlace( Place place, Vector *pPos )
 
 //---------------------------------------------------------------------------------------------------------------
 /**
- * Cause the given bot to act on this meme (forwards to the concrete type according to the Kind)
- */
-void BotMeme::Interpret( CCSBot *sender, CCSBot *receiver ) const
-{
-	switch ( m_kind )
-	{
-	case Kind::Help:	static_cast< const BotHelpMeme * >( this )->Interpret( sender, receiver );	break;
-	case Kind::BombsiteStatus:	static_cast< const BotBombsiteStatusMeme * >( this )->Interpret( sender, receiver );	break;
-	case Kind::BombStatus:	static_cast< const BotBombStatusMeme * >( this )->Interpret( sender, receiver );	break;
-	case Kind::Follow:	static_cast< const BotFollowMeme * >( this )->Interpret( sender, receiver );	break;
-	case Kind::DefendHere:	static_cast< const BotDefendHereMeme * >( this )->Interpret( sender, receiver );	break;
-	case Kind::WhereBomb:	static_cast< const BotWhereBombMeme * >( this )->Interpret( sender, receiver );	break;
-	case Kind::RequestReport:	static_cast< const BotRequestReportMeme * >( this )->Interpret( sender, receiver );	break;
-	case Kind::AllHostagesGone:	static_cast< const BotAllHostagesGoneMeme * >( this )->Interpret( sender, receiver );	break;
-	case Kind::HostageBeingTaken:	static_cast< const BotHostageBeingTakenMeme * >( this )->Interpret( sender, receiver );	break;
-	case Kind::HeardNoise:	static_cast< const BotHeardNoiseMeme * >( this )->Interpret( sender, receiver );	break;
-	case Kind::WarnSniper:	static_cast< const BotWarnSniperMeme * >( this )->Interpret( sender, receiver );	break;
-	}
-}
-
-//---------------------------------------------------------------------------------------------------------------
-/**
  * Delete a meme through its concrete type
  */
 void BotMeme::Destroy( BotMeme *meme )
@@ -1937,20 +1932,7 @@ void BotMeme::Destroy( BotMeme *meme )
 	if ( meme == nullptr )
 		return;
 
-	switch ( meme->m_kind )
-	{
-	case Kind::Help:	delete static_cast< BotHelpMeme * >( meme );	break;
-	case Kind::BombsiteStatus:	delete static_cast< BotBombsiteStatusMeme * >( meme );	break;
-	case Kind::BombStatus:	delete static_cast< BotBombStatusMeme * >( meme );	break;
-	case Kind::Follow:	delete static_cast< BotFollowMeme * >( meme );	break;
-	case Kind::DefendHere:	delete static_cast< BotDefendHereMeme * >( meme );	break;
-	case Kind::WhereBomb:	delete static_cast< BotWhereBombMeme * >( meme );	break;
-	case Kind::RequestReport:	delete static_cast< BotRequestReportMeme * >( meme );	break;
-	case Kind::AllHostagesGone:	delete static_cast< BotAllHostagesGoneMeme * >( meme );	break;
-	case Kind::HostageBeingTaken:	delete static_cast< BotHostageBeingTakenMeme * >( meme );	break;
-	case Kind::HeardNoise:	delete static_cast< BotHeardNoiseMeme * >( meme );	break;
-	case Kind::WarnSniper:	delete static_cast< BotWarnSniperMeme * >( meme );	break;
-	}
+	BotMemeKinds::visit( meme->m_kind, [meme]< class T >() { delete static_cast< T * >( meme ); } );
 }
 
 //---------------------------------------------------------------------------------------------------------------
@@ -2002,7 +1984,7 @@ void BotMeme::Transmit( CCSBot *sender ) const
 /**
  * A teammate called for help - respond
  */
-void BotHelpMeme::Interpret( CCSBot *sender, CCSBot *receiver ) const
+void BotHelpMeme::Interpret_Impl( CCSBot *sender, CCSBot *receiver ) const
 {
 	const float maxHelpRange = 3000.0f;		// 2000
 	receiver->RespondToHelpRequest( sender, m_place, maxHelpRange );
@@ -2012,7 +1994,7 @@ void BotHelpMeme::Interpret( CCSBot *sender, CCSBot *receiver ) const
 /**
  * A teammate reported information about a bombsite
  */
-void BotBombsiteStatusMeme::Interpret( CCSBot *sender, CCSBot *receiver ) const
+void BotBombsiteStatusMeme::Interpret_Impl( CCSBot *sender, CCSBot *receiver ) const
 {
 	// remember this bombsite's status
 	if (m_status == CLEAR)
@@ -2035,7 +2017,7 @@ void BotBombsiteStatusMeme::Interpret( CCSBot *sender, CCSBot *receiver ) const
 /**
  * A teammate reported information about the bomb
  */
-void BotBombStatusMeme::Interpret( CCSBot *sender, CCSBot *receiver ) const
+void BotBombStatusMeme::Interpret_Impl( CCSBot *sender, CCSBot *receiver ) const
 {
 	// update our gamestate based on teammate's report
 	switch( m_state )
@@ -2065,7 +2047,7 @@ void BotBombStatusMeme::Interpret( CCSBot *sender, CCSBot *receiver ) const
 /**
  * A teammate has asked that we follow him
  */
-void BotFollowMeme::Interpret( CCSBot *sender, CCSBot *receiver ) const
+void BotFollowMeme::Interpret_Impl( CCSBot *sender, CCSBot *receiver ) const
 {
 	if (receiver->IsRogue())
 		return;
@@ -2099,7 +2081,7 @@ void BotFollowMeme::Interpret( CCSBot *sender, CCSBot *receiver ) const
 /**
  * A teammate has asked us to defend a place
  */
-void BotDefendHereMeme::Interpret( CCSBot *sender, CCSBot *receiver ) const
+void BotDefendHereMeme::Interpret_Impl( CCSBot *sender, CCSBot *receiver ) const
 {
 	if (receiver->IsRogue())
 		return;
@@ -2133,7 +2115,7 @@ void BotDefendHereMeme::Interpret( CCSBot *sender, CCSBot *receiver ) const
 /**
  * A teammate has asked where the bomb is planted
  */
-void BotWhereBombMeme::Interpret( CCSBot *sender, CCSBot *receiver ) const
+void BotWhereBombMeme::Interpret_Impl( CCSBot *sender, CCSBot *receiver ) const
 {
 	int zone = receiver->GetGameState()->GetPlantedBombsite();
 
@@ -2145,7 +2127,7 @@ void BotWhereBombMeme::Interpret( CCSBot *sender, CCSBot *receiver ) const
 /**
  * A teammate has asked us to report in
  */
-void BotRequestReportMeme::Interpret( CCSBot *sender, CCSBot *receiver ) const
+void BotRequestReportMeme::Interpret_Impl( CCSBot *sender, CCSBot *receiver ) const
 {
 	receiver->GetChatter()->ReportingIn();
 }
@@ -2154,7 +2136,7 @@ void BotRequestReportMeme::Interpret( CCSBot *sender, CCSBot *receiver ) const
 /**
  * A teammate told us all the hostages are gone
  */
-void BotAllHostagesGoneMeme::Interpret( CCSBot *sender, CCSBot *receiver ) const
+void BotAllHostagesGoneMeme::Interpret_Impl( CCSBot *sender, CCSBot *receiver ) const
 {
 	receiver->GetGameState()->AllHostagesGone();
 
@@ -2166,7 +2148,7 @@ void BotAllHostagesGoneMeme::Interpret( CCSBot *sender, CCSBot *receiver ) const
 /**
  * A teammate told us a CT is talking to a hostage
  */
-void BotHostageBeingTakenMeme::Interpret( CCSBot *sender, CCSBot *receiver ) const
+void BotHostageBeingTakenMeme::Interpret_Impl( CCSBot *sender, CCSBot *receiver ) const
 {
 	receiver->GetGameState()->HostageWasTaken();
 
@@ -2184,7 +2166,7 @@ void BotHostageBeingTakenMeme::Interpret( CCSBot *sender, CCSBot *receiver ) con
 /**
  * A teammate heard a noise, so we shouldn't report noises for a while
  */
-void BotHeardNoiseMeme::Interpret( CCSBot *sender, CCSBot *receiver ) const
+void BotHeardNoiseMeme::Interpret_Impl( CCSBot *sender, CCSBot *receiver ) const
 {
 	receiver->GetChatter()->FriendHeardNoise();
 }
@@ -2193,7 +2175,7 @@ void BotHeardNoiseMeme::Interpret( CCSBot *sender, CCSBot *receiver ) const
 /**
  * A teammate warned about snipers, so we shouldn't warn again for awhile
  */
-void BotWarnSniperMeme::Interpret( CCSBot *sender, CCSBot *receiver ) const
+void BotWarnSniperMeme::Interpret_Impl( CCSBot *sender, CCSBot *receiver ) const
 {
 	receiver->GetChatter()->FriendSpottedSniper();
 }
@@ -3282,7 +3264,11 @@ enum PitchHack
 
 static int nextPitch = P_HI;
 
-BotChatterInterface::BotChatterInterface( CCSBot *me, Kind kind )
+BotChatterInterface::BotChatterInterface( CCSBot *me ) : BotChatterInterface( me, BotChatterKinds::kind_of< BotChatterInterface > )
+{
+}
+
+BotChatterInterface::BotChatterInterface( CCSBot *me, std::uint16_t kind )
 {
 	m_kind = kind;
 	m_me = me;
@@ -3309,38 +3295,10 @@ BotChatterInterface::BotChatterInterface( CCSBot *me, Kind kind )
 }
 
 //---------------------------------------------------------------------------------------------------------------
-// Use BotChatterCoop's version for Kind::Coop, the default one otherwise
-void BotChatterInterface::EnemySpotted( void )
-{
-	if ( m_kind == Kind::Coop )
-		static_cast< BotChatterCoop * >( this )->EnemySpotted();
-	else
-		EnemySpottedDefault();
-}
-
-void BotChatterInterface::KilledMyEnemy( int victimID )
-{
-	if ( m_kind == Kind::Coop )
-		static_cast< BotChatterCoop * >( this )->KilledMyEnemy( victimID );
-	else
-		KilledMyEnemyDefault( victimID );
-}
-
-void BotChatterInterface::EnemiesRemaining( void )
-{
-	if ( m_kind == Kind::Coop )
-		static_cast< BotChatterCoop * >( this )->EnemiesRemaining();
-	else
-		EnemiesRemainingDefault();
-}
-
-void BotChatterInterface::CelebrateWin( void )
-{
-	if ( m_kind == Kind::Coop )
-		static_cast< BotChatterCoop * >( this )->CelebrateWin();
-	else
-		CelebrateWinDefault();
-}
+void BotChatterInterface::EnemySpotted( void ) { BotChatterKinds::dispatch< ^^BotChatterInterface::EnemySpotted_Impl >( this, m_kind ); }
+void BotChatterInterface::KilledMyEnemy( int victimID ) { BotChatterKinds::dispatch< ^^BotChatterInterface::KilledMyEnemy_Impl >( this, m_kind, victimID ); }
+void BotChatterInterface::EnemiesRemaining( void ) { BotChatterKinds::dispatch< ^^BotChatterInterface::EnemiesRemaining_Impl >( this, m_kind ); }
+void BotChatterInterface::CelebrateWin( void ) { BotChatterKinds::dispatch< ^^BotChatterInterface::CelebrateWin_Impl >( this, m_kind ); }
 
 //---------------------------------------------------------------------------------------------------------------
 BotChatterInterface::~BotChatterInterface()
@@ -3769,7 +3727,7 @@ inline void SayWhere( BotStatement *say, Place place )
 /**
  * Report enemy sightings
  */
-void BotChatterInterface::EnemySpottedDefault( void )
+void BotChatterInterface::EnemySpotted_Impl( void )
 {
 	// NOTE: This could be a few seconds out of date (enemy is in an adjacent place)
 	Place place = m_me->GetEnemyPlace();
@@ -4053,7 +4011,7 @@ void BotChatterInterface::HeardNoise( const Vector &pos )
 }
 
 //---------------------------------------------------------------------------------------------------------------
-void BotChatterInterface::KilledMyEnemyDefault( int victimID )
+void BotChatterInterface::KilledMyEnemy_Impl( int victimID )
 {
 	// only report if we killed the last enemy in the area
 	if (m_me->GetNearbyEnemyCount() <= 1)
@@ -4068,7 +4026,7 @@ void BotChatterInterface::KilledMyEnemyDefault( int victimID )
 }
 
 //---------------------------------------------------------------------------------------------------------------
-void BotChatterInterface::EnemiesRemainingDefault( void )
+void BotChatterInterface::EnemiesRemaining_Impl( void )
 {
 	// only report if we killed the last enemy in the area
 	if (m_me->GetNearbyEnemyCount() > 1)
@@ -4336,7 +4294,7 @@ void BotChatterInterface::Scared( void )
 }
 
 //---------------------------------------------------------------------------------------------------------------
-void BotChatterInterface::CelebrateWinDefault( void )
+void BotChatterInterface::CelebrateWin_Impl( void )
 {
 	BotStatement *say = new BotStatement( this, REPORT_EMOTE, 15.0f );
 
@@ -4672,13 +4630,13 @@ void BotChatterInterface::Say( const char *phraseName, float lifetime, float del
 	AddStatement( say );
 }
 
-BotBombsiteStatusMeme::BotBombsiteStatusMeme( int zoneIndex, StatusType status) : BotMeme( Kind::BombsiteStatus )
+BotBombsiteStatusMeme::BotBombsiteStatusMeme( int zoneIndex, StatusType status) : BotMeme( BotMemeKinds::kind_of< BotBombsiteStatusMeme > )
 {
 	m_zoneIndex = zoneIndex;
 	m_status = status;
 }
 
-BotBombStatusMeme::BotBombStatusMeme( CSGameState::BombState state, const Vector &pos) : BotMeme( Kind::BombStatus )
+BotBombStatusMeme::BotBombStatusMeme( CSGameState::BombState state, const Vector &pos) : BotMeme( BotMemeKinds::kind_of< BotBombStatusMeme > )
 {
 	m_state = state;
 	m_pos = pos;
@@ -4692,11 +4650,11 @@ using namespace ::ks::reflect;
 // Purpose: / Custom chatter rules for bots when playing in cooperative modes
 
 BotChatterCoop::BotChatterCoop( CCSBot *me ) :
-BotChatterInterface( me, Kind::Coop )
+BotChatterInterface( me, BotChatterKinds::kind_of< BotChatterCoop > )
 {
 }
 //---------------------------------------------------------------------------------------------------------------
-void BotChatterCoop::KilledMyEnemy( int victimID )
+void BotChatterCoop::KilledMyEnemy_Impl( int victimID )
 {
 	if ( GetGlobalCSTeam(TEAM_CT)->GetAliveMembers() == 0  )
 	{
@@ -4712,7 +4670,7 @@ void BotChatterCoop::KilledMyEnemy( int victimID )
 	}
 }
 
-void BotChatterCoop::EnemiesRemaining( void )
+void BotChatterCoop::EnemiesRemaining_Impl( void )
 {
 	if ( GetGlobalCSTeam(TEAM_CT)->GetAliveMembers() == 0  )
 	{
@@ -4728,12 +4686,12 @@ void BotChatterCoop::EnemiesRemaining( void )
 	}
 }
 
-void BotChatterCoop::EnemySpotted( void )
+void BotChatterCoop::EnemySpotted_Impl( void )
 {
 	float flChance = RandomFloat();
 	if( flChance < 0.3 )
 	{
-		EnemySpottedDefault();
+		BotChatterInterface::EnemySpotted_Impl();
 	}
 	else if ( flChance < 0.7 )
 	{
@@ -4749,7 +4707,7 @@ void BotChatterCoop::EnemySpotted( void )
 	}
 }
 
-void BotChatterCoop::CelebrateWin( void )
+void BotChatterCoop::CelebrateWin_Impl( void )
 {
 	BotStatement *say = new BotStatement( this, REPORT_EMOTE, 15.0f );
 	say->AppendPhrase( TheBotPhrases->GetPhrase( "WonRound" ) );

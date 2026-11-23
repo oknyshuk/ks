@@ -375,17 +375,28 @@ inline constexpr int MAX_SPLITSCREEN_CLIENTS = 1 << MAX_SPLITSCREEN_CLIENT_BITS;
 // Makes a 4-byte "packed ID" int out of 4 characters
 inline constexpr int MAKEID( int d, int c, int b, int a ) { return ( ( a << 24 ) | ( b << 16 ) | ( c << 8 ) | d ); }
 
-// Bit-flag helpers. These were the SETBITS/CLEARBITS/FBitSet macros. As functions the flag word is
-// bound to a type, so using them on something that is not an integer flags word is a compile error
-// instead of a substitution that happens to work.
-template <typename T, typename B>
-inline constexpr void SETBITS( T &nFlags, B bits ) { nFlags |= static_cast<T>( bits ); }
+// Bit-flag helpers. The flag word is bound to a type, so passing a non-flags type is a compile error.
+// The flags word may be a wrapper (a network var): the bits are then of its value_type, and the
+// wrapper's own |= and &= record the change.
+template <typename T>
+struct flag_word { using type = T; };
+template <typename T>
+	requires requires { typename T::value_type; }
+struct flag_word<T> { using type = typename T::value_type; };
+template <typename T>
+using flag_word_t = typename flag_word<T>::type;
 
 template <typename T, typename B>
-inline constexpr void CLEARBITS( T &nFlags, B bits ) { nFlags &= static_cast<T>( ~static_cast<T>( bits ) ); }
+inline constexpr void SETBITS( T &nFlags, B bits ) { nFlags |= static_cast<flag_word_t<T>>( bits ); }
 
 template <typename T, typename B>
-inline constexpr auto FBitSet( const T &nFlags, B bits ) { return nFlags & bits; }
+inline constexpr void CLEARBITS( T &nFlags, B bits )
+{
+	nFlags &= static_cast<flag_word_t<T>>( ~static_cast<flag_word_t<T>>( bits ) );
+}
+
+template <typename T, typename B>
+inline constexpr auto FBitSet( const T &nFlags, B bits ) { return static_cast<const flag_word_t<T> &>( nFlags ) & bits; }
 
 // Compares a string with a 4-byte packed ID constant
 

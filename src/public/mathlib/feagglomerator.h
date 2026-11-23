@@ -28,7 +28,6 @@ import ks.math.aabb;
 import ks.math.compressed_vector;
 import ks.math.vector;
 import ks.platform;
-import ks.simd;
 
 class CFeAgglomerator
 {

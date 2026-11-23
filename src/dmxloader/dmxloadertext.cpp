@@ -4,7 +4,6 @@
 import ks.core.dbg;
 import ks.core.scratcharena;
 import ks.platform;
-import ks.simd;
 import ks.tier1.commandbuffer;
 import ks.tier1.intern_pool;
 import ks.tier1.keyvalues;

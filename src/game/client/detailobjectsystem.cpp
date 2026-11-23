@@ -2,9 +2,6 @@
 // Copyright (c) 1996-2005 Valve Corporation
 
 module;
-#include <math.h>
-#include <stdlib.h>
-#include <string.h>
 #include "bsptreedata.h"
 #include "declare_class.h"
 #include "gamebspfile.h"
@@ -16,8 +13,11 @@ module;
 #include "model_types.h"
 #include "netmessages.h"
 module ks.client;
+import :gamesystem_kinds;
+import :detailobjectsystem;
 
 import std;
+import std.compat;
 import ks.core.basetypes;
 import ks.core.dbg;
 import ks.core.memalloc;
@@ -53,18 +53,37 @@ import ks.tier1.uniqueid;
 import ks.tier1.vector_ops;
 import ks.vstdlib.callqueue;
 import ks.vstdlib.jobthread;
-import :props;
-import :iinput;
-import :baseanimatedtextureproxy;
-import :baseentity;
-import :sharedvar;
-import :util;
-import :particlemgr;
+import :animating;
+import :brush;
+import :clientmode;
+import :combat_character;
+import :core_types;
+import :cstrike15.gamerules;
+import :cstrike15.hud;
+import :cstrike15.player;
+import :cstrike15.stats;
+import :cstrike15.weapons;
+import :effects;
+import :entity;
+import :entity_core;
+import :entity_handle;
+import :entity_list;
+import :env_lighting;
+import :flex;
+import :game_system;
+import :gamerules;
+import :hud_core;
+import :particles;
+import :player;
+import :reflect_fields;
+import :render;
+import :shared_defs;
+import :vscript_glue;
+import :weapon_info;
 import :precache;
 import :achievements_and_stats_interface;
 import ks.game.gamemovement;
 import ks.game.mapentities_shared;
-import :noopanimcontroller;
 import ks.game.shareddefs;
 
 class CBaseEntity;
@@ -114,26 +133,6 @@ inline DetailPropFlashlightMode_t DetailPropFlashlightMode( void )
 }
 
 // Per detail instance information
-struct DetailModelAdvInfo_t
-{
-	// precaculated angles for shaped sprites
-	Vector m_vecAnglesForward[3];
-	Vector m_vecAnglesRight[3];		// better to save this mem and calc per sprite ?
-	Vector m_vecAnglesUp[3];
-
-	// direction we're avoiding the player
-	Vector m_vecCurrentAvoid;
-
-	// yaw to sway on
-	float m_flSwayYaw;
-
-	// size of the shape
-	float m_flShapeSize;
-
-	int m_iShapeAngle;
-	float m_flSwayAmount;
-
-};
 
 class CDetailObjectSystemPerLeafData
 {
@@ -157,166 +156,7 @@ static void DrawMeshCallback( void *pMesh )
 //-----------------------------------------------------------------------------
 // Detail models
 //-----------------------------------------------------------------------------
-struct SpriteInfo_t
-{
-	unsigned short	m_nSpriteIndex;
-	float16			m_flScale;
-};
 
-class CDetailModel : public IClientUnknown, public IClientRenderable
-{
-	DECLARE_CLASS_NOBASE( CDetailModel );
-
-public:
-	CDetailModel();
-	~CDetailModel();
-
-	// gm_LightStylesMap is keyed by address, so a move re-keys this model's entry.
-	CDetailModel( CDetailModel &&src ) noexcept;
-	CDetailModel &operator=( CDetailModel &&src ) noexcept;
-	CDetailModel( const CDetailModel & ) = delete;
-	CDetailModel &operator=( const CDetailModel & ) = delete;
-
-	// Initialization
-	bool InitCommon( int index, const Vector& org, const QAngle& angles );
-	bool Init( int index, const Vector& org, const QAngle& angles, model_t* pModel, 
-		ColorRGBExp32 lighting, int lightstyle, unsigned char lightstylecount, int orientation );
-
-	bool InitSprite( int index, bool bFlipped, const Vector& org, const QAngle& angles,
-					 unsigned short nSpriteIndex, 
-					 ColorRGBExp32 lighting, int lightstyle, unsigned char lightstylecount,
-					 int orientation, float flScale, unsigned char type,
-					 unsigned char shapeAngle, unsigned char shapeSize, unsigned char swayAmount );
-
-	bool IsTranslucent() const { return m_bIsTranslucent; }
-
-	// IClientUnknown overrides.
-public:
-	virtual IClientUnknown*		GetIClientUnknown()		{ return this; }
-	virtual ICollideable*		GetCollideable()		{ return 0; }		// Static props DO implement this.
-	virtual IClientNetworkable*	GetClientNetworkable()	{ return 0; }
-	virtual IClientRenderable*	GetClientRenderable()	{ return this; }
-	virtual IClientEntity*		GetIClientEntity()		{ return 0; }
-	virtual CBaseEntity*		GetBaseEntity()			{ return 0; }
-	virtual IClientThinkable*	GetClientThinkable()	{ return 0; }
-	virtual IClientModelRenderable*	GetClientModelRenderable()	{ return 0; }
-	virtual IClientAlphaProperty*	GetClientAlphaProperty()	{ return 0; }
-	// IClientRenderable overrides.
-public:
-
-	virtual int					GetBody() { return 0; }
-	virtual const Vector&		GetRenderOrigin( );
-	virtual const QAngle&		GetRenderAngles( );
-	virtual const matrix3x4_t &	RenderableToWorldTransform();
-	virtual bool				ShouldDraw();
-	virtual uint8				OverrideAlphaModulation( uint8 nAlpha ) { return nAlpha; }
-	virtual uint8				OverrideShadowAlphaModulation( uint8 nAlpha ) { return nAlpha; }
-	virtual void				OnThreadedDrawSetup() {}
-	virtual const model_t*		GetModel( ) const;
-	virtual int					DrawModel( int flags, const RenderableInstance_t &instance );
-	virtual bool				SetupBones( matrix3x4a_t *pBoneToWorldOut, int nMaxBones, int boneMask, float currentTime );
-	virtual void				SetupWeights( const matrix3x4_t *pBoneToWorld, int nFlexWeightCount, float *pFlexWeights, float *pFlexDelayedWeights );
-	virtual bool				UsesFlexDelayedWeights() { return false; }
-	virtual void				DoAnimationEvents( void );
-	virtual void				GetRenderBounds( Vector& mins, Vector& maxs );
-	virtual IPVSNotify*			GetPVSNotifyInterface();
-	virtual void				GetRenderBoundsWorldspace( Vector& mins, Vector& maxs );
-	virtual bool				ShouldReceiveProjectedTextures( int flags );
-	virtual bool				GetShadowCastDistance( float *pDist, ShadowType_t shadowType ) const			{ return false; }
-	virtual bool				GetShadowCastDirection( Vector *pDirection, ShadowType_t shadowType ) const	{ return false; }
-	virtual int				    GetRenderFlags( void );
-	virtual bool				LODTest() { return true; }
-
-	virtual ClientShadowHandle_t	GetShadowHandle() const;
-	virtual ClientRenderHandle_t&	RenderHandle();
-	virtual void				GetShadowRenderBounds( Vector &mins, Vector &maxs, ShadowType_t shadowType );
-	virtual bool IsShadowDirty( )			     { return false; }
-	virtual void MarkShadowDirty( bool bDirty )  {}
-	virtual IClientRenderable *GetShadowParent() { return nullptr; }
-	virtual IClientRenderable *FirstShadowChild(){ return nullptr; }
-	virtual IClientRenderable *NextShadowPeer()  { return nullptr; }
-	virtual ShadowType_t		ShadowCastType() { return SHADOWS_NONE; }
-	virtual void CreateModelInstance()			 {}
-	virtual ModelInstanceHandle_t GetModelInstance() { return MODEL_INSTANCE_INVALID; }
-	virtual int					LookupAttachment( const char *pAttachmentName ) { return -1; }
-	virtual bool				GetAttachment( int number, matrix3x4_t &matrix );
-	virtual	bool				GetAttachment( int number, Vector &origin, QAngle &angles );
-	virtual bool				ComputeLightingOrigin( int nAttachmentIndex, Vector modelLightingCenter, const matrix3x4_t &matrix, Vector &transformedLightingCenter );
-
-	virtual float *				GetRenderClipPlane() { return nullptr; }
-	virtual int					GetSkin() { return 0; }
-	virtual void				RecordToolMessage() {}
-	virtual bool				ShouldDrawForSplitScreenUser( int nSlot ) { return true; }
-
-	void GetColorModulation( float* color );
-
-	// Computes the render angles for screen alignment
-	void ComputeAngles( void );
-
-	// Calls the correct rendering func
-	void DrawSprite( CMeshBuilder &meshBuilder, uint8 nAlpha );
-
-	// Returns the number of quads the sprite will draw
-	int QuadsToDraw() const;
-
-	// Draw functions for the different types of sprite
-	void DrawTypeSprite( CMeshBuilder &meshBuilder, uint8 nAlpha );
-
-	void DrawTypeShapeCross( CMeshBuilder &meshBuilder, uint8 nAlpha );
-	void DrawTypeShapeTri( CMeshBuilder &meshBuilder, uint8 nAlpha );
-
-	// check for players nearby and angle away from them
-	void UpdatePlayerAvoid( void );
-
-	void InitShapedSprite( unsigned char shapeAngle, unsigned char shapeSize, unsigned char swayAmount );
-	void InitShapeTri();
-	void InitShapeCross();
-
-	void DrawSwayingQuad( CMeshBuilder &meshBuilder, Vector vecOrigin, Vector vecSway, Vector2D texul, Vector2D texlr, unsigned char *color,
-		Vector width, Vector height );
-
-	int GetType() const { return m_Type; }
-
-	bool IsDetailModelTranslucent();
-
-	// IHandleEntity stubs.
-public:
-	virtual void SetRefEHandle( const CBaseHandle &handle )	{ contract_assert( false ); }
-	virtual const CBaseHandle& GetRefEHandle() const		{ contract_assert( false ); return *((CBaseHandle*)0); }
-
-	//---------------------------------
-	struct LightStyleInfo_t
-	{
-		unsigned int	m_LightStyle:24;
-		unsigned int	m_LightStyleCount:8;
-	};
-
-protected:
-	void MoveFrom( CDetailModel &src );
-	void ReleaseLightStyle();
-
-	Vector	m_Origin;
-	QAngle	m_Angles;
-
-	ColorRGBExp32	m_Color;
-
-	unsigned char	m_Orientation:2;
-	unsigned char	m_Type:2;
-	unsigned char	m_bHasLightStyle:1;
-	unsigned char	m_bFlipped:1;
-	unsigned char	m_bIsTranslucent:1;
-
-	static std::map<CDetailModel *, LightStyleInfo_t> gm_LightStylesMap;
-
-	union
-	{
-		model_t* m_pModel;
-		SpriteInfo_t m_SpriteInfo;
-	};
-
-	// pointer to advanced properties
-	std::unique_ptr< DetailModelAdvInfo_t > m_pAdvInfo;
-};
 
 static ConVar mat_fullbright( side_registry(), "mat_fullbright", "0", FCVAR_CHEAT ); // hook into engine's cvars..
 extern ConVar r_DrawDetailProps;
@@ -324,49 +164,8 @@ extern ConVar r_DrawDetailProps;
 //-----------------------------------------------------------------------------
 // Dictionary for detail sprites
 //-----------------------------------------------------------------------------
-struct DetailPropSpriteDict_t 
-{
-	Vector2D	m_UL;		// Coordinate of upper left
-	Vector2D	m_LR;		// Coordinate of lower right
-	Vector2D	m_TexUL;	// Texcoords of upper left
-	Vector2D	m_TexLR;	// Texcoords of lower left
-};
 
-struct FastSpriteX4_t
-{
-	// mess with this structure without care and you'll be in a world of trouble. layout matters.
-	FourVectors m_Pos;
-	fltx4 m_HalfWidth;
-	fltx4 m_Height;
-	uint8 m_RGBColor[4][4];
-	DetailPropSpriteDict_t *m_pSpriteDefs[4];
 
-	void ReplicateFirstEntryToOthers( void )
-	{
-		m_HalfWidth = ReplicateX4( SubFloat( m_HalfWidth, 0 ) );
-		m_Height = ReplicateX4( SubFloat( m_Height, 0 ) );
-
-		for( int i = 1; i < 4; i++ )
-			for( int j = 0; j < 4; j++ )
-			{
-				m_RGBColor[i][j] = m_RGBColor[0][j];
-			}
-		m_Pos.x = ReplicateX4( SubFloat( m_Pos.x, 0 ) );
-		m_Pos.y = ReplicateX4( SubFloat( m_Pos.y, 0 ) );
-		m_Pos.z = ReplicateX4( SubFloat( m_Pos.z, 0 ) );
-	}
-
-};
-
-struct FastSpriteQuadBuildoutBufferX4_t
-{
-	// mess with this structure without care and you'll be in a world of trouble. layout matters.
-	FourVectors m_Coords[4];
-	uint8 m_RGBColor[4][4];
-	fltx4 m_Alpha;
-	DetailPropSpriteDict_t *m_pSpriteDefs[4];
-	Vector4D m_Normal;
-};
 
 struct FastSpriteQuadBuildoutBufferNonSIMDView_t
 {
@@ -384,189 +183,11 @@ struct FastSpriteQuadBuildoutBufferNonSIMDView_t
 
 FourVectors vgarbage;
 
-class CFastDetailLeafSpriteList : public CClientLeafSubSystemData
-{
-	friend class CDetailObjectSystem;
-	int m_nNumSprites;
-	int m_nNumSIMDSprites;									// #sprites/4, rounded up
-	// simd pointers into larger array - don't free individually or you will be sad
-	FastSpriteX4_t *m_pSprites;
 
-	// state for partially drawn sprite lists
-	int m_nNumPendingSprites;
-	int m_nStartSpriteIndex;
-
-	CFastDetailLeafSpriteList( void )
-	{
-		m_nNumPendingSprites = 0;
-		m_nStartSpriteIndex = 0;
-	}
-	void TouchData( void )
-	{
-		vgarbage.x = Four_Zeros;
-		vgarbage.y = Four_Zeros;
-		vgarbage.z = Four_Zeros;
-		for( int i =0; i < m_nNumSIMDSprites; i++ )
-		{
-			vgarbage += m_pSprites[i].m_Pos;
-		}
-
-	}
-
-};
-
-static constexpr auto CACHED_SPRITE_SUB_SPLIT_COUNT = 16;
 
 //-----------------------------------------------------------------------------
 // Responsible for managing detail objects
 //-----------------------------------------------------------------------------
-class CDetailObjectSystem : public IDetailObjectSystem
-{
-public:
-	char const *Name() { return "DetailObjectSystem"; }
-
-	// constructor, destructor
-	CDetailObjectSystem();
-	~CDetailObjectSystem();
-
-	bool IsPerFrame() { return false; }
-
-	// Init, shutdown
-	bool Init()
-	{
-		m_flDetailFadeStart = 0.0f;
-		m_flDetailFadeEnd = 0.0f;
-		return true;
-	}
-	void PostInit() {}
-	void Shutdown() {}
-
-	// Level init, shutdown
-	void LevelInitPreEntity();
-	void LevelInitPostEntity();
-	void LevelShutdownPreEntity();
-	void LevelShutdownPostEntity();
-
-	void OnSave() {}
-	void OnRestore() {}
-	void SafeRemoveIfDesired() {}
-
-    // Gets a particular detail object
-	virtual IClientRenderable* GetDetailModel( int idx );
-	virtual int GetDetailModelCount() const;
-	virtual void BuildRenderingData( DetailRenderableList_t &list, const SetupRenderInfo_t &info, float flDetailDist, const DistanceFadeInfo_t &fadeInfo );
-	virtual float ComputeDetailFadeInfo( DistanceFadeInfo_t *pInfo );
-
-	// Renders all opaque detail objects in a particular set of leaves
-	void RenderOpaqueDetailObjects( int nLeafCount, LeafIndex_t *pLeafList );
-
-	// Renders all translucent detail objects in a particular set of leaves
-	void RenderTranslucentDetailObjects( const DistanceFadeInfo_t &info, const Vector &viewOrigin, const Vector &viewForward, const Vector &viewRight, const Vector &viewUp, int nLeafCount, LeafIndex_t *pLeafList );
-
-	// Renders all translucent detail objects in a particular leaf up to a particular point
-	void RenderTranslucentDetailObjectsInLeaf( const DistanceFadeInfo_t &info, const Vector &viewOrigin, const Vector &viewForward, const Vector &viewRight, const Vector &viewUp, int nLeaf, const Vector *pVecClosestPoint );
-	void RenderFastTranslucentDetailObjectsInLeaf( CFastDetailLeafSpriteList *pData, const DistanceFadeInfo_t &info, const Vector &viewOrigin, const Vector &viewForward, const Vector &viewRight, const Vector &viewUp, int nLeaf, const Vector &vecClosestPoint, bool bFirstLeaf );
-
-	// Call this before rendering translucent detail objects
-	void BeginTranslucentDetailRendering( );
-
-	DetailPropLightstylesLump_t& DetailLighting( int i ) { return m_DetailLighting[i]; }
-	DetailPropSpriteDict_t& DetailSpriteDict( int i ) { return m_DetailSpriteDict[i]; }
-
-	void RenderFastSprites( const DistanceFadeInfo_t &info, const Vector &viewOrigin, const Vector &viewForward, const Vector &viewRight, const Vector &viewUp, int nLeafCount, LeafIndex_t const * pLeafList );
-
-	uint8 ComputeDistanceFade( float *pDistSqr, const DistanceFadeInfo_t &info, const Vector &vecViewOrigin, const Vector &vecRenderOrigin ) const;
-
-	void UpdateDetailFadeValues();
-
-private:
-	struct DetailModelDict_t
-	{
-		model_t* m_pModel;
-	};
-
-	struct EnumContext_t
-	{
-		Vector m_vViewOrigin;
-		int	m_BuildWorldListNumber;
-	};
-
-	struct SortInfo_t
-	{
-		int m_nIndex : 24;
-		int m_nAlpha : 8;
-		float m_flDistance;
-	};
-
-	int BuildOutSortedSprites( CFastDetailLeafSpriteList *pData,
-								const DistanceFadeInfo_t &info,
-								Vector const &viewOrigin,
-								Vector const &viewForward,
-								Vector const &viewRight,
-								Vector const &viewUp );
-
-	void UnserializeFastSprite( FastSpriteX4_t *pSpritex4, int nSubField, DetailObjectLump_t const &lump, bool bFlipped, Vector const &posOffset );
-
-	// Unserialization
-	void ScanForCounts( ks::byte_reader& buf, int *pNumOldStyleObjects, 
-						int *pNumFastSpritesToAllocate, int *nMaxOldInLeaf,
-						int *nMaxFastInLeaf ) const;
-
-	void UnserializeModelDict( ks::byte_reader& buf );
-	void UnserializeDetailSprites( ks::byte_reader& buf );
-	void UnserializeModels( ks::byte_reader& buf );
-	void UnserializeModelLighting( ks::byte_reader& buf );
-
-	Vector GetSpriteMiddleBottomPosition( DetailObjectLump_t const &lump ) const;
-	// Count the number of detail sprites in the leaf list
-	int CountSpritesInLeafList( int nLeafCount, LeafIndex_t *pLeafList ) const;
-
-	// Count the number of detail sprite quads in the leaf list
-	int CountSpriteQuadsInLeafList( int nLeafCount, LeafIndex_t *pLeafList ) const;
-
-	int CountFastSpritesInLeafList( int nLeafCount, LeafIndex_t const *pLeafList, int *nMaxInLeaf ) const;
-
-	void FreeSortBuffers( void );
-
-	// Sorts sprites in back-to-front order
-	static bool SortLessFunc( const SortInfo_t &left, const SortInfo_t &right );
-	int SortSpritesBackToFront( int nLeaf, const Vector &viewOrigin, const DistanceFadeInfo_t &fadeInfo, SortInfo_t *pSortInfo );
-
-	// For fast detail object insertion
-	IterationRetval_t EnumElement( int userId, int context );
-
-	std::vector< DetailModelDict_t >			m_DetailObjectDict;
-	std::vector< CDetailModel >				m_DetailObjects;
-	std::vector< DetailPropSpriteDict_t >		m_DetailSpriteDict;
-	std::vector< DetailPropSpriteDict_t >		m_DetailSpriteDictFlipped;
-	std::vector< DetailPropLightstylesLump_t >	m_DetailLighting;
-	FastSpriteX4_t *m_pFastSpriteData;
-
-	// Necessary to get sprites to batch correctly
-	CMaterialReference m_DetailSpriteMaterial;
-	CMaterialReference m_DetailWireframeMaterial;
-
-	// State stored off for rendering detail sprites in a single leaf
-	int m_nSpriteCount;
-	int m_nFirstSprite;
-	int m_nSortedLeaf;
-	int m_nSortedFastLeaf;
-	SortInfo_t *m_pSortInfo;
-	SortInfo_t *m_pFastSortInfo;
-	FastSpriteQuadBuildoutBufferX4_t *m_pBuildoutBuffer;
-
-	bool m_bFirstLeaf;
-	float m_flDetailFadeStart;
-	float m_flDetailFadeEnd;
-
-	IMesh *m_pCachedSpriteMesh[MAX_MAP_LEAFS][CACHED_SPRITE_SUB_SPLIT_COUNT];
-	std::vector< IMesh** > m_nCachedSpriteMeshPtrs;
-
-	CUniformRandomStream m_randomStream;
-
-	void DestroyCachedSpriteMeshes( void );
-
-};
 
 //-----------------------------------------------------------------------------
 // System for dealing with detail objects
@@ -803,6 +424,7 @@ int CDetailModel::DrawModel( int flags, const RenderableInstance_t &instance )
 //-----------------------------------------------------------------------------
 CDetailModel::CDetailModel()
 {
+	m_unknownKind = m_renderableKind = ClientObjKind::DetailModel;
 	m_Color.r = m_Color.g = m_Color.b = 255;
 	m_Color.exponent = 0;
 	m_bFlipped = 0;
@@ -825,7 +447,7 @@ CDetailModel &CDetailModel::operator=( CDetailModel &&src ) noexcept
 	return *this;
 }
 
-CDetailModel::~CDetailModel()
+CDetailModel::~CDetailModel() noexcept
 {
 	ReleaseLightStyle();
 }
@@ -1478,6 +1100,7 @@ void CDetailModel::DrawSwayingQuad( CMeshBuilder &meshBuilder, Vector vecOrigin,
 //-----------------------------------------------------------------------------
 CDetailObjectSystem::CDetailObjectSystem()
 {
+	m_kind = GameSystemKindIds::kind_of< CDetailObjectSystem >;
 	m_pFastSpriteData = nullptr;
 	m_pSortInfo = nullptr;
 	m_pFastSortInfo = nullptr;
@@ -1527,7 +1150,7 @@ void CDetailObjectSystem::FreeSortBuffers( void )
 	}
 }
 
-CDetailObjectSystem::~CDetailObjectSystem()
+CDetailObjectSystem::~CDetailObjectSystem() noexcept
 {
 	if ( m_pFastSpriteData )
 	{
@@ -1541,7 +1164,7 @@ CDetailObjectSystem::~CDetailObjectSystem()
 //-----------------------------------------------------------------------------
 // Level init, shutdown
 //-----------------------------------------------------------------------------
-void CDetailObjectSystem::LevelInitPreEntity()
+void CDetailObjectSystem::LevelInitPreEntity_Impl()
 {
 	if ( m_pFastSpriteData )
 	{
@@ -1641,7 +1264,7 @@ void CDetailObjectSystem::UpdateDetailFadeValues()
 	}
 }
 
-void CDetailObjectSystem::LevelInitPostEntity()
+void CDetailObjectSystem::LevelInitPostEntity_Impl()
 {
 	const char *pDetailSpriteMaterial = DETAIL_SPRITE_MATERIAL;
 	CWorld *pWorld = GetClientWorldEntity();
@@ -1653,7 +1276,7 @@ void CDetailObjectSystem::LevelInitPostEntity()
 	UpdateDetailFadeValues();
 }
 
-void CDetailObjectSystem::LevelShutdownPreEntity()
+void CDetailObjectSystem::LevelShutdownPreEntity_Impl()
 {
 	m_DetailObjects.clear(); m_DetailObjects.shrink_to_fit();
 	m_DetailObjectDict.clear(); m_DetailObjectDict.shrink_to_fit();
@@ -1662,7 +1285,7 @@ void CDetailObjectSystem::LevelShutdownPreEntity()
 	m_DetailLighting.clear(); m_DetailLighting.shrink_to_fit();
 }
 
-void CDetailObjectSystem::LevelShutdownPostEntity()
+void CDetailObjectSystem::LevelShutdownPostEntity_Impl()
 {
 	m_DetailSpriteMaterial.Shutdown();
 	m_DetailWireframeMaterial.Shutdown();
@@ -1691,7 +1314,7 @@ uint8 CDetailObjectSystem::ComputeDistanceFade( float *pDistSqr, const DistanceF
 //-----------------------------------------------------------------------------
 // Before each view, blat out the stored detail sprite state
 //-----------------------------------------------------------------------------
-void CDetailObjectSystem::BeginTranslucentDetailRendering( )
+void CDetailObjectSystem::BeginTranslucentDetailRendering_Impl( )
 {
 	m_nSortedLeaf = -1;
 	m_bFirstLeaf = true;
@@ -1701,7 +1324,7 @@ void CDetailObjectSystem::BeginTranslucentDetailRendering( )
 //-----------------------------------------------------------------------------
 // Gets a particular detail object
 //-----------------------------------------------------------------------------
-IClientRenderable* CDetailObjectSystem::GetDetailModel( int idx )
+IClientRenderable* CDetailObjectSystem::GetDetailModel_Impl( int idx )
 {
 	// FIXME: This is necessary because we have intermixed models + sprites
 	// in a single list (m_DetailObjects)
@@ -1712,7 +1335,7 @@ IClientRenderable* CDetailObjectSystem::GetDetailModel( int idx )
 }
 
 // How many detail models (as opposed to sprites) are there in the level?
-int CDetailObjectSystem::GetDetailModelCount() const
+int CDetailObjectSystem::GetDetailModelCount_Impl() const
 {
 	return std::ssize( m_DetailObjects );
 }
@@ -2518,7 +2141,7 @@ static void PopSinglePassFlashLightState( void )
 //-----------------------------------------------------------------------------
 // Renders all translucent detail objects in a particular set of leaves
 //-----------------------------------------------------------------------------
-void CDetailObjectSystem::RenderTranslucentDetailObjects( const DistanceFadeInfo_t &info, const Vector &viewOrigin, const Vector &viewForward, const Vector &viewRight, const Vector &viewUp, int nLeafCount, LeafIndex_t *pLeafList )
+void CDetailObjectSystem::RenderTranslucentDetailObjects_Impl( const DistanceFadeInfo_t &info, const Vector &viewOrigin, const Vector &viewForward, const Vector &viewRight, const Vector &viewUp, int nLeafCount, LeafIndex_t *pLeafList )
 {
 	CVProfScope _( "CDetailObjectSystem::RenderTranslucentDetailObjects", 0, VPROF_BUDGETGROUP_DETAILPROP_RENDERING, false, BUDGETFLAG_OTHER );
 	if (nLeafCount == 0)
@@ -2770,7 +2393,7 @@ void CDetailObjectSystem::RenderFastTranslucentDetailObjectsInLeaf( CFastDetailL
 //-----------------------------------------------------------------------------
 // Renders a subset of the detail objects in a particular leaf (for interleaving with other translucent entities)
 //-----------------------------------------------------------------------------
-void CDetailObjectSystem::RenderTranslucentDetailObjectsInLeaf( const DistanceFadeInfo_t &info, const Vector &viewOrigin, const Vector &viewForward, const Vector &viewRight, const Vector &viewUp, int nLeaf, const Vector *pVecClosestPoint )
+void CDetailObjectSystem::RenderTranslucentDetailObjectsInLeaf_Impl( const DistanceFadeInfo_t &info, const Vector &viewOrigin, const Vector &viewForward, const Vector &viewRight, const Vector &viewUp, int nLeaf, const Vector *pVecClosestPoint )
 {
 	CVProfScope _( "CDetailObjectSystem::RenderTranslucentDetailObjectsInLeaf", 0, VPROF_BUDGETGROUP_DETAILPROP_RENDERING, false, BUDGETFLAG_OTHER );
 
@@ -2924,7 +2547,7 @@ void CDetailObjectSystem::RenderTranslucentDetailObjectsInLeaf( const DistanceFa
 //-----------------------------------------------------------------------------
 // Computes a distance fade factor (returns fade distance)
 //-----------------------------------------------------------------------------
-float CDetailObjectSystem::ComputeDetailFadeInfo( DistanceFadeInfo_t *pInfo )
+float CDetailObjectSystem::ComputeDetailFadeInfo_Impl( DistanceFadeInfo_t *pInfo )
 {
 	CBasePlayer *pLocal = CBasePlayer::GetLocalPlayer();
 	float flFactor = pLocal ? pLocal->GetFOVDistanceAdjustFactor() : 1.0f;
@@ -2941,7 +2564,7 @@ float CDetailObjectSystem::ComputeDetailFadeInfo( DistanceFadeInfo_t *pInfo )
 //-----------------------------------------------------------------------------
 // Builds a list of renderable info for all detail objects to render
 //-----------------------------------------------------------------------------
-void CDetailObjectSystem::BuildRenderingData( DetailRenderableList_t &list, const SetupRenderInfo_t &info, float flDetailDist, const DistanceFadeInfo_t &fadeInfo )
+void CDetailObjectSystem::BuildRenderingData_Impl( DetailRenderableList_t &list, const SetupRenderInfo_t &info, float flDetailDist, const DistanceFadeInfo_t &fadeInfo )
 {
 	ks::ScratchArena<> scratch;
 
@@ -3021,3 +2644,153 @@ void CDetailObjectSystem::BuildRenderingData( DetailRenderableList_t &list, cons
 		}
 	}
 }
+#include "client_hooks.h"
+
+bool CDetailModel::IsTranslucent() const
+{ return m_bIsTranslucent; }
+
+IClientUnknown*		CDetailModel::GetIClientUnknown()
+{ return this; }
+
+ICollideable*		CDetailModel::GetCollideable()
+{ return 0; }
+
+IClientNetworkable*	CDetailModel::GetClientNetworkable()
+{ return 0; }
+
+IClientRenderable*	CDetailModel::GetClientRenderable()
+{ return this; }
+
+IClientEntity*		CDetailModel::GetIClientEntity()
+{ return 0; }
+
+CBaseEntity*		CDetailModel::GetBaseEntity()
+{ return 0; }
+
+IClientThinkable*	CDetailModel::GetClientThinkable()
+{ return 0; }
+
+IClientModelRenderable*	CDetailModel::GetClientModelRenderable()
+{ return 0; }
+
+CClientAlphaProperty*	CDetailModel::GetClientAlphaProperty()
+{ return 0; }
+
+int					CDetailModel::GetBody()
+{ return 0; }
+
+uint8				CDetailModel::OverrideAlphaModulation( uint8 nAlpha )
+{ return nAlpha; }
+
+uint8				CDetailModel::OverrideShadowAlphaModulation( uint8 nAlpha )
+{ return nAlpha; }
+
+void				CDetailModel::OnThreadedDrawSetup()
+{}
+
+bool				CDetailModel::UsesFlexDelayedWeights()
+{ return false; }
+
+bool				CDetailModel::GetShadowCastDistance( float *pDist, ShadowType_t shadowType ) const
+{ return false; }
+
+bool				CDetailModel::GetShadowCastDirection( Vector *pDirection, ShadowType_t shadowType ) const
+{ return false; }
+
+bool				CDetailModel::LODTest()
+{ return true; }
+
+bool CDetailModel::IsShadowDirty( )
+{ return false; }
+
+void CDetailModel::MarkShadowDirty( bool bDirty )
+{}
+
+IClientRenderable *CDetailModel::GetShadowParent()
+{ return nullptr; }
+
+IClientRenderable *CDetailModel::FirstShadowChild()
+{ return nullptr; }
+
+IClientRenderable *CDetailModel::NextShadowPeer()
+{ return nullptr; }
+
+ShadowType_t		CDetailModel::ShadowCastType()
+{ return SHADOWS_NONE; }
+
+void CDetailModel::CreateModelInstance()
+{}
+
+ModelInstanceHandle_t CDetailModel::GetModelInstance()
+{ return MODEL_INSTANCE_INVALID; }
+
+int					CDetailModel::LookupAttachment( const char *pAttachmentName )
+{ return -1; }
+
+float *				CDetailModel::GetRenderClipPlane()
+{ return nullptr; }
+
+int					CDetailModel::GetSkin()
+{ return 0; }
+
+void				CDetailModel::RecordToolMessage()
+{}
+
+bool				CDetailModel::ShouldDrawForSplitScreenUser( int nSlot )
+{ return true; }
+
+int CDetailModel::GetType() const
+{ return m_Type; }
+
+char const *CDetailObjectSystem::Name_Impl()
+{ return "DetailObjectSystem"; }
+
+bool CDetailObjectSystem::IsPerFrame_Impl()
+{ return false; }
+
+bool CDetailObjectSystem::Init_Impl()
+{
+	m_flDetailFadeStart = 0.0f;
+	m_flDetailFadeEnd = 0.0f;
+	return true;
+}
+
+void CDetailObjectSystem::PostInit_Impl()
+{}
+
+void CDetailObjectSystem::Shutdown_Impl()
+{}
+
+void CDetailObjectSystem::OnSave_Impl()
+{}
+
+void CDetailObjectSystem::OnRestore_Impl()
+{}
+
+void CDetailObjectSystem::SafeRemoveIfDesired_Impl()
+{}
+
+DetailPropLightstylesLump_t& CDetailObjectSystem::DetailLighting( int i )
+{ return m_DetailLighting[i]; }
+
+DetailPropSpriteDict_t& CDetailObjectSystem::DetailSpriteDict( int i )
+{ return m_DetailSpriteDict[i]; }
+
+CFastDetailLeafSpriteList::CFastDetailLeafSpriteList( void )
+{
+	m_nNumPendingSprites = 0;
+	m_nStartSpriteIndex = 0;
+}
+
+void CFastDetailLeafSpriteList::TouchData( void )
+{
+	vgarbage.x = Four_Zeros;
+	vgarbage.y = Four_Zeros;
+	vgarbage.z = Four_Zeros;
+	for( int i =0; i < m_nNumSIMDSprites; i++ )
+	{
+		vgarbage += m_pSprites[i].m_Pos;
+	}
+
+}
+

@@ -2,7 +2,6 @@
 // Copyright (c) 1996-2006 Valve Corporation
 
 import ks.platform;
-import ks.simd;
 #include "BaseVSShader.h"
 #include "volume_clouds_helper.h"
 import std;
@@ -59,7 +58,7 @@ void DrawVolumeClouds( CBaseVSShader *pShader, IMaterialVar** params, IShaderDyn
 		SET_STATIC_VERTEX_SHADER( volume_clouds_vs20 );
 	
 		// Pixel Shader
-		if( g_pHardwareConfig->SupportsPixelShaders_2_b() && !IsOpenGL() ) // Always send OpenGL down the 20 path (rg - why?)
+		if( g_pHardwareConfig->SupportsPixelShaders_2_b() )
 		{
 			DECLARE_STATIC_PIXEL_SHADER( volume_clouds_ps20b );
 			SET_STATIC_PIXEL_SHADER( volume_clouds_ps20b );
@@ -109,7 +108,7 @@ void DrawVolumeClouds( CBaseVSShader *pShader, IMaterialVar** params, IShaderDyn
 		pShaderAPI->SetVertexShaderConstant( VERTEX_SHADER_SHADER_SPECIFIC_CONST_0, vPackedVsConst1, 1 );
 
 		// Set Pixel Shader Combos
-		if ( g_pHardwareConfig->SupportsPixelShaders_2_b() && !IsOpenGL() ) // Always send OpenGL down the 20 path (rg - why?)
+		if ( g_pHardwareConfig->SupportsPixelShaders_2_b() )
 		{
 			DECLARE_DYNAMIC_PIXEL_SHADER( volume_clouds_ps20b );
 			SET_DYNAMIC_PIXEL_SHADER( volume_clouds_ps20b );

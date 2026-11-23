@@ -25,7 +25,6 @@ import ks.core.types;
 import ks.core.vprof;
 import ks.core.wchartypes;
 import ks.platform;
-import ks.simd;
 
 // First include standard libraries
 import std;

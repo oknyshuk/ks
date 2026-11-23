@@ -16,29 +16,29 @@ public:
 	~CSentenceMixer( void );
 
 	// return number of samples mixed
-	int			MixDataToDevice( channel_t *pChannel, int sampleCount, int outputRate, int outputOffset );
-	int			SkipSamples( channel_t *pChannel, int sampleCount, int outputRate, int outputOffset );
-	bool		ShouldContinueMixing( void );
+	int			MixDataToDevice_Impl( channel_t *pChannel, int sampleCount, int outputRate, int outputOffset );
+	int			SkipSamples_Impl( channel_t *pChannel, int sampleCount, int outputRate, int outputOffset );
+	bool		ShouldContinueMixing_Impl( void );
 
-	CAudioSource*	GetSource( void );
+	CAudioSource*	GetSource_Impl( void );
 	
 	// get the current position (next sample to be mixed)
-	int			GetSamplePosition( void );
-	float		ModifyPitch( float pitch );
-	float		GetVolumeScale( void );
+	int			GetSamplePosition_Impl( void );
+	float		ModifyPitch_Impl( float pitch );
+	float		GetVolumeScale_Impl( void );
 
 	// BUGBUG: These are only applied to the current word, not the whole sentence!!!!
-	bool		IsSetSampleStartSupported() const;
-	void		SetSampleStart( int newPosition );
-	void		SetSampleEnd( int newEndPosition );
+	bool		IsSetSampleStartSupported_Impl() const;
+	void		SetSampleStart_Impl( int newPosition );
+	void		SetSampleEnd_Impl( int newEndPosition );
 
-	void		SetStartupDelaySamples( int delaySamples );
-	int			GetMixSampleSize() { return m_pCurrentWordMixer ? m_pCurrentWordMixer->GetMixSampleSize() : 0; }
+	void		SetStartupDelaySamples_Impl( int delaySamples );
+	int			GetMixSampleSize_Impl() { return m_pCurrentWordMixer ? m_pCurrentWordMixer->GetMixSampleSize() : 0; }
 
-	bool		IsReadyToMix();
+	bool		IsReadyToMix_Impl();
 
-	int			GetPositionForSave() { return GetSamplePosition(); }
-	void		SetPositionFromSaved( int savedPosition ) { SetSampleStart( savedPosition ); }
+	int			GetPositionForSave_Impl() { return GetSamplePosition(); }
+	void		SetPositionFromSaved_Impl( int savedPosition ) { SetSampleStart( savedPosition ); }
 
 private:
 	CAudioMixer			*LoadWord( int nWordIndex );

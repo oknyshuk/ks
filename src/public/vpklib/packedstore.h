@@ -8,10 +8,11 @@ import ks.core.platform;
 import ks.core.tslist;
 import ks.core.types;
 import ks.platform;
-import ks.simd;
 import ks.tier1.checksum_md5;
 import ks.tier1.keyvalues;
-#include "filesystem.h"
+#include "filesystem_types.h"
+
+class CFileTracker2;
 import std;
 
 //#define VPK_ENABLE_SIGNING
@@ -198,7 +199,7 @@ struct CachedVPKRead_t
 class CPackedStoreReadCache
 {
 public:
-	CPackedStoreReadCache( IBaseFileSystem *pFS );
+	CPackedStoreReadCache( IFileSystem *pFS );
 
 	bool ReadCacheLine( FileHandleTracker_t &fHandle, CachedVPKRead_t &cachedVPKRead, int &nRead );
 	bool BCanSatisfyFromReadCache( uint8 *pOutData, CPackedStoreFileHandle &handle, FileHandleTracker_t &fHandle, int nDesiredPos, int nNumBytes, int &nRead );
@@ -230,8 +231,8 @@ public:
 	std::atomic<unsigned> m_rgLastUsedTime[k_nCacheBuffersToKeep];
 
 	CPackedStore *m_pPackedStore;
-	IBaseFileSystem *m_pFileSystem;
-	IThreadedFileMD5Processor *m_pFileTracker;
+	IFileSystem *m_pFileSystem;
+	CFileTracker2 *m_pFileTracker;
 	// stats
 	int m_cubReadFromCache;
 	int m_cReadFromCache;
@@ -247,9 +248,9 @@ public:
 class CPackedStore
 {
 public:
-	CPackedStore( char const *pFileBasename, char *pszFName, IBaseFileSystem *pFS, bool bOpenForWrite = false );
+	CPackedStore( char const *pFileBasename, char *pszFName, IFileSystem *pFS, bool bOpenForWrite = false );
 
-	void RegisterFileTracker( IThreadedFileMD5Processor *pFileTracker ) { m_pFileTracker = pFileTracker; m_PackedStoreReadCache.m_pFileTracker = pFileTracker; }
+	void RegisterFileTracker( CFileTracker2 *pFileTracker ) { m_pFileTracker = pFileTracker; m_PackedStoreReadCache.m_pFileTracker = pFileTracker; }
 
 	CPackedStoreFileHandle OpenFile( char const *pFile );
 	CPackedStoreFileHandle GetHandleForHashingFiles();
@@ -352,8 +353,8 @@ private:
 	int m_nWriteChunkSize;
 	bool m_bUseDirFile;
 
-	IBaseFileSystem *m_pFileSystem;
-	IThreadedFileMD5Processor *m_pFileTracker;
+	IFileSystem *m_pFileSystem;
+	CFileTracker2 *m_pFileTracker;
 	std::recursive_mutex m_Mutex;
 	
 	CPackedStoreReadCache m_PackedStoreReadCache;

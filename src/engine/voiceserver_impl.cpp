@@ -6,66 +6,63 @@
 #include "server.h"
 #include "ivoiceserver.h"
 
-class CVoiceServer : public IVoiceServer
+bool IVoiceServer::GetClientListening(int iReceiver, int iSender)
 {
-public:
-	
-	bool	GetClientListening(int iReceiver, int iSender)
-	{
-		// Make into client indices..
-		--iReceiver;
-		--iSender;
+	// Make into client indices..
+	--iReceiver;
+	--iSender;
 
-		if(iReceiver < 0 || iReceiver >= sv.GetClientCount() || iSender < 0 || iSender >= sv.GetClientCount() )
-			return false;
+	if(iReceiver < 0 || iReceiver >= sv.GetClientCount() || iSender < 0 || iSender >= sv.GetClientCount() )
+		return false;
 
-		return sv.GetClient(iSender)->IsHearingClient( iReceiver );
-	}
+	return sv.GetClient(iSender)->IsHearingClient( iReceiver );
+}
+
+bool IVoiceServer::SetClientListening(int iReceiver, int iSender, bool bListen)
+{
+	// Make into client indices..
+	--iReceiver;
+	--iSender;
 	
-	bool	SetClientListening(int iReceiver, int iSender, bool bListen)
-	{
-		// Make into client indices..
-		--iReceiver;
-		--iSender;
+	if(iReceiver < 0 || iReceiver >= sv.GetClientCount() || iSender < 0 || iSender >= sv.GetClientCount() )
+		return false;
+
+	CBaseClient *cl = sv.Client(iSender);
 		
-		if(iReceiver < 0 || iReceiver >= sv.GetClientCount() || iSender < 0 || iSender >= sv.GetClientCount() )
-			return false;
-
-		CGameClient *cl = sv.Client(iSender);
-			
-		ConVarRef voice_verbose( "voice_verbose" );
-		if ( voice_verbose.GetBool() && ( !!cl->m_VoiceStreams[iReceiver] != !!bListen ) )
-		{
-			Msg( "* CVoiceServer::SetClientListening:  %s m_VoiceStreams from %s (%s) to %s (%s)\n", bListen ? "Enable" : "Disable", cl->GetClientName(), cl->GetNetChannel() ? cl->GetNetChannel()->GetAddress() : "null", sv.Client(iReceiver)->GetClientName(), sv.Client(iReceiver)->GetNetChannel() ? sv.Client(iReceiver)->GetNetChannel()->GetAddress() : "null" );
-		}
-
-		cl->m_VoiceStreams.set( iReceiver, bListen );
-
-		return true;
-	}	
-	bool	SetClientProximity(int iReceiver, int iSender, bool bUseProximity)
+	ConVarRef voice_verbose( "voice_verbose" );
+	if ( voice_verbose.GetBool() && ( !!cl->m_VoiceStreams[iReceiver] != !!bListen ) )
 	{
-		// Make into client indices..
-		--iReceiver;
-		--iSender;
+		Msg( "* IVoiceServer::SetClientListening:  %s m_VoiceStreams from %s (%s) to %s (%s)\n", bListen ? "Enable" : "Disable", cl->GetClientName(), cl->GetNetChannel() ? cl->GetNetChannel()->GetAddress() : "null", sv.Client(iReceiver)->GetClientName(), sv.Client(iReceiver)->GetNetChannel() ? sv.Client(iReceiver)->GetNetChannel()->GetAddress() : "null" );
+	}
 
-		if(iReceiver < 0 || iReceiver >= sv.GetClientCount() || iSender < 0 || iSender >= sv.GetClientCount() )
-			return false;
+	cl->m_VoiceStreams.set( iReceiver, bListen );
 
-		CGameClient *cl = sv.Client(iSender);
+	return true;
+}
 
-		cl->m_VoiceProximity.set( iReceiver, bUseProximity );
+bool IVoiceServer::SetClientProximity(int iReceiver, int iSender, bool bUseProximity)
+{
+	// Make into client indices..
+	--iReceiver;
+	--iSender;
 
-		return true;
-	}	
-};
+	if(iReceiver < 0 || iReceiver >= sv.GetClientCount() || iSender < 0 || iSender >= sv.GetClientCount() )
+		return false;
 
-#include "facade/ivoiceserver.inl"
+	CBaseClient *cl = sv.Client(iSender);
+
+	cl->m_VoiceProximity.set( iReceiver, bUseProximity );
+
+	return true;
+}
+
+
 import ks.core.dbg;
 import ks.tier1.convar;
 import ks.tier1.createinterface;
 
 
 
-static CVoiceServer s_Singleton_CVoiceServer;
-static InterfaceReg s_Reg_CVoiceServer_IVoiceServer( []() -> void * { return static_cast<IVoiceServer *>( &s_Singleton_CVoiceServer ); }, INTERFACEVERSION_VOICESERVER );;
+static IVoiceServer s_Singleton_CVoiceServer;
+#include "engine_entry.h"
+IVoiceServer &ks::eng::voice_server() { return s_Singleton_CVoiceServer; }

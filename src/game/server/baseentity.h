@@ -8,7 +8,7 @@
 #define AI_CriteriaSet ResponseRules::CriteriaSet 
 #endif
 #define CREATE_ENTITY( newClass, className ) _CreateEntity( (newClass*)nullptr, className )
-#define CREATE_UNSAVED_ENTITY( newClass, className ) _CreateEntityTemplate( (newClass*)nullptr, className )
+#define CREATE_UNSAVED_ENTITY( newClass, className ) _CreateEntityTemplate( (newClass*)nullptr, className, EntityKindIds::leaf_kind_of< newClass > )
 #define SetTouch( a ) m_pfnTouch = static_cast <void (CBaseEntity::*)(CBaseEntity *)> (a)
 #define SetUse( a ) m_pfnUse = static_cast <void (CBaseEntity::*)( CBaseEntity *pActivator, CBaseEntity *pCaller, USE_TYPE useType, float value )> (a)
 #define SetThink( a ) CBaseEntity::ThinkSet( static_cast <void (CBaseEntity::*)(void)> (a), 0, nullptr )

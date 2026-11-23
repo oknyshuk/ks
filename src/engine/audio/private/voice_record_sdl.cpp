@@ -10,7 +10,6 @@
 #include <AL/al.h>
 #include <AL/alc.h>
 import ks.platform;
-import ks.simd;
 
 // ------------------------------------------------------------------------------
 // IVoiceRecord

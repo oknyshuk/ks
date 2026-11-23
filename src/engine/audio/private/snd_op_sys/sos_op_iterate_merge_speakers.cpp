@@ -7,7 +7,6 @@ import std;
 import ks.core.color;
 import ks.core.logging;
 import ks.platform;
-import ks.simd;
 import ks.tier1.keyvalues;
 import ks.tier1.strtools;
 
@@ -23,6 +22,7 @@ import ks.tier1.strtools;
 
 #include "sos_op.h"
 #include "sos_op_iterate_merge_speakers.h"
+#include "sos_op_kinds.h"
 
 // #include "../../debugoverlay.h"
 
@@ -42,7 +42,7 @@ SOS_REGISTER_OUTPUT_FLOAT( CSosOperatorIterateAndMergeSpeakers, m_flOutputSpeake
 SOS_REGISTER_INPUT_FLOAT( CSosOperatorIterateAndMergeSpeakers, m_flInputSpeakers, SO_SPEAKERS, "input")
 SOS_END_OPERATOR_CONSTRUCTOR( CSosOperatorIterateAndMergeSpeakers, "iterate_merge_speakers"  )
 
-void CSosOperatorIterateAndMergeSpeakers::SetDefaults( void *pVoidMem ) const
+void CSosOperatorIterateAndMergeSpeakers::SetDefaults_Impl( void *pVoidMem ) const
 {
 	CSosOperatorIterateAndMergeSpeakers_t *pStructMem = ( CSosOperatorIterateAndMergeSpeakers_t *)pVoidMem;
 
@@ -55,7 +55,7 @@ void CSosOperatorIterateAndMergeSpeakers::SetDefaults( void *pVoidMem ) const
 	pStructMem->m_nOperatorIndex = -1;
 }
 
-void CSosOperatorIterateAndMergeSpeakers::Execute( void *pVoidMem, channel_t *pChannel, CScratchPad *pScratchPad, CSosOperatorStack *pStack, int nOpIndex ) const
+void CSosOperatorIterateAndMergeSpeakers::Execute_Impl( void *pVoidMem, channel_t *pChannel, CScratchPad *pScratchPad, CSosOperatorStack *pStack, int nOpIndex ) const
 {
 
 	CSosOperatorIterateAndMergeSpeakers_t *pStructMem = ( CSosOperatorIterateAndMergeSpeakers_t *)pVoidMem;
@@ -115,18 +115,18 @@ void CSosOperatorIterateAndMergeSpeakers::Execute( void *pVoidMem, channel_t *pC
 	}
 }
 
-void CSosOperatorIterateAndMergeSpeakers::Print( void *pVoidMem, CSosOperatorStack *pStack, int nOpIndex, int nLevel ) const
+void CSosOperatorIterateAndMergeSpeakers::Print_Impl( void *pVoidMem, CSosOperatorStack *pStack, int nOpIndex, int nLevel ) const
 {
 	CSosOperatorIterateAndMergeSpeakers_t *pStructMem = ( CSosOperatorIterateAndMergeSpeakers_t * )pVoidMem;
 	PrintBaseParams( pVoidMem, pStack, nOpIndex, nLevel );
 
 	Log_Msg( LOG_SND_OPERATORS, OpColor, "%*sIterate Op: %s\n", nLevel, "    ", pStructMem->m_nStartOperatorName );	
 }
-void CSosOperatorIterateAndMergeSpeakers::OpHelp( ) const
+void CSosOperatorIterateAndMergeSpeakers::OpHelp_Impl( ) const
 {
 }
 
-void CSosOperatorIterateAndMergeSpeakers::ParseKV( CSosOperatorStack *pStack, void *pVoidMem, KeyValues *pOpKeys ) const
+void CSosOperatorIterateAndMergeSpeakers::ParseKV_Impl( CSosOperatorStack *pStack, void *pVoidMem, KeyValues *pOpKeys ) const
 {
 	CSosOperatorIterateAndMergeSpeakers_t *pStructMem = (CSosOperatorIterateAndMergeSpeakers_t *)pVoidMem;
 

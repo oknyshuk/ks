@@ -4,7 +4,7 @@
 
 import ks.core.platform;
 import ks.platform;
-import ks.simd;
+import std;
 class IMatchVoice
 {
 public:
@@ -25,4 +25,22 @@ public:
 
 	// Enable or disable voice mute for a given talker
 	void MuteTalker( XUID xuidTalker, bool bMute );
+
+protected:
+	// Check player-player voice privileges for machine blocking purposes
+	bool IsTalkerMutedWithPrivileges( int iCtrlr, XUID xuidTalker );
+
+	// Check if player machine is muting any of local players
+	bool IsMachineMutingLocalTalkers( XUID xuidPlayer );
+
+public:
+	IMatchVoice();
+	~IMatchVoice();
+
+protected:
+	std::vector< XUID > m_arrMutedTalkers;
+
+public:
+	IMatchVoice( const IMatchVoice & ) = delete;
+	IMatchVoice &operator=( const IMatchVoice & ) = delete;
 };

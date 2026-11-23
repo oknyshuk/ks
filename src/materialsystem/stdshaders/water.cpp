@@ -10,10 +10,10 @@ import ks.math.vector;
 import ks.math.vector4d;
 import ks.math.vmatrix;
 import ks.platform;
-import ks.simd;
 import ks.tier1.convar;
 #include "BaseVSShader.h"
 import std;
+import std.compat;
 #include "common_hlsl_cpp_consts.h" // hack hack hack!
 
 extern ConVar r_buildingmapforworld;
@@ -25,6 +25,7 @@ extern ConVar r_buildingmapforworld;
 #include "water_ps20.inc"
 #include "water_ps20b.inc"
 #include "shaderlib/commandbuilder.h"
+#include "shader_classes.h"
 
 DEFINE_FALLBACK_SHADER( Water, Water_DX9_HDR )
 
@@ -224,7 +225,7 @@ BEGIN_VS_SHADER( Water_DX90,
 		}
 	}
 
-	inline void GetVecParam( int constantVar, float *val )
+	void CShader::GetVecParam( int constantVar, float *val )
 	{
 		if( constantVar == -1 )
 			return;
@@ -238,8 +239,7 @@ BEGIN_VS_SHADER( Water_DX90,
 			val[0] = val[1] = val[2] = val[3] = pVar->GetFloatValue();
 	}
 
-	inline void DrawReflectionRefraction( IMaterialVar **params, IShaderShadow* pShaderShadow,
-		IShaderDynamicAPI* pShaderAPI, bool bReflection, bool bRefraction ) 
+	void CShader::DrawReflectionRefraction( IMaterialVar **params, IShaderShadow* pShaderShadow, IShaderDynamicAPI* pShaderAPI, bool bReflection, bool bRefraction ) 
 	{
 		Vector4D Scroll1;
 		params[SCROLL1]->GetVecValue( Scroll1.Base(), 4 );
@@ -642,8 +642,7 @@ BEGIN_VS_SHADER( Water_DX90,
 		Draw();
 	}
 
-	inline void DrawCheapWater( IMaterialVar **params, IShaderShadow* pShaderShadow, 
-		                        IShaderDynamicAPI* pShaderAPI, bool bBlend, bool bRefraction )
+	void CShader::DrawCheapWater( IMaterialVar **params, IShaderShadow* pShaderShadow, IShaderDynamicAPI* pShaderAPI, bool bBlend, bool bRefraction )
 	{
 		bool bHasFlowmap = params[FLOWMAP]->IsTexture();
 		SHADOW_STATE

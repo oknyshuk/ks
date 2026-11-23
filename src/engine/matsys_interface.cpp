@@ -17,7 +17,6 @@ import ks.math.ssemath;
 import ks.math.vector;
 import ks.math.vector2d;
 import ks.platform;
-import ks.simd;
 import ks.tier1.convar;
 import ks.tier1.iconvar;
 import ks.tier1.createinterface;
@@ -25,6 +24,7 @@ import ks.tier1.interfaces;
 import ks.tier1.keyvalues;
 import ks.tier1.strtools;
 #include "materialsystem/imesh.h"
+#include "Overlay.h"
 #include "materialsystem/imaterial.h"
 #include "materialsystem/imaterialvar.h"
 #include "materialsystem/imaterialsystemhardwareconfig.h"
@@ -35,6 +35,7 @@ import ks.tier1.strtools;
 #include "gl_shader.h"
 #include "cmodel_engine.h"
 #include "gl_model_private.h"
+#include "idispinfo.h"
 #include "gl_cvars.h"
 #include "gl_lightmap.h"
 #include "gl_matsysiface.h"
@@ -47,6 +48,7 @@ import ks.tier1.strtools;
 #include "materialsystem/ivballoctracker.h"
 #include "materialsystem/imesh.h"
 import std;
+import std.compat;
 #include "host.h"
 #include "cmodel_engine.h"
 #include "modelloader.h"
@@ -816,20 +818,10 @@ static ITexture *CreateFullFrameDepthTexture( void )
 	{
 		if ( g_pMaterialSystemHardwareConfig->SupportsResolveDepth() )
 		{
-			if ( IsPlatformOpenGL() )
-			{
-				return materials->CreateNamedRenderTargetTextureEx2( "_rt_FullFrameDepth", 1, 1,
-																	 RT_SIZE_FULL_FRAME_BUFFER, IMAGE_FORMAT_D24S8, MATERIAL_RT_DEPTH_ONLY,
-																	 TEXTUREFLAGS_CLAMPS | TEXTUREFLAGS_CLAMPT | TEXTUREFLAGS_POINTSAMPLE,
-																	 CREATERENDERTARGETFLAGS_NOEDRAM );
-			}
-			else
-			{
-				return materials->CreateNamedRenderTargetTextureEx2( "_rt_FullFrameDepth", 1, 1,
-																	 RT_SIZE_FULL_FRAME_BUFFER, IMAGE_FORMAT_INTZ, MATERIAL_RT_DEPTH_NONE,
-																	 TEXTUREFLAGS_CLAMPS | TEXTUREFLAGS_CLAMPT | TEXTUREFLAGS_POINTSAMPLE,
-																	 CREATERENDERTARGETFLAGS_NOEDRAM );
-			}
+			return materials->CreateNamedRenderTargetTextureEx2( "_rt_FullFrameDepth", 1, 1,
+																 RT_SIZE_FULL_FRAME_BUFFER, IMAGE_FORMAT_INTZ, MATERIAL_RT_DEPTH_NONE,
+																 TEXTUREFLAGS_CLAMPS | TEXTUREFLAGS_CLAMPT | TEXTUREFLAGS_POINTSAMPLE,
+																 CREATERENDERTARGETFLAGS_NOEDRAM );
 		}
 
 		else

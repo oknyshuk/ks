@@ -31,6 +31,7 @@ import ks.tier1.small_vector;
 import ks.tier1.strtools;
 import ks.vstdlib.jobthread;
 #include "materialsystem/imesh.h"
+#include "Overlay.h"
 #include "materialsystem/imaterial.h"
 #include "materialsystem/imaterialvar.h"
 #include "materialsystem/imaterialsystemhardwareconfig.h"
@@ -58,7 +59,7 @@ import ks.vstdlib.jobthread;
 #include "engine/ivmodelrender.h"
 #include "collisionutils.h"
 #include "debugoverlay.h"
-#include "disp.h"
+#include "idispinfo.h"
 #include "gl_rmain.h"
 #include "MaterialBuckets.h"
 #include "r_decal.h"
@@ -67,6 +68,7 @@ import ks.vstdlib.jobthread;
 #include "cdll_engine_int.h"
 #include "render.h"
 import std;
+import std.compat;
 #include "chain_pool.h"
 
 //-----------------------------------------------------------------------------
@@ -102,27 +104,10 @@ extern int r_surfacevisframe;
 constexpr auto SHADOW_BACKFACE_EPSILON = 0.01f;
 
 
-// Max number of vertices per shadow decal
-enum
-{
-	SHADOW_VERTEX_SMALL_CACHE_COUNT = 8,
-	SHADOW_VERTEX_LARGE_CACHE_COUNT = 32,
-	MAX_CLIP_PLANE_COUNT = 4,
-	SURFACE_BOUNDS_CACHE_COUNT = 1024,
-	//=============================================================================
-	// HPE_BEGIN:
-	// [smessick] Cache size for the shadow decals. This used to be on the stack.
-	//=============================================================================
-	SHADOW_DECAL_CACHE_COUNT = 16*1024,
-	MAX_SHADOW_DECAL_CACHE_COUNT = 64*1024,
-	//=============================================================================
-	// HPE_END
-	//=============================================================================
-};
 
 
 //-----------------------------------------------------------------------------
-// ConVars (must be defined before CShadowMgr is instanced!)
+// ConVars (must be defined before IShadowMgr is instanced!)
 //-----------------------------------------------------------------------------
 ConVar r_shadows("r_shadows", "1");
 ConVar r_shadows_gamecontrol("r_shadows_gamecontrol", "-1", FCVAR_CHEAT );	// Shadow override controlled by game entities (shadow_controller)
@@ -143,446 +128,17 @@ static ConVar r_threaded_shadow_clip( "r_threaded_shadow_clip", "0" );
 
 static ConVar r_flashlight_always_cull_for_single_pass( "r_flashlight_always_cull_for_single_pass", "0" );
 
-//-----------------------------------------------------------------------------
-// Implementation of IShadowMgr
-//-----------------------------------------------------------------------------
-class CShadowMgr : public IShadowMgrInternal, ISpatialLeafEnumerator
-{
-public:
-	// constructor
-	CShadowMgr();
 
-	// Methods inherited from IShadowMgr
-	ShadowHandle_t CreateShadow( IMaterial* pMaterial, IMaterial* pModelMaterial, void* pBindProxy, int creationFlags );
-	ShadowHandle_t CreateShadowEx( IMaterial* pMaterial, IMaterial* pModelMaterial, void* pBindProxy, int creationFlags, int nEntIndex );
-	void DestroyShadow( ShadowHandle_t handle );
-	void SetShadowMaterial( ShadowHandle_t handle, IMaterial* pMaterial, IMaterial* pModelMaterial, void* pBindProxy );
-	void EnableShadow( ShadowHandle_t handle, bool bEnable );
-	void ProjectFlashlight( ShadowHandle_t handle, const VMatrix& worldToShadow, int nLeafCount, const int *pLeafList );
-	void ProjectShadow( ShadowHandle_t handle, const Vector &origin,
-		const Vector& projectionDir, const VMatrix& worldToShadow, const Vector2D& size,
-		int nLeafCount, const int *pLeafList,
-		float maxHeight, float falloffOffset, float falloffAmount, const Vector &vecCasterOrigin );
-	const Frustum_t &GetFlashlightFrustum( ShadowHandle_t handle );
-	const FlashlightState_t &GetFlashlightState( ShadowHandle_t handle );
-	int ProjectAndClipVertices( ShadowHandle_t handle, int count, 
-		Vector** ppPosition, ShadowVertex_t*** ppOutVertex );
-	void AddShadowToBrushModel( ShadowHandle_t handle, model_t* pModel, 	
-										const Vector& origin, const QAngle& angles );
-	void RemoveAllShadowsFromBrushModel( model_t* pModel );
-	void AddShadowToModel( ShadowHandle_t shadow, ModelInstanceHandle_t handle );
-	void RemoveAllShadowsFromModel( ModelInstanceHandle_t handle );
- 	const ShadowInfo_t& GetInfo( ShadowHandle_t handle );
-	void SetFlashlightRenderState( ShadowHandle_t handle );
-	int GetNumShadowsOnModel( ModelInstanceHandle_t instance );
-	int GetShadowsOnModel( ModelInstanceHandle_t instance, ShadowHandle_t* pShadowArray, bool bNormalShadows, bool bFlashlightShadows );
-	void FlashlightDrawCallback( ShadowDrawCallbackFn_t pCallback, void *pData );
-	void SetSinglePassFlashlightRenderState( ShadowHandle_t handle );
-	void PushSinglePassFlashlightStateEnabled( bool bEnable );
-	void PopSinglePassFlashlightStateEnabled( void );
-
-	// Methods inherited from IShadowMgrInternal
-	void LevelInit( int nSurfCount );
-	void LevelShutdown();
-	void AddShadowsOnSurfaceToRenderList( ShadowDecalHandle_t decalHandle );
-	void ClearShadowRenderList();
-	void ComputeRenderInfo( ShadowDecalRenderInfo_t* pInfo, ShadowHandle_t handle ) const;
-	void SetModelShadowState( ModelInstanceHandle_t instance );
-	unsigned short InvalidShadowIndex( );
-
-	// Methods of ISpatialLeafEnumerator
-	bool EnumerateLeaf( int leaf, intp context );
-
-	// Sets the texture coordinate range for a shadow...
-	void SetShadowTexCoord( ShadowHandle_t handle, float x, float y, float w, float h );
-
-	// Set extra clip planes related to shadows...
-	// These are used to prevent pokethru and back-casting
-	void ClearExtraClipPlanes( ShadowHandle_t shadow );
-	void AddExtraClipPlane( ShadowHandle_t shadow, const Vector& normal, float dist );
-
-	// Gets the first model associated with a shadow
-	unsigned short& FirstModelInShadow( ShadowHandle_t h ) { return m_Shadows[h].m_FirstModel; }
-	
-	// Set the darkness falloff bias
-	void SetFalloffBias( ShadowHandle_t shadow, unsigned char ucBias );
-
-	// Set the number of world material buckets.  This should happen exactly once per level load.
-	void SetNumWorldMaterialBuckets( int numMaterialSortBins );
-
-	// Update the state for a flashlight.
-	void UpdateFlashlightState( ShadowHandle_t shadowHandle, const FlashlightState_t &lightState );
-
-	void DrawFlashlightDecals( IMatRenderContext *pRenderContext, int sortGroup, bool bDoMasking, float flFade );
-	void DrawFlashlightDecalsOnSurfaceList( IMatRenderContext *pRenderContext, SurfaceHandle_t *pList, int listCount, bool bDoMasking );
-
-	void DrawFlashlightOverlays( IMatRenderContext *pRenderContext, int sortGroup, bool bDoMasking );
-
-	void DrawFlashlightDepthTexture( );
-	void SetFlashlightDepthTexture( ShadowHandle_t shadowHandle, ITexture *pFlashlightDepthTexture, unsigned char ucShadowStencilBit );
-
-	void DrawFlashlightDecalsOnDisplacements( IMatRenderContext *pRenderContext, int sortGroup, CDispInfo **visibleDisps, int nVisibleDisps, bool bDoMasking );
-	bool ModelHasShadows( ModelInstanceHandle_t instance );
-
-	void DrawVolumetrics();
-	int ProjectAndClipVerticesEx( ShadowHandle_t handle, int count, 
-		Vector** ppPosition, ShadowVertex_t*** ppOutVertex, ShadowClipState_t& clip );
-
-	bool SinglePassFlashlightModeEnabled( void );
-	int SetupFlashlightRenderInstanceInfo( ShadowHandle_t *pFlashlights, uint32 *pModelUsageMask, int nUsageStride, int nInstanceCount, const ModelInstanceHandle_t *pInstance );
-	void GetFlashlightRenderInfo( FlashlightInstance_t *pFlashlightState, int nCount, const ShadowHandle_t *pHandles );
-
-	void RemoveAllDecalsFromShadow( ShadowHandle_t handle );
-
-	void SkipShadowForEntity( int nEntIndex );
-
-	void PushFlashlightScissorBounds( void );
-	void PopFlashlightScissorBounds( void );
-	void DisableDropShadows();
-
-public:
-	enum
-	{
-		SHADOW_DISABLED = (SHADOW_LAST_FLAG << 1),
-	};
-
-	typedef int ShadowSurfaceIndex_t;
-
-	struct SurfaceBounds_t
-	{
-		fltx4 m_vecMins;
-		fltx4 m_vecMaxs;
-		Vector m_vecCenter;
-		float m_flRadius;
-		int m_nSurfaceIndex;
-	};
-
-	struct ShadowVertexSmallList_t
-	{
-		ShadowVertex_t	m_Verts[SHADOW_VERTEX_SMALL_CACHE_COUNT];
-	};
-
-	struct ShadowVertexLargeList_t
-	{
-		ShadowVertex_t	m_Verts[SHADOW_VERTEX_LARGE_CACHE_COUNT];
-	};
-
-	// A cache entries' worth of vertices....
-	struct ShadowVertexCache_t
-	{
-		unsigned short	m_Count;
-		ShadowHandle_t	m_Shadow;
-		unsigned short	m_CachedVerts;
-		ShadowVertex_t*	m_pVerts;
-	};
-
-	typedef unsigned short FlashlightHandle_t;
-
-	// Shadow state
-	struct Shadow_t : public ShadowInfo_t
-	{
-		Vector			m_ProjectionDir;
-		IMaterial*		m_pMaterial;		// material for rendering surfaces
-		IMaterial*		m_pModelMaterial;	// material for rendering models
-		void*			m_pBindProxy;
-		unsigned short	m_Flags;
-		unsigned short	m_SortOrder;
-		float			m_flSphereRadius;	// Radius of sphere surrounding the shadow
-		Ray_t			m_Ray;				// NOTE: Ray needs to be on 16-byte boundaries.
-		Vector			m_vecSphereCenter;	// Sphere surrounding the shadow
-
-		FlashlightHandle_t m_FlashlightHandle;
-		ITexture		  *m_pFlashlightDepthTexture;
-
-		// Extra clip planes
-		unsigned short	m_ClipPlaneCount;
-		Vector			m_ClipPlane[MAX_CLIP_PLANE_COUNT];
-		float			m_ClipDist[MAX_CLIP_PLANE_COUNT];
-		
-		// First shadow decal the shadow has
-		ShadowSurfaceIndex_t m_FirstDecal;
-
-		// First model the shadow is projected onto
-		unsigned short	m_FirstModel;
-		
-		// Stencil bit used to mask this shadow
-		unsigned char	m_ucShadowStencilBit;
-
-		int				m_nEntIndex;
-	};
-
-	// Each surface has one of these, they reference the main shadow
-	// projector and cached off shadow decals.
-	struct ShadowDecal_t
-	{
-		SurfaceHandle_t		m_SurfID;
-		ShadowSurfaceIndex_t m_ShadowListIndex;
-		ShadowHandle_t		m_Shadow;
-		DispShadowHandle_t	m_DispShadow;
-		unsigned short		m_ShadowVerts;
-
-		// This is a handle of the next shadow decal to be rendered
-		ShadowDecalHandle_t	m_NextRender;
-	};
-
-	// This structure is used when building new shadow information
-	struct ShadowBuildInfo_t
-	{
-		ShadowHandle_t	m_Shadow;
-		Vector			m_RayStart;
-		Vector			m_ProjectionDirection;
-		Vector			m_vecSphereCenter;	// Sphere surrounding the shadow
-		float			m_flSphereRadius;	// Radius of sphere surrounding the shadow
-		const byte		*m_pVis;				// Vis from the ray start
-	};
-
-	// This structure contains rendering information
-	struct ShadowRenderInfo_t
-	{
-		int		m_VertexCount;
-		int		m_IndexCount;
-		int		m_nMaxVertices;
-		int		m_nMaxIndices;
-		int		m_Count;
-		int*	m_pCache;
-		int		m_DispCount;
-		const VMatrix* m_pModelToWorld;
-		VMatrix m_WorldToModel;
-		DispShadowHandle_t*	m_pDispCache;
-	};
-
-	// Structures used to assign sort order handles
-	struct SortOrderInfo_t
-	{
-		intp	m_MaterialEnum;
-		int	m_RefCount;
-	};
-
-	typedef void (*ShadowDebugFunc_t)( ShadowHandle_t shadowHandle, const Vector &vecCentroid );
-
-	// m_FlashlightWorldMaterialBuckets is where surfaces are stored per flashlight each frame.
-	typedef std::vector< FlashlightHandle_t > WorldMaterialBuckets_t;
-
-#pragma pack(16)
-	struct FlashlightInfo_t
-	{
-		Frustum_t m_Frustum;
-		FlashlightState_t m_FlashlightState;
-		unsigned short m_Shadow;
-		CMaterialsBuckets<SurfaceHandle_t> m_MaterialBuckets;
-		CMaterialsBuckets<SurfaceHandle_t> m_OccluderBuckets;
-
-		int m_nSplitscreenOwner;
-	};
-#pragma pack()
-
-	struct DispDecalWorkItem_t
-	{
-		ShadowDecalHandle_t h;
-		bool bKeepShadow;
-		int vertCount;
-		int indexCount;
-	};
-
-public:
-	// Applies a flashlight to all surfaces in the leaf
-	void ApplyFlashlightToLeaf( const Shadow_t &shadow, mleaf_t* pLeaf, ShadowBuildInfo_t* pBuild );
-
-	// Applies a shadow to all surfaces in the leaf
-	void ApplyShadowToLeaf( const Shadow_t &shadow, mleaf_t* __restrict__ pLeaf, ShadowBuildInfo_t* __restrict__ pBuild );
-
-	// These functions deal with creation of render sort ids
-	void SetMaterial( Shadow_t& shadow, IMaterial* pMaterial, IMaterial* pModelMaterial, void* pBindProxy );
-	void CleanupMaterial( Shadow_t& shadow );
-
-	// These functions add/remove shadow decals to surfaces
-	ShadowDecalHandle_t AddShadowDecalToSurface( SurfaceHandle_t surfID, ShadowHandle_t handle );
-	void RemoveShadowDecalFromSurface( SurfaceHandle_t surfID, ShadowDecalHandle_t decalHandle );
-
-	// Adds the surface to the list for this shadow
-	bool AddDecalToShadowList( ShadowHandle_t handle, ShadowDecalHandle_t decalHandle );
-
-	// Removes the shadow to the list of surfaces
-	void RemoveDecalFromShadowList( ShadowHandle_t handle, ShadowDecalHandle_t decalHandle );
-
-	// Actually projects + clips vertices
-	int ProjectAndClipVertices( const Shadow_t& shadow, const VMatrix& worldToShadow, 
-		const VMatrix *pWorldToModel, int count, Vector** ppPosition, ShadowVertex_t*** ppOutVertex, ShadowClipState_t& clip );
-
-	// These functions hook/unhook shadows up to surfaces + vice versa
-	void AddSurfaceToShadow( ShadowHandle_t handle, SurfaceHandle_t surfID );
-	void RemoveSurfaceFromShadow( ShadowHandle_t handle, SurfaceHandle_t surfID );
-	void RemoveAllSurfacesFromShadow( ShadowHandle_t handle );
-	void RemoveAllShadowsFromSurface( SurfaceHandle_t surfID );
-
-	// Deals with model shadow management
-	void RemoveAllModelsFromShadow( ShadowHandle_t handle );
-
-	// Applies the shadow to a surface
-	void ApplyShadowToSurface( ShadowBuildInfo_t& build, SurfaceHandle_t surfID );
-
-	// Applies the shadow to a displacement
-	void ApplyShadowToDisplacement( ShadowBuildInfo_t& build, IDispInfo *pDispInfo, bool bIsFlashlight );
-
-	// Renders shadows that all share a material enumeration
-	void RenderShadowList( IMatRenderContext *pRenderContext, ShadowDecalHandle_t decalHandle, const VMatrix* pModelToWorld );
-
-	// Should we cache vertices?
-	bool ShouldCacheVertices( const ShadowDecal_t& decal );
-
-	// Generates a list displacement shadow vertices to render
-	bool GenerateDispShadowRenderInfo( ShadowDecal_t& decal, ShadowRenderInfo_t& info );
-
-	// Generates a list shadow vertices to render
-	bool GenerateNormalShadowRenderInfo( IMatRenderContext *pRenderContext, ShadowDecal_t& decal, ShadowRenderInfo_t& info );
-
-	// Adds normal shadows to the mesh builder
-	int AddNormalShadowsToMeshBuilder( CMeshBuilder& meshBuilder, ShadowRenderInfo_t& info );
-
-	// Adds displacement shadows to the mesh builder
-	int AddDisplacementShadowsToMeshBuilder( CMeshBuilder& meshBuilder, 
-									ShadowRenderInfo_t& info, int baseIndex );
-
-	// Does the actual work of computing shadow vertices
-	bool ComputeShadowVertices( ShadowDecal_t& decal, const VMatrix* pModelToWorld, const VMatrix* pWorldToModel, ShadowVertexCache_t* pVertexCache );
-
-	// Project vertices into shadow space
-	bool ProjectVerticesIntoShadowSpace( const VMatrix * __restrict__ modelToShadow, 
-		float maxDist, int count, Vector** __restrict__ ppPosition, ShadowClipState_t& clip );
-
-	// Copies vertex info from the clipped vertices
-	void CopyClippedVertices( int count, ShadowVertex_t** ppSrcVert, ShadowVertex_t* pDstVert, const Vector &vToAdd );
-
-	// Allocate, free vertices
-	ShadowVertex_t* AllocateVertices( ShadowVertexCache_t& cache, int count );
-	void FreeVertices( ShadowVertexCache_t& cache );
-
-	// Gets at cache entry...
-	ShadowVertex_t* GetCachedVerts( const ShadowVertexCache_t& cache );
-
-	// Clears out vertices in the temporary cache
-	void ClearTempCache( );
-
-	// Renders debugging information
-	void RenderDebuggingInfo( const ShadowRenderInfo_t &info, ShadowDebugFunc_t func );
-
-	// Methods for dealing with world material buckets for flashlights.
-	void ClearAllFlashlightMaterialBuckets( void );
-	void AddSurfaceToFlashlightMaterialBuckets( ShadowHandle_t handle, SurfaceHandle_t surfID );
-	void AllocFlashlightMaterialBuckets( FlashlightHandle_t flashlightID );
-
-	// Render all projected textures (including shadows and flashlights)
-	void RenderProjectedTextures( IMatRenderContext *pRenderContext, const VMatrix* pModelToWorld );
-
-	void RenderFlashlights( bool bDoMasking, bool bDoSimpleProjections, const VMatrix* pModelToWorld );
-
-	void SetFlashlightStencilMasks( bool bDoMasking );
-
-	void SetStencilAndScissor( IMatRenderContext *pRenderContext, FlashlightInfo_t &flashlightInfo, bool bUseStencil );
-
-	void EnableStencilAndScissorMasking( IMatRenderContext *pRenderContext, const FlashlightInfo_t &flashlightInfo, bool bDoMasking );
-
-	void DisableStencilAndScissorMasking( IMatRenderContext *pRenderContext, const FlashlightInfo_t &flashlightInfo, bool bDoMasking );
-
-	void RenderShadows( IMatRenderContext *pRenderContext, const VMatrix* pModelToWorld );
-
-	// Generates a list shadow vertices to render
-	void GenerateShadowRenderInfo( IMatRenderContext *pRenderContext, ShadowDecalHandle_t decalHandle, ShadowRenderInfo_t& info );
-	void GenerateShadowRenderInfoThreaded( IMatRenderContext *pRenderContext, ShadowDecalHandle_t decalHandle, ShadowRenderInfo_t& info );
-
-	void ProcessDispDecalWorkItem( DispDecalWorkItem_t& wi );
-
-	// Methods related to the surface bounds cache
-	void ComputeSurfaceBounds( SurfaceBounds_t* pBounds, SurfaceHandle_t nSurfID );
-	const SurfaceBounds_t* GetSurfaceBounds( SurfaceHandle_t nSurfID );
-	bool IsShadowNearSurface( ShadowHandle_t h, SurfaceHandle_t nSurfID, const VMatrix* pModelToWorld, const VMatrix* pWorldToModel );
-
-public:
-	// List of all shadows (one per cast shadow)
-	// Align it so the Ray in the Shadow_t is aligned
-	ks::slot_pool< Shadow_t, ShadowHandle_t > m_Shadows;
-	
-	// List of all shadow decals (one per surface hit by a shadow), chained per surface (MSurf_ShadowDecals)
-	ks::chain_pool< ShadowDecal_t, ShadowDecalHandle_t > m_ShadowDecals;
-
-	// List of all shadow decals associated with a particular shadow, chained per shadow (Shadow_t::m_FirstDecal)
-	ks::chain_pool< ShadowDecalHandle_t, ShadowSurfaceIndex_t > m_ShadowSurfaces;
-
-	// List of queued decals waiting to be rendered....
-	std::vector< ShadowDecalHandle_t >	m_RenderQueue;
-
-	// Used to assign sort order handles (they index m_RenderQueue)
-	ks::slot_pool< SortOrderInfo_t, unsigned short >	m_SortOrderIds;
-
-	// A cache of shadow vertex data...
-	ks::slot_pool< ShadowVertexCache_t, unsigned short >	m_VertexCache;
-
-	// This is temporary, not saved off....
-	std::vector< ShadowVertexCache_t >	m_TempVertexCache;
-
-	// Vertex data
-	ks::slot_pool< ShadowVertexSmallList_t, unsigned short >	m_SmallVertexList;
-	ks::slot_pool< ShadowVertexLargeList_t, unsigned short >	m_LargeVertexList;
-
-	// Model-shadow association
-	ks::bidirectional_set< ModelInstanceHandle_t, ShadowHandle_t, unsigned short >	m_ShadowsOnModels;
-
-	// Cache of information for surface bounds; full, it recycles the oldest entry (FIFO ring)
-	typedef unsigned short SurfaceBoundsCacheIndex_t;
-	static constexpr SurfaceBoundsCacheIndex_t SURFACE_BOUNDS_INVALID = 0xFFFF;
-	std::array< SurfaceBounds_t, SURFACE_BOUNDS_CACHE_COUNT > m_SurfaceBoundsCache;
-	int m_nSurfaceBoundsCount;	// Entries in use
-	int m_nSurfaceBoundsNext;	// Next entry to fill once full
-	SurfaceBoundsCacheIndex_t *m_pSurfaceBounds;
-
-	// The number of decals we're gonna need to render
-	int	m_DecalsToRender;
-
-	// Walked in creation order; handles are stored in Shadow_t::m_FlashlightHandle
-	ks::linked_slot_pool< FlashlightInfo_t, FlashlightHandle_t > m_FlashlightStates;
-	int m_NumWorldMaterialBuckets;
-	bool m_bInitialized;
-
-	//=============================================================================
-	// HPE_BEGIN:
-	// [smessick] These used to be dynamically allocated on the stack.
-	//=============================================================================
-	std::vector<int> m_ShadowDecalCache;
-	std::vector<DispShadowHandle_t> m_DispShadowDecalCache;
-	//=============================================================================
-	// HPE_END
-	//=============================================================================
-	
-	ShadowHandle_t	m_hSinglePassFlashlightState;
-	bool			m_bSinglePassFlashlightStateEnabled;
-	bool			m_bShadowsDisabled;
-	std::vector<bool> m_bStack_SinglePassFlashlightStateEnabled;
-
-	int m_nSkipShadowForEntIndex;
-
-	struct FlashLightScissorStateBackup_t
-	{
-		int m_nLeft;
-		int m_nTop;
-		int m_nRight;
-		int m_nBottom;
-		bool m_bScissor;
-	};
-
-	std::vector< FlashLightScissorStateBackup_t > m_ScissorStateBackups;
-	std::vector< int > m_ScissorStateEntryStart;
-};
-
-#include "facade/ishadowmgr.inl"
 
 
 
 //-----------------------------------------------------------------------------
 // Singleton
 //-----------------------------------------------------------------------------
-static CShadowMgr s_ShadowMgr;
-IShadowMgrInternal* g_pShadowMgr = &s_ShadowMgr;
-static InterfaceReg s_Reg_CShadowMgr_IShadowMgr( []() -> void * { return static_cast<IShadowMgr *>( &s_ShadowMgr ); }, ENGINE_SHADOWMGR_INTERFACE_VERSION );;
+static IShadowMgr s_ShadowMgr;
+IShadowMgr* g_pShadowMgr = &s_ShadowMgr;
+#include "engine_entry.h"
+IShadowMgr &ks::eng::shadow_mgr() { return s_ShadowMgr; }
 
 
 //-----------------------------------------------------------------------------
@@ -599,11 +155,16 @@ unsigned short& FirstModelInShadow( ShadowHandle_t h )
 	return s_ShadowMgr.FirstModelInShadow(h); 
 }
 
+unsigned short& IShadowMgr::FirstModelInShadow( ShadowHandle_t h )
+{
+	return m_Shadows[h].m_FirstModel;
+}
+
 
 //-----------------------------------------------------------------------------
 // Constructor, destructor
 //-----------------------------------------------------------------------------
-CShadowMgr::CShadowMgr()
+IShadowMgr::IShadowMgr()
 {
 	m_bShadowsDisabled = false;
 
@@ -638,7 +199,7 @@ CShadowMgr::CShadowMgr()
 //-----------------------------------------------------------------------------
 // Level init, shutdown
 //-----------------------------------------------------------------------------
-void CShadowMgr::LevelInit( int nSurfCount )
+void IShadowMgr::LevelInit( int nSurfCount )
 {
 	if ( m_bInitialized )
 		return;
@@ -653,7 +214,7 @@ void CShadowMgr::LevelInit( int nSurfCount )
 	std::memset( m_pSurfaceBounds, 0xFF, nSurfCount * sizeof(SurfaceBoundsCacheIndex_t) );
 }
 
-void CShadowMgr::LevelShutdown()
+void IShadowMgr::LevelShutdown()
 {
 	if ( !m_bInitialized )
 		return;
@@ -684,7 +245,7 @@ void CShadowMgr::LevelShutdown()
 	}
 
 
-void CShadowMgr::DisableDropShadows()
+void IShadowMgr::DisableDropShadows()
 {
 	m_bShadowsDisabled = true;
 }
@@ -692,7 +253,7 @@ void CShadowMgr::DisableDropShadows()
 //-----------------------------------------------------------------------------
 // Create, destroy material sort order ids...
 //-----------------------------------------------------------------------------
-void CShadowMgr::SetMaterial( Shadow_t& shadow, IMaterial* pMaterial, IMaterial* pModelMaterial, void *pBindProxy )
+void IShadowMgr::SetMaterial( Shadow_t& shadow, IMaterial* pMaterial, IMaterial* pModelMaterial, void *pBindProxy )
 {
 	shadow.m_pMaterial = pMaterial;
 	shadow.m_pModelMaterial = pModelMaterial;
@@ -738,7 +299,7 @@ void CShadowMgr::SetMaterial( Shadow_t& shadow, IMaterial* pMaterial, IMaterial*
 	}
 }
 
-void CShadowMgr::CleanupMaterial( Shadow_t& shadow )
+void IShadowMgr::CleanupMaterial( Shadow_t& shadow )
 {
 	// Decrease the sort order reference count
 	if (--m_SortOrderIds[shadow.m_SortOrder].m_RefCount <= 0)
@@ -763,12 +324,12 @@ void CShadowMgr::CleanupMaterial( Shadow_t& shadow )
 //-----------------------------------------------------------------------------
 // For the model shadow list
 //-----------------------------------------------------------------------------
-unsigned short CShadowMgr::InvalidShadowIndex( )
+unsigned short IShadowMgr::InvalidShadowIndex( )
 {
 	return m_ShadowsOnModels.invalid;
 }
 
-void CShadowMgr::RemoveAllDecalsFromShadow( ShadowHandle_t handle )
+void IShadowMgr::RemoveAllDecalsFromShadow( ShadowHandle_t handle )
 {
 	RemoveAllSurfacesFromShadow( handle );
 	RemoveAllModelsFromShadow( handle );
@@ -777,13 +338,13 @@ void CShadowMgr::RemoveAllDecalsFromShadow( ShadowHandle_t handle )
 //-----------------------------------------------------------------------------
 // Create, destroy shadows
 //-----------------------------------------------------------------------------
-ShadowHandle_t CShadowMgr::CreateShadow( IMaterial* pMaterial, IMaterial* pModelMaterial, void* pBindProxy, int creationFlags )
+ShadowHandle_t IShadowMgr::CreateShadow( IMaterial* pMaterial, IMaterial* pModelMaterial, void* pBindProxy, int creationFlags )
 {
 	return CreateShadowEx( pMaterial, pModelMaterial, pBindProxy, creationFlags, -1 );
 }
 
 
-ShadowHandle_t CShadowMgr::CreateShadowEx( IMaterial* pMaterial, IMaterial* pModelMaterial, void* pBindProxy, int creationFlags, int nEntIndex )
+ShadowHandle_t IShadowMgr::CreateShadowEx( IMaterial* pMaterial, IMaterial* pModelMaterial, void* pBindProxy, int creationFlags, int nEntIndex )
 {
 #ifndef DEDICATED
 	//=============================================================================
@@ -792,7 +353,7 @@ ShadowHandle_t CShadowMgr::CreateShadowEx( IMaterial* pMaterial, IMaterial* pMod
 	//=============================================================================
 	if ( m_Shadows.size() >= SHADOW_HANDLE_INVALID )
 	{
-		ExecuteNTimes( 10, [&]{ Warning( "CShadowMgr::CreateShadowEx - overflowed m_Shadows linked list!\n" ); } );
+		ExecuteNTimes( 10, [&]{ Warning( "IShadowMgr::CreateShadowEx - overflowed m_Shadows linked list!\n" ); } );
 		return SHADOW_HANDLE_INVALID;
 	}
 	ShadowHandle_t h = m_Shadows.emplace();
@@ -833,7 +394,7 @@ ShadowHandle_t CShadowMgr::CreateShadowEx( IMaterial* pMaterial, IMaterial* pMod
 #endif
 }
 
-void CShadowMgr::DestroyShadow( ShadowHandle_t handle )
+void IShadowMgr::DestroyShadow( ShadowHandle_t handle )
 {
 	CleanupMaterial( m_Shadows[handle] );
 	RemoveAllSurfacesFromShadow( handle );
@@ -850,7 +411,7 @@ void CShadowMgr::DestroyShadow( ShadowHandle_t handle )
 //-----------------------------------------------------------------------------
 // Resets the shadow material (useful for shadow LOD.. doing blobby at distance) 
 //-----------------------------------------------------------------------------
-void CShadowMgr::SetShadowMaterial( ShadowHandle_t handle, IMaterial* pMaterial, IMaterial* pModelMaterial, void* pBindProxy )
+void IShadowMgr::SetShadowMaterial( ShadowHandle_t handle, IMaterial* pMaterial, IMaterial* pModelMaterial, void* pBindProxy )
 {
 	Shadow_t& shadow = m_Shadows[handle];
 	if ( (shadow.m_pMaterial != pMaterial) || (shadow.m_pModelMaterial != pModelMaterial) || (shadow.m_pBindProxy != pBindProxy) )
@@ -864,7 +425,7 @@ void CShadowMgr::SetShadowMaterial( ShadowHandle_t handle, IMaterial* pMaterial,
 //-----------------------------------------------------------------------------
 // Sets the texture coordinate range for a shadow...
 //-----------------------------------------------------------------------------
-void CShadowMgr::SetShadowTexCoord( ShadowHandle_t handle, float x, float y, float w, float h )
+void IShadowMgr::SetShadowTexCoord( ShadowHandle_t handle, float x, float y, float w, float h )
 {
 	Shadow_t& shadow = m_Shadows[handle];
 	shadow.m_TexOrigin.Init( x, y );
@@ -875,12 +436,12 @@ void CShadowMgr::SetShadowTexCoord( ShadowHandle_t handle, float x, float y, flo
 //-----------------------------------------------------------------------------
 // Set extra clip planes related to shadows...
 //-----------------------------------------------------------------------------
-void CShadowMgr::ClearExtraClipPlanes( ShadowHandle_t h )
+void IShadowMgr::ClearExtraClipPlanes( ShadowHandle_t h )
 {
 	m_Shadows[h].m_ClipPlaneCount = 0;
 }
 
-void CShadowMgr::AddExtraClipPlane( ShadowHandle_t h, const Vector& normal, float dist )
+void IShadowMgr::AddExtraClipPlane( ShadowHandle_t h, const Vector& normal, float dist )
 {
 	Shadow_t& shadow = m_Shadows[h];
 	contract_assert( shadow.m_ClipPlaneCount < MAX_CLIP_PLANE_COUNT );
@@ -894,7 +455,7 @@ void CShadowMgr::AddExtraClipPlane( ShadowHandle_t h, const Vector& normal, floa
 //-----------------------------------------------------------------------------
 // Gets at information about a particular shadow
 //-----------------------------------------------------------------------------
-const ShadowInfo_t& CShadowMgr::GetInfo( ShadowHandle_t handle )
+const ShadowInfo_t& IShadowMgr::GetInfo( ShadowHandle_t handle )
 {
 	return m_Shadows[handle];
 }
@@ -903,7 +464,7 @@ const ShadowInfo_t& CShadowMgr::GetInfo( ShadowHandle_t handle )
 //-----------------------------------------------------------------------------
 // Gets at cache entry...
 //-----------------------------------------------------------------------------
-ShadowVertex_t* CShadowMgr::GetCachedVerts( const ShadowVertexCache_t& cache )
+ShadowVertex_t* IShadowMgr::GetCachedVerts( const ShadowVertexCache_t& cache )
 {
 	if (cache.m_Count == 0)
 		return 0 ;
@@ -920,7 +481,7 @@ ShadowVertex_t* CShadowMgr::GetCachedVerts( const ShadowVertexCache_t& cache )
 //-----------------------------------------------------------------------------
 // Allocates, cleans up vertex cache vertices
 //-----------------------------------------------------------------------------
-inline ShadowVertex_t* CShadowMgr::AllocateVertices( ShadowVertexCache_t& cache, int count )
+inline ShadowVertex_t* IShadowMgr::AllocateVertices( ShadowVertexCache_t& cache, int count )
 {
 	cache.m_pVerts = 0;
 	if (count <= SHADOW_VERTEX_SMALL_CACHE_COUNT)
@@ -947,7 +508,7 @@ inline ShadowVertex_t* CShadowMgr::AllocateVertices( ShadowVertexCache_t& cache,
 	return cache.m_pVerts;
 }
 
-inline void CShadowMgr::FreeVertices( ShadowVertexCache_t& cache )
+inline void IShadowMgr::FreeVertices( ShadowVertexCache_t& cache )
 {
 	if (cache.m_Count == 0)
 		return;
@@ -970,7 +531,7 @@ inline void CShadowMgr::FreeVertices( ShadowVertexCache_t& cache )
 //-----------------------------------------------------------------------------
 // Clears out vertices in the temporary cache
 //-----------------------------------------------------------------------------
-void CShadowMgr::ClearTempCache( )
+void IShadowMgr::ClearTempCache( )
 {
 	// Clear out the vertices
 	for (int i = std::ssize( m_TempVertexCache ); --i >= 0; ) 
@@ -984,13 +545,13 @@ void CShadowMgr::ClearTempCache( )
 //-----------------------------------------------------------------------------
 // Adds the surface to the list for this shadow
 //-----------------------------------------------------------------------------
-bool CShadowMgr::AddDecalToShadowList( ShadowHandle_t handle, ShadowDecalHandle_t decalHandle )
+bool IShadowMgr::AddDecalToShadowList( ShadowHandle_t handle, ShadowDecalHandle_t decalHandle )
 {
 	// Add the shadow to the list of surfaces affected by this shadow
 	GrowSpew( (int)m_ShadowSurfaces.slot_count(), m_ShadowSurfacesMax, "m_ShadowSurfaces", 8192 );
 	if ( m_ShadowSurfaces.full() )
 	{
-		ExecuteNTimes( 10, [&]{ Warning( "CShadowMgr::AddDecalToShadowList - overflowed m_ShadowSurfaces linked list!\n" ); } );
+		ExecuteNTimes( 10, [&]{ Warning( "IShadowMgr::AddDecalToShadowList - overflowed m_ShadowSurfaces linked list!\n" ); } );
 		return false;
 	}
 
@@ -1005,7 +566,7 @@ bool CShadowMgr::AddDecalToShadowList( ShadowHandle_t handle, ShadowDecalHandle_
 //-----------------------------------------------------------------------------
 // Removes the shadow to the list of surfaces
 //-----------------------------------------------------------------------------
-void CShadowMgr::RemoveDecalFromShadowList( ShadowHandle_t handle, ShadowDecalHandle_t decalHandle )
+void IShadowMgr::RemoveDecalFromShadowList( ShadowHandle_t handle, ShadowDecalHandle_t decalHandle )
 {
 	ShadowSurfaceIndex_t idx = m_ShadowDecals[decalHandle].m_ShadowListIndex;
 
@@ -1020,7 +581,7 @@ void CShadowMgr::RemoveDecalFromShadowList( ShadowHandle_t handle, ShadowDecalHa
 //-----------------------------------------------------------------------------
 // Computes spherical bounds for a surface
 //-----------------------------------------------------------------------------
-void CShadowMgr::ComputeSurfaceBounds( SurfaceBounds_t* pBounds, SurfaceHandle_t nSurfID )
+void IShadowMgr::ComputeSurfaceBounds( SurfaceBounds_t* pBounds, SurfaceHandle_t nSurfID )
 {
 	pBounds->m_vecCenter.Init();
 	pBounds->m_vecMins = ReplicateX4( std::numeric_limits<float>::max() );
@@ -1060,7 +621,7 @@ void CShadowMgr::ComputeSurfaceBounds( SurfaceBounds_t* pBounds, SurfaceHandle_t
 //-----------------------------------------------------------------------------
 // Get spherical bounds for a surface
 //-----------------------------------------------------------------------------
-const CShadowMgr::SurfaceBounds_t* CShadowMgr::GetSurfaceBounds( SurfaceHandle_t surfID )
+const IShadowMgr::SurfaceBounds_t* IShadowMgr::GetSurfaceBounds( SurfaceHandle_t surfID )
 {
 	int nSurfaceIndex = MSurf_Index( surfID );
 
@@ -1097,7 +658,7 @@ const CShadowMgr::SurfaceBounds_t* CShadowMgr::GetSurfaceBounds( SurfaceHandle_t
 //-----------------------------------------------------------------------------
 // Is the shadow near the surface?
 //-----------------------------------------------------------------------------
-bool CShadowMgr::IsShadowNearSurface( ShadowHandle_t h, SurfaceHandle_t nSurfID, 
+bool IShadowMgr::IsShadowNearSurface( ShadowHandle_t h, SurfaceHandle_t nSurfID, 
 	const VMatrix* pModelToWorld, const VMatrix* pWorldToModel )
 {
 	const Shadow_t &shadow = m_Shadows[h];
@@ -1138,12 +699,12 @@ bool CShadowMgr::IsShadowNearSurface( ShadowHandle_t h, SurfaceHandle_t nSurfID,
 //-----------------------------------------------------------------------------
 // Adds the shadow decal reference to the surface
 //-----------------------------------------------------------------------------
-inline ShadowDecalHandle_t CShadowMgr::AddShadowDecalToSurface( SurfaceHandle_t surfID, ShadowHandle_t handle )
+inline ShadowDecalHandle_t IShadowMgr::AddShadowDecalToSurface( SurfaceHandle_t surfID, ShadowHandle_t handle )
 {
 	GrowSpew( (int)m_ShadowDecals.slot_count(), m_ShadowDecalsMax, "m_ShadowDecals", 8192 );
 	if ( m_ShadowDecals.full() )
 	{
-		ExecuteNTimes( 10, [&]{ Warning( "CShadowMgr::AddShadowDecalToSurface - overflowed m_ShadowDecals linked list!\n" ); } );
+		ExecuteNTimes( 10, [&]{ Warning( "IShadowMgr::AddShadowDecalToSurface - overflowed m_ShadowDecals linked list!\n" ); } );
 		return SHADOW_DECAL_HANDLE_INVALID;
 	}
 	ShadowDecalHandle_t decalHandle = m_ShadowDecals.alloc();
@@ -1184,7 +745,7 @@ inline ShadowDecalHandle_t CShadowMgr::AddShadowDecalToSurface( SurfaceHandle_t 
 	return decalHandle;
 }
 
-inline void CShadowMgr::RemoveShadowDecalFromSurface( SurfaceHandle_t surfID, ShadowDecalHandle_t decalHandle )
+inline void IShadowMgr::RemoveShadowDecalFromSurface( SurfaceHandle_t surfID, ShadowDecalHandle_t decalHandle )
 {
 	// Clean up its shadow verts if it has any
 	ShadowDecal_t& decal = m_ShadowDecals[decalHandle];
@@ -1207,7 +768,7 @@ inline void CShadowMgr::RemoveShadowDecalFromSurface( SurfaceHandle_t surfID, Sh
 	m_ShadowDecals.free( MSurf_ShadowDecals( surfID ), decalHandle );
 }
 
-void CShadowMgr::AddSurfaceToFlashlightMaterialBuckets( ShadowHandle_t handle, SurfaceHandle_t surfID )
+void IShadowMgr::AddSurfaceToFlashlightMaterialBuckets( ShadowHandle_t handle, SurfaceHandle_t surfID )
 {
 	if ( m_bSinglePassFlashlightStateEnabled )
 		return;
@@ -1234,7 +795,7 @@ void CShadowMgr::AddSurfaceToFlashlightMaterialBuckets( ShadowHandle_t handle, S
 // Adds the shadow decal reference to the surface
 // This causes a shadow decal to be made
 //-----------------------------------------------------------------------------
-void CShadowMgr::AddSurfaceToShadow( ShadowHandle_t handle, SurfaceHandle_t surfID )
+void IShadowMgr::AddSurfaceToShadow( ShadowHandle_t handle, SurfaceHandle_t surfID )
 {
 	// FIXME: We could make this work, but there's a perf cost...
 	// Basically, we'd need to have a separate rendering batch for
@@ -1251,7 +812,7 @@ void CShadowMgr::AddSurfaceToShadow( ShadowHandle_t handle, SurfaceHandle_t surf
 	AddShadowDecalToSurface( surfID, handle );
 }
 
-void CShadowMgr::RemoveSurfaceFromShadow( ShadowHandle_t handle, SurfaceHandle_t surfID )
+void IShadowMgr::RemoveSurfaceFromShadow( ShadowHandle_t handle, SurfaceHandle_t surfID )
 {
 	// Find the decal associated with the handle that lies on the surface
 
@@ -1290,7 +851,7 @@ void CShadowMgr::RemoveSurfaceFromShadow( ShadowHandle_t handle, SurfaceHandle_t
 #endif
 }
 
-void CShadowMgr::RemoveAllSurfacesFromShadow( ShadowHandle_t handle )
+void IShadowMgr::RemoveAllSurfacesFromShadow( ShadowHandle_t handle )
 {
 	// Iterate over all the decals associated with a particular shadow
 	// Remove the decals from the surfaces they are associated with
@@ -1310,7 +871,7 @@ void CShadowMgr::RemoveAllSurfacesFromShadow( ShadowHandle_t handle )
 	m_Shadows[handle].m_FirstDecal = m_ShadowSurfaces.invalid;
 }
 
-void CShadowMgr::RemoveAllShadowsFromSurface( SurfaceHandle_t surfID )
+void IShadowMgr::RemoveAllShadowsFromSurface( SurfaceHandle_t surfID )
 {
 	// Iterate over all the decals associated with a particular shadow
 	// Remove the decals from the surfaces they are associated with
@@ -1333,7 +894,7 @@ void CShadowMgr::RemoveAllShadowsFromSurface( SurfaceHandle_t surfID )
 //-----------------------------------------------------------------------------
 // Shadow/model association
 //-----------------------------------------------------------------------------
-void CShadowMgr::AddShadowToModel( ShadowHandle_t handle, ModelInstanceHandle_t model )
+void IShadowMgr::AddShadowToModel( ShadowHandle_t handle, ModelInstanceHandle_t model )
 {
 	// FIXME: Add culling here based on the model bbox
 	// and the shadow bbox
@@ -1360,7 +921,7 @@ void CShadowMgr::AddShadowToModel( ShadowHandle_t handle, ModelInstanceHandle_t 
 	m_ShadowsOnModels.add( model, handle );
 }
 
-void CShadowMgr::RemoveAllShadowsFromModel( ModelInstanceHandle_t model )
+void IShadowMgr::RemoveAllShadowsFromModel( ModelInstanceHandle_t model )
 {
 	if( model != MODEL_INSTANCE_INVALID )
 	{
@@ -1368,7 +929,7 @@ void CShadowMgr::RemoveAllShadowsFromModel( ModelInstanceHandle_t model )
 	}
 }
 
-int CShadowMgr::GetNumShadowsOnModel( ModelInstanceHandle_t instance )
+int IShadowMgr::GetNumShadowsOnModel( ModelInstanceHandle_t instance )
 {
 	if (instance == MODEL_INSTANCE_INVALID || r_shadows.GetInt() == 0 || m_bShadowsDisabled )
 	{
@@ -1388,7 +949,7 @@ int CShadowMgr::GetNumShadowsOnModel( ModelInstanceHandle_t instance )
 	return nCount;
 }
 
-int CShadowMgr::GetShadowsOnModel( ModelInstanceHandle_t instance, ShadowHandle_t* pShadowArray, bool bNormalShadows, bool bFlashlightShadows )
+int IShadowMgr::GetShadowsOnModel( ModelInstanceHandle_t instance, ShadowHandle_t* pShadowArray, bool bNormalShadows, bool bFlashlightShadows )
 {
 	if (instance == MODEL_INSTANCE_INVALID || r_shadows.GetInt() == 0 || m_bShadowsDisabled )
 	{
@@ -1418,7 +979,7 @@ int CShadowMgr::GetShadowsOnModel( ModelInstanceHandle_t instance, ShadowHandle_
 	return nCount;
 }
 
-void CShadowMgr::RemoveAllModelsFromShadow( ShadowHandle_t handle )
+void IShadowMgr::RemoveAllModelsFromShadow( ShadowHandle_t handle )
 {
 	m_ShadowsOnModels.remove_element( handle );
 }						   
@@ -1427,10 +988,10 @@ void CShadowMgr::RemoveAllModelsFromShadow( ShadowHandle_t handle )
 //-----------------------------------------------------------------------------
 // Shadow state...
 //-----------------------------------------------------------------------------
-void CShadowMgr::SetModelShadowState( ModelInstanceHandle_t instance )
+void IShadowMgr::SetModelShadowState( ModelInstanceHandle_t instance )
 {
 #ifndef DEDICATED
-	CVProfScope _( "CShadowMgr::SetModelShadowState", 2, VPROF_BUDGETGROUP_OTHER_UNACCOUNTED, false, 0 );
+	CVProfScope _( "IShadowMgr::SetModelShadowState", 2, VPROF_BUDGETGROUP_OTHER_UNACCOUNTED, false, 0 );
 	g_pStudioRender->ClearAllShadows();
 	if ( ( instance == MODEL_INSTANCE_INVALID ) || ( r_shadows.GetInt() == 0 ) || m_bShadowsDisabled )
 		return;
@@ -1475,7 +1036,7 @@ void CShadowMgr::SetModelShadowState( ModelInstanceHandle_t instance )
 #endif
 }
 
-bool CShadowMgr::ModelHasShadows( ModelInstanceHandle_t instance )
+bool IShadowMgr::ModelHasShadows( ModelInstanceHandle_t instance )
 {
 	if ( instance != MODEL_INSTANCE_INVALID )
 	{
@@ -1489,7 +1050,7 @@ bool CShadowMgr::ModelHasShadows( ModelInstanceHandle_t instance )
 //-----------------------------------------------------------------------------
 // Builds shadow state information for a set of instances
 //-----------------------------------------------------------------------------
-int CShadowMgr::SetupFlashlightRenderInstanceInfo( ShadowHandle_t *pShadowHandle, uint32 *pModelUsageMask, int nUsageStride, int nInstanceCount, const ModelInstanceHandle_t *pInstance )
+int IShadowMgr::SetupFlashlightRenderInstanceInfo( ShadowHandle_t *pShadowHandle, uint32 *pModelUsageMask, int nUsageStride, int nInstanceCount, const ModelInstanceHandle_t *pInstance )
 {
 	CMatRenderContextPtr pRenderContext( materials );
 	int nFlashlightCount = 0;
@@ -1543,7 +1104,7 @@ int CShadowMgr::SetupFlashlightRenderInstanceInfo( ShadowHandle_t *pShadowHandle
 }
 
 
-void CShadowMgr::GetFlashlightRenderInfo( FlashlightInstance_t *pFlashlightState, int nCount, const ShadowHandle_t *pHandles )
+void IShadowMgr::GetFlashlightRenderInfo( FlashlightInstance_t *pFlashlightState, int nCount, const ShadowHandle_t *pHandles )
 {
 	bool bWireframe = r_shadowwireframe.GetBool();
 	for ( int i = 0; i < nCount; ++i )
@@ -1561,7 +1122,7 @@ void CShadowMgr::GetFlashlightRenderInfo( FlashlightInstance_t *pFlashlightState
 //-----------------------------------------------------------------------------
 // Applies the shadow to a surface
 //-----------------------------------------------------------------------------
-void CShadowMgr::ApplyShadowToSurface( ShadowBuildInfo_t& build, SurfaceHandle_t surfID )
+void IShadowMgr::ApplyShadowToSurface( ShadowBuildInfo_t& build, SurfaceHandle_t surfID )
 {
 	// We've found a potential surface to add to the shadow
 	// At this point, we want to do fast culling to see whether we actually
@@ -1601,7 +1162,7 @@ void CShadowMgr::ApplyShadowToSurface( ShadowBuildInfo_t& build, SurfaceHandle_t
 //-----------------------------------------------------------------------------
 // Applies the shadow to a displacement
 //-----------------------------------------------------------------------------
-void CShadowMgr::ApplyShadowToDisplacement( ShadowBuildInfo_t& build, IDispInfo *pDispInfo, bool bIsFlashlight )
+void IShadowMgr::ApplyShadowToDisplacement( ShadowBuildInfo_t& build, IDispInfo *pDispInfo, bool bIsFlashlight )
 {
 	// Avoid noshadow displacements
 	if ( !bIsFlashlight && ( MSurf_Flags( pDispInfo->GetParent() ) & SURFDRAW_NOSHADOWS ) )
@@ -1633,7 +1194,7 @@ void CShadowMgr::ApplyShadowToDisplacement( ShadowBuildInfo_t& build, IDispInfo 
 //-----------------------------------------------------------------------------
 // Allows us to disable particular shadows
 //-----------------------------------------------------------------------------
-void CShadowMgr::EnableShadow( ShadowHandle_t handle, bool bEnable )
+void IShadowMgr::EnableShadow( ShadowHandle_t handle, bool bEnable )
 {
 	if (!bEnable)
 	{
@@ -1655,7 +1216,7 @@ void CShadowMgr::EnableShadow( ShadowHandle_t handle, bool bEnable )
 // Input  : shadow - 
 //			ucBias - 
 //-----------------------------------------------------------------------------
-void CShadowMgr::SetFalloffBias( ShadowHandle_t shadow, unsigned char ucBias )
+void IShadowMgr::SetFalloffBias( ShadowHandle_t shadow, unsigned char ucBias )
 {
 	m_Shadows[shadow].m_FalloffBias = ucBias;
 }
@@ -1665,12 +1226,12 @@ void CShadowMgr::SetFalloffBias( ShadowHandle_t shadow, unsigned char ucBias )
 // the decal are passed in r_recalpos like the rest of the engine.  This should 
 // be called through R_DecalShoot()
 //-----------------------------------------------------------------------------
-void CShadowMgr::ProjectShadow( ShadowHandle_t handle, const Vector &origin,
+void IShadowMgr::ProjectShadow( ShadowHandle_t handle, const Vector &origin,
 	const Vector& projectionDir, const VMatrix& worldToShadow, const Vector2D& size,
 	int nLeafCount, const int *pLeafList,
 	float maxHeight, float falloffOffset, float falloffAmount, const Vector &vecCasterOrigin )
 {
-	CVProfScope _( "CShadowMgr::ProjectShadow", 0, VPROF_BUDGETGROUP_SHADOW_RENDERING, false, BUDGETFLAG_OTHER );
+	CVProfScope _( "IShadowMgr::ProjectShadow", 0, VPROF_BUDGETGROUP_SHADOW_RENDERING, false, BUDGETFLAG_OTHER );
 
 	// First, we need to remove the shadow from all surfaces it may
 	// currently be in; in other words we're invalidating the shadow surface cache
@@ -1735,8 +1296,7 @@ void CShadowMgr::ProjectShadow( ShadowHandle_t handle, const Vector &origin,
 	// Enumerate leaves
 	for ( int i  = 0; i < nLeafCount; ++i )
 	{
-		// NOTE: Scope specifier eliminates virtual function call
-		CShadowMgr::EnumerateLeaf( pLeafList[i], (intp)&build );
+		AddShadowToLeaf( pLeafList[i], &build );
 	}
 }
 
@@ -1790,9 +1350,9 @@ void DrawFrustum( Frustum_t &frustum )
 //		, 0.0 );
 //}
 
-void CShadowMgr::ProjectFlashlight( ShadowHandle_t handle, const VMatrix& worldToShadow, int nLeafCount, const int *pLeafList )
+void IShadowMgr::ProjectFlashlight( ShadowHandle_t handle, const VMatrix& worldToShadow, int nLeafCount, const int *pLeafList )
 {
-	CVProfScope _( "CShadowMgr::ProjectFlashlight", 0, VPROF_BUDGETGROUP_SHADOW_DEPTH_TEXTURING, false, BUDGETFLAG_OTHER );
+	CVProfScope _( "IShadowMgr::ProjectFlashlight", 0, VPROF_BUDGETGROUP_SHADOW_DEPTH_TEXTURING, false, BUDGETFLAG_OTHER );
 
 	CMatRenderContextPtr pRenderContext( materials );
 	Shadow_t& shadow = m_Shadows[handle];
@@ -1850,8 +1410,7 @@ void CShadowMgr::ProjectFlashlight( ShadowHandle_t handle, const VMatrix& worldT
 	
 	for ( int i = 0; i < nLeafCount; ++i )
 	{
-		// NOTE: Scope specifier eliminates virtual function call
-		CShadowMgr::EnumerateLeaf( pLeafList[i], (intp)&build );
+		AddShadowToLeaf( pLeafList[i], &build );
 	}
 }
 
@@ -1859,7 +1418,7 @@ void CShadowMgr::ProjectFlashlight( ShadowHandle_t handle, const VMatrix& worldT
 //-----------------------------------------------------------------------------
 // Applies the flashlight to all surfaces in the leaf
 //-----------------------------------------------------------------------------
-void CShadowMgr::ApplyFlashlightToLeaf( const Shadow_t &shadow, mleaf_t* pLeaf, ShadowBuildInfo_t* pBuild )
+void IShadowMgr::ApplyFlashlightToLeaf( const Shadow_t &shadow, mleaf_t* pLeaf, ShadowBuildInfo_t* pBuild )
 {
 	// Get the bounds of the leaf so that we can test it against the flashlight frustum.
 	Vector leafMins, leafMaxs;
@@ -1938,7 +1497,7 @@ void CShadowMgr::ApplyFlashlightToLeaf( const Shadow_t &shadow, mleaf_t* pLeaf, 
 //-----------------------------------------------------------------------------
 // Applies a shadow to all surfaces in the leaf
 //-----------------------------------------------------------------------------
-void CShadowMgr::ApplyShadowToLeaf( const Shadow_t &shadow, mleaf_t* __restrict__ pLeaf, ShadowBuildInfo_t* __restrict__ pBuild )
+void IShadowMgr::ApplyShadowToLeaf( const Shadow_t &shadow, mleaf_t* __restrict__ pLeaf, ShadowBuildInfo_t* __restrict__ pBuild )
 {
 	// Iterate over all surfaces in the leaf, check for backfacing
 	// and apply the shadow to the surface if it's not backfaced.
@@ -2010,17 +1569,16 @@ void CShadowMgr::ApplyShadowToLeaf( const Shadow_t &shadow, mleaf_t* __restrict_
 //-----------------------------------------------------------------------------
 // Applies a projected texture to all surfaces in the leaf
 //-----------------------------------------------------------------------------
-bool CShadowMgr::EnumerateLeaf( int leaf, intp context )
+void IShadowMgr::AddShadowToLeaf( int leaf, ShadowBuildInfo_t* pBuild )
 {
-	CVProfScope _( "CShadowMgr::EnumerateLeaf", 1, VPROF_BUDGETGROUP_OTHER_UNACCOUNTED, false, 0 );
-	ShadowBuildInfo_t* pBuild = (ShadowBuildInfo_t*)context;
+	CVProfScope _( "IShadowMgr::AddShadowToLeaf", 1, VPROF_BUDGETGROUP_OTHER_UNACCOUNTED, false, 0 );
 
 	// Skip this leaf if it's not visible from the shadow caster
 	if ( pBuild->m_pVis )
 	{
 		int cluster = CM_LeafCluster( leaf );
 		if ( !BIT_SET( pBuild->m_pVis, cluster ) )
-			return true;
+			return;
 	}
 
 	const Shadow_t &shadow = m_Shadows[pBuild->m_Shadow];
@@ -2053,14 +1611,13 @@ bool CShadowMgr::EnumerateLeaf( int leaf, intp context )
 		ApplyShadowToDisplacement( *pBuild, pDispInfo, bIsFlashlight );
 	}
 	
-	return true;
 }
 
 
 //-----------------------------------------------------------------------------
 // Adds a shadow to a brush model
 //-----------------------------------------------------------------------------
-void CShadowMgr::AddShadowToBrushModel( ShadowHandle_t handle, model_t* pModel, 	
+void IShadowMgr::AddShadowToBrushModel( ShadowHandle_t handle, model_t* pModel, 	
 									const Vector& origin, const QAngle& angles )
 {
 	// Don't compute the surface cache if shadows are off..
@@ -2113,7 +1670,7 @@ void CShadowMgr::AddShadowToBrushModel( ShadowHandle_t handle, model_t* pModel,
 //-----------------------------------------------------------------------------
 // Removes all shadows from a brush model
 //-----------------------------------------------------------------------------
-void CShadowMgr::RemoveAllShadowsFromBrushModel( model_t* pModel )
+void IShadowMgr::RemoveAllShadowsFromBrushModel( model_t* pModel )
 {
 	SurfaceHandle_t surfID = SurfaceHandleFromIndex( pModel->brush.firstmodelsurface, pModel->brush.pShared );
 	for (int i=0; i<pModel->brush.nummodelsurfaces; ++i, ++surfID)
@@ -2126,7 +1683,7 @@ void CShadowMgr::RemoveAllShadowsFromBrushModel( model_t* pModel )
 //-----------------------------------------------------------------------------
 // Adds the shadow decals on the surface to a queue of things to render
 //-----------------------------------------------------------------------------
-void CShadowMgr::AddShadowsOnSurfaceToRenderList( ShadowDecalHandle_t decalHandle )
+void IShadowMgr::AddShadowsOnSurfaceToRenderList( ShadowDecalHandle_t decalHandle )
 {
 	// Don't compute the surface cache if shadows are off..
 	if  ( !r_shadows.GetInt() )
@@ -2159,7 +1716,7 @@ void CShadowMgr::AddShadowsOnSurfaceToRenderList( ShadowDecalHandle_t decalHandl
 	}
 }
 
-void CShadowMgr::ClearShadowRenderList()
+void IShadowMgr::ClearShadowRenderList()
 {
 	static_assert( sizeof(ShadowDecalHandle_t) == 2 );
 
@@ -2173,9 +1730,9 @@ void CShadowMgr::ClearShadowRenderList()
 	ClearAllFlashlightMaterialBuckets();
 }
 
-void CShadowMgr::RenderShadows( IMatRenderContext *pRenderContext, const VMatrix* pModelToWorld )
+void IShadowMgr::RenderShadows( IMatRenderContext *pRenderContext, const VMatrix* pModelToWorld )
 {
-	CVProfScope _( "CShadowMgr::RenderShadows", 0, VPROF_BUDGETGROUP_SHADOW_RENDERING, false, BUDGETFLAG_OTHER );
+	CVProfScope _( "IShadowMgr::RenderShadows", 0, VPROF_BUDGETGROUP_SHADOW_RENDERING, false, BUDGETFLAG_OTHER );
 	// Iterate through all sort ids and render for regular shadows, which get their materials from the shadow material.
 	
 	#if PIX_ENABLE
@@ -2206,9 +1763,9 @@ void CShadowMgr::RenderShadows( IMatRenderContext *pRenderContext, const VMatrix
 	#endif
 }
 
-void CShadowMgr::RenderProjectedTextures( IMatRenderContext *pRenderContext, const VMatrix* pModelToWorld )
+void IShadowMgr::RenderProjectedTextures( IMatRenderContext *pRenderContext, const VMatrix* pModelToWorld )
 {
-	CVProfScope _( "CShadowMgr::RenderProjectedTextures", 0, VPROF_BUDGETGROUP_SHADOW_RENDERING, false, BUDGETFLAG_OTHER );
+	CVProfScope _( "IShadowMgr::RenderProjectedTextures", 0, VPROF_BUDGETGROUP_SHADOW_RENDERING, false, BUDGETFLAG_OTHER );
 
 	RenderFlashlights( true, false, pModelToWorld );
 	RenderShadows( pRenderContext, pModelToWorld );
@@ -2419,7 +1976,7 @@ static void ShadowClip( ShadowClipState_t& clip, Clipper& clipper )
 	(*dst)[1] = (*src1)[1][0] * (*src2).x + (*src1)[1][1] * (*src2).y + (*src1)[1][2] * (*src2).z + (*src1)[1][3];
 	(*dst)[2] = (*src1)[2][0] * (*src2).x + (*src1)[2][1] * (*src2).y + (*src1)[2][2] * (*src2).z + (*src1)[2][3];
 }
-bool CShadowMgr::ProjectVerticesIntoShadowSpace( const VMatrix * __restrict__ modelToShadow, 
+bool IShadowMgr::ProjectVerticesIntoShadowSpace( const VMatrix * __restrict__ modelToShadow, 
 	float maxDist, int count, Vector** __restrict__ ppPosition, ShadowClipState_t& clip )
 {
 	bool insideVolume = false;
@@ -2460,7 +2017,7 @@ bool CShadowMgr::ProjectVerticesIntoShadowSpace( const VMatrix * __restrict__ mo
 //-----------------------------------------------------------------------------
 // Projects + clips shadows
 //-----------------------------------------------------------------------------
-int CShadowMgr::ProjectAndClipVertices( const Shadow_t& shadow, const VMatrix& worldToShadow,
+int IShadowMgr::ProjectAndClipVertices( const Shadow_t& shadow, const VMatrix& worldToShadow,
 						 const VMatrix *pWorldToModel, int count, Vector** ppPosition, ShadowVertex_t*** ppOutVertex, ShadowClipState_t& clip )
 {
 	CVProfScope _( "ProjectAndClipVertices", 1, VPROF_BUDGETGROUP_OTHER_UNACCOUNTED, false, 0 );
@@ -2518,7 +2075,7 @@ int CShadowMgr::ProjectAndClipVertices( const Shadow_t& shadow, const VMatrix& w
 //-----------------------------------------------------------------------------
 // Accessor for use by the displacements
 //-----------------------------------------------------------------------------
-int CShadowMgr::ProjectAndClipVertices( ShadowHandle_t handle, int count, 
+int IShadowMgr::ProjectAndClipVertices( ShadowHandle_t handle, int count, 
 	Vector** ppPosition, ShadowVertex_t*** ppOutVertex )
 {
 	static ShadowClipState_t clip;
@@ -2529,7 +2086,7 @@ int CShadowMgr::ProjectAndClipVertices( ShadowHandle_t handle, int count,
 //-----------------------------------------------------------------------------
 // Thread-safe version
 //-----------------------------------------------------------------------------
-int CShadowMgr::ProjectAndClipVerticesEx( ShadowHandle_t handle, int count, 
+int IShadowMgr::ProjectAndClipVerticesEx( ShadowHandle_t handle, int count, 
 									 Vector** ppPosition, ShadowVertex_t*** ppOutVertex, ShadowClipState_t& clip )
 {
 	return ProjectAndClipVertices( m_Shadows[handle], 
@@ -2540,7 +2097,7 @@ int CShadowMgr::ProjectAndClipVerticesEx( ShadowHandle_t handle, int count,
 // Copies vertex info from the clipped vertices
 //-----------------------------------------------------------------------------
 // This version treats texcoords as Vector
-inline void CShadowMgr::CopyClippedVertices( int count, ShadowVertex_t** ppSrcVert, ShadowVertex_t* pDstVert, const Vector &vToAdd )
+inline void IShadowMgr::CopyClippedVertices( int count, ShadowVertex_t** ppSrcVert, ShadowVertex_t* pDstVert, const Vector &vToAdd )
 {
 	for (int i = 0; i < count; ++i)
 	{
@@ -2559,11 +2116,11 @@ inline void CShadowMgr::CopyClippedVertices( int count, ShadowVertex_t** ppSrcVe
 //-----------------------------------------------------------------------------
 // Does the actual work of computing shadow vertices
 //-----------------------------------------------------------------------------
-bool CShadowMgr::ComputeShadowVertices( ShadowDecal_t& decal, 
+bool IShadowMgr::ComputeShadowVertices( ShadowDecal_t& decal, 
 	const VMatrix* pModelToWorld, const VMatrix *pWorldToModel, ShadowVertexCache_t* pVertexCache )
 {
 	ks::ScratchArena<> scratch;
-	CVProfScope _( "CShadowMgr::ComputeShadowVertices", 1, VPROF_BUDGETGROUP_OTHER_UNACCOUNTED, false, 0 );
+	CVProfScope _( "IShadowMgr::ComputeShadowVertices", 1, VPROF_BUDGETGROUP_OTHER_UNACCOUNTED, false, 0 );
 	// Prepare for the clipping
 	Vector **ppVec = scratch.Alloc<Vector*>( MSurf_VertCount( decal.m_SurfID ) );
 	for (int i = 0; i < MSurf_VertCount( decal.m_SurfID ); ++i )
@@ -2617,7 +2174,7 @@ bool CShadowMgr::ComputeShadowVertices( ShadowDecal_t& decal,
 //-----------------------------------------------------------------------------
 // Should we cache vertices?
 //-----------------------------------------------------------------------------
-inline bool CShadowMgr::ShouldCacheVertices( const ShadowDecal_t& decal )
+inline bool IShadowMgr::ShouldCacheVertices( const ShadowDecal_t& decal )
 {
 	return (m_Shadows[decal.m_Shadow].m_Flags & SHADOW_CACHE_VERTS) != 0;
 }
@@ -2626,7 +2183,7 @@ inline bool CShadowMgr::ShouldCacheVertices( const ShadowDecal_t& decal )
 //-----------------------------------------------------------------------------
 // Generates a list displacement shadow vertices to render
 //-----------------------------------------------------------------------------
-inline bool CShadowMgr::GenerateDispShadowRenderInfo( ShadowDecal_t& decal, ShadowRenderInfo_t& info )
+inline bool IShadowMgr::GenerateDispShadowRenderInfo( ShadowDecal_t& decal, ShadowRenderInfo_t& info )
 {
 	//=============================================================================
 	// HPE_BEGIN:
@@ -2659,7 +2216,7 @@ inline bool CShadowMgr::GenerateDispShadowRenderInfo( ShadowDecal_t& decal, Shad
 //-----------------------------------------------------------------------------
 // Generates a list shadow vertices to render
 //-----------------------------------------------------------------------------
-inline bool CShadowMgr::GenerateNormalShadowRenderInfo( IMatRenderContext *pRenderContext, ShadowDecal_t& decal, ShadowRenderInfo_t& info )
+inline bool IShadowMgr::GenerateNormalShadowRenderInfo( IMatRenderContext *pRenderContext, ShadowDecal_t& decal, ShadowRenderInfo_t& info )
 {
 	//=============================================================================
 	// HPE_BEGIN:
@@ -2734,7 +2291,7 @@ inline bool CShadowMgr::GenerateNormalShadowRenderInfo( IMatRenderContext *pRend
 //-----------------------------------------------------------------------------
 // Generates a list shadow vertices to render
 //-----------------------------------------------------------------------------
-void CShadowMgr::GenerateShadowRenderInfo( IMatRenderContext *pRenderContext, ShadowDecalHandle_t decalHandle, ShadowRenderInfo_t& info )
+void IShadowMgr::GenerateShadowRenderInfo( IMatRenderContext *pRenderContext, ShadowDecalHandle_t decalHandle, ShadowRenderInfo_t& info )
 {
 	CVProfScope _( __FUNCTION__, 0, VPROF_BUDGETGROUP_SHADOW_RENDERING, false, BUDGETFLAG_OTHER );
 
@@ -2780,7 +2337,7 @@ void CShadowMgr::GenerateShadowRenderInfo( IMatRenderContext *pRenderContext, Sh
 	}
 }
 
-void CShadowMgr::GenerateShadowRenderInfoThreaded( IMatRenderContext *pRenderContext, ShadowDecalHandle_t decalHandle, ShadowRenderInfo_t& info )
+void IShadowMgr::GenerateShadowRenderInfoThreaded( IMatRenderContext *pRenderContext, ShadowDecalHandle_t decalHandle, ShadowRenderInfo_t& info )
 {
 	ks::ScratchArena<> scratch;
 	info.m_VertexCount = 0;
@@ -2829,7 +2386,7 @@ void CShadowMgr::GenerateShadowRenderInfoThreaded( IMatRenderContext *pRenderCon
 	}
 
 	// threaded displacement decal processing
-	ParallelProcess( pDispDecalWorkItems, nNumDispDecals, this, &CShadowMgr::ProcessDispDecalWorkItem );
+	ParallelProcess( pDispDecalWorkItems, nNumDispDecals, this, &IShadowMgr::ProcessDispDecalWorkItem );
 
 	// now go through list of results and do the additional processing from GenereateDispShadowRenderInfo
 	for ( int i = 0; i < nNumDispDecals; i++ )
@@ -2859,7 +2416,7 @@ void CShadowMgr::GenerateShadowRenderInfoThreaded( IMatRenderContext *pRenderCon
 	}
 }
 
-void CShadowMgr::ProcessDispDecalWorkItem( DispDecalWorkItem_t& wi )
+void IShadowMgr::ProcessDispDecalWorkItem( DispDecalWorkItem_t& wi )
 {
 	// Handle shadows on displacements...
 	ShadowDecal_t& decal = m_ShadowDecals[wi.h];
@@ -2876,7 +2433,7 @@ void CShadowMgr::ProcessDispDecalWorkItem( DispDecalWorkItem_t& wi )
 //-----------------------------------------------------------------------------
 // Computes information for rendering
 //-----------------------------------------------------------------------------
-void CShadowMgr::ComputeRenderInfo( ShadowDecalRenderInfo_t* pInfo, ShadowHandle_t handle ) const
+void IShadowMgr::ComputeRenderInfo( ShadowDecalRenderInfo_t* pInfo, ShadowHandle_t handle ) const
 {
 	const ShadowInfo_t& i = m_Shadows[handle];
 	pInfo->m_vTexOrigin = i.m_TexOrigin;
@@ -2899,7 +2456,7 @@ void CShadowMgr::ComputeRenderInfo( ShadowDecalRenderInfo_t* pInfo, ShadowHandle
 //-----------------------------------------------------------------------------
 // Adds normal shadows to the mesh builder
 //-----------------------------------------------------------------------------
-int CShadowMgr::AddNormalShadowsToMeshBuilder( CMeshBuilder& meshBuilder, ShadowRenderInfo_t& info )
+int IShadowMgr::AddNormalShadowsToMeshBuilder( CMeshBuilder& meshBuilder, ShadowRenderInfo_t& info )
 {
 	// Step through the cache and add all shadows on normal surfaces
 	ShadowDecalRenderInfo_t shadow;
@@ -2968,7 +2525,7 @@ int CShadowMgr::AddNormalShadowsToMeshBuilder( CMeshBuilder& meshBuilder, Shadow
 //-----------------------------------------------------------------------------
 // Adds displacement shadows to the mesh builder
 //-----------------------------------------------------------------------------
-int CShadowMgr::AddDisplacementShadowsToMeshBuilder( CMeshBuilder& meshBuilder, 
+int IShadowMgr::AddDisplacementShadowsToMeshBuilder( CMeshBuilder& meshBuilder, 
 								ShadowRenderInfo_t& info, int baseIndex )
 {
 	if ( !r_DrawDisp.GetBool() )
@@ -2996,7 +2553,7 @@ static void DrawShadowID( ShadowHandle_t shadowHandle, const Vector &vecCentroid
 #endif
 }
 
-void CShadowMgr::RenderDebuggingInfo( const ShadowRenderInfo_t &info, ShadowDebugFunc_t func )
+void IShadowMgr::RenderDebuggingInfo( const ShadowRenderInfo_t &info, ShadowDebugFunc_t func )
 {
 	// Step through the cache and add all shadows on normal surfaces
 	for (int i = 0; i < info.m_Count; ++i)
@@ -3042,7 +2599,7 @@ void CShadowMgr::RenderDebuggingInfo( const ShadowRenderInfo_t &info, ShadowDebu
 //-----------------------------------------------------------------------------
 // Renders shadows that all share a material enumeration
 //-----------------------------------------------------------------------------
-void CShadowMgr::RenderShadowList( IMatRenderContext *pRenderContext, ShadowDecalHandle_t decalHandle, const VMatrix* pModelToWorld )
+void IShadowMgr::RenderShadowList( IMatRenderContext *pRenderContext, ShadowDecalHandle_t decalHandle, const VMatrix* pModelToWorld )
 {
 	//=============================================================================
 	// HPE_BEGIN:
@@ -3057,7 +2614,7 @@ void CShadowMgr::RenderShadowList( IMatRenderContext *pRenderContext, ShadowDeca
 		{
 			// Grow the cache.
 			m_ShadowDecalCache.resize( m_ShadowDecalCache.size() + diff );
-			DevMsg( "[CShadowMgr::RenderShadowList] growing shadow decal cache (decals: %d, cache: %d, diff: %d).\n", m_DecalsToRender, std::ssize( m_ShadowDecalCache ), diff );
+			DevMsg( "[IShadowMgr::RenderShadowList] growing shadow decal cache (decals: %d, cache: %d, diff: %d).\n", m_DecalsToRender, std::ssize( m_ShadowDecalCache ), diff );
 		}
 	}
 
@@ -3069,7 +2626,7 @@ void CShadowMgr::RenderShadowList( IMatRenderContext *pRenderContext, ShadowDeca
 		{
 			// Grow the cache.
 			m_DispShadowDecalCache.resize( m_DispShadowDecalCache.size() + diff );
-			DevMsg( "[CShadowMgr::RenderShadowList] growing disp shadow decal cache (decals: %d, cache: %d, diff: %d).\n", m_DecalsToRender, std::ssize( m_DispShadowDecalCache ), diff );
+			DevMsg( "[IShadowMgr::RenderShadowList] growing disp shadow decal cache (decals: %d, cache: %d, diff: %d).\n", m_DecalsToRender, std::ssize( m_DispShadowDecalCache ), diff );
 		}
 	}
 
@@ -3158,7 +2715,7 @@ void CShadowMgr::RenderShadowList( IMatRenderContext *pRenderContext, ShadowDeca
 //-----------------------------------------------------------------------------
 // Set the number of world material buckets.  This should get called on level load.
 //-----------------------------------------------------------------------------
-void CShadowMgr::SetNumWorldMaterialBuckets( int numMaterialSortBins )
+void IShadowMgr::SetNumWorldMaterialBuckets( int numMaterialSortBins )
 {
 	m_NumWorldMaterialBuckets = numMaterialSortBins;
 	FlashlightHandle_t flashlightID;
@@ -3175,7 +2732,7 @@ void CShadowMgr::SetNumWorldMaterialBuckets( int numMaterialSortBins )
 //-----------------------------------------------------------------------------
 // Per frame call to clear all of the flashlight world material buckets.
 //-----------------------------------------------------------------------------
-void CShadowMgr::ClearAllFlashlightMaterialBuckets( void )
+void IShadowMgr::ClearAllFlashlightMaterialBuckets( void )
 {
 	if ( m_bSinglePassFlashlightStateEnabled )
 		return;
@@ -3192,7 +2749,7 @@ void CShadowMgr::ClearAllFlashlightMaterialBuckets( void )
 //-----------------------------------------------------------------------------
 // Allocate world material buckets for a particular flashlight.  This should get called on flashlight creation.
 //-----------------------------------------------------------------------------
-void CShadowMgr::AllocFlashlightMaterialBuckets( FlashlightHandle_t flashlightID )
+void IShadowMgr::AllocFlashlightMaterialBuckets( FlashlightHandle_t flashlightID )
 {
 	contract_assert( m_FlashlightStates.contains( flashlightID ) );
 	m_FlashlightStates[flashlightID].m_MaterialBuckets.SetNumMaterialSortIDs( m_NumWorldMaterialBuckets );
@@ -3202,12 +2759,12 @@ void CShadowMgr::AllocFlashlightMaterialBuckets( FlashlightHandle_t flashlightID
 //-----------------------------------------------------------------------------
 // Update a particular flashlight's state.
 //-----------------------------------------------------------------------------
-void CShadowMgr::UpdateFlashlightState( ShadowHandle_t shadowHandle, const FlashlightState_t &lightState )
+void IShadowMgr::UpdateFlashlightState( ShadowHandle_t shadowHandle, const FlashlightState_t &lightState )
 {
 	m_FlashlightStates[m_Shadows[shadowHandle].m_FlashlightHandle].m_FlashlightState = lightState;
 }
 
-void CShadowMgr::SetFlashlightDepthTexture( ShadowHandle_t shadowHandle, ITexture *pFlashlightDepthTexture, unsigned char ucShadowStencilBit )
+void IShadowMgr::SetFlashlightDepthTexture( ShadowHandle_t shadowHandle, ITexture *pFlashlightDepthTexture, unsigned char ucShadowStencilBit )
 {
 	m_Shadows[shadowHandle].m_pFlashlightDepthTexture = pFlashlightDepthTexture;
 	m_Shadows[shadowHandle].m_ucShadowStencilBit = ucShadowStencilBit;
@@ -3453,7 +3010,7 @@ int ClipPlaneToFrustum( Vector *pInPoints, Vector *pOutPoints, Vector *pVecWorld
 
 
 
-void CShadowMgr::SetStencilAndScissor( IMatRenderContext *pRenderContext, FlashlightInfo_t &flashlightInfo, bool bUseStencil )
+void IShadowMgr::SetStencilAndScissor( IMatRenderContext *pRenderContext, FlashlightInfo_t &flashlightInfo, bool bUseStencil )
 {
 	VMatrix matFlashlightToWorld;
 	MatrixInverseGeneral( m_Shadows[flashlightInfo.m_Shadow].m_WorldToShadow, matFlashlightToWorld );
@@ -3640,9 +3197,9 @@ TODO: do we even need to do the far plane?
 //---------------------------------------------------------------------------------------
 // Set masking stencil bits for all flashlights
 //---------------------------------------------------------------------------------------
-void CShadowMgr::SetFlashlightStencilMasks( bool bDoMasking )
+void IShadowMgr::SetFlashlightStencilMasks( bool bDoMasking )
 {
-	CVProfScope _( "CShadowMgr::SetFlashlightStencilMasks", 0, VPROF_BUDGETGROUP_SHADOW_RENDERING, false, BUDGETFLAG_OTHER );
+	CVProfScope _( "IShadowMgr::SetFlashlightStencilMasks", 0, VPROF_BUDGETGROUP_SHADOW_RENDERING, false, BUDGETFLAG_OTHER );
 
 	if ( m_bSinglePassFlashlightStateEnabled )
 		return;
@@ -3675,7 +3232,7 @@ void CShadowMgr::SetFlashlightStencilMasks( bool bDoMasking )
 }
 
 
-void CShadowMgr::PushFlashlightScissorBounds( void )
+void IShadowMgr::PushFlashlightScissorBounds( void )
 {
 	m_ScissorStateEntryStart.push_back( std::ssize( m_ScissorStateBackups ) ); //push the location of the end of our current backup set
 
@@ -3732,7 +3289,7 @@ void CShadowMgr::PushFlashlightScissorBounds( void )
 		}
 	}
 }
-void CShadowMgr::PopFlashlightScissorBounds( void )
+void IShadowMgr::PopFlashlightScissorBounds( void )
 {
 	int iPopStart = m_ScissorStateEntryStart.back();
 	m_ScissorStateEntryStart.resize( m_ScissorStateEntryStart.size() - 1 );
@@ -3776,7 +3333,7 @@ void CShadowMgr::PopFlashlightScissorBounds( void )
 }
 
 
-void CShadowMgr::DisableStencilAndScissorMasking( IMatRenderContext *pRenderContext, const FlashlightInfo_t &flashlightInfo, bool bDoMasking )
+void IShadowMgr::DisableStencilAndScissorMasking( IMatRenderContext *pRenderContext, const FlashlightInfo_t &flashlightInfo, bool bDoMasking )
 {
 	if ( r_flashlightclip.GetBool() )
 	{
@@ -3803,7 +3360,7 @@ void CShadowMgr::DisableStencilAndScissorMasking( IMatRenderContext *pRenderCont
 //---------------------------------------------------------------------------------------
 // Enable/Disable masking based on stencil bit
 //---------------------------------------------------------------------------------------
-void CShadowMgr::EnableStencilAndScissorMasking( IMatRenderContext *pRenderContext, const FlashlightInfo_t &flashlightInfo, bool bDoMasking )
+void IShadowMgr::EnableStencilAndScissorMasking( IMatRenderContext *pRenderContext, const FlashlightInfo_t &flashlightInfo, bool bDoMasking )
 {
 	// Bail out if we're not doing any of these optimizations
 	if ( !( r_flashlightclip.GetBool() || r_flashlightscissor.GetBool()) || !bDoMasking )
@@ -3844,7 +3401,7 @@ void CShadowMgr::EnableStencilAndScissorMasking( IMatRenderContext *pRenderConte
 //---------------------------------------------------------------------------------------
 // Sets the render states necessary to render a flashlight
 //---------------------------------------------------------------------------------------
-void CShadowMgr::SetFlashlightRenderState( ShadowHandle_t handle )
+void IShadowMgr::SetFlashlightRenderState( ShadowHandle_t handle )
 {
 	CMatRenderContextPtr pRenderContext( g_pMaterialSystem );
 	if ( handle == SHADOW_HANDLE_INVALID )
@@ -3863,10 +3420,10 @@ void CShadowMgr::SetFlashlightRenderState( ShadowHandle_t handle )
 //---------------------------------------------------------------------------------------
 // Render all of the world and displacement surfaces that need to be drawn for flashlights
 //---------------------------------------------------------------------------------------
-void CShadowMgr::RenderFlashlights( bool bDoMasking, bool bDoSimpleProjections, const VMatrix* pModelToWorld )
+void IShadowMgr::RenderFlashlights( bool bDoMasking, bool bDoSimpleProjections, const VMatrix* pModelToWorld )
 {
 #ifndef DEDICATED
-	CVProfScope _( "CShadowMgr::RenderFlashlights", 0, VPROF_BUDGETGROUP_SHADOW_RENDERING, false, BUDGETFLAG_OTHER );
+	CVProfScope _( "IShadowMgr::RenderFlashlights", 0, VPROF_BUDGETGROUP_SHADOW_RENDERING, false, BUDGETFLAG_OTHER );
 
 	if ( m_bSinglePassFlashlightStateEnabled )
 		return;
@@ -3884,7 +3441,7 @@ void CShadowMgr::RenderFlashlights( bool bDoMasking, bool bDoSimpleProjections, 
 	bool bWireframe = r_shadowwireframe.GetBool();
 
 	CMatRenderContextPtr pRenderContext( materials );
-	( pRenderContext, "CShadowMgr::RenderFlashlights()" );
+	( pRenderContext, "IShadowMgr::RenderFlashlights()" );
 
 	int nSearchFlags = SHADOW_SIMPLE_PROJECTION;
 	if ( bDoSimpleProjections == false )
@@ -4013,7 +3570,7 @@ void CShadowMgr::RenderFlashlights( bool bDoMasking, bool bDoSimpleProjections, 
 				SurfaceHandle_t surfID = materialBuckets.GetElement( elemHandle );
 				if( SurfaceHasDispInfo( surfID ) )
 				{
-					CDispInfo *pDisp = ( CDispInfo * )MSurf_DispInfo( surfID );
+					IDispInfo *pDisp = MSurf_DispInfo( surfID );
 					contract_assert( pDisp );
 					if( bWireframe )
 					{
@@ -4097,14 +3654,14 @@ void CShadowMgr::RenderFlashlights( bool bDoMasking, bool bDoSimpleProjections, 
 }
 
 
-const Frustum_t &CShadowMgr::GetFlashlightFrustum( ShadowHandle_t handle )
+const Frustum_t &IShadowMgr::GetFlashlightFrustum( ShadowHandle_t handle )
 {
 	contract_assert( m_Shadows[handle].m_Flags & ( SHADOW_FLASHLIGHT | SHADOW_SIMPLE_PROJECTION ) );
 	contract_assert( m_Shadows[handle].m_FlashlightHandle != m_FlashlightStates.invalid );
 	return m_FlashlightStates[m_Shadows[handle].m_FlashlightHandle].m_Frustum;
 }
 
-const FlashlightState_t &CShadowMgr::GetFlashlightState( ShadowHandle_t handle )
+const FlashlightState_t &IShadowMgr::GetFlashlightState( ShadowHandle_t handle )
 {
 	contract_assert( m_Shadows[handle].m_Flags & ( SHADOW_FLASHLIGHT | SHADOW_SIMPLE_PROJECTION ) );
 	contract_assert( m_Shadows[handle].m_FlashlightHandle != m_FlashlightStates.invalid );
@@ -4113,9 +3670,9 @@ const FlashlightState_t &CShadowMgr::GetFlashlightState( ShadowHandle_t handle )
 
 
 
-void CShadowMgr::DrawVolumetrics()
+void IShadowMgr::DrawVolumetrics()
 {
-	CVProfScope _( "CShadowMgr::DrawVolumetrics", 0, VPROF_BUDGETGROUP_SHADOW_RENDERING, false, BUDGETFLAG_OTHER );
+	CVProfScope _( "IShadowMgr::DrawVolumetrics", 0, VPROF_BUDGETGROUP_SHADOW_RENDERING, false, BUDGETFLAG_OTHER );
 
 	FlashlightHandle_t flashlightID = m_FlashlightStates.head();
 	if ( flashlightID == m_FlashlightStates.invalid )
@@ -4347,9 +3904,9 @@ void CShadowMgr::DrawVolumetrics()
 
 
 
-void CShadowMgr::DrawFlashlightDecals( IMatRenderContext *pRenderContext, int sortGroup, bool bDoMasking, float flFade )
+void IShadowMgr::DrawFlashlightDecals( IMatRenderContext *pRenderContext, int sortGroup, bool bDoMasking, float flFade )
 {
-	CVProfScope _( "CShadowMgr::DrawFlashlightDecals", 0, VPROF_BUDGETGROUP_SHADOW_RENDERING, false, BUDGETFLAG_OTHER );
+	CVProfScope _( "IShadowMgr::DrawFlashlightDecals", 0, VPROF_BUDGETGROUP_SHADOW_RENDERING, false, BUDGETFLAG_OTHER );
 
 	if ( m_bSinglePassFlashlightStateEnabled )
 		return;
@@ -4390,9 +3947,9 @@ void CShadowMgr::DrawFlashlightDecals( IMatRenderContext *pRenderContext, int so
 	pRenderContext->SetFlashlightMode( false );
 }
 
-void CShadowMgr::FlashlightDrawCallback( ShadowDrawCallbackFn_t pCallback, void *pData )
+void IShadowMgr::FlashlightDrawCallback( ShadowDrawCallbackFn_t pCallback, void *pData )
 {
-	CVProfScope _( "CShadowMgr::FlashlightDrawCallback", 0, VPROF_BUDGETGROUP_SHADOW_RENDERING, false, BUDGETFLAG_OTHER );
+	CVProfScope _( "IShadowMgr::FlashlightDrawCallback", 0, VPROF_BUDGETGROUP_SHADOW_RENDERING, false, BUDGETFLAG_OTHER );
 
 	if ( m_bSinglePassFlashlightStateEnabled )
 		return;
@@ -4431,7 +3988,7 @@ void CShadowMgr::FlashlightDrawCallback( ShadowDrawCallbackFn_t pCallback, void 
 	pRenderContext->SetFlashlightMode( false );
 }
 
-void CShadowMgr::SetSinglePassFlashlightRenderState( ShadowHandle_t handle )
+void IShadowMgr::SetSinglePassFlashlightRenderState( ShadowHandle_t handle )
 {
 	m_hSinglePassFlashlightState = handle;
 	//materials->GetRenderContext()->Flush();
@@ -4446,7 +4003,7 @@ void CShadowMgr::SetSinglePassFlashlightRenderState( ShadowHandle_t handle )
 	}
 }
 
-void CShadowMgr::PushSinglePassFlashlightStateEnabled( bool bEnable )
+void IShadowMgr::PushSinglePassFlashlightStateEnabled( bool bEnable )
 {
 	m_bStack_SinglePassFlashlightStateEnabled.push_back( bEnable );	
 	if( m_bSinglePassFlashlightStateEnabled != bEnable )
@@ -4467,7 +4024,7 @@ void CShadowMgr::PushSinglePassFlashlightStateEnabled( bool bEnable )
 	}
 }
 
-void CShadowMgr::PopSinglePassFlashlightStateEnabled( void )
+void IShadowMgr::PopSinglePassFlashlightStateEnabled( void )
 {
 	m_bStack_SinglePassFlashlightStateEnabled.pop_back();
 	bool bEnable = false;
@@ -4494,14 +4051,14 @@ void CShadowMgr::PopSinglePassFlashlightStateEnabled( void )
 	}
 }
 
-bool CShadowMgr::SinglePassFlashlightModeEnabled( void )
+bool IShadowMgr::SinglePassFlashlightModeEnabled( void )
 {
 	return m_bSinglePassFlashlightStateEnabled;
 }
 
-void CShadowMgr::DrawFlashlightDecalsOnDisplacements( IMatRenderContext *pRenderContext, int sortGroup, CDispInfo *visibleDisps[MAX_MAP_DISPINFO], int nVisibleDisps, bool bDoMasking )
+void IShadowMgr::DrawFlashlightDecalsOnDisplacements( IMatRenderContext *pRenderContext, int sortGroup, IDispInfo *visibleDisps[MAX_MAP_DISPINFO], int nVisibleDisps, bool bDoMasking )
 {
-	CVProfScope _( "CShadowMgr::DrawFlashlightDecalsOnDisplacements", 0, VPROF_BUDGETGROUP_SHADOW_RENDERING, false, BUDGETFLAG_OTHER );
+	CVProfScope _( "IShadowMgr::DrawFlashlightDecalsOnDisplacements", 0, VPROF_BUDGETGROUP_SHADOW_RENDERING, false, BUDGETFLAG_OTHER );
 
 	if ( m_bSinglePassFlashlightStateEnabled )
 		return;
@@ -4540,9 +4097,9 @@ void CShadowMgr::DrawFlashlightDecalsOnDisplacements( IMatRenderContext *pRender
 	pRenderContext->SetFlashlightMode( false );
 }
 
-void CShadowMgr::DrawFlashlightDecalsOnSurfaceList( IMatRenderContext *pRenderContext, SurfaceHandle_t *pList, int listCount, bool bDoMasking )
+void IShadowMgr::DrawFlashlightDecalsOnSurfaceList( IMatRenderContext *pRenderContext, SurfaceHandle_t *pList, int listCount, bool bDoMasking )
 {
-	CVProfScope _( "CShadowMgr::DrawFlashlightDecalsOnSurfaceList", 0, VPROF_BUDGETGROUP_SHADOW_RENDERING, false, BUDGETFLAG_OTHER );
+	CVProfScope _( "IShadowMgr::DrawFlashlightDecalsOnSurfaceList", 0, VPROF_BUDGETGROUP_SHADOW_RENDERING, false, BUDGETFLAG_OTHER );
 
 	if ( m_bSinglePassFlashlightStateEnabled )
 		return;
@@ -4585,9 +4142,9 @@ void CShadowMgr::DrawFlashlightDecalsOnSurfaceList( IMatRenderContext *pRenderCo
 	pRenderContext->SetFlashlightMode( false );
 }
 
-void CShadowMgr::DrawFlashlightOverlays( IMatRenderContext *pRenderContext, int nSortGroup, bool bDoMasking )
+void IShadowMgr::DrawFlashlightOverlays( IMatRenderContext *pRenderContext, int nSortGroup, bool bDoMasking )
 {
-	CVProfScope _( "CShadowMgr::DrawFlashlightOverlays", 0, VPROF_BUDGETGROUP_SHADOW_RENDERING, false, BUDGETFLAG_OTHER );
+	CVProfScope _( "IShadowMgr::DrawFlashlightOverlays", 0, VPROF_BUDGETGROUP_SHADOW_RENDERING, false, BUDGETFLAG_OTHER );
 
 	if ( m_bSinglePassFlashlightStateEnabled )
 		return;
@@ -4627,7 +4184,7 @@ void CShadowMgr::DrawFlashlightOverlays( IMatRenderContext *pRenderContext, int 
 	pRenderContext->SetFlashlightMode( false );
 }
 
-void CShadowMgr::DrawFlashlightDepthTexture( )
+void IShadowMgr::DrawFlashlightDepthTexture( )
 {
 	int i = 0;
 	for ( FlashlightHandle_t flashlightID = m_FlashlightStates.head();
@@ -4697,7 +4254,7 @@ void CShadowMgr::DrawFlashlightDepthTexture( )
 	}
 }
 
-void CShadowMgr::SkipShadowForEntity( int nEntIndex )
+void IShadowMgr::SkipShadowForEntity( int nEntIndex )
 {
 	m_nSkipShadowForEntIndex = nEntIndex;
 }

@@ -3,7 +3,6 @@
 // Copyright (c) 1996-2005 Valve Corporation
 import ks.core.threadtools;
 import ks.platform;
-import ks.simd;
 import ks.tier1.createinterface;
 import ks.tier1.interfaces;
 import ks.tier1.keyvalues;
@@ -34,33 +33,21 @@ import ks.tier1.keyvalues;
 //-----------------------------------------------------------------------------
 // The Base implementation of the shader device
 //-----------------------------------------------------------------------------
-class CShaderDeviceMgrBase
+// The members of IShaderDeviceMgr are defined on the one CShaderDeviceMgrDx8 object
+// (shaderdevicebase.cpp, shaderdevicedx8.cpp).
+class CShaderDeviceMgrBase : public IShaderDeviceMgr
 {
+	friend IShaderDeviceMgr;
+
 public:
 	// constructor, destructor
 	CShaderDeviceMgrBase();
 	~CShaderDeviceMgrBase();
 
-	// Methods of IAppSystem
-	bool Connect( CreateInterfaceFn factory );
-	void Disconnect();
-	void *QueryInterface( const char *pInterfaceName );
+	// The device-independent parts of IShaderDeviceMgr::Connect / Disconnect
+	bool BaseConnect();
+	void BaseDisconnect();
 
-	// Implemented by CShaderDeviceMgrDx8
-	void GetCurrentModeInfo( ShaderDisplayMode_t* pInfo, int nAdapter ) const;
-	int GetAdapterCount() const;
-	void GetAdapterInfo( int nAdapter, MaterialAdapterInfo_t& info ) const;
-	int GetModeCount( int nAdapter ) const;
-	void GetModeInfo( ShaderDisplayMode_t* pInfo, int nAdapter, int nMode ) const;
-
-	// Methods of IShaderDeviceMgr
-	bool GetRecommendedConfigurationInfo( int nAdapter, int nDXLevel, KeyValues *pCongifuration );
-	void AddModeChangeCallback( ShaderModeChangeCallbackFunc_t func );
-	void RemoveModeChangeCallback( ShaderModeChangeCallbackFunc_t func );
-	bool GetRecommendedVideoConfig( int nAdapter, KeyValues *pConfiguration );
-
-	void AddDeviceDependentObject( IShaderDeviceDependentObject *pObject );
-	void RemoveDeviceDependentObject( IShaderDeviceDependentObject *pObject );
 	void InvokeDeviceLostNotifications( void );
 	void InvokeDeviceResetNotifications( IDirect3DDevice9 *pDevice, D3DPRESENT_PARAMETERS *pPresentParameters, void *pHWnd );
 
@@ -75,9 +62,6 @@ public:
 
 	// Invokes mode change callbacks
 	void InvokeModeChangeCallbacks( int screenWidth, int screenHeight );
-
-	// Factory to return from SetMode
-	static void* ShaderInterfaceFactory( const char *pInterfaceName, int *pReturnCode );
 
 	// Returns only valid dx levels
 	int GetClosestActualDXLevel( int nDxLevel ) const;
@@ -131,8 +115,10 @@ protected:
 //-----------------------------------------------------------------------------
 // The Base implementation of the shader device
 //-----------------------------------------------------------------------------
-class CShaderDeviceBase
+class CShaderDeviceBase : public IShaderDevice
 {
+	friend IShaderDevice;
+
 public:
 	enum IPCMessage_t
 	{
@@ -140,20 +126,6 @@ public:
 		REACQUIRE_MESSAGE	= 0x5E740DE1,
 		EVICT_MESSAGE		= 0x5E740DE2,
 	};
-
-	// Implemented by CShaderDeviceDx8 / CShaderAPIDx8
-	ImageFormat GetBackBufferFormat() const;
-	int StencilBufferBits() const;
-	bool IsAAEnabled() const;
-	void ReleaseResources( bool bReleaseManagedResources = true );
-	void ReacquireResources();
-
-	// Methods of IShaderDevice
-public:
-	bool AddView( void* hWnd );
-	void RemoveView( void* hWnd );
-	void SetView( void* hWnd );
-	void GetWindowSize( int& nWidth, int& nHeight ) const;
 
 	// Methods exposed to the rest of shader api; implemented by CShaderDeviceDx8 / CShaderAPIDx8
 	bool InitDevice( void *hWnd, int nAdapter, const ShaderDeviceInfo_t& mode );

@@ -20,7 +20,6 @@ import ks.math.transform;
 import ks.math.vector;
 import ks.math.vector4d;
 import ks.platform;
-import ks.simd;
 import ks.tier1.convar;
 import ks.tier1.functors;
 import ks.tier1.iconvar;
@@ -29,6 +28,7 @@ import ks.tier1.strtools;
 import ks.vstdlib.callqueue;
 import ks.vstdlib.jobthread;
 #include "materialsystem/imesh.h"
+#include "modelloader.h"
 #include "materialsystem/imaterial.h"
 #include "materialsystem/imaterialsystemhardwareconfig.h"
 #include "materialsystem/materialsystem_config.h"
@@ -53,7 +53,9 @@ import ks.vstdlib.jobthread;
 #include "lightcache.h"
 #include "cl_main.h"
 #include "materialsystem/imaterial.h"
+#include "idispinfo.h"
 import std;
+import std.compat;
 
 //-----------------------------------------------------------------------------
 // globals

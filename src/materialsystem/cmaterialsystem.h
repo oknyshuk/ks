@@ -10,7 +10,6 @@ import ks.core.types;
 import ks.core.wchartypes;
 import ks.math.vector4d;
 import ks.platform;
-import ks.simd;
 import ks.tier1.convar;
 import ks.tier1.iappsystem;
 import ks.tier1.iconvar;
@@ -32,7 +31,7 @@ import std;
 #include "cmatlightmaps.h"
 #include "cmatpaintmaps.h"
 #include "cmatrendercontext.h"
-#include "cmatqueuedrendercontext.h"
+#include "cmatrendercontext.h"
 #include "materialsystem_global.h"
 #include "custom_material.h"
 #include "composite_texture.h"
@@ -68,9 +67,13 @@ struct AsyncTextureLoad_t
 // The material system implementation
 //-----------------------------------------------------------------------------
 
-class CMaterialSystem
+class CMaterialSystem final : public IMaterialSystem
 {
 public:
+	using IMaterialSystem::ReloadTextures;
+	using IMaterialSystem::ReloadMaterials;
+	using IMaterialSystem::DebugPrintUsedMaterials;
+	using IMaterialSystem::DebugPrintUsedTextures;
 
 	CMaterialSystem();
 	~CMaterialSystem();
@@ -82,33 +85,16 @@ public:
 	//
 	// App system
 	//
-	bool							Connect( CreateInterfaceFn factory );
-	void							Disconnect();
-	void *							QueryInterface( const char *pInterfaceName );
-	InitReturnVal_t					Init();
-	void							Shutdown();
-	const AppSystemInfo_t *			GetDependencies( ) { return nullptr; }
-	AppSystemTier_t					GetTier() { return APP_SYSTEM_TIER2; }
-	void Reconnect( CreateInterfaceFn factory, const char *pInterfaceName )	{ ReconnectInterface( factory, pInterfaceName ); }
 
-	CreateInterfaceFn						Init( const char* pShaderDLL,
-													IMaterialProxyFactory* pMaterialProxyFactory,
-													CreateInterfaceFn fileSystemFactory,
-													CreateInterfaceFn cvarFactory );
 
 	// Call this to set an explicit shader version to use 
 	// Must be called before Init().
-	void									SetShaderAPI( const char *pShaderAPIDLL );
 
 	// Must be called before Init(), if you're going to call it at all...
-	void									SetAdapter( int nAdapter, int nFlags );
 
-	void									ModInit();
-	void									ModShutdown();
 
 private:
 	// Method to get at interfaces supported by the SHADDERAPI
-	void *									QueryShaderAPI( const char *pInterfaceName );
 
 	// Initializes the color correction terms
 	void									InitColorCorrection();
@@ -120,12 +106,6 @@ private:
 	void									ThreadAcquire( void );	// Tell QMS to acquire GL
 
 public:
-	void							SetThreadMode( MaterialThreadMode_t nextThreadMode, int nServiceThread );
-	MaterialThreadMode_t			GetThreadMode(); // current thread mode
-	bool							IsRenderThreadSafe( );
-	bool							AllowThreading( bool bAllow, int nServiceThread );
-	void							ExecuteQueued();
-	void                            OnDebugEvent( const char * pEvent = "" );
 
 	//---------------------------------------------------------
 	// Component accessors
@@ -136,15 +116,13 @@ public:
 	const CMatPaintmaps *							GetPaintmaps( void ) const	{ return &m_Paintmaps; }
 	CMatPaintmaps *							GetPaintmaps( void ) { return &m_Paintmaps; }
 
-	IMatRenderContext *						GetRenderContext();
 
-	const IMatRenderContextInternal *		GetRenderContextInternal() const	{ IMatRenderContextInternal *pRenderContext = m_pRenderContext; return ( pRenderContext ) ? pRenderContext : &m_HardwareRenderContext; }
-	IMatRenderContextInternal *				GetRenderContextInternal()			{ IMatRenderContextInternal *pRenderContext = m_pRenderContext; return ( pRenderContext ) ? pRenderContext : &m_HardwareRenderContext; }
+	const IMatRenderContext *		GetRenderContextInternal() const	{ IMatRenderContext *pRenderContext = m_pRenderContext; return ( pRenderContext ) ? pRenderContext : &m_HardwareRenderContext; }
+	IMatRenderContext *				GetRenderContextInternal()			{ IMatRenderContext *pRenderContext = m_pRenderContext; return ( pRenderContext ) ? pRenderContext : &m_HardwareRenderContext; }
 
 	const CMaterialDict *					GetMaterialDict() const		{ return &m_MaterialDict; }
 	CMaterialDict *							GetMaterialDict()			{ return &m_MaterialDict; }
 
-	void							ReloadFilesInList( IFileList *pFilesToReload );
 
 public:
 	//---------------------------------------------------------
@@ -152,19 +130,11 @@ public:
 	//---------------------------------------------------------
 
 	// IMaterialSystem
-	IMaterialSystemHardwareConfig *	GetHardwareConfig( const char *pVersion, int *returnCode );
 
 	// Get the current config for this video card (as last set by control panel or the default if not)
-	bool							UpdateConfig( bool forceUpdate );
-	bool							OverrideConfig( const MaterialSystem_Config_t &config, bool bForceUpdate );
-	const MaterialSystem_Config_t &			GetCurrentConfigForVideoCard() const;
 
 	// Gets *recommended* configuration information associated with the display card and dxsupport.
-	bool							GetRecommendedVideoConfig( KeyValues *pKeyValues );
-	bool							GetRecommendedConfigurationInfo( int nDXLevel, KeyValues * pKeyValues );
 
-	// IShaderUtil
-	MaterialSystem_Config_t &				GetConfig();
 
 private:
 	//---------------------------------
@@ -180,25 +150,13 @@ public:
 	// -----------------------------------------------------------
 	// Device methods
 	// -----------------------------------------------------------
-	int										GetDisplayAdapterCount() const;
-	int										GetCurrentAdapter() const;
-	void									GetDisplayAdapterInfo( int adapter, MaterialAdapterInfo_t& info ) const;
-	int										GetModeCount( int adapter ) const;
-	void									GetModeInfo( int adapter, int mode, MaterialVideoMode_t& info ) const;
-	void									AddModeChangeCallBack( ModeChangeCallbackFunc_t func );
-	void									RemoveModeChangeCallBack( ModeChangeCallbackFunc_t func );
 
 	// Returns the mode info for the current display device
-	void									GetDisplayMode( MaterialVideoMode_t& info ) const;
-	bool									SetMode( void* hwnd, const MaterialSystem_Config_t &config );
 
 	// Reports support for a given MSAA mode
-	bool									SupportsMSAAMode( int nMSAAMode );
 
 	// Reports support for a given CSAA mode
-	bool									SupportsCSAAMode( int nNumSamples, int nQualityLevel );
 
-	bool				                    SupportsHDRMode( HDRType_t nHDRModede );
 
 	bool									UsesSRGBCorrectBlending() const;
 
@@ -207,14 +165,9 @@ public:
 
 	void									FlipCulling( bool bFlipCulling );
 
-	const MaterialSystemHardwareIdentifier_t &GetVideoCardIdentifier() const;
 
 	// Use this to spew information about the 3D layer 
-	void									SpewDriverInfo() const;
 
-	void GetBackBufferDimensions( int & a1, int & a2 )	const { (g_pShaderDevice)->GetBackBufferDimensions( a1, a2 ); };
-	ImageFormat GetBackBufferFormat()	const { return (g_pShaderDevice)->GetBackBufferFormat(); };
-	const AspectRatioInfo_t & GetAspectRatioInfo()	const { return (g_pShaderAPI)->GetAspectRatioInfo(); };
 
 
 	void PushDeformation( DeformationBase_t const * a1 )	{ (g_pShaderAPI)->PushDeformation( a1 ); };
@@ -227,121 +180,72 @@ public:
 	// Window methods
 	// -----------------------------------------------------------
 	// Creates/ destroys a child window
-	bool									AddView( void* hwnd );
-	void									RemoveView( void* hwnd );
 
 	// Sets the view
-	void									SetView( void* hwnd );
 
 	// -----------------------------------------------------------
 	// Control flow
 	// -----------------------------------------------------------
-	void									BeginFrame( float frameTime );
-	void									EndFrame();
-	bool							IsInFrame( ) const;
-	void									Flush( bool flushHardware = false );
-	void									SwapBuffers();
-	uint32									GetCurrentFrameCount();
 
 	// Flushes managed textures from the texture cacher
-	void									EvictManagedResources();
 
-	void									ReleaseResources();
-	void									ReacquireResources();
 
 	// Recomputes a state snapshot
 	void									RecomputeAllStateSnapshots();
 
-	void									NoteAnisotropicLevel( int currentLevel );
 
 	// -----------------------------------------------------------
 	// Device loss/restore
 	// -----------------------------------------------------------
 	// Installs a function to be called when we need to release vertex buffers
-	void									AddReleaseFunc( MaterialBufferReleaseFunc_t func );
-	void									RemoveReleaseFunc( MaterialBufferReleaseFunc_t func );
 
 	// Installs a function to be called when we need to restore vertex buffers
-	void									AddRestoreFunc( MaterialBufferRestoreFunc_t func );
-	void									RemoveRestoreFunc( MaterialBufferRestoreFunc_t func );
 
 	// Called by the shader API when it's just about to lose video memory
-	void									ReleaseShaderObjects( int nChangeFlags );
-	void									RestoreShaderObjects( CreateInterfaceFn shaderFactory, int nChangeFlags = 0 );
 
 	// Installs a function to be called when we need to delete objects at the end of the render frame
-	void							AddEndFrameCleanupFunc( EndFrameCleanupFunc_t func );
-	void							RemoveEndFrameCleanupFunc( EndFrameCleanupFunc_t func );
 
 	// Gets called when the level is shuts down, will call the registered callback
-	void							OnLevelShutdown();
 	// Installs a function to be called when the level is shuts down
-	bool							AddOnLevelShutdownFunc( OnLevelShutdownFunc_t func, void * pUserData );
-	bool							RemoveOnLevelShutdownFunc( OnLevelShutdownFunc_t func, void * pUserData );
 
 	// Installs a function to be called when we need to perform operation before next rendering context is started
-	void							AddEndFramePriorToNextContextFunc( EndFramePriorToNextContextFunc_t func );
-	void							RemoveEndFramePriorToNextContextFunc( EndFramePriorToNextContextFunc_t func );
 
-	void							OnLevelLoadingComplete();
 
 	// Release temporary HW memory...
-	void									ResetTempHWMemory( bool bExitingLevel = false );
 
 	// For dealing with device lost in cases where SwapBuffers isn't called all the time (Hammer)
-	void									HandleDeviceLost();
 
 
 	// -----------------------------------------------------------
 	// Shaders
 	// -----------------------------------------------------------
-	int										ShaderCount() const;
-	int										GetShaders( int nFirstShader, int nCount, IShader **ppShaderList ) const;
-	int										ShaderFlagCount() const;
-	const char *							ShaderFlagName( int nIndex ) const;
-	void									GetShaderFallback( const char *pShaderName, char *pFallbackShader, int nFallbackLength );
 
 	// -----------------------------------------------------------
 	// Material proxies
 	// -----------------------------------------------------------
-	IMaterialProxyFactory*					GetMaterialProxyFactory();
-	void									SetMaterialProxyFactory( IMaterialProxyFactory* pFactory );
 
 
 	// -----------------------------------------------------------
 	// Refresh the spinner on load screens
 	// -----------------------------------------------------------
-	void									RefreshFrontBufferNonInteractive();
-	uint32 GetFrameTimestamps( ApplicationPerformanceCountersInfo_t &apci, ApplicationInstantCountersInfo_t & aici );
 
-	bool									CanDownloadTextures() const;
 
 	// -----------------------------------------------------------
 	// Editor mode
 	// -----------------------------------------------------------
-	bool									InEditorMode() const;
 
 	// Used to enable editor materials. Must be called before Init.
-	void									EnableEditorMaterials();
-	void EnableGBuffers( void );
 
 
 	// Can we use editor materials?
-	bool                        CanUseEditorMaterials( void ) const;
 
-	int                         GetConfigurationFlags( void ) const;
 
 
 	//---------------------------------------------------------
 	// Image formats
 	//---------------------------------------------------------
-	ImageFormatInfo_t const&				ImageFormatInfo( ImageFormat fmt) const;
 	
-	int										GetMemRequired( int width, int height, int depth, ImageFormat format, bool mipmap );
 
-	bool									ConvertImageFormat( unsigned char *src, enum ImageFormat srcImageFormat,
-																unsigned char *dst, enum ImageFormat dstImageFormat, 
-																int width, int height, int srcStride = 0, int dstStride = 0 );
 
 
 	//---------------------------------------------------------
@@ -351,11 +255,7 @@ public:
 	void									CleanUpDebugMaterials();
 	void									CleanUpErrorMaterial();
 
-	void									DebugPrintUsedMaterials( const char *pSearchSubString, bool bVerbose );
-	void									DebugPrintUsedTextures();
 
-	void									ToggleSuppressMaterial( const char* pMaterialName );
-	void									ToggleDebugMaterial( const char* pMaterialName );
 
 
 	//---------------------------------------------------------
@@ -363,9 +263,7 @@ public:
 	//---------------------------------------------------------
 
 	//returns whether fast clipping is being used or not - needed to be exposed for better per-object clip behavior
-	bool									UsingFastClipping();
 
-	int										StencilBufferBits();
 
 
 	//---------------------------------------------------------
@@ -374,10 +272,10 @@ public:
 	void									AllocateStandardTextures();
 	void									ReleaseStandardTextures();
 
-	IMaterialInternal *						GetDrawFlatMaterial()									{ return m_pDrawFlatMaterial; }
-	IMaterialInternal *						GetBufferClearObeyStencil( int i )						{ return m_pBufferClearObeyStencil[i]; }
-	IMaterialInternal *						GetReloadZcullMaterial()								{ return m_pReloadZcullMaterial; }
-	IMaterialInternal *						GetRenderTargetBlitMaterial()							{ return m_pRenderTargetBlitMaterial; }
+	IMaterial *						GetDrawFlatMaterial()									{ return m_pDrawFlatMaterial; }
+	IMaterial *						GetBufferClearObeyStencil( int i )						{ return m_pBufferClearObeyStencil[i]; }
+	IMaterial *						GetReloadZcullMaterial()								{ return m_pReloadZcullMaterial; }
+	IMaterial *						GetRenderTargetBlitMaterial()							{ return m_pRenderTargetBlitMaterial; }
 
 	ShaderAPITextureHandle_t				GetFullbrightLightmapTextureHandle() const				{ return m_FullbrightLightmapTextureHandle; }
 	ShaderAPITextureHandle_t				GetFullbrightBumpedLightmapTextureHandle() const		{ return m_FullbrightBumpedLightmapTextureHandle; }
@@ -395,173 +293,57 @@ public:
 	//---------------------------------------------------------
 	// Material and texture management
 	//---------------------------------------------------------
-	void									UncacheAllMaterials();
-	void									UncacheUnusedMaterials( bool bRecomputeStateSnapshots );
-	void									CacheUsedMaterials();
-	void									ReloadTextures();
-	void									ReloadMaterials( const char *pSubString = nullptr );
 
 	// Create new materials
-	IMaterial *								CreateMaterial( const char *pMaterialName, KeyValues *pVMTKeyValues );
-	IMaterial *								FindMaterial( const char *materialName, const char *pTextureGroupName, bool complain = true, const char *pComplainPrefix = nullptr );
-	IMaterial *						FindProceduralMaterial( const char *pMaterialName, const char *pTextureGroupName, KeyValues *pVMTKeyValues = nullptr );
-	const char *							GetForcedTextureLoadPathID() { return m_pForcedTextureLoadPathID; }
 
-	bool									LoadKeyValuesFromVMTFile( KeyValues &vmtKeyValues, const char *pMaterialName, bool bUsesUNCFilename  );
 
 	//---------------------------------
 
-	MaterialHandle_t FirstMaterial()	const { return (&m_MaterialDict)->FirstMaterial(); };
-	MaterialHandle_t NextMaterial( MaterialHandle_t a1 )	const { return (&m_MaterialDict)->NextMaterial( a1 ); };
-	MaterialHandle_t InvalidMaterial()	const { return (&m_MaterialDict)->InvalidMaterial(); };
-	IMaterial * GetMaterial( MaterialHandle_t a1 )	const { return (&m_MaterialDict)->GetMaterial( a1 ); };
-	IMaterialInternal * GetMaterialInternal( MaterialHandle_t a1 )	const { return (&m_MaterialDict)->GetMaterialInternal( a1 ); };
-	int GetNumMaterials()	const { return (&m_MaterialDict)->GetNumMaterials(); };
-	void AddMaterialToMaterialList( IMaterialInternal * a1 )	{ (&m_MaterialDict)->AddMaterialToMaterialList( a1 ); };
-	void RemoveMaterial( IMaterialInternal * a1 )	{ (&m_MaterialDict)->RemoveMaterial( a1 ); };
-	void RemoveMaterialSubRect( IMaterialInternal * a1 )	{ (&m_MaterialDict)->RemoveMaterialSubRect( a1 ); };
+	IMaterial * GetMaterialInternal( MaterialHandle_t a1 )	const { return (&m_MaterialDict)->GetMaterialInternal( a1 ); };
 
 	//---------------------------------
 
-	ITexture *								FindTexture( const char* pTextureName, const char *pTextureGroupName, bool complain = true, int nAdditionalCreationFlags = 0  );
 
-	bool									IsTextureLoaded( const char* pTextureName ) const;
-	bool									GetTextureInformation( char const *szTextureName, MaterialTextureInfo_t &info ) const;
 
-	void									AddTextureAlias( const char *pAlias, const char *pRealName );
-	void									RemoveTextureAlias( const char *pAlias );
 
-	void									SetExcludedTextures( const char *pScriptName, bool bUsingWeaponModelCache );
-	void									UpdateExcludedTextures( void );
-	void									ClearForceExcludes( void );
 
 	// Creates a procedural texture
-	ITexture *								CreateProceduralTexture( const char	*pTextureName, 
-																		const char			*pTextureGroupName, 
-																		int					w, 
-																		int					h, 
-																		ImageFormat			fmt, 
-																		int					nFlags );
 
-   	ICustomMaterialManager			*GetCustomMaterialManager();
-	ICompositeTextureGenerator		*GetCompositeTextureGenerator();
 
 
 	//
 	// Render targets
 	//
-	void									BeginRenderTargetAllocation();
-	void									EndRenderTargetAllocation();	// Simulate an Alt-Tab in here, which causes a release/restore of all resources
 
-	void FinishRenderTargetAllocation( void );
 	
-	void ReEnableRenderTargetAllocation_IRealizeIfICallThisAllTexturesWillBeUnloadedAndLoadTimeWillSufferHorribly( void );
 
 
 	// Creates a texture for use as a render target
-	ITexture *								CreateRenderTargetTexture( int w, 
-																		int h, 
-																		RenderTargetSizeMode_t sizeMode,	// Controls how size is generated (and regenerated on video mode change).
-																		ImageFormat	format,
-																		MaterialRenderTargetDepth_t depth = MATERIAL_RT_DEPTH_SHARED );
 
-	ITexture *								CreateNamedRenderTargetTextureEx(  const char *pRTName,				// Pass in NULL here for an unnamed render target.
-																				int w, 
-																				int h, 
-																				RenderTargetSizeMode_t sizeMode,	// Controls how size is generated (and regenerated on video mode change).
-																				ImageFormat format, 
-																				MaterialRenderTargetDepth_t depth = MATERIAL_RT_DEPTH_SHARED, 
-																				unsigned int textureFlags = TEXTUREFLAGS_CLAMPS | TEXTUREFLAGS_CLAMPT,
-																				unsigned int renderTargetFlags = 0 );
 
-	ITexture *								CreateNamedRenderTargetTexture( const char *pRTName, 
-																			int w, 
-																			int h, 
-																			RenderTargetSizeMode_t sizeMode,	// Controls how size is generated (and regenerated on video mode change).
-																			ImageFormat format, 
-																			MaterialRenderTargetDepth_t depth = MATERIAL_RT_DEPTH_SHARED, 
-																			bool bClampTexCoords = true, 
-																			bool bAutoMipMap = false );
 
-	ITexture *								CreateNamedRenderTargetTextureEx2( const char *pRTName,				// Pass in NULL here for an unnamed render target.
-																				int w, 
-																				int h, 
-																				RenderTargetSizeMode_t sizeMode,	// Controls how size is generated (and regenerated on video mode change).
-																				ImageFormat format, 
-																				MaterialRenderTargetDepth_t depth = MATERIAL_RT_DEPTH_SHARED, 
-																				unsigned int textureFlags = TEXTUREFLAGS_CLAMPS | TEXTUREFLAGS_CLAMPT,
-																				unsigned int renderTargetFlags = 0 );
 
-	ITexture *								CreateNamedMultiRenderTargetTexture( const char *pRTName,				// Pass in NULL here for an unnamed render target.
-																					int w, 
-																					int h, 
-																					RenderTargetSizeMode_t sizeMode,	// Controls how size is generated (and regenerated on video mode change).
-																					ImageFormat format, 
-																					MaterialRenderTargetDepth_t depth = MATERIAL_RT_DEPTH_SHARED, 
-																					unsigned int textureFlags = TEXTUREFLAGS_CLAMPS | TEXTUREFLAGS_CLAMPT,
-																					unsigned int renderTargetFlags = 0 );
 
 
 	// -----------------------------------------------------------
 	
-	bool									OnDrawMesh( IMesh *pMesh, int firstIndex, int numIndices );
-	bool									OnDrawMesh( IMesh *pMesh, CPrimList *pLists, int nLists );
-	bool									OnDrawMeshModulated( IMesh *pMesh, const Vector4D &diffuseModulation, int firstIndex, int numIndices );
-	bool OnSetFlexMesh( IMesh * a1, IMesh * a2, int a3 )	{ return (GetRenderContextInternal())->OnSetFlexMesh( a1, a2, a3 ); };
-	bool OnSetColorMesh( IMesh * a1, IMesh * a2, int a3 )	{ return (GetRenderContextInternal())->OnSetColorMesh( a1, a2, a3 ); };
-	bool OnSetPrimitiveType( IMesh * a1, MaterialPrimitiveType_t a2 )	{ return (GetRenderContextInternal())->OnSetPrimitiveType( a1, a2 ); };
-	void SyncMatrices()	{ (GetRenderContextInternal())->SyncMatrices(); };
-	void SyncMatrix( MaterialMatrixMode_t a1 )	{ (GetRenderContextInternal())->SyncMatrix( a1 ); };
-	void									OnThreadEvent( uint32 threadEvent );
-	ShaderAPITextureHandle_t GetLightmapTexture( ShaderAPITextureHandle_t a1 )	{ return (GetRenderContextInternal())->GetLightmapTexture( a1 ); };
-	ShaderAPITextureHandle_t GetPaintmapTexture( ShaderAPITextureHandle_t a1 )	{ return (GetRenderContextInternal())->GetPaintmapTexture( a1 ); };
 
 
 	// -----------------------------------------------------------
 	// Lightmaps delegates
 	// -----------------------------------------------------------
-	void BeginLightmapAllocation()	{ (&m_Lightmaps)->BeginLightmapAllocation(); };
 
-	void EndLightmapAllocation()
-	{
-		GetLightmaps()->EndLightmapAllocation();
-		AllocateStandardTextures();
-	}
 
-	void CleanupLightmaps()
-	{
-		GetLightmaps()->CleanupLightmaps();
-	}
 
-	int AllocateLightmap( int a1, int a2, LightmapOffset_t a3, IMaterial * a4 )	{ return (&m_Lightmaps)->AllocateLightmap( a1, a2, a3, a4 ); };
-	int AllocateWhiteLightmap( IMaterial * a1 )	{ return (&m_Lightmaps)->AllocateWhiteLightmap( a1 ); };
-	int AllocateDynamicLightmap( LightmapOffset_t a1, int * a2, int a3 )	{ return (&m_Lightmaps)->AllocateDynamicLightmap( a1, a2, a3 ); };
-	void									UpdateLightmap( int, LightmapOffset_t, LightmapOffset_t, float *, float *, float *, float * );
-	int GetNumSortIDs()	{ return (&m_Lightmaps)->GetNumSortIDs(); };
-	void GetSortInfo( MaterialSystem_SortInfo_t * a1 )	{ (&m_Lightmaps)->GetSortInfo( a1 ); };
-	void GetLightmapPageSize( int a1, int * a2, int * a3 )	const { (&m_Lightmaps)->GetLightmapPageSize( a1, a2, a3 ); };
-	void ResetMaterialLightmapPageInfo()	{ (&m_Lightmaps)->ResetMaterialLightmapPageInfo(); };
-	int GetNumLightmapPages()	const { return (&m_Lightmaps)->GetNumLightmapPages(); };
-	int GetLightmapWidth( int a1 )	const { return (&m_Lightmaps)->GetLightmapWidth( a1 ); };
-	int GetLightmapHeight( int a1 )	const { return (&m_Lightmaps)->GetLightmapHeight( a1 ); };
-	void BeginUpdateLightmaps()	{ (&m_Lightmaps)->BeginUpdateLightmaps(); };
-	void EndUpdateLightmaps()	{ (&m_Lightmaps)->EndUpdateLightmaps(); };
 
 
 	// -----------------------------------------------------------
 	// Paint map delegates
 	// -----------------------------------------------------------
-	void RegisterPaintmapDataManager( IPaintmapDataManager * a1 )	{ return (&m_Paintmaps)->RegisterPaintmapDataManager( a1 ); };
-	void BeginUpdatePaintmaps()	{ (&m_Paintmaps)->BeginUpdatePaintmaps(); };
-	void EndUpdatePaintmaps()	{ (&m_Paintmaps)->EndUpdatePaintmaps(); };
-	void UpdatePaintmap( int paintmap, BYTE* pPaintData, int numRects, Rect_t* pRects );
 
 	// -----------------------------------------------------------
 	// Stereo
 	// -----------------------------------------------------------
-	bool IsStereoSupported();
-	bool IsStereoActiveThisFrame() const;
-	void NVStereoUpdate();
 
 	bool m_bStereoBoolsInitialized;
 	bool m_bIsStereoSupported;
@@ -572,47 +354,17 @@ public:
 	// -----------------------------------------------------------
 
 	// IMaterialSystem
-	void ClearBuffers( bool a1, bool a2, bool a3 )	{ (GetRenderContextInternal())->ClearBuffers( a1, a2, a3 ); };
 
-	// IMaterialSystemInternal
-	IMaterial * GetCurrentMaterial()	{ return (GetRenderContextInternal())->GetCurrentMaterial(); };
-	int GetLightmapPage()	{ return (GetRenderContextInternal())->GetLightmapPage(); };
-	ITexture * GetLocalCubemap()	{ return (GetRenderContextInternal())->GetLocalCubemap(); };
-	void ForceDepthFuncEquals( bool a1 )	{ (GetRenderContextInternal())->ForceDepthFuncEquals( a1 ); };
-	MaterialHeightClipMode_t GetHeightClipMode()	{ return (GetRenderContextInternal())->GetHeightClipMode(); };
-	bool InFlashlightMode()	const { return (GetRenderContextInternal())->InFlashlightMode(); };
-	bool IsRenderingPaint()	const { return (GetRenderContextInternal())->IsRenderingPaint(); };
-	bool IsCascadedShadowMapping()	const { return (GetRenderContextInternal())->IsCascadedShadowMapping(); };
 
-	// IShaderUtil
-	void BindStandardTexture( Sampler_t a1, TextureBindFlags_t a2, StandardTextureId_t a3 )	{ (&m_HardwareRenderContext)->BindStandardTexture( a1, a2, a3 ); };
 
-	ShaderAPITextureHandle_t GetStandardTexture( StandardTextureId_t a1 )	{ return (&m_HardwareRenderContext)->GetStandardTexture( a1 ); };
 
-	void BindStandardVertexTexture( VertexTextureSampler_t a1, StandardTextureId_t a2 )	{ (&m_HardwareRenderContext)->BindStandardVertexTexture( a1, a2 ); };
-	void GetLightmapDimensions( int * a1, int * a2 )	{ (&m_HardwareRenderContext)->GetLightmapDimensions( a1, a2 ); };
-	void GetStandardTextureDimensions( int * a1, int * a2, StandardTextureId_t a3 )	{ (&m_HardwareRenderContext)->GetStandardTextureDimensions( a1, a2, a3 ); };
-	float GetSubDHeight()	{ return (&m_HardwareRenderContext)->GetSubDHeight(); };
 
 	MorphFormat_t GetBoundMorphFormat()	{ return (&m_HardwareRenderContext)->GetBoundMorphFormat(); };
-	ITexture * GetRenderTargetEx( int a1 )	{ return (&m_HardwareRenderContext)->GetRenderTargetEx( a1 ); };
-	void DrawClearBufferQuad( unsigned char a1, unsigned char a2, unsigned char a3, unsigned char a4, bool a5, bool a6, bool a7 )	{ (&m_HardwareRenderContext)->DrawClearBufferQuad( a1, a2, a3, a4, a5, a6, a7 ); };
-	int MaxHWMorphBatchCount()	const { return (g_pMorphMgr)->MaxHWMorphBatchCount(); };
-	void GetCurrentColorCorrection( ShaderColorCorrectionInfo_t* a1 )	{ (g_pColorCorrectionSystem)->GetCurrentColorCorrection( a1 ); };
-	ShaderAPITextureHandle_t			GetShaderAPITextureBindHandle( ITexture *pTexture, int nFrameVar, int nTextureChannel = 0 );
 
-	void SpinPresent( uint nFrames );
 
-	MaterialLock_t							Lock();
-	void									Unlock( MaterialLock_t );
-	CMatCallQueue *							GetRenderCallQueue();
-	uint									GetRenderThreadId() const { return m_nRenderThreadID; }
-	void									UnbindMaterial( IMaterial *pMaterial );
 
-	void							CompactMemory();
 
 	// Get stats on GPU memory usage
-	void							GetGPUMemoryStats( GPUMemoryStats &stats );
 
 	bool									IsLevelLoadingComplete() const;
 
@@ -636,12 +388,12 @@ private:
 	CConCommandMemberAccessor< CMaterialSystem > m_DebugPrintAspectRatioInfo_register{ this, "mat_showaspectratioinfo", &CMaterialSystem::DebugPrintAspectRatioInfo, "Spew info about the hardware aspect ratio", FCVAR_DEVELOPMENTONLY };
 
 
-	friend class IShaderUtil;
+	friend class IMaterialSystem;
 	friend void* InstantiateMaterialSystemV76Interface();
 	friend CMaterialSystem *CMatLightmaps::GetMaterialSystem() const;
 	friend CMaterialSystem *CMatPaintmaps::GetMaterialSystem() const;
 
-	void ThreadExecuteQueuedContext( CMatQueuedRenderContext *pContext );
+	void ThreadExecuteQueuedContext( IMatRenderContext *pContext );
 
 	IThreadPool * CreateMatQueueThreadPool();
 	void DestroyMatQueueThreadPool();
@@ -657,10 +409,10 @@ private:
 	CMatPaintmaps							m_Paintmaps;
 
 
-	static thread_local IMatRenderContextInternal * m_pRenderContext;
-	CMatRenderContext						m_HardwareRenderContext;
+	static thread_local IMatRenderContext * m_pRenderContext;
+	IMatRenderContext						m_HardwareRenderContext;
 
-	CMatQueuedRenderContext					m_QueuedRenderContexts[2];
+	IMatRenderContext						m_QueuedRenderContexts[2] = { IMatRenderContext( true ), IMatRenderContext( true ) };
 	int										m_iCurQueuedContext;
 
 	MaterialThreadMode_t					m_ThreadMode;
@@ -670,7 +422,6 @@ private:
 	//---------------------------------
 
 	char *									m_pShaderDLL;
-	CreateInterfaceFn						m_ShaderAPIFactory;
 
 	int										m_nAdapter;
 	int										m_nAdapterFlags;
@@ -756,11 +507,11 @@ private:
 		BUFFER_CLEAR_TYPE_COUNT
 	};
 
-    IMaterialInternal *						m_pBufferClearObeyStencil[BUFFER_CLEAR_TYPE_COUNT];
-	IMaterialInternal *						m_pReloadZcullMaterial;
-	IMaterialInternal *						m_pDrawFlatMaterial;
-	IMaterialInternal *						m_pRenderTargetBlitMaterial;
-	IMaterialInternal *						m_pBIKPreloadMaterial; // PORTAL2 - a dummy material which is used to ensure that the (~2 KB) bink shaders are always loaded
+    IMaterial *						m_pBufferClearObeyStencil[BUFFER_CLEAR_TYPE_COUNT];
+	IMaterial *						m_pReloadZcullMaterial;
+	IMaterial *						m_pDrawFlatMaterial;
+	IMaterial *						m_pRenderTargetBlitMaterial;
+	IMaterial *						m_pBIKPreloadMaterial; // PORTAL2 - a dummy material which is used to ensure that the (~2 KB) bink shaders are always loaded
 
 	//---------------------------------
 

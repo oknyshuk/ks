@@ -6,7 +6,6 @@ export module ks.tier1.bidirectional_set;
 import std;
 import ks.core.dbg;
 import ks.platform;
-import ks.simd;
 
 export extern "C++" {
 

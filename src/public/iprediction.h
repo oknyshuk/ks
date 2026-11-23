@@ -5,7 +5,6 @@
 import ks.math.compressed_vector;
 import ks.math.vector;
 import ks.platform;
-import ks.simd;
 import std;
 
 //-----------------------------------------------------------------------------
@@ -14,36 +13,37 @@ import std;
 class IPrediction
 {
 public:
-	virtual			~IPrediction( void ) {};
+	;
 
-	virtual void	Init( void ) = 0;
-	virtual void	Shutdown( void ) = 0;
+	[[gnu::weak]] void	Init( void ); 
+	[[gnu::weak]] void	Shutdown( void ); 
 
 	// Run prediction
-	virtual void	Update
+	[[gnu::weak]] void	Update
 					( 
 						int startframe,				// World update ( un-modded ) most recently received
 						bool validframe,			// Is frame data valid
 						int incoming_acknowledged,	// Last command acknowledged to have been run by server (un-modded)
 						int outgoing_command		// Last command (most recent) sent to server (un-modded)
-					) = 0;
+					); 
 
 	// We are about to get a network update from the server.  We know the update #, so we can pull any
 	//  data purely predicted on the client side and transfer it to the new from data state.
-	virtual void	PreEntityPacketReceived( int commands_acknowledged, int current_world_update_packet, int server_ticks_elapsed ) = 0;
-	virtual void	PostEntityPacketReceived( void ) = 0;
-	virtual void	PostNetworkDataReceived( int commands_acknowledged ) = 0;
+	[[gnu::weak]] void	PreEntityPacketReceived( int commands_acknowledged, int current_world_update_packet, int server_ticks_elapsed ); 
+	[[gnu::weak]] void	PostEntityPacketReceived( void ); 
+	[[gnu::weak]] void	PostNetworkDataReceived( int commands_acknowledged ); 
 
-	virtual void	OnReceivedUncompressedPacket( void ) = 0;
+	[[gnu::weak]] void	OnReceivedUncompressedPacket( void ); 
 
 	// The engine needs to be able to access a few predicted values
-	virtual void	GetViewOrigin( Vector& org ) = 0;
-	virtual void	SetViewOrigin( Vector& org ) = 0;
-	virtual void	GetViewAngles( QAngle& ang ) = 0;
-	virtual void	SetViewAngles( QAngle& ang ) = 0;
-	virtual void	GetLocalViewAngles( QAngle& ang ) = 0;
-	virtual void	SetLocalViewAngles( QAngle& ang ) = 0;
+	[[gnu::weak]] void	GetViewOrigin( Vector& org ); 
+	[[gnu::weak]] void	SetViewOrigin( Vector& org ); 
+	[[gnu::weak]] void	GetViewAngles( QAngle& ang ); 
+	[[gnu::weak]] void	SetViewAngles( QAngle& ang ); 
+	[[gnu::weak]] void	GetLocalViewAngles( QAngle& ang ); 
+	[[gnu::weak]] void	SetLocalViewAngles( QAngle& ang ); 
 };
+inline IPrediction PredictionEntry;
 
 extern IPrediction *g_pClientSidePrediction;
 

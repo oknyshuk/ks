@@ -3,7 +3,6 @@
 // Copyright (c) Valve Corporation
 
 module;
-#include <math.h>
 #include "edict.h"
 #include "networkvar.h"
 #include "vphysics_interface.h"
@@ -12,20 +11,41 @@ module;
 #include "filesystem.h"
 #include "localize/ilocalize.h"
 module ks.client;
+import :cstrike15.cs_ammodef;
+import :gamesystem_kinds;
 
 import std;
+import std.compat;
 import ks.platform;
-import ks.simd;
 import ks.tier1.reflect_wirevar;
-import :props;
-import :baseanimatedtextureproxy;
-import :util;
-import :cstrike15.cs_player;
-import :particlemgr;
+import :animating;
+import :brush;
+import :clientmode;
+import :combat_character;
+import :core_types;
+import :cstrike15.gamerules;
+import :cstrike15.hud;
+import :cstrike15.player;
+import :cstrike15.stats;
+import :cstrike15.weapons;
+import :effects;
+import :entity;
+import :entity_core;
+import :entity_handle;
+import :entity_list;
+import :env_lighting;
+import :flex;
+import :game_system;
+import :gamerules;
+import :hud_core;
+import :particles;
+import :player;
+import :reflect_fields;
+import :render;
+import :shared_defs;
+import :vscript_glue;
+import :weapon_info;
 import :precache;
-import :sharedvar;
-import :baseentity;
-import :iinput;
 import ks.core.basetypes;
 import ks.core.dbg;
 import ks.game.in_buttons;
@@ -38,7 +58,6 @@ import ks.tier1.convar;
 import ks.tier1.iconvar;
 import ks.tier1.createinterface;
 import ks.tier1.registry;
-import :cstrike15.cs_shareddefs;
 import ks.game.gamemovement;
 import ks.game.shareddefs;
 import :triggers;
@@ -46,7 +65,6 @@ import :achievements_and_stats_interface;
 import :cstrike15.cs_player_shared;
 import :econ.econ_item_schema_minimal;
 import ks.game.mapentities_shared;
-import :noopanimcontroller;
 import ks.core.random;
 import ks.core.types;
 import ks.tier1.interfaces;
@@ -91,7 +109,7 @@ CCSAmmoDef::CCSAmmoDef(void)
 }
 
 //-----------------------------------------------------------------------------
-CCSAmmoDef::~CCSAmmoDef( void )
+CCSAmmoDef::~CCSAmmoDef() noexcept
 {
 }
 
@@ -134,43 +152,6 @@ ConVar sv_jump_impulse( side_registry(), "sv_jump_impulse", "301.993377", FCVAR_
 //			flDelta - 
 // Output : Vector
 //-----------------------------------------------------------------------------
-class CTraceFilterSkipTwoEntitiesAndCheckTeamMask : public CTraceFilterSkipTwoEntities
-{
-public:
-	CTraceFilterSkipTwoEntitiesAndCheckTeamMask( const IHandleEntity *passentity = nullptr, const IHandleEntity *passentity2 = nullptr, int collisionGroup = COLLISION_GROUP_NONE ) :
-		CTraceFilterSkipTwoEntities( passentity, passentity2, collisionGroup )
-	{
-	}
-
-	bool ShouldHitEntity( IHandleEntity *pHandleEntity, int contentsMask )
-	{
-		CBaseEntity *pEntity = EntityFromEntityHandle( pHandleEntity );
-		if ( !pEntity )
-			return false;
-
-		const CBaseEntity *pSelf = EntityFromEntityHandle( GetPassEntity() );
-		if ( !pSelf )
-			return false;
-
-		if ( GetCollisionGroup() == COLLISION_GROUP_PLAYER_MOVEMENT )
-		{
-			if ( pEntity->GetCollisionGroup() == COLLISION_GROUP_PROJECTILE && pSelf->GetTeamNumber() == pEntity->GetTeamNumber() )
-				return false;
-
-			unsigned int myTeamMask = ( pSelf->PhysicsSolidMaskForEntity() & ( CONTENTS_TEAM1 | CONTENTS_TEAM2 ) );
-			unsigned int otherTeamMask = ( pEntity->PhysicsSolidMaskForEntity() & ( CONTENTS_TEAM1 | CONTENTS_TEAM2 ) );
-		
-			// See if we have a team and we're on the same team.
-			// If we are on the same team, then don't collide.
-			if ( myTeamMask != 0x0 && myTeamMask == otherTeamMask  )
-			{
-				return false;
-			}
-		}
-
-		return CTraceFilterSkipTwoEntities::ShouldHitEntity( pHandleEntity, contentsMask );
-	}
-};
 
 // See shareddefs.h
 
@@ -178,7 +159,7 @@ public:
 static CTraceFilterSkipTwoEntitiesAndCheckTeamMask s_TraceFilter[8];
 static int s_nTraceFilterCount = 0;
 
-static ITraceFilter *LockTraceFilter( const CBaseHandle &hPlayer, int collisionGroup )
+static TraceFilterView LockTraceFilter( const CBaseHandle &hPlayer, int collisionGroup )
 {
 	// If this assertion triggers, you forgot to call UnlockTraceFilter
 	contract_assert( s_nTraceFilterCount < (int)std::size( s_TraceFilter ) );
@@ -191,11 +172,10 @@ static ITraceFilter *LockTraceFilter( const CBaseHandle &hPlayer, int collisionG
 	return pFilter;
 }
 
-static void UnlockTraceFilter( ITraceFilter *pFilter )
+static void UnlockTraceFilter()
 {
 	contract_assert( s_nTraceFilterCount > 0 );
 	--s_nTraceFilterCount;
-	contract_assert( &s_TraceFilter[s_nTraceFilterCount] == pFilter );
 }
 ConVar sv_ladder_dampen ( side_registry(), "sv_ladder_dampen", "0.2", FCVAR_REPLICATED, "Amount to dampen perpendicular movement on a ladder", true, 0.0f, true, 1.0f );
 ConVar sv_ladder_angle( side_registry(), "sv_ladder_angle", "-0.707", FCVAR_REPLICATED, "Cos of angle of incidence to ladder perpendicular for applying ladder_dampen", true, -1.0f, true, 1.0f );
@@ -231,6 +211,7 @@ static constexpr GameMovementServices s_MoveServices{
 	  &sv_maxspeed, &sv_maxvelocity, &sv_noclipaccelerate, &sv_noclipspeed, &sv_optimizedmovement,
 	  &sv_rollangle, &sv_rollspeed, &sv_specaccelerate, &sv_specnoclip, &sv_specspeed, &sv_stopspeed,
 	  &view_punch_decay, &developer },
+	MoveHelperSide::Client,
 };
 
 class CCSGameMovement : public CGameMovement
@@ -242,49 +223,49 @@ public:
 
 	CBasePlayer *BasePlayer() const { return static_cast<CBasePlayer *>( player ); }
 
-	virtual void ProcessMovement( CPlayerMoveCore *pPlayer, CMoveData *pMove );
-	virtual bool CanAccelerate();
-	virtual bool CheckJumpButton( void );
-	virtual void PreventBunnyJumping( void );
-	virtual void ReduceTimers( void );
-	virtual void WalkMove( void );
-	virtual void AirMove( void );
-	virtual bool LadderMove( void );
-	virtual void DecayAimPunchAngle( void );
-	virtual void CheckParameters( void );
+	void ProcessMovement( CPlayerMoveCore *pPlayer, CMoveData *pMove );
+	bool CanAccelerate();
+	bool CheckJumpButton( void );
+	void PreventBunnyJumping( void );
+	void ReduceTimers( void );
+	void WalkMove( void );
+	void AirMove( void );
+	bool LadderMove( void );
+	void DecayAimPunchAngle( void );
+	void CheckParameters( void );
 
 	// allow overridden versions to respond to jumping
-	virtual void	OnJump( float fImpulse );
-	virtual void	OnLand( float fVelocity );
+	void	OnJump( float fImpulse );
+	void	OnLand( float fVelocity );
 
 	// Ducking
-	virtual void Duck( void );
-	virtual void FinishUnDuck( void );
-	virtual void FinishDuck( void );
-	virtual bool CanUnduck();
+	void Duck( void );
+	void FinishUnDuck( void );
+	void FinishDuck( void );
+	bool CanUnduck();
 
-	virtual void Accelerate( Vector& wishdir, float wishspeed, float accel);
+	void Accelerate( Vector& wishdir, float wishspeed, float accel);
 
-	virtual bool OnLadder( trace_t &trace );
-	virtual float LadderDistance( void ) const
+	bool OnLadder( trace_t &trace );
+	float LadderDistance( void ) const
 	{
 		if ( BasePlayer()->GetMoveType() == MOVETYPE_LADDER )
 			return 10.0f;
 		return 2.0f;
 	}
 
-	virtual unsigned int LadderMask( void ) const
+	unsigned int LadderMask( void ) const
 	{
 		return MASK_PLAYERSOLID & ( ~CONTENTS_PLAYERCLIP );
 	}
 
-	virtual float ClimbSpeed( void ) const;
-	virtual float LadderLateralMultiplier( void ) const;
+	float ClimbSpeed( void ) const;
+	float LadderLateralMultiplier( void ) const;
 
-protected:
-	virtual void PlayerMove();
+public:
+	void PlayerMove();
 
-	virtual unsigned int PlayerSolidMask( bool brushOnly = false, CPlayerMoveCore *testPlayer = nullptr ) const;	///< returns the solid mask for the given player, so bots can have a more-restrictive set
+	unsigned int PlayerSolidMask( bool brushOnly = false, CPlayerMoveCore *testPlayer = nullptr ) const;	///< returns the solid mask for the given player, so bots can have a more-restrictive set
 
 public:
 	CCSPlayer *m_pCSPlayer;
@@ -297,9 +278,43 @@ private:
 
 // Expose our interface.
 static CCSGameMovement g_GameMovement;
-IGameMovement *g_pGameMovement = ( IGameMovement * )&g_GameMovement;
+static IGameMovement s_GameMovementHandle( MoveHelperSide::Client );
+IGameMovement *g_pGameMovement = &s_GameMovementHandle;
 
-static InterfaceReg s_Reg_CGameMovement_IGameMovement( side_registry(), []() -> void * { return static_cast<IGameMovement *>( &g_GameMovement ); }, INTERFACENAME_GAMEMOVEMENT );;
+
+extern "C++" {
+namespace ks_gmh_client {
+	void ProcessMovement( CPlayerMoveCore *pPlayer, CMoveData *pMove ) { g_GameMovement.ProcessMovement( pPlayer, pMove ); }
+	void Reset(  ) { g_GameMovement.Reset(  ); }
+	void StartTrackPredictionErrors( CPlayerMoveCore *pPlayer ) { g_GameMovement.StartTrackPredictionErrors( pPlayer ); }
+	void FinishTrackPredictionErrors( CPlayerMoveCore *pPlayer ) { g_GameMovement.FinishTrackPredictionErrors( pPlayer ); }
+	void UnblockPusher( CPlayerMoveCore *pPlayer, CEntityCore *pPusher ) { g_GameMovement.UnblockPusher( pPlayer, pPusher ); }
+	void SetupMovementBounds( CMoveData *pMove ) { g_GameMovement.SetupMovementBounds( pMove ); }
+}
+namespace ks_gm_client {
+	void Accelerate( CGameMovement &self, Vector& wishdir, float wishspeed, float accel ) { static_cast<CCSGameMovement &>( self ).Accelerate( wishdir, wishspeed, accel ); }
+	void AirMove( CGameMovement &self ) { static_cast<CCSGameMovement &>( self ).AirMove(  ); }
+	bool CanAccelerate( CGameMovement &self ) { return static_cast<CCSGameMovement &>( self ).CanAccelerate(  ); }
+	bool CanUnduck( CGameMovement &self ) { return static_cast<CCSGameMovement &>( self ).CanUnduck(  ); }
+	bool CheckJumpButton( CGameMovement &self ) { return static_cast<CCSGameMovement &>( self ).CheckJumpButton(  ); }
+	void CheckParameters( CGameMovement &self ) { static_cast<CCSGameMovement &>( self ).CheckParameters(  ); }
+	float ClimbSpeed( CGameMovement &self ) { return static_cast<CCSGameMovement &>( self ).ClimbSpeed(  ); }
+	void Duck( CGameMovement &self ) { static_cast<CCSGameMovement &>( self ).Duck(  ); }
+	void FinishDuck( CGameMovement &self ) { static_cast<CCSGameMovement &>( self ).FinishDuck(  ); }
+	void FinishUnDuck( CGameMovement &self ) { static_cast<CCSGameMovement &>( self ).FinishUnDuck(  ); }
+	float LadderDistance( CGameMovement &self ) { return static_cast<CCSGameMovement &>( self ).LadderDistance(  ); }
+	float LadderLateralMultiplier( CGameMovement &self ) { return static_cast<CCSGameMovement &>( self ).LadderLateralMultiplier(  ); }
+	unsigned int LadderMask( CGameMovement &self ) { return static_cast<CCSGameMovement &>( self ).LadderMask(  ); }
+	bool LadderMove( CGameMovement &self ) { return static_cast<CCSGameMovement &>( self ).LadderMove(  ); }
+	void OnJump( CGameMovement &self, float fImpulse ) { static_cast<CCSGameMovement &>( self ).OnJump( fImpulse ); }
+	bool OnLadder( CGameMovement &self, trace_t &trace ) { return static_cast<CCSGameMovement &>( self ).OnLadder( trace ); }
+	void OnLand( CGameMovement &self, float fVelocity ) { static_cast<CCSGameMovement &>( self ).OnLand( fVelocity ); }
+	void PlayerMove( CGameMovement &self ) { static_cast<CCSGameMovement &>( self ).PlayerMove(  ); }
+	unsigned int PlayerSolidMask( CGameMovement &self, bool brushOnly, CPlayerMoveCore *testPlayer ) { return static_cast<CCSGameMovement &>( self ).PlayerSolidMask( brushOnly, testPlayer ); }
+	void ReduceTimers( CGameMovement &self ) { static_cast<CCSGameMovement &>( self ).ReduceTimers(  ); }
+	void WalkMove( CGameMovement &self ) { static_cast<CCSGameMovement &>( self ).WalkMove(  ); }
+}
+}
 
 // ---------------------------------------------------------------------------------------- //
 // CCSGameMovement.
@@ -1270,7 +1285,7 @@ void CCSGameMovement::Duck( void )
 		if ( CanUnduck() )
 		{
 			// Always unduck at at least 1.5 to prevent advantageous semi-ducked positions
-			float duckSpeed = std::max<std::common_type_t<float, CNetworkVarBase<float, CBasePlayer::NetworkVar_m_flDuckSpeed>>>( 1.5f, BasePlayer()->m_flDuckSpeed );
+			float duckSpeed = std::max( 1.5f, BasePlayer()->m_flDuckSpeed.Get() );
 
 			// Reduce crouch/uncrouch speed significantly while defusing
 			if ( m_pCSPlayer->m_bIsDefusing )
@@ -1384,7 +1399,7 @@ void CCSGameMovement::Accelerate( Vector& wishdir, float wishspeed, float accel 
 	// if this convar is set, we ignore the passed in accel value (sv_acceleration) and accelerate based on the one below instead
 	float flZeroToMaxSpeedTime = SV_ACCELERATE_EXPONENT_TIME;
 
-	CWeaponCSBase *csWeapon = dynamic_cast< CWeaponCSBase * >( BasePlayer()->GetActiveWeapon() );
+	CWeaponCSBase *csWeapon = entity_cast<CWeaponCSBase>( BasePlayer()->GetActiveWeapon() );
 /*		flMaxScaleSpeed = mv->m_flMaxSpeed;*/
 	
 	bool bIsSlowSniperScoped = false;
@@ -1567,10 +1582,11 @@ struct CSGameplayHint_t
 
 CCSGameplayHints::CCSGameplayHints()
 {
+	m_kind = GameSystemKindIds::kind_of< CCSGameplayHints >;
 	m_pHintKV = nullptr;
 }
 
-CCSGameplayHints::~CCSGameplayHints()
+CCSGameplayHints::~CCSGameplayHints() noexcept
 {
 	Cleanup();
 }
@@ -1631,7 +1647,7 @@ uint32 BuildContextFlags( KeyValues *pContextKeys )
 	return nFlags;
 }
 
-void CCSGameplayHints::PostInit()
+void CCSGameplayHints::PostInit_Impl()
 {
 	KeyValues *m_pHintKV = new KeyValues( "HintConfig.txt" );
 	if ( m_pHintKV->LoadFromFile( g_pFullFileSystem, "resource/HintConfig.txt" ) )
@@ -1673,7 +1689,7 @@ void CCSGameplayHints::Cleanup( void )
 		m_pHintKV = nullptr;
 	}
 }
-void CCSGameplayHints::Shutdown()
+void CCSGameplayHints::Shutdown_Impl()
 {
 	Cleanup();
 }
@@ -1722,3 +1738,4 @@ static void pick_hint( const CCommand &args )
 	Msg( "Hint: '%s'\n", g_CSGameplayHints.GetRandomLeastPlayedHint() );
 }
 */
+

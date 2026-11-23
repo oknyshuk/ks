@@ -5,7 +5,6 @@
 
 
 import ks.platform;
-import ks.simd;
 #include "sound.h"
 import std;
 
@@ -77,6 +76,6 @@ Reset the sound device for exiting
 void SNDDMA_Shutdown( void )
 {
 	g_AudioDevice->Shutdown();
-	delete g_AudioDevice;
+	IAudioDevice2::Destroy( g_AudioDevice );
 	g_AudioDevice = nullptr;
 }

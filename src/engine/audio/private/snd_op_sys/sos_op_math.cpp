@@ -3,6 +3,7 @@
 
 
 
+import std.compat;
 import ks.core.basetypes;
 import ks.core.color;
 import ks.core.logging;
@@ -13,7 +14,6 @@ import ks.math.mathlib;
 import ks.math.ssemath;
 import ks.math.vector;
 import ks.platform;
-import ks.simd;
 import ks.tier1.keyvalues;
 import ks.tier1.strtools;
 
@@ -30,6 +30,7 @@ import ks.tier1.strtools;
 import std;
 #include "sos_op.h"
 #include "sos_op_math.h"
+#include "sos_op_kinds.h"
 
 #include "snd_dma.h"
 #include "../../cl_splitscreen.h"
@@ -47,9 +48,8 @@ constexpr auto RtoD = 57.29577951308232300000;
 
 //-----------------------------------------------------------------------------
 
-// DSP math helpers. As inline function templates they keep the mixed-type behaviour of the macros
-// (which is why the parameters are separate types) and inlining is forced because these sit in the
-// mixer's inner loops.
+// DSP math helpers. Templates keep the mixed-type behaviour of the old macros (hence two parameter types).
+// Inlining is forced: they sit in the mixer's inner loops.
 template <typename T, typename U> [[gnu::always_inline]] inline constexpr auto SOS_MIN( T a, U b ) { return ( a < b ) ? a : b; }
 template <typename T, typename U> [[gnu::always_inline]] inline constexpr auto SOS_MAX( T a, U b ) { return ( a > b ) ? a : b; }
 template <typename T> [[gnu::always_inline]] inline constexpr T SOS_ABS( T a ) { return ( a < 0 ) ? -a : a; }
@@ -507,7 +507,7 @@ SOS_REGISTER_OUTPUT_FLOAT( CSosOperatorFunc1, m_flOutput, SO_SINGLE, "output" );
 SOS_REGISTER_INPUT_FLOAT( CSosOperatorFunc1, m_flInput1, SO_SINGLE, "input1" )
 SOS_END_OPERATOR_CONSTRUCTOR( CSosOperatorFunc1, "math_func1"  )
 
-void CSosOperatorFunc1::SetDefaults( void *pVoidMem ) const
+void CSosOperatorFunc1::SetDefaults_Impl( void *pVoidMem ) const
 {
 	CSosOperatorFunc1_t *pStructMem = (CSosOperatorFunc1_t *)pVoidMem;
 
@@ -519,7 +519,7 @@ void CSosOperatorFunc1::SetDefaults( void *pVoidMem ) const
 	pStructMem->m_bNormTrig = false;
 }
 
-void CSosOperatorFunc1::Execute( void *pVoidMem, channel_t *pChannel, CScratchPad *pScratchPad, CSosOperatorStack *pStack, int nOpIndex ) const
+void CSosOperatorFunc1::Execute_Impl( void *pVoidMem, channel_t *pChannel, CScratchPad *pScratchPad, CSosOperatorStack *pStack, int nOpIndex ) const
 {
 	CSosOperatorFunc1_t *pStructMem = (CSosOperatorFunc1_t *)pVoidMem;
 
@@ -642,7 +642,7 @@ void CSosOperatorFunc1::Execute( void *pVoidMem, channel_t *pChannel, CScratchPa
 	pStructMem->m_flOutput[0] = flResult;
 
 }
-void CSosOperatorFunc1::Print( void *pVoidMem, CSosOperatorStack *pStack, int nOpIndex, int nLevel ) const
+void CSosOperatorFunc1::Print_Impl( void *pVoidMem, CSosOperatorStack *pStack, int nOpIndex, int nLevel ) const
 {
 	CSosOperatorFunc1_t *pStructMem = (CSosOperatorFunc1_t *)pVoidMem;
 	PrintBaseParams( pVoidMem, pStack, nOpIndex, nLevel );
@@ -651,11 +651,11 @@ void CSosOperatorFunc1::Print( void *pVoidMem, CSosOperatorStack *pStack, int nO
 
 
 }
-void CSosOperatorFunc1::OpHelp( ) const
+void CSosOperatorFunc1::OpHelp_Impl( ) const
 {
 
 }
-void CSosOperatorFunc1::ParseKV( CSosOperatorStack *pStack, void *pVoidMem, KeyValues *pOpKeys ) const
+void CSosOperatorFunc1::ParseKV_Impl( CSosOperatorStack *pStack, void *pVoidMem, KeyValues *pOpKeys ) const
 {
 	CSosOperatorFunc1_t *pStructMem = (CSosOperatorFunc1_t *)pVoidMem;
 	KeyValues *pParams = pOpKeys->GetFirstSubKey();
@@ -707,7 +707,7 @@ SOS_BEGIN_OPERATOR_CONSTRUCTOR( CSosOperatorFloat, "math_float" )
 	SOS_REGISTER_INPUT_FLOAT( CSosOperatorFloat, m_flInput2, SO_SINGLE, "input2")
 SOS_END_OPERATOR_CONSTRUCTOR( CSosOperatorFloat, "math_float"  )
 
-void CSosOperatorFloat::SetDefaults( void *pVoidMem ) const
+void CSosOperatorFloat::SetDefaults_Impl( void *pVoidMem ) const
 {
 	CSosOperatorFloat_t *pStructMem = (CSosOperatorFloat_t *)pVoidMem;
 
@@ -719,7 +719,7 @@ void CSosOperatorFloat::SetDefaults( void *pVoidMem ) const
 	pStructMem->m_opType = SO_OP_MULT;
 }
 
-void CSosOperatorFloat::Execute( void *pVoidMem, channel_t *pChannel, CScratchPad *pScratchPad, CSosOperatorStack *pStack, int nOpIndex ) const
+void CSosOperatorFloat::Execute_Impl( void *pVoidMem, channel_t *pChannel, CScratchPad *pScratchPad, CSosOperatorStack *pStack, int nOpIndex ) const
 {
 	CSosOperatorFloat_t *pStructMem = (CSosOperatorFloat_t *)pVoidMem;
 
@@ -793,17 +793,17 @@ void CSosOperatorFloat::Execute( void *pVoidMem, channel_t *pChannel, CScratchPa
 	pStructMem->m_flOutput[0] = flResult;
 
 }
-void CSosOperatorFloat::Print( void *pVoidMem, CSosOperatorStack *pStack, int nOpIndex, int nLevel ) const
+void CSosOperatorFloat::Print_Impl( void *pVoidMem, CSosOperatorStack *pStack, int nOpIndex, int nLevel ) const
 {
 	CSosOperatorFloat_t *pStructMem = (CSosOperatorFloat_t *)pVoidMem;
 	PrintBaseParams( pVoidMem, pStack, nOpIndex, nLevel );
 	S_PrintOpType( pStructMem->m_opType, nLevel );
 }
-void CSosOperatorFloat::OpHelp( ) const
+void CSosOperatorFloat::OpHelp_Impl( ) const
 {
 
 }
-void CSosOperatorFloat::ParseKV( CSosOperatorStack *pStack, void *pVoidMem, KeyValues *pOpKeys ) const
+void CSosOperatorFloat::ParseKV_Impl( CSosOperatorStack *pStack, void *pVoidMem, KeyValues *pOpKeys ) const
 {
 	CSosOperatorFloat_t *pStructMem = (CSosOperatorFloat_t *)pVoidMem;
 	KeyValues *pParams = pOpKeys->GetFirstSubKey();
@@ -844,7 +844,7 @@ SOS_BEGIN_OPERATOR_CONSTRUCTOR( CSosOperatorVec3, "math_vec3" )
 	SOS_REGISTER_INPUT_FLOAT( CSosOperatorVec3, m_flInput2, SO_VEC3, "input2")
 SOS_END_OPERATOR_CONSTRUCTOR( CSosOperatorVec3, "math_vec3"  )
 
-void CSosOperatorVec3::SetDefaults( void *pVoidMem ) const
+void CSosOperatorVec3::SetDefaults_Impl( void *pVoidMem ) const
 {
 	CSosOperatorVec3_t *pStructMem = (CSosOperatorVec3_t *)pVoidMem;
 
@@ -856,7 +856,7 @@ void CSosOperatorVec3::SetDefaults( void *pVoidMem ) const
 
 }
 
-void CSosOperatorVec3::Execute( void *pVoidMem, channel_t *pChannel, CScratchPad *pScratchPad, CSosOperatorStack *pStack, int nOpIndex ) const
+void CSosOperatorVec3::Execute_Impl( void *pVoidMem, channel_t *pChannel, CScratchPad *pScratchPad, CSosOperatorStack *pStack, int nOpIndex ) const
 {
 	CSosOperatorVec3_t *pStructMem = (CSosOperatorVec3_t *)pVoidMem;
 
@@ -923,19 +923,19 @@ void CSosOperatorVec3::Execute( void *pVoidMem, channel_t *pChannel, CScratchPad
 
 
 
-void CSosOperatorVec3::Print( void *pVoidMem, CSosOperatorStack *pStack, int nOpIndex, int nLevel ) const
+void CSosOperatorVec3::Print_Impl( void *pVoidMem, CSosOperatorStack *pStack, int nOpIndex, int nLevel ) const
 {
 	CSosOperatorVec3_t *pStructMem = (CSosOperatorVec3_t *)pVoidMem;
 	PrintBaseParams( pVoidMem, pStack, nOpIndex, nLevel );
 	S_PrintOpType( pStructMem->m_opType, nLevel );
 
 }
-void CSosOperatorVec3::OpHelp( ) const
+void CSosOperatorVec3::OpHelp_Impl( ) const
 {
 
 }
 
-void CSosOperatorVec3::ParseKV( CSosOperatorStack *pStack, void *pVoidMem, KeyValues *pOpKeys ) const
+void CSosOperatorVec3::ParseKV_Impl( CSosOperatorStack *pStack, void *pVoidMem, KeyValues *pOpKeys ) const
 {
 	CSosOperatorVec3_t *pStructMem = (CSosOperatorVec3_t *)pVoidMem;
 
@@ -975,7 +975,7 @@ SOS_BEGIN_OPERATOR_CONSTRUCTOR( CSosOperatorSpeakers, "math_speakers" )
 	SOS_REGISTER_INPUT_FLOAT( CSosOperatorSpeakers, m_flInput2, SO_SPEAKERS, "input2")
 SOS_END_OPERATOR_CONSTRUCTOR( CSosOperatorSpeakers, "math_speakers"  )
 
-void CSosOperatorSpeakers::SetDefaults( void *pVoidMem ) const
+void CSosOperatorSpeakers::SetDefaults_Impl( void *pVoidMem ) const
 {
 	CSosOperatorSpeakers_t *pStructMem = (CSosOperatorSpeakers_t *)pVoidMem;
 
@@ -987,7 +987,7 @@ void CSosOperatorSpeakers::SetDefaults( void *pVoidMem ) const
 
 }
 
-void CSosOperatorSpeakers::Execute( void *pVoidMem, channel_t *pChannel, CScratchPad *pScratchPad, CSosOperatorStack *pStack, int nOpIndex ) const
+void CSosOperatorSpeakers::Execute_Impl( void *pVoidMem, channel_t *pChannel, CScratchPad *pScratchPad, CSosOperatorStack *pStack, int nOpIndex ) const
 {
 	CSosOperatorSpeakers_t *pStructMem = (CSosOperatorSpeakers_t *)pVoidMem;
 
@@ -1053,7 +1053,7 @@ void CSosOperatorSpeakers::Execute( void *pVoidMem, channel_t *pChannel, CScratc
 }
 
 
-void CSosOperatorSpeakers::Print( void *pVoidMem, CSosOperatorStack *pStack, int nOpIndex, int nLevel ) const
+void CSosOperatorSpeakers::Print_Impl( void *pVoidMem, CSosOperatorStack *pStack, int nOpIndex, int nLevel ) const
 {
 	CSosOperatorSpeakers_t *pStructMem = (CSosOperatorSpeakers_t *)pVoidMem;
 	PrintBaseParams( pVoidMem, pStack, nOpIndex, nLevel );
@@ -1061,11 +1061,11 @@ void CSosOperatorSpeakers::Print( void *pVoidMem, CSosOperatorStack *pStack, int
 
 }
 
-void CSosOperatorSpeakers::OpHelp( ) const
+void CSosOperatorSpeakers::OpHelp_Impl( ) const
 {
 
 }
-void CSosOperatorSpeakers::ParseKV( CSosOperatorStack *pStack, void *pVoidMem, KeyValues *pOpKeys ) const
+void CSosOperatorSpeakers::ParseKV_Impl( CSosOperatorStack *pStack, void *pVoidMem, KeyValues *pOpKeys ) const
 {
 	CSosOperatorSpeakers_t *pStructMem = (CSosOperatorSpeakers_t *)pVoidMem;
 
@@ -1140,7 +1140,7 @@ SOS_REGISTER_INPUT_FLOAT( CSosOperatorFloatAccumulate12, m_flInput11, SO_SINGLE,
 SOS_REGISTER_INPUT_FLOAT( CSosOperatorFloatAccumulate12, m_flInput12, SO_SINGLE, "input12")
 SOS_END_OPERATOR_CONSTRUCTOR( CSosOperatorFloatAccumulate12, "math_float_accumulate12"  )
 
-void CSosOperatorFloatAccumulate12::SetDefaults( void *pVoidMem ) const
+void CSosOperatorFloatAccumulate12::SetDefaults_Impl( void *pVoidMem ) const
 {
 	CSosOperatorFloatAccumulate12_t *pStructMem = (CSosOperatorFloatAccumulate12_t *)pVoidMem;
 
@@ -1162,7 +1162,7 @@ void CSosOperatorFloatAccumulate12::SetDefaults( void *pVoidMem ) const
 	pStructMem->m_opType = SO_OP_MULT;
 }
 
-void CSosOperatorFloatAccumulate12::Execute( void *pVoidMem, channel_t *pChannel, CScratchPad *pScratchPad, CSosOperatorStack *pStack, int nOpIndex ) const
+void CSosOperatorFloatAccumulate12::Execute_Impl( void *pVoidMem, channel_t *pChannel, CScratchPad *pScratchPad, CSosOperatorStack *pStack, int nOpIndex ) const
 {
 	CSosOperatorFloatAccumulate12_t *pStructMem = (CSosOperatorFloatAccumulate12_t *)pVoidMem;
 
@@ -1227,17 +1227,17 @@ void CSosOperatorFloatAccumulate12::Execute( void *pVoidMem, channel_t *pChannel
 	pStructMem->m_flOutput[0] = flResult;
 
 }
-void CSosOperatorFloatAccumulate12::Print( void *pVoidMem, CSosOperatorStack *pStack, int nOpIndex, int nLevel ) const
+void CSosOperatorFloatAccumulate12::Print_Impl( void *pVoidMem, CSosOperatorStack *pStack, int nOpIndex, int nLevel ) const
 {
 	CSosOperatorFloatAccumulate12_t *pStructMem = (CSosOperatorFloatAccumulate12_t *)pVoidMem;
 	PrintBaseParams( pVoidMem, pStack, nOpIndex, nLevel );
 	S_PrintOpType( pStructMem->m_opType, nLevel );
 }
-void CSosOperatorFloatAccumulate12::OpHelp( ) const
+void CSosOperatorFloatAccumulate12::OpHelp_Impl( ) const
 {
 
 }
-void CSosOperatorFloatAccumulate12::ParseKV( CSosOperatorStack *pStack, void *pVoidMem, KeyValues *pOpKeys ) const
+void CSosOperatorFloatAccumulate12::ParseKV_Impl( CSosOperatorStack *pStack, void *pVoidMem, KeyValues *pOpKeys ) const
 {
 	CSosOperatorFloatAccumulate12_t *pStructMem = (CSosOperatorFloatAccumulate12_t *)pVoidMem;
 	KeyValues *pParams = pOpKeys->GetFirstSubKey();
@@ -1276,7 +1276,7 @@ SOS_REGISTER_OUTPUT_FLOAT( CSosOperatorSourceDistance, m_flOutput, SO_SINGLE, "o
 SOS_REGISTER_INPUT_FLOAT( CSosOperatorSourceDistance, m_flInputPos, SO_VEC3, "input_position" )
 SOS_END_OPERATOR_CONSTRUCTOR( CSosOperatorSourceDistance, "calc_source_distance" )
 
-void CSosOperatorSourceDistance::SetDefaults( void *pVoidMem ) const
+void CSosOperatorSourceDistance::SetDefaults_Impl( void *pVoidMem ) const
 {
 	CSosOperatorSourceDistance_t *pStructMem = (CSosOperatorSourceDistance_t *)pVoidMem;
 
@@ -1287,7 +1287,7 @@ void CSosOperatorSourceDistance::SetDefaults( void *pVoidMem ) const
 
 }
 
-void CSosOperatorSourceDistance::Execute( void *pVoidMem, channel_t *pChannel, CScratchPad *pScratchPad, CSosOperatorStack *pStack, int nOpIndex ) const
+void CSosOperatorSourceDistance::Execute_Impl( void *pVoidMem, channel_t *pChannel, CScratchPad *pScratchPad, CSosOperatorStack *pStack, int nOpIndex ) const
 {
 	CSosOperatorSourceDistance_t *pStructMem = (CSosOperatorSourceDistance_t *)pVoidMem;
 
@@ -1337,17 +1337,17 @@ void CSosOperatorSourceDistance::Execute( void *pVoidMem, channel_t *pChannel, C
 	}
 }
 
-void CSosOperatorSourceDistance::Print( void *pVoidMem, CSosOperatorStack *pStack, int nOpIndex, int nLevel ) const
+void CSosOperatorSourceDistance::Print_Impl( void *pVoidMem, CSosOperatorStack *pStack, int nOpIndex, int nLevel ) const
 {
 	//	CSosOperatorSourceDistance_t *pStructMem = (CSosOperatorSourceDistance_t *)pVoidMem;
 	PrintBaseParams( pVoidMem, pStack, nOpIndex, nLevel );
 
 }
-void CSosOperatorSourceDistance::OpHelp( ) const
+void CSosOperatorSourceDistance::OpHelp_Impl( ) const
 {
 }
 
-void CSosOperatorSourceDistance::ParseKV( CSosOperatorStack *pStack, void *pVoidMem, KeyValues *pOpKeys ) const
+void CSosOperatorSourceDistance::ParseKV_Impl( CSosOperatorStack *pStack, void *pVoidMem, KeyValues *pOpKeys ) const
 {
 	CSosOperatorSourceDistance_t *pStructMem = (CSosOperatorSourceDistance_t *)pVoidMem;
 	KeyValues *pParams = pOpKeys->GetFirstSubKey();
@@ -1404,7 +1404,7 @@ SOS_REGISTER_INPUT_FLOAT( CSosOperatorFacing, m_flInputAngles, SO_VEC3, "input_a
 SOS_REGISTER_OUTPUT_FLOAT( CSosOperatorFacing, m_flOutput, SO_SINGLE, "output" )
 SOS_END_OPERATOR_CONSTRUCTOR( CSosOperatorFacing, "calc_angles_facing"  )
 
-void CSosOperatorFacing::SetDefaults( void *pVoidMem ) const
+void CSosOperatorFacing::SetDefaults_Impl( void *pVoidMem ) const
 {
 	CSosOperatorFacing_t *pStructMem = (CSosOperatorFacing_t *)pVoidMem;
 
@@ -1413,7 +1413,7 @@ void CSosOperatorFacing::SetDefaults( void *pVoidMem ) const
 
 }
 
-void CSosOperatorFacing::Execute( void *pVoidMem, channel_t *pChannel, CScratchPad *pScratchPad, CSosOperatorStack *pStack, int nOpIndex ) const
+void CSosOperatorFacing::Execute_Impl( void *pVoidMem, channel_t *pChannel, CScratchPad *pScratchPad, CSosOperatorStack *pStack, int nOpIndex ) const
 {
 	CSosOperatorFacing_t *pStructMem = (CSosOperatorFacing_t *)pVoidMem;
 
@@ -1431,18 +1431,18 @@ void CSosOperatorFacing::Execute( void *pVoidMem, channel_t *pChannel, CScratchP
 	pStructMem->m_flOutput[0] = (flFacing + 1.0) * 0.5;
 
 }
-void CSosOperatorFacing::Print( void *pVoidMem, CSosOperatorStack *pStack, int nOpIndex, int nLevel ) const
+void CSosOperatorFacing::Print_Impl( void *pVoidMem, CSosOperatorStack *pStack, int nOpIndex, int nLevel ) const
 {
 	//	CSosOperatorFacing_t *pStructMem = (CSosOperatorFacing_t *)pVoidMem;
 	PrintBaseParams( pVoidMem, pStack, nOpIndex, nLevel );
 
 }
-void CSosOperatorFacing::OpHelp( ) const
+void CSosOperatorFacing::OpHelp_Impl( ) const
 {
 
 }
 
-void CSosOperatorFacing::ParseKV( CSosOperatorStack *pStack, void *pVoidMem, KeyValues *pOpKeys ) const
+void CSosOperatorFacing::ParseKV_Impl( CSosOperatorStack *pStack, void *pVoidMem, KeyValues *pOpKeys ) const
 {
 	CSosOperatorFacing_t *pStructMem = (CSosOperatorFacing_t *)pVoidMem;
 	KeyValues *pParams = pOpKeys->GetFirstSubKey();
@@ -1481,7 +1481,7 @@ SOS_REGISTER_INPUT_FLOAT( CSosOperatorRemapValue, m_flInputMapMax, SO_SINGLE, "i
 SOS_REGISTER_OUTPUT_FLOAT( CSosOperatorRemapValue, m_flOutput, SO_SINGLE, "output" )
 SOS_END_OPERATOR_CONSTRUCTOR( CSosOperatorRemapValue, "math_remap_float"  )
 
-void CSosOperatorRemapValue::SetDefaults( void *pVoidMem ) const
+void CSosOperatorRemapValue::SetDefaults_Impl( void *pVoidMem ) const
 {
 	CSosOperatorRemapValue_t *pStructMem = (CSosOperatorRemapValue_t *)pVoidMem;
 
@@ -1497,7 +1497,7 @@ void CSosOperatorRemapValue::SetDefaults( void *pVoidMem ) const
 
 }
 
-void CSosOperatorRemapValue::Execute( void *pVoidMem, channel_t *pChannel, CScratchPad *pScratchPad, CSosOperatorStack *pStack, int nOpIndex ) const
+void CSosOperatorRemapValue::Execute_Impl( void *pVoidMem, channel_t *pChannel, CScratchPad *pScratchPad, CSosOperatorStack *pStack, int nOpIndex ) const
 {
 	CSosOperatorRemapValue_t *pStructMem = (CSosOperatorRemapValue_t *)pVoidMem;
 
@@ -1585,16 +1585,16 @@ void CSosOperatorRemapValue::Execute( void *pVoidMem, channel_t *pChannel, CScra
 	pStructMem->m_flOutput[0] = flResult;
 
 }
-void CSosOperatorRemapValue::Print( void *pVoidMem, CSosOperatorStack *pStack, int nOpIndex, int nLevel ) const
+void CSosOperatorRemapValue::Print_Impl( void *pVoidMem, CSosOperatorStack *pStack, int nOpIndex, int nLevel ) const
 {
 	//	CSosOperatorRemapValue_t *pStructMem = (CSosOperatorRemapValue_t *)pVoidMem;
 	PrintBaseParams( pVoidMem, pStack, nOpIndex, nLevel );
 }
-void CSosOperatorRemapValue::OpHelp( ) const
+void CSosOperatorRemapValue::OpHelp_Impl( ) const
 {
 }
 
-void CSosOperatorRemapValue::ParseKV( CSosOperatorStack *pStack, void *pVoidMem, KeyValues *pOpKeys ) const
+void CSosOperatorRemapValue::ParseKV_Impl( CSosOperatorStack *pStack, void *pVoidMem, KeyValues *pOpKeys ) const
 {
 	CSosOperatorRemapValue_t *pStructMem = (CSosOperatorRemapValue_t *)pVoidMem;
 	KeyValues *pParams = pOpKeys->GetFirstSubKey();
@@ -1650,7 +1650,7 @@ SOS_REGISTER_INPUT_FLOAT( CSosOperatorCurve4, m_flInputX4, SO_SINGLE, "input_X4"
 SOS_REGISTER_INPUT_FLOAT( CSosOperatorCurve4, m_flInputY4, SO_SINGLE, "input_Y4" )
 SOS_END_OPERATOR_CONSTRUCTOR( CSosOperatorCurve4, "math_curve_2d_4knot"  )
 
-void CSosOperatorCurve4::SetDefaults( void *pVoidMem ) const
+void CSosOperatorCurve4::SetDefaults_Impl( void *pVoidMem ) const
 {
 	CSosOperatorCurve4_t *pStructMem = (CSosOperatorCurve4_t *)pVoidMem;
 
@@ -1670,7 +1670,7 @@ void CSosOperatorCurve4::SetDefaults( void *pVoidMem ) const
 
 }
 
-void CSosOperatorCurve4::Execute( void *pVoidMem, channel_t *pChannel, CScratchPad *pScratchPad, CSosOperatorStack *pStack, int nOpIndex ) const
+void CSosOperatorCurve4::Execute_Impl( void *pVoidMem, channel_t *pChannel, CScratchPad *pScratchPad, CSosOperatorStack *pStack, int nOpIndex ) const
 {
 	CSosOperatorCurve4_t *pStructMem = (CSosOperatorCurve4_t *)pVoidMem;
 
@@ -1719,17 +1719,17 @@ void CSosOperatorCurve4::Execute( void *pVoidMem, channel_t *pChannel, CScratchP
 	pStructMem->m_flOutput[0] = flResult;
 
 }
-void CSosOperatorCurve4::Print( void *pVoidMem, CSosOperatorStack *pStack, int nOpIndex, int nLevel ) const
+void CSosOperatorCurve4::Print_Impl( void *pVoidMem, CSosOperatorStack *pStack, int nOpIndex, int nLevel ) const
 {
 	CSosOperatorCurve4_t *pStructMem = (CSosOperatorCurve4_t *)pVoidMem;
 	PrintBaseParams( pVoidMem, pStack, nOpIndex, nLevel );
 	Log_Msg( LOG_SND_OPERATORS, OpColor, "%*scurve_type: %s\n", nLevel, "    ", pStructMem->m_nCurveType == SO_OP_CURVETYPE_STEP ? "step": "linear" );
 }
-void CSosOperatorCurve4::OpHelp( ) const
+void CSosOperatorCurve4::OpHelp_Impl( ) const
 {
 }
 
-void CSosOperatorCurve4::ParseKV( CSosOperatorStack *pStack, void *pVoidMem, KeyValues *pOpKeys ) const
+void CSosOperatorCurve4::ParseKV_Impl( CSosOperatorStack *pStack, void *pVoidMem, KeyValues *pOpKeys ) const
 {
 	CSosOperatorCurve4_t *pStructMem = (CSosOperatorCurve4_t *)pVoidMem;
 	KeyValues *pParams = pOpKeys->GetFirstSubKey();
@@ -1776,7 +1776,7 @@ SOS_REGISTER_INPUT_FLOAT( CSosOperatorRandom, m_flInputSeed, SO_SINGLE, "input_s
 SOS_REGISTER_OUTPUT_FLOAT( CSosOperatorRandom, m_flOutput, SO_SINGLE, "output" )
 SOS_END_OPERATOR_CONSTRUCTOR( CSosOperatorRandom, "math_random"  )
 
-void CSosOperatorRandom::SetDefaults( void *pVoidMem ) const
+void CSosOperatorRandom::SetDefaults_Impl( void *pVoidMem ) const
 {
 	CSosOperatorRandom_t *pStructMem = (CSosOperatorRandom_t *)pVoidMem;
 
@@ -1787,7 +1787,7 @@ void CSosOperatorRandom::SetDefaults( void *pVoidMem ) const
 	pStructMem->m_bRoundToInt = false;
 }
 
-void CSosOperatorRandom::Execute( void *pVoidMem, channel_t *pChannel, CScratchPad *pScratchPad, CSosOperatorStack *pStack, int nOpIndex ) const
+void CSosOperatorRandom::Execute_Impl( void *pVoidMem, channel_t *pChannel, CScratchPad *pScratchPad, CSosOperatorStack *pStack, int nOpIndex ) const
 {
 	CSosOperatorRandom_t *pStructMem = (CSosOperatorRandom_t *)pVoidMem;
 
@@ -1819,18 +1819,18 @@ void CSosOperatorRandom::Execute( void *pVoidMem, channel_t *pChannel, CScratchP
 	pStructMem->m_flOutput[0] = fResult;
 
 }
-void CSosOperatorRandom::Print( void *pVoidMem, CSosOperatorStack *pStack, int nOpIndex, int nLevel ) const
+void CSosOperatorRandom::Print_Impl( void *pVoidMem, CSosOperatorStack *pStack, int nOpIndex, int nLevel ) const
 {
 	//	CSosOperatorRandom_t *pStructMem = (CSosOperatorRandom_t *)pVoidMem;
 	PrintBaseParams( pVoidMem, pStack, nOpIndex, nLevel );
 
 }
-void CSosOperatorRandom::OpHelp( ) const
+void CSosOperatorRandom::OpHelp_Impl( ) const
 {
 
 }
 
-void CSosOperatorRandom::ParseKV( CSosOperatorStack *pStack, void *pVoidMem, KeyValues *pOpKeys ) const
+void CSosOperatorRandom::ParseKV_Impl( CSosOperatorStack *pStack, void *pVoidMem, KeyValues *pOpKeys ) const
 {
 	CSosOperatorRandom_t *pStructMem = (CSosOperatorRandom_t *)pVoidMem;
 	KeyValues *pParams = pOpKeys->GetFirstSubKey();
@@ -1878,7 +1878,7 @@ SOS_REGISTER_INPUT_FLOAT( CSosOperatorLogicSwitch, m_flInputSwitch, SO_SINGLE, "
 SOS_REGISTER_OUTPUT_FLOAT( CSosOperatorLogicSwitch, m_flOutput, SO_SINGLE, "output" )
 SOS_END_OPERATOR_CONSTRUCTOR( CSosOperatorLogicSwitch, "math_logic_switch"  )
 
-void CSosOperatorLogicSwitch::SetDefaults( void *pVoidMem ) const
+void CSosOperatorLogicSwitch::SetDefaults_Impl( void *pVoidMem ) const
 {
 	CSosOperatorLogicSwitch_t *pStructMem = (CSosOperatorLogicSwitch_t *)pVoidMem;
 
@@ -1888,25 +1888,25 @@ void CSosOperatorLogicSwitch::SetDefaults( void *pVoidMem ) const
 	SOS_INIT_OUTPUT_VAR( m_flOutput, SO_SINGLE, 1.0 )
 }
 
-void CSosOperatorLogicSwitch::Execute( void *pVoidMem, channel_t *pChannel, CScratchPad *pScratchPad, CSosOperatorStack *pStack, int nOpIndex ) const
+void CSosOperatorLogicSwitch::Execute_Impl( void *pVoidMem, channel_t *pChannel, CScratchPad *pScratchPad, CSosOperatorStack *pStack, int nOpIndex ) const
 {
 	CSosOperatorLogicSwitch_t *pStructMem = (CSosOperatorLogicSwitch_t *)pVoidMem;
 		
 	pStructMem->m_flOutput[0] = ( (pStructMem->m_flInputSwitch[0] > 0) ? ( pStructMem->m_flInput2[0] ) : ( pStructMem->m_flInput1[0] ) );
 
 }
-void CSosOperatorLogicSwitch::Print( void *pVoidMem, CSosOperatorStack *pStack, int nOpIndex, int nLevel ) const
+void CSosOperatorLogicSwitch::Print_Impl( void *pVoidMem, CSosOperatorStack *pStack, int nOpIndex, int nLevel ) const
 {
 	//	CSosOperatorRandom_t *pStructMem = (CSosOperatorRandom_t *)pVoidMem;
 	PrintBaseParams( pVoidMem, pStack, nOpIndex, nLevel );
 
 }
-void CSosOperatorLogicSwitch::OpHelp( ) const
+void CSosOperatorLogicSwitch::OpHelp_Impl( ) const
 {
 
 }
 
-void CSosOperatorLogicSwitch::ParseKV( CSosOperatorStack *pStack, void *pVoidMem, KeyValues *pOpKeys ) const
+void CSosOperatorLogicSwitch::ParseKV_Impl( CSosOperatorStack *pStack, void *pVoidMem, KeyValues *pOpKeys ) const
 {
 	CSosOperatorLogicSwitch_t *pStructMem = (CSosOperatorLogicSwitch_t *)pVoidMem;
 	KeyValues *pParams = pOpKeys->GetFirstSubKey();

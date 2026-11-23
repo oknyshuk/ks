@@ -15,12 +15,18 @@ import ks.math.vector;
 //-----------------------------------------------------------------------------
 class ITexture;
 
+// Something that can be rendered to a texture: a CMDL or a CMergedMDL (the only two). Defined in tier3.
 class IRenderToRTHelperObject
 {
 public:
-	virtual void Draw( const matrix3x4_t &rootToWorld ) = 0;
-	virtual bool GetBoundingSphere( Vector &vecCenter, float &flRadius ) = 0;
-	virtual ITexture *GetEnvCubeMap() = 0;
+	void Draw( const matrix3x4_t &rootToWorld );
+	bool GetBoundingSphere( Vector &vecCenter, float &flRadius );
+	ITexture *GetEnvCubeMap();
+
+protected:
+	enum Kind_t { KIND_MDL, KIND_MERGED_MDL };
+	explicit IRenderToRTHelperObject( Kind_t kind ) : m_kind( kind ) {}
+	Kind_t m_kind;
 };
 
 enum RenderToRTStage_t
@@ -62,15 +68,15 @@ struct RenderToRTData_t
 
 };
 
+// Stateless handle to the client's render-to-RT helper; the client defines the members (extern "C++").
 class IRenderToRTHelper
 {
 public:
-	virtual bool Init() = 0;
-	virtual void Shutdown() = 0;
-	virtual RenderToRTData_t *CreateRenderToRTData( IRenderToRTHelperObject *pObject, IVTFTexture *pResultVTF ) = 0;
-	virtual void StartRenderToRT( RenderToRTData_t *pRendertoRTData ) = 0;
-	virtual void DestroyRenderToRTData( RenderToRTData_t *pRendertoRTData ) = 0;
-	virtual bool Process() = 0;
+	bool Init();
+	void Shutdown();
+	RenderToRTData_t *CreateRenderToRTData( IRenderToRTHelperObject *pObject, IVTFTexture *pResultVTF );
+	void StartRenderToRT( RenderToRTData_t *pRendertoRTData );
+	void DestroyRenderToRTData( RenderToRTData_t *pRendertoRTData );
+	bool Process();
 };
 
-inline constexpr const char *RENDER_TO_RT_HELPER_INTERFACE_VERSION = "RenderToRTHelper001";

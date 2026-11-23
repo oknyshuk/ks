@@ -20,15 +20,11 @@ module;
 #include "vscript/ivscript.h"
 #include "worldsize.h"
 #include "ai_criteria.h"
-#include "entity_dispatch.h"
-#include "entity_dispatch_list.h"
-#include "entity_kinds_dump.h"
 #include "env_debughistory.h"
 #include "reflect_datamap.h"
 #include "reflect_sendtable.h"
 #include "util.h"
 #include "vscript_game.h"
-#include "vscript_shared.h"
 #include "ai_debug_shared.h"
 #include "edict.h"
 module ks.server;
@@ -47,7 +43,6 @@ import ks.math.compressed_vector;
 import ks.math.mathlib;
 import ks.math.vector;
 import ks.platform;
-import ks.simd;
 import ks.tier1.byte_reader;
 import ks.tier1.convar;
 import ks.tier1.generichash;
@@ -63,25 +58,50 @@ import ks.tier1.strtools;
 import ks.tier1.timeutils;
 import ks.tier1.uniqueid;
 import ks.tier1.vector_ops;
-import :fish;
-import ks.game.ai_activity;
+import :shared_defs;
+import :game_system;
+import :entity_handle;
+import :entity_io;
+import :physics;
+import :animating;
+import :flex;
+import :combat_character;
+import :breakable;
+import :brush;
+import :env;
+import :effects;
+import :tempent;
+import :logic;
 import :player;
-import :vscript;
+import :gamerules;
+import :nav;
+import ks.game.ai_activity;
+import :entity;
+import :entity_list;
+import :sound;
+import :vscript_glue;
+import :weapon_info;
+import :props;
+import :triggers;
 import :sharedvar;
-import :baseentity;
-import :entity_dispatch;
-import :entity_kind;
-import :nav_4;
-import :entity_2;
+import :reflect_fields;
+import :phys_objects;
 import ks.game.shareddefs;
 import :cstrike15.bot.bot;
 import :cstrike15.bot.cs_bot;
-import :cstrike15.cs_player;
-import :entityutil;
+import :cstrike15.weapons;
+import :cstrike15.gamerules;
+import :cstrike15.nav;
+import :cstrike15.player;
+import :cstrike15.stats;
+import :functors;
 import ks.game.gamemovement;
 import ks.game.mapentities_shared;
+import :sceneentity_ents;
+import :entity_kinds;
+import :gamesystem_kinds;
 
-class CAI_Expresser;
+class CMultiplayer_Expresser;
 class CBaseCombatCharacter;
 class CBaseEntity;
 class CBaseFlex;
@@ -89,7 +109,6 @@ class CBaseMultiplayerPlayer;
 class CBasePlayer;
 class CRecipientFilter;
 class CTeam;
-class IEntityFindFilter;
 struct inputdata_t;
 
 using namespace ::ks::reflect;
@@ -131,97 +150,14 @@ static constexpr auto SCENE_MAX_PITCH = 2.5f;
 //===========================================================================================================
 // SCENE LIST MANAGER
 //===========================================================================================================
-static constexpr auto SCENE_LIST_MANAGER_MAX_SCENES = 16;
 
 //-----------------------------------------------------------------------------
 // Purpose: Entity that manages a list of scenes
 //-----------------------------------------------------------------------------
-class CSceneListManager : public CLogicalEntity
-{
-	DECLARE_CLASS( CSceneListManager, CLogicalEntity );
-public:
-	DECLARE_DATADESC();
-
-	void Activate_Impl( void );
-
-	void		 ShutdownList( void );
-	void		 SceneStarted( CBaseEntity *pSceneOrManager );
-	void		 AddListManager( CSceneListManager *pManager );
-	void		 RemoveScene( int iIndex );
-
-	// Inputs
-	[[= ks::reflect::Input{ .name = "Shutdown", .type = FIELD_VOID } ]] void	InputShutdown( inputdata_t &inputdata );
-
-private:
-	std::vector< CHandle< CSceneListManager > >	m_hListManagers;
-	[[= ks::reflect::Key{ .name = "scene15", .index = 15 } ]] [[= ks::reflect::Key{ .name = "scene14", .index = 14 } ]] [[= ks::reflect::Key{ .name = "scene13", .index = 13 } ]] [[= ks::reflect::Key{ .name = "scene12", .index = 12 } ]] [[= ks::reflect::Key{ .name = "scene11", .index = 11 } ]] [[= ks::reflect::Key{ .name = "scene10", .index = 10 } ]] [[= ks::reflect::Key{ .name = "scene9", .index = 9 } ]] [[= ks::reflect::Key{ .name = "scene8", .index = 8 } ]] [[= ks::reflect::Key{ .name = "scene7", .index = 7 } ]] [[= ks::reflect::Key{ .name = "scene6", .index = 6 } ]] [[= ks::reflect::Key{ .name = "scene5", .index = 5 } ]] [[= ks::reflect::Key{ .name = "scene4", .index = 4 } ]] [[= ks::reflect::Key{ .name = "scene3", .index = 3 } ]] [[= ks::reflect::Key{ .name = "scene2", .index = 2 } ]] [[= ks::reflect::Key{ .name = "scene1", .index = 1 } ]] [[= ks::reflect::Key{ .name = "scene0", .index = 0 } ]] string_t				m_iszScenes[SCENE_LIST_MANAGER_MAX_SCENES];
-	EHANDLE					m_hScenes[SCENE_LIST_MANAGER_MAX_SCENES];
-};
 
 //-----------------------------------------------------------------------------
 // Purpose: This class exists solely to call think on all scene entities in a deterministic order
 //-----------------------------------------------------------------------------
-class CSceneManager : public CBaseEntity
-{
-	DECLARE_CLASS( CSceneManager, CBaseEntity );
-
-public:
-	void			Spawn_Impl()
-	{
-		BaseClass::Spawn_Impl();
-		SetNextThink( gpGlobals->curtime );
-	}
-
-	int				ObjectCaps_Impl( void ) { return BaseClass::ObjectCaps_Impl() | FCAP_DONT_SAVE; }
-
-	void			Think_Impl();
-
-			void			ClearAllScenes();
-
-			void			AddSceneEntity( CSceneEntity *scene );
-			void			RemoveSceneEntity( CSceneEntity *scene );
-
-			void			ActivateScene( CSceneEntity *scene );
-			void			DeactivateScene( CSceneEntity *scene );
-
-			void			QueueRestoredSound( CBaseFlex *actor, char const *soundname, soundlevel_t soundlevel, float time_in_past );
-
-			void			OnClientActive( CBasePlayer *player );
-
-			void			RemoveActorFromScenes( CBaseFlex *pActor, bool bInstancedOnly, bool bNonIdleOnly, const char *pszThisSceneOnly );
-			void			PauseActorsScenes( CBaseFlex *pActor, bool bInstancedOnly  );
-			bool			IsInInterruptableScenes( CBaseFlex *pActor );
-			void			ResumeActorsScenes( CBaseFlex *pActor, bool bInstancedOnly  );
-			void			QueueActorsScenesToResume( CBaseFlex *pActor, bool bInstancedOnly  );
-			bool			IsRunningScriptedScene( CBaseFlex *pActor, bool bIgnoreInstancedScenes );
-			bool			IsRunningScriptedSceneAndNotPaused( CBaseFlex *pActor, bool bIgnoreInstancedScenes );
-			bool			IsRunningScriptedSceneWithSpeech( CBaseFlex *pActor, bool bIgnoreInstancedScenes );
-			bool			IsRunningScriptedSceneWithSpeechAndNotPaused( CBaseFlex *pActor, bool bIgnoreInstancedScenes );
-
-private:
-
-	struct CRestoreSceneSound
-	{
-		CRestoreSceneSound()
-		{
-			actor = nullptr;
-			soundname[ 0 ] = 0;
-			soundlevel = SNDLVL_NORM;
-			time_in_past = 0.0f;
-		}
-
-		CHandle< CBaseFlex >	actor;
-		char					soundname[ 128 ];
-		soundlevel_t			soundlevel;
-		float					time_in_past;
-	};
-
-	std::vector< CHandle< CSceneEntity > >	m_ActiveScenes;
-
-	std::vector< CHandle< CSceneEntity > >	m_Scenes;
-
-	std::vector< CRestoreSceneSound >		m_QueuedSceneSounds;
-};
 
 //---------------------------------------------------------
 // Save/Restore
@@ -282,7 +218,7 @@ void FreeSceneFileMemory( byte *buffer )
 //-----------------------------------------------------------------------------
 // Binary compiled VCDs get their strings from a pool
 //-----------------------------------------------------------------------------
-class CChoreoStringPool : public IChoreoStringPool
+class CChoreoStringPool
 {
 public:
 	short FindOrAddString( const char *pString )
@@ -346,350 +282,6 @@ void SceneManager_ClientActive( CBasePlayer *player )
 //-----------------------------------------------------------------------------
 // Purpose: FIXME, need to deal with save/restore
 //-----------------------------------------------------------------------------
-class CSceneEntity : public CPointEntity, public IChoreoEventCallback
-{
-	[[= ks::reflect::NetTable{ .name = "DT_SceneEntity", .base = false } ]]
-	[[= ks::reflect::UtlVec<"m_hActorList", MAX_ACTORS_IN_SCENE, nullptr>{} ]]
-	static constexpr bool ks_class = true;
-
-	friend class CInstancedSceneEntity;
-	friend class CSceneManager;
-public:
-
-	enum
-	{
-		SCENE_ACTION_UNKNOWN = 0,
-		SCENE_ACTION_CANCEL,
-		SCENE_ACTION_RESUME,
-	};
-
-	enum
-	{
-		SCENE_BUSYACTOR_DEFAULT = 0,
-		SCENE_BUSYACTOR_WAIT,
-		SCENE_BUSYACTOR_INTERRUPT,
-		SCENE_BUSYACTOR_INTERRUPT_CANCEL,
-	};
-
-	DECLARE_CLASS( CSceneEntity, CPointEntity );
-	DECLARE_SERVERCLASS();
-	// script description
-	DECLARE_ENT_SCRIPTDESC();
-
-							CSceneEntity( void );
-							~CSceneEntity( void );
-
-	// From IChoreoEventCallback
-	virtual void			StartEvent( float currenttime, CChoreoScene *scene, CChoreoEvent *event );
-	virtual void			EndEvent( float currenttime, CChoreoScene *scene, CChoreoEvent *event );
-	virtual void			ProcessEvent( float currenttime, CChoreoScene *scene, CChoreoEvent *event );
-	virtual bool			CheckEvent( float currenttime, CChoreoScene *scene, CChoreoEvent *event );
-
-	int				UpdateTransmitState_Impl();
-	int				ShouldTransmit_Impl( const CCheckTransmitInfo *pInfo );
-
-	void					SetRecipientFilter( IRecipientFilter *filter );
-
-	void			Activate_Impl();
-
-	void			Precache_Impl( void );
-	void			Spawn_Impl( void );
-	void			UpdateOnRemove_Impl( void );
-
-	void			OnRestore_Impl();
-	virtual void			OnLoaded();
-
-	int				DrawDebugTextOverlays_Impl();
-
-	DECLARE_DATADESC();
-
-	virtual void			OnSceneFinished( bool canceled, bool fireoutput );
-
-	virtual void			DoThink( float frametime );
-	virtual void			PauseThink( void );
-
-	bool					IsPlayingBack() const			{ return m_bIsPlayingBack; }
-	bool					IsPaused() const				{ return m_bPaused; }
-	bool					IsMultiplayer() const			{ return m_bMultiplayer; }
-
-	bool					IsInterruptable();
-	virtual void			ClearInterrupt();
-	virtual void			CheckInterruptCompletion();
-
-	virtual bool			InterruptThisScene( CSceneEntity *otherScene );
-	void					RequestCompletionNotification( CSceneEntity *otherScene );
-
-	virtual void			NotifyOfCompletion( CSceneEntity *interruptor );
-
-	void					AddListManager( CSceneListManager *pManager );
-
-	void					ClearActivatorTargets( void );
-
-	void					SetBreakOnNonIdle( bool bBreakOnNonIdle ) { m_bBreakOnNonIdle = bBreakOnNonIdle; }
-	bool					ShouldBreakOnNonIdle( void ) { return m_bBreakOnNonIdle; }
-
-	// Inputs
-	[[= ks::reflect::Input{ .name = "Start", .type = FIELD_VOID } ]] void InputStartPlayback( inputdata_t &inputdata );
-	[[= ks::reflect::Input{ .name = "Pause", .type = FIELD_VOID } ]] void InputPausePlayback( inputdata_t &inputdata );
-	[[= ks::reflect::Input{ .name = "Resume", .type = FIELD_VOID } ]] void InputResumePlayback( inputdata_t &inputdata );
-	[[= ks::reflect::Input{ .name = "Cancel", .type = FIELD_VOID } ]] void InputCancelPlayback( inputdata_t &inputdata );
-	[[= ks::reflect::Input{ .name = "CancelAtNextInterrupt", .type = FIELD_VOID } ]] void InputCancelAtNextInterrupt( inputdata_t &inputdata );
-	[[= ks::reflect::Input{ .name = "PitchShift", .type = FIELD_FLOAT } ]] void InputPitchShiftPlayback( inputdata_t &inputdata );
-	[[= ks::reflect::Input{ .name = "Trigger", .type = FIELD_INTEGER } ]] void InputTriggerEvent( inputdata_t &inputdata );
-
-	// If the scene is playing, finds an actor in the scene who can respond to the specified concept token
-	[[= ks::reflect::Input{ .name = "InterjectResponse", .type = FIELD_STRING } ]] void InputInterjectResponse( inputdata_t &inputdata );
-
-	// If this scene is waiting on an actor, give up and quit trying.
-	[[= ks::reflect::Input{ .name = "StopWaitingForActor", .type = FIELD_VOID } ]] void InputStopWaitingForActor( inputdata_t &inputdata );
-
-	virtual void StartPlayback( void );
-	virtual void PausePlayback( void );
-	virtual void ResumePlayback( void );
-	virtual void CancelPlayback( void );
-	virtual void PitchShiftPlayback( float fPitch );
-	virtual void QueueResumePlayback( void );
-
-	bool		 ValidScene() const;
-
-	// Scene load/unload
-	static CChoreoScene			*LoadScene( const char *filename, IChoreoEventCallback *pCallback );
-
-	void					UnloadScene( void );
-
-	struct SpeakEventSound_t
-	{
-		std::string_view	m_Symbol;	// view into the prefetch pool
-		float		m_flStartTime;
-	};
-
-	// Sort by event start time
-	struct SpeakEventSoundLess
-	{
-		bool operator()( const SpeakEventSound_t& lhs, const SpeakEventSound_t& rhs ) const { return lhs.m_flStartTime < rhs.m_flStartTime; }
-	};
-	using SpeakEventSounds_t = std::multiset< SpeakEventSound_t, SpeakEventSoundLess >;
-
-	bool					GetSoundNameForPlayer( CChoreoEvent *event, CBasePlayer *player, char *buf, std::size_t buflen );
-
-	void					BuildSortedSpeakEventSoundsPrefetchList(
-								CChoreoScene *scene,
-								ks::intern_pool& table,
-								SpeakEventSounds_t& soundnames,
-								float timeOffset );
-	void					PrefetchSpeakEventSounds( const SpeakEventSounds_t& soundnames );
-
-	// Event handlers
-	virtual void			DispatchStartExpression( CChoreoScene *scene, CBaseFlex *actor, CChoreoEvent *event );
-	virtual void			DispatchEndExpression( CChoreoScene *scene, CBaseFlex *actor, CChoreoEvent *event );
-	virtual void			DispatchStartFlexAnimation( CChoreoScene *scene, CBaseFlex *actor, CChoreoEvent *event );
-	virtual void			DispatchEndFlexAnimation( CChoreoScene *scene, CBaseFlex *actor, CChoreoEvent *event );
-	virtual void			DispatchStartGesture( CChoreoScene *scene, CBaseFlex *actor, CChoreoEvent *event );
-	virtual void			DispatchEndGesture( CChoreoScene *scene, CBaseFlex *actor, CChoreoEvent *event );
-	virtual void			DispatchStartLookAt( CChoreoScene *scene, CBaseFlex *actor, CBaseEntity *actor2, CChoreoEvent *event );
-	virtual void			DispatchEndLookAt( CChoreoScene *scene, CBaseFlex *actor, CChoreoEvent *event );
-	virtual void			DispatchStartMoveTo( CChoreoScene *scene, CBaseFlex *actor, CBaseEntity *actor2, CChoreoEvent *event );
-	virtual void			DispatchEndMoveTo( CChoreoScene *scene, CBaseFlex *actor, CChoreoEvent *event );
-	virtual	void			DispatchStartSpeak( CChoreoScene *scene, CBaseFlex *actor, CChoreoEvent *event, soundlevel_t iSoundlevel );
-	virtual void			DispatchEndSpeak( CChoreoScene *scene, CBaseFlex *actor, CChoreoEvent *event );
-	virtual void			DispatchStartFace( CChoreoScene *scene, CBaseFlex *actor, CBaseEntity *actor2, CChoreoEvent *event );
-	virtual void			DispatchEndFace( CChoreoScene *scene, CBaseFlex *actor, CChoreoEvent *event );
-	virtual void			DispatchStartSequence( CChoreoScene *scene, CBaseFlex *actor, CChoreoEvent *event );
-	virtual void			DispatchEndSequence( CChoreoScene *scene, CBaseFlex *actor, CChoreoEvent *event );
-	virtual void			DispatchStartSubScene( CChoreoScene *scene, CBaseFlex *actor, CChoreoEvent *event );
-	virtual void			DispatchStartInterrupt( CChoreoScene *scene, CChoreoEvent *event );
-	virtual void			DispatchEndInterrupt( CChoreoScene *scene, CChoreoEvent *event );
-	virtual void			DispatchStartGeneric( CChoreoScene *scene, CBaseFlex *actor, CChoreoEvent *event );
-	virtual void			DispatchEndGeneric( CChoreoScene *scene, CBaseFlex *actor, CChoreoEvent *event );
-
-	// NPC can play interstitial vcds (such as responding to the player doing something during a scene)
-	virtual void			DispatchStartPermitResponses( CChoreoScene *scene, CBaseFlex *actor, CChoreoEvent *event );
-	virtual void			DispatchEndPermitResponses( CChoreoScene *scene, CBaseFlex *actor, CChoreoEvent *event );
-
-	// Global events
-	virtual void			DispatchProcessLoop( CChoreoScene *scene, CChoreoEvent *event );
-	virtual void			DispatchPauseScene( CChoreoScene *scene, const char *parameters );
-	virtual void			DispatchStopPoint( CChoreoScene *scene, const char *parameters );
-
-	virtual float			EstimateLength( void );
-
-	void					CancelIfSceneInvolvesActor( CBaseEntity *pActor );
-	bool					InvolvesActor( CBaseEntity *pActor );		// NOTE: returns false if scene hasn't loaded yet
-
-	void					GenerateSoundScene( CBaseFlex *pActor, const char *soundname );
-
-	virtual float			GetPostSpeakDelay()	{ return 1.0; }
-
-	bool					HasUnplayedSpeech( void );
-	bool					HasFlexAnimation( void );
-
-	void					SetCurrentTime( float t, bool forceClientSync );
-
-	[[= ks::reflect::Input{ .name = "ScriptPlayerDeath", .type = FIELD_VOID } ]]
-	void					InputScriptPlayerDeath( inputdata_t &inputdata );
-
-	[[= ks::reflect::Input{ .name = "SetTarget1", .type = FIELD_STRING } ]] void	InputSetTarget1( inputdata_t &inputdata );
-	[[= ks::reflect::Input{ .name = "SetTarget2", .type = FIELD_STRING } ]] void	InputSetTarget2( inputdata_t &inputdata );
-	[[= ks::reflect::Input{ .name = "SetTarget3", .type = FIELD_STRING } ]] void	InputSetTarget3( inputdata_t &inputdata );
-	[[= ks::reflect::Input{ .name = "SetTarget4", .type = FIELD_STRING } ]] void	InputSetTarget4( inputdata_t &inputdata );
-
-	void					AddBroadcastTeamTarget( int nTeamIndex );
-	void					RemoveBroadcastTeamTarget( int nTeamIndex );
-
-// Data
-public:
-	[[= ks::reflect::Key{ .name = "SceneFile" } ]] string_t				m_iszSceneFile;
-
-	[[= ks::reflect::Key{ .name = "ResumeSceneFile" } ]] string_t		m_iszResumeSceneFile;
-	EHANDLE					m_hWaitingForThisResumeScene;
-	bool					m_bWaitingForResumeScene;
-
-	[[= ks::reflect::Key{ .name = "target1" } ]] string_t				m_iszTarget1;
-	[[= ks::reflect::Key{ .name = "target2" } ]] string_t				m_iszTarget2;
-	[[= ks::reflect::Key{ .name = "target3" } ]] string_t				m_iszTarget3;
-	[[= ks::reflect::Key{ .name = "target4" } ]] string_t				m_iszTarget4;
-	[[= ks::reflect::Key{ .name = "target5" } ]] string_t				m_iszTarget5;
-	[[= ks::reflect::Key{ .name = "target6" } ]] string_t				m_iszTarget6;
-	[[= ks::reflect::Key{ .name = "target7" } ]] string_t				m_iszTarget7;
-	[[= ks::reflect::Key{ .name = "target8" } ]] string_t				m_iszTarget8;
-
-	EHANDLE					m_hTarget1;
-	EHANDLE					m_hTarget2;
-	EHANDLE					m_hTarget3;
-	EHANDLE					m_hTarget4;
-	EHANDLE					m_hTarget5;
-	EHANDLE					m_hTarget6;
-	EHANDLE					m_hTarget7;
-	EHANDLE					m_hTarget8;
-
-	CNetworkVar( bool, m_bIsPlayingBack, [[= ks::reflect::Net{} ]] );
-	CNetworkVar( bool, m_bPaused, [[= ks::reflect::Net{} ]] );
-	CNetworkVar( bool, m_bMultiplayer, [[= ks::reflect::Net{} ]] );
-	CNetworkVar( float, m_flForceClientTime, [[= ks::reflect::Net{ .bits = 32 } ]] );
-
-	float					m_flCurrentTime;
-	float					m_flFrameTime;
-	bool					m_bCancelAtNextInterrupt;
-
-	float					m_fPitch;
-
-	bool					m_bAutomated;
-	int						m_nAutomatedAction;
-	float					m_flAutomationDelay;
-	float					m_flAutomationTime;
-
-	// A pause from an input require	s another input to unpause (it's a hard pause)
-	bool					m_bPausedViaInput;
-
-// Moved for cache [9/22/2010 tom]
-// 	// Waiting for the actor to be able to speak.
-// 	bool					m_bWaitingForActor;
-//
-// 	// Waiting for a point at which we can interrupt our actors
-// 	bool					m_bWaitingForInterrupt;
-	bool					m_bInterruptedActorsScenes;
-
-	bool					m_bBreakOnNonIdle;
-
-public:
-	virtual CBaseFlex		*FindNamedActor( int index );
-	virtual CBaseFlex		*FindNamedActor( CChoreoActor *pChoreoActor );
-	virtual CBaseFlex		*FindNamedActor( const char *name );
-	virtual CBaseEntity		*FindNamedEntity( const char *name, CBaseEntity *pActor = nullptr, bool bBaseFlexOnly = false, bool bUseClear = false );
-	CBaseEntity				*FindNamedTarget( string_t iszTarget, bool bBaseFlexOnly = false );
-	virtual CBaseEntity		*FindNamedEntityClosest( const char *name, CBaseEntity *pActor = nullptr, bool bBaseFlexOnly = false, bool bUseClear = false, const char *pszSecondary = nullptr );
-	HSCRIPT					ScriptFindNamedEntity( const char *name );
-	bool					ScriptLoadSceneFromString( const char * pszFilename, const char *pszData );
-
-private:
-
-	std::vector< CHandle< CBaseFlex > >		m_hActorList;
-
-private:
-
-	inline void				SetRestoring( bool bRestoring );
-
-	// Prevent derived classed from using this!
-	public: void			Think_Impl( void ) {}
-	private:;
-
-	void					ClearSceneEvents( CChoreoScene *scene, bool canceled );
-	void					ClearSchedules( CChoreoScene *scene );
-
-	float					GetSoundSystemLatency( void );
-	void					PrecacheScene( CChoreoScene *scene );
-
-	CChoreoScene			*GenerateSceneForSound( CBaseFlex *pFlexActor, const char *soundname );
-
-	bool					CheckActors();
-
-	void					PrefetchAnimBlocks( CChoreoScene *scene );
-
-	bool					ShouldNetwork() const;
-	// Set if we tried to async the scene but the FS returned that the data was not loadable
-	bool					m_bSceneMissing;
-
-	// Moved for cache [9/22/2010 tom]
-	// 	CChoreoScene			*m_pScene;
-	CNetworkVar( int, m_nSceneStringIndex,
-	             [[= ks::reflect::Net{ .bits = MAX_CHOREO_SCENES_STRING_BITS, .flags = SPROP_UNSIGNED } ]] );
-
-	[[= ks::reflect::Key{ .name = "OnStart" } ]] COutputEvent			m_OnStart;
-	[[= ks::reflect::Key{ .name = "OnCompletion" } ]] COutputEvent		m_OnCompletion;
-	[[= ks::reflect::Key{ .name = "OnCanceled" } ]] COutputEvent		m_OnCanceled;
-	[[= ks::reflect::Key{ .name = "OnTrigger1" } ]] COutputEvent		m_OnTrigger1;
-	[[= ks::reflect::Key{ .name = "OnTrigger2" } ]] COutputEvent		m_OnTrigger2;
-	[[= ks::reflect::Key{ .name = "OnTrigger3" } ]] COutputEvent		m_OnTrigger3;
-	[[= ks::reflect::Key{ .name = "OnTrigger4" } ]] COutputEvent		m_OnTrigger4;
-	[[= ks::reflect::Key{ .name = "OnTrigger5" } ]] COutputEvent		m_OnTrigger5;
-	[[= ks::reflect::Key{ .name = "OnTrigger6" } ]] COutputEvent		m_OnTrigger6;
-	[[= ks::reflect::Key{ .name = "OnTrigger7" } ]] COutputEvent		m_OnTrigger7;
-	[[= ks::reflect::Key{ .name = "OnTrigger8" } ]] COutputEvent		m_OnTrigger8;
-	[[= ks::reflect::Key{ .name = "OnTrigger9" } ]] COutputEvent		m_OnTrigger9;
-	[[= ks::reflect::Key{ .name = "OnTrigger10" } ]] COutputEvent		m_OnTrigger10;
-	[[= ks::reflect::Key{ .name = "OnTrigger11" } ]] COutputEvent		m_OnTrigger11;
-	[[= ks::reflect::Key{ .name = "OnTrigger12" } ]] COutputEvent		m_OnTrigger12;
-	[[= ks::reflect::Key{ .name = "OnTrigger13" } ]] COutputEvent		m_OnTrigger13;
-	[[= ks::reflect::Key{ .name = "OnTrigger14" } ]] COutputEvent		m_OnTrigger14;
-	[[= ks::reflect::Key{ .name = "OnTrigger15" } ]] COutputEvent		m_OnTrigger15;
-	[[= ks::reflect::Key{ .name = "OnTrigger16" } ]] COutputEvent		m_OnTrigger16;
-
-	CChoreoScene			*m_pScene;
-
-	// Waiting for the actor to be able to speak.
-	bool					m_bWaitingForActor;
-
-	// Waiting for a point at which we can interrupt our actors
-	bool					m_bWaitingForInterrupt;
-
-	int						m_nInterruptCount;
-	bool					m_bInterrupted;
-	CHandle< CSceneEntity >	m_hInterruptScene;
-
-	bool					m_bCompletedEarly;
-
-	bool					m_bInterruptSceneFinished;
-	std::vector< CHandle< CSceneEntity > >	m_hNotifySceneCompletion;
-	std::vector< CHandle< CSceneListManager > >	m_hListManagers;
-
-	bool					m_bRestoring;
-
-	bool					m_bGenerated;
-	string_t				m_iszSoundName;
-	CHandle< CBaseFlex >	m_hActor;
-
-	EHANDLE					m_hActivator;
-
-	[[= ks::reflect::Key{ .name = "busyactor" } ]] int				m_BusyActor;
-
-	[[= ks::reflect::Key{ .name = "onplayerdeath" } ]] int			m_iPlayerDeathBehavior;
-
-	CRecipientFilter		*m_pRecipientFilter;
-
-public:
-	void					SetBackground( bool bIsBackground );
-	bool					IsBackground( void );
-};
 
 LINK_ENTITY_TO_CLASS( logic_choreographed_scene, CSceneEntity );
 LINK_ENTITY_TO_CLASS_ALIAS( scripted_scene, CSceneEntity );
@@ -698,7 +290,7 @@ IMPLEMENT_REFLECT_SERVERCLASS( CSceneEntity, DT_SceneEntity )
 
 IMPLEMENT_REFLECT_DATAMAP( CSceneEntity )
 
-BEGIN_ENT_SCRIPTDESC( CSceneEntity, CBaseEntity, "Choreographed scene which controls animation and/or dialog on one or more actors." )
+BEGIN_SCRIPTDESC( CSceneEntity, CBaseEntity, "Choreographed scene which controls animation and/or dialog on one or more actors." )
 	DEFINE_SCRIPTFUNC( EstimateLength, "Returns length of this scene in seconds." )
 	DEFINE_SCRIPTFUNC( IsPlayingBack, "If this scene is currently playing." )
 	DEFINE_SCRIPTFUNC( IsPaused, "If this scene is currently paused." )
@@ -707,6 +299,8 @@ BEGIN_ENT_SCRIPTDESC( CSceneEntity, CBaseEntity, "Choreographed scene which cont
 	DEFINE_SCRIPTFUNC_NAMED( ScriptFindNamedEntity, "FindNamedEntity", "given an entity reference, such as !target, get actual entity from scene object" )
 	DEFINE_SCRIPTFUNC_NAMED( ScriptLoadSceneFromString, "LoadSceneFromString", "given a dummy scene name and a vcd string, load the scene" )
 END_SCRIPTDESC();
+
+ScriptClassDesc_t *CSceneEntity::GetScriptDesc_Impl() { return ::GetScriptDesc( this ); }
 
 //-----------------------------------------------------------------------------
 // Purpose:
@@ -1229,7 +823,7 @@ void CSceneEntity::PauseThink( void )
 //-----------------------------------------------------------------------------
 // Purpose:
 //-----------------------------------------------------------------------------
-void CSceneEntity::DispatchPauseScene( CChoreoScene *scene, const char *parameters )
+void CSceneEntity::DispatchPauseScene_Impl( CChoreoScene *scene, const char *parameters )
 {
 	// Don't pause during restore, since we'll be restoring the pause state already
 	if ( m_bRestoring )
@@ -1497,12 +1091,12 @@ void CSceneEntity::DispatchEndLookAt( CChoreoScene *scene, CBaseFlex *actor, CCh
 // Input  : *actor -
 //			*parameters -
 //-----------------------------------------------------------------------------
-void CSceneEntity::DispatchStartMoveTo( CChoreoScene *scene, CBaseFlex *actor, CBaseEntity *actor2, CChoreoEvent *event )
+void CSceneEntity::DispatchStartMoveTo_Impl( CChoreoScene *scene, CBaseFlex *actor, CBaseEntity *actor2, CChoreoEvent *event )
 {
 	actor->AddSceneEvent( scene, event, actor2, this );
 }
 
-void CSceneEntity::DispatchEndMoveTo( CChoreoScene *scene, CBaseFlex *actor, CChoreoEvent *event )
+void CSceneEntity::DispatchEndMoveTo_Impl( CChoreoScene *scene, CBaseFlex *actor, CChoreoEvent *event )
 {
 	actor->RemoveSceneEvent( scene, event, m_bRestoring );
 }
@@ -1852,7 +1446,7 @@ void CSceneEntity::DispatchEndSpeak( CChoreoScene *scene, CBaseFlex *actor, CCho
 // Input  : *actor -
 //			*actor2 -
 //-----------------------------------------------------------------------------
-void CSceneEntity::DispatchStartFace( CChoreoScene *scene, CBaseFlex *actor, CBaseEntity *actor2, CChoreoEvent *event )
+void CSceneEntity::DispatchStartFace_Impl( CChoreoScene *scene, CBaseFlex *actor, CBaseEntity *actor2, CChoreoEvent *event )
 {
 	actor->AddSceneEvent( scene, event, actor2, this );
 }
@@ -1862,7 +1456,7 @@ void CSceneEntity::DispatchStartFace( CChoreoScene *scene, CBaseFlex *actor, CBa
 // Input  : *actor -
 //			*actor2 -
 //-----------------------------------------------------------------------------
-void CSceneEntity::DispatchEndFace( CChoreoScene *scene, CBaseFlex *actor, CChoreoEvent *event )
+void CSceneEntity::DispatchEndFace_Impl( CChoreoScene *scene, CBaseFlex *actor, CChoreoEvent *event )
 {
 	actor->RemoveSceneEvent( scene, event, m_bRestoring );
 }
@@ -1871,7 +1465,7 @@ void CSceneEntity::DispatchEndFace( CChoreoScene *scene, CBaseFlex *actor, CChor
 // Purpose:
 // Input  : *actor -
 //-----------------------------------------------------------------------------
-void CSceneEntity::DispatchStartSequence( CChoreoScene *scene, CBaseFlex *actor, CChoreoEvent *event )
+void CSceneEntity::DispatchStartSequence_Impl( CChoreoScene *scene, CBaseFlex *actor, CChoreoEvent *event )
 {
 	actor->AddSceneEvent( scene, event, nullptr, this );
 }
@@ -1880,7 +1474,7 @@ void CSceneEntity::DispatchStartSequence( CChoreoScene *scene, CBaseFlex *actor,
 // Purpose:
 // Input  : *actor -
 //-----------------------------------------------------------------------------
-void CSceneEntity::DispatchEndSequence( CChoreoScene *scene, CBaseFlex *actor, CChoreoEvent *event )
+void CSceneEntity::DispatchEndSequence_Impl( CChoreoScene *scene, CBaseFlex *actor, CChoreoEvent *event )
 {
 	actor->RemoveSceneEvent( scene, event, m_bRestoring );
 }
@@ -1910,7 +1504,7 @@ void CSceneEntity::DispatchEndPermitResponses( CChoreoScene *scene, CBaseFlex *a
 //-----------------------------------------------------------------------------
 // Purpose:
 //-----------------------------------------------------------------------------
-float CSceneEntity::EstimateLength( void )
+float CSceneEntity::EstimateLength_Impl( void )
 {
 	if ( !m_pScene )
 	{
@@ -1956,7 +1550,7 @@ bool CSceneEntity::InvolvesActor( CBaseEntity *pActor )
 //-----------------------------------------------------------------------------
 // Purpose:
 //-----------------------------------------------------------------------------
-void CSceneEntity::DoThink( float frametime )
+void CSceneEntity::DoThink_Impl( float frametime )
 {
 	CheckInterruptCompletion();
 
@@ -2353,7 +1947,7 @@ void CSceneEntity::PrefetchAnimBlocks( CChoreoScene *scene )
 	Msg( "%d of %d animations resident\n", resident, checked );
 }
 
-void CSceneEntity::OnLoaded()
+void CSceneEntity::OnLoaded_Impl()
 {
 	m_bMultiplayer = gpGlobals->maxClients > 1;
 }
@@ -2361,7 +1955,7 @@ void CSceneEntity::OnLoaded()
 //-----------------------------------------------------------------------------
 // Purpose: Initiate scene playback
 //-----------------------------------------------------------------------------
-void CSceneEntity::StartPlayback( void )
+void CSceneEntity::StartPlayback_Impl( void )
 {
 	if ( !m_pScene )
 	{
@@ -3277,7 +2871,7 @@ bool CSceneEntity::ShouldNetwork() const
 	return false;
 }
 
-CChoreoScene *CSceneEntity::LoadScene( const char *filename, IChoreoEventCallback *pCallback )
+CChoreoScene *CSceneEntity::LoadScene( const char *filename, IChoreoEventCallback callback )
 {
 	DevMsg( 2, "Blocking load of scene from '%s'\n", filename );
 
@@ -3299,7 +2893,8 @@ CChoreoScene *CSceneEntity::LoadScene( const char *filename, IChoreoEventCallbac
 
 	CChoreoScene *pScene = new CChoreoScene( nullptr );
 	ks::byte_reader buf( pBuffer, fileSize );
-	if ( !pScene->RestoreFromBinaryBuffer( buf, loadfile, &g_ChoreoStringPool ) )
+	IChoreoStringPool pool( g_ChoreoStringPool );
+	if ( !pScene->RestoreFromBinaryBuffer( buf, loadfile, &pool ) )
 	{
 		Warning( "CSceneEntity::LoadScene: Unable to load binary scene '%s'\n", loadfile );
 		delete pScene;
@@ -3308,7 +2903,7 @@ CChoreoScene *CSceneEntity::LoadScene( const char *filename, IChoreoEventCallbac
 	else
 	{
 		pScene->SetPrintFunc( LocalScene_Printf );
-		pScene->SetEventCallbackInterface( pCallback );
+		pScene->SetEventCallbackInterface( callback );
 	}
 
 	FreeSceneFileMemory( pBuffer );
@@ -3537,7 +3132,7 @@ CBaseFlex *CSceneEntity::FindNamedActor( const char *name )
 	}
 
 	// Make sure it can actually do facial animation, etc.
-	CBaseFlex *flexEntity = dynamic_cast< CBaseFlex * >( entity );
+	CBaseFlex *flexEntity = entity_cast<CBaseFlex>( entity );
 	if ( !flexEntity )
 	{
 		// That actor was not a CBaseFlex!
@@ -3567,7 +3162,7 @@ CBaseEntity *CSceneEntity::FindNamedTarget( string_t iszTarget, bool bBaseFlexOn
 		if ( bBaseFlexOnly )
 		{
 			// Make sure it can actually do facial animation, etc.
-			if ( dynamic_cast< CBaseFlex * >( pTarget ) )
+			if ( entity_cast<CBaseFlex>( pTarget ) )
 				return pTarget;
 		}
 		else
@@ -3583,7 +3178,7 @@ CBaseEntity *CSceneEntity::FindNamedTarget( string_t iszTarget, bool bBaseFlexOn
 //-----------------------------------------------------------------------------
 // Purpose: Filters entities only if they're clear
 //-----------------------------------------------------------------------------
-class CSceneFindMarkFilter : public IEntityFindFilter
+class CSceneFindMarkFilter
 {
 public:
 	void SetActor( CBaseEntity *pActor )
@@ -3630,7 +3225,7 @@ private:
 //-----------------------------------------------------------------------------
 // Purpose: Finds the entity nearest to both entities, and is clear
 //-----------------------------------------------------------------------------
-class CSceneFindNearestMarkFilter : public IEntityFindFilter
+class CSceneFindNearestMarkFilter
 {
 public:
 
@@ -3728,7 +3323,7 @@ HSCRIPT CSceneEntity::ScriptFindNamedEntity( const char *name )
 // Input  : *name -
 // Output : CBaseFlex
 //-----------------------------------------------------------------------------
-CBaseEntity *CSceneEntity::FindNamedEntity( const char *name, CBaseEntity *pActor, bool bBaseFlexOnly, bool bUseClear )
+CBaseEntity *CSceneEntity::FindNamedEntity_Impl( const char *name, CBaseEntity *pActor, bool bBaseFlexOnly, bool bUseClear )
 {
 	CBaseEntity *entity = nullptr;
 
@@ -4038,8 +3633,8 @@ void scene_interrupt( const CCommand &args )
 	const char *scene1 = args[1];
 	const char *scene2 = args[2];
 
-	CSceneEntity *s1 = dynamic_cast< CSceneEntity * >( gEntList.FindEntityByName( NULL, scene1 ) );
-	CSceneEntity *s2 = dynamic_cast< CSceneEntity * >( gEntList.FindEntityByName( NULL, scene2 ) );
+	CSceneEntity *s1 = entity_cast<CSceneEntity>( gEntList.FindEntityByName( NULL, scene1 ) );
+	CSceneEntity *s2 = entity_cast<CSceneEntity>( gEntList.FindEntityByName( NULL, scene2 ) );
 
 	if ( !s1 || !s2 )
 		return;
@@ -4230,10 +3825,10 @@ void CSceneEntity::OnSceneFinished( bool canceled, bool fireoutput )
 		CBaseFlex *pFlex =  FindNamedActor( 0 ) ;
 		if ( pFlex )
 		{
-			CBaseMultiplayerPlayer *pAsPlayer = dynamic_cast<CBaseMultiplayerPlayer *>(pFlex);
+			CBaseMultiplayerPlayer *pAsPlayer = entity_cast<CBaseMultiplayerPlayer>(pFlex);
 			if (pAsPlayer)
 			{
-				CAI_Expresser *pExpresser = pAsPlayer->GetExpresser();
+				CMultiplayer_Expresser *pExpresser = pAsPlayer->GetExpresser();
 				pExpresser->OnSpeechFinished();
 			}
 			
@@ -4390,59 +3985,6 @@ void CSceneEntity::RemoveBroadcastTeamTarget( int nTeamIndex )
 // Input  :
 // Output :
 //-----------------------------------------------------------------------------
-class CInstancedSceneEntity : public CSceneEntity
-{
-	DECLARE_CLASS( CInstancedSceneEntity, CSceneEntity );
-public:
-	EHANDLE					m_hOwner;
-	bool					m_bHadOwner;
-	float					m_flPostSpeakDelay;
-	float					m_flPreDelay;
-	char					m_szInstanceFilename[ CChoreoScene::MAX_SCENE_FILENAME ];
-	bool					m_bIsBackground;
-
-	virtual void			StartPlayback( void );
-	virtual void			DoThink( float frametime );
-	virtual CBaseFlex		*FindNamedActor( const char *name );
-	virtual CBaseEntity		*FindNamedEntity( const char *name );
-	virtual float			GetPostSpeakDelay()	{ return m_flPostSpeakDelay; }
-	virtual void			SetPostSpeakDelay( float flDelay ) { m_flPostSpeakDelay = flDelay; }
-	virtual float			GetPreDelay()	{ return m_flPreDelay; }
-	virtual void			SetPreDelay( float flDelay ) { m_flPreDelay = flDelay; }
-
-	virtual void			OnLoaded();
-
-	virtual void			DispatchStartMoveTo( CChoreoScene *scene, CBaseFlex *actor, CBaseEntity *actor2, CChoreoEvent *event )
-							{
-								if (PassThrough( actor )) BaseClass::DispatchStartMoveTo( scene, actor, actor2, event );
-							};
-
-	virtual void			DispatchEndMoveTo( CChoreoScene *scene, CBaseFlex *actor, CChoreoEvent *event )
-							{
-								if (PassThrough( actor )) BaseClass::DispatchEndMoveTo( scene, actor, event );
-							};
-
-	virtual void			DispatchStartFace( CChoreoScene *scene, CBaseFlex *actor, CBaseEntity *actor2, CChoreoEvent *event )
-							{
-								if (PassThrough( actor )) BaseClass::DispatchStartFace( scene, actor, actor2, event );
-							};
-
-	virtual void			DispatchEndFace( CChoreoScene *scene, CBaseFlex *actor, CChoreoEvent *event )
-							{
-								if (PassThrough( actor )) BaseClass::DispatchEndFace( scene, actor, event );
-							};
-
-	virtual void			DispatchStartSequence( CChoreoScene *scene, CBaseFlex *actor, CChoreoEvent *event )  { /* suppress */ };
-	virtual void			DispatchEndSequence( CChoreoScene *scene, CBaseFlex *actor, CChoreoEvent *event ) { /* suppress */ };
-	virtual void			DispatchPauseScene( CChoreoScene *scene, const char *parameters ) { /* suppress */ };
-
-	void OnRestore_Impl();
-
-	virtual float			EstimateLength( void );
-
-private:
-	bool					PassThrough( CBaseFlex *actor );
-};
 
 LINK_ENTITY_TO_CLASS( instanced_scripted_scene, CInstancedSceneEntity );
 
@@ -4620,7 +4162,7 @@ float InstancedAutoGeneratedSoundScene( CBaseFlex *pActor, char const *soundname
 void StopScriptedScene( CBaseFlex *pActor, EHANDLE hSceneEnt )
 {
 	CBaseEntity *pEntity = hSceneEnt;
-	CSceneEntity *pScene = dynamic_cast<CSceneEntity *>(pEntity);
+	CSceneEntity *pScene = entity_cast<CSceneEntity>(pEntity);
 
 	if ( pScene )
 	{
@@ -4662,37 +4204,6 @@ int GetSceneSpeechCount( char const *pszScene )
 	return 0;
 }
 
-class CScenePrecacheSystem : public CAutoGameSystem
-{
-public:
-	CScenePrecacheSystem() : CAutoGameSystem( "CScenePrecacheSystem" )
-	{
-	}
-
-	// Level init, shutdown
-	virtual void LevelShutdownPreEntity()
-	{
-		m_RepeatCounts.clear();
-	}
-
-	bool ShouldPrecache( char const *pszScene )
-	{
-		int hash = HashStringCaselessConventional( pszScene );
-
-		auto [it, bInserted] = m_RepeatCounts.try_emplace( hash, 0 );
-		if ( !bInserted )
-		{
-			it->second++;
-			return false;
-		}
-
-		return true;
-	}
-
-private:
-
-	std::map< int, int > m_RepeatCounts;
-};
 
 static CScenePrecacheSystem g_ScenePrecacheSystem;
 //-----------------------------------------------------------------------------
@@ -4759,13 +4270,25 @@ HSCRIPT ScriptCreateSceneEntity( const char* pszScene )
 //-----------------------------------------------------------------------------
 // Purpose:
 //-----------------------------------------------------------------------------
-void CInstancedSceneEntity::StartPlayback( void )
+// Shipped speech scenes (bot radio chatter) name their actor "@radiovoice", a stand-in for whoever speaks:
+// resolve such names to the owner the scene was instanced for.
+CBaseEntity *CInstancedSceneEntity::FindNamedEntity_Impl( const char *name, CBaseEntity *pActor, bool bBaseFlexOnly, bool bUseClear )
+{
+	if ( name[0] == '@' && m_hOwner != nullptr )
+	{
+		return m_hOwner;
+	}
+
+	return BaseClass::FindNamedEntity_Impl( name, pActor, bBaseFlexOnly, bUseClear );
+}
+
+void CInstancedSceneEntity::StartPlayback_Impl( void )
 {
 	// Wait until our pre delay is over
 	if ( GetPreDelay() )
 		return;
 
-	BaseClass::StartPlayback();
+	BaseClass::StartPlayback_Impl();
 }
 
 //-----------------------------------------------------------------------------
@@ -4773,7 +4296,7 @@ void CInstancedSceneEntity::StartPlayback( void )
 // Input  :
 // Output :
 //-----------------------------------------------------------------------------
-void CInstancedSceneEntity::DoThink( float frametime )
+void CInstancedSceneEntity::DoThink_Impl( float frametime )
 {
 	CheckInterruptCompletion();
 
@@ -4860,7 +4383,7 @@ CBaseEntity *CInstancedSceneEntity::FindNamedEntity( const char *name )
 
 	if (!pOther)
 	{
-		pOther = BaseClass::FindNamedEntity( name );
+		pOther = BaseClass::FindNamedEntity_Impl( name );
 	}
 	return pOther;
 }
@@ -4908,14 +4431,14 @@ void CInstancedSceneEntity::OnRestore_Impl()
 //-----------------------------------------------------------------------------
 // Purpose:
 //-----------------------------------------------------------------------------
-float CInstancedSceneEntity::EstimateLength( void )
+float CInstancedSceneEntity::EstimateLength_Impl( void )
 {
-	return (BaseClass::EstimateLength() + GetPreDelay());
+	return (BaseClass::EstimateLength_Impl() + GetPreDelay());
 }
 
-void CInstancedSceneEntity::OnLoaded()
+void CInstancedSceneEntity::OnLoaded_Impl()
 {
-	BaseClass::OnLoaded();
+	BaseClass::OnLoaded_Impl();
 	SetBackground( m_bIsBackground );
 }
 
@@ -5108,7 +4631,7 @@ void CSceneManager::RemoveActorFromScenes( CBaseFlex *pActor, bool bInstancedOnl
 
 		// If only stopping instanced scenes, then skip it if it can't cast to an instanced scene
 		if ( bInstancedOnly &&
-			( dynamic_cast< CInstancedSceneEntity * >( pScene ) == nullptr ) )
+			( entity_cast<CInstancedSceneEntity>( pScene ) == nullptr ) )
 		{
 			continue;
 		}
@@ -5150,7 +4673,7 @@ void CSceneManager::PauseActorsScenes( CBaseFlex *pActor, bool bInstancedOnly  )
 
 		// If only stopping instanced scenes, then skip it if it can't cast to an instanced scene
 		if ( bInstancedOnly &&
-			( dynamic_cast< CInstancedSceneEntity * >( pScene ) == nullptr ) )
+			( entity_cast<CInstancedSceneEntity>( pScene ) == nullptr ) )
 		{
 			continue;
 		}
@@ -5207,7 +4730,7 @@ void CSceneManager::ResumeActorsScenes( CBaseFlex *pActor, bool bInstancedOnly  
 
 		// If only stopping instanced scenes, then skip it if it can't cast to an instanced scene
 		if ( bInstancedOnly &&
-			( dynamic_cast< CInstancedSceneEntity * >( pScene ) == nullptr ) )
+			( entity_cast<CInstancedSceneEntity>( pScene ) == nullptr ) )
 		{
 			continue;
 		}
@@ -5238,7 +4761,7 @@ void CSceneManager::QueueActorsScenesToResume( CBaseFlex *pActor, bool bInstance
 
 		// If only stopping instanced scenes, then skip it if it can't cast to an instanced scene
 		if ( bInstancedOnly &&
-			( dynamic_cast< CInstancedSceneEntity * >( pScene ) == nullptr ) )
+			( entity_cast<CInstancedSceneEntity>( pScene ) == nullptr ) )
 		{
 			continue;
 		}
@@ -5261,7 +4784,7 @@ bool CSceneManager::IsRunningScriptedScene( CBaseFlex *pActor, bool bIgnoreInsta
 		CSceneEntity *pScene = m_Scenes[ i ].Get();
 		if ( !pScene ||
 			 !pScene->IsPlayingBack() ||
-			 ( bIgnoreInstancedScenes && dynamic_cast<CInstancedSceneEntity *>(pScene) != nullptr )
+			 ( bIgnoreInstancedScenes && entity_cast<CInstancedSceneEntity>(pScene) != nullptr )
 			)
 		{
 			continue;
@@ -5284,7 +4807,7 @@ bool CSceneManager::IsRunningScriptedSceneAndNotPaused( CBaseFlex *pActor, bool 
 		if ( !pScene ||
 			 !pScene->IsPlayingBack() ||
 			 pScene->IsPaused() ||
-			 ( bIgnoreInstancedScenes && dynamic_cast<CInstancedSceneEntity *>(pScene) != nullptr )
+			 ( bIgnoreInstancedScenes && entity_cast<CInstancedSceneEntity>(pScene) != nullptr )
 			)
 		{
 			continue;
@@ -5311,7 +4834,7 @@ bool CSceneManager::IsRunningScriptedSceneWithSpeech( CBaseFlex *pActor, bool bI
 		CSceneEntity *pScene = m_Scenes[ i ].Get();
 		if ( !pScene ||
 			 !pScene->IsPlayingBack() ||
-			 ( bIgnoreInstancedScenes && dynamic_cast<CInstancedSceneEntity *>(pScene) != nullptr )
+			 ( bIgnoreInstancedScenes && entity_cast<CInstancedSceneEntity>(pScene) != nullptr )
 			)
 		{
 			continue;
@@ -5335,7 +4858,7 @@ bool CSceneManager::IsRunningScriptedSceneWithSpeechAndNotPaused( CBaseFlex *pAc
 		if ( !pScene ||
 			 !pScene->IsPlayingBack() ||
 			 pScene->IsPaused() ||
-			 ( bIgnoreInstancedScenes && dynamic_cast<CInstancedSceneEntity *>(pScene) != nullptr )
+			 ( bIgnoreInstancedScenes && entity_cast<CInstancedSceneEntity>(pScene) != nullptr )
 			)
 		{
 			continue;
@@ -5451,14 +4974,14 @@ void CSceneListManager::Activate_Impl( void )
 				m_hScenes[i] = gEntList.FindEntityByName( nullptr, STRING(m_iszScenes[i]) );
 				if ( m_hScenes[i] )
 				{
-					CSceneEntity *pScene = dynamic_cast<CSceneEntity*>(m_hScenes[i].Get());
+					CSceneEntity *pScene = entity_cast<CSceneEntity>(m_hScenes[i].Get());
 					if ( pScene )
 					{
 						pScene->AddListManager( this );
 					}
 					else
 					{
-						CSceneListManager *pList = dynamic_cast<CSceneListManager*>(m_hScenes[i].Get());
+						CSceneListManager *pList = entity_cast<CSceneListManager>(m_hScenes[i].Get());
 						if ( pList )
 						{
 							pList->AddListManager( this );
@@ -5559,7 +5082,7 @@ void CSceneListManager::ShutdownList( void )
 //-----------------------------------------------------------------------------
 void CSceneListManager::RemoveScene( int iIndex )
 {
-	CSceneEntity *pScene = dynamic_cast<CSceneEntity*>(m_hScenes[iIndex].Get());
+	CSceneEntity *pScene = entity_cast<CSceneEntity>(m_hScenes[iIndex].Get());
 	if ( pScene )
 	{
 		// Remove the scene
@@ -5568,7 +5091,7 @@ void CSceneListManager::RemoveScene( int iIndex )
 	}
 
 	// Tell the list manager to shut down all scenes
-	CSceneListManager *pList = dynamic_cast<CSceneListManager*>(m_hScenes[iIndex].Get());
+	CSceneListManager *pList = entity_cast<CSceneListManager>(m_hScenes[iIndex].Get());
 	if ( pList )
 	{
 		pList->ShutdownList();
@@ -5577,7 +5100,7 @@ void CSceneListManager::RemoveScene( int iIndex )
 
 void ReloadSceneFromDisk( CBaseEntity *ent )
 {
-	CSceneEntity *scene = dynamic_cast< CSceneEntity * >( ent );
+	CSceneEntity *scene = entity_cast<CSceneEntity>( ent );
 	if ( !scene )
 		return;
 
@@ -5590,7 +5113,7 @@ void ReloadSceneFromDisk( CBaseEntity *ent )
 //-----------------------------------------------------------------------------
 char const *GetSceneFilename( CBaseEntity *ent )
 {
-	CSceneEntity *scene = dynamic_cast< CSceneEntity * >( ent );
+	CSceneEntity *scene = entity_cast<CSceneEntity>( ent );
 	if ( !scene )
 		return "";
 
@@ -5756,74 +5279,86 @@ void Scene_Printf( const char *pFormat, ... )
 // Purpose: 
 // Output : const char
 //-----------------------------------------------------------------------------
-const char *CSceneTokenProcessor::CurrentToken( void )
+ISceneTokenProcessor g_TokenProcessor( []( const char *data, char *token, int maxLen ) -> const char * { return engine->ParseFile( data, token, maxLen ); } );
+
+
+CSceneListManager::~CSceneListManager() = default;
+CSceneManager::~CSceneManager() = default;
+CInstancedSceneEntity::~CInstancedSceneEntity() = default;
+
+CScenePrecacheSystem::~CScenePrecacheSystem() = default;
+
+CScenePrecacheSystem::CScenePrecacheSystem() : CAutoGameSystem( "CScenePrecacheSystem" )
 {
-	return m_szToken;
+	m_kind = GameSystemKindIds::kind_of< CScenePrecacheSystem >;
 }
 
-//-----------------------------------------------------------------------------
-// Purpose: 
-// Input  : crossline - 
-// Output : Returns true on success, false on failure.
-//-----------------------------------------------------------------------------
-bool CSceneTokenProcessor::GetToken( bool crossline )
+// the former virtuals of CSceneEntity, dispatched over the entity kinds (entity_kinds.cppm)
+
+auto CSceneEntity::DispatchEndFace( CChoreoScene *scene, CBaseFlex *actor, CChoreoEvent *event ) -> void
 {
-	// NOTE: crossline is ignored here, may need to implement if needed
-	m_pBuffer = engine->ParseFile( m_pBuffer, m_szToken, sizeof( m_szToken ) );
-	if ( 0 <= (int)std::strlen( m_szToken ) )
-		return true;
-	return false;
+	return EntityKinds::dispatch< ^^CSceneEntity::DispatchEndFace_Impl >( this, m_kind, scene, actor, event );
 }
 
-//-----------------------------------------------------------------------------
-// Purpose: 
-// Output : Returns true on success, false on failure.
-//-----------------------------------------------------------------------------
-bool CSceneTokenProcessor::TokenAvailable( void )
+auto CSceneEntity::DispatchEndMoveTo( CChoreoScene *scene, CBaseFlex *actor, CChoreoEvent *event ) -> void
 {
-	char const *search_p = m_pBuffer;
-
-	while ( *search_p <= 32)
-	{
-		if (*search_p == '\n')
-			return false;
-		search_p++;
-		if ( !*search_p )
-			return false;
-
-	}
-
-	if (*search_p == ';' || *search_p == '#' ||		 // semicolon and # is comment field
-		(*search_p == '/' && *((search_p)+1) == '/')) // also make // a comment field
-		return false;
-
-	return true;
+	return EntityKinds::dispatch< ^^CSceneEntity::DispatchEndMoveTo_Impl >( this, m_kind, scene, actor, event );
 }
 
-//-----------------------------------------------------------------------------
-// Purpose: 
-// Input  : *fmt - 
-//			... - 
-//-----------------------------------------------------------------------------
-void CSceneTokenProcessor::Error( const char *fmt, ... )
+auto CSceneEntity::DispatchEndSequence( CChoreoScene *scene, CBaseFlex *actor, CChoreoEvent *event ) -> void
 {
-	char string[ 2048 ];
-	std::va_list argptr;
-	__builtin_va_start( argptr, fmt );
-	V_vsnprintf( string, sizeof(string), fmt, argptr );
-	__builtin_va_end( argptr );
-
-	Warning( "%s", string );
-	contract_assert( 0 );
+	return EntityKinds::dispatch< ^^CSceneEntity::DispatchEndSequence_Impl >( this, m_kind, scene, actor, event );
 }
 
-//-----------------------------------------------------------------------------
-// Purpose: 
-// Input  : *buffer - 
-//-----------------------------------------------------------------------------
-void CSceneTokenProcessor::SetBuffer( char *buffer )
+auto CSceneEntity::DispatchPauseScene( CChoreoScene *scene, const char *parameters ) -> void
 {
-	m_pBuffer = buffer;
+	return EntityKinds::dispatch< ^^CSceneEntity::DispatchPauseScene_Impl >( this, m_kind, scene, parameters );
 }
 
-CSceneTokenProcessor g_TokenProcessor;
+auto CSceneEntity::DispatchStartFace( CChoreoScene *scene, CBaseFlex *actor, CBaseEntity *actor2, CChoreoEvent *event ) -> void
+{
+	return EntityKinds::dispatch< ^^CSceneEntity::DispatchStartFace_Impl >( this, m_kind, scene, actor, actor2, event );
+}
+
+auto CSceneEntity::DispatchStartMoveTo( CChoreoScene *scene, CBaseFlex *actor, CBaseEntity *actor2, CChoreoEvent *event ) -> void
+{
+	return EntityKinds::dispatch< ^^CSceneEntity::DispatchStartMoveTo_Impl >( this, m_kind, scene, actor, actor2, event );
+}
+
+auto CSceneEntity::DispatchStartSequence( CChoreoScene *scene, CBaseFlex *actor, CChoreoEvent *event ) -> void
+{
+	return EntityKinds::dispatch< ^^CSceneEntity::DispatchStartSequence_Impl >( this, m_kind, scene, actor, event );
+}
+
+auto CSceneEntity::DoThink( float frametime ) -> void
+{
+	return EntityKinds::dispatch< ^^CSceneEntity::DoThink_Impl >( this, m_kind, frametime );
+}
+
+
+auto CSceneEntity::EstimateLength(  ) -> float
+{
+	return EntityKinds::dispatch< ^^CSceneEntity::EstimateLength_Impl >( this, m_kind );
+}
+
+auto CSceneEntity::FindNamedEntity( const char *name, CBaseEntity *pActor, bool bBaseFlexOnly, bool bUseClear ) -> CBaseEntity *
+{
+	return EntityKinds::dispatch< ^^CSceneEntity::FindNamedEntity_Impl >( this, m_kind, name, pActor, bBaseFlexOnly, bUseClear );
+}
+
+auto CSceneEntity::GetPostSpeakDelay(  ) -> float
+{
+	return EntityKinds::dispatch< ^^CSceneEntity::GetPostSpeakDelay_Impl >( this, m_kind );
+}
+
+auto CSceneEntity::OnLoaded(  ) -> void
+{
+	return EntityKinds::dispatch< ^^CSceneEntity::OnLoaded_Impl >( this, m_kind );
+}
+
+
+
+auto CSceneEntity::StartPlayback(  ) -> void
+{
+	return EntityKinds::dispatch< ^^CSceneEntity::StartPlayback_Impl >( this, m_kind );
+}

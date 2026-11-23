@@ -11,11 +11,10 @@ import ks.math.vector;
 import ks.math.vector4d;
 import ks.math.vplane;
 import ks.platform;
-import ks.simd;
 import ks.tier1.filename_table;
 import ks.tier1.keyvalues;
 import ks.tier1.memstack;
-#include "idispinfo.h"
+#include "disp_handles.h"
 #include "shadowmgr.h"
 #include "vcollide.h"
 #include "studio.h"
@@ -24,7 +23,7 @@ import ks.tier1.memstack;
 #include "gl_model.h"
 #include "cmodel.h"
 #include "bspfile.h"
-#include "Overlay.h"
+#include "overlay_handles.h"
 //#include "datamap.h"
 #include "surfacehandle.h"
 #include "datacache/imdlcache.h"

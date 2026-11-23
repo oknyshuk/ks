@@ -8,8 +8,6 @@ import ks.math.vector;
 //			These should be used instead of direct manipulation to allow more
 //			flexibility in future ports or optimization.
 
-#ifndef NO_STRING_T
-
 //-----------------------------------------------------------------------------
 
 struct string_t
@@ -58,16 +56,6 @@ struct castable_string_t : public string_t // string_t is used in unions, hence,
 #define IDENT_STRINGS( s1, s2 )	( *((void **)&(s1)) == *((void **)&(s2)) )
 
 //-----------------------------------------------------------------------------
-
-#else	// NO_STRING_T
-
-typedef const char *string_t;
-#define NULL_STRING				0
-#define STRING( c_str )			( c_str )
-#define MAKE_STRING( c_str )	( c_str )
-#define IDENT_STRINGS( s1, s2 )	( *((void **)&(s1)) == *((void **)&(s2)) )
-
-#endif	// NO_STRING_T
 
 // Zero the object -- necessary for CNetworkVar and possibly other cases.
 inline void EnsureValidValue( string_t &x ) { x = NULL_STRING; }

@@ -3,7 +3,6 @@
 
 import ks.core.dbg;
 import ks.platform;
-import ks.simd;
 import ks.tier1.bitbuf;
 import ks.tier1.intern_pool;
 #include "bitbuf_errorhandler.h"

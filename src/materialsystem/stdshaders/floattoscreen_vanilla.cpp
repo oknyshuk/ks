@@ -8,6 +8,7 @@
 #include "floattoscreen_vanilla_ps20b.inc"
 #include "floattoscreen_ps20.inc"
 #include "floattoscreen_ps20b.inc"
+#include "shader_classes.h"
 
 BEGIN_VS_SHADER_FLAGS( floattoscreen_vanilla, "Help for floattoscreen_vanilla", SHADER_NOT_EDITABLE )
 	

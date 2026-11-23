@@ -8,7 +8,6 @@ import std;
 import ks.core.color;
 import ks.core.logging;
 import ks.platform;
-import ks.simd;
 import ks.tier1.keyvalues;
 #include "sound.h"
 #include "soundservice.h"
@@ -22,6 +21,7 @@ import ks.tier1.keyvalues;
 
 #include "sos_op.h"
 #include "sos_op_distant_dsp.h"
+#include "sos_op_kinds.h"
 
 #include "snd_dma.h"
 
@@ -40,7 +40,7 @@ SOS_REGISTER_INPUT_FLOAT( CSosOperatorDistantDSP, m_flInputLevel, SO_SINGLE, "in
 SOS_END_OPERATOR_CONSTRUCTOR( CSosOperatorDistantDSP, "calc_distant_dsp"  )
 
 
-void CSosOperatorDistantDSP::SetDefaults( void *pVoidMem ) const
+void CSosOperatorDistantDSP::SetDefaults_Impl( void *pVoidMem ) const
 {
 	CSosOperatorDistantDSP_t *pStructMem = (CSosOperatorDistantDSP_t *)pVoidMem;
 
@@ -51,7 +51,7 @@ void CSosOperatorDistantDSP::SetDefaults( void *pVoidMem ) const
 }
 
 
-void CSosOperatorDistantDSP::Execute( void *pVoidMem, channel_t *pChannel, CScratchPad *pScratchPad, CSosOperatorStack *pStack, int nOpIndex ) const
+void CSosOperatorDistantDSP::Execute_Impl( void *pVoidMem, channel_t *pChannel, CScratchPad *pScratchPad, CSosOperatorStack *pStack, int nOpIndex ) const
 {
 	CSosOperatorDistantDSP_t *pStructMem = (CSosOperatorDistantDSP_t *)pVoidMem;
 
@@ -67,17 +67,17 @@ void CSosOperatorDistantDSP::Execute( void *pVoidMem, channel_t *pChannel, CScra
 }
 
 
-void CSosOperatorDistantDSP::Print( void *pVoidMem, CSosOperatorStack *pStack, int nOpIndex, int nLevel ) const
+void CSosOperatorDistantDSP::Print_Impl( void *pVoidMem, CSosOperatorStack *pStack, int nOpIndex, int nLevel ) const
 {
 	//CSosOperatorDistantDSP_t *pStructMem = (CSosOperatorDistantDSP_t *)pVoidMem;
 	PrintBaseParams( pVoidMem, pStack, nOpIndex, nLevel );
 
 }
-void CSosOperatorDistantDSP::OpHelp(  ) const
+void CSosOperatorDistantDSP::OpHelp_Impl(  ) const
 {
 }
 
-void CSosOperatorDistantDSP::ParseKV( CSosOperatorStack *pStack, void *pVoidMem, KeyValues *pOpKeys ) const
+void CSosOperatorDistantDSP::ParseKV_Impl( CSosOperatorStack *pStack, void *pVoidMem, KeyValues *pOpKeys ) const
 {
 	CSosOperatorDistantDSP_t *pStructMem = (CSosOperatorDistantDSP_t *)pVoidMem;
 	KeyValues *pParams = pOpKeys->GetFirstSubKey();

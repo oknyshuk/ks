@@ -10,6 +10,10 @@ import ks.tier1.interfaces;
 //-----------------------------------------------------------------------------
 class IHardwareConfigInternal : public IMaterialSystemHardwareConfig
 {
+protected:
+	// Only the backend object of this program derives from it (and its members downcast to that object).
+	IHardwareConfigInternal() = default;
+
 public:
 	// Gets at the HW specific shader DLL name
 	const char *GetHWSpecificShaderDLLName() const;

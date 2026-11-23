@@ -7,6 +7,7 @@
 // main precompiled header for client files
 
 
+#include "game_entry.h"
 #include "common.h"
 
 #include "cmd.h"
@@ -63,7 +64,6 @@ import ks.core.vprof;
 import ks.math.compressed_vector;
 import ks.math.vector;
 import ks.platform;
-import ks.simd;
 import ks.tier1.convar;
 import ks.tier1.cvar;
 import ks.tier1.iconvar;
@@ -78,6 +78,7 @@ import ks.desktop;
 #include "localize/ilocalize.h"
 
 #include "engineui.h"
+#include "appframework/ilaunchermgr.h"
 #include "LoadScreenUpdate.h"
 
 
@@ -96,8 +97,8 @@ void UI_ActivateMouse();
 extern CreateInterfaceFn g_AppSystemFactory;
 
 // functions to reference GameUI and GameConsole functions, from GameUI.dll
-IGameUI *staticGameUIFuncs = nullptr;
-IGameUI* GetGameUI( void )
+GameUIHooks *staticGameUIFuncs = nullptr;
+GameUIHooks* GetGameUI( void )
 {
 	return staticGameUIFuncs;
 }
@@ -227,163 +228,17 @@ static ConCommand progress_enable("progress_enable", &BaseUI_ProgressEnabled_f )
 // Purpose: Centerpoint for handling all user interface in the engine
 //
 //-----------------------------------------------------------------------------
-class CEngineUI : public IEngineUIInternal
-{
-public:
-	CEngineUI();
-	~CEngineUI();
-
-	// Methods of IEngineUIInternal
-	void Init();
-	void Connect();
-	void Shutdown();
-	bool SetVGUIDirectories();
-	bool IsInitialized() const;
-	bool Key_Event( const InputEvent_t &event );
-	void UpdateButtonState( const InputEvent_t &event );
-	void PostInit();
-
-	CreateInterfaceFn GetGameUIFactory()
-	{
-		return m_GameUIFactory;
-	}
-	
-	// handlers for game UI (main menu)
-	void ActivateGameUI();
-	bool HideGameUI();
-	bool IsGameUIVisible();
-
-	// console
-	void ShowConsole();
-	void HideConsole();
-	bool IsConsoleVisible();
-	void ClearConsole();
-
-	// level loading
-	void OnLevelLoadingStarted( char const *levelName, bool bLocalServer );
-	void OnLevelLoadingFinished();
-	void NotifyOfServerConnect(const char *game, int IP, int connectionPort);
-	void NotifyOfServerDisconnect();
-	void UpdateProgressBar(LevelLoadingProgress_e progress, bool showDialog = true );
-	void UpdateCustomProgressBar( float progress, const wchar_t *desc );
-	void StartCustomProgress();
-	void FinishCustomProgress();
-	void UpdateSecondaryProgressBarWithFile( float progress, const char *pDesc, int nBytesTotal );
-	void UpdateSecondaryProgressBar( float progress, const wchar_t *desc );
-	void StartLoadingScreenForCommand( const char* command );
-	void StartLoadingScreenForKeyValues( KeyValues* keyValues );
-
-	void EnabledProgressBarForNextLoad()
-	{
-		m_bShowProgressDialog = true;
-	}
-
-	// Should pause?
-	bool ShouldPause();
-	void ShowErrorMessage();
-
-	void SetNotAllowedToHideGameUI( bool bNotAllowedToHide )
-	{
-		m_bNotAllowedToHideGameUI = bNotAllowedToHide;
-	}
-
-	void SetNotAllowedToShowGameUI( bool bNotAllowedToShow )
-	{
-		m_bNotAllowedToShowGameUI = bNotAllowedToShow;
-	}
-
-	void HideLoadingPlaque( void )
-	{
-		if ( scr_drawloading )
-		{
-			OnLevelLoadingFinished();
-			S_OnLoadScreen( false );
-		}
-
-		S_PreventSound(false);//it is now safe to use audio again.
-
-		scr_disabled_for_loading = false;
-		scr_drawloading = false;
-	}
-
-	void SetGameDLLPanelsVisible( bool show )
-	{
-	}
-
-	// Allows the level loading progress to show map-specific info
-	void SetProgressLevelName( const char *levelName );
-
-	void OnToolModeChanged( bool bGameMode );
-	InputContextHandle_t GetGameUIInputContext() { return m_hGameUIInputContext; }
-
-	void NeedConnectionProblemWaitScreen();
-	void ShowPasswordUI( char const *pchCurrentPW );
-
-	void SetProgressBias( float bias );
-	void UpdateProgressBar( float progress, const char *pszDesc = nullptr, bool showDialog = true );
-
-	bool IsPlayingFullScreenVideo();
-
-public:
-	void SetEngineVisible( bool state );
-
-	void Simulate();
-
-	// debug overlays
-	void HideDebugSystem();
-
-	bool IsShiftKeyDown();
-	bool IsAltKeyDown();
-	bool IsCtrlKeyDown();
-
-public:
-	enum { MAX_NUM_FACTORIES = 5 };
-	CreateInterfaceFn m_FactoryList[MAX_NUM_FACTORIES];
-	int m_iNumFactories;
-
-	CSysModule *m_hStaticGameUIModule;
-	CreateInterfaceFn m_GameUIFactory;
-
-	bool m_bGameUIVisible;
-
-	// progress bar
-	bool m_bShowProgressDialog;
-	LevelLoadingProgress_e m_eLastProgressPoint;
-
-	// progress bar debugging
-	int m_nLastProgressPointRepeatCount;
-	double m_flLoadingStartTime;
-	struct LoadingProgressEntry_t
-	{
-		double flTime;
-		LevelLoadingProgress_e eProgress;
-	};
-	std::vector< LoadingProgressEntry_t > m_LoadingProgress;
-
-	bool					m_bSaveProgress : 1;
-	// game ui hiding control
-	bool					m_bNotAllowedToHideGameUI : 1;
-	bool					m_bNotAllowedToShowGameUI : 1;
-
-	// used to start the progress from an arbitrary position
-	float					m_ProgressBias;
-
-	InputContextHandle_t m_hGameUIInputContext;
-
-	IMaterial *m_pConstantColorMaterial;
-};
-
-#include "facade/iengineui.inl"
 
 
 
 //-----------------------------------------------------------------------------
 // Purpose: singleton accessor
 //-----------------------------------------------------------------------------
-static CEngineUI g_EngineUIImp;
-static InterfaceReg s_Reg_CEngineUI_IEngineUI( []() -> void * { return static_cast<IEngineUI *>( &g_EngineUIImp ); }, VENGINE_UI_VERSION );;
+static IEngineUI g_EngineUIImp;
+#include "engine_entry.h"
+IEngineUI &ks::eng::engine_ui() { return g_EngineUIImp; }
 
-IEngineUIInternal *EngineUI()
+IEngineUI *EngineUI()
 {
 	return &g_EngineUIImp;
 }
@@ -397,14 +252,26 @@ constexpr auto PROGRESS_RESERVE = 0.50f;
 	
 //-----------------------------------------------------------------------------
 // Purpose: Constructor
+void IEngineUI::HideLoadingPlaque()
+{
+	if ( scr_drawloading )
+	{
+		OnLevelLoadingFinished();
+		S_OnLoadScreen( false );
+	}
+
+	S_PreventSound(false);//it is now safe to use audio again.
+
+	scr_disabled_for_loading = false;
+	scr_drawloading = false;
+}
+
 //-----------------------------------------------------------------------------
-CEngineUI::CEngineUI()
+IEngineUI::IEngineUI()
 {
 	m_bGameUIVisible = false;
 
 	m_hGameUIInputContext = INPUT_CONTEXT_HANDLE_INVALID;
-	m_hStaticGameUIModule = nullptr;
-	m_GameUIFactory = nullptr;
 	
 	m_bShowProgressDialog = false;
 	m_bSaveProgress = false;
@@ -418,7 +285,7 @@ CEngineUI::CEngineUI()
 //-----------------------------------------------------------------------------
 // Purpose: Destructor
 //-----------------------------------------------------------------------------
-CEngineUI::~CEngineUI()
+IEngineUI::~IEngineUI()
 {
 }
 
@@ -426,7 +293,7 @@ CEngineUI::~CEngineUI()
 //-----------------------------------------------------------------------------
 // add all the base search paths used by VGUI (platform, skins directory, language dirs)
 //-----------------------------------------------------------------------------
-bool CEngineUI::SetVGUIDirectories()
+bool IEngineUI::SetVGUIDirectories()
 {
 	// add vgui skins directory last
 
@@ -436,37 +303,10 @@ bool CEngineUI::SetVGUIDirectories()
 //-----------------------------------------------------------------------------
 // Setup the base vgui panels
 //-----------------------------------------------------------------------------
-void CEngineUI::Init()
+void IEngineUI::Init()
 {
-	const char *szDllName = "";
-	
-	if ( CommandLine()->FindParm( "-gameuidll" ) )
-	{
-		COM_TimestampedLog( "Loading gameui.dll" );
-
-		// load the GameUI dll
-		szDllName = "gameui";
-		m_hStaticGameUIModule = g_pFileSystem->LoadModule(szDllName, "GAMEBIN", true); // LoadModule() does a GetLocalCopy() call
-		m_GameUIFactory = Sys_GetFactory(m_hStaticGameUIModule);
-		if ( !m_GameUIFactory )
-		{
-			Error( "Could not load: %s\n", szDllName );
-		}
-	}
-	else
-	{
-		// Get the gameui interfaces from client.dll
-		extern CreateInterfaceFn g_ClientFactory;
-		m_GameUIFactory = g_ClientFactory;
-		szDllName = "client";
-	}
-	
-	// get the initialization func
-	staticGameUIFuncs = (IGameUI *)m_GameUIFactory(GAMEUI_INTERFACE_VERSION, nullptr);
-	if (!staticGameUIFuncs )
-	{
-		Error( "Could not get IGameUI interface %s from %s\n", GAMEUI_INTERFACE_VERSION, szDllName );
-	}
+	// The GameUI hooks of the client linked into this executable.
+	staticGameUIFuncs = &ks::client::game_ui_hooks();
 
 	// Create UI Input contexts
 	// NOTE: The GameUI context may or may not be used by the client
@@ -540,7 +380,7 @@ void CEngineUI::Init()
 
 }
 
-void CEngineUI::PostInit()
+void IEngineUI::PostInit()
 {
 	staticGameUIFuncs->PostInit();
 }
@@ -548,7 +388,7 @@ void CEngineUI::PostInit()
 //-----------------------------------------------------------------------------
 // Purpose: connects interfaces in gameui
 //-----------------------------------------------------------------------------
-void CEngineUI::Connect()
+void IEngineUI::Connect()
 {
 	staticGameUIFuncs->Connect( g_GameSystemFactory );
 
@@ -558,7 +398,7 @@ void CEngineUI::Connect()
 //-----------------------------------------------------------------------------
 // Are we initialized?
 //-----------------------------------------------------------------------------
-bool CEngineUI::IsInitialized() const
+bool IEngineUI::IsInitialized() const
 {
 	return staticGameUIFuncs != nullptr;
 }
@@ -567,7 +407,7 @@ extern bool g_bUsingLegacyAppSystems;
 //-----------------------------------------------------------------------------
 // Purpose: Called to Shutdown the game UI system
 //-----------------------------------------------------------------------------
-void CEngineUI::Shutdown()
+void IEngineUI::Shutdown()
 {
 	if ( m_pConstantColorMaterial )
 	{
@@ -595,21 +435,13 @@ void CEngineUI::Shutdown()
 		m_hGameUIInputContext = INPUT_CONTEXT_HANDLE_INVALID;
 	}
 
-	// unload the dll
-	if ( m_hStaticGameUIModule )
-	{
-		Sys_UnloadModule(m_hStaticGameUIModule);
-	}
-
-	m_hStaticGameUIModule = nullptr;
-	m_GameUIFactory = nullptr;
 }
 
 
 //-----------------------------------------------------------------------------
 // Purpose: Toggle engine panel active/inactive
 //-----------------------------------------------------------------------------
-void CEngineUI::SetEngineVisible( bool state )
+void IEngineUI::SetEngineVisible( bool state )
 {
 }
 
@@ -617,7 +449,7 @@ void CEngineUI::SetEngineVisible( bool state )
 //-----------------------------------------------------------------------------
 // Should pause?
 //-----------------------------------------------------------------------------
-bool CEngineUI::ShouldPause()
+bool IEngineUI::ShouldPause()
 {
 	return false;
 }
@@ -625,7 +457,7 @@ bool CEngineUI::ShouldPause()
 //-----------------------------------------------------------------------------
 // Purpose: Shows any GameUI related panels
 //-----------------------------------------------------------------------------
-void CEngineUI::ActivateGameUI()
+void IEngineUI::ActivateGameUI()
 {
 	if ( m_bNotAllowedToShowGameUI )
 		return;
@@ -653,7 +485,7 @@ void CEngineUI::ActivateGameUI()
 //-----------------------------------------------------------------------------
 // Purpose: Hides an Game UI related features (not client UI stuff tho!)
 //-----------------------------------------------------------------------------
-bool CEngineUI::HideGameUI()
+bool IEngineUI::HideGameUI()
 {
 	if ( m_bNotAllowedToHideGameUI )
 		return false;
@@ -688,7 +520,7 @@ bool CEngineUI::HideGameUI()
 //-----------------------------------------------------------------------------
 // Purpose: Hides the game console (but not the complete GameUI!)
 //-----------------------------------------------------------------------------
-void CEngineUI::HideConsole()
+void IEngineUI::HideConsole()
 {
 	Cbuf_AddText( Cbuf_GetCurrentPlayer(), "rocket_console_hide\n" );
 }
@@ -696,7 +528,7 @@ void CEngineUI::HideConsole()
 //-----------------------------------------------------------------------------
 // Purpose: shows the console
 //-----------------------------------------------------------------------------
-void CEngineUI::ShowConsole()
+void IEngineUI::ShowConsole()
 {
 	Cbuf_AddText( Cbuf_GetCurrentPlayer(), "rocket_console_show\n" );
 }
@@ -704,7 +536,7 @@ void CEngineUI::ShowConsole()
 //-----------------------------------------------------------------------------
 // Purpose: returns true if the console is currently open
 //-----------------------------------------------------------------------------
-bool CEngineUI::IsConsoleVisible()
+bool IEngineUI::IsConsoleVisible()
 {
 	return false;
 }
@@ -712,7 +544,7 @@ bool CEngineUI::IsConsoleVisible()
 //-----------------------------------------------------------------------------
 // Purpose: clears all text from the console
 //-----------------------------------------------------------------------------
-void CEngineUI::ClearConsole()
+void IEngineUI::ClearConsole()
 {
 	Cbuf_AddText( Cbuf_GetCurrentPlayer(), "rocket_console_clear\n" );
 }
@@ -720,7 +552,7 @@ void CEngineUI::ClearConsole()
 //-----------------------------------------------------------------------------
 // Purpose: data accessor
 //-----------------------------------------------------------------------------
-bool CEngineUI::IsGameUIVisible() 
+bool IEngineUI::IsGameUIVisible() 
 {
 	return m_bGameUIVisible;
 }
@@ -810,7 +642,7 @@ LoadingProgressDescription_t &GetProgressDescription(LevelLoadingProgress_e ePro
 //-----------------------------------------------------------------------------
 // Purpose: transition handler
 //-----------------------------------------------------------------------------
-void CEngineUI::OnLevelLoadingStarted( char const *levelName, bool bLocalServer )
+void IEngineUI::OnLevelLoadingStarted( char const *levelName, bool bLocalServer )
 {
 	if (!staticGameUIFuncs)
 		return;
@@ -858,12 +690,12 @@ void CEngineUI::OnLevelLoadingStarted( char const *levelName, bool bLocalServer 
 	m_bShowProgressDialog = false;
 }
 
-void CEngineUI::StartLoadingScreenForCommand( const char* command )
+void IEngineUI::StartLoadingScreenForCommand( const char* command )
 {
 	staticGameUIFuncs->StartLoadingScreenForCommand( command );
 }
 
-void CEngineUI::StartLoadingScreenForKeyValues( KeyValues* keyValues )
+void IEngineUI::StartLoadingScreenForKeyValues( KeyValues* keyValues )
 {
 	staticGameUIFuncs->StartLoadingScreenForKeyValues( keyValues );
 }
@@ -871,7 +703,7 @@ void CEngineUI::StartLoadingScreenForKeyValues( KeyValues* keyValues )
 //-----------------------------------------------------------------------------
 // Purpose: transition handler
 //-----------------------------------------------------------------------------
-void CEngineUI::OnLevelLoadingFinished()
+void IEngineUI::OnLevelLoadingFinished()
 {
 	if (!staticGameUIFuncs)
 		return;
@@ -900,7 +732,7 @@ void CEngineUI::OnLevelLoadingFinished()
 //-----------------------------------------------------------------------------
 // Purpose: transition handler
 //-----------------------------------------------------------------------------
-void CEngineUI::ShowErrorMessage()
+void IEngineUI::ShowErrorMessage()
 {
 	if (!staticGameUIFuncs || !gfExtendedError)
 		return;
@@ -922,8 +754,28 @@ void CEngineUI::ShowErrorMessage()
 //-----------------------------------------------------------------------------
 constexpr auto LOADING_PRESENT_UPDATE_INTERVAL = 0.05f;
 static double g_flLastUpdateTime = 0.0f;
-void CEngineUI::UpdateProgressBar( LevelLoadingProgress_e progress, bool showDialog )
+// Loading runs for many seconds without a frame loop; the window system treats a window that does not
+// answer it for ~5 s as hung, so every progress report doubles as a sign of life.
+static void KeepWindowResponsive()
 {
+	constexpr double INTERVAL = 0.25;
+	static double s_flLast = 0.0;
+
+	const double now = Plat_FloatTime();
+	if ( g_pLauncherMgr && now - s_flLast >= INTERVAL )
+	{
+		s_flLast = now;
+		g_pLauncherMgr->KeepWindowResponsive();
+	}
+}
+
+void IEngineUI::UpdateProgressBar( LevelLoadingProgress_e progress, bool showDialog )
+{
+	if ( ThreadInMainThread() )
+	{
+		KeepWindowResponsive();
+	}
+
 	if (!staticGameUIFuncs)
 		return;
 
@@ -999,14 +851,14 @@ void CEngineUI::UpdateProgressBar( LevelLoadingProgress_e progress, bool showDia
 //-----------------------------------------------------------------------------
 // Purpose: Updates progress
 //-----------------------------------------------------------------------------
-void CEngineUI::UpdateCustomProgressBar( float progress, const wchar_t *desc )
+void IEngineUI::UpdateCustomProgressBar( float progress, const wchar_t *desc )
 {
 	char ansi[1024];
 	g_pLocalize->ConvertUnicodeToANSI( desc, ansi, sizeof( ansi ) );
 	UpdateProgressBar( progress, ansi );
 }
 
-void CEngineUI::StartCustomProgress()
+void IEngineUI::StartCustomProgress()
 {
 	if (!staticGameUIFuncs)
 		return;
@@ -1016,7 +868,7 @@ void CEngineUI::StartCustomProgress()
 	m_bSaveProgress = staticGameUIFuncs->SetShowProgressText( true );
 }
 
-void CEngineUI::FinishCustomProgress()
+void IEngineUI::FinishCustomProgress()
 {
 	if (!staticGameUIFuncs)
 		return;
@@ -1025,13 +877,15 @@ void CEngineUI::FinishCustomProgress()
 	staticGameUIFuncs->OnLevelLoadingFinished( false, "", "" );
 }
 
-void CEngineUI::SetProgressBias( float bias )
+void IEngineUI::SetProgressBias( float bias )
 {
 	m_ProgressBias = bias;
 }
 
-void CEngineUI::UpdateProgressBar( float progress, const char *pDesc, bool showDialog )
+void IEngineUI::UpdateProgressBar( float progress, const char *pDesc, bool showDialog )
 {
+	KeepWindowResponsive();
+
 	if ( !staticGameUIFuncs )
 		return;
 
@@ -1064,7 +918,7 @@ void CEngineUI::UpdateProgressBar( float progress, const char *pDesc, bool showD
 	}
 }
 
-void CEngineUI::UpdateSecondaryProgressBarWithFile( float progress, const char *pPath, int nBytesTotal )
+void IEngineUI::UpdateSecondaryProgressBarWithFile( float progress, const char *pPath, int nBytesTotal )
 {
 	if ( !pPath )
 		return;
@@ -1087,7 +941,7 @@ void CEngineUI::UpdateSecondaryProgressBarWithFile( float progress, const char *
 	UpdateSecondaryProgressBar( progress, szWideBuff );
 }
 
-void CEngineUI::UpdateSecondaryProgressBar( float progress, const wchar_t *desc )
+void IEngineUI::UpdateSecondaryProgressBar( float progress, const wchar_t *desc )
 {
 	if ( !staticGameUIFuncs )
 		return;
@@ -1124,7 +978,7 @@ void CEngineUI::UpdateSecondaryProgressBar( float progress, const wchar_t *desc 
 //-----------------------------------------------------------------------------
 // Purpose: Returns 1 if the key event is handled, 0 if the engine should handle it
 //-----------------------------------------------------------------------------
-void CEngineUI::UpdateButtonState( const InputEvent_t &event )
+void IEngineUI::UpdateButtonState( const InputEvent_t &event )
 {
 }
 
@@ -1132,7 +986,7 @@ void CEngineUI::UpdateButtonState( const InputEvent_t &event )
 //-----------------------------------------------------------------------------
 // Purpose: Returns 1 if the key event is handled, 0 if the engine should handle it
 //-----------------------------------------------------------------------------
-bool CEngineUI::Key_Event( const InputEvent_t &event )
+bool IEngineUI::Key_Event( const InputEvent_t &event )
 {
 	bool bDown = ( event.m_nType == IE_ButtonPressed ) || ( event.m_nType == IE_ButtonDoubleClicked );
 	ButtonCode_t code = (ButtonCode_t)event.m_nData;
@@ -1192,11 +1046,11 @@ bool CEngineUI::Key_Event( const InputEvent_t &event )
 	return false;
 }
 
-void CEngineUI::Simulate()
+void IEngineUI::Simulate()
 {
 
 	{
-		CVProfScope _( "CEngineUI::Simulate", 0, "UI_Simulate", false, BUDGETFLAG_OTHER );
+		CVProfScope _( "IEngineUI::Simulate", 0, "UI_Simulate", false, BUDGETFLAG_OTHER );
 
 		int w = 0, h = 0;
 		// Pixel size of the drawable: this feeds the UI viewport, which must match the
@@ -1217,21 +1071,21 @@ void CEngineUI::Simulate()
 	}
 }
 
-void CEngineUI::HideDebugSystem( void )
+void IEngineUI::HideDebugSystem( void )
 {
 }
 
-bool CEngineUI::IsShiftKeyDown( void )
+bool IEngineUI::IsShiftKeyDown( void )
 {
 	return g_pInputSystem && ( g_pInputSystem->IsButtonDown( KEY_LSHIFT ) || g_pInputSystem->IsButtonDown( KEY_RSHIFT ) );
 }
 
-bool CEngineUI::IsAltKeyDown( void )
+bool IEngineUI::IsAltKeyDown( void )
 {
 	return g_pInputSystem && ( g_pInputSystem->IsButtonDown( KEY_LALT ) || g_pInputSystem->IsButtonDown( KEY_RALT ) );
 }
 
-bool CEngineUI::IsCtrlKeyDown( void )
+bool IEngineUI::IsCtrlKeyDown( void )
 {
 	return g_pInputSystem && ( g_pInputSystem->IsButtonDown( KEY_LCONTROL ) || g_pInputSystem->IsButtonDown( KEY_RCONTROL ) );
 }
@@ -1240,7 +1094,7 @@ bool CEngineUI::IsCtrlKeyDown( void )
 //-----------------------------------------------------------------------------
 // Purpose: notification
 //-----------------------------------------------------------------------------
-void CEngineUI::NotifyOfServerConnect(const char *game, int IP, int connectionPort)
+void IEngineUI::NotifyOfServerConnect(const char *game, int IP, int connectionPort)
 {
 	if (!staticGameUIFuncs)
 		return;
@@ -1251,7 +1105,7 @@ void CEngineUI::NotifyOfServerConnect(const char *game, int IP, int connectionPo
 //-----------------------------------------------------------------------------
 // Purpose: notification
 //-----------------------------------------------------------------------------
-void CEngineUI::NotifyOfServerDisconnect()
+void IEngineUI::NotifyOfServerDisconnect()
 {
 	if (!staticGameUIFuncs)
 		return;
@@ -1336,26 +1190,26 @@ void UI_SetGameDLLPanelsVisible( bool show )
 	EngineUI()->SetGameDLLPanelsVisible( show );
 }
 
-void CEngineUI::SetProgressLevelName( const char *levelName )
+void IEngineUI::SetProgressLevelName( const char *levelName )
 {
 //	staticGameUIFuncs->SetProgressLevelName( levelName );
 }
 
-void CEngineUI::OnToolModeChanged( bool bGameMode )
+void IEngineUI::OnToolModeChanged( bool bGameMode )
 {
 }
 
-void CEngineUI::NeedConnectionProblemWaitScreen()
+void IEngineUI::NeedConnectionProblemWaitScreen()
 {
 	return staticGameUIFuncs->NeedConnectionProblemWaitScreen();
 }
 
-void CEngineUI::ShowPasswordUI( char const *pchCurrentPW )
+void IEngineUI::ShowPasswordUI( char const *pchCurrentPW )
 {
 //	staticGameUIFuncs->ShowPasswordUI( pchCurrentPW );
 }
 
-bool CEngineUI::IsPlayingFullScreenVideo()
+bool IEngineUI::IsPlayingFullScreenVideo()
 {
 	return staticGameUIFuncs->IsPlayingFullScreenVideo();
 }

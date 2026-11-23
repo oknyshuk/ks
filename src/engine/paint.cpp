@@ -14,7 +14,6 @@ import ks.math.vector;
 import ks.math.vector2d;
 import ks.math.vplane;
 import ks.platform;
-import ks.simd;
 import ks.tier1.convar;
 import ks.tier1.envelope;
 import ks.tier1.iconvar;
@@ -25,7 +24,6 @@ import ks.tier1.vector_ops;
 import ks.vstdlib.callqueue;
 import ks.vstdlib.jobthread;
 #include "paint.h"
-#include "materialsystem/facade/ipaintmapdatamanager.inl"
 #include "materialsystem/imaterial.h"
 #include "pixelwriter.h"
 #include "gl_model_private.h"
@@ -90,19 +88,19 @@ float GetAlpha( BYTE byte )
 
 extern MaterialSystem_SortInfo_t *materialSortInfoArray;
 
-CPaintmapDataManager g_PaintManager;
+IPaintmapDataManager g_PaintManager;
 
 
-CPaintmapDataManager::CPaintmapDataManager( void )
+IPaintmapDataManager::IPaintmapDataManager( void )
 	: m_pPaintTextureDataArray( nullptr ), m_iPaintmaps( 0 ), m_bShouldRegister( false )
 {
 }
 
-CPaintmapDataManager::~CPaintmapDataManager( void )
+IPaintmapDataManager::~IPaintmapDataManager( void )
 {
 }
 
-void CPaintmapDataManager::DestroyPaintmapsData( void )
+void IPaintmapDataManager::DestroyPaintmapsData( void )
 {
 	if( m_pPaintTextureDataArray )
 	{
@@ -152,7 +150,7 @@ void MarkSurfaceBrushes( int nSurfIndex, worldbrushdata_t *pData = host_state.wo
 
 
 
-void CPaintmapDataManager::UpdatePaintmapTextures()
+void IPaintmapDataManager::UpdatePaintmapTextures()
 {
 	// Can't build lightmaps if the source data has been dumped
 	CMatRenderContextPtr pRenderContext( materials );
@@ -191,7 +189,7 @@ void CPaintmapDataManager::UpdatePaintmapTextures()
 }
 
 
-BYTE* CPaintmapDataManager::GetPaintmapData( int paintmap )
+BYTE* IPaintmapDataManager::GetPaintmapData( int paintmap )
 {
 	if ( paintmap >= 0 && paintmap < m_iPaintmaps )
 	{
@@ -202,7 +200,7 @@ BYTE* CPaintmapDataManager::GetPaintmapData( int paintmap )
 }
 
 
-void CPaintmapDataManager::GetPaintmapSize( int paintmap, int& width, int& height )
+void IPaintmapDataManager::GetPaintmapSize( int paintmap, int& width, int& height )
 {
 	if ( paintmap >= 0 && paintmap < m_iPaintmaps )
 	{
@@ -211,7 +209,7 @@ void CPaintmapDataManager::GetPaintmapSize( int paintmap, int& width, int& heigh
 }
 
 
-void CPaintmapDataManager::OnRestorePaintmaps()
+void IPaintmapDataManager::OnRestorePaintmaps()
 {
 	for ( int i=0; i<m_iPaintmaps; ++i )
 	{
@@ -220,7 +218,7 @@ void CPaintmapDataManager::OnRestorePaintmaps()
 }
 
 
-void CPaintmapDataManager::RemoveAllPaint( void )
+void IPaintmapDataManager::RemoveAllPaint( void )
 {
 	if( m_pPaintTextureDataArray )
 	{
@@ -238,7 +236,7 @@ void CPaintmapDataManager::RemoveAllPaint( void )
 }
 
 
-void CPaintmapDataManager::RemovePaint( const model_t *pModel )
+void IPaintmapDataManager::RemovePaint( const model_t *pModel )
 {
 	contract_assert( pModel );
 	if ( !pModel )
@@ -277,7 +275,7 @@ void CPaintmapDataManager::RemovePaint( const model_t *pModel )
 
 
 
-void CPaintmapDataManager::PaintAllSurfaces( BYTE color )
+void IPaintmapDataManager::PaintAllSurfaces( BYTE color )
 {
 	contract_assert( m_pPaintTextureDataArray && "Failed to paint all surfaces. Paint textures are not allocated." );
 
@@ -307,7 +305,7 @@ void CPaintmapDataManager::PaintAllSurfaces( BYTE color )
 }
 
 
-void CPaintmapDataManager::BeginPaintmapsDataAllocation( int iPaintmapCount )
+void IPaintmapDataManager::BeginPaintmapsDataAllocation( int iPaintmapCount )
 {
 	DestroyPaintmapsData();
 
@@ -315,7 +313,7 @@ void CPaintmapDataManager::BeginPaintmapsDataAllocation( int iPaintmapCount )
 	m_pPaintTextureDataArray = new CPaintTextureData[iPaintmapCount];
 }
 
-void CPaintmapDataManager::AllocatePaintmapData( int iPaintmapID, int iCorrespondingLightMapWidth, int iCorrespondingLightMapHeight )
+void IPaintmapDataManager::AllocatePaintmapData( int iPaintmapID, int iCorrespondingLightMapWidth, int iCorrespondingLightMapHeight )
 {
 	m_pPaintTextureDataArray[iPaintmapID].Init( iCorrespondingLightMapWidth, iCorrespondingLightMapHeight, iPaintmapID );
 }
@@ -980,7 +978,7 @@ void EncodeDataRLE( const uint32* pBuffer, uint32 nDwordCount, std::vector< uint
 }
 
 
-void CPaintmapDataManager::GetPaintmapDataRLE( std::vector< uint32 > &data ) const
+void IPaintmapDataManager::GetPaintmapDataRLE( std::vector< uint32 > &data ) const
 {
 	for ( int i=0; i< host_state.worldbrush->numsurfaces; ++i )
 	{
@@ -1043,7 +1041,7 @@ void DecodeDataRLE( const uint32* pRLEStart, uint rleCount, SurfaceHandle_t surf
 }
 
 
-void CPaintmapDataManager::LoadPaintmapDataRLE( const std::vector< uint32 > &data )
+void IPaintmapDataManager::LoadPaintmapDataRLE( const std::vector< uint32 > &data )
 {
 	const uint32* pCurrent = data.data();
 	const uint32* pEnd = pCurrent + std::ssize( data );

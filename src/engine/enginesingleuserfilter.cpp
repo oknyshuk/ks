@@ -24,7 +24,7 @@ CEngineRecipientFilter::CEngineRecipientFilter()
 void CEngineRecipientFilter::Reset( void )
 {
 	m_bReliable			= false;
-	m_bInit				= false;
+	m_bInitMessage				= false;
 	m_Recipients.clear();
 }
 
@@ -36,20 +36,7 @@ void CEngineRecipientFilter::MakeReliable( void )
 
 void CEngineRecipientFilter::MakeInitMessage( void )
 {
-	m_bInit = true;
-}
-
-int CEngineRecipientFilter::GetRecipientCount( void ) const
-{
-	return std::ssize( m_Recipients );
-}
-
-int	CEngineRecipientFilter::GetRecipientIndex( int slot ) const
-{
-	if ( slot < 0 || slot >= GetRecipientCount() )
-		return -1;
-
-	return m_Recipients[ slot ];
+	m_bInitMessage = true;
 }
 
 void CEngineRecipientFilter::AddAllPlayers( void )
@@ -58,7 +45,7 @@ void CEngineRecipientFilter::AddAllPlayers( void )
 
 	for ( int i = 0; i < sv.GetClientCount(); i++ )
 	{
-		IClient *cl = sv.GetClient( i );
+		CBaseClient *cl = sv.GetClient( i );
 
 		if ( !cl->IsActive() )
 			continue;
@@ -90,7 +77,7 @@ void CEngineRecipientFilter::AddPlayersFromBitMask( CPlayerBitVec& playerbits )
 		if ( !playerbits[i] )
 			continue;
 
-		IClient *cl = sv.GetClient( i );
+		CBaseClient *cl = sv.GetClient( i );
 		if ( !cl->IsActive() )
 			continue;
 

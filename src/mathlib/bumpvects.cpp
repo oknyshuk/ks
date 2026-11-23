@@ -8,7 +8,6 @@ import ks.math.ssemath;
 import ks.math.transform;
 import ks.math.vector;
 import ks.platform;
-import ks.simd;
 import std;
 
 // z is coming out of the face.

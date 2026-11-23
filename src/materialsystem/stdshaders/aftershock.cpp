@@ -3,6 +3,7 @@
 
 #include "BaseVSShader.h"
 #include "aftershock_helper.h"
+#include "shader_classes.h"
 
 DEFINE_FALLBACK_SHADER( Aftershock, Aftershock_dx9 )
 BEGIN_VS_SHADER( Aftershock_dx9, "Aftershock" )
@@ -23,7 +24,7 @@ BEGIN_VS_SHADER( Aftershock_dx9, "Aftershock" )
 		SHADER_PARAM( TIME, SHADER_PARAM_TYPE_FLOAT, "0.0", "Needs CurrentTime Proxy" )
 	END_SHADER_PARAMS
 
-	void SetupVarsAftershock( AftershockVars_t &info )
+	void CShader::SetupVarsAftershock( AftershockVars_t &info )
 	{
 		info.m_nColorTint = COLORTINT;
 		info.m_nRefractAmount = REFRACTAMOUNT;

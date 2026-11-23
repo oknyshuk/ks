@@ -9,7 +9,6 @@ import ks.core.basetypes;
 import ks.math.compressed_vector;
 import ks.math.vector;
 import ks.platform;
-import ks.simd;
 export import ks.tier1.reflect_wirevar;
 
 export extern "C++" {
@@ -31,12 +30,10 @@ inline void RangeCheck( const Vector &value, int minValue, int maxValue )
 {
 }
 
-// The wire payload is the single data member this class declares; see reflect_wirevar.h.
+// The wire payload is T, named by the WireVar base; see reflect_wirevar.
 template< class T, int minValue, int maxValue, int startValue >
-class CRangeCheckedVar
+class CRangeCheckedVar : public ks::reflect::WireVar< T >
 {
-	[[= ks::reflect::WireVar{} ]] static constexpr bool ks_class = true;
-
 public:
 
 	inline CRangeCheckedVar()

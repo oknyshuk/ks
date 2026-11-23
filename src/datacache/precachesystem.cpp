@@ -3,49 +3,22 @@
 
 import std;
 import ks.platform;
-import ks.simd;
 import ks.tier1.convar;
 import ks.tier1.iappsystem;
-import ks.tier1.createinterface;
 import ks.tier1.interfaces;
 import ks.tier1.map_ops;
 import ks.tier1.strtools;
 #include "tier2/tier2.h"
-#include "appframework/apptiers.h"
 #include "datacache/iprecachesystem.h"
 #include "datacache/iresourceaccesscontrol.h"
 
 //-----------------------------------------------------------------------------
-// Implementation class
+// Lifetime
 //-----------------------------------------------------------------------------
-class CPrecacheSystem : public IPrecacheSystem
-{
-	// App system protocol (a tier 2 system)
-public:
-	bool Connect( CreateInterfaceFn factory ) { return AppSystemTier2Connect( factory ); }
-	void Disconnect() { AppSystemTier2Disconnect(); }
-	void *QueryInterface( const char *pInterfaceName ) { return nullptr; }
-	InitReturnVal_t Init() { return AppSystemTier1Init(); }
-	void Shutdown() { AppSystemTier1Shutdown(); }
-
-	// Inherited from IResourceAccessControl
-public:
-	void Register( CBaseResourcePrecacher *pResourcePrecacherFirst, PrecacheSystem_t nSystem );
-
-	// Precaches/uncaches all resources used by a particular system
-	void Cache( PrecacheHandler_t pPrecacheHandler, PrecacheSystem_t nSystem, const char *pName, bool bPrecache, ResourceList_t hResourceList, bool bBuildResourceList );
-
-	void UncacheAll( PrecacheHandler_t pPrecacheHandler );
-
-	// Limits resource access to only resources used by this particular system
-	// Use GLOBAL system, and NULL name to disable limited resource access
-	void LimitResourceAccess( PrecacheSystem_t nSystem, const char *pName );
-	void EndLimitedResourceAccess();
-
-private:
-	CBaseResourcePrecacher *m_pFirstPrecacher[PRECACHE_SYSTEM_COUNT];
-	ks::idict< ResourceList_t > m_ResourceList[ PRECACHE_SYSTEM_COUNT ];
-};
+bool IPrecacheSystem::Connect() { return true; }
+void IPrecacheSystem::Disconnect() {}
+InitReturnVal_t IPrecacheSystem::Init() { ConVar_Register(); return INIT_OK; }
+void IPrecacheSystem::Shutdown() { ConVar_Unregister(); }
 
 //-----------------------------------------------------------------------------
 // String names corresponding to resource types
@@ -62,14 +35,14 @@ static const char *s_pResourceSystemName[] =
 //-----------------------------------------------------------------------------
 // Singleton
 //-----------------------------------------------------------------------------
-CPrecacheSystem g_PrecacheSystem;
+IPrecacheSystem g_PrecacheSystem;
 
-static InterfaceReg s_Reg_CPrecacheSystem_IPrecacheSystem( []() -> void * { return static_cast<IPrecacheSystem *>( &g_PrecacheSystem ); }, PRECACHE_SYSTEM_INTERFACE_VERSION );;
+IPrecacheSystem *g_pPrecacheSystem = &g_PrecacheSystem;
 
 //-----------------------------------------------------------------------------
 // Precaches/uncaches all resources used by a particular system
 //-----------------------------------------------------------------------------
-void CPrecacheSystem::Cache( PrecacheHandler_t pPrecacheHandler, PrecacheSystem_t nSystem, const char *pName, bool bPrecache, ResourceList_t hResourceList, bool bBuildResourceList )
+void IPrecacheSystem::Cache( PrecacheHandler_t pPrecacheHandler, PrecacheSystem_t nSystem, const char *pName, bool bPrecache, ResourceList_t hResourceList, bool bBuildResourceList )
 {	
 	static_assert( std::size( s_pResourceSystemName ) == PRECACHE_SYSTEM_COUNT );
 
@@ -111,7 +84,7 @@ void CPrecacheSystem::Cache( PrecacheHandler_t pPrecacheHandler, PrecacheSystem_
 //-----------------------------------------------------------------------------
 // Uncaches everything
 //-----------------------------------------------------------------------------
-void CPrecacheSystem::UncacheAll( PrecacheHandler_t pPrecacheHandler )
+void IPrecacheSystem::UncacheAll( PrecacheHandler_t pPrecacheHandler )
 {
 	int nSystem;
 	for ( nSystem = 0; nSystem < PRECACHE_SYSTEM_COUNT; nSystem ++ )
@@ -129,7 +102,7 @@ void CPrecacheSystem::UncacheAll( PrecacheHandler_t pPrecacheHandler )
 //-----------------------------------------------------------------------------
 // Called to register a list of resource precachers for a given system
 //-----------------------------------------------------------------------------
-void CPrecacheSystem::Register( CBaseResourcePrecacher *pResourcePrecacherFirst, PrecacheSystem_t nSystem )
+void IPrecacheSystem::Register( CBaseResourcePrecacher *pResourcePrecacherFirst, PrecacheSystem_t nSystem )
 {
 	// do we already have any precachers registered for this system?
 	CBaseResourcePrecacher *pCur = m_pFirstPrecacher[nSystem];
@@ -153,7 +126,7 @@ void CPrecacheSystem::Register( CBaseResourcePrecacher *pResourcePrecacherFirst,
 // Limits resource access to only resources used by this particular system
 // Use GLOBAL system, and NULL name to disable limited resource access
 //-----------------------------------------------------------------------------
-void CPrecacheSystem::LimitResourceAccess( PrecacheSystem_t nSystem, const char *pName )
+void IPrecacheSystem::LimitResourceAccess( PrecacheSystem_t nSystem, const char *pName )
 {
 	if ( g_pResourceAccessControl )
 	{
@@ -170,15 +143,10 @@ void CPrecacheSystem::LimitResourceAccess( PrecacheSystem_t nSystem, const char 
 }
 
 
-void CPrecacheSystem::EndLimitedResourceAccess()
+void IPrecacheSystem::EndLimitedResourceAccess()
 {
 	if ( g_pResourceAccessControl )
 	{
 		g_pResourceAccessControl->LimitAccess( RESOURCE_LIST_INVALID );
 	}
 }
-
-//-----------------------------------------------------------------------------
-// The IPrecacheSystem members forward to CPrecacheSystem
-//-----------------------------------------------------------------------------
-#include "facade/iprecachesystem.inl"

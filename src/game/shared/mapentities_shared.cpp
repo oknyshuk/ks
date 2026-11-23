@@ -6,7 +6,6 @@ module ks.game.mapentities_shared;
 import std;
 import ks.core.dbg;
 import ks.platform;
-import ks.simd;
 import ks.tier1.keyvalues;
 import ks.tier1.strtools;
 import ks.game.shareddefs;

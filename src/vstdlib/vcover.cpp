@@ -3,7 +3,6 @@
 
 import std;
 import ks.platform;
-import ks.simd;
 import ks.vstdlib.vcover;
 
 CVCoverage g_VCoverage;

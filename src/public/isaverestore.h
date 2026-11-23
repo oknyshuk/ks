@@ -2,10 +2,8 @@
 // SPDX-License-Identifier: LicenseRef-Valve-Source-1-SDK
 // Copyright (c) 1996-2005 Valve Corporation
 
-// Purpose: The keyvalue parse hook for FIELD_CUSTOM datamap entries.
-// The save/restore system that used to live here -- ISave, IRestore, CSaveRestoreData,
-// the block handlers, and the client and server save hooks -- is gone. What remains is
-// the one method datamap_keyvalue.cpp still calls.
+// Purpose: The keyvalue parse hook for FIELD_CUSTOM datamap entries. The save/restore system is gone;
+// only the method datamap_keyvalue.cpp calls remains.
 
 #include "datamap.h"
 
@@ -19,20 +17,12 @@ struct SaveRestoreFieldInfo_t
 	typedescription_t *pTypeDesc;
 };
 
-class ISaveRestoreOps
+// The custom field operations of a typedescription_t: a parser of a field's text value.
+struct ISaveRestoreOps
 {
-public:
-	virtual bool Parse( const SaveRestoreFieldInfo_t &fieldInfo, char const* szValue ) = 0;
+	bool ( *pfnParse )( const SaveRestoreFieldInfo_t &fieldInfo, char const* szValue );
 
-	//---------------------------------
-};
-
-//-------------------------------------
-
-class CDefSaveRestoreOps : public ISaveRestoreOps
-{
-public:
-	virtual bool Parse( const SaveRestoreFieldInfo_t &fieldInfo, char const* szValue ) { return false; }
+	bool Parse( const SaveRestoreFieldInfo_t &fieldInfo, char const* szValue ) const { return pfnParse( fieldInfo, szValue ); }
 };
 
 

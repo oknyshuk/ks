@@ -6,11 +6,10 @@
 //
 //////////////////////////////////////////////////////////////////////
 
-#include "IObjectContainer.h"	// Added by ClassView
 import ks.math.ssequaternion;
 import ks.tier1.convar;
 
-class ObjectList : public IObjectContainer  
+class ObjectList
 {
 public:
 	void	Init();
@@ -21,7 +20,7 @@ public:
 
 
 	ObjectList();
-	virtual ~ObjectList();
+	~ObjectList();
 
 	void	Clear( bool freeElementsMemory );
 	int		CountElements();

@@ -3,9 +3,9 @@
 // Copyright (c) 1996-2005 Valve Corporation
 
 #include "baseserver.h"
-#include "hltvclient.h"
+#include "baseclient.h"
 #include "hltvdemo.h"
-#include "hltvclientstate.h"
+#include "baseclientstate.h"
 #include "clientframe.h"
 #include "networkstringtable.h"
 #include <ihltv.h>
@@ -18,7 +18,6 @@ import ks.core.wchartypes;
 import ks.math.compressed_vector;
 import ks.math.vector;
 import ks.platform;
-import ks.simd;
 import ks.tier1.bitbuf;
 import ks.tier1.convar;
 import ks.tier1.createinterface;
@@ -92,13 +91,13 @@ protected:
 };
 
 
-class CGameClient;
-class CGameServer;
+class CBaseClient;
+class CBaseServer;
 class IHLTVDirector;
 
-class CHLTVServer : public CBaseServer, public CClientFrameManager, public IHLTVServer, public IDemoPlayer
+class CHLTVServer : public CBaseServer, public CClientFrameManager, public IHLTVServer
 {
-	friend class CHLTVClientState;
+	friend class CClientState;
 
 	typedef CBaseServer BaseClass;
 
@@ -118,10 +117,9 @@ public: // CBaseServer interface:
 	const char *GetName( void ) const;
 	const char *GetPassword() const;
 	const char *GetHltvRelayPassword() const;
-	IClient *ConnectClient ( const ns_address &adr, int protocol, int challenge, int authProtocol, 
+	CBaseClient *ConnectClient ( const ns_address &adr, int protocol, int challenge, int authProtocol, 
 		const char *name, const char *password, const char *hashedCDkey, int cdKeyLen,
-		const SplitPlayerConnects_t &splitScreenClients, bool isClientLowViolence, CrossPlayPlatform_t clientPlatform,
-		const byte *pbEncryptionKey, int nEncryptionKeyIndex );
+		const SplitPlayerConnects_t &splitScreenClients, bool isClientLowViolence, CrossPlayPlatform_t clientPlatform );
 
 	bool GetRedirectAddressForConnectClient( const ns_address &adr, const SplitPlayerConnects_t &splitScreenClients, ns_address *pNetAdrRedirect );
 
@@ -133,75 +131,31 @@ public:
 	void	FireGameEvent(IGameEvent *event);
 
 public: // IHLTVServer interface:
-	IServer	*GetBaseServer( void );
-	IHLTVDirector *GetDirector( void );
-	int		GetHLTVSlot( void ); // return entity index-1 of HLTV in game
-	float	GetOnlineTime( void ); // seconds since broadcast started
-	void	GetLocalStats( int &proxies, int &slots, int &clients ); 
-	void	GetGlobalStats( int &proxies, int &slots, int &clients );
 	void	GetExternalStats( int &numExternalTotalViewers, int &numExternalLinkedViewers );
 	void	GetRelayStats( int &proxies, int &slots, int &clients );
 
-	bool	IsMasterProxy( void ); // true, if this is the HLTV master proxy
 	bool	IsTVRelay();			// true if we're running a relay (i.e. this is the opposite of IsMasterProxy()).
-	bool	IsDemoPlayback( void ); // true if this is a HLTV demo
 
-	const netadr_t *GetRelayAddress( void ); // returns relay address
 
-	void	BroadcastEvent(IGameEvent *event);
-	void	StopRecording( const CGameInfo *pGameInfo = nullptr )		{	StopRecordingAndFreeFrames( false, pGameInfo ); }
 
 	//similar to the standard stop recording, but this allows for specifying a tick before which frames can be dropped. This is very useful for
 	//shutdown to prevent memory spikes
 	void	StopRecordingAndFreeFrames( bool bFreeClientFrames, const CGameInfo *pGameInfo = nullptr );
 
-	bool		IsRecording();
-    const char* GetRecordingDemoFilename();
 
-	void		StartAutoRecording();
 
-public: // IDemoPlayer interface
+public: // demo playback through the client demo player (CDemoPlayer::SetHltvSource)
 	CDemoFile *GetDemoFile();
 	int		GetPlaybackStartTick( void );
 	int		GetPlaybackTick( void );
-
 	bool	StartPlayback( const char *filename, bool bAsTimeDemo, CDemoPlaybackParameters_t const *pPlaybackParameters, int );
-	CDemoPlaybackParameters_t const * GetDemoPlaybackParameters() { return nullptr; }
-
-	bool	IsPlayingBack( void )const; // true if demo loaded and playing back
-	bool	IsPlaybackPaused( void )const; // true if playback paused
-	bool	IsPlayingTimeDemo( void ) const { return false; } // true if playing back in timedemo mode
-	bool	IsSkipping( void ) const { return false; }; // true, if demo player skiiping trough packets
-	bool	CanSkipBackwards( void ) const { return true; } // true if demoplayer can skip backwards
-
-	void	SetPlaybackTimeScale( float timescale ); // sets playback timescale
-	float	GetPlaybackTimeScale( void ); // get playback timescale
-
-	void	PausePlayback( float seconds ) {}; 
-	void	SkipToTick( int tick, bool bRelative, bool bPause ) {};  
-	void	SkipToImportantTick( const DemoImportantTick_t *pTick ) {};
-	void	ResumePlayback( void ) {}; 
-	void	StopPlayback( void ) {};	
-	void	InterpolateViewpoint() {};
-	netpacket_t *ReadPacket( void ) { return nullptr; }
-
-	void	ResetDemoInterpolation( void ) {};
-
-	void SetPacketReadSuspended( bool bSuspendPacketReading ) {};
-
-	void	SetImportantEventData( const KeyValues *pData ) {};
-	int		FindNextImportantTick( int nCurrentTick, const char *pEventName = nullptr ) { return -1; } // -1 = no next important tick
-	int		FindPreviousImportantTick( int nCurrentTick, const char *pEventName = nullptr ) { return -1; } // -1 = no previous important tick
-	const DemoImportantTick_t *GetImportantTick( int nIndex ) { return nullptr; }
-	const DemoImportantGameEvent_t *GetImportantGameEvent( const char *pszEventName ) { return nullptr; }
-	void	ListImportantTicks( void ) {};
-	void	ListHighlightData( void ) {};
-	void	SetHighlightXuid( uint64 xuid, bool bLowlights ) {};
-
-	bool	ScanDemo( const char* filename, const char* pszMode ) { return false; };
+	bool	IsPlayingBack( void )const;
+	bool	IsPlaybackPaused( void )const;
+	void	SetPlaybackTimeScale( float timescale );
+	float	GetPlaybackTimeScale( void );
 
 public:
-	void	StartMaster(CGameClient *client); // start HLTV server as master proxy
+	void	StartMaster(CBaseClient *client); // start HLTV server as master proxy
 	void	ConnectRelay(const char *address); // connect to other HLTV proxy
 	void	StartDemo(const char *filename); // starts playing back a demo file
 	void    StartRelay( void ); // start HLTV server as relay proxy
@@ -213,19 +167,19 @@ public:
 
 	void	UserInfoChanged( int nClientIndex );
 	void	SendClientMessages ( bool bSendSnapshots );
-	bool	SendClientMessages( CHLTVClient *pClient );
+	bool	SendClientMessages( CBaseClient *pClient );
 	CClientFrame *AddNewFrame( CClientFrame * pFrame ); // add new frame, returns HLTV's copy
 	void	SignonComplete( void );
 	void	LinkInstanceBaselines( void );
 	void	BroadcastEventLocal( IGameEvent *event, bool bReliable ); // broadcast event but not to relay proxies
 	void	BroadcastLocalChat( const char *pszChat, const char *pszGroup ); // broadcast event but not to relay proxies
-	void	BroadcastLocalTitle( CHLTVClient *client = nullptr ); // NULL = broadcast to all
-	bool	DispatchToRelay( CHLTVClient *pClient);
+	void	BroadcastLocalTitle( CBaseClient *client = nullptr ); // NULL = broadcast to all
+	bool	DispatchToRelay( CBaseClient *pClient);
 	bf_write *GetBuffer( int nBuffer);
 	CClientFrame *GetDeltaFrame( int nTick );
 	CClientFrame *ExpandAndGetClientFrame( int nTick, bool bExact );
 
-	inline  CHLTVClient* Client( int i ) { return static_cast<CHLTVClient*>(m_Clients[i]); }
+	inline  CBaseClient* Client( int i ) { return m_Clients[i]; }
 
 	//called to add a new frame to HLTV by the server, which will be encoded as a delta frame instead of a raw frame, which will then be held in transit and expanded once
 	//it is time to be replayed to clients (helps to save a huge amount of memory for long delays)
@@ -339,20 +293,16 @@ public:
 	CDemoFile *GetDemoStream() { return &m_DemoFile; }
 public:
 
-	CGameClient		*m_MasterClient;		// if != NULL, this is the master HLTV 
-	CHLTVClientState m_ClientState;
+	CClientState m_ClientState;
 	CHLTVDemoRecorder m_DemoRecorder;			// HLTV demo object for recording and playback
-	CGameServer		*m_Server;		// pointer to source server (sv.)
-	IHLTVDirector	*m_Director;	// HTLV director exported by game.dll	
+	CBaseServer		*m_Server;		// pointer to source server (sv.)
 	int				m_nFirstTick;	// first known server tick;
 	int				m_nLastTick;	// last tick from AddFrame()
 	CHLTVFrame		*m_CurrentFrame; // current delayed HLTV frame
 	int				m_nViewEntity;	// the current entity HLTV is tracking
-	int				m_nPlayerSlot;	// slot of HLTV client on game server
 	CHLTVFrame		m_HLTVFrame;	// all incoming messages go here until Snapshot is made
 
 	bool			m_bSignonState;	// true if connecting to server
-	float			m_flStartTime;
 	float			m_flFPS;		// FPS the proxy is running;
 	int				m_nGameServerMaxClients; // max clients on game server
 	float			m_fNextSendUpdateTime;	// time to send next HLTV status messages 
@@ -371,7 +321,7 @@ public:
 	char			m_DemoEventsBuffer[NET_MAX_DATAGRAM_PAYLOAD];
 	bf_write		m_DemoEventWriteBuffer;
 
-	CNetworkStringTableContainer m_NetworkStringTables;
+	INetworkStringTableContainer m_NetworkStringTables;
 
 	CDeltaEntityCache				m_DeltaCache;
 	std::vector< CFrameCacheEntry_s >	m_FrameCache;

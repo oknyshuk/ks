@@ -7,6 +7,7 @@
 #include "unlittwotexture_vs20.inc"
 #include "unlittwotexture_ps20.inc"
 #include "unlittwotexture_ps20b.inc"
+#include "shader_classes.h"
 
 DEFINE_FALLBACK_SHADER( UnlitTwoTexture, UnlitTwoTexture_DX9 )
 BEGIN_VS_SHADER( UnlitTwoTexture_DX9, "Help for UnlitTwoTexture_DX9" )
@@ -33,14 +34,14 @@ BEGIN_VS_SHADER( UnlitTwoTexture_DX9, "Help for UnlitTwoTexture_DX9" )
 	}
 
 	// Cloak Pass
-	void SetupVarsCloakBlendedPass( CloakBlendedPassVars_t &info )
+	void CShader::SetupVarsCloakBlendedPass( CloakBlendedPassVars_t &info )
 	{
 		info.m_nCloakFactor = CLOAKFACTOR;
 		info.m_nCloakColorTint = CLOAKCOLORTINT;
 		info.m_nRefractAmount = REFRACTAMOUNT;
 	}
 
-	bool NeedsPowerOfTwoFrameBufferTexture( IMaterialVar **params, bool bCheckSpecificToThisFrame ) const 
+	bool CShader::NeedsPowerOfTwoFrameBufferTexture_Impl( IMaterialVar **params, bool bCheckSpecificToThisFrame ) const 
 	{ 
 		if ( params[CROSSHAIRMODE]->GetFloatValue() > 0.0f )
 			return true;
@@ -58,7 +59,7 @@ BEGIN_VS_SHADER( UnlitTwoTexture_DX9, "Help for UnlitTwoTexture_DX9" )
 		return IS_FLAG2_SET( MATERIAL_VAR2_NEEDS_POWER_OF_TWO_FRAME_BUFFER_TEXTURE ); 
 	}
 
-	bool IsTranslucent( IMaterialVar **params ) const
+	bool CShader::IsTranslucent_Impl( IMaterialVar **params ) const
 	{
 		if ( params[CLOAKPASSENABLED]->GetIntValue() ) // If material supports cloaking
 		{

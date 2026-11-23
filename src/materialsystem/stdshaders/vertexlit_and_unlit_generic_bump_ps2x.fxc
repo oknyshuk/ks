@@ -193,7 +193,7 @@ struct PS_INPUT
 
 #define FLASHLIGHT_ONLY ( FLASHLIGHT && !SINGLE_PASS_FLASHLIGHT )
 
-#if ( CASCADED_SHADOW_MAPPING ) && !defined( _X360 ) && !defined( _PS3 ) && !defined( SHADER_MODEL_PS_2_B )
+#if ( CASCADED_SHADOW_MAPPING ) && !defined( SHADER_MODEL_PS_2_B )
 	const bool g_bCSMEnabled : register(b0);
 	#undef CASCADE_SIZE
 	#define CASCADE_SIZE 1
@@ -293,18 +293,18 @@ float4_color_return_type main( PS_INPUT i ) : COLOR
 	float flDirectionalShadow = 1.0f;		
 	#if ( CSM_ENABLED )
 	{
-#if !defined( _X360 ) && !defined( _PS3 ) && !defined( SHADER_MODEL_PS_2_B )
+#if !defined( SHADER_MODEL_PS_2_B )
 		if ( g_bCSMEnabled )
 		{
 #endif	
 
-#if !defined( _X360 ) && !defined( _PS3 ) && defined( SHADER_MODEL_PS_2_B )
+#if defined( SHADER_MODEL_PS_2_B )
 			flDirectionalShadow = CSMComputeShadowing( i.vWorldPos_linearDepth.xyz, i.csmXform0or1_csmXform2.xy, i.csmXform0or1_csmXform2.zw, i.staticLight_csmXform0z.w );
 #elif defined( SHADER_MODEL_PS_3_0 )
 			flDirectionalShadow = CSMComputeShadowing( i.vWorldPos_linearDepth.xyz );
 #endif
 
-#if !defined( _X360 ) && !defined( _PS3 ) && !defined( SHADER_MODEL_PS_2_B )
+#if !defined( SHADER_MODEL_PS_2_B )
 		}
 #endif				
 	}
@@ -493,7 +493,7 @@ float4_color_return_type main( PS_INPUT i ) : COLOR
 
 	float3 diffuseComponent = albedo * diffuseLighting;
 
-	#if !FLASHLIGHT || defined ( _GAMECONSOLE )
+	#if !FLASHLIGHT
 	if ( bSelfIllum )
 	{
 		#if ( SELFILLUMFRESNEL == 1 ) // To free up the constant register...see top of file
@@ -519,7 +519,7 @@ float4_color_return_type main( PS_INPUT i ) : COLOR
 	#endif
 
 	float3 specularLighting = float3( 0.0f, 0.0f, 0.0f );
-	#if !FLASHLIGHT || defined ( _GAMECONSOLE )
+	#if !FLASHLIGHT
 	if( bCubemap )
 	{
 		float3 vEyeDir = g_EyePos - i.vWorldPos_linearDepth.xyz;

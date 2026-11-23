@@ -12,7 +12,6 @@ import ks.core.cmdline;
 import ks.core.dbg;
 import ks.core.threadtools;
 import ks.platform;
-import ks.simd;
 import ks.tier1.convar;
 import ks.tier1.iconvar;
 import ks.tier1.interfaces;
@@ -36,8 +35,8 @@ ConVar joy_gamecontroller_config( "joy_gamecontroller_config", "", FCVAR_ARCHIVE
 void SearchForDevice()
 {
 	int newJoystickId = joy_active.GetInt();
-	CInputSystem *pInputSystem = (CInputSystem *)g_pInputSystem;
-	CInputSystem::JoystickInfo_t& currentJoystick = pInputSystem->m_pJoystickInfo[ 0 ];
+	IInputSystem *pInputSystem = g_pInputSystem;
+	IInputSystem::JoystickInfo_t& currentJoystick = pInputSystem->m_pJoystickInfo[ 0 ];
 
 	if ( !pInputSystem )
 	{
@@ -80,10 +79,10 @@ void joy_active_changed_f( ConVar *var, const char *pOldValue, float flOldValue 
 //---------------------------------------------------------------------------------------
 void joy_gamecontroller_config_changed_f( ConVar *var, const char *pOldValue, float flOldValue )
 {
-	CInputSystem *pInputSystem = (CInputSystem *)g_pInputSystem;
+	IInputSystem *pInputSystem = g_pInputSystem;
 	if ( pInputSystem && SDL_WasInit(SDL_INIT_GAMEPAD) )
 	{
-		// We need to reinitialize the whole thing (i.e. undo CInputSystem::InitializeJoysticks and then call it again)
+		// We need to reinitialize the whole thing (i.e. undo IInputSystem::InitializeJoysticks and then call it again)
 		// due to SDL_Gamepad only reading the SDL_HINT_GAMECONTROLLERCONFIG on init.
 		SDL_RemoveEventWatch(JoystickSDLWatcher, pInputSystem);
 		if ( pInputSystem->m_pJoystickInfo[ 0 ].m_pDevice != nullptr )
@@ -107,7 +106,7 @@ bool JoystickSDLWatcher( void *userInfo, SDL_Event *event )
 	// no worry about calling PostEvent (which doesn't seem to be thread safe) from other threads.
 	contract_assert( ThreadInMainThread() );
 
-	CInputSystem *pInputSystem = (CInputSystem *)userInfo;
+	IInputSystem *pInputSystem = (IInputSystem *)userInfo;
 	contract_assert( pInputSystem != nullptr );
 	contract_assert( event != nullptr );
 
@@ -147,7 +146,7 @@ bool JoystickSDLWatcher( void *userInfo, SDL_Event *event )
 //-----------------------------------------------------------------------------
 // Initialize all joysticks
 //-----------------------------------------------------------------------------
-void CInputSystem::InitializeJoysticks( void )
+void IInputSystem::InitializeJoysticks( void )
 {
 	// assume no joystick
 	m_nJoystickCount = 0;
@@ -234,7 +233,7 @@ static void SetJoyXControllerFound( bool found )
 	}
 }
 
-void CInputSystem::JoystickHotplugAdded( int instanceId )
+void IInputSystem::JoystickHotplugAdded( int instanceId )
 {
 	if ( !SDL_IsGamepad(instanceId) )
 	{
@@ -308,7 +307,7 @@ void CInputSystem::JoystickHotplugAdded( int instanceId )
 	joy_active.SetValue(-1);
 }
 
-void CInputSystem::JoystickHotplugRemoved( int joystickId )
+void IInputSystem::JoystickHotplugRemoved( int joystickId )
 {
 	JoystickInfo_t& info = m_pJoystickInfo[ 0 ];
 	if ( info.m_nDeviceId != joystickId )
@@ -341,7 +340,7 @@ void CInputSystem::JoystickHotplugRemoved( int joystickId )
 	Msg("Joystick %i removed.\n", joystickId);
 }
 
-void CInputSystem::JoystickButtonPress( int joystickId, int button )
+void IInputSystem::JoystickButtonPress( int joystickId, int button )
 {
 	JoystickInfo_t& info = m_pJoystickInfo[ 0 ];
 	if ( info.m_nDeviceId != joystickId )
@@ -354,7 +353,7 @@ void CInputSystem::JoystickButtonPress( int joystickId, int button )
 	PostButtonPressedEvent(IE_ButtonPressed, m_nLastSampleTick, buttonCode, buttonCode);
 }
 
-void CInputSystem::JoystickButtonRelease( int joystickId, int button )
+void IInputSystem::JoystickButtonRelease( int joystickId, int button )
 {
 	JoystickInfo_t& info = m_pJoystickInfo[ 0 ];
 	if ( info.m_nDeviceId != joystickId )
@@ -366,7 +365,7 @@ void CInputSystem::JoystickButtonRelease( int joystickId, int button )
 	PostButtonReleasedEvent(IE_ButtonReleased, m_nLastSampleTick, buttonCode, buttonCode);
 }
 
-void CInputSystem::AxisAnalogButtonEvent( ButtonCode_t buttonCode, bool bState, int nLastSampleTick )
+void IInputSystem::AxisAnalogButtonEvent( ButtonCode_t buttonCode, bool bState, int nLastSampleTick )
 {
 	int keyIndex = buttonCode - JOYSTICK_FIRST_AXIS_BUTTON;
 	contract_assert( keyIndex >= 0 && keyIndex < std::size( m_appXKeys[0] ) );
@@ -386,7 +385,7 @@ void CInputSystem::AxisAnalogButtonEvent( ButtonCode_t buttonCode, bool bState, 
 	}
 }
 
-void CInputSystem::JoystickAxisMotion( int joystickId, int axis, int value )
+void IInputSystem::JoystickAxisMotion( int joystickId, int axis, int value )
 {
 	JoystickInfo_t& info = m_pJoystickInfo[ 0 ];
 	if ( info.m_nDeviceId != joystickId )
@@ -439,7 +438,7 @@ void CInputSystem::JoystickAxisMotion( int joystickId, int axis, int value )
 //-----------------------------------------------------------------------------
 //	Process the event
 //-----------------------------------------------------------------------------
-void CInputSystem::JoystickButtonEvent( ButtonCode_t button, int sample )
+void IInputSystem::JoystickButtonEvent( ButtonCode_t button, int sample )
 {
 	// Not used - we post button events from JoystickButtonPress/Release.
 }
@@ -448,7 +447,7 @@ void CInputSystem::JoystickButtonEvent( ButtonCode_t button, int sample )
 //-----------------------------------------------------------------------------
 // Update the joystick button state
 //-----------------------------------------------------------------------------
-void CInputSystem::UpdateJoystickButtonState( int nJoystick )
+void IInputSystem::UpdateJoystickButtonState( int nJoystick )
 {
 	// We don't sample - we get events posted by SDL_Gamepad in JoystickSDLWatcher
 }
@@ -457,7 +456,7 @@ void CInputSystem::UpdateJoystickButtonState( int nJoystick )
 //-----------------------------------------------------------------------------
 // Update the joystick POV control
 //-----------------------------------------------------------------------------
-void CInputSystem::UpdateJoystickPOVControl( int nJoystick )
+void IInputSystem::UpdateJoystickPOVControl( int nJoystick )
 {
 	// SDL GameController does not support joystick POV. Should we poll?
 }
@@ -466,13 +465,13 @@ void CInputSystem::UpdateJoystickPOVControl( int nJoystick )
 //-----------------------------------------------------------------------------
 // Purpose: Sample the joystick
 //-----------------------------------------------------------------------------
-void CInputSystem::PollJoystick( void )
+void IInputSystem::PollJoystick( void )
 {
 	// We don't sample - we get events posted by SDL_Gamepad in JoystickSDLWatcher
 }
 
 
-void CInputSystem::SetXDeviceRumble( float fLeftMotor, float fRightMotor, int userId )
+void IInputSystem::SetXDeviceRumble( float fLeftMotor, float fRightMotor, int userId )
 {
 	JoystickInfo_t& info = m_pJoystickInfo[ 0 ];
 	if ( info.m_nDeviceId < 0  || info.m_pHaptic == nullptr )

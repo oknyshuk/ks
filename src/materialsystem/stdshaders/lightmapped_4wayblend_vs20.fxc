@@ -90,7 +90,7 @@ VS_OUTPUT main( const VS_INPUT v )
 	
 	float3 worldNormal = mul3x3( vObjNormal, ( float3x3 )cModel[0] );
 	
-#if TANGENTSPACE || LIGHTING_PREVIEW || defined( _X360 ) || defined( _PS3 )
+#if TANGENTSPACE || LIGHTING_PREVIEW
 	float3 worldTangentS = mul3x3( v.vTangentS, ( const float3x3 )cModel[0] );
 	float3 worldTangentT = mul3x3( v.vTangentT, ( const float3x3 )cModel[0] );
 

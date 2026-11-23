@@ -4,6 +4,7 @@
 #include "BaseVSShader.h"
 #include "gamecontrols_vs20.inc"
 #include "gamecontrols_ps20.inc"
+#include "shader_classes.h"
 
 BEGIN_VS_SHADER_FLAGS( GAMECONTROLS, "Help for Game Controls", SHADER_NOT_EDITABLE )
 	

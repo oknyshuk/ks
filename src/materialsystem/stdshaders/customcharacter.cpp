@@ -6,6 +6,7 @@
 #include "customcharacter_ps30.inc"
 
 #include "../materialsystem_global.h"
+#include "shader_classes.h"
 import ks.core.basetypes;
 import ks.math.mathlib;
 

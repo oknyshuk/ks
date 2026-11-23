@@ -2,10 +2,16 @@
 // SPDX-License-Identifier: LicenseRef-Valve-Source-1-SDK
 // Copyright (c) 1996-2008 Valve Corporation
 
+import ks.core.basetypes;
+
 class INetChannel;
+class CClientState;
 class ISplitScreen
 {
 public:
+	ISplitScreen() = default;
+	ISplitScreen( const ISplitScreen& ) = delete;
+	ISplitScreen& operator=( const ISplitScreen& ) = delete;
 
 	bool			Init();
 	void			Shutdown();
@@ -29,6 +35,28 @@ public:
 
 	bool			SetLocalPlayerIsResolvable( char const *pchContext, int nLine, bool bResolvable );
 	bool			IsLocalPlayerResolvable();
+
+	CClientState			&GetLocalPlayer( int nSlot = -1 );
+
+	struct SplitSlot_t
+	{
+		short			m_nActiveSplitScreenPlayer = 0;
+		// Can a call to C_BasePlayer::GetLocalPlayer be resolved in client .dll (inside a setactivesplitscreenuser scope?)
+		unsigned short	m_bLocalPlayerResolvable : 1 = false;
+		unsigned short	m_bMainThread : 1 = false;
+		unsigned short	pad : 14;
+	};
+
+private:
+	int FindSplitPlayerSlot( int nPlayerEntityIndex );
+
+	// Each thread (mainly an issue in the client .dll) can have it's own "active" context.  The per thread data is allocated as needed
+	SplitSlot_t *GetSplitSlot();
+
+	struct SplitPlayer_t;	// defined in cl_splitscreen.cpp (holds a CClientState)
+	SplitPlayer_t *m_SplitScreenPlayers[ MAX_SPLITSCREEN_CLIENTS ];
+	int			m_nActiveSplitScreenUserCount;
+	bool		m_bInitialized = false;
 };
 
 #ifndef DEDICATED

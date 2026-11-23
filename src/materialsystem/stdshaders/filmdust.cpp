@@ -7,6 +7,7 @@
 #include "filmdust_ps20.inc"
 
 #include "../materialsystem_global.h"
+#include "shader_classes.h"
 
 BEGIN_VS_SHADER_FLAGS( FilmDust, "Help for FilmDust", SHADER_NOT_EDITABLE )
 	

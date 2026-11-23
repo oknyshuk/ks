@@ -5,6 +5,7 @@
 #include "unlittwotexture_vs20.inc"
 #include "monitorscreen_ps20.inc"
 #include "monitorscreen_ps20b.inc"
+#include "shader_classes.h"
 
 DEFINE_FALLBACK_SHADER( MonitorScreen, MonitorScreen_DX9 )
 

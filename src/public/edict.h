@@ -5,7 +5,6 @@
 import std;
 import ks.core.vprof;
 import ks.platform;
-import ks.simd;
 #include "cmodel.h"
 #include "const.h"
 #include "iserverentity.h"

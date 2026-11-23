@@ -8,7 +8,6 @@ import ks.core.platform;
 import ks.math.compressed_vector;
 import ks.math.vector;
 import ks.platform;
-import ks.simd;
 import ks.tier1.byte_reader;
 import ks.tier1.commandbuffer;
 import ks.tier1.convar;
@@ -103,7 +102,7 @@ private:
 	color32 m_Color2;
 };
 
-static void CreateCheckerboardTexture( ITextureInternal *pTexture, int nCheckerSize, color32 color1, color32 color2 )
+static void CreateCheckerboardTexture( ITexture *pTexture, int nCheckerSize, color32 color1, color32 color2 )
 {
 	ITextureRegenerator *pRegen = ITextureRegenerator::Owned( CCheckerboardTexture( nCheckerSize, color1, color2 ) );
 	pTexture->SetTextureRegenerator( pRegen );
@@ -154,7 +153,7 @@ private:
 	color32 m_Color;
 };
 
-static void CreateSolidTexture( ITextureInternal *pTexture, color32 color )
+static void CreateSolidTexture( ITexture *pTexture, color32 color )
 {
 	ITextureRegenerator *pRegen = ITextureRegenerator::Owned( CSolidTexture( color ) );
 	pTexture->SetTextureRegenerator( pRegen );
@@ -352,7 +351,7 @@ public:
 
 };
 
-static void CreateNormalizationCubemap( ITextureInternal *pTexture )
+static void CreateNormalizationCubemap( ITexture *pTexture )
 {
 	// NOTE: The normalization cubemap regenerator is stateless
 	// so there's no need to allocate + deallocate them
@@ -361,7 +360,7 @@ static void CreateNormalizationCubemap( ITextureInternal *pTexture )
 	pTexture->SetTextureRegenerator( &s_Regenerator );
 }
 
-static void CreateSignedNormalizationCubemap( ITextureInternal *pTexture )
+static void CreateSignedNormalizationCubemap( ITexture *pTexture )
 {
 	// NOTE: The normalization cubemap regenerator is stateless
 	// so there's no need to allocate + deallocate them
@@ -371,7 +370,7 @@ static void CreateSignedNormalizationCubemap( ITextureInternal *pTexture )
 }
 
 /*
-static void CreateSSAONoiseTexture( ITextureInternal *pTexture )
+static void CreateSSAONoiseTexture( ITexture *pTexture )
 {
 	// NOTE: This texture regenerator is stateless so there's no need to allocate + deallocate
 	static CSSAONoiseMap s_SSAONoiseMap;
@@ -381,142 +380,16 @@ static void CreateSSAONoiseTexture( ITextureInternal *pTexture )
 
 
 //-----------------------------------------------------------------------------
-// Implementation of the texture manager
-//-----------------------------------------------------------------------------
-class CTextureManager
-{
-public:
-	CTextureManager( void );
-
-	// Initialization + shutdown
-	void Init( int nFlags );
-	void Shutdown();
-
-	void AllocateStandardRenderTargets( );
-	void FreeStandardRenderTargets();
-
-	void CacheExternalStandardRenderTargets();
-
-	ITextureInternal *CreateProceduralTexture( const char *pTextureName, const char *pTextureGroupName, int w, int h, int d, ImageFormat fmt, int nFlags );
-	ITextureInternal *FindOrLoadTexture( const char *textureName, const char *pTextureGroupName, int nAdditionalCreationFlags = 0 );
- 	bool IsTextureLoaded( const char *pTextureName );
-	bool GetTextureInformation( char const *szTextureName, MaterialTextureInfo_t &info );
-
-	void AddTextureAlias( const char *pAlias, const char *pRealName );
-	void RemoveTextureAlias( const char *pAlias );
-
-	void SetExcludedTextures( const char *pScriptName, bool bUsingWeaponModelCache );
-	void UpdateExcludedTextures();
-	void ClearForceExcludes();
-
-	void ResetTextureFilteringState();
-	void ReloadTextures( void );
-
-	// These are used when we lose our video memory due to a mode switch etc
-	void ReleaseTextures( bool bReleaseManaged = true );
-	void RestoreNonRenderTargetTextures( void );
-	void RestoreRenderTargets( void );
-
-	// delete any texture that has a refcount <= 0
-	void RemoveUnusedTextures( void );
-	void DebugPrintUsedTextures( void );
-
-	// Request a texture ID
-	int	RequestNextTextureID();
-
-	// Get at a couple standard textures
-	ITextureInternal *ErrorTexture();
-	ITextureInternal *NormalizationCubemap();
-	ITextureInternal *SignedNormalizationCubemap();
-	ITextureInternal *ShadowNoise2D();
-	ITextureInternal *SSAONoise2D();	
-	ITextureInternal *IdentityLightWarp();
-	ITextureInternal *ColorCorrectionTexture( int i );
-	ITextureInternal *FullFrameDepthTexture();
-	ITextureInternal *StereoParamTexture();
-
-	// Generates an error texture pattern
-	void GenerateErrorTexture( ITexture *pTexture, IVTFTexture *pVTFTexture );
-
-	// Updates the color correction state
-	void SetColorCorrectionTexture( int i, ITextureInternal *pTexture );
-
-	void ForceAllTexturesIntoHardware( void );
-
-	ITextureInternal *CreateRenderTargetTexture( 
-		const char *pRTName,	// NULL for auto-generated name
-		int w, 
-		int h, 
-		RenderTargetSizeMode_t sizeMode, 
-		ImageFormat fmt, 
-		RenderTargetType_t type, 
-		unsigned int textureFlags, 
-		unsigned int renderTargetFlags,
-		bool bMultipleTargets );
-
-	void RemoveTexture( ITextureInternal *pTexture );
-	void ReloadFilesInList( IFileList *pFilesToReload );
-
-	// start with -1, list terminates with -1
-
-	void ReleaseTempRenderTargetBits( void );
-
-protected:
-	ITextureInternal *FindTexture( const char *textureName );
-	ITextureInternal *LoadTexture( const char *textureName, const char *pTextureGroupName, int nAdditionalCreationFlags = 0 );
-
-	// Restores a single texture
-	void RestoreTexture( ITextureInternal* pTex );
-
-	// Names may repeat (procedural textures); every texture must stay tracked.
-	std::multimap< std::string, ITextureInternal *, ks::iless > m_TextureList;
-	ks::idict< std::string > m_TextureAliases;
-	ks::idict< int > m_TextureExcludes;	
-
-	bool m_bUsingWeaponModelCache;
-
-	int m_iNextTexID;
-	int m_nFlags;
-
-	ITextureInternal *m_pErrorTexture;
-	ITextureInternal *m_pBlackTexture;
-	ITextureInternal *m_pWhiteTexture;
-	ITextureInternal *m_pGreyTexture;
-	ITextureInternal *m_pGreyAlphaZeroTexture;
-	ITextureInternal *m_pNormalizationCubemap;
-	ITextureInternal *m_pFullScreenTexture;
-	ITextureInternal *m_pSignedNormalizationCubemap;
-	ITextureInternal *m_pShadowNoise2D;
-	ITextureInternal *m_pSSAONoise2D;
-	ITextureInternal *m_pIdentityLightWarp;
-	ITextureInternal *m_pColorCorrectionTextures[ COLOR_CORRECTION_MAX_TEXTURES ];
-	ITextureInternal *m_pFullScreenDepthTexture;
-	ITextureInternal *m_pStereoParamTexture;
-
-	// Used to generate various error texture patterns when necessary
-	CSolidTexture *m_pErrorRegen;
-
-private:
-	bool ParseTextureExcludeScript( const char *pScriptName );
-};
-
-
-//-----------------------------------------------------------------------------
 // Singleton instance
 //-----------------------------------------------------------------------------
-static CTextureManager s_TextureManager;
-
-// ITextureManager is a stateless facade; its members, defined below, forward to s_TextureManager.
-static ITextureManager s_TextureManagerFacade;
-ITextureManager *g_pTextureManager = &s_TextureManagerFacade;
-static CTextureManager &TextureManagerImpl() { return s_TextureManager; }
-#include "facade/itexturemanager.inl"
+static ITextureManager s_TextureManager;
+ITextureManager *g_pTextureManager = &s_TextureManager;
 
 
 //-----------------------------------------------------------------------------
 // Texture manager
 //-----------------------------------------------------------------------------
-CTextureManager::CTextureManager( void )
+ITextureManager::ITextureManager( void )
 {
 	m_pErrorTexture = nullptr;
 	m_pBlackTexture = nullptr;
@@ -539,7 +412,7 @@ CTextureManager::CTextureManager( void )
 //-----------------------------------------------------------------------------
 // Initialization + shutdown
 //-----------------------------------------------------------------------------
-void CTextureManager::Init( int nFlags )
+void ITextureManager::Init( int nFlags )
 {
 	m_nFlags = nFlags;
 	color32 color, color2;
@@ -596,8 +469,7 @@ void CTextureManager::Init( int nFlags )
 
 	if ( HardwareConfig()->GetMaxDXSupportLevel() >= 90 )
 	{
-		// On MacOS, we have poor format support, so we ask for signed float
-		ImageFormat fmt = IsOpenGL() ? IMAGE_FORMAT_RGBA16161616F : IMAGE_FORMAT_UVWQ8888;
+		ImageFormat fmt = IMAGE_FORMAT_UVWQ8888;
 		
 		int nFlags = TEXTUREFLAGS_ENVMAP | TEXTUREFLAGS_NOMIP | TEXTUREFLAGS_NOLOD | TEXTUREFLAGS_SINGLECOPY | TEXTUREFLAGS_CLAMPS | TEXTUREFLAGS_CLAMPT | TEXTUREFLAGS_CLAMPU;
 		nFlags |= false ? TEXTUREFLAGS_POINTSAMPLE : 0; // JasonM - ridiculous hack around R500 lameness...we never use this texture on MacOS anyways (right?)
@@ -623,7 +495,7 @@ void CTextureManager::Init( int nFlags )
 	}
 }
 
-void CTextureManager::Shutdown()
+void ITextureManager::Shutdown()
 {
 	FreeStandardRenderTargets();
 
@@ -705,7 +577,7 @@ void CTextureManager::Shutdown()
 
 	for ( auto &[name, pTex] : m_TextureList )
 	{
-		ITextureInternal::Destroy( pTex );
+		delete pTex;
 	}
 	m_TextureList.clear();
 
@@ -718,7 +590,7 @@ void CTextureManager::Shutdown()
 //-----------------------------------------------------------------------------
 // Allocate, free standard render target textures
 //-----------------------------------------------------------------------------
-void CTextureManager::AllocateStandardRenderTargets( )
+void ITextureManager::AllocateStandardRenderTargets( )
 {
 	bool bAllocateFullscreenTexture = ( m_nFlags & MATERIAL_INIT_ALLOCATE_FULLSCREEN_TEXTURE ) != 0;
 	bool bAllocateMorphAccumTexture = g_pMorphMgr->ShouldAllocateScratchTextures();
@@ -748,7 +620,7 @@ void CTextureManager::AllocateStandardRenderTargets( )
 }
 
 
-void CTextureManager::FreeStandardRenderTargets()
+void ITextureManager::FreeStandardRenderTargets()
 {
 	if ( m_pFullScreenTexture )
 	{
@@ -762,7 +634,7 @@ void CTextureManager::FreeStandardRenderTargets()
 }
 
 
-void CTextureManager::CacheExternalStandardRenderTargets()
+void ITextureManager::CacheExternalStandardRenderTargets()
 {
 	m_pFullScreenDepthTexture = FindTexture( "_rt_FullFrameDepth" ); //created/destroyed in engine/matsys_interface.cpp to properly track hdr changes
 }
@@ -771,7 +643,7 @@ void CTextureManager::CacheExternalStandardRenderTargets()
 //-----------------------------------------------------------------------------
 // Generates an error texture pattern
 //-----------------------------------------------------------------------------
-void CTextureManager::GenerateErrorTexture( ITexture *pTexture, IVTFTexture *pVTFTexture )
+void ITextureManager::GenerateErrorTexture( ITexture *pTexture, IVTFTexture *pVTFTexture )
 {
 	m_pErrorRegen->RegenerateTextureBits( pTexture, pVTFTexture, nullptr );
 }
@@ -779,13 +651,13 @@ void CTextureManager::GenerateErrorTexture( ITexture *pTexture, IVTFTexture *pVT
 //-----------------------------------------------------------------------------
 // Updates the color correction state
 //-----------------------------------------------------------------------------
-ITextureInternal *CTextureManager::ColorCorrectionTexture( int i )
+ITexture *ITextureManager::ColorCorrectionTexture( int i )
 {
 	contract_assert( i<COLOR_CORRECTION_MAX_TEXTURES );
 	return m_pColorCorrectionTextures[ i ];
 }
 
-void CTextureManager::SetColorCorrectionTexture( int i, ITextureInternal *pTexture )
+void ITextureManager::SetColorCorrectionTexture( int i, ITexture *pTexture )
 {
 	contract_assert( i<COLOR_CORRECTION_MAX_TEXTURES );
 
@@ -803,7 +675,7 @@ void CTextureManager::SetColorCorrectionTexture( int i, ITextureInternal *pTextu
 //-----------------------------------------------------------------------------
 // Releases all textures (cause we've lost video memory)
 //-----------------------------------------------------------------------------
-void CTextureManager::ReleaseTextures( bool bReleaseManaged /*= true*/ )
+void ITextureManager::ReleaseTextures( bool bReleaseManaged /*= true*/ )
 {
 	g_pShaderAPI->SetFullScreenTextureHandle( INVALID_SHADERAPI_TEXTURE_HANDLE );
 
@@ -812,7 +684,7 @@ void CTextureManager::ReleaseTextures( bool bReleaseManaged /*= true*/ )
 		if ( bReleaseManaged || pTex->IsRenderTarget() || pTex->IsDefaultPool() )
 		{
 			// Release the texture...
-			pTex->Release();
+			pTex->ReleaseMemory();
 		}
 	}
 }
@@ -821,7 +693,7 @@ void CTextureManager::ReleaseTextures( bool bReleaseManaged /*= true*/ )
 //-----------------------------------------------------------------------------
 // Request a texture ID
 //-----------------------------------------------------------------------------
-int CTextureManager::RequestNextTextureID()
+int ITextureManager::RequestNextTextureID()
 {
 	// FIXME: Deal better with texture ids
 	// The range between 19000 and 21000 are used for standard textures + lightmaps
@@ -837,7 +709,7 @@ int CTextureManager::RequestNextTextureID()
 //-----------------------------------------------------------------------------
 // Restores a single texture
 //-----------------------------------------------------------------------------
-void CTextureManager::RestoreTexture( ITextureInternal* pTexture )
+void ITextureManager::RestoreTexture( ITexture* pTexture )
 {
 	// Put the texture back onto the board
 	pTexture->OnRestore();	// Give render targets a chance to reinitialize themselves if necessary (due to AA changes).
@@ -848,7 +720,7 @@ void CTextureManager::RestoreTexture( ITextureInternal* pTexture )
 //-----------------------------------------------------------------------------
 // Restore all textures (cause we've got video memory again)
 //-----------------------------------------------------------------------------
-void CTextureManager::RestoreNonRenderTargetTextures()
+void ITextureManager::RestoreNonRenderTargetTextures()
 {
 	// 360 should not have gotten here
 
@@ -864,7 +736,7 @@ void CTextureManager::RestoreNonRenderTargetTextures()
 //-----------------------------------------------------------------------------
 // Restore just the render targets (cause we've got video memory again)
 //-----------------------------------------------------------------------------
-void CTextureManager::RestoreRenderTargets()
+void ITextureManager::RestoreRenderTargets()
 {
 	// 360 should not have gotten here
 
@@ -888,7 +760,7 @@ void CTextureManager::RestoreRenderTargets()
 //-----------------------------------------------------------------------------
 // Reloads all textures
 //-----------------------------------------------------------------------------
-void CTextureManager::ReloadTextures()
+void ITextureManager::ReloadTextures()
 {
 	for ( auto &[name, pTex] : m_TextureList )
 	{
@@ -937,11 +809,11 @@ static void ForceTextureIntoHardware( ITexture *pTexture, IMaterial *pMaterial, 
 //-----------------------------------------------------------------------------
 // Reloads all textures
 //-----------------------------------------------------------------------------
-void CTextureManager::ForceAllTexturesIntoHardware( void )
+void ITextureManager::ForceAllTexturesIntoHardware( void )
 {
 
 	IMaterial *pMaterial = MaterialSystem()->FindMaterial( "engine/preloadtexture", "texture preload" );
-	pMaterial = ((IMaterialInternal *)pMaterial)->GetRealTimeVersion(); //always work with the realtime material internally
+	pMaterial = ((IMaterial *)pMaterial); //always work with the realtime material internally
 	bool bFound;
 	IMaterialVar *pBaseTextureVar = pMaterial->FindVar( "$basetexture", &bFound );
 	if( !bFound )
@@ -959,42 +831,42 @@ void CTextureManager::ForceAllTexturesIntoHardware( void )
 //-----------------------------------------------------------------------------
 // Get at a couple standard textures
 //-----------------------------------------------------------------------------
-ITextureInternal *CTextureManager::ErrorTexture()
+ITexture *ITextureManager::ErrorTexture()
 {
 	return m_pErrorTexture;
 }
 
-ITextureInternal *CTextureManager::NormalizationCubemap()
+ITexture *ITextureManager::NormalizationCubemap()
 {
 	return m_pNormalizationCubemap; 
 }
 
-ITextureInternal *CTextureManager::SignedNormalizationCubemap()
+ITexture *ITextureManager::SignedNormalizationCubemap()
 {
 	return m_pSignedNormalizationCubemap; 
 }
 
-ITextureInternal *CTextureManager::ShadowNoise2D()
+ITexture *ITextureManager::ShadowNoise2D()
 {
 	return m_pShadowNoise2D; 
 }
 
-ITextureInternal *CTextureManager::SSAONoise2D()
+ITexture *ITextureManager::SSAONoise2D()
 {
 	return m_pSSAONoise2D; 
 }
 
-ITextureInternal *CTextureManager::IdentityLightWarp()
+ITexture *ITextureManager::IdentityLightWarp()
 {
 	return m_pIdentityLightWarp; 
 }
 
-ITextureInternal *CTextureManager::FullFrameDepthTexture()
+ITexture *ITextureManager::FullFrameDepthTexture()
 {
 	return m_pFullScreenDepthTexture;
 }
 
-ITextureInternal *CTextureManager::StereoParamTexture()
+ITexture *ITextureManager::StereoParamTexture()
 {
 	return m_pStereoParamTexture ? 	m_pStereoParamTexture : m_pErrorTexture;
 }
@@ -1002,7 +874,7 @@ ITextureInternal *CTextureManager::StereoParamTexture()
 //-----------------------------------------------------------------------------
 // Creates a procedural texture
 //-----------------------------------------------------------------------------
-ITextureInternal *CTextureManager::CreateProceduralTexture( 
+ITexture *ITextureManager::CreateProceduralTexture( 
 	const char			*pTextureName, 
 	const char			*pTextureGroupName, 
 	int					w, 
@@ -1011,7 +883,7 @@ ITextureInternal *CTextureManager::CreateProceduralTexture(
 	ImageFormat			fmt, 
 	int					nFlags )
 {
-	ITextureInternal *pNewTexture = ITextureInternal::CreateProceduralTexture( pTextureName, pTextureGroupName, w, h, d, fmt, nFlags );
+	ITexture *pNewTexture = ITexture::CreateProceduralTexture( pTextureName, pTextureGroupName, w, h, d, fmt, nFlags );
 	if ( !pNewTexture )
 		return nullptr;
 
@@ -1032,9 +904,9 @@ ITextureInternal *CTextureManager::CreateProceduralTexture(
 // the texture dictionary here. Is it only for files, for example?
 // Texture dictionary...
 //-----------------------------------------------------------------------------
-ITextureInternal *CTextureManager::LoadTexture( const char *pTextureName, const char *pTextureGroupName, int nAdditionalCreationFlags /* = 0 */  )
+ITexture *ITextureManager::LoadTexture( const char *pTextureName, const char *pTextureGroupName, int nAdditionalCreationFlags /* = 0 */  )
 {
-	ITextureInternal *pNewTexture = ITextureInternal::CreateFileTexture( pTextureName, pTextureGroupName );
+	ITexture *pNewTexture = ITexture::CreateFileTexture( pTextureName, pTextureGroupName );
 	if ( pNewTexture )
 	{
 		if ( int *pDimensionsLimit = ks::find_ptr( m_TextureExcludes, pNewTexture->GetName() ) )
@@ -1053,7 +925,7 @@ ITextureInternal *CTextureManager::LoadTexture( const char *pTextureName, const 
 	return pNewTexture;
 }
 
-ITextureInternal *CTextureManager::FindTexture( const char *pTextureName )
+ITexture *ITextureManager::FindTexture( const char *pTextureName )
 {
 	if ( !pTextureName || pTextureName[0] == 0 )
 		return nullptr;
@@ -1085,7 +957,7 @@ ITextureInternal *CTextureManager::FindTexture( const char *pTextureName )
 			if ( hTex != INVALID_SHADERAPI_TEXTURE_HANDLE )
 			{
 				// Establish the lookup linking in the dictionary
-				ITextureInternal *pTxInt = ITextureInternal::CreateReferenceTextureFromHandle( pTextureName, TEXTURE_GROUP_LIGHTMAP, hTex );
+				ITexture *pTxInt = ITexture::CreateReferenceTextureFromHandle( pTextureName, TEXTURE_GROUP_LIGHTMAP, hTex );
 				m_TextureList.emplace( pTextureName, pTxInt );
 				return pTxInt;
 			}
@@ -1095,7 +967,7 @@ ITextureInternal *CTextureManager::FindTexture( const char *pTextureName )
 	return nullptr;
 }
 
-void CTextureManager::AddTextureAlias( const char *pAlias, const char *pRealName )
+void ITextureManager::AddTextureAlias( const char *pAlias, const char *pRealName )
 {
 	if	( (pAlias == nullptr) || (pRealName == nullptr) )
 		return; //invalid alias
@@ -1112,7 +984,7 @@ void CTextureManager::AddTextureAlias( const char *pAlias, const char *pRealName
 	m_TextureAliases.insert_or_assign( szCleanName, pRealName );
 }
 
-void CTextureManager::RemoveTextureAlias( const char *pAlias )
+void ITextureManager::RemoveTextureAlias( const char *pAlias )
 {
 	if ( pAlias == nullptr )
 		return;
@@ -1121,7 +993,7 @@ void CTextureManager::RemoveTextureAlias( const char *pAlias )
 	m_TextureAliases.erase( NormalizeTextureName( pAlias, szCleanName, sizeof( szCleanName ) ) );
 }
 
-bool CTextureManager::ParseTextureExcludeScript( const char *pScriptName )
+bool ITextureManager::ParseTextureExcludeScript( const char *pScriptName )
 {
 	// get optional script
 	if ( !pScriptName || !pScriptName[0] )
@@ -1197,7 +1069,7 @@ bool CTextureManager::ParseTextureExcludeScript( const char *pScriptName )
 	return true;
 }
 
-void CTextureManager::SetExcludedTextures( const char *pScriptName, bool bUsingWeaponModelCache )
+void ITextureManager::SetExcludedTextures( const char *pScriptName, bool bUsingWeaponModelCache )
 {
 
 	m_bUsingWeaponModelCache = false;
@@ -1205,7 +1077,7 @@ void CTextureManager::SetExcludedTextures( const char *pScriptName, bool bUsingW
 	// clear all existing texture's exclusion
 	for ( auto &[name, nDimensionsLimit] : m_TextureExcludes )
 	{
-		ITextureInternal *pTexture = FindTexture( name.c_str() );
+		ITexture *pTexture = FindTexture( name.c_str() );
 		if ( pTexture )
 		{
 			pTexture->MarkAsExcluded( false, 0 );
@@ -1224,7 +1096,7 @@ void CTextureManager::SetExcludedTextures( const char *pScriptName, bool bUsingW
 	{
 		// set any existing texture's exclusion
 		// textures that don't exist yet will get caught during their creation path
-		ITextureInternal *pTexture = FindTexture( name.c_str() );
+		ITexture *pTexture = FindTexture( name.c_str() );
 		if ( pTexture )
 		{
 			pTexture->MarkAsExcluded( ( nDimensionsLimit == 0 ), nDimensionsLimit );
@@ -1232,7 +1104,7 @@ void CTextureManager::SetExcludedTextures( const char *pScriptName, bool bUsingW
 	}
 }
 
-void CTextureManager::UpdateExcludedTextures( void )
+void ITextureManager::UpdateExcludedTextures( void )
 {
 	for ( auto &[name, pTex] : m_TextureList )
 	{
@@ -1240,7 +1112,7 @@ void CTextureManager::UpdateExcludedTextures( void )
 	}
 }
 
-void CTextureManager::ClearForceExcludes( void )
+void ITextureManager::ClearForceExcludes( void )
 {
 	if ( !m_bUsingWeaponModelCache )
 	{
@@ -1257,9 +1129,9 @@ void CTextureManager::ClearForceExcludes( void )
 	}
 }
 
-ITextureInternal *CTextureManager::FindOrLoadTexture( const char *pTextureName, const char *pTextureGroupName, int nAdditionalCreationFlags /* = 0 */ )
+ITexture *ITextureManager::FindOrLoadTexture( const char *pTextureName, const char *pTextureGroupName, int nAdditionalCreationFlags /* = 0 */ )
 {
-	ITextureInternal *pTexture = FindTexture( pTextureName );
+	ITexture *pTexture = FindTexture( pTextureName );
 	if ( !pTexture )
 	{
 			
@@ -1274,13 +1146,13 @@ ITextureInternal *CTextureManager::FindOrLoadTexture( const char *pTextureName, 
 	return pTexture;
 }
 
-bool CTextureManager::IsTextureLoaded( const char *pTextureName )
+bool ITextureManager::IsTextureLoaded( const char *pTextureName )
 {
-	ITextureInternal *pTexture = FindTexture( pTextureName );
+	ITexture *pTexture = FindTexture( pTextureName );
 	return ( pTexture != nullptr );
 }
 
-bool CTextureManager::GetTextureInformation( char const *szTextureName, MaterialTextureInfo_t &info )
+bool ITextureManager::GetTextureInformation( char const *szTextureName, MaterialTextureInfo_t &info )
 {
 	extern bool CTextureImpl_GetTextureInformation( char const *szTextureName, MaterialTextureInfo_t &info );
 	return CTextureImpl_GetTextureInformation( szTextureName, info );
@@ -1290,7 +1162,7 @@ bool CTextureManager::GetTextureInformation( char const *szTextureName, Material
 //-----------------------------------------------------------------------------
 // Creates a texture that's a render target
 //-----------------------------------------------------------------------------
-ITextureInternal *CTextureManager::CreateRenderTargetTexture( 
+ITexture *ITextureManager::CreateRenderTargetTexture( 
 	const char *pRTName,	// NULL for auto-generated name
 	int w, 
 	int h, 
@@ -1302,7 +1174,7 @@ ITextureInternal *CTextureManager::CreateRenderTargetTexture(
 	bool bMultipleTargets )
 {
 
-	ITextureInternal *pTexture;
+	ITexture *pTexture;
 
 	if ( pRTName )
 	{
@@ -1314,7 +1186,7 @@ ITextureInternal *CTextureManager::CreateRenderTargetTexture(
 
 			// Changing the underlying render target, but leaving the pointer and refcount
 			// alone fixes callers that have exisiting references to this object.
-			ITextureInternal::ChangeRenderTarget( pTexture, w, h, sizeMode, fmt, type, 
+			ITexture::ChangeRenderTarget( pTexture, w, h, sizeMode, fmt, type, 
 					textureFlags, renderTargetFlags );
 
 
@@ -1325,7 +1197,7 @@ ITextureInternal *CTextureManager::CreateRenderTargetTexture(
 		}
 	}
  
-	pTexture = ITextureInternal::CreateRenderTarget( pRTName, w, h, sizeMode, fmt, type, 
+	pTexture = ITexture::CreateRenderTarget( pRTName, w, h, sizeMode, fmt, type, 
 											  textureFlags, renderTargetFlags, bMultipleTargets );
 	if ( !pTexture )
 		return nullptr;
@@ -1342,7 +1214,7 @@ ITextureInternal *CTextureManager::CreateRenderTargetTexture(
 	return pTexture;
 }
 
-void CTextureManager::ResetTextureFilteringState( )
+void ITextureManager::ResetTextureFilteringState( )
 {
 	for ( auto &[name, pTex] : m_TextureList )
 	{
@@ -1351,11 +1223,11 @@ void CTextureManager::ResetTextureFilteringState( )
 }
 
 
-void CTextureManager::RemoveUnusedTextures( void )
+void ITextureManager::RemoveUnusedTextures( void )
 {
 	for ( auto it = m_TextureList.begin(); it != m_TextureList.end(); )
 	{
-		ITextureInternal *pTex = it->second;
+		ITexture *pTex = it->second;
 
 #ifdef _DEBUG
 		if ( pTex->GetReferenceCount() < 0 )
@@ -1365,7 +1237,7 @@ void CTextureManager::RemoveUnusedTextures( void )
 #endif
 		if ( pTex->GetReferenceCount() <= 0 )
 		{
-			ITextureInternal::Destroy( pTex );
+			delete pTex;
 			it = m_TextureList.erase( it );
 		}
 		else
@@ -1375,7 +1247,7 @@ void CTextureManager::RemoveUnusedTextures( void )
 	}
 }
 
-void CTextureManager::RemoveTexture( ITextureInternal *pTexture )
+void ITextureManager::RemoveTexture( ITexture *pTexture )
 {
 	contract_assert( pTexture->GetReferenceCount() <= 0 );
 
@@ -1384,14 +1256,14 @@ void CTextureManager::RemoveTexture( ITextureInternal *pTexture )
 		// search by object
 		if ( it->second == pTexture )
 		{
-			ITextureInternal::Destroy( it->second );
+			delete it->second;
 			m_TextureList.erase( it );
 			break;
 		}
 	}
 }
 
-void CTextureManager::ReloadFilesInList( IFileList *pFilesToReload )
+void ITextureManager::ReloadFilesInList( IFileList *pFilesToReload )
 {
 	for ( auto &[name, pTex] : m_TextureList )
 	{
@@ -1399,11 +1271,11 @@ void CTextureManager::ReloadFilesInList( IFileList *pFilesToReload )
 	}
 }
 
-void CTextureManager::ReleaseTempRenderTargetBits( void )
+void ITextureManager::ReleaseTempRenderTargetBits( void )
 {
 }
 
-void CTextureManager::DebugPrintUsedTextures( void )
+void ITextureManager::DebugPrintUsedTextures( void )
 {
 	for ( auto &[name, pTexture] : m_TextureList )
 	{

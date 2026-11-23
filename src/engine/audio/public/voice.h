@@ -4,7 +4,6 @@
 
 import ks.core.types;
 import ks.platform;
-import ks.simd;
 #include "ivoicetweak.h"
 
 /*! @defgroup Voice Voice

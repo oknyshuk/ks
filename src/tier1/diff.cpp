@@ -6,7 +6,6 @@ import ks.core.tslist;
 import ks.core.types;
 import ks.math.mathlib;
 import ks.platform;
-import ks.simd;
 import ks.tier1.diff;
 import std;
 

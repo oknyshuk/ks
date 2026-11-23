@@ -11,7 +11,6 @@ import ks.core.scratcharena;
 import ks.core.types;
 import ks.core.vprof;
 import ks.platform;
-import ks.simd;
 import ks.tier1.byte_reader;
 import ks.tier1.convar;
 import ks.tier1.fmtstr;
@@ -62,13 +61,11 @@ namespace ResponseRules
 	}
 }
 
-// Installed by the game that hosts the response system.
-IEngineEmulator *IEngineEmulator::s_pSingleton = nullptr;
-
+// Its member functions are defined by the game that hosts the response system.
 IEngineEmulator *IEngineEmulator::Get()
 {
-	contract_assert( IEngineEmulator::s_pSingleton && "Response rules fail: no IEngineEmulator" );
-	return IEngineEmulator::s_pSingleton;
+	static IEngineEmulator s_Emulator;
+	return &s_Emulator;
 }
 
 
@@ -729,7 +726,7 @@ void CResponseSystem::ResetResponseGroups()
 //-----------------------------------------------------------------------------
 // Purpose: Make certain responses unavailable by marking them as depleted 
 //-----------------------------------------------------------------------------
-void CResponseSystem::FakeDepletes( ResponseGroup *g, IResponseFilter *pFilter )
+void CResponseSystem::FakeDepletes( ResponseGroup *g, IResponseFilter pFilter )
 {
 	m_FakedDepletes.clear();
 
@@ -740,7 +737,7 @@ void CResponseSystem::FakeDepletes( ResponseGroup *g, IResponseFilter *pFilter )
 		for ( int i = 0; i < c; i++ )
 		{
 			ParserResponse *r = &g->group[ i ];
-			if ( r->depletioncount != g->GetDepletionCount() && !pFilter->IsValidResponse( r->GetType(), r->value ) )
+			if ( r->depletioncount != g->GetDepletionCount() && !pFilter.IsValidResponse( r->GetType(), r->value ) )
 			{
 				m_FakedDepletes.push_back( i );
 				g->MarkResponseUsed( i );
@@ -777,7 +774,7 @@ void CResponseSystem::RevertFakedDepletes( ResponseGroup *g )
 // Input  : *g - 
 // Output : int
 //-----------------------------------------------------------------------------
-int CResponseSystem::SelectWeightedResponseFromResponseGroup( ResponseGroup *g, IResponseFilter *pFilter )
+int CResponseSystem::SelectWeightedResponseFromResponseGroup( ResponseGroup *g, IResponseFilter pFilter )
 {
 	int c = std::ssize( g->group );
 	if ( !c )
@@ -880,7 +877,7 @@ int CResponseSystem::SelectWeightedResponseFromResponseGroup( ResponseGroup *g, 
 				slot = i;
 			}
 
-			if ( !checkrepeats && slot != prevSlot && pFilter && !pFilter->IsValidResponse( r->GetType(), r->value ) )
+			if ( !checkrepeats && slot != prevSlot && pFilter && !pFilter.IsValidResponse( r->GetType(), r->value ) )
 			{
 				slot = prevSlot;
 				totalweight -= r->weight.GetFloat();
@@ -905,7 +902,7 @@ int CResponseSystem::SelectWeightedResponseFromResponseGroup( ResponseGroup *g, 
 //			verbose - 
 // Output : Returns true on success, false on failure.
 //-----------------------------------------------------------------------------
-bool CResponseSystem::ResolveResponse( ResponseSearchResult& searchResult, int depth, const char *name, bool verbose /*= false*/, IResponseFilter *pFilter )
+bool CResponseSystem::ResolveResponse( ResponseSearchResult& searchResult, int depth, const char *name, bool verbose /*= false*/, IResponseFilter pFilter )
 {
 	auto itGroup = m_Responses.find( name );
 	if ( itGroup == m_Responses.end() )
@@ -943,7 +940,7 @@ bool CResponseSystem::ResolveResponse( ResponseSearchResult& searchResult, int d
 				g->SetCurrentIndex( 0 );
 			}
 
-			if ( !pFilter || pFilter->IsValidResponse( g->group[idx].GetType(), g->group[idx].value ) )
+			if ( !pFilter || pFilter.IsValidResponse( g->group[idx].GetType(), g->group[idx].value ) )
 			{
 				bFoundValid = true;
 				break;
@@ -1016,7 +1013,7 @@ void CResponseSystem::DescribeResponseGroup( ResponseGroup *group, int selected,
 // Input  : *rule - 
 // Output : CResponseSystem::Response
 //-----------------------------------------------------------------------------
-bool CResponseSystem::GetBestResponse( ResponseSearchResult& searchResult, Rule *rule, bool verbose /*=false*/, IResponseFilter *pFilter )
+bool CResponseSystem::GetBestResponse( ResponseSearchResult& searchResult, Rule *rule, bool verbose /*=false*/, IResponseFilter pFilter )
 {
 	int c = std::ssize( rule->m_Responses );
 	if ( !c )
@@ -1058,7 +1055,7 @@ bool CResponseSystem::GetBestResponse( ResponseSearchResult& searchResult, Rule 
 				g->SetCurrentIndex( 0 );
 			}
 
-			if ( !pFilter || pFilter->IsValidResponse( g->group[responseIndex].GetType(), g->group[responseIndex].value ) )
+			if ( !pFilter || pFilter.IsValidResponse( g->group[responseIndex].GetType(), g->group[responseIndex].value ) )
 			{
 				bFoundValid = true;
 				break;
@@ -1175,7 +1172,7 @@ ResponseRulePartition::tIndex CResponseSystem::FindBestMatchingRule( const Crite
 // Input  : set - 
 // Output : CRR_Response
 //-----------------------------------------------------------------------------
-bool CResponseSystem::FindBestResponse( const CriteriaSet& set, CRR_Response& response, IResponseFilter *pFilter )
+bool CResponseSystem::FindBestResponse( const CriteriaSet& set, CRR_Response& response, IResponseFilter pFilter )
 {
 	bool valid = false;
 

@@ -2,27 +2,66 @@
 // SPDX-License-Identifier: LicenseRef-Valve-Source-1-SDK
 // Copyright (c) Valve Corporation
 
-// Purpose: Provide interface to custom materials for entities that use them
+// Purpose: Custom materials for entities that use them (implemented by the material system)
 
 import std;
 import ks.platform;
-import ks.simd;
+import ks.tier1.keyvalues;
+import ks.tier1.refcount;
+#include "materialsystem/MaterialSystemUtil.h"
+#include "materialsystem/icompositetexture.h"
 
 class IMaterial;
-class ICompositeTexture;
 
-// Non-virtual facade: the only implementation is the material system's
-// CCustomMaterial, which is reference counted (CRefCounted<CCustomMaterial>).
-class ICustomMaterial
+//
+// Custom Materials
+//
+// This handles making a material to contain composite textures,
+// and it will be used during rendering of the model(s)
+//
+
+class ICustomMaterial : public CRefCounted<ICustomMaterial>
 {
 public:
-	int AddRef();
-	int Release();
+	ICustomMaterial( KeyValues *pKeyValues );
+	~ICustomMaterial();
 
-	IMaterial *GetMaterial();
+
+	// returns the actual end result material to be used for drawing the model
+	IMaterial *GetMaterial() { return m_Material; }  // the material reference converts itself into an IMaterial
 	void AddTexture( ICompositeTexture *pTexture );
 	ICompositeTexture *GetTexture( int nIndex );
-	bool IsValid() const;
+	bool IsValid() const { return m_bValid;	}
 	bool CheckRegenerate( int nSize );
-	const char* GetBaseMaterialName( void );
+	const char* GetBaseMaterialName( void ) { return m_szBaseMaterialName; }
+	
+	// ----
+
+
+	void SetBaseMaterialName( const char* szNmae );
+
+	void Shutdown();
+	void SetValid( bool bState ) { m_bValid = bState; }
+	void Usage( int& nTextures, int& nMaterials );
+	bool TexturesReady() const;
+	void RegenerateTextures();
+	bool ShouldRelease();
+
+
+	// actually creates the internal material that references the textures (which need to be finalized before calling this)
+	void Finalize();
+
+private:
+	void CreateProceduralMaterial( const char *pMaterialName, KeyValues *pKeyValues );
+	void DestroyProceduralMaterial();
+
+	CMaterialReference m_Material;
+ 	std::vector< ICompositeTexture * > m_pTextures;
+
+	bool m_bValid;
+	int m_nModelMaterialIndex;
+	KeyValues *m_pVMTKeyValues;
+	const char *m_szBaseMaterialName;
+
+	static int m_nMaterialCount;
 };

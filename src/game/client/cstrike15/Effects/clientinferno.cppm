@@ -7,20 +7,45 @@ module;
 #include "engine/ivmodelinfo.h"
 #include "materialsystem/imesh.h"
 #include "reflect_annotations.h"
+// headers the original (pre-split) context of these declarations included
+#include "activitylist.h"
+#include "animation.h"
+#include "SoundEmitterSystem/isoundemittersystembase.h"
+#include "bittools.h"
+#include "worldsize.h"
+#include "shareddefs.h"
+#include "engine/IEngineSound.h"
+#include "engine/IEngineTrace.h"
+#include "iclientalphaproperty.h"
+#include "icliententity.h"
+#include "irecipientfilter.h"
+#include "mouthinfo.h"
+#include "networkvar.h"
+#include "soundinfo.h"
+#include "toolframework/itoolentity.h"
+#include "utils/common/scriplib.h"
+#include "vcollide_parse.h"
+#include "vscript/ivscript.h"
+#include "baseentity.h"
+#include "cdll_client_int.h"
+#include "predictable_entity.h"
+#include "vscript_game.h"
+#include "view_shared.h"
+#include "materialsystem/MaterialSystemUtil.h"
+#include "entity_mixins.h"
+
 module ks.client:cstrike15.Effects.clientinferno;
 
+import ks.tier1.closed_set;
 import ks.math.compressed_vector;
 import ks.math.vector;
 import ks.platform;
-import ks.simd;
 import ks.tier1.reflect_wirevar;
 import ks.tier1.tracked_ref;
-import :baseentity;
-import :util;
-import :particlemgr;
+import :core_types;
+import :entity_core;
+import :props;
 
-class CNewParticleEffect;
-class CBaseEntity;
 
 using namespace ::ks::reflect;
 
@@ -35,6 +60,7 @@ using namespace ::ks::reflect;
  */
 class CInferno : public CBaseEntity
 {
+	[[no_unique_address]] ks::kind_stamp< CInferno > m_kindStamp{ this };
 	[[= ks::reflect::NetTable{ .name = "DT_Inferno" } ]]
 	static constexpr bool ks_class = true;
 
@@ -43,24 +69,25 @@ public:
 	DECLARE_CLIENTCLASS();
 
 	CInferno();
-	virtual ~CInferno();
+	~CInferno() noexcept;
 
-	virtual void Spawn( void );
-	virtual void ClientThink();
+	void Spawn_Impl( void );
+	void ClientThink_Impl();
 
-	virtual int DrawModel( int flags, const RenderableInstance_t &instance );
-	virtual bool ShouldDraw()				{ return true; }
-	virtual RenderableTranslucencyType_t ComputeTranslucencyType() { return RENDERABLE_IS_TRANSLUCENT; }
+	int DrawModel_Impl( int flags, const RenderableInstance_t &instance );
+	bool ShouldDraw_Impl()				{ return true; }
+	RenderableTranslucencyType_t ComputeTranslucencyType_Impl() { return RENDERABLE_IS_TRANSLUCENT; }
 
-	virtual void GetRenderBounds( Vector& mins, Vector& maxs );
+	void GetRenderBounds_Impl( Vector& mins, Vector& maxs );
 
 	// returns the bounds as an AABB in worldspace
-	virtual void GetRenderBoundsWorldspace( Vector& mins, Vector& maxs );
+	void GetRenderBoundsWorldspace_Impl( Vector& mins, Vector& maxs );
 
-	virtual void OnNewParticleEffect( const char *pszParticleName, CNewParticleEffect *pNewParticleEffect );
-	virtual void OnParticleEffectDeleted( CNewParticleEffect *pParticleEffect );
+	void OnNewParticleEffect_Impl( const char *pszParticleName, CNewParticleEffect *pNewParticleEffect );
+	void OnParticleEffectDeleted_Impl( CNewParticleEffect *pParticleEffect );
 
-	virtual const char* GetParticleEffectName();
+	const char* GetParticleEffectName(  );
+	const char* GetParticleEffectName_Impl();
 
 private:
 	void UpdateParticles( void );
@@ -120,6 +147,13 @@ private:
 //---------------------------------------------------------
 class CFireCrackerBlast: public CInferno
 {
+	[[no_unique_address]] ks::kind_stamp< CFireCrackerBlast > m_kindStamp{ this };
+public:
+	// Out of line (special_members.cpp): GCC ICEs (assert_definition, import_export_decl) declaring the
+	// implicit special members of a module class lazily, e.g. under members_of() in the reflection emitters.
+	CFireCrackerBlast();
+	~CFireCrackerBlast() noexcept;
+private:
 	[[= ks::reflect::NetTable{ .name = "DT_FireCrackerBlast" } ]]
 	static constexpr bool ks_class = true;
 
@@ -127,5 +161,5 @@ public:
 	DECLARE_CLASS( CFireCrackerBlast, CInferno );
 	DECLARE_CLIENTCLASS();
 
-	virtual const char* GetParticleEffectName();
+	const char* GetParticleEffectName_Impl();
 };

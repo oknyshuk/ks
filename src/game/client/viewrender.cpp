@@ -2,11 +2,7 @@
 // Copyright (c) 1996-2005 Valve Corporation
 
 module;
-#include <math.h>
 #include <stddef.h>
-#include <stdio.h>
-#include <stdlib.h>
-#include <string.h>
 #include "cdll_int.h"
 #include "declare_class.h"
 #include "edict.h"
@@ -22,7 +18,10 @@ module;
 #include "cdll_client_int.h"
 module ks.client;
 
+import ks.tier1.closed_set;
+
 import std;
+import std.compat;
 import ks.core.basetypes;
 import ks.core.cmdline;
 import ks.core.color;
@@ -46,7 +45,6 @@ import ks.math.vmatrix;
 import ks.math.volumeculler;
 import ks.math.vplane;
 import ks.platform;
-import ks.simd;
 import ks.tier1.convar;
 import ks.tier1.exprevaluator;
 import ks.tier1.fixed_pool;
@@ -63,20 +61,40 @@ import ks.tier1.small_vector;
 import ks.tier1.strtools;
 import ks.tier1.vector_ops;
 import ks.vstdlib.jobthread;
-import :baseanimatedtextureproxy;
-import :props;
-import :iinput;
-import :baseentity;
-import :sharedvar;
-import :util;
-import :particlemgr;
+import :animating;
+import :brush;
+import :clientmode;
+import :combat_character;
+import :core_types;
+import :cstrike15.gamerules;
+import :cstrike15.hud;
+import :cstrike15.player;
+import :cstrike15.stats;
+import :cstrike15.weapons;
+import :effects;
+import :entity;
+import :entity_core;
+import :entity_handle;
+import :entity_list;
+import :env_lighting;
+import :flex;
+import :game_system;
+import :gamerules;
+import :hud_core;
+import :particles;
+import :player;
+import :reflect_fields;
+import :render;
+import :shared_defs;
+import :vscript_glue;
+import :weapon_info;
+import :entity_kinds;
+import :modelrendersystem;
 import :precache;
 import ks.game.shareddefs;
 import :achievements_and_stats_interface;
-import :cstrike15.cs_player;
 import ks.game.gamemovement;
 import ks.game.mapentities_shared;
-import :noopanimcontroller;
 
 class CClientRenderablesList;
 class CViewRender;
@@ -557,6 +575,10 @@ CWorldListCache g_WorldListCache;
 //-----------------------------------------------------------------------------
 // Standard 3d skybox view
 //-----------------------------------------------------------------------------
+// The kind of a view class in ViewKinds (defined after the view classes, with the set).
+template < class T >
+std::uint16_t ViewKind();
+
 class CSkyboxView : public CRendering3dView
 {
 	DECLARE_CLASS( CSkyboxView, CRendering3dView );
@@ -564,15 +586,15 @@ public:
 	explicit CSkyboxView(CViewRender *pMainView) : 
 		CRendering3dView( pMainView ),
 		m_pSky3dParams( nullptr )
-	  {
+	  { m_viewKind = ViewKind< CSkyboxView >(); 
 	  }
 
 	bool			Setup( const CViewSetup &view, int *pClearFlags, SkyboxVisibility_t *pSkyboxVisible );
-	void			Draw();
+	void			Draw_Impl();
 
 protected:
 
-	virtual SkyboxVisibility_t	ComputeSkyboxVisibility();
+	SkyboxVisibility_t	ComputeSkyboxVisibility();
 
 	bool			GetSkyboxFogEnable();
 
@@ -595,11 +617,11 @@ class CShadowDepthView : public CRendering3dView
 {
 	DECLARE_CLASS( CShadowDepthView, CRendering3dView );
 public:
-	explicit CShadowDepthView(CViewRender *pMainView) : CRendering3dView( pMainView ), m_bRenderWorldAndObjects( false ), m_bRenderViewModels( false ) {}
+	explicit CShadowDepthView(CViewRender *pMainView) : CRendering3dView( pMainView ), m_bRenderWorldAndObjects( false ), m_bRenderViewModels( false ) { m_viewKind = ViewKind< CShadowDepthView >(); }
 
 	void Setup( const CViewSetup &shadowViewIn, ITexture *pRenderTarget, ITexture *pDepthTexture, bool bRenderWorldAndObjects = true, bool bRenderViewModels = false );
 
-	void Draw();
+	void Draw_Impl();
 
 private:
 	ITexture *m_pRenderTarget;
@@ -615,11 +637,11 @@ class CFreezeFrameView : public CRendering3dView
 {
 	DECLARE_CLASS( CFreezeFrameView, CRendering3dView );
 public:
-	explicit CFreezeFrameView(CViewRender *pMainView) : CRendering3dView( pMainView ) {}
+	explicit CFreezeFrameView(CViewRender *pMainView) : CRendering3dView( pMainView ) { m_viewKind = ViewKind< CFreezeFrameView >(); }
 
 	void Setup( const CViewSetup &view );
 
-	void Draw();
+	void Draw_Impl();
 
 private:
 	CMaterialReference m_pFreezeFrame;
@@ -638,13 +660,23 @@ class CBaseWorldView : public CRendering3dView
 protected:
 	explicit CBaseWorldView(CViewRender *pMainView) : CRendering3dView( pMainView ) {}
 
-	virtual bool	AdjustView( float waterHeight );
+	// The view stack hooks: dispatchers over ViewKinds (the glass views override them).
+	bool	AdjustView( float waterHeight );
+public:
+	bool	AdjustView_Impl( float waterHeight );
+protected:
 
 	void			DrawSetup( IMatRenderContext *pRenderContext, float waterHeight, int flags, float waterZAdjust, int iForceViewLeaf = -1 );
 	void			DrawExecute( float waterHeight, view_id_t viewID, float waterZAdjust );
 
-	virtual void	PushView( float waterHeight );
-	virtual void	PopView();
+	void	PushView( float waterHeight );
+public:
+	void	PushView_Impl( float waterHeight );
+protected:
+	void	PopView();
+public:
+	void	PopView_Impl();
+protected:
 	void			SSAO_DepthPass();
 };
 
@@ -655,10 +687,10 @@ class CSimpleWorldView : public CBaseWorldView
 {
 	DECLARE_CLASS( CSimpleWorldView, CBaseWorldView );
 public:
-	explicit CSimpleWorldView(CViewRender *pMainView) : CBaseWorldView( pMainView ) {}
+	explicit CSimpleWorldView(CViewRender *pMainView) : CBaseWorldView( pMainView ) { m_viewKind = ViewKind< CSimpleWorldView >(); }
 
 	void			Setup( const CViewSetup &view, int nClearFlags, bool bDrawSkybox, const VisibleFogVolumeInfo_t &fogInfo, const WaterRenderInfo_t& info, ViewCustomVisibility_t *pCustomVisibility = nullptr );
-	void			Draw();
+	void			Draw_Impl();
 
 private: 
 	VisibleFogVolumeInfo_t m_fogInfo;
@@ -682,19 +714,22 @@ public:
 protected:
 	void			CalcWaterEyeAdjustments( const VisibleFogVolumeInfo_t &fogInfo, float &newWaterHeight, float &waterZAdjust, bool bSoftwareUserClipPlane );
 
+public:
+	// public: the closed set of views (kViews) names it
 	class CSoftwareIntersectionView : public CBaseWorldView
 	{
 		DECLARE_CLASS( CSoftwareIntersectionView, CBaseWorldView );
 	public:
-		explicit CSoftwareIntersectionView(CViewRender *pMainView) : CBaseWorldView( pMainView ) {}
+		explicit CSoftwareIntersectionView(CViewRender *pMainView) : CBaseWorldView( pMainView ) { m_viewKind = ViewKind< CSoftwareIntersectionView >(); }
 
 		void Setup( bool bAboveWater );
-		void Draw();
+		void Draw_Impl();
 
 	private: 
 		CBaseWaterView *GetOuter() { return ( ( CBaseWaterView * ) ( (uint8 *)this - __builtin_offsetof( CBaseWaterView, m_SoftwareIntersectionView ) ) ); }
 	};
 
+protected:
 	friend class CSoftwareIntersectionView;
 
 	CSoftwareIntersectionView m_SoftwareIntersectionView;
@@ -718,19 +753,19 @@ public:
 		m_ReflectionView( pMainView ),
 		m_RefractionView( pMainView ),
 		m_IntersectionView( pMainView )
-	{}
+	{ m_viewKind = ViewKind< CAboveWaterView >(); }
 
 	void Setup(  const CViewSetup &view, bool bDrawSkybox, const VisibleFogVolumeInfo_t &fogInfo, const WaterRenderInfo_t& waterInfo, ViewCustomVisibility_t *pCustomVisibility = nullptr );
-	void Draw();
+	void Draw_Impl();
 
 	class CReflectionView : public CBaseWorldView
 	{
 		DECLARE_CLASS( CReflectionView, CBaseWorldView );
 	public:
-		explicit CReflectionView(CViewRender *pMainView) : CBaseWorldView( pMainView ) {}
+		explicit CReflectionView(CViewRender *pMainView) : CBaseWorldView( pMainView ) { m_viewKind = ViewKind< CReflectionView >(); }
 
 		void Setup( bool bReflectEntities, bool bReflectOnlyMarkedEntities, bool bReflect2DSkybox );
-		void Draw();
+		void Draw_Impl();
 
 	private:
 		CAboveWaterView *GetOuter() { return ( ( CAboveWaterView * ) ( (uint8 *)this - __builtin_offsetof( CAboveWaterView, m_ReflectionView ) ) ); }
@@ -740,10 +775,10 @@ public:
 	{
 		DECLARE_CLASS( CRefractionView, CBaseWorldView );
 	public:
-		explicit CRefractionView(CViewRender *pMainView) : CBaseWorldView( pMainView ) {}
+		explicit CRefractionView(CViewRender *pMainView) : CBaseWorldView( pMainView ) { m_viewKind = ViewKind< CRefractionView >(); }
 
 		void Setup();
-		void Draw();
+		void Draw_Impl();
 
 	private:
 		CAboveWaterView *GetOuter() { return ( ( CAboveWaterView * ) ( (uint8 *)this - __builtin_offsetof( CAboveWaterView, m_RefractionView ) ) ); }
@@ -753,10 +788,10 @@ public:
 	{
 		DECLARE_CLASS( CIntersectionView, CBaseWorldView );
 	public:
-		explicit CIntersectionView(CViewRender *pMainView) : CBaseWorldView( pMainView ) {}
+		explicit CIntersectionView(CViewRender *pMainView) : CBaseWorldView( pMainView ) { m_viewKind = ViewKind< CIntersectionView >(); }
 
 		void Setup();
-		void Draw();
+		void Draw_Impl();
 
 	private:
 		CAboveWaterView *GetOuter() { return ( ( CAboveWaterView * ) ( (uint8 *)this - __builtin_offsetof( CAboveWaterView, m_IntersectionView ) ) ); }
@@ -783,19 +818,19 @@ public:
 	explicit CUnderWaterView(CViewRender *pMainView) : 
 		CBaseWaterView( pMainView ),
 		m_RefractionView( pMainView )
-	{}
+	{ m_viewKind = ViewKind< CUnderWaterView >(); }
 
 	void			Setup( const CViewSetup &view, bool bDrawSkybox, const VisibleFogVolumeInfo_t &fogInfo, const WaterRenderInfo_t& info, ViewCustomVisibility_t *pCustomVisibility = nullptr );
-	void			Draw();
+	void			Draw_Impl();
 
 	class CRefractionView : public CBaseWorldView
 	{
 		DECLARE_CLASS( CRefractionView, CBaseWorldView );
 	public:
-		explicit CRefractionView(CViewRender *pMainView) : CBaseWorldView( pMainView ) {}
+		explicit CRefractionView(CViewRender *pMainView) : CBaseWorldView( pMainView ) { m_viewKind = ViewKind< CRefractionView >(); }
 
 		void Setup();
-		void Draw();
+		void Draw_Impl();
 
 	private:
 		CUnderWaterView *GetOuter() { return ( ( CUnderWaterView * ) ( (uint8 *)this - __builtin_offsetof( CUnderWaterView, m_RefractionView ) ) ); }
@@ -816,14 +851,14 @@ class CReflectiveGlassView : public CSimpleWorldView
 	DECLARE_CLASS( CReflectiveGlassView, CSimpleWorldView );
 public:
 	explicit CReflectiveGlassView( CViewRender *pMainView ) : BaseClass( pMainView )
-	{
+	{ m_viewKind = ViewKind< CReflectiveGlassView >(); 
 	}
 
-	virtual bool AdjustView( float flWaterHeight );
-	virtual void PushView( float waterHeight );
-	virtual void PopView( );
+	bool AdjustView_Impl( float flWaterHeight );
+	void PushView_Impl( float waterHeight );
+	void PopView_Impl( );
 	void Setup( const CViewSetup &view, int nClearFlags, bool bDrawSkybox, const VisibleFogVolumeInfo_t &fogInfo, const WaterRenderInfo_t &waterInfo, const cplane_t &reflectionPlane );
-	void Draw();
+	void Draw_Impl();
 
 	cplane_t m_ReflectionPlane;
 };
@@ -833,14 +868,14 @@ class CRefractiveGlassView : public CSimpleWorldView
 	DECLARE_CLASS( CRefractiveGlassView, CSimpleWorldView );
 public:
 	explicit CRefractiveGlassView( CViewRender *pMainView ) : BaseClass( pMainView )
-	{
+	{ m_viewKind = ViewKind< CRefractiveGlassView >(); 
 	}
 
-	virtual bool AdjustView( float flWaterHeight );
-	virtual void PushView( float waterHeight );
-	virtual void PopView( );
+	bool AdjustView_Impl( float flWaterHeight );
+	void PushView_Impl( float waterHeight );
+	void PopView_Impl( );
 	void Setup( const CViewSetup &view, int nClearFlags, bool bDrawSkybox, const VisibleFogVolumeInfo_t &fogInfo, const WaterRenderInfo_t &waterInfo, const cplane_t &reflectionPlane );
-	void Draw();
+	void Draw_Impl();
 
 	cplane_t m_ReflectionPlane;
 };
@@ -852,6 +887,71 @@ public:
 //-----------------------------------------------------------------------------
 // Computes draw flags for the engine to build its world surface lists
 //-----------------------------------------------------------------------------
+// The closed set of views: the classes a CBase3dView is made as. CBase3dView's, CRendering3dView's and
+// CBaseWorldView's former virtuals dispatch over it.
+static constexpr std::meta::info kViews[] = {
+	^^CAboveWaterView,
+	^^CAboveWaterView::CIntersectionView,
+	^^CAboveWaterView::CReflectionView,
+	^^CAboveWaterView::CRefractionView,
+	^^CBaseWaterView::CSoftwareIntersectionView,
+	^^CFreezeFrameView,
+	^^CLightmapDebugView,
+	^^CReflectiveGlassView,
+	^^CRefractiveGlassView,
+	^^CShadowDepthView,
+	^^CSimpleWorldView,
+	^^CSkyboxView,
+	^^CUnderWaterView,
+	^^CUnderWaterView::CRefractionView,
+};
+using ViewKinds = ks::closed_set< ^^CBase3dView, kViews >;
+
+template < class T >
+std::uint16_t ViewKind()
+{
+	return ViewKinds::kind_of< T >;
+}
+
+CLightmapDebugView::CLightmapDebugView( CViewRender *pMainView ) : CRendering3dView( pMainView )
+{
+	m_viewKind = ViewKind< CLightmapDebugView >();
+}
+
+int CBase3dView::GetDrawFlags()
+{
+	return ViewKinds::dispatch< ^^CBase3dView::GetDrawFlags_Impl >( this, m_viewKind );
+}
+
+bool CBase3dView::OnFinalRelease()
+{
+	ViewKinds::visit( m_viewKind, [this]< class T >()
+	{
+		delete static_cast< T * >( this );
+	} );
+	return false;
+}
+
+void CRendering3dView::Draw()
+{
+	ViewKinds::dispatch< ^^CRendering3dView::Draw_Impl >( this, m_viewKind );
+}
+
+bool CBaseWorldView::AdjustView( float waterHeight )
+{
+	return ViewKinds::dispatch< ^^CBaseWorldView::AdjustView_Impl >( this, m_viewKind, waterHeight );
+}
+
+void CBaseWorldView::PushView( float waterHeight )
+{
+	ViewKinds::dispatch< ^^CBaseWorldView::PushView_Impl >( this, m_viewKind, waterHeight );
+}
+
+void CBaseWorldView::PopView()
+{
+	ViewKinds::dispatch< ^^CBaseWorldView::PopView_Impl >( this, m_viewKind );
+}
+
 static inline unsigned long BuildEngineDrawWorldListFlags( unsigned nDrawFlags )
 {
 	unsigned long nEngineFlags = 0;
@@ -955,7 +1055,7 @@ static void SetClearColorToFogColor()
 // Precache of necessary materials
 //-----------------------------------------------------------------------------
 
-PRECACHE_REGISTER_BEGIN( GLOBAL, PrecachePostProcessingEffects )
+PRECACHE_REGISTER_BEGIN( CLIENTGLOBAL, PrecachePostProcessingEffects )
 	PRECACHE( MATERIAL, "dev/blurfiltery_and_add_nohdr" )
 	PRECACHE( MATERIAL, "dev/blurfilterx" )
 	PRECACHE( MATERIAL, "dev/blurfilterx_nohdr" )
@@ -1253,14 +1353,16 @@ void CViewRender::DrawViewModelsShadowDepth( const CViewSetup &view )
 			}
 		}
 
-		if ( !dynamic_cast<CBaseViewModel*>( pRenderable ) )
+		CBaseViewModel *pViewModel = entity_cast< CBaseViewModel >(
+			EntityCast< CBaseEntity >( pRenderable->GetIClientUnknown()->GetBaseEntity() ) );
+		if ( !pViewModel )
 		{
 			// Copy into the no VM FOV list
 			opaqueNormalFOVList.push_back( opaqueList[ i ] );
 			ks::swap_remove( opaqueList, i );
 		}
 	}
-		
+	
 	// Update refract for opaque models & draw
 	DrawRenderablesInList( opaqueList );
 		
@@ -1345,7 +1447,9 @@ void CViewRender::DrawViewModels( const CViewSetup &view, bool drawViewmodel, bo
 			}
 		}
 
-		if ( !dynamic_cast<CBaseViewModel*>( pRenderable ) )
+		CBaseViewModel *pViewModel = entity_cast< CBaseViewModel >(
+			EntityCast< CBaseEntity >( pRenderable->GetIClientUnknown()->GetBaseEntity() ) );
+		if ( !pViewModel )
 		{
 			// Copy into the no VM FOV list
 			opaqueNormalFOVList.push_back( opaqueList[ i ] );
@@ -1354,9 +1458,7 @@ void CViewRender::DrawViewModels( const CViewSetup &view, bool drawViewmodel, bo
 		else
 		{
 			//we want this renderable to render a special masking shape, so we need to turn on ScopeStencilMaskMode
-			CBaseViewModel *pViewModel = dynamic_cast<CBaseViewModel*>( pRenderable );
-			if ( pViewModel )
-				pViewModel->SetScopeStencilMaskMode( bDrawScopeLensMask );
+			pViewModel->SetScopeStencilMaskMode( bDrawScopeLensMask );
 		}
 	}
 
@@ -1376,7 +1478,9 @@ void CViewRender::DrawViewModels( const CViewSetup &view, bool drawViewmodel, bo
 			}
 		}
 
-		if ( !dynamic_cast<CBaseViewModel*>( pRenderable ) )
+		CBaseViewModel *pViewModel = entity_cast< CBaseViewModel >(
+			EntityCast< CBaseEntity >( pRenderable->GetIClientUnknown()->GetBaseEntity() ) );
+		if ( !pViewModel )
 		{
 			// Copy into the no VM FOV list
 			translucentNormalFOVList.push_back( translucentList[ i ] );
@@ -1385,9 +1489,7 @@ void CViewRender::DrawViewModels( const CViewSetup &view, bool drawViewmodel, bo
 		else
 		{
 			//we want this renderable to render a special masking shape, so we need to turn on ScopeStencilMaskMode
-			CBaseViewModel *pViewModel = dynamic_cast<CBaseViewModel*>( pRenderable );
-			if ( pViewModel )
-				pViewModel->SetScopeStencilMaskMode( bDrawScopeLensMask );
+			pViewModel->SetScopeStencilMaskMode( bDrawScopeLensMask );
 		}
 	}
 
@@ -2585,7 +2687,7 @@ void CViewRender::RenderView( const CViewSetup &view, const CViewSetup &hudViewS
 
 	// Don't want CS:GO running less than SM3
 	// @wge: HACK FIXME - Not doing this on MacOSX for now...
-	if ( !IsOpenGL() && ( g_pMaterialSystemHardwareConfig->GetDXSupportLevel() < 95 ) )
+	if ( g_pMaterialSystemHardwareConfig->GetDXSupportLevel() < 95 )
 	{
 		// We know they were running at least 9.0 when the game started...we check the 
 		// value in ClientDLL_Init()...so they must be messing with their DirectX settings.
@@ -3804,7 +3906,8 @@ CRendering3dView::CRendering3dView(CViewRender *pMainView) :
 void CRendering3dView::Setup( const CViewSetup &setup )
 {
 	// @MULTICORE (toml 8/15/2006): don't reset if parameters don't require it. For now, just reset
-	memcpy( static_cast<CViewSetup *>(this), &setup, sizeof( setup ) );
+	// Assign, don't memcpy: members of the derived view (m_viewKind) live in the base's tail padding.
+	static_cast<CViewSetup &>( *this ) = setup;
 	ReleaseLists();
 
 	//m_pRenderables = new CClientRenderablesList; 
@@ -5344,7 +5447,7 @@ void CRendering3dView::EnableWorldFog( void )
 //-----------------------------------------------------------------------------
 //
 //-----------------------------------------------------------------------------
-int CRendering3dView::GetDrawFlags()
+int CRendering3dView::GetDrawFlags_Impl()
 {
 	return m_DrawFlags;
 }
@@ -5636,7 +5739,7 @@ bool CSkyboxView::Setup( const CViewSetup &view, int *pClearFlags, SkyboxVisibil
 //-----------------------------------------------------------------------------
 // 
 //-----------------------------------------------------------------------------
-void CSkyboxView::Draw()
+void CSkyboxView::Draw_Impl()
 {
 	CVProfScope _( "CViewRender::Draw3dSkyboxworld", 0, "3D Skybox", false, BUDGETFLAG_OTHER );
 
@@ -5663,7 +5766,7 @@ bool DrawingShadowDepthView( void ) //for easy externing
 //-----------------------------------------------------------------------------
 // 
 //-----------------------------------------------------------------------------
-void CShadowDepthView::Draw()
+void CShadowDepthView::Draw_Impl()
 {
 	CVProfScope _( "CShadowDepthView::Draw", 0, VPROF_BUDGETGROUP_SHADOW_DEPTH_TEXTURING, false, BUDGETFLAG_OTHER );
 
@@ -5848,7 +5951,7 @@ void CFreezeFrameView::Setup( const CViewSetup &shadowViewIn )
 //-----------------------------------------------------------------------------
 // Purpose: 
 //-----------------------------------------------------------------------------
-void CFreezeFrameView::Draw( void )
+void CFreezeFrameView::Draw_Impl( void )
 {
 	CMatRenderContextPtr pRenderContext( materials );
 
@@ -5879,7 +5982,7 @@ void CFreezeFrameView::Draw( void )
 //-----------------------------------------------------------------------------
 // Pops a water render target
 //-----------------------------------------------------------------------------
-bool CBaseWorldView::AdjustView( float waterHeight )
+bool CBaseWorldView::AdjustView_Impl( float waterHeight )
 {
 	if( m_DrawFlags & DF_RENDER_REFRACTION )
 	{
@@ -5956,7 +6059,7 @@ bool CBaseWorldView::AdjustView( float waterHeight )
 //-----------------------------------------------------------------------------
 // Pops a water render target
 //-----------------------------------------------------------------------------
-void CBaseWorldView::PushView( float waterHeight )
+void CBaseWorldView::PushView_Impl( float waterHeight )
 {
 	float spread = 2.0f;
 	if( m_DrawFlags & DF_FUDGE_UP )
@@ -6045,7 +6148,7 @@ void CBaseWorldView::PushView( float waterHeight )
 //-----------------------------------------------------------------------------
 // Pops a water render target
 //-----------------------------------------------------------------------------
-void CBaseWorldView::PopView()
+void CBaseWorldView::PopView_Impl()
 {
 	CMatRenderContextPtr pRenderContext( materials );
 
@@ -6378,7 +6481,7 @@ void CSimpleWorldView::Setup( const CViewSetup &view, int nClearFlags, bool bDra
 //-----------------------------------------------------------------------------
 // Draws the scene when there's no water or only cheap water
 //-----------------------------------------------------------------------------
-void CSimpleWorldView::Draw()
+void CSimpleWorldView::Draw_Impl()
 {
 	CVProfScope _( "CViewRender::ViewDrawScene_NoWater", 1, VPROF_BUDGETGROUP_OTHER_UNACCOUNTED, false, 0 );
 
@@ -6463,7 +6566,7 @@ void CBaseWaterView::CSoftwareIntersectionView::Setup( bool bAboveWater )
 //-----------------------------------------------------------------------------
 // 
 //-----------------------------------------------------------------------------
-void CBaseWaterView::CSoftwareIntersectionView::Draw()
+void CBaseWaterView::CSoftwareIntersectionView::Draw_Impl()
 {
 	CMatRenderContextPtr pRenderContext( materials );
 
@@ -6524,7 +6627,7 @@ void CAboveWaterView::Setup( const CViewSetup &view, bool bDrawSkybox, const Vis
 //-----------------------------------------------------------------------------
 // 
 //-----------------------------------------------------------------------------
-void CAboveWaterView::Draw()
+void CAboveWaterView::Draw_Impl()
 {
 	CVProfScope _( "CViewRender::ViewDrawScene_EyeAboveWater", 1, VPROF_BUDGETGROUP_OTHER_UNACCOUNTED, false, 0 );
 
@@ -6632,7 +6735,7 @@ void CAboveWaterView::CReflectionView::Setup( bool bReflectEntities, bool bRefle
 //-----------------------------------------------------------------------------
 // 
 //-----------------------------------------------------------------------------
-void CAboveWaterView::CReflectionView::Draw()
+void CAboveWaterView::CReflectionView::Draw_Impl()
 {
 
 	CMatRenderContextPtr pRenderContext( materials );
@@ -6690,7 +6793,7 @@ void CAboveWaterView::CRefractionView::Setup()
 //-----------------------------------------------------------------------------
 // 
 //-----------------------------------------------------------------------------
-void CAboveWaterView::CRefractionView::Draw()
+void CAboveWaterView::CRefractionView::Draw_Impl()
 {
 
 	CMatRenderContextPtr pRenderContext( materials );
@@ -6734,7 +6837,7 @@ void CAboveWaterView::CIntersectionView::Setup()
 //-----------------------------------------------------------------------------
 // 
 //-----------------------------------------------------------------------------
-void CAboveWaterView::CIntersectionView::Draw()
+void CAboveWaterView::CIntersectionView::Draw_Impl()
 {
 
 	CMatRenderContextPtr pRenderContext( materials );
@@ -6810,7 +6913,7 @@ void CUnderWaterView::Setup( const CViewSetup &view, bool bDrawSkybox, const Vis
 //-----------------------------------------------------------------------------
 // 
 //-----------------------------------------------------------------------------
-void CUnderWaterView::Draw()
+void CUnderWaterView::Draw_Impl()
 {
 	// FIXME: The 3d skybox shouldn't be drawn when the eye is under water
 
@@ -6874,7 +6977,7 @@ void CUnderWaterView::CRefractionView::Setup()
 //-----------------------------------------------------------------------------
 // 
 //-----------------------------------------------------------------------------
-void CUnderWaterView::CRefractionView::Draw()
+void CUnderWaterView::CRefractionView::Draw_Impl()
 {
 
 	CMatRenderContextPtr pRenderContext( materials );
@@ -6918,7 +7021,7 @@ void CReflectiveGlassView::Setup( const CViewSetup &view, int nClearFlags, bool 
 	m_ReflectionPlane = reflectionPlane;
 }
 
-bool CReflectiveGlassView::AdjustView( float flWaterHeight )
+bool CReflectiveGlassView::AdjustView_Impl( float flWaterHeight )
 {
 	ITexture *pTexture = GetWaterReflectionTexture();
 		   
@@ -6944,7 +7047,7 @@ bool CReflectiveGlassView::AdjustView( float flWaterHeight )
 	return true;
 }
 
-void CReflectiveGlassView::PushView( float waterHeight )
+void CReflectiveGlassView::PushView_Impl( float waterHeight )
 {
 	CMatRenderContextPtr pRenderContext( materials );
 	render->Push3DView( pRenderContext, *this, m_ClearFlags, GetWaterReflectionTexture(), GetFrustum() );
@@ -6956,7 +7059,7 @@ void CReflectiveGlassView::PushView( float waterHeight )
 	pRenderContext->PushCustomClipPlane( plane.Base() );
 }
 
-void CReflectiveGlassView::PopView( )
+void CReflectiveGlassView::PopView_Impl( )
 {
 	CMatRenderContextPtr pRenderContext( materials );
 	pRenderContext->PopCustomClipPlane( );
@@ -6966,7 +7069,7 @@ void CReflectiveGlassView::PopView( )
 //-----------------------------------------------------------------------------
 // Renders reflective or refractive parts of glass
 //-----------------------------------------------------------------------------
-void CReflectiveGlassView::Draw()
+void CReflectiveGlassView::Draw_Impl()
 {
 	CVProfScope _( "CReflectiveGlassView::Draw", 1, VPROF_BUDGETGROUP_OTHER_UNACCOUNTED, false, 0 );
 
@@ -6977,7 +7080,7 @@ void CReflectiveGlassView::Draw()
 	bool bVisOcclusion = r_visocclusion.GetBool();
 	r_visocclusion.SetValue( 0 );
 			
-	BaseClass::Draw();
+	BaseClass::Draw_Impl();
 
 	r_visocclusion.SetValue( bVisOcclusion );
 
@@ -6995,7 +7098,7 @@ void CRefractiveGlassView::Setup( const CViewSetup &view, int nClearFlags, bool 
 	m_ReflectionPlane = reflectionPlane;
 }
 
-bool CRefractiveGlassView::AdjustView( float flWaterHeight )
+bool CRefractiveGlassView::AdjustView_Impl( float flWaterHeight )
 {
 	ITexture *pTexture = GetWaterRefractionTexture();
 
@@ -7006,7 +7109,7 @@ bool CRefractiveGlassView::AdjustView( float flWaterHeight )
 	return true;
 }
 
-void CRefractiveGlassView::PushView( float waterHeight )
+void CRefractiveGlassView::PushView_Impl( float waterHeight )
 {
 	CMatRenderContextPtr pRenderContext( materials );
 	render->Push3DView( pRenderContext, *this, m_ClearFlags, GetWaterRefractionTexture(), GetFrustum() );
@@ -7018,7 +7121,7 @@ void CRefractiveGlassView::PushView( float waterHeight )
 	pRenderContext->PushCustomClipPlane( plane.Base() );
 }
 
-void CRefractiveGlassView::PopView( )
+void CRefractiveGlassView::PopView_Impl( )
 {
 	CMatRenderContextPtr pRenderContext( materials );
 	pRenderContext->PopCustomClipPlane( );
@@ -7028,14 +7131,14 @@ void CRefractiveGlassView::PopView( )
 //-----------------------------------------------------------------------------
 // Renders reflective or refractive parts of glass
 //-----------------------------------------------------------------------------
-void CRefractiveGlassView::Draw()
+void CRefractiveGlassView::Draw_Impl()
 {
 	CVProfScope _( "CRefractiveGlassView::Draw", 1, VPROF_BUDGETGROUP_OTHER_UNACCOUNTED, false, 0 );
 
 	CMatRenderContextPtr pRenderContext( materials );
 	( pRenderContext, "CRefractiveGlassView::Draw" );
 
-	BaseClass::Draw();
+	BaseClass::Draw_Impl();
 
 	pRenderContext->ClearColor4ub( 0, 0, 0, 255 );
 	pRenderContext->Flush();
@@ -7092,7 +7195,7 @@ CConcurrentViewBuilder::CConcurrentViewBuilder()
 	Init();
 }
 
-CConcurrentViewBuilder::~CConcurrentViewBuilder()
+CConcurrentViewBuilder::~CConcurrentViewBuilder() noexcept
 {
 	Purge();
 }
@@ -7708,3 +7811,4 @@ void ViewCustomVisibility_t::AddVisOrigin( const Vector& origin)
 
 	m_rgVisOrigins[ m_nNumVisOrigins++ ] = origin;
 }
+

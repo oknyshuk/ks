@@ -4,12 +4,8 @@
 module;
 #include <stddef.h>
 #include <rocketui/rmlui.h>
-#include <string.h>
 #include <wchar.h>
-#include <math.h>
 #include <rocketui/rocketui.h>
-#include <stdio.h>
-#include <stdlib.h>
 #include "inputsystem/ButtonCode.h"
 #include "rocketui.h"
 #include "rkhud_model.h"
@@ -20,17 +16,19 @@ module;
 #include "../../hud_macros.h"
 #include "edict.h"
 #include "client_class.h"
-#include "igameresources.h"
 #include "IGameUIFuncs.h"
 #include "materialsystem/materialsystem_config.h"
 #include "modes.h"
 #include "filesystem.h"
 module ks.client;
 
+import :entity_kinds;
+import :hud_kinds;
+
 import std;
+import std.compat;
 import ks.core.color;
 import ks.platform;
-import ks.simd;
 import ks.tier1.convar;
 import ks.tier1.cvar;
 import ks.tier1.iconvar;
@@ -41,21 +39,38 @@ import ks.tier1.reflect_wirevar;
 import ks.tier1.registry;
 import ks.tier1.string_ops;
 import ks.tier1.strtools;
-import :props;
-import :baseanimatedtextureproxy;
-import :iinput;
-import :sharedvar;
-import :util;
+import :animating;
+import :brush;
+import :clientmode;
+import :combat_character;
+import :core_types;
+import :cstrike15.gamerules;
+import :cstrike15.hud;
+import :cstrike15.player;
+import :cstrike15.stats;
+import :cstrike15.weapons;
+import :effects;
+import :entity;
+import :entity_core;
+import :entity_handle;
+import :entity_list;
+import :env_lighting;
+import :flex;
+import :game_system;
+import :gamerules;
+import :hud_core;
+import :particles;
+import :player;
+import :reflect_fields;
+import :render;
+import :shared_defs;
+import :vscript_glue;
+import :weapon_info;
 import :cstrike15.RocketUI.rkconsole;
 import :precache;
 import :achievements_and_stats_interface;
-import :baseentity;
 import ks.game.gamemovement;
-import :particlemgr;
-import :noopanimcontroller;
 import ks.core.threadtools;
-import :cstrike15.cs_player;
-import :cstrike15.cs_shareddefs;
 import :cstrike15.cs_player_shared;
 import :econ.econ_item_schema_minimal;
 import ks.core.dbg;
@@ -119,7 +134,7 @@ RocketConsole::RocketConsole()
       m_bCompletionVisible(false), m_PrintColor(216, 222, 211, 255),
       m_DPrintColor(196, 181, 80, 255) {}
 
-RocketConsole::~RocketConsole() { Shutdown(); }
+RocketConsole::~RocketConsole() noexcept { Shutdown(); }
 
 // First refusal on input, before RmlUi sees it, installed for the lifetime of the
 // console: the console owns its toggle key outright and swallows the keys it edits
@@ -961,12 +976,12 @@ RkHudBuyMenu::~RkHudBuyMenu() noexcept
     Unload();
 }
 
-void RkHudBuyMenu::LevelInit()
+void RkHudBuyMenu::LevelInit_Impl()
 {
     ListenForGameEvent( "buymenu_open" );
     ListenForGameEvent( "buymenu_close" );
 
-    RkHudDocument::LevelInit();
+    RkHudDocument::LevelInit_Impl();
 }
 
 void RkHudBuyMenu::ShowPanel(bool bShow, bool force)
@@ -994,18 +1009,18 @@ void RkHudBuyMenu::ShowPanel(bool bShow, bool force)
     m_bVisible = bShow;
 }
 
-void RkHudBuyMenu::SetActive(bool bActive)
+void RkHudBuyMenu::SetActive_Impl(bool bActive)
 {
     ShowPanel( bActive, false );
-    CHudElement::SetActive( bActive );
+    CHudElement::SetActive_Impl( bActive );
 }
 
-bool RkHudBuyMenu::ShouldDraw()
+bool RkHudBuyMenu::ShouldDraw_Impl()
 {
     // This element is opened/closed by clientside events
     // that we listen for and set m_bVisible manually via showpanel(true)
 
-    return cl_drawhud.GetBool() && CSGameRules() && !CSGameRules()->IsBuyTimeElapsed() && m_bVisible && CHudElement::ShouldDraw();
+    return cl_drawhud.GetBool() && CSGameRules() && !CSGameRules()->IsBuyTimeElapsed() && m_bVisible && CHudElement::ShouldDraw_Impl();
 }
 
 void RkHudBuyMenu::FireGameEvent(IGameEvent *event)
@@ -1305,19 +1320,19 @@ RkHudChat::~RkHudChat() noexcept
     Unload();
 }
 
-void RkHudChat::LevelInit()
+void RkHudChat::LevelInit_Impl()
 {
     HOOK_MESSAGE( SayText2 );
     HOOK_MESSAGE( TextMsg );
 
-    RkHudDocument::LevelInit();
+    RkHudDocument::LevelInit_Impl();
 }
 
-void RkHudChat::LevelShutdown()
+void RkHudChat::LevelShutdown_Impl()
 {
     m_iMode = MM_NONE;
 
-    RkHudDocument::LevelShutdown();
+    RkHudDocument::LevelShutdown_Impl();
 }
 
 // this is called every frame, keep that in mind.
@@ -1340,19 +1355,19 @@ void RkHudChat::ShowPanel(bool bShow, bool force)
 }
 
 // Called every Frame by the hudsystem if ShouldDraw()
-void RkHudChat::SetActive( bool bActive )
+void RkHudChat::SetActive_Impl( bool bActive )
 {
     ShowPanel( bActive, false );
-    CHudElement::SetActive( bActive );
+    CHudElement::SetActive_Impl( bActive );
 }
 
-bool RkHudChat::ShouldDraw( void )
+bool RkHudChat::ShouldDraw_Impl( void )
 {
     if ( //IsTakingAFreezecamScreenshot() ||
             (CSGameRules() && CSGameRules()->IsPlayingTraining()) )
         return false;
 
-    return cl_drawhud.GetBool() && (m_iMode != MM_NONE ) && CHudElement::ShouldDraw();
+    return cl_drawhud.GetBool() && (m_iMode != MM_NONE ) && CHudElement::ShouldDraw_Impl();
 }
 
 void RkHudChat::StartMessageMode( int mode )
@@ -1655,13 +1670,13 @@ void RkHudCrosshair::ShowPanel( bool bShow, bool force )
     m_bVisible = bShow;
 }
 
-void RkHudCrosshair::SetActive( bool bActive )
+void RkHudCrosshair::SetActive_Impl( bool bActive )
 {
     ShowPanel( bActive, false );
-    CHudElement::SetActive( bActive );
+    CHudElement::SetActive_Impl( bActive );
 }
 
-bool RkHudCrosshair::ShouldDraw()
+bool RkHudCrosshair::ShouldDraw_Impl()
 {
     if( !crosshair.GetBool() )
         return false;
@@ -1692,7 +1707,7 @@ bool RkHudCrosshair::ShouldDraw()
             return false;
     }
 
-    return cl_drawhud.GetBool() && CHudElement::ShouldDraw();
+    return cl_drawhud.GetBool() && CHudElement::ShouldDraw_Impl();
 }
 
 class CHudElement;
@@ -1901,20 +1916,20 @@ void RkHudInfoBar::ShowPanel(bool bShow, bool force)
         RkHudDirty( "infobar" );
 }
 
-void RkHudInfoBar::SetActive(bool bActive)
+void RkHudInfoBar::SetActive_Impl(bool bActive)
 {
     ShowPanel( bActive, false );
-    CHudElement::SetActive( bActive );
+    CHudElement::SetActive_Impl( bActive );
 }
 
-bool RkHudInfoBar::ShouldDraw()
+bool RkHudInfoBar::ShouldDraw_Impl()
 {
     CCSPlayer *localPlayer = CCSPlayer::GetLocalCSPlayer();
 
     return localPlayer &&
     cl_drawhud.GetBool() &&
     ( localPlayer->IsAlive() || ( localPlayer->IsObserver() && localPlayer->GetObserverMode() == OBS_MODE_IN_EYE || localPlayer->GetObserverMode() == OBS_MODE_CHASE ) ) &&
-    CHudElement::ShouldDraw();
+    CHudElement::ShouldDraw_Impl();
 }
 
 class CHudElement;
@@ -2019,18 +2034,18 @@ RkHudKillfeed::~RkHudKillfeed() noexcept
     Unload();
 }
 
-void RkHudKillfeed::LevelInit()
+void RkHudKillfeed::LevelInit_Impl()
 {
     ListenForGameEvent( "player_death" );
 
-    RkHudDocument::LevelInit();
+    RkHudDocument::LevelInit_Impl();
 }
 
-void RkHudKillfeed::LevelShutdown()
+void RkHudKillfeed::LevelShutdown_Impl()
 {
     killFeedData.entries.clear();
 
-    RkHudDocument::LevelShutdown();
+    RkHudDocument::LevelShutdown_Impl();
 }
 
 void RkHudKillfeed::ShowPanel(bool bShow, bool force)
@@ -2057,15 +2072,15 @@ void RkHudKillfeed::ShowPanel(bool bShow, bool force)
     m_bVisible = bShow;
 }
 
-void RkHudKillfeed::SetActive(bool bActive)
+void RkHudKillfeed::SetActive_Impl(bool bActive)
 {
     ShowPanel( bActive, false );
-    CHudElement::SetActive( bActive );
+    CHudElement::SetActive_Impl( bActive );
 }
 
-bool RkHudKillfeed::ShouldDraw()
+bool RkHudKillfeed::ShouldDraw_Impl()
 {
-    return cl_drawhud.GetBool() && CHudElement::ShouldDraw();
+    return cl_drawhud.GetBool() && CHudElement::ShouldDraw_Impl();
 }
 
 void RkHudKillfeed::FireGameEvent(IGameEvent *event)
@@ -2480,7 +2495,7 @@ void RkHudRadar::UpdateRadarFrame()
     if( !activePlayer )
         return;
 
-    IGameResources *gr = GameResources();
+    CPlayerResource *gr = GameResources();
     float currTime = gpGlobals->curtime;
     const RadarData previous = radarData;
 
@@ -2576,9 +2591,9 @@ RkHudRadar::~RkHudRadar() noexcept
     Unload();
 }
 
-void RkHudRadar::LevelInit()
+void RkHudRadar::LevelInit_Impl()
 {
-    RkHudDocument::LevelInit();
+    RkHudDocument::LevelInit_Impl();
 
     HOOK_HUD_MESSAGE( RkHudRadar, ProcessSpottedEntityUpdate );
 }
@@ -2607,20 +2622,20 @@ void RkHudRadar::ShowPanel(bool bShow, bool force)
     m_bVisible = bShow;
 }
 
-void RkHudRadar::SetActive(bool bActive)
+void RkHudRadar::SetActive_Impl(bool bActive)
 {
     ShowPanel( bActive, false );
-    CHudElement::SetActive( bActive );
+    CHudElement::SetActive_Impl( bActive );
 }
 
-bool RkHudRadar::ShouldDraw()
+bool RkHudRadar::ShouldDraw_Impl()
 {
     CCSPlayer *localPlayer = CCSPlayer::GetLocalCSPlayer();
 
     return localPlayer &&
            cl_drawhud.GetBool() &&
            ( localPlayer->IsAlive() || ( localPlayer->IsObserver() && localPlayer->GetObserverMode() == OBS_MODE_IN_EYE || localPlayer->GetObserverMode() == OBS_MODE_CHASE ) ) &&
-           CHudElement::ShouldDraw();
+           CHudElement::ShouldDraw_Impl();
 }
 
 class CHudElement;
@@ -2713,20 +2728,20 @@ void RkHudRoundTimer::ShowPanel(bool bShow, bool force)
     m_bVisible = bShow;
 }
 
-void RkHudRoundTimer::SetActive(bool bActive)
+void RkHudRoundTimer::SetActive_Impl(bool bActive)
 {
     ShowPanel( bActive, false );
-    CHudElement::SetActive( bActive );
+    CHudElement::SetActive_Impl( bActive );
 }
 
-bool RkHudRoundTimer::ShouldDraw()
+bool RkHudRoundTimer::ShouldDraw_Impl()
 {
     CCSPlayer *localPlayer = CCSPlayer::GetLocalCSPlayer();
 
     if( !localPlayer || localPlayer->GetTeamNumber() == TEAM_UNASSIGNED )
         return false;
 
-    return cl_drawhud.GetBool() && CHudElement::ShouldDraw();
+    return cl_drawhud.GetBool() && CHudElement::ShouldDraw_Impl();
 }
 
 class CHudElement;
@@ -2845,7 +2860,7 @@ void RkHudScope::UpdateScope()
     CBaseViewModel *baseViewModel = pPlayer->GetViewModel( 0 );
     if( !baseViewModel )
         return;
-    CPredictedViewModel *viewModel = dynamic_cast<CPredictedViewModel *>( baseViewModel );
+    CPredictedViewModel *viewModel = entity_cast<CPredictedViewModel>( baseViewModel );
     if( !viewModel )
         return;
 
@@ -2961,13 +2976,13 @@ void RkHudScope::ShowPanel( bool bShow, bool force )
     m_bVisible = bShow;
 }
 
-void RkHudScope::SetActive( bool bActive )
+void RkHudScope::SetActive_Impl( bool bActive )
 {
     ShowPanel( bActive, false );
-    CHudElement::SetActive( bActive );
+    CHudElement::SetActive_Impl( bActive );
 }
 
-bool RkHudScope::ShouldDraw()
+bool RkHudScope::ShouldDraw_Impl()
 {
     CCSPlayer *pPlayer = CCSPlayer::GetLocalCSPlayer();
     if( !pPlayer )
@@ -2994,7 +3009,7 @@ bool RkHudScope::ShouldDraw()
     if( !pPlayer->m_bIsScoped )
         return false;
 
-    return CHudElement::ShouldDraw();
+    return CHudElement::ShouldDraw_Impl();
 }
 
 class CHudElement;
@@ -3082,7 +3097,7 @@ RkHudScoreboard::~RkHudScoreboard() noexcept
 
 void RkHudScoreboard::Update()
 {
-    IGameResources *gr = GameResources();
+    CPlayerResource *gr = GameResources();
     if( !gr )
         return;
 
@@ -3162,20 +3177,20 @@ void RkHudScoreboard::ShowPanel( bool bShow, bool force )
     m_bVisible = bShow;
 }
 
-void RkHudScoreboard::SetActive(bool bActive)
+void RkHudScoreboard::SetActive_Impl(bool bActive)
 {
     ShowPanel( bActive, false );
-    CHudElement::SetActive( bActive );
+    CHudElement::SetActive_Impl( bActive );
 }
 
-bool RkHudScoreboard::ShouldDraw()
+bool RkHudScoreboard::ShouldDraw_Impl()
 {
     int buttons = input->GetButtonBits( false );
 
     if( !(buttons & IN_SCORE) )
         return false;
 
-    return cl_drawhud.GetBool() && CHudElement::ShouldDraw();
+    return cl_drawhud.GetBool() && CHudElement::ShouldDraw_Impl();
 }
 
 class CBasePlayer;
@@ -3222,7 +3237,7 @@ void RocketTeamMenuEventListener::FireGameEvent(IGameEvent *event)
 
     if( !V_strcmp( type, "jointeam_failed" ) )
     {
-        ConMsg("oy vey the jointeam failed\n");
+        DevMsg( "Team join request was rejected by the server\n" );
     }
     else if( !V_strcmp( type, "player_spawned" ) )
     {
@@ -3951,16 +3966,6 @@ void RocketPlayDocument::StartServer()
     if( mapName.empty() )
         return;
 
-    // Get max players
-    Rml::Element *playersElem = m_pInstance->GetElementById( "maxplayers" );
-    int maxPlayers = 16;
-    if( playersElem )
-    {
-        auto *playersSel = rmlui_dynamic_cast<Rml::ElementFormControlSelect*>( playersElem );
-        if( playersSel )
-            maxPlayers = atoi( playersSel->GetValue().c_str() );
-    }
-
     // Get hostname
     Rml::Element *hostnameElem = m_pInstance->GetElementById( "hostname" );
     Rml::String hostName = "Counter-Strike: Global Offensive";
@@ -3988,8 +3993,7 @@ void RocketPlayDocument::StartServer()
     // Build the command string, matching VGUI's CCreateMultiplayerGameDialog::OnOK
     char szMapCommand[1024];
     V_snprintf( szMapCommand, sizeof(szMapCommand),
-        "disconnect\nwait\nwait\nsv_lan 1\nsetmaster enable\nmaxplayers %i\nsv_password \"%s\"\nhostname \"%s\"\nprogress_enable\nmap %s\n",
-        maxPlayers,
+        "disconnect\nwait\nwait\nsv_lan 1\nsv_password \"%s\"\nhostname \"%s\"\nprogress_enable\nmap %s\n",
         password.c_str(),
         hostName.c_str(),
         mapName.c_str()
@@ -4056,20 +4060,21 @@ void RocketPopupDocument::ProcessEvent(Rml::Event &event)
 }
 
 RocketPopupDocument::RocketPopupDocument(const char *text, float timeout)
+    : m_hook([this](Rml::Event &event) { ProcessEvent(event); })
 {
     V_strncpy( m_textBuffer, text, MAX_POPUP_TEXT );
     m_fTimeout = timeout;
 
     m_pInstance = RkLoadDocument( ROCKET_CONTEXT_CURRENT, "panel_popup.rml" );
-    m_pInstance->AddEventListener(Rml::EventId::Animationend, this );
+    m_pInstance->AddEventListener(Rml::EventId::Animationend, m_hook.listener() );
     m_pInstance->GetElementById("text")->SetInnerRML( m_textBuffer );
     m_pInstance->Show( Rml::ModalFlag::None, Rml::FocusFlag::None );
     m_pInstance->Animate("opacity", Rml::Property(0.0f, Rml::Unit::NUMBER), timeout, Rml::Tween(Rml::Tween::Quadratic));
 }
 
-RocketPopupDocument::~RocketPopupDocument()
+RocketPopupDocument::~RocketPopupDocument() noexcept
 {
-    m_pInstance->RemoveEventListener( Rml::EventId::Animationend, this );
+    m_pInstance->RemoveEventListener( Rml::EventId::Animationend, m_hook.listener() );
     m_pInstance->Close();
     m_pInstance = nullptr;
 }

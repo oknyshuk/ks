@@ -34,13 +34,13 @@ static TitleDataFieldsDescription_t const * PrepareTitleDataStorageDescription()
 	return s_tdfd.data();
 }
 
-TitleDataFieldsDescription_t const * CMatchTitle::DescribeTitleDataStorage()
+TitleDataFieldsDescription_t const * IMatchTitle::DescribeTitleDataStorage()
 {
 	static TitleDataFieldsDescription_t const *s_pTDFD = PrepareTitleDataStorageDescription();
 	return s_pTDFD;
 }
 
-TitleAchievementsDescription_t const * CMatchTitle::DescribeTitleAchievements()
+TitleAchievementsDescription_t const * IMatchTitle::DescribeTitleAchievements()
 {
 	static TitleAchievementsDescription_t tad[] =
 	{
@@ -52,7 +52,7 @@ TitleAchievementsDescription_t const * CMatchTitle::DescribeTitleAchievements()
 	return tad;
 }
 
-TitleAvatarAwardsDescription_t const * CMatchTitle::DescribeTitleAvatarAwards()
+TitleAvatarAwardsDescription_t const * IMatchTitle::DescribeTitleAvatarAwards()
 {
 	static TitleAvatarAwardsDescription_t taad[] =
 	{
@@ -64,7 +64,7 @@ TitleAvatarAwardsDescription_t const * CMatchTitle::DescribeTitleAvatarAwards()
 	return taad;
 }
 
-TitleDlcDescription_t const * CMatchTitle::DescribeTitleDlcs()
+TitleDlcDescription_t const * IMatchTitle::DescribeTitleDlcs()
 {
 	static TitleDlcDescription_t tdlcs[] =
 	{

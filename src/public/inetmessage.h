@@ -7,7 +7,6 @@
 import std;
 import ks.core.platform;
 import ks.platform;
-import ks.simd;
 import ks.tier1.bitbuf;
 
 class INetMsgHandler;
@@ -60,34 +59,3 @@ struct INetMessageDeleter
 	void operator()( INetMessage *pMsg ) const { pMsg->DeleteThis(); }
 };
 
-class INetChannelHandler
-{
-public:
-	enum class handler_kind_t : unsigned char { client, state };
-	explicit INetChannelHandler( handler_kind_t kind ) : m_handler_kind( kind ) {}
-
-
-	void ConnectionStart(INetChannel *chan);	// called first time network channel is established
-	void ConnectionStop( );	// called first time network channel is established
-
-	void ConnectionClosing(const char *reason); // network channel is being closed by remote site
-
-	void ConnectionCrashed(const char *reason); // network error occured
-
-	void PacketStart(int incoming_sequence, int outgoing_acknowledged);	// called each time a new packet arrived
-
-	void PacketEnd( void ); // all messages has been parsed
-
-	void FileRequested(const char *fileName, unsigned int transferID, bool isReplayDemoFile); // other side request a file for download
-
-	void FileReceived(const char *fileName, unsigned int transferID, bool isReplayDemoFile); // we received a file
-
-	void FileDenied(const char *fileName, unsigned int transferID, bool isReplayDemoFile);	// a file request was denied by other side
-
-	void FileSent(const char *fileName, unsigned int transferID, bool isReplayDemoFile);	// we sent a file
-
-	bool ChangeSplitscreenUser( int nSplitScreenUserSlot ); // interleaved networking used by SS system is changing the SS player slot that the subsequent messages pertain to
-
-protected:
-	handler_kind_t m_handler_kind;
-};

@@ -6,9 +6,9 @@ import ks.core.vprof;
 import ks.math.compressed_vector;
 import ks.math.vector;
 import ks.platform;
-import ks.simd;
 import ks.tier1.byte_reader;
 import ks.tier1.byte_writer;
+import ks.tier1.convar;
 import ks.tier1.iappsystem;
 import ks.tier1.createinterface;
 import ks.tier1.interfaces;
@@ -17,6 +17,7 @@ import ks.tier1.kvpacker;
 import ks.tier1.strtools;
 import ks.tier1.timeutils;
 import ks.tier1.uniqueid;
+import ks.vscript.squirrel;
 // SPDX-License-Identifier: LicenseRef-Valve-Source-1-SDK
 // Copyright (c) 2008 Valve Corporation
 
@@ -99,12 +100,6 @@ namespace ks { class byte_writer; class byte_reader; }
 //
 //-----------------------------------------------------------------------------
 
-#define VSCRIPT_INTERFACE_VERSION		"VScriptManager009"
-
-//-----------------------------------------------------------------------------
-//
-//-----------------------------------------------------------------------------
-
 class IScriptVM;
 
 enum ScriptLanguage_t
@@ -122,19 +117,22 @@ class IScriptManager
 {
 public:
 	//--------------------------------------------------------
-	// App system protocol. Not an IAppSystem: CAppSystemGroup drives it by kind (see AppSystemRef).
+	// Lifetime: the startup code calls Connect, Init, Shutdown, Disconnect in a fixed order.
 	//--------------------------------------------------------
-	bool Connect( CreateInterfaceFn factory );
+	bool Connect();
 	void Disconnect();
-	void *QueryInterface( const char *pInterfaceName );
 	InitReturnVal_t Init();
 	void Shutdown();
-	const AppSystemInfo_t *GetDependencies() { return nullptr; }
-	void Reconnect( CreateInterfaceFn factory, const char *pInterfaceName ) { ReconnectInterface( factory, pInterfaceName ); }
 
 	IScriptVM *CreateVM( ScriptLanguage_t language = SL_DEFAULT );
 	void DestroyVM( IScriptVM * );
+	IScriptManager() = default;
+	IScriptManager( const IScriptManager & ) = delete;
+	IScriptManager &operator=( const IScriptManager & ) = delete;
 };
+
+// The one script manager (vscript.cpp)
+extern IScriptManager g_ScriptManager;
 
 //-----------------------------------------------------------------------------
 // 
@@ -262,12 +260,29 @@ struct ScriptFunctionBinding_t
 };
 
 //---------------------------------------------------------
+// A helper class derives from this and constructs it with std::type_identity< itself >; the
+// ToString / BindOnRead it declares are then called through a function pointer (no vtable).
 class IScriptInstanceHelper
 {
 public:
-	virtual void *GetProxied( void *p )												{ return p; }
-	virtual bool ToString( void *p, char *pBuf, int bufSize )						{ return false; }
-	virtual void *BindOnRead( HSCRIPT hInstance, void *pOld, const char *pszId )	{ return nullptr; }
+	IScriptInstanceHelper() = default;
+
+	template < class T >
+	explicit IScriptInstanceHelper( std::type_identity< T > )
+	{
+		if constexpr ( !std::is_same_v< decltype( &T::ToString ), decltype( &IScriptInstanceHelper::ToString ) > )
+			m_pfnToString = []( IScriptInstanceHelper *pSelf, void *p, char *pBuf, int bufSize ) -> bool { return static_cast< T * >( pSelf )->ToString( p, pBuf, bufSize ); };
+		if constexpr ( !std::is_same_v< decltype( &T::BindOnRead ), decltype( &IScriptInstanceHelper::BindOnRead ) > )
+			m_pfnBindOnRead = []( IScriptInstanceHelper *pSelf, HSCRIPT hInstance, void *pOld, const char *pszId ) -> void * { return static_cast< T * >( pSelf )->BindOnRead( hInstance, pOld, pszId ); };
+	}
+
+	void *GetProxied( void *p )												{ return p; }
+	bool ToString( void *p, char *pBuf, int bufSize )						{ return m_pfnToString ? m_pfnToString( this, p, pBuf, bufSize ) : false; }
+	void *BindOnRead( HSCRIPT hInstance, void *pOld, const char *pszId )	{ return m_pfnBindOnRead ? m_pfnBindOnRead( this, hInstance, pOld, pszId ) : nullptr; }
+
+private:
+	bool ( *m_pfnToString )( IScriptInstanceHelper *, void *, char *, int ) = nullptr;
+	void *( *m_pfnBindOnRead )( IScriptInstanceHelper *, HSCRIPT, void *, const char * ) = nullptr;
 };
 
 //---------------------------------------------------------
@@ -575,6 +590,9 @@ enum ScriptStatus_t
 	SCRIPT_RUNNING,
 };
 
+// Squirrel internals IScriptVM refers to by pointer or reference.
+struct SQObjectPtr;
+
 class IScriptVM
 {
 public:
@@ -810,6 +828,85 @@ public:
 		return ExecuteFunction( hFunction, args, std::size( args ), pReturn, hScope, bWait );
 	}
 
+	//----------------------------------------------------------------------------
+	// Squirrel implementation (vscript/languages/squirrel/vsquirrel/vsquirrel.cpp)
+	//----------------------------------------------------------------------------
+	IScriptVM( HSQUIRRELVM hVM = nullptr );
+	~IScriptVM();
+	IScriptVM( const IScriptVM & ) = delete;
+	IScriptVM &operator=( const IScriptVM & ) = delete;
+
+	HSQUIRRELVM GetVM();
+	HSQOBJECT LookupObject( const char *pszObject, HSCRIPT hScope = nullptr, bool bAddRef = true );
+	bool CreateNativeInstance( ScriptClassDesc_t *pDesc, SQUserPointer ud,SQRELEASEHOOK hook );
+	bool IsClassDerivedFrom( const ScriptClassDesc_t *pDerivedClass, const ScriptClassDesc_t *pBaseClass );
+
+private:
+	static void PrintFunc(HSQUIRRELVM m_hVM,const SQChar* s,...);
+	static SQInteger ReleaseHook( SQUserPointer p, SQInteger size );
+	static SQInteger ExternalInstanceReleaseHook( SQUserPointer p, SQInteger size );
+	static SQInteger GetFunctionSignature( HSQUIRRELVM hVM );
+	static SQInteger GetDeveloper( HSQUIRRELVM hVM );
+	static SQInteger CallConstructor( HSQUIRRELVM hVM );
+	static SQInteger TranslateCall( HSQUIRRELVM hVM );
+	static void QueryContinue( HSQUIRRELVM hVM, SQInteger type, const SQChar *sourcename, SQInteger line, const SQChar *funcname );
+	static SQInteger InstanceToString( HSQUIRRELVM hVM );
+	static SQInteger InstanceIsValid( HSQUIRRELVM hVM );
+	HSQOBJECT CreateClass( ScriptClassDesc_t *pDesc );
+	void RegisterFunctionGuts( ScriptFunctionBinding_t *pScriptFunction, ScriptClassDesc_t *pClassDesc = nullptr );
+	void ReleaseScriptObject( HSCRIPT hScript );
+	void PushVariant( const ScriptVariant_t &value, bool bCopy = false );
+	bool ConvertToVariant( HSQOBJECT object, ScriptVariant_t *pReturn );
+	void WritePtr( const void *p );
+	void *ReadPtr();
+	void WriteObject( const SQObjectPtr &object );
+	void WriteVM( SQVM *pVM );
+	void WriteArray( SQArray *pArray );
+	void WriteTable( SQTable *pTable );
+	void WriteClass( SQClass *pClass );
+	void WriteInstance( SQInstance *pInstance );
+	void WriteGenerator( SQGenerator *pGenerator );
+	void WriteClosure( SQClosure *pClosure );
+	void WriteNativeClosure( SQNativeClosure *pNativeClosure );
+	void WriteUserData( SQUserData *pUserData );
+	void WriteUserPointer( SQUserPointer pUserPointer );
+	static SQInteger SqWriteFunc(SQUserPointer up,SQUserPointer data, SQInteger size);
+	void WriteFuncProto( SQFunctionProto *pFuncProto );
+	void WriteWeakRef( SQWeakRef *pWeakRef );
+	template <typename T> bool BeginRead( T **ppOld, T **ppNew );
+	void MapPtr( void *pOld, void *pNew );
+	bool ReadObject( SQObjectPtr &objectOut, const char *pszName = nullptr );
+	SQVM *ReadVM();
+	void ReadVM( SQVM *pVM );
+	SQTable *ReadTable();
+	SQArray *ReadArray();
+	SQClass *ReadClass();
+	SQInstance *ReadInstance();
+	SQGenerator *ReadGenerator();
+	SQClosure *ReadClosure();
+	SQNativeClosure *ReadNativeClosure();
+	SQUserData *ReadUserData();
+	SQUserPointer *ReadUserPointer();
+	static SQInteger SqReadFunc(SQUserPointer up,SQUserPointer data, SQInteger size);
+	SQFunctionProto *ReadFuncProto();
+	SQWeakRef *ReadWeakRef( );
+	bool FindKeyForObject( const SQObjectPtr &table, void *p, SQObjectPtr &key );
+
+	HSQUIRRELVM		m_hVM;
+	HSQOBJECT		m_hOnCreateScopeFunc;
+	HSQOBJECT		m_hOnReleaseScopeFunc;
+	HSQOBJECT		m_hClassVector;
+	HSQOBJECT		m_ErrorString;	// counted reference
+	uint64			m_iUniqueIdSerialNumber;
+	float			m_TimeStartExecute;
+	ConVarRef		developer;
+
+	std::unordered_map<ScriptClassDesc_t *, SQClass *> m_TypeMap;
+
+	// Serialization support
+	ks::byte_writer *m_pWriter = nullptr;
+	ks::byte_reader *m_pReader = nullptr;
+	std::map<void *, void *> m_PtrMap;
 };
 
 // The script scope helper (CScriptScope) is in each game side's vscript_game.cppm.

@@ -10,12 +10,13 @@ import ks.core.platform;
 import ks.core.types;
 import ks.core.wchartypes;
 import ks.platform;
-import ks.simd;
 import ks.tier1.icvar;
 
 // First include standard libraries
 import std;
 
+
+const Color UNSPECIFIED_LOGGING_COLOR( 0, 0, 0, 0 );
 
 //////////////////////////////////////////////////////////////////////////
 // Define commonly used channels here

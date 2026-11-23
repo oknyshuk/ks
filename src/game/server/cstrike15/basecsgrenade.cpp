@@ -2,7 +2,6 @@
 // Copyright (c) 1996-2005 Valve Corporation
 
 module;
-#include <math.h>
 #include "eiface.h"
 #include "igameevents.h"
 #include "networkvar.h"
@@ -28,33 +27,54 @@ import ks.math.mathlib;
 import ks.math.ssemath;
 import ks.math.vector;
 import ks.platform;
-import ks.simd;
 import ks.tier1.convar;
 import ks.tier1.interfaces;
 import ks.tier1.reflect_wirevar;
-import :vscript;
-import :fish;
-import :sharedvar;
-import :baseentity;
+import :shared_defs;
+import :vscript_glue;
+import :game_system;
+import :weapon_info;
+import :entity_list;
+import :physics;
+import :animating;
+import :combat_character;
+import :breakable;
+import :props;
+import :triggers;
+import :env;
+import :effects;
+import :logic;
 import :player;
+import :gamerules;
+import :entity_handle;
+import :entity_io;
+import :flex;
+import :brush;
+import :tempent;
+import :nav;
+import :entity;
+import :sharedvar;
+import :sound;
+import :reflect_fields;
 import :cstrike15.Effects.chicken;
-import :cstrike15.cs_player;
+import :cstrike15.weapons;
+import :cstrike15.gamerules;
+import :cstrike15.nav;
+import :cstrike15.player;
+import :cstrike15.stats;
 import :cstrike15.bot.bot;
-import :cstrike15.cs_playeranimstate;
 import :cstrike15.hostage.cs_simple_hostage;
-import :nav_4;
-import :entity_2;
+import :phys_objects;
 import ks.game.shareddefs;
 import :cstrike15.bot.cs_bot;
-import :cstrike15.cs_player_2;
 import :econ.econ_item_schema_minimal;
-import :entityutil;
+import :functors;
 import ks.game.gamemovement;
 import ks.game.mapentities_shared;
 import std;
+import std.compat;
 import ks.core.vprof;
 import ks.tier1.strtools;
-import :entity_kind;
 import ks.tier1.iconvar;
 import ks.tier1.createinterface;
 import ks.tier1.registry;
@@ -69,6 +89,9 @@ import ks.game.rumble_shared;
 import ks.game.in_buttons;
 import ks.game.iplayeranimstate;
 import ks.math.vector2d;
+import :entity_kinds;
+import :cstrike15.basecsgrenade_ents;
+import :gamesystem_kinds;
 
 class CBaseCombatWeapon;
 class CBaseEntity;
@@ -207,7 +230,7 @@ IMPLEMENT_REFLECT_TABLE( CBaseCSGrenadeProjectile, DT_BaseCSGrenadeProjectile );
 		
 		if ( pEntity )
 		{
-			CChicken *pChicken = dynamic_cast< CChicken* >( pEntity );
+			CChicken *pChicken = entity_cast<CChicken>( pEntity );
 			if (pChicken)
 			{
 				// hurt the chicken
@@ -283,10 +306,10 @@ IMPLEMENT_REFLECT_TABLE( CBaseCSGrenadeProjectile, DT_BaseCSGrenadeProjectile );
 		}
 
 		//Don't bounce twice on a selection of problematic entities
-		bool bIsProjectile = dynamic_cast< CBaseCSGrenadeProjectile* >( pEntity ) != nullptr;
+		bool bIsProjectile = entity_cast<CBaseCSGrenadeProjectile>( pEntity ) != nullptr;
 		if ( pEntity && !pEntity->IsWorld() && m_lastHitPlayer.Get() == pEntity )
 		{
-			bool bIsHostage = dynamic_cast< CHostage* >( pEntity ) != nullptr;
+			bool bIsHostage = entity_cast<CHostage>( pEntity ) != nullptr;
 			if (  pEntity->IsPlayer() || bIsHostage || bIsProjectile )
 			{
 				//DevMsg( "Setting %s to DEBRIS, it is in group %i, it hit %s in group %i\n", this->GetClassname(), this->GetCollisionGroup(), pEntity->GetClassname(), pEntity->GetCollisionGroup() );
@@ -316,7 +339,7 @@ IMPLEMENT_REFLECT_TABLE( CBaseCSGrenadeProjectile, DT_BaseCSGrenadeProjectile );
 		VectorAdd( vecAbsVelocity, GetBaseVelocity(), vecMove );
 		float flSpeedSqr = DotProduct( vecMove, vecMove );
 
-		bool bIsWeapon = dynamic_cast< CBaseCombatWeapon* >( pEntity ) != nullptr;
+		bool bIsWeapon = entity_cast<CBaseCombatWeapon>( pEntity ) != nullptr;
 		
 		// Stop if on ground or if we bounce and our velocity is really low (keeps it from bouncing infinitely)
 		if ( pEntity &&
@@ -737,7 +760,7 @@ const char *GetGameDescription()
 //-----------------------------------------------------------------------------
 // Purpose: Precache game-specific models & sounds
 //-----------------------------------------------------------------------------
-PRECACHE_REGISTER_BEGIN( GLOBAL, ClientGamePrecache )
+PRECACHE_REGISTER_BEGIN( SERVERGLOBAL, ClientGamePrecache )
 	// Materials used by the client effects
 	PRECACHE( MODEL, "sprites/white.vmt" );
 	PRECACHE( MODEL, "sprites/physbeam.vmt" );
@@ -913,7 +936,7 @@ bool ForEachEntitySpotter( SpotFunctor &func )
 		if ( func( pEntity ) == false )
 			return false;
 
-		// 		else if ( dynamic_cast<CSensorGrenadeProjectile*>( pEntity ) )
+		// 		else if ( entity_cast<CSensorGrenadeProjectile>( pEntity ) )
 		// 		{
 		// 			if ( pThrower->IsOtherEnemy( pPlayer ) )
 		// 			{
@@ -1023,13 +1046,13 @@ public:
 
 			}
 		}
-		else if ( dynamic_cast<CSensorGrenadeProjectile*>( spotter ) )
+		else if ( entity_cast<CSensorGrenadeProjectile>( spotter ) )
 		{
 			//CCSPlayer *csTargetPlayer = ToCSPlayer( m_targetEntity );
 			//if ( spotter->IsOtherEnemy( m_targetEntity ) )
 			{
 				eye = spotter->GetAbsOrigin();
-				csPlayerSpotter = ToCSPlayer( dynamic_cast<CSensorGrenadeProjectile*>( spotter )->GetThrower() );
+				csPlayerSpotter = ToCSPlayer( entity_cast<CSensorGrenadeProjectile>( spotter )->GetThrower() );
 				doTrace = true;
 
 				/*
@@ -1200,10 +1223,11 @@ bool GatherNonPVSSpottedEntitiesFunctor::operator()( CBaseEntity * pEntity )
 CCSEntitySpotting::CCSEntitySpotting( const char * szName ) : CAutoGameSystemPerFrame( szName ),
 	m_fLastUpdate( 0.0f )
 {
+	m_kind = GameSystemKindIds::kind_of< CCSEntitySpotting >;
 
 }
 
-void CCSEntitySpotting::FrameUpdatePostEntityThink( void )
+void CCSEntitySpotting::FrameUpdatePostEntityThink_Impl( void )
 {
 	if ( gpGlobals->curtime > ( m_fLastUpdate + ENTITY_SPOT_FREQUENCY ) )
 	{
@@ -1253,7 +1277,7 @@ void CCSEntitySpotting::UpdateSpottedEntities( void )
 	}
 }
 
-bool CCSEntitySpotting::Init( void )
+bool CCSEntitySpotting::Init_Impl( void )
 {
 	return true;
 }
@@ -1266,555 +1290,9 @@ class CTeam;
 
 using namespace ::ks::reflect;
 
-static constexpr auto LOG_DETAIL_ENEMY_ATTACKS = 0x01;
-static constexpr auto LOG_DETAIL_TEAMMATE_ATTACKS = 0x02;
 
 ConVar mp_logdetail( side_registry(), "mp_logdetail", "0", FCVAR_RELEASE, "Logs attacks.  Values are: 0=off, 1=enemy, 2=teammate, 3=both)", true, 0.0f, true, 3.0f );
 
-class CCSEventLog : public CEventLog
-{
-private:
-	typedef CEventLog BaseClass;
-
-public:
-	bool PrintEvent( IGameEvent *event )	// override virtual function
-	{
-		if ( !PrintCStrikeEvent( event ) ) // allow CS to override logging
-		{
-			return BaseClass::PrintEvent( event );
-		}
-		else
-		{
-			return true;
-		}
-	}
-
-	bool Init()
-	{
-		BaseClass::Init();
-
-		// listen to CS events
-		ListenForGameEvent( "round_end" );
-		ListenForGameEvent( "round_start" );
-		ListenForGameEvent( "bomb_pickup" );
-		ListenForGameEvent( "bomb_begindefuse" );
-		ListenForGameEvent( "bomb_dropped" );
-		ListenForGameEvent( "bomb_defused" );
-		ListenForGameEvent( "bomb_planted" );
-		ListenForGameEvent( "bomb_beginplant" );
-		ListenForGameEvent( "hostage_rescued" );
-		ListenForGameEvent( "hostage_killed" );
-		ListenForGameEvent( "hostage_follows" );
-		ListenForGameEvent( "player_hurt" );
-		ListenForGameEvent( "player_death" );
-		ListenForGameEvent( "other_death" );
-		ListenForGameEvent( "hegrenade_detonate" );
-		ListenForGameEvent( "flashbang_detonate" );
-		ListenForGameEvent( "player_blind" );
-		ListenForGameEvent( "smokegrenade_detonate" );
-		ListenForGameEvent( "molotov_detonate" );
-		ListenForGameEvent( "decoy_detonate" );
-		ListenForGameEvent( "item_purchase" );
-
-		return true;
-	}
-
-protected:
-
-	bool PrintCStrikeEvent( IGameEvent *event )	// print Mod specific logs
-	{
-		const char *eventName = event->GetName();
-	
-		// messages that don't have a user associated to them
-		if ( StringHasPrefixCaseSensitive( eventName, "round_end" ) )
-		{
-			const int winner = event->GetInt( "winner" );
-			const int reason = event->GetInt( "reason" );
-			const char *msg = event->GetString( "message" );
-			msg++; // remove the '#' char
-
-			switch( reason )
-			{
-			case Game_Commencing:
-				UTIL_LogPrintf( "World triggered \"Game_Commencing\"\n" );
-				return true;
-				break;
-			}
-
-			CTeam *ct = GetGlobalTeam( TEAM_CT );
-			CTeam *ter = GetGlobalTeam( TEAM_TERRORIST );
-			contract_assert( ct && ter );
-
-			switch ( winner )
-			{
-			case WINNER_CT:
-				UTIL_LogPrintf( "Team \"%s\" triggered \"%s\" (CT \"%i\") (T \"%i\")\n", ct->GetName(), msg, ct->GetScore(), ter->GetScore() );
-				break;
-			case WINNER_TER:
-				UTIL_LogPrintf( "Team \"%s\" triggered \"%s\" (CT \"%i\") (T \"%i\")\n", ter->GetName(), msg, ct->GetScore(), ter->GetScore() );
-				break;
-			case WINNER_DRAW:
-			default:
-				UTIL_LogPrintf( "World triggered \"%s\" (CT \"%i\") (T \"%i\")\n", msg, ct->GetScore(), ter->GetScore() );
-				break;
-			}	
-
-			UTIL_LogPrintf( "Team \"CT\" scored \"%i\" with \"%i\" players\n", ct->GetScore(), ct->GetNumPlayers() );
-			UTIL_LogPrintf( "Team \"TERRORIST\" scored \"%i\" with \"%i\" players\n", ter->GetScore(), ter->GetNumPlayers() );
-			
-			UTIL_LogPrintf("World triggered \"Round_End\"\n");
-			return true;
-		}
-		else if ( StringHasPrefixCaseSensitive( eventName, "other_death" ) )
-		{
-			const int attackerid = event->GetInt( "attacker" );
-			const char *weapon = event->GetString( "weapon" );
-			const bool headShot = ( event->GetInt( "headshot" ) == 1 );
-			const bool penetrated = ( event->GetInt( "penetrated" ) > 0 );
-			const bool domination = false;
-			const bool revenge = false;
-			CBasePlayer *pAttacker = UTIL_PlayerByUserId( attackerid );
-			
-			const int otherid = event->GetInt( "otherid" );
-			CBaseEntity *pOther = UTIL_EntityByIndex( otherid );
-
-			if ( pAttacker && otherid && pOther )
-			{
-				UTIL_LogPrintf( "\"%s<%i><%s><%s>\" [%.0f %.0f %.0f] killed other \"%s<%i>\" [%.0f %.0f %.0f] with \"%s\"%s%s%s%s%s%s%s%s%s\n",
-					//attacker
-					pAttacker->GetPlayerName(),
-					attackerid,
-					pAttacker->GetNetworkIDString(),
-					pAttacker->GetTeam()->GetName(),
-					pAttacker->GetAbsOrigin().x,
-					pAttacker->GetAbsOrigin().y,
-					pAttacker->GetAbsOrigin().z,
-					//target
-					event->GetString( "othertype" ),
-					event->GetInt( "otherid" ),
-					pOther->GetAbsOrigin().x,
-					pOther->GetAbsOrigin().y,
-					pOther->GetAbsOrigin().z,
-					//weapon
-					weapon,
-					( domination || revenge || headShot || penetrated ) ? " (" : "",
-					domination ? "domination" : "",
-					( revenge && ( domination ) ) ? " " : "",
-					revenge ? "revenge" : "",
-					( headShot && ( domination || revenge ) ) ? " " : "",
-					headShot ? "headshot" : "",
-					( penetrated && ( domination || revenge || headShot ) ) ? " " : "",
-					penetrated ? "penetrated" : "",
-					( domination || revenge || headShot || penetrated ) ? ")" : ""
-					);
-			}
-			else if ( pAttacker )
-			{
-				UTIL_LogPrintf( "\"%s<%i><%s><%s>\" [%.0f %.0f %.0f] killed other \"%s\" with \"%s\"%s%s%s%s%s%s%s%s%s\n",
-					//attacker
-					pAttacker->GetPlayerName(),
-					attackerid,
-					pAttacker->GetNetworkIDString(),
-					pAttacker->GetTeam()->GetName(),
-					pAttacker->GetAbsOrigin().x,
-					pAttacker->GetAbsOrigin().y,
-					pAttacker->GetAbsOrigin().z,
-					//target
-					event->GetString( "othertype" ),
-					//weapon
-					weapon,
-					( domination || revenge || headShot || penetrated ) ? " (" : "",
-					domination ? "domination" : "",
-					( revenge && ( domination ) ) ? " " : "",
-					revenge ? "revenge" : "",
-					( headShot && ( domination || revenge ) ) ? " " : "",
-					headShot ? "headshot" : "",
-					( penetrated && ( domination || revenge || headShot ) ) ? " " : "",
-					penetrated ? "penetrated" : "",
-					( domination || revenge || headShot || penetrated ) ? ")" : ""
-					);
-			}
-			return true;
-		}
-		else if ( StringHasPrefixCaseSensitive( eventName, "server_" ) )
-		{
-			return false; // ignore server_ messages
-		}
-		
-		const int userid = event->GetInt( "userid" );
-		CBasePlayer *pPlayer = UTIL_PlayerByUserId( userid );
-		if ( !pPlayer )
-		{
-			return false;
-		}
-
-		if ( FStrEq( eventName, "player_hurt" ) )
-		{
-			const int attackerid = event->GetInt("attacker" );
-			const char *weapon = event->GetString( "weapon" );
-			CBasePlayer *pAttacker = UTIL_PlayerByUserId( attackerid );
-			if ( !pAttacker )
-			{
-				return false;
-			}
-
-			bool isTeamAttack = ( (pPlayer->GetTeamNumber() == pAttacker->GetTeamNumber() ) && (pPlayer != pAttacker) );
-			int detail = mp_logdetail.GetInt();
-			if ( ( isTeamAttack && ( detail & LOG_DETAIL_TEAMMATE_ATTACKS ) ) ||
-				( !isTeamAttack && ( detail & LOG_DETAIL_ENEMY_ATTACKS ) ) )
-			{
-				int hitgroup = event->GetInt( "hitgroup" );
-				const char *hitgroupStr = "GENERIC";
-				switch ( hitgroup )
-				{
-				case HITGROUP_GENERIC:
-					hitgroupStr = "generic";
-					break;
-				case HITGROUP_HEAD:
-					hitgroupStr = "head";
-					break;
-				case HITGROUP_CHEST:
-					hitgroupStr = "chest";
-					break;
-				case HITGROUP_STOMACH:
-					hitgroupStr = "stomach";
-					break;
-				case HITGROUP_LEFTARM:
-					hitgroupStr = "left arm";
-					break;
-				case HITGROUP_RIGHTARM:
-					hitgroupStr = "right arm";
-					break;
-				case HITGROUP_LEFTLEG:
-					hitgroupStr = "left leg";
-					break;
-				case HITGROUP_RIGHTLEG:
-					hitgroupStr = "right leg";
-					break;
-				}
-
-				UTIL_LogPrintf( "\"%s<%i><%s><%s>\" [%.0f %.0f %.0f] attacked \"%s<%i><%s><%s>\" [%.0f %.0f %.0f] with \"%s\" (damage \"%d\") (damage_armor \"%d\") (health \"%d\") (armor \"%d\") (hitgroup \"%s\")\n",  
-					pAttacker->GetPlayerName(),
-					attackerid,
-					pAttacker->GetNetworkIDString(),
-					pAttacker->GetTeam()->GetName(),
-					pAttacker->GetAbsOrigin().x,
-					pAttacker->GetAbsOrigin().y,
-					pAttacker->GetAbsOrigin().z,
-					pPlayer->GetPlayerName(),
-					userid,
-					pPlayer->GetNetworkIDString(),
-					pPlayer->GetTeam()->GetName(),
-					pPlayer->GetAbsOrigin().x,
-					pPlayer->GetAbsOrigin().y,
-					pPlayer->GetAbsOrigin().z,
-					weapon,
-					event->GetInt( "dmg_health" ),
-					event->GetInt( "dmg_armor" ),
-					event->GetInt( "health" ),
-					event->GetInt( "armor" ),
-					hitgroupStr );
-			}
-			return true;
-		}
-		else if ( StringHasPrefixCaseSensitive( eventName, "player_death" ) )
-		{
-			const int attackerid = event->GetInt("attacker" );
-			const char *weapon = event->GetString( "weapon" );
-			const bool headShot = (event->GetInt( "headshot" ) == 1);
-			const bool penetrated = (event->GetInt( "penetrated" ) > 0);
-			const bool domination = (event->GetInt( "dominated" ) > 0);
-			const bool revenge = (event->GetInt( "revenge" ) > 0);
-			CBasePlayer *pAttacker = UTIL_PlayerByUserId( attackerid );
-
-			const int assisterid = event->GetInt( "assister" );
-			CBasePlayer *pAssister = UTIL_PlayerByUserId( assisterid );
-
-			if ( pPlayer == pAttacker )  
-			{  
-				UTIL_LogPrintf( "\"%s<%i><%s><%s>\" [%.0f %.0f %.0f] committed suicide with \"%s\"\n",  
-								pPlayer->GetPlayerName(),
-								userid,
-								pPlayer->GetNetworkIDString(),
-								pPlayer->GetTeam()->GetName(),
-								pPlayer->GetAbsOrigin().x,
-								pPlayer->GetAbsOrigin().y,
-								pPlayer->GetAbsOrigin().z,
-								weapon
-								);
-			}
-			else if ( pAttacker )
-			{
-				UTIL_LogPrintf( "\"%s<%i><%s><%s>\" [%.0f %.0f %.0f] killed \"%s<%i><%s><%s>\" [%.0f %.0f %.0f] with \"%s\"%s%s%s%s%s%s%s%s%s\n",  
-								//attacker
-								pAttacker->GetPlayerName(),
-								attackerid,
-								pAttacker->GetNetworkIDString(),
-								pAttacker->GetTeam()->GetName(),
-								pAttacker->GetAbsOrigin().x,
-								pAttacker->GetAbsOrigin().y,
-								pAttacker->GetAbsOrigin().z,
-								//target
-								pPlayer->GetPlayerName(),
-								userid,
-								pPlayer->GetNetworkIDString(),
-								pPlayer->GetTeam()->GetName(),
-								pPlayer->GetAbsOrigin().x,
-								pPlayer->GetAbsOrigin().y,
-								pPlayer->GetAbsOrigin().z,
-								weapon,
-								( domination || revenge || headShot || penetrated ) ? " (" : "",
-								domination ? "domination":"",
-								( revenge && ( domination ) ) ? " " : "",
-								revenge ? "revenge" : "",
-								( headShot && ( domination || revenge ) ) ? " " : "",
-								headShot ? "headshot":"",
-								( penetrated && ( domination || revenge || headShot ) ) ? " " : "",
-								penetrated ? "penetrated" : "",
-								( domination || revenge || headShot || penetrated ) ? ")" : ""
-
-								);
-				if ( pAssister )
-				{
-					UTIL_LogPrintf( "\"%s<%i><%s><%s>\" assisted killing \"%s<%i><%s><%s>\"\n", 
-						//attacker
-						pAssister->GetPlayerName(),
-						assisterid,
-						pAssister->GetNetworkIDString(),
-						pAssister->GetTeam()->GetName(),
-						// target
-						pPlayer->GetPlayerName(),
-						userid,
-						pPlayer->GetNetworkIDString(),
-						pPlayer->GetTeam()->GetName()
-						);
-				}
-			}
-			else
-			{  
-				// killed by the world
-				UTIL_LogPrintf( "\"%s<%i><%s><%s>\" [%.0f %.0f %.0f] committed suicide with \"world\"\n",
-								pPlayer->GetPlayerName(),
-								userid,
-								pPlayer->GetNetworkIDString(),
-								pPlayer->GetTeam()->GetName(),
-								pPlayer->GetAbsOrigin().x,
-								pPlayer->GetAbsOrigin().y,
-								pPlayer->GetAbsOrigin().z
-								);
-			}
-			return true;
-		}
-		else if ( StringHasPrefixCaseSensitive( eventName, "hegrenade_detonate" ) )
-		{
-			UTIL_LogPrintf( "\"%s<%i><%s><%s>\" threw hegrenade [%.0f %.0f %.0f]\n",
-				pPlayer->GetPlayerName(),
-				userid,
-				pPlayer->GetNetworkIDString(),
-				pPlayer->GetTeam()->GetName(),
-				event->GetFloat( "x" ),
-				event->GetFloat( "y" ),
-				event->GetFloat( "z" )
-				);
-			return true;
-		}
-		else if ( StringHasPrefixCaseSensitive( eventName, "flashbang_detonate" ) )
-		{
-			UTIL_LogPrintf( "\"%s<%i><%s><%s>\" threw flashbang [%.0f %.0f %.0f] flashbang entindex %d)\n",
-				pPlayer->GetPlayerName(),
-				userid,
-				pPlayer->GetNetworkIDString(),
-				pPlayer->GetTeam()->GetName(),
-				event->GetFloat( "x" ),
-				event->GetFloat( "y" ),
-				event->GetFloat( "z" ),
-				event->GetInt( "entityid")
-				);
-			return true;
-		}
-		else if ( StringHasPrefixCaseSensitive( eventName, "player_blind" ) )
-		{
-			const int attackerid = event->GetInt( "attacker" );
-			CBasePlayer *pAttacker = UTIL_PlayerByUserId( attackerid );
-			float flDuration = event->GetFloat( "blind_duration" );
-			int entnum = event->GetInt( "entityid" );
-			UTIL_LogPrintf( "\"%s<%i><%s><%s>\" blinded for %.2f by \"%s<%i><%s><%s>\" from flashbang entindex %d \n",
-				pPlayer->GetPlayerName(),
-				userid,
-				pPlayer->GetNetworkIDString(),
-				pPlayer->GetTeam()->GetName(),
-				flDuration,
-				pAttacker ? pAttacker->GetPlayerName() : "unknown",
-				attackerid,
-				pAttacker ? pAttacker->GetNetworkIDString() : "unknown",
-				pAttacker ? pAttacker->GetTeam()->GetName() : "unknown",
-				entnum
-				);
-			return true;
-		}
-		else if ( StringHasPrefixCaseSensitive( eventName, "smokegrenade_detonate" ) )
-		{
-			UTIL_LogPrintf( "\"%s<%i><%s><%s>\" threw smokegrenade [%.0f %.0f %.0f]\n",
-				pPlayer->GetPlayerName(),
-				userid,
-				pPlayer->GetNetworkIDString(),
-				pPlayer->GetTeam()->GetName(),
-				event->GetFloat( "x" ),
-				event->GetFloat( "y" ),
-				event->GetFloat( "z" )
-				);
-			return true;
-		}
-		else if ( StringHasPrefixCaseSensitive( eventName, "molotov_detonate" ) )
-		{
-			UTIL_LogPrintf( "\"%s<%i><%s><%s>\" threw molotov [%.0f %.0f %.0f]\n",
-				pPlayer->GetPlayerName(),
-				userid,
-				pPlayer->GetNetworkIDString(),
-				pPlayer->GetTeam()->GetName(),
-				event->GetFloat( "x" ),
-				event->GetFloat( "y" ),
-				event->GetFloat( "z" )
-				);
-			return true;
-		}
-		else if ( StringHasPrefix( eventName, "decoy_detonate" ) )
-		{
-			UTIL_LogPrintf( "\"%s<%i><%s><%s>\" threw decoy [%.0f %.0f %.0f]\n",
-				pPlayer->GetPlayerName(),
-				userid,
-				pPlayer->GetNetworkIDString(),
-				pPlayer->GetTeam()->GetName(),
-				event->GetFloat( "x" ),
-				event->GetFloat( "y" ),
-				event->GetFloat( "z" )
-				);
-			return true;
-		}
-		else if ( StringHasPrefixCaseSensitive( eventName, "round_start" ) )
-		{
-			UTIL_LogPrintf("World triggered \"Round_Start\"\n");
-			return true;
-		}
-		else if ( StringHasPrefixCaseSensitive( eventName, "player_team" ) )
-		{
-			UTIL_LogPrintf( "\"%s<%i><%s>\" switched from team <%s> to <%s>\n",
-								pPlayer->GetPlayerName(),
-								userid,
-								pPlayer->GetNetworkIDString(),
-								GetGlobalTeam( event->GetInt("oldteam") )->GetName(),
-								GetGlobalTeam( event->GetInt("team") )->GetName()
-								);
-			return true;
-		}
-		else if ( StringHasPrefixCaseSensitive( eventName, "hostage_follows" ) )
-		{
-			UTIL_LogPrintf( "\"%s<%i><%s><CT>\" triggered \"Touched_A_Hostage\"\n",
-								pPlayer->GetPlayerName(),
-								userid,
-								pPlayer->GetNetworkIDString()
-								);
-			return true;
-		}
-		else if ( StringHasPrefixCaseSensitive( eventName, "hostage_killed" ) )
-		{
-			UTIL_LogPrintf( "\"%s<%i><%s><%s>\" triggered \"Killed_A_Hostage\"\n", 
-								pPlayer->GetPlayerName(),
-								userid,
-								pPlayer->GetNetworkIDString(),
-								pPlayer->GetTeam()->GetName()
-								);
-			return true;
-		}
-		else if ( StringHasPrefixCaseSensitive( eventName, "hostage_rescued" ) )
-		{
-			UTIL_LogPrintf("\"%s<%i><%s><CT>\" triggered \"Rescued_A_Hostage\"\n",
-								pPlayer->GetPlayerName(),
-								userid,
-								pPlayer->GetNetworkIDString()
-								);
-			return true;
-		}
-		else if ( StringHasPrefixCaseSensitive( eventName, "bomb_planted" ) )
-		{
-			UTIL_LogPrintf("\"%s<%i><%s><TERRORIST>\" triggered \"Planted_The_Bomb\"\n", 
-								pPlayer->GetPlayerName(),
-								userid,
-								pPlayer->GetNetworkIDString()
-								);
-			return true;
-		}
-		else if ( StringHasPrefix( eventName, "bomb_planted" ) )
-		{
-			UTIL_LogPrintf("\"%s<%i><%s><TERRORIST>\" triggered \"Bomb_Begin_Plant\"\n", 
-				pPlayer->GetPlayerName(),
-				userid,
-				pPlayer->GetNetworkIDString()
-				);
-			return true;
-		}
-		else if ( StringHasPrefixCaseSensitive( eventName, "bomb_defused" ) )
-		{
-			UTIL_LogPrintf("\"%s<%i><%s><CT>\" triggered \"Defused_The_Bomb\"\n", 
-								pPlayer->GetPlayerName(),
-								userid,
-								pPlayer->GetNetworkIDString()
-								);
-			return true;
-		}
-
-		else if ( StringHasPrefixCaseSensitive( eventName, "bomb_dropped" ) )
-		{
-			UTIL_LogPrintf("\"%s<%i><%s><TERRORIST>\" triggered \"Dropped_The_Bomb\"\n", 
-								pPlayer->GetPlayerName(),
-								userid,
-								pPlayer->GetNetworkIDString()
-								);
-			return true;
-		}
-		else if ( StringHasPrefixCaseSensitive( eventName, "bomb_begindefuse" ) )
-		{
-			const bool haskit = (event->GetInt( "haskit" ) == 1);
-			UTIL_LogPrintf("\"%s<%i><%s><CT>\" triggered \"%s\"\n", 
-								pPlayer->GetPlayerName(),
-								userid,
-								pPlayer->GetNetworkIDString(),
-								haskit ? "Begin_Bomb_Defuse_With_Kit" : "Begin_Bomb_Defuse_Without_Kit"
-								);
-			return true;
-		}
-		else if ( StringHasPrefixCaseSensitive( eventName, "bomb_pickup" ) )
-		{
-			UTIL_LogPrintf("\"%s<%i><%s><TERRORIST>\" triggered \"Got_The_Bomb\"\n", 
-								pPlayer->GetPlayerName(),
-								userid,
-								pPlayer->GetNetworkIDString()
-								);
-			return true;
-		}	
-		else if ( StringHasPrefixCaseSensitive( eventName, "item_purchase" ) )
-		{
-			const char *weapon = event->GetString( "weapon" );
-
-			UTIL_LogPrintf( "\"%s<%i><%s><%s>\" purchased \"%s\"\n",  
-				pPlayer->GetPlayerName(),
-				userid,
-				pPlayer->GetNetworkIDString(),
-				pPlayer->GetTeam()->GetName(),
-				weapon
-				);
-
-			return true;
-		}	
-
-// unused events:
-//hostage_hurt
-//bomb_exploded
-
-		return false;
-	}
-
-};
 
 CCSEventLog g_CSEventLog;
 
@@ -2319,43 +1797,6 @@ ConVar sv_jump_impulse( side_registry(), "sv_jump_impulse", "301.993377", FCVAR_
 //			flDelta - 
 // Output : Vector
 //-----------------------------------------------------------------------------
-class CTraceFilterSkipTwoEntitiesAndCheckTeamMask : public CTraceFilterSkipTwoEntities
-{
-public:
-	CTraceFilterSkipTwoEntitiesAndCheckTeamMask( const IHandleEntity *passentity = nullptr, const IHandleEntity *passentity2 = nullptr, int collisionGroup = COLLISION_GROUP_NONE ) :
-		CTraceFilterSkipTwoEntities( passentity, passentity2, collisionGroup )
-	{
-	}
-
-	bool ShouldHitEntity( IHandleEntity *pHandleEntity, int contentsMask )
-	{
-		CBaseEntity *pEntity = EntityFromEntityHandle( pHandleEntity );
-		if ( !pEntity )
-			return false;
-
-		const CBaseEntity *pSelf = EntityFromEntityHandle( GetPassEntity() );
-		if ( !pSelf )
-			return false;
-
-		if ( GetCollisionGroup() == COLLISION_GROUP_PLAYER_MOVEMENT )
-		{
-			if ( pEntity->GetCollisionGroup() == COLLISION_GROUP_PROJECTILE && pSelf->GetTeamNumber() == pEntity->GetTeamNumber() )
-				return false;
-
-			unsigned int myTeamMask = ( pSelf->PhysicsSolidMaskForEntity() & ( CONTENTS_TEAM1 | CONTENTS_TEAM2 ) );
-			unsigned int otherTeamMask = ( pEntity->PhysicsSolidMaskForEntity() & ( CONTENTS_TEAM1 | CONTENTS_TEAM2 ) );
-		
-			// See if we have a team and we're on the same team.
-			// If we are on the same team, then don't collide.
-			if ( myTeamMask != 0x0 && myTeamMask == otherTeamMask  )
-			{
-				return false;
-			}
-		}
-
-		return CTraceFilterSkipTwoEntities::ShouldHitEntity( pHandleEntity, contentsMask );
-	}
-};
 
 // See shareddefs.h
 
@@ -2363,7 +1804,7 @@ public:
 static CTraceFilterSkipTwoEntitiesAndCheckTeamMask s_TraceFilter[8];
 static int s_nTraceFilterCount = 0;
 
-static ITraceFilter *LockTraceFilter( const CBaseHandle &hPlayer, int collisionGroup )
+static TraceFilterView LockTraceFilter( const CBaseHandle &hPlayer, int collisionGroup )
 {
 	// If this assertion triggers, you forgot to call UnlockTraceFilter
 	contract_assert( s_nTraceFilterCount < (int)std::size( s_TraceFilter ) );
@@ -2376,11 +1817,10 @@ static ITraceFilter *LockTraceFilter( const CBaseHandle &hPlayer, int collisionG
 	return pFilter;
 }
 
-static void UnlockTraceFilter( ITraceFilter *pFilter )
+static void UnlockTraceFilter()
 {
 	contract_assert( s_nTraceFilterCount > 0 );
 	--s_nTraceFilterCount;
-	contract_assert( &s_TraceFilter[s_nTraceFilterCount] == pFilter );
 }
 ConVar sv_ladder_dampen ( side_registry(), "sv_ladder_dampen", "0.2", FCVAR_REPLICATED, "Amount to dampen perpendicular movement on a ladder", true, 0.0f, true, 1.0f );
 ConVar sv_ladder_angle( side_registry(), "sv_ladder_angle", "-0.707", FCVAR_REPLICATED, "Cos of angle of incidence to ladder perpendicular for applying ladder_dampen", true, -1.0f, true, 1.0f );
@@ -2438,6 +1878,7 @@ static constexpr GameMovementServices s_MoveServices{
 	  &sv_maxspeed, &sv_maxvelocity, &sv_noclipaccelerate, &sv_noclipspeed, &sv_optimizedmovement,
 	  &sv_rollangle, &sv_rollspeed, &sv_specaccelerate, &sv_specnoclip, &sv_specspeed, &sv_stopspeed,
 	  &view_punch_decay, &developer },
+	MoveHelperSide::Server,
 };
 
 class CCSGameMovement : public CGameMovement
@@ -2449,49 +1890,49 @@ public:
 
 	CBasePlayer *BasePlayer() const { return static_cast<CBasePlayer *>( player ); }
 
-	virtual void ProcessMovement( CPlayerMoveCore *pPlayer, CMoveData *pMove );
-	virtual bool CanAccelerate();
-	virtual bool CheckJumpButton( void );
-	virtual void PreventBunnyJumping( void );
-	virtual void ReduceTimers( void );
-	virtual void WalkMove( void );
-	virtual void AirMove( void );
-	virtual bool LadderMove( void );
-	virtual void DecayAimPunchAngle( void );
-	virtual void CheckParameters( void );
+	void ProcessMovement( CPlayerMoveCore *pPlayer, CMoveData *pMove );
+	bool CanAccelerate();
+	bool CheckJumpButton( void );
+	void PreventBunnyJumping( void );
+	void ReduceTimers( void );
+	void WalkMove( void );
+	void AirMove( void );
+	bool LadderMove( void );
+	void DecayAimPunchAngle( void );
+	void CheckParameters( void );
 
 	// allow overridden versions to respond to jumping
-	virtual void	OnJump( float fImpulse );
-	virtual void	OnLand( float fVelocity );
+	void	OnJump( float fImpulse );
+	void	OnLand( float fVelocity );
 
 	// Ducking
-	virtual void Duck( void );
-	virtual void FinishUnDuck( void );
-	virtual void FinishDuck( void );
-	virtual bool CanUnduck();
+	void Duck( void );
+	void FinishUnDuck( void );
+	void FinishDuck( void );
+	bool CanUnduck();
 
-	virtual void Accelerate( Vector& wishdir, float wishspeed, float accel);
+	void Accelerate( Vector& wishdir, float wishspeed, float accel);
 
-	virtual bool OnLadder( trace_t &trace );
-	virtual float LadderDistance( void ) const
+	bool OnLadder( trace_t &trace );
+	float LadderDistance( void ) const
 	{
 		if ( BasePlayer()->GetMoveType() == MOVETYPE_LADDER )
 			return 10.0f;
 		return 2.0f;
 	}
 
-	virtual unsigned int LadderMask( void ) const
+	unsigned int LadderMask( void ) const
 	{
 		return MASK_PLAYERSOLID & ( ~CONTENTS_PLAYERCLIP );
 	}
 
-	virtual float ClimbSpeed( void ) const;
-	virtual float LadderLateralMultiplier( void ) const;
+	float ClimbSpeed( void ) const;
+	float LadderLateralMultiplier( void ) const;
 
-protected:
-	virtual void PlayerMove();
+public:
+	void PlayerMove();
 
-	virtual unsigned int PlayerSolidMask( bool brushOnly = false, CPlayerMoveCore *testPlayer = nullptr ) const;	///< returns the solid mask for the given player, so bots can have a more-restrictive set
+	unsigned int PlayerSolidMask( bool brushOnly = false, CPlayerMoveCore *testPlayer = nullptr ) const;	///< returns the solid mask for the given player, so bots can have a more-restrictive set
 
 public:
 	CCSPlayer *m_pCSPlayer;
@@ -2504,9 +1945,43 @@ private:
 
 // Expose our interface.
 static CCSGameMovement g_GameMovement;
-IGameMovement *g_pGameMovement = ( IGameMovement * )&g_GameMovement;
+static IGameMovement s_GameMovementHandle( MoveHelperSide::Server );
+IGameMovement *g_pGameMovement = &s_GameMovementHandle;
 
-static InterfaceReg s_Reg_CGameMovement_IGameMovement( side_registry(), []() -> void * { return static_cast<IGameMovement *>( &g_GameMovement ); }, INTERFACENAME_GAMEMOVEMENT );;
+
+extern "C++" {
+namespace ks_gmh_server {
+	void ProcessMovement( CPlayerMoveCore *pPlayer, CMoveData *pMove ) { g_GameMovement.ProcessMovement( pPlayer, pMove ); }
+	void Reset(  ) { g_GameMovement.Reset(  ); }
+	void StartTrackPredictionErrors( CPlayerMoveCore *pPlayer ) { g_GameMovement.StartTrackPredictionErrors( pPlayer ); }
+	void FinishTrackPredictionErrors( CPlayerMoveCore *pPlayer ) { g_GameMovement.FinishTrackPredictionErrors( pPlayer ); }
+	void UnblockPusher( CPlayerMoveCore *pPlayer, CEntityCore *pPusher ) { g_GameMovement.UnblockPusher( pPlayer, pPusher ); }
+	void SetupMovementBounds( CMoveData *pMove ) { g_GameMovement.SetupMovementBounds( pMove ); }
+}
+namespace ks_gm_server {
+	void Accelerate( CGameMovement &self, Vector& wishdir, float wishspeed, float accel ) { static_cast<CCSGameMovement &>( self ).Accelerate( wishdir, wishspeed, accel ); }
+	void AirMove( CGameMovement &self ) { static_cast<CCSGameMovement &>( self ).AirMove(  ); }
+	bool CanAccelerate( CGameMovement &self ) { return static_cast<CCSGameMovement &>( self ).CanAccelerate(  ); }
+	bool CanUnduck( CGameMovement &self ) { return static_cast<CCSGameMovement &>( self ).CanUnduck(  ); }
+	bool CheckJumpButton( CGameMovement &self ) { return static_cast<CCSGameMovement &>( self ).CheckJumpButton(  ); }
+	void CheckParameters( CGameMovement &self ) { static_cast<CCSGameMovement &>( self ).CheckParameters(  ); }
+	float ClimbSpeed( CGameMovement &self ) { return static_cast<CCSGameMovement &>( self ).ClimbSpeed(  ); }
+	void Duck( CGameMovement &self ) { static_cast<CCSGameMovement &>( self ).Duck(  ); }
+	void FinishDuck( CGameMovement &self ) { static_cast<CCSGameMovement &>( self ).FinishDuck(  ); }
+	void FinishUnDuck( CGameMovement &self ) { static_cast<CCSGameMovement &>( self ).FinishUnDuck(  ); }
+	float LadderDistance( CGameMovement &self ) { return static_cast<CCSGameMovement &>( self ).LadderDistance(  ); }
+	float LadderLateralMultiplier( CGameMovement &self ) { return static_cast<CCSGameMovement &>( self ).LadderLateralMultiplier(  ); }
+	unsigned int LadderMask( CGameMovement &self ) { return static_cast<CCSGameMovement &>( self ).LadderMask(  ); }
+	bool LadderMove( CGameMovement &self ) { return static_cast<CCSGameMovement &>( self ).LadderMove(  ); }
+	void OnJump( CGameMovement &self, float fImpulse ) { static_cast<CCSGameMovement &>( self ).OnJump( fImpulse ); }
+	bool OnLadder( CGameMovement &self, trace_t &trace ) { return static_cast<CCSGameMovement &>( self ).OnLadder( trace ); }
+	void OnLand( CGameMovement &self, float fVelocity ) { static_cast<CCSGameMovement &>( self ).OnLand( fVelocity ); }
+	void PlayerMove( CGameMovement &self ) { static_cast<CCSGameMovement &>( self ).PlayerMove(  ); }
+	unsigned int PlayerSolidMask( CGameMovement &self, bool brushOnly, CPlayerMoveCore *testPlayer ) { return static_cast<CCSGameMovement &>( self ).PlayerSolidMask( brushOnly, testPlayer ); }
+	void ReduceTimers( CGameMovement &self ) { static_cast<CCSGameMovement &>( self ).ReduceTimers(  ); }
+	void WalkMove( CGameMovement &self ) { static_cast<CCSGameMovement &>( self ).WalkMove(  ); }
+}
+}
 
 // ---------------------------------------------------------------------------------------- //
 // CCSGameMovement.
@@ -3517,7 +2992,7 @@ void CCSGameMovement::Duck( void )
 		if ( CanUnduck() )
 		{
 			// Always unduck at at least 1.5 to prevent advantageous semi-ducked positions
-			float duckSpeed = std::max<std::common_type_t<float, CNetworkVarBase<float, CBasePlayer::NetworkVar_m_flDuckSpeed>>>( 1.5f, BasePlayer()->m_flDuckSpeed );
+			float duckSpeed = std::max( 1.5f, BasePlayer()->m_flDuckSpeed.Get() );
 
 			// Reduce crouch/uncrouch speed significantly while defusing
 			if ( m_pCSPlayer->m_bIsDefusing )
@@ -3614,7 +3089,7 @@ void CCSGameMovement::Accelerate( Vector& wishdir, float wishspeed, float accel 
 	// if this convar is set, we ignore the passed in accel value (sv_acceleration) and accelerate based on the one below instead
 	float flZeroToMaxSpeedTime = SV_ACCELERATE_EXPONENT_TIME;
 
-	CWeaponCSBase *csWeapon = dynamic_cast< CWeaponCSBase * >( BasePlayer()->GetActiveWeapon() );
+	CWeaponCSBase *csWeapon = entity_cast<CWeaponCSBase>( BasePlayer()->GetActiveWeapon() );
 /*		flMaxScaleSpeed = mv->m_flMaxSpeed;*/
 	
 	bool bIsSlowSniperScoped = false;
@@ -3785,4 +3260,20 @@ void CCSGameMovement::Accelerate( Vector& wishdir, float wishspeed, float accel 
 			}
 		}
 	}
+}
+
+
+CCSEventLog::~CCSEventLog() = default;
+
+CCSEventLog::CCSEventLog()
+{
+	m_kind = GameSystemKindIds::kind_of< CCSEventLog >;
+}
+
+
+CTraceFilterSkipTwoEntitiesAndCheckTeamMask::~CTraceFilterSkipTwoEntitiesAndCheckTeamMask() = default;
+
+CTraceFilterSkipTwoEntitiesAndCheckTeamMask::CTraceFilterSkipTwoEntitiesAndCheckTeamMask( const IHandleEntity *passentity, const IHandleEntity *passentity2, int collisionGroup) :
+		CTraceFilterSkipTwoEntities( passentity, passentity2, collisionGroup )
+{
 }

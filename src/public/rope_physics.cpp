@@ -6,10 +6,10 @@ import ks.core.vprof;
 import ks.math.compressed_vector;
 import ks.math.vector;
 import ks.platform;
-import ks.simd;
 #include "rope_physics.h"
 
 CBaseRopePhysics::CBaseRopePhysics( CSimplePhysics::CNode *pNodes, int nNodes, CRopeSpring *pSprings, float *flSpringDistsSqr )
+	: CSimplePhysics::IHelper( this )
 {
 	m_pNodes = pNodes;
 	m_pSprings = pSprings;

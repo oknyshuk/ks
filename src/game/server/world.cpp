@@ -14,9 +14,6 @@ module;
 #include "studio.h"
 #include "vphysics_interface.h"
 #include "baseentity.h"
-#include "entity_dispatch.h"
-#include "entity_dispatch_list.h"
-#include "entity_kinds_dump.h"
 #include "reflect_datamap.h"
 #include "reflect_sendtable.h"
 #include "util.h"
@@ -30,25 +27,44 @@ import ks.math.mathlib;
 import ks.math.transform;
 import ks.math.vector;
 import ks.platform;
-import ks.simd;
 import ks.tier1.convar;
 import ks.tier1.icvar;
 import ks.tier1.interfaces;
 import ks.tier1.reflect_wirevar;
-import :fish;
-import :sharedvar;
-import :vscript;
-import :baseentity;
+import :shared_defs;
+import :game_system;
+import :entity_handle;
+import :entity_io;
+import :physics;
+import :animating;
+import :flex;
+import :combat_character;
+import :breakable;
+import :brush;
+import :env;
+import :effects;
+import :tempent;
+import :logic;
 import :player;
-import :nav_4;
-import :entity_dispatch;
-import :entity_kind;
-import :entity_2;
+import :gamerules;
+import :nav;
+import :entity;
+import :sharedvar;
+import :triggers;
+import :sound;
+import :vscript_glue;
+import :weapon_info;
+import :entity_list;
+import :props;
+import :reflect_fields;
+import :phys_objects;
 import ks.game.shareddefs;
 import :cstrike15.bot.bot;
-import :entityutil;
+import :functors;
 import ks.game.gamemovement;
 import ks.game.mapentities_shared;
+import :world_ents;
+import :entity_kinds;
 
 class CBaseCombatCharacter;
 class CBaseEntity;
@@ -76,28 +92,6 @@ static constexpr auto SF_GAME_EVENT_PROXY_AUTO_VISIBILITY = 1;
 // Allows level designers to generate certain game events 
 // from entity i/o.
 //=========================================================
-class CInfoGameEventProxy : public CPointEntity
-{
-private:
-	[[= ks::reflect::Key{ .name = "event_name" } ]] string_t	m_iszEventName;
-	[[= ks::reflect::Key{ .name = "range" } ]] float		m_flRange;
-	[[= ks::reflect::Key{ .name = "StartDisabled" } ]] bool		m_bDisabled;
-
-public:
-	DECLARE_CLASS( CInfoGameEventProxy, CPointEntity );
-
-	void Spawn_Impl();
-	int UpdateTransmitState_Impl();
-	[[= ks::reflect::Input{ .name = "GenerateGameEvent", .type = FIELD_VOID } ]] void InputGenerateGameEvent( inputdata_t &inputdata );
-
-	[[= ks::reflect::Input{ .name = "Enable", .type = FIELD_VOID } ]] void InputEnable( inputdata_t &inputdata ) { m_bDisabled = false; }
-	[[= ks::reflect::Input{ .name = "Disable", .type = FIELD_VOID } ]] void InputDisable( inputdata_t &inputdata ) { m_bDisabled = true; }
-
-	static bool GameEventProxyCallback( CBaseEntity *pProxy, CBasePlayer *pViewingPlayer );
-	static bool GameEventProxyEvaluator( CBaseEntity *pProxy, CBasePlayer *pViewingPlayer );
-
-	DECLARE_DATADESC();
-};
 
 //-----------------------------------------------------------------------------
 //-----------------------------------------------------------------------------
@@ -173,36 +167,6 @@ LINK_ENTITY_TO_CLASS( info_game_event_proxy, CInfoGameEventProxy );
 
 IMPLEMENT_REFLECT_DATAMAP( CInfoGameEventProxy )
 
-class CDecal : public CPointEntity
-{
-public:
-	DECLARE_CLASS( CDecal, CPointEntity );
-
-	void	Spawn_Impl( void );
-	using BaseClass::KeyValue_Impl;
-	bool	KeyValue_Impl( const char *szKeyName, const char *szValue );
-
-	// Need to apply static decals here to get them into the signon buffer for the server appropriately
-	void Activate_Impl();
-
-	void	TriggerDecal( CBaseEntity *pActivator, CBaseEntity *pCaller, USE_TYPE useType, float value );
-
-	// Input handlers.
-	[[= ks::reflect::Input{ .name = "Activate", .type = FIELD_VOID } ]] void	InputActivate( inputdata_t &inputdata );
-
-	CBaseEntity *GetDecalEntityAndPosition( Vector *pPosition, bool bStatic );
-
-	DECLARE_DATADESC();
-
-public:
-	int		m_nTexture;
-	[[= ks::reflect::Key{ .name = "LowPriority" } ]] bool	m_bLowPriority;
-	[[= ks::reflect::Key{ .name = "ApplyEntity" } ]] string_t m_entityName;
-
-private:
-
-	void	StaticDecal( void );
-};
 
 IMPLEMENT_REFLECT_DATAMAP( CDecal )
 
@@ -235,46 +199,6 @@ void CDecal::Activate_Impl()
 	}
 }
 
-class CTraceFilterValidForDecal : public CTraceFilterSimple
-{
-public:
-	CTraceFilterValidForDecal(const IHandleEntity *passentity, int collisionGroup )
-		:	CTraceFilterSimple( passentity, collisionGroup )
-	{
-	}
-
-	virtual bool ShouldHitEntity( IHandleEntity *pServerEntity, int contentsMask )
-	{
-		static const char *ppszIgnoredClasses[] = 
-		{
-			"weapon_*",
-			"item_*",
-			"prop_ragdoll",
-			"prop_dynamic",
-			"prop_dynamic_glow",
-			"prop_static",
-			"prop_physics",
-			"npc_bullseye",  // Tracker 15335
-		};
-
-		CBaseEntity *pEntity = EntityFromEntityHandle( pServerEntity );
-
-		// Tracker 15335:  Never impact decals against entities which are not rendering, either.
-		if ( pEntity->IsEffectActive( EF_NODRAW ) )
-			return false;
-
-		for ( int i = 0; i < std::size( ppszIgnoredClasses ); i++ )
-		{
-			if ( pEntity->ClassMatches( ppszIgnoredClasses[i] ) )
-				return false;
-		}
-
-		if ( modelinfo->GetModelType( pEntity->GetModel() ) != mod_brush )
-			return false;
-
-		return CTraceFilterSimple::ShouldHitEntity( pServerEntity, contentsMask );
-	}
-};
 
 CBaseEntity *CDecal::GetDecalEntityAndPosition( Vector *pPosition, bool bStatic )
 {
@@ -388,34 +312,6 @@ bool CDecal::KeyValue_Impl( const char *szKeyName, const char *szValue )
 //-----------------------------------------------------------------------------
 // Purpose: Projects a decal against a prop
 //-----------------------------------------------------------------------------
-class CProjectedDecal : public CPointEntity
-{
-public:
-	DECLARE_CLASS( CProjectedDecal, CPointEntity );
-
-	void	Spawn_Impl( void );
-	using BaseClass::KeyValue_Impl;
-	bool	KeyValue_Impl( const char *szKeyName, const char *szValue );
-
-	// Need to apply static decals here to get them into the signon buffer for the server appropriately
-	void Activate_Impl();
-
-	void	TriggerDecal( CBaseEntity *pActivator, CBaseEntity *pCaller, USE_TYPE useType, float value );
-
-	// Input handlers.
-	[[= ks::reflect::Input{ .name = "Activate", .type = FIELD_VOID } ]] void	InputActivate( inputdata_t &inputdata );
-
-	DECLARE_DATADESC();
-
-public:
-	int		m_nTexture;
-	[[= ks::reflect::Key{ .name = "Distance" } ]] float	m_flDistance;
-
-private:
-	void	ProjectDecal( CRecipientFilter& filter );
-
-	void	StaticDecal( void );
-};
 
 IMPLEMENT_REFLECT_DATAMAP( CProjectedDecal )
 
@@ -587,8 +483,7 @@ CWorld::~CWorld()
 	if ( g_pGameRules )
 	{
 		g_pGameRules->LevelShutdown();
-		delete g_pGameRules;
-		g_pGameRules = nullptr;
+		DestroyGameRules();
 	}
 	g_WorldEntity = nullptr;
 }
@@ -704,10 +599,7 @@ void CWorld::Precache_Impl( void )
 
 	// Set up game rules
 	contract_assert( !g_pGameRules );
-	if (g_pGameRules)
-	{
-		delete g_pGameRules;
-	}
+	DestroyGameRules();
 
 	InstallGameRules();
 	contract_assert( g_pGameRules );
@@ -860,4 +752,15 @@ int CWorld::GetTimeOfDay() const
 void CWorld::SetTimeOfDay( int iTimeOfDay )
 {
 	m_iTimeOfDay = iTimeOfDay;
+}
+
+
+CInfoGameEventProxy::~CInfoGameEventProxy() = default;
+CDecal::~CDecal() = default;
+CProjectedDecal::~CProjectedDecal() = default;
+
+CTraceFilterValidForDecal::~CTraceFilterValidForDecal() = default;
+
+CTraceFilterValidForDecal::CTraceFilterValidForDecal(const IHandleEntity *passentity, int collisionGroup) :	CTraceFilterSimple( passentity, collisionGroup )
+{
 }

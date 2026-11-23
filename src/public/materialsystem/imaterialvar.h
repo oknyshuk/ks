@@ -9,9 +9,12 @@ import ks.math.mathlib;
 import ks.math.vector4d;
 import ks.math.vmatrix;
 import ks.platform;
-import ks.simd;
+import ks.tier1.fixed_pool;
 class IMaterial;
 class ITexture;
+class IMaterial;
+class ITexture;
+struct MaterialVarMatrix_t;
 
 template <typename T1, typename T2, typename T3, typename T4> [[gnu::always_inline]] inline constexpr auto MAKE_MATERIALVAR_FOURCC( T1 ch0, T2 ch1, T3 ch2, T4 ch3 ) { return ((unsigned long)(ch0) | ((unsigned long)(ch1) << 8) |    		((unsigned long)(ch2) << 16) | ((unsigned long)(ch3) << 24 )); }
 
@@ -38,7 +41,7 @@ enum MaterialVarType_t
 typedef unsigned short MaterialVarSym_t;
 inline constexpr MaterialVarSym_t INVALID_MATERIAL_VAR_SYMBOL = (MaterialVarSym_t)~0;
 
-class IMaterialVar
+class IMaterialVar : public ks::pooled< IMaterialVar >
 {
 public:
 	typedef unsigned long FourCC;
@@ -119,6 +122,31 @@ public:
 
 	//set just 1 component
 	void			SetVecComponentValue( float fVal, int nComponent );
+
+	void			SetVecValueInternal( const Vector4D &vec, int nComps );
+
+	void Init( void )
+	{
+		m_nNumVectorComps = 4;
+		m_VecVal.Init();
+		m_pStringVal = nullptr;
+		m_intVal = 0;
+		m_nTempIndex = 0xFF;
+		m_bFakeMaterialVar = false;
+		m_Type = MATERIAL_VAR_TYPE_INT;
+	}
+
+	// stuff that is only visible inside of the material system
+	IMaterialVar();
+	IMaterialVar( IMaterial* pMaterial, const char *key, VMatrix const& matrix );
+	IMaterialVar( IMaterial* pMaterial, const char *key, const char *val );
+	IMaterialVar( IMaterial* pMaterial, const char *key, float* pVal, int numcomps );
+	IMaterialVar( IMaterial* pMaterial, const char *key, float val );
+	IMaterialVar( IMaterial* pMaterial, const char *key, int val );
+	IMaterialVar( IMaterial* pMaterial, const char *key );
+	~IMaterialVar();
+	IMaterialVar( const IMaterialVar & ) = delete;
+	IMaterialVar &operator=( const IMaterialVar & ) = delete;
 
 protected:
 	int				GetIntValueInternal( void ) const;
@@ -233,4 +261,37 @@ private:
 	}
 
 	friend void EnableThreadedMaterialVarAccess( bool bEnable, IMaterialVar **ppParams, int nVarCount );
+
+	static ks::fixed_pool s_Allocator;
+	friend class ks::pooled< IMaterialVar >;
+
+	// Cleans up material var data
+	void CleanUpData();
+
+	// NOTE: Dummy vars have no backlink so we have to check the pointer here
+	void VarChanged();
+
+	// class data
+	static char s_CharBuf[];
+	static ITexture *m_dummyTexture;
+
+	// Owning material....
+	IMaterial* m_pMaterial;
+
+	// Only using one of these at a time...
+	struct FourCC_t
+	{
+		FourCC	m_FourCC;
+		void	*m_pFourCCData;
+	};
+
+	FourCC_t *AllocFourCC();
+
+	union
+	{
+		IMaterial* m_pMaterialValue;
+		ITexture *m_pTexture;
+		MaterialVarMatrix_t* m_pMatrix;
+		FourCC_t *m_pFourCC;
+	};
 };

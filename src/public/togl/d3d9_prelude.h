@@ -18,6 +18,5 @@ import std.compat;
 
 #include <d3d9.h>
 import ks.platform;
-import ks.simd;
 
 #pragma pop_macro("ARRAYSIZE")

@@ -10,16 +10,23 @@ file(GLOB _dxvk_dir   "${CMAKE_CURRENT_SOURCE_DIR}/dxvk-*")
 file(GLOB _celt_src "${_celt_dir}/libcelt/*.c")
 list(FILTER _celt_src EXCLUDE REGEX "static_modes_")
 add_library(celt STATIC ${_celt_src})
-target_link_libraries(celt PRIVATE ks_common)
+target_link_libraries(celt PRIVATE ks_common_base)
 target_include_directories(celt PUBLIC "${_celt_dir}/libcelt")
 target_compile_definitions(celt PRIVATE USE_ALLOCA FLOAT_APPROX CUSTOM_MODES)
 
 file(GLOB _mojo_src "${_mojoal_dir}/*.c")
 add_library(mojoAL STATIC ${_mojo_src})
-target_link_libraries(mojoAL PRIVATE ks_common)
+target_link_libraries(mojoAL PRIVATE ks_common_base)
 target_include_directories(mojoAL PRIVATE "${_mojoal_dir}/AL")
 target_include_directories(mojoAL PUBLIC "${_mojoal_dir}")
 target_compile_definitions(mojoAL PRIVATE AL_LIBTYPE_STATIC)
+
+file(GLOB _squirrel_src
+    "${CMAKE_CURRENT_SOURCE_DIR}/squirrel-3.2/squirrel/*.cpp"
+    "${CMAKE_CURRENT_SOURCE_DIR}/squirrel-3.2/sqstdlib/*.cpp")
+add_library(squirrel STATIC ${_squirrel_src})
+target_link_libraries(squirrel PRIVATE ks_common_base)
+target_include_directories(squirrel PUBLIC "${CMAKE_CURRENT_SOURCE_DIR}/squirrel-3.2/include")
 
 find_program(GLSLANG NAMES glslang glslangValidator REQUIRED)
 
@@ -59,7 +66,7 @@ endforeach()
 set(VCS_TAG "v3.0.1")
 set(BUILD_TARGET "x86_64")
 set(BUILD_COMPILER "gcc")
-set(BUILD_COMPILER_VERSION "16.2.0")
+set(BUILD_COMPILER_VERSION "17.0.0")
 configure_file("${_dxvk_dir}/version.h.in"   "${KS_DXVK_GENERATED}/version.h"   @ONLY)
 configure_file("${_dxvk_dir}/buildenv.h.in"  "${KS_DXVK_GENERATED}/buildenv.h"  @ONLY)
 
@@ -72,18 +79,22 @@ target_include_directories(dxvk_headers INTERFACE
     "${_dxvk_dir}/include/native/windows"
     "${_dxvk_dir}/include/native/directx")
 
+set(_patched "${CMAKE_BINARY_DIR}/patched")
+file(MAKE_DIRECTORY "${_patched}")
+
 file(GLOB _jolt_dir "${CMAKE_CURRENT_SOURCE_DIR}/JoltPhysics-*")
+file(READ "${_jolt_dir}/Jolt/Core/Core.h" _jc)
+string(REPLACE [==[__asm volatile ("int $0x3")]==] [==[__asm volatile ("int3")]==] _jc "${_jc}")
+file(WRITE "${_patched}/jolt/Jolt/Core/Core.h" "${_jc}")
 file(GLOB_RECURSE _jolt_src CONFIGURE_DEPENDS "${_jolt_dir}/Jolt/*.cpp")
 list(FILTER _jolt_src EXCLUDE REGEX "/Jolt/(Compute|Shaders)/")
 add_library(joltphysics STATIC ${_jolt_src})
-target_include_directories(joltphysics PUBLIC "${_jolt_dir}")
-target_link_libraries(joltphysics PRIVATE ks_common)
+target_include_directories(joltphysics BEFORE PUBLIC "${_patched}/jolt" "${_jolt_dir}")
+target_link_libraries(joltphysics PRIVATE ks_common_base)
 target_compile_definitions(joltphysics PUBLIC JPH_DEBUG_RENDERER)
 set_target_properties(joltphysics PROPERTIES UNITY_BUILD ON UNITY_BUILD_BATCH_SIZE 30)
 
 file(GLOB _rmlui_dir "${CMAKE_CURRENT_SOURCE_DIR}/RmlUi-*")
-set(_patched "${CMAKE_BINARY_DIR}/patched")
-file(MAKE_DIRECTORY "${_patched}")
 
 set(_dxvk_native "${_patched}/dxvk-native")
 file(COPY "${_dxvk_dir}/include/native/windows" "${_dxvk_dir}/include/native/directx"
@@ -126,7 +137,7 @@ list(APPEND _rmlcore "${_patched}/WidgetTextInput.cpp")
 add_library(RmlCore STATIC ${_rmlcore})
 target_include_directories(RmlCore PRIVATE
     "${_rmlui_dir}/Include" "${_rmlui_dir}/Source/Core/Elements")
-target_link_libraries(RmlCore PRIVATE ks_common PkgConfig::FREETYPE)
+target_link_libraries(RmlCore PRIVATE ks_common_base PkgConfig::FREETYPE)
 target_compile_definitions(RmlCore PRIVATE RMLUI_FONT_ENGINE_FREETYPE PUBLIC RMLUI_STATIC_LIB)
 
 file(GLOB_RECURSE _rmldbg CONFIGURE_DEPENDS "${_rmlui_dir}/Source/Debugger/*.cpp")
@@ -136,6 +147,12 @@ target_link_libraries(RmlDebugger PRIVATE RmlCore)
 
 add_library(rmlui INTERFACE)
 target_include_directories(rmlui INTERFACE "${_rmlui_dir}/Include")
+
+set(_dxvk_inc
+    "${_dxvk_dir}/include" "${_dxvk_dir}/include/native"
+    "${_dxvk_dir}/include/native/windows" "${_dxvk_dir}/include/native/directx"
+    "${_dxvk_dir}/include/vulkan/include" "${_dxvk_dir}/include/spirv/include")
+set(_dxvk_def DXVK_NATIVE DXVK_WSI_SDL3 DXVK_PLATFORM_LINUX)
 
 file(GLOB_RECURSE _dxvk_util CONFIGURE_DEPENDS
     "${_dxvk_dir}/src/util/*.cpp" "${_dxvk_dir}/src/util/*.c")
@@ -149,19 +166,10 @@ file(WRITE "${_patched}/com_guid.cpp" "${_cg}")
 list(FILTER _dxvk_util EXCLUDE REGEX "com/com_guid[.]cpp$")
 list(APPEND _dxvk_util "${_patched}/com_guid.cpp")
 add_library(dxvk_util STATIC ${_dxvk_util})
-target_compile_options(dxvk_util PRIVATE -std=c++17 -fno-reflection)
+target_compile_options(dxvk_util PRIVATE -std=c++17 -fno-reflection -frtti)
 target_include_directories(dxvk_util PRIVATE
-    "${_dxvk_dir}/src/util" "${_dxvk_dir}/src/util/com"
-    "${_dxvk_dir}/include" "${_dxvk_dir}/include/native"
-    "${_dxvk_dir}/include/native/windows" "${_dxvk_dir}/include/native/directx"
-    "${_dxvk_dir}/include/vulkan/include" "${_dxvk_dir}/include/spirv/include")
-target_compile_definitions(dxvk_util PRIVATE DXVK_NATIVE DXVK_WSI_SDL3 DXVK_PLATFORM_LINUX)
-
-set(_dxvk_inc
-    "${_dxvk_dir}/include" "${_dxvk_dir}/include/native"
-    "${_dxvk_dir}/include/native/windows" "${_dxvk_dir}/include/native/directx"
-    "${_dxvk_dir}/include/vulkan/include" "${_dxvk_dir}/include/spirv/include")
-set(_dxvk_def DXVK_NATIVE DXVK_WSI_SDL3 DXVK_PLATFORM_LINUX)
+    "${_dxvk_dir}/src/util" "${_dxvk_dir}/src/util/com" ${_dxvk_inc})
+target_compile_definitions(dxvk_util PRIVATE ${_dxvk_def})
 
 function(dxvk_lib name src)
     cmake_parse_arguments(A "" "" "INC;USE;EXCL;OPT" ${ARGN})
@@ -170,7 +178,7 @@ function(dxvk_lib name src)
         list(FILTER _src EXCLUDE REGEX "${e}")
     endforeach()
     add_library(${name} STATIC ${_src})
-    target_compile_options(${name} PRIVATE -std=c++17 -fno-reflection ${A_OPT})
+    target_compile_options(${name} PRIVATE -std=c++17 -fno-reflection -frtti ${A_OPT})
     target_include_directories(${name} PRIVATE ${_dxvk_inc} ${A_INC})
     target_compile_definitions(${name} PRIVATE ${_dxvk_def})
     if(A_USE)
@@ -188,7 +196,7 @@ target_include_directories(display-info PRIVATE "${_dxvk_dir}/subprojects/libdis
 file(GLOB_RECURSE _db_src CONFIGURE_DEPENDS
     "${_dxvk_dir}/subprojects/dxbc-spirv/*.cpp" "${_dxvk_dir}/subprojects/dxbc-spirv/*.c")
 add_library(dxbc_spv STATIC ${_db_src})
-target_compile_options(dxbc_spv PRIVATE -std=c++17 -fno-reflection -fno-exceptions)
+target_compile_options(dxbc_spv PRIVATE -std=c++17 -fno-reflection -fno-exceptions -frtti)
 target_compile_definitions(dxbc_spv PRIVATE ${_dxvk_def}
     DXBC_SPV_ENABLE_SM3 DXBC_SPV_ENABLE_SM5 DXBC_SPV_ENABLE_SPIRV)
 target_include_directories(dxbc_spv PRIVATE "${_dxvk_dir}/subprojects/dxbc-spirv" ${_dxvk_inc})

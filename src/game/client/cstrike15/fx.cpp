@@ -3,9 +3,6 @@
 // Copyright (c) Valve Corporation
 
 module;
-#include <stdlib.h>
-#include <time.h>
-#include <math.h>
 #include "tier2/resourceprecacher.h"
 #include "../te_effect_dispatch.h"
 #include "edict.h"
@@ -27,15 +24,20 @@ module;
 #include "materialsystem/imesh.h"
 #include "declare_class.h"
 module ks.client;
+import :gamesystem_kinds;
+import :tempent_kinds;
+import :cstrike15.fx;
 
+
+import :entity_kinds;
 import std;
+import std.compat;
 import ks.core.basetypes;
 import ks.core.types;
 import ks.math.compressed_vector;
 import ks.math.mathlib;
 import ks.math.vector;
 import ks.platform;
-import ks.simd;
 import ks.tier1.convar;
 import ks.tier1.cvar;
 import ks.tier1.exprevaluator;
@@ -46,19 +48,38 @@ import ks.tier1.interfaces;
 import ks.tier1.intrusive_ptr;
 import ks.tier1.reflect_wirevar;
 import ks.tier1.registry;
-import :props;
-import :baseanimatedtextureproxy;
-import :iinput;
-import :sharedvar;
-import :util;
-import :cstrike15.cs_player;
-import :particlemgr;
+import :animating;
+import :brush;
+import :clientmode;
+import :combat_character;
+import :core_types;
+import :cstrike15.gamerules;
+import :cstrike15.hud;
+import :cstrike15.player;
+import :cstrike15.stats;
+import :cstrike15.weapons;
+import :effects;
+import :entity;
+import :entity_core;
+import :entity_handle;
+import :entity_list;
+import :env_lighting;
+import :flex;
+import :game_system;
+import :gamerules;
+import :hud_core;
+import :particles;
+import :player;
+import :reflect_fields;
+import :render;
+import :shared_defs;
+import :vscript_glue;
+import :weapon_info;
 import :precache;
-import :baseentity;
+import ks.game.entity_cast;
 import ks.game.shareddefs;
 import :cstrike15.cs_player_shared;
 import ks.game.gamemovement;
-import :noopanimcontroller;
 import ks.core.color;
 import ks.core.random;
 import :achievements_and_stats_interface;
@@ -68,7 +89,6 @@ import ks.core.platform;
 import ks.game.iplayeranimstate;
 import ks.game.rumble_shared;
 import ks.tier1.strtools;
-import :cstrike15.cs_shareddefs;
 import :econ.econ_item_schema_minimal;
 import :cstrike15.Effects.clientinferno;
 import ks.game.ai_activity;
@@ -82,7 +102,7 @@ using namespace ::ks::reflect;
 
 // Purpose: A blood spray effect to expose successful hits.
 
-PRECACHE_REGISTER_BEGIN( GLOBAL, PrecacheEffectCSBloodSpray )
+PRECACHE_REGISTER_BEGIN( CLIENTGLOBAL, PrecacheEffectCSBloodSpray )
 PRECACHE( PARTICLE_SYSTEM, "blood_impact_basic" )
 PRECACHE( PARTICLE_SYSTEM, "blood_impact_heavy" )
 PRECACHE( PARTICLE_SYSTEM, "blood_impact_medium" )
@@ -463,42 +483,19 @@ Color *(rgbaHolidayLightColors[]) = { &g_rgbaHolidayRed,
 Color *( rgbaHalloweenLightColors[] ) = { &g_rgbaHalloweenOrange,
 										&g_rgbaHalloweenPurple };
 
-struct HolidayLightData_t
-{
-	Vector vOrigin;
-	int nID;
-	int nSubID;
-	float fScale;
-};
 
 void CreateHolidayLight( const HolidayLightData_t &holidayLight );
 
-class CHolidayLightManager : public CAutoGameSystemPerFrame
-{
-public:
-	explicit CHolidayLightManager( char const *name );
-
-	// Methods of IGameSystem
-	virtual void Update( float frametime );
-
-	virtual void LevelInitPostEntity( void );
-	virtual void LevelShutdownPreEntity();
-
-	void AddHolidayLight( const CEffectData &data );
-
-private:
-
-	std::vector< HolidayLightData_t > m_PendingLightData;
-};
 
 CHolidayLightManager g_CHolidayLightManager( "CHolidayLightManager" );
 
 CHolidayLightManager::CHolidayLightManager( char const *name ) : CAutoGameSystemPerFrame( name )
 {
+	m_kind = GameSystemKindIds::kind_of< CHolidayLightManager >;
 }
 
 // Methods of IGameSystem
-void CHolidayLightManager::Update( float frametime )
+void CHolidayLightManager::Update_Impl( float frametime )
 {
 	for ( int i = 0; i < std::ssize( m_PendingLightData ); ++i )
 	{
@@ -508,12 +505,12 @@ void CHolidayLightManager::Update( float frametime )
 	m_PendingLightData.clear();
 }
 
-void CHolidayLightManager::LevelInitPostEntity( void )
+void CHolidayLightManager::LevelInitPostEntity_Impl( void )
 {
 	m_PendingLightData.clear();
 }
 
-void CHolidayLightManager::LevelShutdownPreEntity()
+void CHolidayLightManager::LevelShutdownPreEntity_Impl()
 {
 	m_PendingLightData.clear();
 }
@@ -771,7 +768,7 @@ class SimpleParticle;
 using namespace ::ks::reflect;
 
 // Precache our effects
-PRECACHE_REGISTER_BEGIN( GLOBAL, PrecacheEffect_CS_MuzzleFlash )
+PRECACHE_REGISTER_BEGIN( CLIENTGLOBAL, PrecacheEffect_CS_MuzzleFlash )
 	PRECACHE( MATERIAL, "effects/muzzleflashX" )	//.vmt
 	PRECACHE( MATERIAL, "sprites/muzzleflash4" )	//.vmt
 PRECACHE_REGISTER_END()
@@ -989,7 +986,7 @@ ConVar snd_max_pitch_shift_inaccuracy(side_registry(), "snd_max_pitch_shift_inac
 
 			if ( vEndPos.DistToSqr( pSound->m_vPos ) < 300*300 )
 			{
-				if ( V_stricmp( pSound->m_SoundName, pSoundName ) == 0 )
+				if ( V_stricmp( STRING( pSound->m_SoundName ), pSoundName ) == 0 )
 					return;
 			}
 		}
@@ -999,7 +996,7 @@ ConVar snd_max_pitch_shift_inaccuracy(side_registry(), "snd_max_pitch_shift_inac
 		CBaseEntity::EmitSound( filter, 0, pSoundName, &vEndPos );
 
 		i = std::ssize( g_GroupedSounds ); g_GroupedSounds.emplace_back();
-		g_GroupedSounds[i].m_SoundName = pSoundName;
+		g_GroupedSounds[i].m_SoundName = MAKE_STRING( pSoundName );
 		g_GroupedSounds[i].m_vPos = vEndPos;
 	}
 
@@ -1347,13 +1344,13 @@ DECLARE_CLIENT_EFFECT( EjectBrass_338Mag,	CStrike_FX_EjectBrass_338Mag_Callback 
 using namespace ::ks::reflect;
 
 //---------------------------------------------------------
-const char *CInferno::GetParticleEffectName()
+const char *CInferno::GetParticleEffectName_Impl()
 {
 	return "molotov_groundfire";
 }
 
 //---------------------------------------------------------
-const char *CFireCrackerBlast::GetParticleEffectName()
+const char *CFireCrackerBlast::GetParticleEffectName_Impl()
 {
 	return "firework_crate_ground_effect";
 }
@@ -1373,7 +1370,7 @@ IMPLEMENT_REFLECT_TABLE( CItem_Healthshot, DT_Item_Healthshot );
 IMPLEMENT_REFLECT_PREDMAP( CItem_Healthshot );
 
 LINK_ENTITY_TO_CLASS_ALIASED( weapon_healthshot, Item_Healthshot );
-PRECACHE_WEAPON_REGISTER( weapon_healthshot );
+PRECACHE_REGISTER( CLIENTGLOBAL, weapon_healthshot );
 
 // #ifndef CLIENT_DLL
 // BEGIN_DATADESC( CItem_Healthshot )
@@ -1382,7 +1379,7 @@ PRECACHE_WEAPON_REGISTER( weapon_healthshot );
 
 ConVar healthshot_health( side_registry(), "healthshot_health", "50", FCVAR_CHEAT | FCVAR_REPLICATED );
 
-void CItem_Healthshot::WeaponIdle()
+void CItem_Healthshot::WeaponIdle_Impl()
 {
 	if (m_flTimeWeaponIdle > gpGlobals->curtime)
 		return;
@@ -1392,14 +1389,14 @@ void CItem_Healthshot::WeaponIdle()
 	SetWeaponIdleTime( gpGlobals->curtime + 20 );
 }
 
-void CItem_Healthshot::Precache( void )
+void CItem_Healthshot::Precache_Impl( void )
 {
 	//PrecacheScriptSound( "Healthshot.Shot" );
 
-	BaseClass::Precache();
+	BaseClass::Precache_Impl();
 }
 
-bool CItem_Healthshot::CanPrimaryAttack( void )
+bool CItem_Healthshot::CanPrimaryAttack_Impl( void )
 {
 	CCSPlayer *pPlayer = ToCSPlayer( GetPlayerOwner() );
 	if ( pPlayer == nullptr )
@@ -1408,7 +1405,7 @@ bool CItem_Healthshot::CanPrimaryAttack( void )
 	return CanUseOnSelf( pPlayer );
 }
 
-bool CItem_Healthshot::CanUseOnSelf( CCSPlayer *pPlayer )	
+bool CItem_Healthshot::CanUseOnSelf_Impl( CCSPlayer *pPlayer )	
 { 
 	if ( !pPlayer )
 		return false;
@@ -1426,13 +1423,13 @@ void CItem_Healthshot::DropHealthshot( void )
 }
 
 //--------------------------------------------------------------------------------------------------------
-void CItem_Healthshot::OnStartUse( CCSPlayer *pPlayer )
+void CItem_Healthshot::OnStartUse_Impl( CCSPlayer *pPlayer )
 {
 	SetWeaponIdleTime( gpGlobals->curtime + 20 ); // don't fidget for a bit
-	BaseClass::OnStartUse( pPlayer );
+	BaseClass::OnStartUse_Impl( pPlayer );
 }
 
-float CItem_Healthshot::GetUseTimerDuration( void )
+float CItem_Healthshot::GetUseTimerDuration_Impl( void )
 {
 	return HEALTHSHOT_INJECT_TIME;
 }
@@ -1446,7 +1443,7 @@ ConVar molotov_throw_detonate_time( side_registry(), "molotov_throw_detonate_tim
 IMPLEMENT_REFLECT_CLIENTCLASS( CMolotovProjectile, DT_MolotovProjectile, CMolotovProjectile )
 
 //--------------------------------------------------------------------------------------------------------
-void CMolotovProjectile::OnNewParticleEffect( const char *pszParticleName, CNewParticleEffect *pNewParticleEffect )
+void CMolotovProjectile::OnNewParticleEffect_Impl( const char *pszParticleName, CNewParticleEffect *pNewParticleEffect )
 {
 	if ( FStrEq( pszParticleName, "weapon_molotov_thrown" ) || FStrEq( pszParticleName, "incgrenade_thrown_trail" ) )
 	{
@@ -1455,7 +1452,7 @@ void CMolotovProjectile::OnNewParticleEffect( const char *pszParticleName, CNewP
 }
 
 //--------------------------------------------------------------------------------------------------------
-void CMolotovProjectile::OnParticleEffectDeleted( CNewParticleEffect *pParticleEffect )
+void CMolotovProjectile::OnParticleEffectDeleted_Impl( CNewParticleEffect *pParticleEffect )
 {
 	if ( m_molotovParticleEffect == pParticleEffect )
 	{
@@ -1464,7 +1461,7 @@ void CMolotovProjectile::OnParticleEffectDeleted( CNewParticleEffect *pParticleE
 }
 
 //--------------------------------------------------------------------------------------------------------
-bool CMolotovProjectile::Simulate( void )
+bool CMolotovProjectile::Simulate_Impl( void )
 {
 	if ( !m_molotovParticleEffect.IsValid() )
 	{
@@ -1480,7 +1477,7 @@ bool CMolotovProjectile::Simulate( void )
 		m_molotovParticleEffect->SetNeedsBBoxUpdate( true );
 	}
 
-	BaseClass::Simulate();
+	BaseClass::Simulate_Impl();
 	return true;
 }
 
@@ -1497,7 +1494,7 @@ extern ConVar spec_show_xray;
 
 IMPLEMENT_REFLECT_CLIENTCLASS( CPlantedC4, DT_PlantedC4, CPlantedC4 )
 
-// PRECACHE_REGISTER_BEGIN( GLOBAL, CPlantedC4 )
+// PRECACHE_REGISTER_BEGIN( CLIENTGLOBAL, CPlantedC4 )
 // PRECACHE( PARTICLE_SYSTEM, "bomb_explosion_huge" )
 // PRECACHE_REGISTER_END()
 
@@ -1518,14 +1515,14 @@ CPlantedC4::CPlantedC4() :
 	m_hLocalDefusingPlayerHandle = nullptr;
 }
 
-CPlantedC4::~CPlantedC4()
+CPlantedC4::~CPlantedC4() noexcept
 {
 	ks::erase_first( g_PlantedC4s, this );
 }
 
-void CPlantedC4::SetDormant( bool bDormant )
+void CPlantedC4::SetDormant_Impl( bool bDormant )
 {
-	BaseClass::SetDormant( bDormant );
+	BaseClass::SetDormant_Impl( bDormant );
 	
 	// Remove us from the list of planted C4s.
 	if ( bDormant )
@@ -1540,15 +1537,15 @@ void CPlantedC4::SetDormant( bool bDormant )
 	}
 }
 
-void CPlantedC4::UpdateOnRemove( void )
+void CPlantedC4::UpdateOnRemove_Impl( void )
 {
 	DestroyDefuserRopes();
-	BaseClass::UpdateOnRemove();
+	BaseClass::UpdateOnRemove_Impl();
 }
 
-void CPlantedC4::Spawn( void )
+void CPlantedC4::Spawn_Impl( void )
 {
-	BaseClass::Spawn();
+	BaseClass::Spawn_Impl();
 
 	AddFlag( FL_OBJECT );
 
@@ -1591,7 +1588,7 @@ bool CPlantedC4::CreateDefuserRopes( void )
 
 	if ( !m_hDefuserMultimeter )
 	{
-		CBaseAnimating *pMultimeter = new CBaseAnimating;
+		CBaseAnimating *pMultimeter = NewEntity< CBaseAnimating >(  );
 		if ( pMultimeter->InitializeAsClientEntity( "models/weapons/w_eq_multimeter.mdl", false ) )
 		{
 			pMultimeter->AddSolidFlags( FSOLID_NOT_SOLID );
@@ -1663,9 +1660,9 @@ bool CPlantedC4::CreateDefuserRopes( void )
 	return true;
 }
 
-void CPlantedC4::ClientThink( void )
+void CPlantedC4::ClientThink_Impl( void )
 {
-	BaseClass::ClientThink();
+	BaseClass::ClientThink_Impl();
 
 	CCSPlayer *pDefusingPlayer = m_hBombDefuser->Get();
 
@@ -1847,7 +1844,7 @@ void Pickup_ForcePlayerToDropThisObject( CBaseEntity *pTarget )
 
 void Pickup_OnPhysGunDrop( CBaseEntity *pDroppedObject, CBasePlayer *pPlayer, PhysGunDrop_t Reason )
 {
-	IPlayerPickupVPhysics *pPickup = dynamic_cast<IPlayerPickupVPhysics *>(pDroppedObject);
+	IPlayerPickupVPhysics *pPickup = mixin_cast<IPlayerPickupVPhysics>(pDroppedObject);
 	if ( pPickup )
 	{
 		pPickup->OnPhysGunDrop( pPlayer, Reason );
@@ -1856,7 +1853,7 @@ void Pickup_OnPhysGunDrop( CBaseEntity *pDroppedObject, CBasePlayer *pPlayer, Ph
 
 void Pickup_OnPhysGunPickup( CBaseEntity *pPickedUpObject, CBasePlayer *pPlayer, PhysGunPickup_t reason )
 {
-	IPlayerPickupVPhysics *pPickup = dynamic_cast<IPlayerPickupVPhysics *>(pPickedUpObject);
+	IPlayerPickupVPhysics *pPickup = mixin_cast<IPlayerPickupVPhysics>(pPickedUpObject);
 	if ( pPickup )
 	{
 		pPickup->OnPhysGunPickup( pPlayer, reason );
@@ -1876,7 +1873,7 @@ void Pickup_OnPhysGunPickup( CBaseEntity *pPickedUpObject, CBasePlayer *pPlayer,
 
 bool Pickup_OnAttemptPhysGunPickup( CBaseEntity *pPickedUpObject, CBasePlayer *pPlayer, PhysGunPickup_t reason )
 {
-	IPlayerPickupVPhysics *pPickup = dynamic_cast<IPlayerPickupVPhysics *>(pPickedUpObject);
+	IPlayerPickupVPhysics *pPickup = mixin_cast<IPlayerPickupVPhysics>(pPickedUpObject);
 	if ( pPickup )
 	{
 		return pPickup->OnAttemptPhysGunPickup( pPlayer, reason );
@@ -1886,7 +1883,7 @@ bool Pickup_OnAttemptPhysGunPickup( CBaseEntity *pPickedUpObject, CBasePlayer *p
 
 CBaseEntity	*Pickup_OnFailedPhysGunPickup( CBaseEntity *pPickedUpObject, Vector vPhysgunPos )
 {
-	IPlayerPickupVPhysics *pPickup = dynamic_cast<IPlayerPickupVPhysics *>(pPickedUpObject);
+	IPlayerPickupVPhysics *pPickup = mixin_cast<IPlayerPickupVPhysics>(pPickedUpObject);
 	if ( pPickup )
 	{
 		return pPickup->OnFailedPhysGunPickup( vPhysgunPos );
@@ -1897,7 +1894,7 @@ CBaseEntity	*Pickup_OnFailedPhysGunPickup( CBaseEntity *pPickedUpObject, Vector 
 
 bool Pickup_GetPreferredCarryAngles( CBaseEntity *pObject, CBasePlayer *pPlayer, matrix3x4_t &localToWorld, QAngle &outputAnglesWorldSpace )
 {
-	IPlayerPickupVPhysics *pPickup = dynamic_cast<IPlayerPickupVPhysics *>(pObject);
+	IPlayerPickupVPhysics *pPickup = mixin_cast<IPlayerPickupVPhysics>(pObject);
 	if ( pPickup )
 	{
 		if ( pPickup->HasPreferredCarryAnglesForPlayer( pPlayer ) )
@@ -1911,7 +1908,7 @@ bool Pickup_GetPreferredCarryAngles( CBaseEntity *pObject, CBasePlayer *pPlayer,
 
 bool Pickup_ForcePhysGunOpen( CBaseEntity *pObject, CBasePlayer *pPlayer )
 {
-	IPlayerPickupVPhysics *pPickup = dynamic_cast<IPlayerPickupVPhysics *>(pObject);
+	IPlayerPickupVPhysics *pPickup = mixin_cast<IPlayerPickupVPhysics>(pObject);
 	if ( pPickup )
 	{
 		return pPickup->ForcePhysgunOpen( pPlayer );
@@ -1921,7 +1918,7 @@ bool Pickup_ForcePhysGunOpen( CBaseEntity *pObject, CBasePlayer *pPlayer )
 
 AngularImpulse Pickup_PhysGunLaunchAngularImpulse( CBaseEntity *pObject, PhysGunForce_t reason )
 {
-	IPlayerPickupVPhysics *pPickup = dynamic_cast<IPlayerPickupVPhysics *>(pObject);
+	IPlayerPickupVPhysics *pPickup = mixin_cast<IPlayerPickupVPhysics>(pObject);
 	if ( pPickup != nullptr && pPickup->ShouldPuntUseLaunchForces( reason ) )
 	{
 		return pPickup->PhysGunLaunchAngularImpulse();
@@ -1954,7 +1951,7 @@ Vector Pickup_PhysGunLaunchVelocity( CBaseEntity *pObject, const Vector &vecForw
 	}
 
 	// Call the pickup entity's callback
-	IPlayerPickupVPhysics *pPickup = dynamic_cast<IPlayerPickupVPhysics *>(pObject);
+	IPlayerPickupVPhysics *pPickup = mixin_cast<IPlayerPickupVPhysics>(pObject);
 	if ( pPickup != nullptr && pPickup->ShouldPuntUseLaunchForces( reason ) )
 		return pPickup->PhysGunLaunchVelocity( vecForward, pPhysicsObject->GetMass() );
 
@@ -1964,7 +1961,7 @@ Vector Pickup_PhysGunLaunchVelocity( CBaseEntity *pObject, const Vector &vecForw
 
 bool Pickup_ShouldPuntUseLaunchForces( CBaseEntity *pObject, PhysGunForce_t reason )
 {
-	IPlayerPickupVPhysics *pPickup = dynamic_cast<IPlayerPickupVPhysics *>(pObject);
+	IPlayerPickupVPhysics *pPickup = mixin_cast<IPlayerPickupVPhysics>(pObject);
 	if ( pPickup )
 	{
 		return pPickup->ShouldPuntUseLaunchForces( reason );
@@ -2159,12 +2156,13 @@ CRadioStatus* RadioManager()
 
 CRadioStatus::CRadioStatus()
 {
+	m_kind = GameSystemKindIds::kind_of< CRadioStatus >;
 	m_pHeadLabelMaterial = nullptr;
 	V_memset(m_radioUntil, 0, sizeof(m_radioUntil));
 	V_memset(m_voiceUntil, 0, sizeof(m_voiceUntil));
 }
 
-bool CRadioStatus::Init()
+bool CRadioStatus::Init_Impl()
 {
 	if ( !m_pHeadLabelMaterial )
 	{
@@ -2179,7 +2177,7 @@ bool CRadioStatus::Init()
 	return true;
 }
 
-void CRadioStatus::Shutdown()
+void CRadioStatus::Shutdown_Impl()
 {
 	if ( m_pHeadLabelMaterial )
 		m_pHeadLabelMaterial->DecrementReferenceCount();
@@ -2187,14 +2185,14 @@ void CRadioStatus::Shutdown()
 	m_pHeadLabelMaterial = nullptr;		
 }
 
-void CRadioStatus::LevelInitPostEntity()
+void CRadioStatus::LevelInitPostEntity_Impl()
 {
 	ExpireBotVoice( true );
 	V_memset(m_radioUntil, 0, sizeof(m_radioUntil));
 	V_memset(m_voiceUntil, 0, sizeof(m_voiceUntil));
 }
 
-void CRadioStatus::LevelShutdownPreEntity()
+void CRadioStatus::LevelShutdownPreEntity_Impl()
 {
 	ExpireBotVoice( true );
 	V_memset(m_radioUntil, 0, sizeof(m_radioUntil));
@@ -2218,7 +2216,7 @@ void CRadioStatus::DrawHeadLabels()
 
 		IClientNetworkable *pClient = cl_entitylist->GetClientEntity( i+1 );
 		
-		CCSPlayer *pPlayer = dynamic_cast< CCSPlayer* >( pClient );
+		CCSPlayer *pPlayer = pClient ? entity_cast< CCSPlayer >( EntityCast< CBaseEntity >( pClient->GetIClientUnknown()->GetBaseEntity() ) ) : nullptr;
 		if( !pPlayer )
 			continue;
 
@@ -2377,7 +2375,7 @@ using namespace ::ks::reflect;
 IMPLEMENT_REFLECT_CLIENTCLASS( CSensorGrenadeProjectile, DT_SensorGrenadeProjectile, CSensorGrenadeProjectile )
 
 //--------------------------------------------------------------------------------------------------------
-void CSensorGrenadeProjectile::OnNewParticleEffect( const char *pszParticleName, CNewParticleEffect *pNewParticleEffect )
+void CSensorGrenadeProjectile::OnNewParticleEffect_Impl( const char *pszParticleName, CNewParticleEffect *pNewParticleEffect )
 {
 	if ( FStrEq( pszParticleName, "weapon_sensorgren_detlight" ) )
 	{
@@ -2386,7 +2384,7 @@ void CSensorGrenadeProjectile::OnNewParticleEffect( const char *pszParticleName,
 }
 
 //--------------------------------------------------------------------------------------------------------
-void CSensorGrenadeProjectile::OnParticleEffectDeleted( CNewParticleEffect *pParticleEffect )
+void CSensorGrenadeProjectile::OnParticleEffectDeleted_Impl( CNewParticleEffect *pParticleEffect )
 {
 	if ( m_sensorgrenadeParticleEffect == pParticleEffect )
 	{
@@ -2395,7 +2393,7 @@ void CSensorGrenadeProjectile::OnParticleEffectDeleted( CNewParticleEffect *pPar
 }
 
 //--------------------------------------------------------------------------------------------------------
-bool CSensorGrenadeProjectile::Simulate( void )
+bool CSensorGrenadeProjectile::Simulate_Impl( void )
 {
 	// we are still moving
 	if ( GetAbsVelocity().Length() > 0.1f )
@@ -2413,7 +2411,7 @@ bool CSensorGrenadeProjectile::Simulate( void )
 		m_sensorgrenadeParticleEffect->SetNeedsBBoxUpdate( true );
 	}
 
-	BaseClass::Simulate();
+	BaseClass::Simulate_Impl();
 	return true;
 }
 
@@ -2425,17 +2423,17 @@ using namespace ::ks::reflect;
 
 IMPLEMENT_REFLECT_CLIENTCLASS( CSmokeGrenadeProjectile, DT_SmokeGrenadeProjectile, CSmokeGrenadeProjectile )
 
-CSmokeGrenadeProjectile::~CSmokeGrenadeProjectile()
+CSmokeGrenadeProjectile::~CSmokeGrenadeProjectile() noexcept
 {
 	RemoveSmokeGrenadeHandle( this );
 }
 
-void CSmokeGrenadeProjectile::PostDataUpdate( DataUpdateType_t type )
+void CSmokeGrenadeProjectile::PostDataUpdate_Impl( DataUpdateType_t type )
 {
-	BaseClass::PostDataUpdate( type );	
+	BaseClass::PostDataUpdate_Impl( type );	
 }
 
-void CSmokeGrenadeProjectile::OnDataChanged( DataUpdateType_t updateType ) 
+void CSmokeGrenadeProjectile::OnDataChanged_Impl( DataUpdateType_t updateType ) 
 { 
 	if ( ( m_nSmokeEffectTickBegin || m_bDidSmokeEffect ) && !m_bSmokeEffectSpawned )
 	{
@@ -2505,23 +2503,6 @@ using namespace ::ks::reflect;
 //-----------------------------------------------------------------------------
 // Purpose: Kills Player Attachments
 //-----------------------------------------------------------------------------
-class CTERadioIcon : public CBaseTempEntity
-{
-	[[= ks::reflect::NetTable{ .name = "DT_TERadioIcon" } ]]
-	static constexpr bool ks_class = true;
-
-public:
-	DECLARE_CLASS( CTERadioIcon, CBaseTempEntity );
-	DECLARE_CLIENTCLASS();
-
-					CTERadioIcon( void );
-	virtual			~CTERadioIcon( void );
-
-	virtual void	PostDataUpdate( DataUpdateType_t updateType );
-
-public:
-	[[= ks::reflect::Net{} ]] int m_iAttachToClient;
-};
 
 //-----------------------------------------------------------------------------
 // Purpose: 
@@ -2533,7 +2514,7 @@ CTERadioIcon::CTERadioIcon( void )
 //-----------------------------------------------------------------------------
 // Purpose: 
 //-----------------------------------------------------------------------------
-CTERadioIcon::~CTERadioIcon( void )
+CTERadioIcon::~CTERadioIcon() noexcept
 {
 }
 
@@ -2541,7 +2522,7 @@ CTERadioIcon::~CTERadioIcon( void )
 // Purpose: 
 // Input  : bool - 
 //-----------------------------------------------------------------------------
-void CTERadioIcon::PostDataUpdate( DataUpdateType_t updateType )
+void CTERadioIcon::PostDataUpdate_Impl( DataUpdateType_t updateType )
 {
 	//Flash them on the radar
 	//this could be in a better place.
@@ -2559,32 +2540,6 @@ IMPLEMENT_REFLECT_CLIENTCLASS_EVENT( CTERadioIcon, DT_TERadioIcon, CTERadioIcon 
 
 using namespace ::ks::reflect;
 
-class CTEFireBullets : public CBaseTempEntity
-{
-	[[= ks::reflect::NetTable{ .name = "DT_TEFireBullets", .base = false } ]]
-	static constexpr bool ks_class = true;
-
-public:
-	DECLARE_CLASS( CTEFireBullets, CBaseTempEntity );
-	DECLARE_CLIENTCLASS();
-
-	CTEFireBullets();
-
-	virtual void	PostDataUpdate( DataUpdateType_t updateType );
-
-public:
-	[[= ks::reflect::Net{} ]] int				m_iPlayer;
-	[[= ks::reflect::Net{} ]] uint16			m_nItemDefIndex;
-	[[= ks::reflect::Net{} ]] Vector			m_vecOrigin;
-	[[= ks::reflect::Net{ .index = 1 } ]] [[= ks::reflect::Net{ .index = 0 } ]] QAngle			m_vecAngles;
-	[[= ks::reflect::Net{} ]] CSWeaponID		m_iWeaponID;
-	[[= ks::reflect::Net{} ]] int				m_iMode;
-	[[= ks::reflect::Net{} ]] int				m_iSeed;
-	[[= ks::reflect::Net{} ]] float			m_fInaccuracy;
-	[[= ks::reflect::Net{} ]] float			m_flRecoilIndex;
-	[[= ks::reflect::Net{} ]] float			m_fSpread;
-	[[= ks::reflect::Net{} ]] WeaponSound_t	m_iSoundType;
-};
 
 CTEFireBullets::CTEFireBullets()
 {
@@ -2599,7 +2554,7 @@ CTEFireBullets::CTEFireBullets()
 	m_iSoundType = EMPTY;
 }
 
-void CTEFireBullets::PostDataUpdate( DataUpdateType_t updateType )
+void CTEFireBullets::PostDataUpdate_Impl( DataUpdateType_t updateType )
 {
 	// Create the effect.
 
@@ -2644,24 +2599,8 @@ IMPLEMENT_CLIENTCLASS_EVENT( CTEFireBullets, DT_TEFireBullets, CTEFireBullets );
 
 IMPLEMENT_REFLECT_TABLE( CTEFireBullets, DT_TEFireBullets );
 
-class CTEPlantBomb : public CBaseTempEntity
-{
-	[[= ks::reflect::NetTable{ .name = "DT_TEPlantBomb", .base = false } ]]
-	static constexpr bool ks_class = true;
 
-public:
-	DECLARE_CLASS( CTEPlantBomb, CBaseTempEntity );
-	DECLARE_CLIENTCLASS();
-
-	virtual void	PostDataUpdate( DataUpdateType_t updateType );
-
-public:
-	[[= ks::reflect::Net{} ]] int		m_iPlayer;
-	[[= ks::reflect::Net{} ]] Vector	m_vecOrigin;
-	[[= ks::reflect::Net{} ]] PlantBombOption_t	m_option;
-};
-
-void CTEPlantBomb::PostDataUpdate( DataUpdateType_t updateType )
+void CTEPlantBomb::PostDataUpdate_Impl( DataUpdateType_t updateType )
 {
 	// Create the effect.
 	FX_PlantBomb( m_iPlayer+1, m_vecOrigin, m_option );
@@ -2670,3 +2609,5 @@ void CTEPlantBomb::PostDataUpdate( DataUpdateType_t updateType )
 IMPLEMENT_CLIENTCLASS_EVENT( CTEPlantBomb, DT_TEPlantBomb, CTEPlantBomb );
 
 IMPLEMENT_REFLECT_TABLE( CTEPlantBomb, DT_TEPlantBomb );
+
+

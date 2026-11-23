@@ -11,7 +11,6 @@ import ks.core.platform;
 import ks.core.types;
 import ks.core.wchartypes;
 import ks.platform;
-import ks.simd;
 import ks.tier1.strtools;
 
 inline constexpr auto SOUND_DEVICE_MAX_CHANNELS = 8; // we support 2, 4, 6, & 8 channels currently.
@@ -145,21 +144,30 @@ extern int Audio_EnumerateSDLDevices( audio_device_description_t *pDeviceListOut
 // return true if there was an error event and the device needs to be restarted
 extern bool Audio_PollErrorEvents();
 
+// An audio output device. The backends are a closed set (CAudioDeviceNull2, CAudioSDL:
+// AudioDeviceKinds in device_sdl.cpp): the members dispatch on m_kind, there is no vtable.
+// Devices are created by the Audio_Create*Device factories and released with Destroy().
 class IAudioDevice2
 {
 public:
-	virtual ~IAudioDevice2() {}
-	virtual void		OutputBuffer( int nChannels, CAudioMixBuffer *pChannelArray ) = 0;
-	virtual void		Shutdown( void ) = 0;
-	virtual int			QueuedBufferCount() = 0;
-	virtual int			EmptyBufferCount() = 0;
-	virtual void		CancelOutput( void ) = 0;
-	virtual void		WaitForComplete() = 0;
-	virtual void		UpdateFocus( bool bWindowHasFocus ) = 0;
-	virtual void		ClearBuffer() = 0;
-	virtual const wchar_t *GetDeviceID() const = 0;
-	virtual void		OutputDebugInfo() const = 0;
-	virtual bool		SetShouldPlayWhenNotInFocus( bool bPlayEvenWhenNotInFocus ) = 0;
+	explicit IAudioDevice2( std::uint16_t kind ) : m_kind( kind ) {}
+	IAudioDevice2( const IAudioDevice2 & ) = delete;
+	IAudioDevice2 &operator=( const IAudioDevice2 & ) = delete;
+
+	// Destroys a device created by a factory (runs the backend's destructor)
+	static void Destroy( IAudioDevice2 *pDevice );
+
+	void		OutputBuffer( int nChannels, CAudioMixBuffer *pChannelArray );
+	void		Shutdown( void );
+	int			QueuedBufferCount();
+	int			EmptyBufferCount();
+	void		CancelOutput( void );
+	void		WaitForComplete();
+	void		UpdateFocus( bool bWindowHasFocus );
+	void		ClearBuffer();
+	const wchar_t *GetDeviceID() const;
+	void		OutputDebugInfo() const;
+	bool		SetShouldPlayWhenNotInFocus( bool bPlayEvenWhenNotInFocus );
 
 	inline const char *Name() const { return m_pName; }
 	inline int ChannelCount() const { return m_nChannels; }
@@ -182,7 +190,24 @@ public:
 	void UnPause() {}
 	void TransferSamples( uint32 nEndTimeIgnored );
 
+	// The implementations the members above dispatch to; these defaults are the null device's
+	// (device_null.cpp).
+	void		OutputBuffer_Impl( int nChannels, CAudioMixBuffer *pChannelArray ) {}
+	void		Shutdown_Impl() {}
+	int			QueuedBufferCount_Impl() { return 0; }
+	int			EmptyBufferCount_Impl() { return 0; }
+	void		CancelOutput_Impl() {}
+	void		WaitForComplete_Impl() {}
+	void		UpdateFocus_Impl( bool bWindowHasFocus ) {}
+	void		ClearBuffer_Impl() {}
+	const wchar_t *GetDeviceID_Impl() const;
+	void		OutputDebugInfo_Impl() const;
+	bool		SetShouldPlayWhenNotInFocus_Impl( bool bPlayEvenWhenNotInFocus ) { return true; }
+
 protected:
+	~IAudioDevice2() = default; // destroyed through Destroy()
+
+	std::uint16_t	m_kind;
 	// NOTE: Derived classes MUST initialize these before returning a device from a factory
 	const char *m_pName;
 	int			m_nChannels;
@@ -249,3 +274,4 @@ extern void ConvertFloat32Int16_Clamp_InterleaveStride( short *pOut, int nOutput
 
 inline void InitCOM() {}
 inline void ShutdownCOM() {}
+

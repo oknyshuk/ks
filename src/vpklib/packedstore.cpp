@@ -9,7 +9,6 @@ import ks.core.scratcharena;
 import ks.core.types;
 import ks.core.wchartypes;
 import ks.platform;
-import ks.simd;
 import ks.tier1.byte_writer;
 import ks.tier1.checksum_crc;
 import ks.tier1.checksum_md5;
@@ -25,6 +24,7 @@ import ks.tier1.vector_ops;
 #include "vpklib/packedstore.h"
 #include "packedstore_internal.h"
 #include "tier2/fileutils.h"
+#include "filesystem.h"
 import std;
 
 
@@ -228,7 +228,7 @@ static void StripTrailingString( char *pszBuf, const char *pszStrip )
 		*pExpectedPos = '\0';
 }
 
-CPackedStore::CPackedStore( char const *pFileBasename, char *pszFName, IBaseFileSystem *pFS, bool bOpenForWrite ):m_PackedStoreReadCache( pFS )
+CPackedStore::CPackedStore( char const *pFileBasename, char *pszFName, IFileSystem *pFS, bool bOpenForWrite ):m_PackedStoreReadCache( pFS )
 {
 	Init();
 	m_pFileSystem = pFS;
@@ -642,7 +642,7 @@ void CPackedStore::Write( void )
 	dirFile.Close();
 }
 
-CPackedStoreReadCache::CPackedStoreReadCache( IBaseFileSystem *pFS )
+CPackedStoreReadCache::CPackedStoreReadCache( IFileSystem *pFS )
 {
 	m_pPackedStore = nullptr;
 	m_cItemsInCache = 0;

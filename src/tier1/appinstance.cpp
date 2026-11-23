@@ -22,7 +22,6 @@ import std;
 import ks.core.platform;
 import ks.core.wchartypes;
 import ks.platform;
-import ks.simd;
 import ks.tier1.appinstance;
 import ks.tier1.strtools;
 

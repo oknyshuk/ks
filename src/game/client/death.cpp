@@ -8,23 +8,44 @@ module;
 #include "const.h"
 #include "vphysics_interface.h"
 module ks.client;
+import :gamesystem_kinds;
+import :death;
 
 import ks.math.compressed_vector;
 import ks.math.mathlib;
 import ks.math.vector;
 import ks.platform;
-import ks.simd;
 import ks.tier1.reflect_wirevar;
 import ks.game.ai_activity;
-import :props;
-import :baseanimatedtextureproxy;
-import :util;
-import :particlemgr;
+import :animating;
+import :brush;
+import :clientmode;
+import :combat_character;
+import :core_types;
+import :cstrike15.gamerules;
+import :cstrike15.hud;
+import :cstrike15.player;
+import :cstrike15.stats;
+import :cstrike15.weapons;
+import :effects;
+import :entity;
+import :entity_core;
+import :entity_handle;
+import :entity_list;
+import :env_lighting;
+import :flex;
+import :game_system;
+import :gamerules;
+import :hud_core;
+import :particles;
+import :player;
+import :reflect_fields;
+import :render;
+import :shared_defs;
+import :vscript_glue;
+import :weapon_info;
 import :precache;
-import :sharedvar;
 import :achievements_and_stats_interface;
-import :baseentity;
-import :iinput;
 import std;
 import ks.core.basetypes;
 import ks.core.types;
@@ -42,8 +63,6 @@ import ks.core.vprof;
 import ks.tier1.intern_pool;
 import ks.tier1.keyvalues;
 import ks.tier1.map_ops;
-import :cstrike15.cs_player;
-import :cstrike15.cs_shareddefs;
 
 class CBaseAnimating;
 
@@ -862,77 +881,6 @@ inline constexpr const char *TRANSLATION_DATA_SECTION = "TranslationData";
 //-----------------------------------------------------------------------------
 // Purpose: 
 //-----------------------------------------------------------------------------
-class CDecalEmitterSystem : public IDecalEmitterSystem, public CAutoGameSystem
-{
-public:
-	CDecalEmitterSystem( char const *name ) : CAutoGameSystem( name )
-	{
-	}
-
-	virtual bool		Init();
-	virtual void		Shutdown();
-	virtual void		LevelInitPreEntity();
-
-	// Public interface
-	virtual int			GetDecalIndexForName( char const *decalname );
-	virtual char const *TranslateDecalForGameMaterial( char const *decalName, unsigned char gamematerial );
-
-private:
-	char const		*ImpactDecalForGameMaterial( int gamematerial );
-	void			LoadDecalsFromScript( char const *filename );
-	void			Clear();
-
-	struct DecalListEntry
-	{
-		DecalListEntry()
-		{
-			precache_index	= -1;
-			weight			= 1.0f;
-		}
-
-		std::string_view	name;	// view into m_DecalFileNames
-		int			precache_index;
-		float		weight;
-	};
-
-	struct DecalEntry
-	{
-		DecalEntry()
-		{
-		}
-
-		DecalEntry( const DecalEntry& src )
-		{
-			int c = std::ssize( src.indices );
-			for ( int i = 0; i < c; i++ )
-			{
-				indices.push_back( src.indices[ i ] );
-			}
-		}
-
-		DecalEntry& operator = ( const DecalEntry& src )
-		{
-			if ( this == &src )
-				return *this;
-
-			int c = std::ssize( src.indices );
-			for ( int i = 0; i < c; i++ )
-			{
-				indices.push_back( src.indices[ i ] );
-			}
-
-			return *this;
-		}
-
-		std::vector< int >	indices;
-	};
-
-	std::vector< DecalListEntry >	m_AllDecals;
-	ks::idict< DecalEntry >			m_Decals;
-	ks::intern_pool					m_DecalFileNames;
-	// Game material -> its decal in m_Decals; both are only cleared together.
-	ks::idict< ks::idict< DecalEntry >::const_iterator >	m_GameMaterialTranslation;
-};
 
 static CDecalEmitterSystem g_DecalSystem( "CDecalEmitterSystem" );
 IDecalEmitterSystem *decalsystem = &g_DecalSystem;
@@ -942,7 +890,17 @@ IDecalEmitterSystem *decalsystem = &g_DecalSystem;
 // Input  : *decalname - 
 // Output : int
 //-----------------------------------------------------------------------------
-int CDecalEmitterSystem::GetDecalIndexForName( char const *decalname )
+int IDecalEmitterSystem::GetDecalIndexForName( char const *decalname )
+{
+	return static_cast< CDecalEmitterSystem * >( this )->GetDecalIndexForName_Impl( decalname );
+}
+
+char const *IDecalEmitterSystem::TranslateDecalForGameMaterial( char const *decalName, unsigned char gamematerial )
+{
+	return static_cast< CDecalEmitterSystem * >( this )->TranslateDecalForGameMaterial_Impl( decalName, gamematerial );
+}
+
+int CDecalEmitterSystem::GetDecalIndexForName_Impl( char const *decalname )
 {
 	if ( !decalname  || !decalname[ 0 ] )
 		return -1;
@@ -985,7 +943,7 @@ int CDecalEmitterSystem::GetDecalIndexForName( char const *decalname )
 // Purpose: 
 // Output : Returns true on success, false on failure.
 //-----------------------------------------------------------------------------
-bool CDecalEmitterSystem::Init()
+bool CDecalEmitterSystem::Init_Impl()
 {
 	LoadDecalsFromScript( DECAL_LIST_FILE );
 	return true;
@@ -994,7 +952,7 @@ bool CDecalEmitterSystem::Init()
 //-----------------------------------------------------------------------------
 // Purpose: 
 //-----------------------------------------------------------------------------
-void CDecalEmitterSystem::LevelInitPreEntity()
+void CDecalEmitterSystem::LevelInitPreEntity_Impl()
 {
 	// Precache all entries
 	int c = std::ssize( m_AllDecals );
@@ -1127,7 +1085,7 @@ char const *CDecalEmitterSystem::ImpactDecalForGameMaterial( int gamematerial )
 //-----------------------------------------------------------------------------
 // Purpose: 
 //-----------------------------------------------------------------------------
-void CDecalEmitterSystem::Shutdown()
+void CDecalEmitterSystem::Shutdown_Impl()
 {
 	Clear();
 }
@@ -1149,7 +1107,7 @@ void CDecalEmitterSystem::Clear()
 //			gamematerial - 
 // Output : char const
 //-----------------------------------------------------------------------------
-char const *CDecalEmitterSystem::TranslateDecalForGameMaterial( char const *decalName, unsigned char gamematerial )
+char const *CDecalEmitterSystem::TranslateDecalForGameMaterial_Impl( char const *decalName, unsigned char gamematerial )
 {
 	if ( gamematerial == CHAR_TEX_CONCRETE )
 		return decalName;
@@ -1170,3 +1128,8 @@ char const *CDecalEmitterSystem::TranslateDecalForGameMaterial( char const *deca
 }
 
 #undef DECAL_LIST_FILE
+
+CDecalEmitterSystem::CDecalEmitterSystem( char const *name ) : CAutoGameSystem( name )
+{
+	m_kind = GameSystemKindIds::kind_of< CDecalEmitterSystem >;
+}

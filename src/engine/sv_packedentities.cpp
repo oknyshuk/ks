@@ -9,7 +9,6 @@ import ks.core.dbg;
 import ks.core.types;
 import ks.math.mathlib;
 import ks.platform;
-import ks.simd;
 import ks.tier1.bitbuf;
 import ks.tier1.checksum_crc;
 import ks.tier1.convar;
@@ -210,7 +209,7 @@ static void ValidateIncrementalChanges( ServerClass* pServerClass, const CalcDel
 	CalcDeltaResultsList_t compareDeltaProps;
 
 	//generate a change list using the normal route
-	SendTable_Encode( pSendTable, comparePackedProps, edict->GetUnknown(), edictIdx, recip );
+	SendTable_Encode( pSendTable, comparePackedProps, edict->GetNetworkable()->GetDataTableBasePtr(), edictIdx, recip );
 	SendTable_CalcDelta( pSendTable, tPrevProps, comparePackedProps, edictIdx, compareDeltaProps );
 
 	//check to see if we have any missing properties or differing properties
@@ -458,12 +457,12 @@ SendTable* GetEntSendTable(edict_t *pEdict)
 
 void PackEntities_NetworkBackDoor( 
 	int clientCount, 
-	CGameClient **clients,
+	CBaseClient **clients,
 	CFrameSnapshot *snapshot )
 {
 	contract_assert( clientCount == 1 );
 
-	CGameClient *client = clients[0];	// update variables cl, pInfo, frame for current client
+	CBaseClient *client = clients[0];	// update variables cl, pInfo, frame for current client
 	CCheckTransmitInfo *pInfo =  &client->m_PackInfo;
 
 	//Msg ( " Using local network back door" );
@@ -486,7 +485,7 @@ void PackEntities_NetworkBackDoor(
 		contract_assert( index < snapshot->m_nNumEntities );
 		ServerClass *pSVClass = snapshot->m_pEntities[ index ].m_pClass;
 		g_pLocalNetworkBackdoor->EntState( index, edict->m_NetworkSerialNumber, 
-			pSVClass->m_ClassID, pSVClass->m_pTable, edict->GetUnknown(), edict->HasStateChanged(), bShouldTransmit );
+			pSVClass->m_ClassID, pSVClass->m_pTable, edict->GetNetworkable()->GetDataTableBasePtr(), edict->HasStateChanged(), bShouldTransmit );
 		edict->ClearStateChanged();
 	}
 	
@@ -518,7 +517,7 @@ struct PackWork_t
 
 void PackEntities_Normal( 
 	int clientCount, 
-	CGameClient **clients,
+	CBaseClient **clients,
 	CFrameSnapshot *snapshot )
 {
 
@@ -546,7 +545,7 @@ void PackEntities_Normal(
 		for ( int iClient = 0; iClient < clientCount; ++iClient )
 		{
 			// entities is seen by at least this client, pack it and exit loop
-			CGameClient *client = clients[iClient];	// update variables cl, pInfo, frame for current client
+			CBaseClient *client = clients[iClient];	// update variables cl, pInfo, frame for current client
 			if ( client->IsHltvReplay() )
 				continue; // clients in HLTV replay use HLTV stream that has already been pre-packed for them by HLTV master client. No need to do any packing while streaming HLTV contents
 
@@ -587,7 +586,7 @@ void PackEntities_Normal(
 //-----------------------------------------------------------------------------
 void SV_ComputeClientPacks( 
 	int clientCount, 
-	CGameClient **clients,
+	CBaseClient **clients,
 	CFrameSnapshot *snapshot )
 {
 	MDLCACHE_CRITICAL_SECTION_(g_pMDLCache);
@@ -739,7 +738,7 @@ void SV_ComputeClassInfosCRC( CRC32_t* crc )
 	}
 }
 
-void CGameServer::AssignClassIds()
+void CBaseServer::AssignClassIds()
 {
 	ServerClass *pClasses = serverGameDLL->GetAllServerClasses();
 

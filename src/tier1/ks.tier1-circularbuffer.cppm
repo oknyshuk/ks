@@ -6,7 +6,6 @@ export module ks.tier1.circularbuffer;
 
 import std;
 import ks.platform;
-import ks.simd;
 
 export extern "C++" {
 

@@ -6,7 +6,6 @@ import std;
 import ks.core.basetypes;
 import ks.core.wchartypes;
 import ks.platform;
-import ks.simd;
 #include "materialsystem/MaterialSystemUtil.h"
 #include "materialsystem/ipaintmapdatamanager.h"
 

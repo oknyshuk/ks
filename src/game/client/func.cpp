@@ -2,8 +2,6 @@
 // Copyright (c) 1996-2005 Valve Corporation
 
 module;
-#include <stdlib.h>
-#include <math.h>
 #include "client_class.h"
 #include "declare_class.h"
 #include "engine/ivmodelinfo.h"
@@ -32,20 +30,43 @@ module;
 #include "cdll_client_int.h"
 #include "soundinfo.h"
 module ks.client;
+import :particle_effect_kinds;
+import :tempent_kinds;
+import :func;
 
+
+import :entity_kinds;
 import ks.math.mathlib;
 import ks.platform;
-import ks.simd;
 import ks.tier1.reflect_wirevar;
-import :props;
-import :baseanimatedtextureproxy;
-import :iinput;
-import :baseentity;
-import :sharedvar;
-import :util;
-import :particlemgr;
+import :animating;
+import :brush;
+import :clientmode;
+import :combat_character;
+import :core_types;
+import :cstrike15.gamerules;
+import :cstrike15.hud;
+import :cstrike15.player;
+import :cstrike15.stats;
+import :cstrike15.weapons;
+import :effects;
+import :entity;
+import :entity_core;
+import :entity_handle;
+import :entity_list;
+import :env_lighting;
+import :flex;
+import :game_system;
+import :gamerules;
+import :hud_core;
+import :particles;
+import :player;
+import :reflect_fields;
+import :render;
+import :shared_defs;
+import :vscript_glue;
+import :weapon_info;
 import :precache;
-import :noopanimcontroller;
 import :achievements_and_stats_interface;
 import ks.game.gamemovement;
 import ks.game.mapentities_shared;
@@ -59,6 +80,7 @@ import ks.tier1.interfaces;
 import ks.tier1.keyvalues;
 import ks.tier1.strtools;
 import std;
+import std.compat;
 import ks.core.basetypes;
 import ks.game.entity_cast;
 import ks.math.vmatrix;
@@ -66,7 +88,6 @@ import ks.core.random;
 import ks.core.vprof;
 import ks.game.func_dust_shared;
 import ks.tier1.vector_ops;
-import :basetoggle;
 import ks.math.ssemath;
 import ks.tier1.createinterface;
 import ks.core.platform;
@@ -78,43 +99,15 @@ using namespace ::ks::reflect;
 
 static constexpr auto VIEWER_PADDING = 80.0f;
 
-class CFuncAreaPortalWindow : public CBaseEntity
-{
-	[[= ks::reflect::NetTable{ .name = "DT_FuncAreaPortalWindow" } ]]
-	static constexpr bool ks_class = true;
-
-public:
-	DECLARE_CLIENTCLASS();
-	DECLARE_CLASS( CFuncAreaPortalWindow, CBaseEntity );
-
-// Overrides.
-public:
-	RenderableTranslucencyType_t ComputeTranslucencyType( void );
-	virtual int		DrawModel( int flags, const RenderableInstance_t &instance );
-	virtual bool	ShouldReceiveProjectedTextures( int flags );
-
-private:
-
-	float			GetDistanceBlend();
-
-public:
-	[[= ks::reflect::Net{} ]] float			m_flFadeStartDist;	// Distance at which it starts fading (when <= this, alpha=m_flTranslucencyLimit).
-	[[= ks::reflect::Net{} ]] float			m_flFadeDist;		// Distance at which it becomes solid.
-
-	// 0-1 value - minimum translucency it's allowed to get to.
-	[[= ks::reflect::Net{} ]] float			m_flTranslucencyLimit;
-
-	[[= ks::reflect::Net{} ]] int				m_iBackgroundModelIndex;
-};
 
 IMPLEMENT_REFLECT_CLIENTCLASS( CFuncAreaPortalWindow, DT_FuncAreaPortalWindow, CFuncAreaPortalWindow )
 
-RenderableTranslucencyType_t CFuncAreaPortalWindow::ComputeTranslucencyType( void )
+RenderableTranslucencyType_t CFuncAreaPortalWindow::ComputeTranslucencyType_Impl( void )
 {
 	return RENDERABLE_IS_TRANSLUCENT;
 }
 
-int CFuncAreaPortalWindow::DrawModel( int flags, const RenderableInstance_t &instance )
+int CFuncAreaPortalWindow::DrawModel_Impl( int flags, const RenderableInstance_t &instance )
 {
 	if ( !m_bReadyToDraw )
 		return 0;
@@ -180,7 +173,7 @@ float CFuncAreaPortalWindow::GetDistanceBlend()
 	return RemapValClamped( flDist, m_flFadeStartDist, m_flFadeDist, m_flTranslucencyLimit, 1 );
 }
 
-bool CFuncAreaPortalWindow::ShouldReceiveProjectedTextures( int flags )
+bool CFuncAreaPortalWindow::ShouldReceiveProjectedTextures_Impl( int flags )
 {
 	return false;
 }
@@ -243,9 +236,9 @@ void CBreakableSurface::SetPanelStale(int nWidth, int nHeight, bool value)
 	}
 }
 
-void CBreakableSurface::OnRestore()
+void CBreakableSurface::OnRestore_Impl()
 {
-	BaseClass::OnRestore();
+	BaseClass::OnRestore_Impl();
 
 	// FIXME:  This restores the general state, but not the random edge bits
 	//  those would need to be serialized separately...
@@ -341,13 +334,13 @@ CBreakableSurface::CBreakableSurface()
 	V_memset( m_PrevRawPanelBitVec, 0xff, sizeof( m_PrevRawPanelBitVec ) );
 }
 
-CBreakableSurface::~CBreakableSurface()
+CBreakableSurface::~CBreakableSurface() noexcept
 {
 }
 
-void CBreakableSurface::OnPreDataChanged( DataUpdateType_t updateType )
+void CBreakableSurface::OnPreDataChanged_Impl( DataUpdateType_t updateType )
 {
-	BaseClass::OnPreDataChanged( updateType );
+	BaseClass::OnPreDataChanged_Impl( updateType );
 
 	if ( updateType == DATA_UPDATE_CREATED )
 	{
@@ -371,9 +364,9 @@ void CBreakableSurface::OnPreDataChanged( DataUpdateType_t updateType )
 // Purpose: 
 // Input  : bnewentity - 
 //-----------------------------------------------------------------------------
-void CBreakableSurface::OnDataChanged( DataUpdateType_t updateType )
+void CBreakableSurface::OnDataChanged_Impl( DataUpdateType_t updateType )
 {
-	CBaseEntity::OnDataChanged( updateType );
+	CBaseEntity::OnDataChanged_Impl( updateType );
 
 	// FIXME: Slightly bogus, recomputation only necessary when m_bBroken changed
 	OnTranslucencyTypeChanged();
@@ -481,13 +474,13 @@ void CBreakableSurface::OnDataChanged( DataUpdateType_t updateType )
 	V_memcpy( m_PrevRawPanelBitVec, m_RawPanelBitVec.Base(), sizeof( m_PrevRawPanelBitVec ) );
 }
 
-RenderableTranslucencyType_t CBreakableSurface::ComputeTranslucencyType( void )
+RenderableTranslucencyType_t CBreakableSurface::ComputeTranslucencyType_Impl( void )
 {
 	// Not an identity brush if it's broken
 	if ( m_bIsBroken )
 		return RENDERABLE_IS_TRANSLUCENT;
 
-	return BaseClass::ComputeTranslucencyType();
+	return BaseClass::ComputeTranslucencyType_Impl();
 }
 
 //------------------------------------------------------------------------------
@@ -495,7 +488,7 @@ RenderableTranslucencyType_t CBreakableSurface::ComputeTranslucencyType( void )
 // Input   :
 // Output  :
 //------------------------------------------------------------------------------
-int CBreakableSurface::DrawModel( int flags, const RenderableInstance_t &instance )
+int CBreakableSurface::DrawModel_Impl( int flags, const RenderableInstance_t &instance )
 {
 	if ( !m_bReadyToDraw )
 		return 0;
@@ -505,10 +498,10 @@ int CBreakableSurface::DrawModel( int flags, const RenderableInstance_t &instanc
 		render->InstallBrushSurfaceRenderer( this );
 
 	// If it's broken, always draw it translucent
-	BaseClass::DrawModel( m_bIsBroken ? flags | STUDIO_TRANSPARENCY : flags, instance );
+	BaseClass::DrawModel_Impl( m_bIsBroken ? flags | STUDIO_TRANSPARENCY : flags, instance );
 
 	// Remove our nonstandard brush surface renderer...
-	render->InstallBrushSurfaceRenderer( 0 );
+	render->InstallBrushSurfaceRenderer( nullptr );
 
 	return 0;
 }
@@ -1235,7 +1228,7 @@ void CBreakableSurface::DrawOneHighlight( IBrushSurface* pBrushSurface, IMesh* p
 	pMesh->Draw();
 }
 
-bool CBreakableSurface::ShouldReceiveProjectedTextures( int flags )
+bool CBreakableSurface::ShouldReceiveProjectedTextures_Impl( int flags )
 {
 	return false;
 }
@@ -1249,20 +1242,20 @@ CBreakableSurfaceProxy::CBreakableSurfaceProxy()
 	m_BaseTextureVar = nullptr;
 }
 
-CBreakableSurfaceProxy::~CBreakableSurfaceProxy()
+CBreakableSurfaceProxy::~CBreakableSurfaceProxy() noexcept
 {
 }
 
-bool CBreakableSurfaceProxy::Init( IMaterial *pMaterial, KeyValues *pKeyValues )
+bool CBreakableSurfaceProxy::Init_Impl( IMaterial *pMaterial, KeyValues *pKeyValues )
 {
 	bool foundVar;
 	m_BaseTextureVar = pMaterial->FindVar( "$basetexture", &foundVar, false );
 	return foundVar;
 }
 
-void CBreakableSurfaceProxy::OnBind( CBaseEntity *pC_BaseEntity )
+void CBreakableSurfaceProxy::OnBindEntity_Impl( CBaseEntity *pC_BaseEntity )
 {
-	CBreakableSurface *pEnt = dynamic_cast< CBreakableSurface * >(pC_BaseEntity);
+	CBreakableSurface *pEnt = entity_cast<CBreakableSurface>(pC_BaseEntity);
 	if( !pEnt )
 	{
 		return;
@@ -1272,7 +1265,7 @@ void CBreakableSurfaceProxy::OnBind( CBaseEntity *pC_BaseEntity )
 	m_BaseTextureVar->SetTextureValue( pEnt->m_pCurrentDetailTexture );
 }
 
-IMaterial *CBreakableSurfaceProxy::GetMaterial()
+IMaterial *CBreakableSurfaceProxy::GetMaterial_Impl()
 {
 	if ( !m_BaseTextureVar )
 		return nullptr;
@@ -1280,28 +1273,11 @@ IMaterial *CBreakableSurfaceProxy::GetMaterial()
 	return m_BaseTextureVar->GetOwningMaterial();
 }
 
-EXPOSE_MATERIAL_PROXY( CBreakableSurfaceProxy, BreakableSurface );
 
 class CBaseEntity;
 
 using namespace ::ks::reflect;
 
-class CFuncConveyor : public CBaseEntity
-{
-	[[= ks::reflect::NetTable{ .name = "DT_FuncConveyor" } ]]
-	static constexpr bool ks_class = true;
-
-public:
-	DECLARE_CLASS( CFuncConveyor, CBaseEntity );
-	DECLARE_CLIENTCLASS();
-
-	CFuncConveyor();
-
-	float GetConveyorSpeed() { return m_flConveyorSpeed; }
-
-private:
-	[[= ks::reflect::Net{} ]] float m_flConveyorSpeed;
-};
 
 IMPLEMENT_REFLECT_CLIENTCLASS( CFuncConveyor, DT_FuncConveyor, CFuncConveyor )
 
@@ -1310,33 +1286,17 @@ CFuncConveyor::CFuncConveyor()
 	m_flConveyorSpeed = 0.0;
 }
 
-class CConveyorMaterialProxy : public IMaterialProxy
-{
-public:
-	CConveyorMaterialProxy();
-	virtual ~CConveyorMaterialProxy();
-
-	virtual bool Init( IMaterial *pMaterial, KeyValues *pKeyValues );
-	virtual void OnBind( void *pC_BaseEntity );
-	virtual void Release( void ) { delete this; }
-	virtual IMaterial *GetMaterial();
-
-private:
-	CBaseEntity *BindArgToEntity( void *pArg );
-
-	IMaterialVar *m_pTextureScrollVar;
-};
 
 CConveyorMaterialProxy::CConveyorMaterialProxy()
 {
 	m_pTextureScrollVar = nullptr;
 }
 
-CConveyorMaterialProxy::~CConveyorMaterialProxy()
+CConveyorMaterialProxy::~CConveyorMaterialProxy() noexcept
 {
 }
 
-bool CConveyorMaterialProxy::Init( IMaterial *pMaterial, KeyValues *pKeyValues )
+bool CConveyorMaterialProxy::Init_Impl( IMaterial *pMaterial, KeyValues *pKeyValues )
 {
 	char const* pScrollVarName = pKeyValues->GetString( "textureScrollVar" );
 	if( !pScrollVarName )
@@ -1356,7 +1316,7 @@ CBaseEntity *CConveyorMaterialProxy::BindArgToEntity( void *pArg )
 	return EntityCast<CBaseEntity>( pRend->GetIClientUnknown()->GetBaseEntity() );
 }
 
-void CConveyorMaterialProxy::OnBind( void *pC_BaseEntity )
+void CConveyorMaterialProxy::OnBind_Impl( void *pC_BaseEntity )
 {
 	if( !pC_BaseEntity )
 		return;
@@ -1366,7 +1326,7 @@ void CConveyorMaterialProxy::OnBind( void *pC_BaseEntity )
 	if ( !pEntity )
 		return;
 
-	CFuncConveyor *pConveyor = dynamic_cast<CFuncConveyor*>(pEntity);
+	CFuncConveyor *pConveyor = entity_cast<CFuncConveyor>(pEntity);
 
 	if ( !pConveyor )
 		return;
@@ -1409,12 +1369,11 @@ void CConveyorMaterialProxy::OnBind( void *pC_BaseEntity )
 	}
 }
 
-IMaterial *CConveyorMaterialProxy::GetMaterial()
+IMaterial *CConveyorMaterialProxy::GetMaterial_Impl()
 {
 	return m_pTextureScrollVar ? m_pTextureScrollVar->GetOwningMaterial() : nullptr;
 }
 
-EXPOSE_MATERIAL_PROXY( CConveyorMaterialProxy, ConveyorScroll );
 
 class CParticleRenderIterator;
 class CParticleSimulateIterator;
@@ -1430,7 +1389,7 @@ IMPLEMENT_REFLECT_CLIENTCLASS( CFunc_Dust, DT_Func_Dust, CFunc_Dust )
 // ------------------------------------------------------------------------------------ //
 static constexpr auto DUST_ACCEL = 50;
 
-void CDustEffect::RenderParticles( CParticleRenderIterator *pIterator )
+void CDustEffect::RenderParticles_Impl( CParticleRenderIterator *pIterator )
 {
 	const CFuncDustParticle *pParticle = (const CFuncDustParticle*)pIterator->GetFirst();
 	while ( pParticle )
@@ -1474,7 +1433,7 @@ void CDustEffect::RenderParticles( CParticleRenderIterator *pIterator )
 	}
 }
 
-void CDustEffect::SimulateParticles( CParticleSimulateIterator *pIterator )
+void CDustEffect::SimulateParticles_Impl( CParticleSimulateIterator *pIterator )
 {
 	Vector vecWind;
 	if ( m_pDust->m_bAffectedByWind )
@@ -1531,17 +1490,18 @@ void CDustEffect::SimulateParticles( CParticleSimulateIterator *pIterator )
 
 CFunc_Dust::CFunc_Dust() : m_Effect( "CFunc_Dust" )
 {
+	StampParticleKind( &m_Effect );
 	m_Effect.m_pDust = this;
 	m_Effect.SetDynamicallyAllocated( false ); // So it doesn't try to delete itself.
 }
 
-CFunc_Dust::~CFunc_Dust()
+CFunc_Dust::~CFunc_Dust() noexcept
 {
 }
 
-void CFunc_Dust::OnDataChanged( DataUpdateType_t updateType )
+void CFunc_Dust::OnDataChanged_Impl( DataUpdateType_t updateType )
 {
-	BaseClass::OnDataChanged( updateType );
+	BaseClass::OnDataChanged_Impl( updateType );
 
 	if( updateType == DATA_UPDATE_CREATED )
 	{
@@ -1565,7 +1525,7 @@ void CFunc_Dust::OnDataChanged( DataUpdateType_t updateType )
 	m_Spawner.Init( m_SpawnRate ); // N particles per second
 }
 
-void CFunc_Dust::ClientThink()
+void CFunc_Dust::ClientThink_Impl()
 {
 	// If frozen, don't make new particles.
 	if( m_DustFlags & DUSTFLAGS_FROZEN )
@@ -1589,7 +1549,7 @@ void CFunc_Dust::ClientThink()
 	m_Effect.GetBinding().SetBBox( vWorldMins, vWorldMaxs );
 }
 
-bool CFunc_Dust::ShouldDraw()
+bool CFunc_Dust::ShouldDraw_Impl()
 {
 	return false;
 }
@@ -1691,31 +1651,6 @@ void FX_Dust( const Vector &vecOrigin, const Vector &vecDirection, float flSize,
 	}
 }
 
-class CTEDust: public CTEParticleSystem
-{
-	[[= ks::reflect::NetTable{ .name = "DT_TEDust" } ]]
-	static constexpr bool ks_class = true;
-
-public:
-	DECLARE_CLASS( CTEDust, CTEParticleSystem );
-	DECLARE_CLIENTCLASS();
-
-				CTEDust();
-	virtual		~CTEDust();
-
-public:
-	virtual void	PostDataUpdate( DataUpdateType_t updateType );
-	virtual	bool	ShouldDraw() { return true; }
-
-public:
-
-	[[= ks::reflect::Net{} ]] float		m_flSize;
-	[[= ks::reflect::Net{} ]] float		m_flSpeed;
-	[[= ks::reflect::Net{} ]] Vector		m_vecDirection;
-
-protected:
-	void		GetDustColor( Vector &color );
-};
 
 IMPLEMENT_REFLECT_CLIENTCLASS_EVENT( CTEDust, DT_TEDust, CTEDust )
 
@@ -1727,7 +1662,7 @@ CTEDust::CTEDust()
 {
 }
 
-CTEDust::~CTEDust()
+CTEDust::~CTEDust() noexcept
 {
 }
 
@@ -1735,7 +1670,7 @@ CTEDust::~CTEDust()
 // Purpose: 
 // Input  : bNewEntity - whether or not to start a new entity
 //-----------------------------------------------------------------------------
-void CTEDust::PostDataUpdate( DataUpdateType_t updateType )
+void CTEDust::PostDataUpdate_Impl( DataUpdateType_t updateType )
 {
 	FX_Dust( m_vecOrigin, m_vecDirection, m_flSize, m_flSpeed );
 }
@@ -1764,7 +1699,7 @@ CFuncLadder::CFuncLadder() :
 //-----------------------------------------------------------------------------
 // Purpose: 
 //-----------------------------------------------------------------------------
-CFuncLadder::~CFuncLadder()
+CFuncLadder::~CFuncLadder() noexcept
 {
 	ks::erase_first( s_Ladders, this );
 }
@@ -1785,9 +1720,9 @@ CFuncLadder *CFuncLadder::GetLadder( int index )
 //-----------------------------------------------------------------------------
 // Purpose: 
 //-----------------------------------------------------------------------------
-void CFuncLadder::Spawn()
+void CFuncLadder::Spawn_Impl()
 {
-	BaseClass::Spawn();
+	BaseClass::Spawn_Impl();
 
 	// Entity is symbolid
 	SetSolid( SOLID_NONE );
@@ -1813,10 +1748,10 @@ void CFuncLadder::Spawn()
 //-----------------------------------------------------------------------------
 // Purpose: Called after all entities have spawned or after reload from .sav file
 //-----------------------------------------------------------------------------
-void CFuncLadder::Activate()
+void CFuncLadder::Activate_Impl()
 {
 	// Chain to base class
-	BaseClass::Activate();
+	BaseClass::Activate_Impl();
 
 }
 
@@ -1988,29 +1923,6 @@ class CBaseEntity;
 
 using namespace ::ks::reflect;
 
-class CFunc_LOD : public CBaseEntity
-{
-	[[= ks::reflect::NetTable{ .name = "DT_Func_LOD" } ]]
-	static constexpr bool ks_class = true;
-
-public:
-	DECLARE_CLASS( CFunc_LOD, CBaseEntity );
-	DECLARE_CLIENTCLASS();
-
-					CFunc_LOD();
-
-// CBaseEntity overrides.
-public:
-
-	virtual void	OnDataChanged( DataUpdateType_t type );
-
-public:
-// Replicated vars from the server.
-// These are documented in the server-side entity.
-public:
-	[[= ks::reflect::Net{} ]] int m_nDisappearMinDist;
-	[[= ks::reflect::Net{} ]] int m_nDisappearMaxDist;
-};
 
 // ------------------------------------------------------------------------- //
 // Tables.
@@ -2029,9 +1941,9 @@ CFunc_LOD::CFunc_LOD()
 	m_nDisappearMaxDist = 5800;
 }
 
-void CFunc_LOD::OnDataChanged( DataUpdateType_t type )
+void CFunc_LOD::OnDataChanged_Impl( DataUpdateType_t type )
 {
-	BaseClass::OnDataChanged( type );
+	BaseClass::OnDataChanged_Impl( type );
 
 	bool bCreate = (type == DATA_UPDATE_CREATED) ? true : false;
 	VPhysicsShadowDataChanged(bCreate, this);
@@ -2043,21 +1955,6 @@ void CFunc_LOD::OnDataChanged( DataUpdateType_t type )
 using namespace ::ks::reflect;
 
 // ------------------------------------------------------------------------
-class CFuncMoveLinear: public CBaseToggle
-{
-	[[= ks::reflect::NetTable{ .name = "DT_FuncMoveLinear" } ]]
-	[[= ks::reflect::From<"m_vecVelocity", ks::reflect::Net{}, RecvProxy_LocalVelocity>{} ]]
-	[[= ks::reflect::From<"m_fFlags", ks::reflect::Net{}>{} ]]
-	static constexpr bool ks_class = true;
-
-public:
-	DECLARE_CLASS( CFuncMoveLinear, CBaseToggle );
-	DECLARE_CLIENTCLASS();
-
-
-	CFuncMoveLinear();
-	virtual void OnDataChanged( DataUpdateType_t type );
-};
 
 IMPLEMENT_REFLECT_CLIENTCLASS( CFuncMoveLinear, DT_FuncMoveLinear, CFuncMoveLinear )
 
@@ -2065,9 +1962,9 @@ CFuncMoveLinear::CFuncMoveLinear()
 {
 }
 
-void CFuncMoveLinear::OnDataChanged( DataUpdateType_t type )
+void CFuncMoveLinear::OnDataChanged_Impl( DataUpdateType_t type )
 {
-	BaseClass::OnDataChanged( type );
+	BaseClass::OnDataChanged_Impl( type );
 
 	if ( type == DATA_UPDATE_CREATED )
 	{
@@ -2080,40 +1977,21 @@ class CBaseEntity;
 
 using namespace ::ks::reflect;
 
-class CFuncOccluder : public CBaseEntity
-{
-	[[= ks::reflect::NetTable{ .name = "DT_FuncOccluder" } ]]
-	static constexpr bool ks_class = true;
-
-public:
-	DECLARE_CLIENTCLASS();
-	DECLARE_CLASS( CFuncOccluder, CBaseEntity );
-
-// Overrides.
-public:
-	virtual bool	ShouldDraw();
-	virtual int		DrawModel( int flags, const RenderableInstance_t &instance );
-	virtual void	OnDataChanged( DataUpdateType_t updateType );
-
-private:
-	[[= ks::reflect::Net{} ]] int m_nOccluderIndex;
-	[[= ks::reflect::Net{} ]] bool m_bActive;
-};
 
 IMPLEMENT_REFLECT_CLIENTCLASS( CFuncOccluder, DT_FuncOccluder, CFuncOccluder )
 
-void CFuncOccluder::OnDataChanged( DataUpdateType_t updateType )
+void CFuncOccluder::OnDataChanged_Impl( DataUpdateType_t updateType )
 {
-	BaseClass::OnDataChanged( updateType );
+	BaseClass::OnDataChanged_Impl( updateType );
 	engine->ActivateOccluder( m_nOccluderIndex, m_bActive );
 }
 
-bool CFuncOccluder::ShouldDraw()
+bool CFuncOccluder::ShouldDraw_Impl()
 {
 	return false;
 }
 
-int CFuncOccluder::DrawModel( int flags, const RenderableInstance_t &instance )
+int CFuncOccluder::DrawModel_Impl( int flags, const RenderableInstance_t &instance )
 {
 	contract_assert( 0 );
 	return 0;
@@ -2121,32 +1999,14 @@ int CFuncOccluder::DrawModel( int flags, const RenderableInstance_t &instance )
 
 using namespace ::ks::reflect;
 
-class CFuncReflectiveGlass : public CFuncBrush
-{
-	[[= ks::reflect::NetTable{ .name = "DT_FuncReflectiveGlass" } ]]
-	static constexpr bool ks_class = true;
-
-public:
-	DECLARE_CLASS( CFuncReflectiveGlass, CFuncBrush );
-	DECLARE_CLIENTCLASS();
-
-// CBaseEntity.
-public:
-	CFuncReflectiveGlass();
-	virtual ~CFuncReflectiveGlass();
-
-	virtual bool	ShouldDraw();
-
-	CFuncReflectiveGlass	*m_pNext;
-};
 
 IMPLEMENT_REFLECT_CLIENTCLASS( CFuncReflectiveGlass, DT_FuncReflectiveGlass, CFuncReflectiveGlass )
 
 //-----------------------------------------------------------------------------
 // Globals
 //-----------------------------------------------------------------------------
-CEntityClassList<CFuncReflectiveGlass> g_ReflectiveGlassList;
 template<> CFuncReflectiveGlass *CEntityClassList<CFuncReflectiveGlass>::m_pClassList = nullptr;
+CEntityClassList<CFuncReflectiveGlass> g_ReflectiveGlassList;
 
 CFuncReflectiveGlass* GetReflectiveGlassList()
 {
@@ -2161,12 +2021,12 @@ CFuncReflectiveGlass::CFuncReflectiveGlass()
 	g_ReflectiveGlassList.Insert( this );
 }
 
-CFuncReflectiveGlass::~CFuncReflectiveGlass()
+CFuncReflectiveGlass::~CFuncReflectiveGlass() noexcept
 {
 	g_ReflectiveGlassList.Remove( this );
 }
 
-bool CFuncReflectiveGlass::ShouldDraw()
+bool CFuncReflectiveGlass::ShouldDraw_Impl()
 {
 	return true;
 }
@@ -2232,24 +2092,6 @@ using namespace ::ks::reflect;
 //-----------------------------------------------------------------------------
 void RecvProxy_SimulationTime( const CRecvProxyData *pData, void *pStruct, void *pOut );
 
-class CFuncRotating : public CBaseEntity
-{
-	[[= ks::reflect::NetTable{ .name = "DT_FuncRotating" } ]]
-	[[= ks::reflect::From<"m_vecNetworkOrigin", ks::reflect::Net{ .wire = "m_vecOrigin" }>{} ]]
-	[[= ks::reflect::From<"m_angNetworkAngles", ks::reflect::Net{ .wire = "m_angRotation", .index = 0 }>{} ]]
-	[[= ks::reflect::From<"m_flSimulationTime", ks::reflect::Net{ .enc = ks::reflect::WireEnc::Int }, RecvProxy_SimulationTime>{} ]]
-	[[= ks::reflect::From<"m_angNetworkAngles", ks::reflect::Net{ .wire = "m_angRotation", .index = 1 }>{} ]]
-	[[= ks::reflect::From<"m_angNetworkAngles", ks::reflect::Net{ .wire = "m_angRotation", .index = 2 }>{} ]]
-	static constexpr bool ks_class = true;
-
-public:
-	DECLARE_CLASS( CFuncRotating, CBaseEntity );
-	DECLARE_CLIENTCLASS();
-
-	CFuncRotating();
-
-private:
-};
 
 extern void RecvProxy_SimulationTime( const CRecvProxyData *pData, void *pStruct, void *pOut );
 
@@ -2271,7 +2113,6 @@ struct Particle;
 
 using namespace ::ks::reflect;
 
-static constexpr auto SF_EMISSIVE = 0x00000001;
 
 // ------------------------------------------------------------------------- //
 // Definitions
@@ -2291,148 +2132,6 @@ static Vector s_FadePlaneDirections[] =
 // ------------------------------------------------------------------------- //
 // Classes
 // ------------------------------------------------------------------------- //
-class CFuncSmokeVolume : public CBaseParticleEntity, public IPrototypeAppEffect
-{
-	[[= ks::reflect::NetTable{ .name = "DT_FuncSmokeVolume" } ]]
-	[[= ks::reflect::From<"m_Color1", ks::reflect::Net{}, RecvProxy_Int32ToColor32>{} ]]
-	[[= ks::reflect::From<"m_Color2", ks::reflect::Net{}, RecvProxy_Int32ToColor32>{} ]]
-	[[= ks::reflect::From<"m_MaterialName", ks::reflect::Net{}>{} ]]
-	[[= ks::reflect::From<"m_ParticleDrawWidth", ks::reflect::Net{}>{} ]]
-	[[= ks::reflect::From<"m_ParticleSpacingDistance", ks::reflect::Net{}>{} ]]
-	[[= ks::reflect::From<"m_DensityRampSpeed", ks::reflect::Net{}>{} ]]
-	[[= ks::reflect::From<"m_RotationSpeed", ks::reflect::Net{}>{} ]]
-	[[= ks::reflect::From<"m_MovementSpeed", ks::reflect::Net{}>{} ]]
-	[[= ks::reflect::From<"m_Density", ks::reflect::Net{}>{} ]]
-	[[= ks::reflect::From<"m_maxDrawDistance", ks::reflect::Net{}>{} ]]
-	[[= ks::reflect::From<"m_spawnflags", ks::reflect::Net{}>{} ]]
-	[[= ks::reflect::From<"m_Collision", ks::reflect::Net{}>{} ]]
-	static constexpr bool ks_class = true;
-
-public:
-	DECLARE_CLASS( CFuncSmokeVolume, CBaseParticleEntity );
-	DECLARE_CLIENTCLASS();
-
-	CFuncSmokeVolume();
-	~CFuncSmokeVolume();
-
-	int IsEmissive( void ) { return ( m_spawnflags & SF_EMISSIVE ); }
-
-private:
-	class SmokeGrenadeParticle : public Particle
-	{
-	public:
-		float				m_RotationFactor;
-		float				m_CurRotation;
-		float				m_FadeAlpha;		// Set as it moves around.
-		unsigned char		m_ColorInterp;		// Amount between min and max colors.
-		unsigned char		m_Color[4];
-	};
-
-// CBaseEntity.
-public:
-	virtual void	OnDataChanged( DataUpdateType_t updateType );
-	
-// IPrototypeAppEffect.
-public:
-	virtual void	Start( CParticleMgr *pParticleMgr, IPrototypeArgAccess *pArgs );
-
-// IParticleEffect.
-public:
-	virtual void	Update(float fTimeDelta);
-	virtual void RenderParticles( CParticleRenderIterator *pIterator );
-	virtual void SimulateParticles( CParticleSimulateIterator *pIterator );
-	virtual void	NotifyRemove();
-
-private:
-	// The SmokeEmitter represents a grid in 3D space.
-	class SmokeParticleInfo
-	{
-	public:
-		SmokeGrenadeParticle	*m_pParticle;
-		int						m_TradeIndex;		// -1 if not exchanging yet.
-		float					m_TradeClock;		// How long since they started trading.
-		float					m_TradeDuration;	// How long the trade will take to finish.
-		float					m_FadeAlpha;		// Calculated from nearby world geometry.
-		unsigned char			m_Color[4];
-	};
-
-	inline int GetSmokeParticleIndex(int x, int y, int z)	
-	{
-		return z*m_xCount*m_yCount+y*m_xCount+x;
-	}
-
-	inline SmokeParticleInfo *GetSmokeParticleInfo(int x, int y, int z)	
-	{
-		return &m_pSmokeParticleInfos[GetSmokeParticleIndex(x,y,z)];
-	}
-
-	inline void	GetParticleInfoXYZ(int index, int &x, int &y, int &z)
-	{
-		contract_assert( index >= 0 && index < m_xCount * m_yCount * m_zCount );
-		z = index / (m_xCount*m_yCount);
-		int zIndex = z*m_xCount*m_yCount;
-		y = (index - zIndex) / m_xCount;
-		int yIndex = y*m_xCount;
-		x = index - zIndex - yIndex;
-	}
-
-	inline bool IsValidXYZCoords(int x, int y, int z)
-	{
-		return x >= 0 && y >= 0 && z >= 0 && x < m_xCount && y < m_yCount && z < m_zCount;
-	}
-
-	inline Vector GetSmokeParticlePos(int x, int y, int z )	
-	{
-		return WorldAlignMins() + 
-			Vector( x * m_SpacingRadius * 2 + m_SpacingRadius,
-				    y * m_SpacingRadius * 2 + m_SpacingRadius,
-				    z * m_SpacingRadius * 2 + m_SpacingRadius );
-	}
-
-	inline Vector GetSmokeParticlePosIndex(int index)
-	{
-		int x, y, z;
-		GetParticleInfoXYZ(index, x, y, z);
-		return GetSmokeParticlePos(x, y, z);
-	}
-
-	// Start filling the smoke volume
-	void FillVolume();
-
-private:
-// State variables from server.
-	color32 m_Color1;
-	color32 m_Color2;
-	char m_MaterialName[255];
-	float m_ParticleDrawWidth;
-	float m_ParticleSpacingDistance;
-	float m_DensityRampSpeed;
-	float m_RotationSpeed;
-	float m_MovementSpeed;
-	float m_Density;
-	float m_maxDrawDistance;
-	int	  m_spawnflags;
-
-private:
-	CFuncSmokeVolume( const CFuncSmokeVolume & );
-
-	float				m_CurrentDensity;
-	float				m_ParticleRadius;
-	bool				m_bStarted;
-
-	PMaterialHandle		m_MaterialHandle;
-
-	SmokeParticleInfo	*m_pSmokeParticleInfos;
-	int					m_xCount, m_yCount, m_zCount;
-	float				m_SpacingRadius;
-
-	Vector				m_MinColor;
-	Vector				m_MaxColor;
-
-	Vector m_vLastOrigin;
-	QAngle m_vLastAngles;
-	bool m_bFirstUpdate;
-};
 
 IMPLEMENT_REFLECT_CLIENTCLASS( CFuncSmokeVolume, DT_FuncSmokeVolume, CFuncSmokeVolume )
 
@@ -2493,12 +2192,12 @@ CFuncSmokeVolume::CFuncSmokeVolume()
 	m_MaxColor.Init( 1.0, 1.0, 1.0 );
 }
 
-CFuncSmokeVolume::~CFuncSmokeVolume()
+CFuncSmokeVolume::~CFuncSmokeVolume() noexcept
 {
 	delete [] m_pSmokeParticleInfos;
 }
 
-void CFuncSmokeVolume::OnDataChanged( DataUpdateType_t updateType )
+void CFuncSmokeVolume::OnDataChanged_Impl( DataUpdateType_t updateType )
 {		
 	m_MinColor[0] = ( 1.0f / 255.0f ) * m_Color1.r;
 	m_MinColor[1] = ( 1.0f / 255.0f ) * m_Color1.g;
@@ -2528,10 +2227,10 @@ void CFuncSmokeVolume::OnDataChanged( DataUpdateType_t updateType )
 		m_pSmokeParticleInfos = new SmokeParticleInfo[m_xCount * m_yCount * m_zCount];
 		Start( ParticleMgr(), nullptr );
 	}
-	BaseClass::OnDataChanged( updateType );
+	BaseClass::OnDataChanged_Impl( updateType );
 }
 
-void CFuncSmokeVolume::Start( CParticleMgr *pParticleMgr, IPrototypeArgAccess *pArgs )
+void CFuncSmokeVolume::Start_Impl( CParticleMgr *pParticleMgr, IPrototypeArgAccess *pArgs )
 {
 	if( !pParticleMgr->AddEffect( &m_ParticleEffect, this ) )
 		return;
@@ -2542,7 +2241,7 @@ void CFuncSmokeVolume::Start( CParticleMgr *pParticleMgr, IPrototypeArgAccess *p
 	m_bStarted = true;
 }
 
-void CFuncSmokeVolume::Update( float fTimeDelta )
+void CFuncSmokeVolume::Update_Impl( float fTimeDelta )
 {
 	// Update our world space bbox if we've moved at all.
 	// We do this manually because sometimes people make HUGE bboxes, and if they're constantly changing because their
@@ -2723,7 +2422,7 @@ void CFuncSmokeVolume::Update( float fTimeDelta )
 	}
 }
 
-void CFuncSmokeVolume::RenderParticles( CParticleRenderIterator *pIterator )
+void CFuncSmokeVolume::RenderParticles_Impl( CParticleRenderIterator *pIterator )
 {
 	if ( m_CurrentDensity == 0 )
 		return;
@@ -2775,7 +2474,7 @@ void CFuncSmokeVolume::RenderParticles( CParticleRenderIterator *pIterator )
 	}
 }
 
-void CFuncSmokeVolume::SimulateParticles( CParticleSimulateIterator *pIterator )
+void CFuncSmokeVolume::SimulateParticles_Impl( CParticleSimulateIterator *pIterator )
 {
 	if ( m_CurrentDensity == 0 )
 		return;
@@ -2788,7 +2487,7 @@ void CFuncSmokeVolume::SimulateParticles( CParticleSimulateIterator *pIterator )
 	}
 }
 
-void CFuncSmokeVolume::NotifyRemove()
+void CFuncSmokeVolume::NotifyRemove_Impl()
 {
 	m_xCount = m_yCount = m_zCount = 0;
 }
@@ -2869,26 +2568,6 @@ using namespace ::ks::reflect;
 //-----------------------------------------------------------------------------
 // An entity which emits other entities at points 
 //-----------------------------------------------------------------------------
-class CFuncTrackTrain : public CBaseEntity
-{
-	[[= ks::reflect::NetTable{ .name = "DT_FuncTrackTrain" } ]]
-	static constexpr bool ks_class = true;
-
-public:
-	DECLARE_CLASS( CFuncTrackTrain, CBaseEntity );
-	DECLARE_CLIENTCLASS();
-
-public:
-	virtual void OnDataChanged( DataUpdateType_t updateType );
-	virtual bool GetSoundSpatialization( SpatializationInfo_t& info );
-
-	virtual bool IsBaseTrain( void ) const { return true; }
-
-private:
-	int m_nLongAxis;
-	float m_flRadius;
-	float m_flLineLength;
-};
 
 //-----------------------------------------------------------------------------
 // Datatable
@@ -2898,9 +2577,9 @@ IMPLEMENT_REFLECT_CLIENTCLASS( CFuncTrackTrain, DT_FuncTrackTrain, CFuncTrackTra
 //-----------------------------------------------------------------------------
 // Sound spatialization
 //-----------------------------------------------------------------------------
-void CFuncTrackTrain::OnDataChanged( DataUpdateType_t updateType )
+void CFuncTrackTrain::OnDataChanged_Impl( DataUpdateType_t updateType )
 {
-	BaseClass::OnDataChanged( updateType );
+	BaseClass::OnDataChanged_Impl( updateType );
 
 	if (updateType == DATA_UPDATE_CREATED)
 	{
@@ -2931,7 +2610,7 @@ void CFuncTrackTrain::OnDataChanged( DataUpdateType_t updateType )
 //-----------------------------------------------------------------------------
 // Sound spatialization
 //-----------------------------------------------------------------------------
-bool CFuncTrackTrain::GetSoundSpatialization( SpatializationInfo_t& info )
+bool CFuncTrackTrain::GetSoundSpatialization_Impl( SpatializationInfo_t& info )
 {
 	// Out of PVS
 	if ( IsDormant() )
@@ -2970,3 +2649,6 @@ bool CFuncTrackTrain::GetSoundSpatialization( SpatializationInfo_t& info )
 
 	return true;
 }
+
+// the former virtuals of CFuncLadder, dispatched over the entity kinds (entity_kinds.cppm)
+// the former virtuals of CInfoLadderDismount, dispatched over the entity kinds (entity_kinds.cppm)

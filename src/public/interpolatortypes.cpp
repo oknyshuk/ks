@@ -9,7 +9,6 @@ import ks.math.mathlib;
 import ks.math.ssemath;
 import ks.math.vector;
 import ks.platform;
-import ks.simd;
 import ks.tier1.strtools;
 #include "interpolatortypes.h"
 

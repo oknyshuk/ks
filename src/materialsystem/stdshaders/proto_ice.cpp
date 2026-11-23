@@ -3,6 +3,7 @@
 
 #include "BaseVSShader.h"
 #include "proto_ice_helper.h"
+#include "shader_classes.h"
 
 DEFINE_FALLBACK_SHADER( ProtoIce, ProtoIce_dx9 )
 BEGIN_VS_SHADER( ProtoIce_dx9, "ProtoIce" )
@@ -14,7 +15,7 @@ BEGIN_VS_SHADER( ProtoIce_dx9, "ProtoIce" )
 
 	END_SHADER_PARAMS
 
-	void SetupVarsProtoIce( ProtoIceVars_t &info )
+	void CShader::SetupVarsProtoIce( ProtoIceVars_t &info )
 	{
 		info.m_nBaseTexture = BASETEXTURE;
 		info.m_nBaseTextureFrame = FRAME;

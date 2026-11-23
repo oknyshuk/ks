@@ -11,7 +11,6 @@ import ks.core.time;
 import ks.core.tslist;
 import ks.core.vprof;
 import ks.platform;
-import ks.simd;
 import ks.tier1.convar;
 import ks.tier1.keyvalues;
 import ks.tier1.map_ops;
@@ -22,6 +21,7 @@ import ks.tier1.vector_ops;
 #include "filesystem_engine.h"
 #include "vprof_record.h"
 import std;
+import std.compat;
 
 CVProfile *g_pVProfileForDisplay = &g_VProfCurrentProfile;
 

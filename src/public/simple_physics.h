@@ -6,7 +6,6 @@ import std;
 import ks.math.compressed_vector;
 import ks.math.vector;
 import ks.platform;
-import ks.simd;
 
 // CSimplePhysics is a framework for simplified physics simulation.
 // It simulates at a fixed timestep and uses the Verlet integrator.
@@ -34,11 +33,23 @@ public:
 		Vector		m_vPredicted;	// Predicted position
 	};
 
+	// Callbacks bound to the derived object's non-virtual GetNodeForces/ApplyConstraints.
+	// A helper is constructed with IHelper( this ) from the derived class; it must not be
+	// copied or moved (the callbacks refer to the object).
 	class IHelper
 	{
 	public:
-		virtual void	GetNodeForces( CNode *pNodes, int iNode, Vector *pAccel ) = 0;
-		virtual void	ApplyConstraints( CNode *pNodes, int nNodes ) = 0;
+		template <class T>
+		explicit IHelper( T *self ) :
+			GetNodeForces( std::cw<&T::GetNodeForces>, *self ),
+			ApplyConstraints( std::cw<&T::ApplyConstraints>, *self )
+		{
+		}
+		IHelper( const IHelper & ) = delete;
+		IHelper &operator=( const IHelper & ) = delete;
+
+		std::function_ref<void( CNode *pNodes, int iNode, Vector *pAccel )>	GetNodeForces;
+		std::function_ref<void( CNode *pNodes, int nNodes )>				ApplyConstraints;
 	};
 
 

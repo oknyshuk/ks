@@ -9,7 +9,6 @@ import ks.core.platform;
 import ks.core.types;
 import ks.core.wchartypes;
 import ks.platform;
-import ks.simd;
 
 export extern "C++" {
 

@@ -7,7 +7,6 @@ export module ks.tier1.kvpacker;
 import std;
 import ks.core.tslist;
 import ks.platform;
-import ks.simd;
 export import ks.tier1.keyvalues;
 
 export extern "C++" {

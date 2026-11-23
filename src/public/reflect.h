@@ -46,16 +46,14 @@ namespace ks::reflect
 // The annotations of an entity. A class's are those on the class itself and those on its member
 // ks_class: the classes of a game module carry theirs there, because GCC does not merge a pointer
 // to an annotated class with the same pointer type formed where the class is forward-declared
-// (in another partition). The WireVar class templates carry theirs there too: GCC 16, loading
-// imports eagerly, rejects a member of a specialization of an annotated class template reached
-// through two BMIs of one module ("conflicting argument types for imported declaration").
+// (in another partition).
 consteval std::vector<std::meta::info> annotations_on( std::meta::info e )
 {
 	std::vector<std::meta::info> out;
 	for ( auto a : std::meta::annotations_of( e ) ) out.push_back( a );
 	if ( std::meta::is_type( e ) && std::meta::is_class_type( e ) && std::meta::is_complete_type( e ) )
-		for ( auto m : std::meta::members_of( e, std::meta::access_context::unchecked() ) )
-			if ( std::meta::is_variable( m ) && std::meta::has_identifier( m )
+		for ( auto m : std::meta::static_data_members_of( e, std::meta::access_context::unchecked() ) )
+			if ( std::meta::has_identifier( m )
 			     && std::meta::identifier_of( m ) == "ks_class" )
 				for ( auto a : std::meta::annotations_of( m ) ) out.push_back( a );
 	return out;
@@ -147,39 +145,35 @@ consteval const char *indexed_wire_name( std::meta::info where, std::string_view
 }
 
 // ---- wire var unwrapping -----------------------------------------------------
-// A networked member's declared type is a wrapper, not the value that crosses the wire:
-// CNetworkVar( float, m_flFoo ) declares CNetworkVarBase<float, Notifier>. The wrapper says so
-// itself with WireVar, and its payload is its single data member, found structurally. So the
-// member's name stays private to the wrapper and the wrapper family is replaceable without
-// editing this header.
-//
-// This used to match the member names "m_Value" and "m_Val", which had two costs: renaming a
-// wrapper's payload silently changed every prop kind derived from it, and any unrelated type that
-// happened to declare one of those names was silently peeled.
-//
-// The vector, quaternion, color32 and handle variants inherit the payload rather than declaring
-// it, and nonstatic_data_members_of does not cross a base, so bases have to be searched too --
-// otherwise every one of them reads as FIELD_EMBEDDED.
-consteval std::meta::info payload_member_of( std::meta::info t )
+// A networked member's type is a wrapper (ks::net::var<float>) that derives from WireVar<Payload>. Read the
+// payload from that base, searching bases recursively.
+// gcc ice: walking members_of of the wrapper crashes GCC.
+// The payload a wrapper declares through its WireVar<Payload> base, or a null reflection.
+consteval std::meta::info wire_payload_of( std::meta::info t )
 {
-	auto members = std::meta::nonstatic_data_members_of( t, std::meta::access_context::unchecked() );
-	if ( members.size() != 1 )
-		throw std::meta::exception( "a WireVar type must declare exactly one data member", t );
-	return members[0];
+	if ( !std::meta::is_class_type( t ) || !std::meta::is_complete_type( t ) ) return {};
+	for ( auto b : std::meta::bases_of( t, std::meta::access_context::unchecked() ) )
+	{
+		const std::meta::info bt = std::meta::remove_cv( std::meta::type_of( b ) );
+		if ( std::meta::has_template_arguments( bt ) && std::meta::template_of( bt ) == ^^WireVar )
+			return std::meta::template_arguments_of( bt )[0];
+		const std::meta::info r = wire_payload_of( bt );
+		if ( r != std::meta::info{} ) return r;
+	}
+	return {};
 }
 
 consteval std::meta::info unwrap( std::meta::info t )
 {
 	t = std::meta::remove_cv( t );
-	if ( !std::meta::is_class_type( t ) ) return t;
-	if ( has<WireVar>( t ) ) return unwrap( std::meta::type_of( payload_member_of( t ) ) );
+	const std::meta::info p = wire_payload_of( t );
+	return p != std::meta::info{} ? unwrap( p ) : t;
+}
 
-	for ( auto b : std::meta::bases_of( t, std::meta::access_context::unchecked() ) )
-	{
-		const std::meta::info u = unwrap( std::meta::type_of( b ) );
-		if ( u != std::meta::remove_cv( std::meta::type_of( b ) ) ) return u;
-	}
-	return t;
+// The size of what crosses the wire, which for a wrapper is its payload's, not the wrapper's.
+consteval std::size_t wire_size_of( std::meta::info t )
+{
+	return std::meta::size_of( unwrap( t ) );
 }
 
 consteval bool derives_from( std::meta::info t, std::meta::info base )
@@ -197,7 +191,7 @@ consteval bool derives_from( std::meta::info t, std::meta::info base )
 consteval fieldtype_t tag_of_type( std::meta::info t )
 {
 	t = unwrap( t );
-	// CNetworkString and CNetworkArray hold an array in m_Value; the tag is the element's.
+	// ks::net::string and ks::net::array hold an array in m_Value; the tag is the element's.
 	if ( std::meta::is_array_type( t ) ) t = std::meta::remove_extent( t );
 	if ( std::meta::is_class_type( t ) )
 		for ( auto a : annotations_on( t ) )
@@ -217,10 +211,8 @@ consteval fieldtype_t tag_of_type( std::meta::info t )
 	if ( t == ^^unsigned int || t == ^^long || t == ^^unsigned long ) return FIELD_INTEGER;
 	if ( t == ^^long long || t == ^^unsigned long long )              return FIELD_INTEGER64;
 	if ( t == ^^string_t ) return FIELD_STRING;
-	// NO_STRING_T -- which the client defines -- makes string_t a plain `const char *`, and ^^string_t
-	// is then an *alias* reflection that compares equal to nothing, so the line above is dead there
-	// and a string member silently derived FIELD_VOID. C_PlayerResource::m_szName is the only one in
-	// the tree, and its gate caught it as `fieldType legacy 2 vs generated 0`.
+	// NO_STRING_T makes string_t a plain `const char *`, and ^^string_t is then an alias reflection that compares
+	// equal to nothing, so string members need this explicit case (C_PlayerResource::m_szName).
 	if ( t == ^^const char * || t == ^^char * ) return FIELD_STRING;
 	// An enum is networked as its underlying integer. The macros never needed a tag for these
 	// either, since SendPropInt sizes itself from sizeof.
@@ -372,8 +364,8 @@ consteval MemberRef require_member( std::meta::info cls, const name_t &id )
 // `Base::m_pClassSendTable` resolves through inheritance, so this has to recurse.
 consteval bool has_static_member( std::meta::info cls, std::string_view id )
 {
-	for ( auto m : std::meta::members_of( cls, std::meta::access_context::unchecked() ) )
-		if ( std::meta::is_variable( m ) && std::meta::identifier_of( m ) == id ) return true;
+	for ( auto m : std::meta::static_data_members_of( cls, std::meta::access_context::unchecked() ) )
+		if ( std::meta::identifier_of( m ) == id ) return true;
 	for ( auto b : std::meta::bases_of( cls, std::meta::access_context::unchecked() ) )
 		if ( has_static_member( std::meta::type_of( b ), id ) ) return true;
 	return false;
@@ -384,8 +376,8 @@ consteval bool has_static_member( std::meta::info cls, std::string_view id )
 // happens to be in, and the legacy macro only reaches it because ClientClassInit is a friend.
 consteval std::meta::info static_member_of( std::meta::info cls, std::string_view id )
 {
-	for ( auto m : std::meta::members_of( cls, std::meta::access_context::unchecked() ) )
-		if ( std::meta::is_variable( m ) && std::meta::identifier_of( m ) == id ) return m;
+	for ( auto m : std::meta::static_data_members_of( cls, std::meta::access_context::unchecked() ) )
+		if ( std::meta::identifier_of( m ) == id ) return m;
 	for ( auto b : std::meta::bases_of( cls, std::meta::access_context::unchecked() ) )
 		if ( has_static_member( std::meta::type_of( b ), id ) )
 			return static_member_of( std::meta::type_of( b ), id );
@@ -406,19 +398,15 @@ consteval std::meta::info base_with_static_member( std::meta::info cls, std::str
 
 // Whether the base walk resolves to the same m_DataMap the legacy chain did.
 //
-// The legacy emitters set baseMap = &BaseClass::m_DataMap, which names wherever the member is
-// declared -- an ancestor, when BaseClass only inherits it. The reflective emitter walks bases_of
-// and then calls static_member_of on the result, which recurses the same way. What has to agree is
-// therefore the declaration the two paths land on, not the base class each starts from: for
-// CHostage the walk starts at CAI_ExpresserHost<CHostageExpresserShim> and BaseClass names
-// CHostageExpresserShim, but both resolve to CBaseCombatCharacter::m_DataMap.
+// The legacy emitters use &BaseClass::m_DataMap, the declaration found by name (maybe in an ancestor). The
+// reflective emitter walks bases_of and calls static_member_of, which recurses the same way. The two must land
+// on the same declaration, not start from the same base: for CHostage the walk starts at
+// CAI_ExpresserHost<CHostageExpresserShim> and BaseClass names CHostageExpresserShim, but both resolve to
+// CBaseCombatCharacter::m_DataMap. This compares the class each is declared in, because comparing
+// std::meta::info directly depends on how identity is implemented.
 //
-// Comparing the declarations directly depends on how std::meta::info identity is implemented, so
-// this compares the class each is declared in -- which is the datamap_t the chain walks to, and so
-// the property that actually matters at runtime.
-//
-// `B` is a template parameter rather than a value because reaching a private typedef is only
-// well-formed where the class gives access, which is not namespace scope.
+// `B` is a template parameter because reaching a private typedef is only well-formed where the class gives
+// access, which is not namespace scope.
 template <class B>
 consteval std::meta::info legacy_base_map()
 {
@@ -589,9 +577,15 @@ consteval const char *external_name( std::meta::info m )
 	return intern( std::meta::identifier_of( m ) );
 }
 
+// Flatten is on the class itself, so the annotations of the type are enough.
+// gcc ice: also enumerating members (annotations_on) makes GCC declare the implicit special members of every
+// base, which ICEs for classes in another module partition.
 consteval bool is_flatten_base( std::meta::info b )
 {
-	return has<Flatten>( std::meta::remove_cv( std::meta::type_of( b ) ) );
+	for ( auto a : std::meta::annotations_of( std::meta::remove_cv( std::meta::type_of( b ) ) ) )
+		if ( std::meta::remove_cv( std::meta::type_of( a ) ) == ^^Flatten )
+			return true;
+	return false;
 }
 
 template <class A>
@@ -673,7 +667,7 @@ consteval NetTable primary_net_table()
 }
 
 // ---- shared by the send and recv emitters ------------------------------------
-// NetworkVarEmbedded<T> derives from T instead of boxing it, so descend through any class that adds
+// ks::net::embedded<T> derives from T instead of boxing it, so descend through any class that adds
 // no members of its own.
 consteval std::meta::info embedded_class_of( std::meta::info t )
 {
@@ -726,7 +720,7 @@ consteval std::vector<std::meta::info> tagged_functions( std::meta::info cls )
 	return out;
 }
 
-// CNetworkString( name, len ) and CNetworkArray( type, name, count ) both store an array
+// ks::net::string<N> and ks::net::array<T, N> both store an array
 // in m_Value, but a char array is a string prop and anything else is an array prop, so the
 // two have to be told apart before dispatching on the tag.
 consteval bool is_array_member( std::meta::info t )
@@ -748,4 +742,3 @@ consteval std::size_t array_element_size( std::meta::info t )
 }
 
 } // namespace ks::reflect
-

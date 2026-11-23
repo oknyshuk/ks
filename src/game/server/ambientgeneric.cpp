@@ -2,8 +2,6 @@
 // Copyright (c) 1996-2008 Valve Corporation
 
 module;
-#include <stdlib.h>
-#include <math.h>
 #include "eiface.h"
 #include "networkvar.h"
 #include "reflect.h"
@@ -11,9 +9,6 @@ module;
 #include "studio.h"
 #include "vphysics_interface.h"
 #include "baseentity.h"
-#include "entity_dispatch.h"
-#include "entity_dispatch_list.h"
-#include "entity_kinds_dump.h"
 #include "reflect_datamap.h"
 #include "util.h"
 #include "bone_setup.h"
@@ -25,26 +20,44 @@ module;
 module ks.server;
 
 import std;
+import std.compat;
 import ks.core.basetypes;
 import ks.core.dbg;
 import ks.platform;
-import ks.simd;
 import ks.tier1.interfaces;
 import ks.tier1.reflect_wirevar;
-import :fish;
+import :shared_defs;
+import :game_system;
+import :entity_handle;
+import :entity_io;
+import :physics;
+import :animating;
+import :flex;
+import :combat_character;
+import :breakable;
+import :brush;
+import :env;
+import :effects;
+import :tempent;
+import :logic;
 import :player;
-import :vscript;
+import :gamerules;
+import :nav;
+import :entity;
+import :entity_list;
+import :sound;
+import :vscript_glue;
+import :weapon_info;
+import :props;
+import :triggers;
 import :sharedvar;
-import :baseentity;
-import :entity_dispatch;
-import :entity_kind;
-import :entity_2;
+import :reflect_fields;
 import ks.game.shareddefs;
 import :cstrike15.bot.bot;
-import :entityutil;
+import :functors;
 import ks.game.gamemovement;
 import ks.game.mapentities_shared;
-import :nav_4;
+import :phys_objects;
 import ks.core.platform;
 import ks.tier1.convar;
 import ks.tier1.cvar;
@@ -65,6 +78,7 @@ import ks.tier1.iconvar;
 import ks.tier1.createinterface;
 import ks.tier1.keyvalues;
 import ks.tier1.registry;
+import :entity_kinds;
 
 class CBaseEntity;
 struct inputdata_t;
@@ -1513,7 +1527,7 @@ void SetActivityForSequence( CStudioHdr *pstudiohdr, int i )
 
 void IndexModelSequences( CStudioHdr *pstudiohdr )
 {
-	CVProfScope _( "IndexModelSequences", 2, IsServerDll() ? VPROF_BUDGETGROUP_SERVER_ANIM : VPROF_BUDGETGROUP_CLIENT_ANIMATION, false, BUDGETFLAG_ALL );
+	CVProfScope _( "IndexModelSequences", 2, VPROF_BUDGETGROUP_SERVER_ANIM, false, BUDGETFLAG_ALL );
 	int i;
 
 	if (! pstudiohdr)
@@ -2626,72 +2640,35 @@ ConVar mp_ik( side_registry(), "mp_ik", "1", FCVAR_REPLICATED | FCVAR_DEVELOPMEN
 float g_flLastBodyPitch, g_flLastBodyYaw, m_flLastMoveYaw;
 
 // ------------------------------------------------------------------------------------------------ //
-// CBasePlayerAnimState implementation.
+// CCSPlayerAnimState implementation.
 // ------------------------------------------------------------------------------------------------ //
 
-CBasePlayerAnimState::CBasePlayerAnimState()
-{
-	m_flEyeYaw = 0.0f;
-	m_flEyePitch = 0.0f;
-	m_bCurrentFeetYawInitialized = false;
-	m_flCurrentTorsoYaw = 0.0f;
-	m_flCurrentTorsoYaw = TURN_NONE;
-	m_flMaxGroundSpeed = 0.0f;
-	m_flStoredCycle = 0.0f;
-
-	m_flGaitYaw = 0.0f;
-	m_flGoalFeetYaw = 0.0f;
-	m_flCurrentFeetYaw = 0.0f;
-	m_bForceAimYaw = false;
-	m_flLastYaw = 0.0f;
-	m_flLastTurnTime = 0.0f;
-	m_angRender.Init();
-	m_vLastMovePose.Init();
-	m_iCurrent8WayIdleSequence = -1;
-	m_iCurrent8WayCrouchIdleSequence = -1;
-
-	m_pOuter = nullptr;
-	m_eCurrentMainSequenceActivity = ACT_IDLE;
-	m_flLastAnimationStateClearTime = 0.0f;
-	
-	m_bInFootPlantIdleTurn = false;
-	m_flFootPlantIdleTurnCycle = 0.0f;
-	m_bFootPlantIdleNeedToLiftFeet = false;
-
-	m_flPoseParamTargetDampenedScaleIdeal = 0.0f;
-}
-
-CBasePlayerAnimState::~CBasePlayerAnimState()
+CCSPlayerAnimState::~CCSPlayerAnimState() noexcept
 {
 }
 
-void CBasePlayerAnimState::Init( CBaseAnimatingOverlay *pPlayer, const CModAnimConfig &config )
+void CCSPlayerAnimState::Init( CBaseAnimatingOverlay *pPlayer, const CModAnimConfig &config )
 {
 	m_pOuter = pPlayer;
 	m_AnimConfig = config;
 	ClearAnimationState();
 }
 
-void CBasePlayerAnimState::Release()
-{
-	delete this;
-}
-
-void CBasePlayerAnimState::ClearAnimationState()
+void CCSPlayerAnimState::BaseClearAnimationState()
 {
 	ClearAnimationLayers();
 	m_bCurrentFeetYawInitialized = false;
 	m_flLastAnimationStateClearTime = gpGlobals->curtime;
 }
 
-float CBasePlayerAnimState::TimeSinceLastAnimationStateClear() const
+float CCSPlayerAnimState::TimeSinceLastAnimationStateClear() const
 {
 	return gpGlobals->curtime - m_flLastAnimationStateClearTime;
 }
 
-void CBasePlayerAnimState::Update( float eyeYaw, float eyePitch )
+void CCSPlayerAnimState::BaseUpdate( float eyeYaw, float eyePitch )
 {
-	CVProfScope _( "CBasePlayerAnimState::Update", 1, VPROF_BUDGETGROUP_OTHER_UNACCOUNTED, false, 0 );
+	CVProfScope _( "CCSPlayerAnimState::Update", 1, VPROF_BUDGETGROUP_OTHER_UNACCOUNTED, false, 0 );
 
 	// Clear animation overlays because we're about to completely reconstruct them.
 	ClearAnimationLayers();
@@ -2724,41 +2701,25 @@ void CBasePlayerAnimState::Update( float eyeYaw, float eyePitch )
 	}
 }
 
-bool CBasePlayerAnimState::ShouldUpdateAnimState()
+bool CCSPlayerAnimState::ShouldUpdateAnimState()
 {
 	// By default, don't update their animation state when they're dead because they're
 	// either a ragdoll or they're not drawn.
 	return GetOuter()->IsAlive();
 }
 
-bool CBasePlayerAnimState::ShouldChangeSequences( void ) const
+bool CCSPlayerAnimState::ShouldChangeSequences( void ) const
 {
 	return true;
 }
 
-void CBasePlayerAnimState::SetOuterPoseParameter( int iParam, float flValue )
+void CCSPlayerAnimState::SetOuterPoseParameter( int iParam, float flValue )
 {
 	// Make sure to set all the history values too, otherwise the server can overwrite them.
 	GetOuter()->SetPoseParameter( iParam, flValue );
 }
 
-void CBasePlayerAnimState::ClearAnimationLayers()
-{
-	contract_assert( 0 ); // unused?
-
-	CVProfScope _( "CBasePlayerAnimState::ClearAnimationLayers", 1, VPROF_BUDGETGROUP_OTHER_UNACCOUNTED, false, 0 );
-	if ( !m_pOuter )
-		return;
-
-	m_pOuter->SetNumAnimOverlays( AIMSEQUENCE_LAYER+NUM_AIMSEQUENCE_LAYERS );
-	for ( int i=0; i < m_pOuter->GetNumAnimOverlays(); i++ )
-	{
-		m_pOuter->GetAnimOverlay( i )->SetOrder( CBaseAnimatingOverlay::MAX_OVERLAYS );
-		m_pOuter->GetAnimOverlay( i )->m_fFlags = 0;
-	}
-}
-
-void CBasePlayerAnimState::RestartMainSequence()
+void CCSPlayerAnimState::RestartMainSequence()
 {
 	CBaseAnimatingOverlay *pPlayer = GetOuter();
 
@@ -2766,9 +2727,9 @@ void CBasePlayerAnimState::RestartMainSequence()
 	pPlayer->SetCycle( 0 );
 }
 
-void CBasePlayerAnimState::ComputeSequences( CStudioHdr *pStudioHdr )
+void CCSPlayerAnimState::BaseComputeSequences( CStudioHdr *pStudioHdr )
 {
-	CVProfScope _( "CBasePlayerAnimState::ComputeSequences", 1, VPROF_BUDGETGROUP_OTHER_UNACCOUNTED, false, 0 );
+	CVProfScope _( "CCSPlayerAnimState::ComputeSequences", 1, VPROF_BUDGETGROUP_OTHER_UNACCOUNTED, false, 0 );
 
 	ComputeMainSequence();		// Lower body (walk/run/idle).
 	UpdateInterpolators();		// The groundspeed interpolator uses the main sequence info.
@@ -2779,14 +2740,14 @@ void CBasePlayerAnimState::ComputeSequences( CStudioHdr *pStudioHdr )
 	}
 }
 
-void CBasePlayerAnimState::ResetGroundSpeed( void )
+void CCSPlayerAnimState::ResetGroundSpeed( void )
 {
 	m_flMaxGroundSpeed = GetCurrentMaxGroundSpeed();
 }
 
-void CBasePlayerAnimState::ComputeMainSequence()
+void CCSPlayerAnimState::ComputeMainSequence()
 {
-	CVProfScope _( "CBasePlayerAnimState::ComputeMainSequence", 1, VPROF_BUDGETGROUP_OTHER_UNACCOUNTED, false, 0 );
+	CVProfScope _( "CCSPlayerAnimState::ComputeMainSequence", 1, VPROF_BUDGETGROUP_OTHER_UNACCOUNTED, false, 0 );
 
 	CBaseAnimatingOverlay *pPlayer = GetOuter();
 
@@ -2810,7 +2771,7 @@ void CBasePlayerAnimState::ComputeMainSequence()
 
 }
 
-void CBasePlayerAnimState::ResetCycleAcrossCustomActivityChange( Activity iCurrent, Activity iNew )
+void CCSPlayerAnimState::ResetCycleAcrossCustomActivityChange( Activity iCurrent, Activity iNew )
 {
 	if ( !GetOuter() )
 		return;
@@ -2821,7 +2782,7 @@ void CBasePlayerAnimState::ResetCycleAcrossCustomActivityChange( Activity iCurre
 	}
 }
 
-bool CBasePlayerAnimState::ShouldResetMainSequence( int iCurrentSequence, int iNewSequence )
+bool CCSPlayerAnimState::ShouldResetMainSequence( int iCurrentSequence, int iNewSequence )
 {
 	if ( !GetOuter() )
 		return false;
@@ -2829,14 +2790,14 @@ bool CBasePlayerAnimState::ShouldResetMainSequence( int iCurrentSequence, int iN
 	return GetOuter()->GetSequenceActivity( iCurrentSequence ) == GetOuter()->GetSequenceActivity( iNewSequence );
 }
 
-bool CBasePlayerAnimState::ShouldResetGroundSpeed( Activity oldActivity, Activity idealActivity )
+bool CCSPlayerAnimState::ShouldResetGroundSpeed( Activity oldActivity, Activity idealActivity )
 {
 	// If we went from idle to walk, reset the interpolation history.
 	return ( (oldActivity == ACT_CROUCHIDLE || oldActivity == ACT_IDLE || oldActivity == ACT_TURN || oldActivity == ACT_STEP_FORE ) && 
 			 (idealActivity == ACT_WALK || idealActivity == ACT_RUN_CROUCH || idealActivity == ACT_WALK_CROUCH || idealActivity == ACT_RUN ) );
 }
 
-void CBasePlayerAnimState::UpdateAimSequenceLayers(
+void CCSPlayerAnimState::UpdateAimSequenceLayers(
 	float flCycle,
 	int iFirstLayer,
 	bool bForceIdle,
@@ -2861,7 +2822,7 @@ void CBasePlayerAnimState::UpdateAimSequenceLayers(
 
 }
 
-void CBasePlayerAnimState::OptimizeLayerWeights( int iFirstLayer, int nLayers )
+void CCSPlayerAnimState::OptimizeLayerWeights( int iFirstLayer, int nLayers )
 {
 	int i;
 
@@ -2909,16 +2870,16 @@ void CBasePlayerAnimState::OptimizeLayerWeights( int iFirstLayer, int nLayers )
 	}
 }
 
-bool CBasePlayerAnimState::ShouldBlendAimSequenceToIdle()
+bool CCSPlayerAnimState::ShouldBlendAimSequenceToIdle()
 {
 	Activity act = GetCurrentMainSequenceActivity();
 
 	return (act == ACT_RUN || act == ACT_LEAP || act == ACT_WALK || act == ACT_JUMP || act == ACT_RUNTOIDLE || act == ACT_RUN_CROUCH || act == ACT_WALK_CROUCH );
 }
 
-void CBasePlayerAnimState::ComputeAimSequence()
+void CCSPlayerAnimState::ComputeAimSequence()
 {
-	CVProfScope _( "CBasePlayerAnimState::ComputeAimSequence", 1, VPROF_BUDGETGROUP_OTHER_UNACCOUNTED, false, 0 );
+	CVProfScope _( "CCSPlayerAnimState::ComputeAimSequence", 1, VPROF_BUDGETGROUP_OTHER_UNACCOUNTED, false, 0 );
 
 	// Synchronize the lower and upper body cycles.
 	float flCycle = m_pOuter->GetCycle();
@@ -2945,82 +2906,23 @@ void CBasePlayerAnimState::ComputeAimSequence()
 	OptimizeLayerWeights( AIMSEQUENCE_LAYER, NUM_AIMSEQUENCE_LAYERS );
 }
 
-int CBasePlayerAnimState::CalcSequenceIndex( const char *pBaseName, ... )
+void CCSPlayerAnimState::UpdateInterpolators()
 {
-	char szFullName[512];
-	std::va_list marker;
-	__builtin_va_start( marker, pBaseName );
-	V_vsnprintf( szFullName, sizeof( szFullName ), pBaseName, marker );
-	__builtin_va_end( marker );
-	int iSequence = GetOuter()->LookupSequence( szFullName );
-	
-	// Show warnings if we can't find anything here.
-	if ( iSequence == -1 )
-	{
-		static std::set< std::string, ks::iless > warned;
-		if ( warned.emplace( szFullName ).second )
-		{
-			Warning( "CalcSequenceIndex: can't find '%s'.\n", szFullName );
-		}
-
-		iSequence = 0;
-	}
-
-	return iSequence;
-}
-
-void CBasePlayerAnimState::UpdateInterpolators()
-{
-	CVProfScope _( "CBasePlayerAnimState::UpdateInterpolators", 1, VPROF_BUDGETGROUP_OTHER_UNACCOUNTED, false, 0 );
+	CVProfScope _( "CCSPlayerAnimState::UpdateInterpolators", 1, VPROF_BUDGETGROUP_OTHER_UNACCOUNTED, false, 0 );
 
 	// First, figure out their current max speed based on their current activity.
 	float flCurMaxSpeed = GetCurrentMaxGroundSpeed();
 	m_flMaxGroundSpeed = flCurMaxSpeed;
 }
 
-float CBasePlayerAnimState::GetInterpolatedGroundSpeed()
+float CCSPlayerAnimState::GetInterpolatedGroundSpeed()
 {
 	return m_flMaxGroundSpeed;
 }
 
-float CBasePlayerAnimState::CalcMovementPlaybackRate( bool *bIsMoving )
+void CCSPlayerAnimState::ComputePlaybackRate()
 {
-	// Determine ideal playback rate
-	Vector vel;
-	GetOuterAbsVelocity( vel );
-
-	float speed = vel.Length2D();
-	bool isMoving = ( speed > MOVING_MINIMUM_SPEED );
-
-	*bIsMoving = false;
-	float flReturnValue = 1;
-
-	if ( isMoving && CanThePlayerMove() )
-	{
-		float flGroundSpeed = GetInterpolatedGroundSpeed();
-		if ( flGroundSpeed < 0.001f )
-		{
-			flReturnValue = 0.01;
-		}
-		else
-		{
-			flReturnValue = speed / flGroundSpeed;
-			flReturnValue = clamp( flReturnValue, 0.01, 10 );	// don't go nuts here.
-		}
-		*bIsMoving = true;
-	}
-	
-	return flReturnValue;
-}
-
-bool CBasePlayerAnimState::CanThePlayerMove()
-{
-	return true;
-}
-
-void CBasePlayerAnimState::ComputePlaybackRate()
-{
-	CVProfScope _( "CBasePlayerAnimState::ComputePlaybackRate", 1, VPROF_BUDGETGROUP_OTHER_UNACCOUNTED, false, 0 );
+	CVProfScope _( "CCSPlayerAnimState::ComputePlaybackRate", 1, VPROF_BUDGETGROUP_OTHER_UNACCOUNTED, false, 0 );
 	if ( m_AnimConfig.m_LegAnimType != LEGANIM_9WAY && m_AnimConfig.m_LegAnimType != LEGANIM_8WAY )
 	{
 		// When using a 9-way blend, playback rate is always 1 and we just scale the pose params
@@ -3038,7 +2940,7 @@ void CBasePlayerAnimState::ComputePlaybackRate()
 // Purpose: 
 // Output : CBasePlayer
 //-----------------------------------------------------------------------------
-CBaseAnimatingOverlay *CBasePlayerAnimState::GetOuter() const
+CBaseAnimatingOverlay *CCSPlayerAnimState::GetOuter() const
 {
 	return m_pOuter;
 }
@@ -3047,7 +2949,7 @@ CBaseAnimatingOverlay *CBasePlayerAnimState::GetOuter() const
 // Purpose: 
 // Input  : dt - 
 //-----------------------------------------------------------------------------
-void CBasePlayerAnimState::EstimateYaw()
+void CCSPlayerAnimState::EstimateYaw()
 {
 	Vector est_velocity;
 	GetOuterAbsVelocity( est_velocity );
@@ -3068,9 +2970,9 @@ static constexpr auto MOVEMENT_MAXIMUM_PLAYBACK_RATE = 1.3f;
 // Purpose: Override for backpeddling
 // Input  : dt - 
 //-----------------------------------------------------------------------------
-void CBasePlayerAnimState::ComputePoseParam_MoveYaw( CStudioHdr *pStudioHdr )
+void CCSPlayerAnimState::ComputePoseParam_MoveYaw( CStudioHdr *pStudioHdr )
 {
-	CVProfScope _( "CBasePlayerAnimState::ComputePoseParam_MoveYaw", 1, VPROF_BUDGETGROUP_OTHER_UNACCOUNTED, false, 0 );
+	CVProfScope _( "CCSPlayerAnimState::ComputePoseParam_MoveYaw", 1, VPROF_BUDGETGROUP_OTHER_UNACCOUNTED, false, 0 );
 
 	//Matt: Goldsrc style animations need to not rotate the model
 	if ( m_AnimConfig.m_LegAnimType == LEGANIM_GOLDSRC )
@@ -3179,9 +3081,9 @@ void CBasePlayerAnimState::ComputePoseParam_MoveYaw( CStudioHdr *pStudioHdr )
 //-----------------------------------------------------------------------------
 // Purpose: 
 //-----------------------------------------------------------------------------
-void CBasePlayerAnimState::ComputePoseParam_BodyPitch( CStudioHdr *pStudioHdr )
+void CCSPlayerAnimState::ComputePoseParam_BodyPitch( CStudioHdr *pStudioHdr )
 {
-	CVProfScope _( "CBasePlayerAnimState::ComputePoseParam_BodyPitch", 1, VPROF_BUDGETGROUP_OTHER_UNACCOUNTED, false, 0 );
+	CVProfScope _( "CCSPlayerAnimState::ComputePoseParam_BodyPitch", 1, VPROF_BUDGETGROUP_OTHER_UNACCOUNTED, false, 0 );
 
 	// Get pitch from v_angle
 	float flPitch = m_flEyePitch;
@@ -3208,7 +3110,7 @@ void CBasePlayerAnimState::ComputePoseParam_BodyPitch( CStudioHdr *pStudioHdr )
 //			current - 
 // Output : int
 //-----------------------------------------------------------------------------
-int CBasePlayerAnimState::ConvergeAngles( float goal,float maxrate, float maxgap, float dt, float& current )
+int CCSPlayerAnimState::ConvergeAngles( float goal,float maxrate, float maxgap, float dt, float& current )
 {
 	int direction = TURN_NONE;
 
@@ -3271,9 +3173,9 @@ int CBasePlayerAnimState::ConvergeAngles( float goal,float maxrate, float maxgap
 	return direction;
 }
 
-void CBasePlayerAnimState::ComputePoseParam_BodyYaw()
+void CCSPlayerAnimState::ComputePoseParam_BodyYaw()
 {
-	CVProfScope _( "CBasePlayerAnimState::ComputePoseParam_BodyYaw", 1, VPROF_BUDGETGROUP_OTHER_UNACCOUNTED, false, 0 );
+	CVProfScope _( "CCSPlayerAnimState::ComputePoseParam_BodyYaw", 1, VPROF_BUDGETGROUP_OTHER_UNACCOUNTED, false, 0 );
 
 	// Find out which way he's running (m_flEyeYaw is the way he's looking).
 	Vector vel;
@@ -3390,7 +3292,7 @@ void CBasePlayerAnimState::ComputePoseParam_BodyYaw()
 	g_flLastBodyYaw = flCurrentTorsoYaw;
 }
 
-float CBasePlayerAnimState::SetOuterBodyYaw( float flValue )
+float CCSPlayerAnimState::SetOuterBodyYaw( float flValue )
 {
 	int body_yaw = GetOuter()->LookupPoseParameter( "body_yaw" );
 	if ( body_yaw < 0 )
@@ -3407,7 +3309,7 @@ float CBasePlayerAnimState::SetOuterBodyYaw( float flValue )
 // Input  : activity - 
 // Output : Activity
 //-----------------------------------------------------------------------------
-Activity CBasePlayerAnimState::BodyYawTranslateActivity( Activity activity )
+Activity CCSPlayerAnimState::BodyYawTranslateActivity( Activity activity )
 {
 	// Not even standing still, sigh
 	if ( activity != ACT_IDLE )
@@ -3428,22 +3330,22 @@ Activity CBasePlayerAnimState::BodyYawTranslateActivity( Activity activity )
 	return activity;
 }
 
-const QAngle& CBasePlayerAnimState::GetRenderAngles()
+const QAngle& CCSPlayerAnimState::GetRenderAngles()
 {
 	return m_angRender;
 }
 
-void CBasePlayerAnimState::SetForceAimYaw( bool bForce )
+void CCSPlayerAnimState::SetForceAimYaw( bool bForce )
 {
 	m_bForceAimYaw = bForce;
 }
 
-void CBasePlayerAnimState::GetOuterAbsVelocity( Vector& vel ) const
+void CCSPlayerAnimState::GetOuterAbsVelocity( Vector& vel ) const
 {
 	vel = GetOuter()->GetAbsVelocity();
 }
 
-float CBasePlayerAnimState::GetOuterXYSpeed() const
+float CCSPlayerAnimState::GetOuterXYSpeed() const
 {
 	Vector vel;
 	GetOuterAbsVelocity( vel );
@@ -3451,7 +3353,7 @@ float CBasePlayerAnimState::GetOuterXYSpeed() const
 }
 
 // -----------------------------------------------------------------------------
-void CBasePlayerAnimState::AnimStateLog( const char *pMsg, ... )
+void CCSPlayerAnimState::AnimStateLog( const char *pMsg, ... )
 {
 	// Format the string.
 	char str[4096];
@@ -3476,7 +3378,7 @@ void CBasePlayerAnimState::AnimStateLog( const char *pMsg, ... )
 }
 
 // -----------------------------------------------------------------------------
-void CBasePlayerAnimState::AnimStatePrintf( int iLine, const char *pMsg, ... )
+void CCSPlayerAnimState::AnimStatePrintf( int iLine, const char *pMsg, ... )
 {
 	// Format the string.
 	char str[4096];
@@ -3493,7 +3395,7 @@ void CBasePlayerAnimState::AnimStatePrintf( int iLine, const char *pMsg, ... )
 }
 
 // -----------------------------------------------------------------------------
-void CBasePlayerAnimState::DebugShowAnimState( int iStartLine )
+void CCSPlayerAnimState::BaseDebugShowAnimState( int iStartLine )
 {
 	Vector vOuterVel;
 	GetOuterAbsVelocity( vOuterVel );
@@ -3572,7 +3474,7 @@ void CBasePlayerAnimState::DebugShowAnimState( int iStartLine )
 }
 
 // -----------------------------------------------------------------------------
-void CBasePlayerAnimState::DebugShowAnimStateFull( int iStartLine )
+void CCSPlayerAnimState::DebugShowAnimStateFull( int iStartLine )
 {
 	AnimStateLog( "----------------- frame %d -----------------\n", gpGlobals->framecount );
 
@@ -3582,17 +3484,12 @@ void CBasePlayerAnimState::DebugShowAnimStateFull( int iStartLine )
 }
 
 // -----------------------------------------------------------------------------
-int CBasePlayerAnimState::SelectWeightedSequence( Activity activity ) 
-{
-	return GetOuter()->SelectWeightedSequence( activity ); 
-}
-
-float CBasePlayerAnimState::GetFeetYawRate( void )
+float CCSPlayerAnimState::BaseGetFeetYawRate( void )
 {
 	return mp_feetyawrate.GetFloat();
 }
 
-Activity CBasePlayerAnimState::GetCurrentMainSequenceActivity() const
+Activity CCSPlayerAnimState::GetCurrentMainSequenceActivity() const
 {
 	return m_eCurrentMainSequenceActivity;
 }

@@ -4,28 +4,33 @@
 
 import std;
 import ks.platform;
-import ks.simd;
 import ks.tier1.keyvalues;
 
 inline constexpr const char *IMATERIAL_PROXY_INTERFACE_VERSION = "_IMaterialProxy003";
 
 class IMaterial;
 
+// Not polymorphic: the client defines the operations (material_proxy_dispatch.cpp), switching over
+// m_nProxyKind, the closed set of client material proxies.
 class IMaterialProxy
 {
 public:
-	virtual bool Init( IMaterial* pMaterial, KeyValues *pKeyValues ) = 0;
-	virtual void OnBind( void * ) = 0;
-	virtual void Release() = 0;
-	virtual IMaterial *	GetMaterial() = 0;
+	[[gnu::weak]] bool Init( IMaterial* pMaterial, KeyValues *pKeyValues );
+	[[gnu::weak]] void OnBind( void * );
+	[[gnu::weak]] void Release();
+	[[gnu::weak]] IMaterial *GetMaterial();
+	[[gnu::weak]] bool CanBeCalledAsync() const;
 
-	// Is this material proxy allowed to be called in the async thread? Most are no, a few are yes.
-	// This could be converted from a true interface to having a single bool that gets set at construction
-	// time for this. I'm considering it because this gets called on the hot path, but it's probably not 
-	// worth it now.
-	virtual bool CanBeCalledAsync() const { return false; }
+	// The defaults of the operations above, which the client dispatches over its closed set of proxies
+	// (game/client/material_proxy_kinds.cppm); a proxy class overrides them by declaring its own.
+	bool Init_Impl( IMaterial* pMaterial, KeyValues *pKeyValues );
+	void OnBind_Impl( void * );
+	void Release_Impl();
+	IMaterial *GetMaterial_Impl();
+	bool CanBeCalledAsync_Impl() const;
+
+	unsigned short m_nProxyKind = 0;
 
 protected:
-	// no one should call this directly
-	virtual ~IMaterialProxy() {}
+	~IMaterialProxy() = default;
 };

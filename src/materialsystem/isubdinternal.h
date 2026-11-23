@@ -8,7 +8,7 @@
 //-----------------------------------------------------------------------------
 // Forward declarations
 //-----------------------------------------------------------------------------
-class ITextureInternal;
+class ITexture;
 
 //-----------------------------------------------------------------------------
 // Subdivision surface manager class
@@ -16,6 +16,10 @@ class ITextureInternal;
 class ISubDMgr
 {
 public:
+	ISubDMgr();
+	ISubDMgr( const ISubDMgr & ) = delete;
+	ISubDMgr &operator=( const ISubDMgr & ) = delete;
+
 	bool ShouldAllocateTextures();			//
 	void AllocateTextures();				// Allocate & free textures
 	void FreeTextures();					//
@@ -31,6 +35,13 @@ public:
 	void Unlock();
 
 	ShaderAPITextureHandle_t SubDTexture();		// Return the subd position texture
+
+private:
+	ShaderAPITextureHandle_t m_hSysMem;
+	ShaderAPITextureHandle_t m_hDefaultPool;
+	int m_nRowsLocked;
+	int m_nOffsetGeometry;
+	int m_nOffsetTangents;
 };
 
 extern ISubDMgr *g_pSubDMgr;

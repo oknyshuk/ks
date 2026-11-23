@@ -5,7 +5,8 @@
 //-----------------------------------------------------------------------------
 // Purpose: Skips ahead in demo to specified frame/time
 //-----------------------------------------------------------------------------
-#include "cl_demoaction.h"
+class CBaseDemoAction;
+struct DemoActionTimingContext;
 #include "shake.h"
 #include "client_textmessage.h"
 import ks.tier1.keyvalues;
@@ -14,15 +15,14 @@ import ks.tier1.text_writer;
 import ks.tier1.timeutils;
 import ks.tier1.uniqueid;
 
-class CDemoActionSkipAhead : public CBaseDemoAction
+class CDemoActionSkipAhead
 {
-	typedef CBaseDemoAction BaseClass;
 
 public:
-	bool Init( KeyValues *pInitData );
-	bool Update( const DemoActionTimingContext& tc );
-	void FireAction( void );
-	void SaveKeysToBuffer( int depth, ks::text_writer& buf );
+	bool Init( CBaseDemoAction &self, KeyValues *pInitData );
+	bool Update( CBaseDemoAction &self, const DemoActionTimingContext& tc );
+	void FireAction( CBaseDemoAction &self );
+	void SaveKeysToBuffer( CBaseDemoAction &self, int depth, ks::text_writer& buf );
 
 	void SetSkipToTick( int tick );
 	void SetSkipToTime( float t );
@@ -39,13 +39,12 @@ public:
 //-----------------------------------------------------------------------------
 // Purpose: Simply stops playback of demo
 //-----------------------------------------------------------------------------
-class CDemoActionStopPlayback : public CBaseDemoAction
+class CDemoActionStopPlayback
 {
-	typedef CBaseDemoAction BaseClass;
 
 public:
-	bool Update( const DemoActionTimingContext& tc );
-	void			FireAction( void );
+	bool Update( CBaseDemoAction &self, const DemoActionTimingContext& tc );
+	void			FireAction( CBaseDemoAction &self );
 
 public:
 
@@ -55,14 +54,13 @@ public:
 //-----------------------------------------------------------------------------
 // Purpose: Skips ahead in demo to specified frame/time
 //-----------------------------------------------------------------------------
-class CDemoActionPlayCommands : public CBaseDemoAction
+class CDemoActionPlayCommands
 {
-	typedef CBaseDemoAction BaseClass;
 
 public:
-	bool Init( KeyValues *pInitData );
-	void FireAction( void );
-	void SaveKeysToBuffer( int depth, ks::text_writer& buf );
+	bool Init( CBaseDemoAction &self, KeyValues *pInitData );
+	void FireAction( CBaseDemoAction &self );
+	void SaveKeysToBuffer( CBaseDemoAction &self, int depth, ks::text_writer& buf );
 
 	void		SetCommandStream( char const *stream );
 	char const	*GetCommandStream( void ) const;
@@ -80,14 +78,13 @@ public:
 //-----------------------------------------------------------------------------
 // Purpose: Screen fade actions
 //-----------------------------------------------------------------------------
-class CDemoActionScreenFadeStart : public CBaseDemoAction
+class CDemoActionScreenFadeStart
 {
-	typedef CBaseDemoAction BaseClass;
 
 public:
-	bool Init( KeyValues *pInitData );
-	void FireAction( void );
-	void SaveKeysToBuffer( int depth, ks::text_writer& buf );
+	bool Init( CBaseDemoAction &self, KeyValues *pInitData );
+	void FireAction( CBaseDemoAction &self );
+	void SaveKeysToBuffer( CBaseDemoAction &self, int depth, ks::text_writer& buf );
 
 	ScreenFade_t *GetScreenFade( void );
 
@@ -100,14 +97,13 @@ public:
 //-----------------------------------------------------------------------------
 // Purpose: Text message actions
 //-----------------------------------------------------------------------------
-class CDemoActionTextMessageStart : public CBaseDemoAction
+class CDemoActionTextMessageStart
 {
-	typedef CBaseDemoAction BaseClass;
 
 public:
-	bool Init( KeyValues *pInitData );
-	void			FireAction( void );
-	void SaveKeysToBuffer( int depth, ks::text_writer& buf );
+	bool Init( CBaseDemoAction &self, KeyValues *pInitData );
+	void			FireAction( CBaseDemoAction &self );
+	void SaveKeysToBuffer( CBaseDemoAction &self, int depth, ks::text_writer& buf );
 
 	client_textmessage_t *GetTextMessage( void );
 
@@ -132,14 +128,13 @@ public:
 //-----------------------------------------------------------------------------
 // Purpose:
 //-----------------------------------------------------------------------------
-class CDemoActionCDTrackStart : public CBaseDemoAction
+class CDemoActionCDTrackStart
 {
-	typedef CBaseDemoAction BaseClass;
 
 public:
-	bool Init( KeyValues *pInitData );
-	void			FireAction( void );
-	void SaveKeysToBuffer( int depth, ks::text_writer& buf );
+	bool Init( CBaseDemoAction &self, KeyValues *pInitData );
+	void			FireAction( CBaseDemoAction &self );
+	void SaveKeysToBuffer( CBaseDemoAction &self, int depth, ks::text_writer& buf );
 
 	void		SetTrack( int track );
 	int			GetTrack( void ) const;
@@ -151,12 +146,11 @@ public:
 //-----------------------------------------------------------------------------
 // Purpose:
 //-----------------------------------------------------------------------------
-class CDemoActionCDTrackStop : public CBaseDemoAction
+class CDemoActionCDTrackStop
 {
-	typedef CBaseDemoAction BaseClass;
 
 public:
-	void			FireAction( void );
+	void			FireAction( CBaseDemoAction &self );
 
 public:
 };
@@ -164,14 +158,13 @@ public:
 //-----------------------------------------------------------------------------
 // Purpose: 
 //-----------------------------------------------------------------------------
-class CDemoActionPlaySoundStart : public CBaseDemoAction
+class CDemoActionPlaySoundStart
 {
-	typedef CBaseDemoAction BaseClass;
 
 public:
-	bool Init( KeyValues *pInitData );
-	void			FireAction( void );
-	void SaveKeysToBuffer( int depth, ks::text_writer& buf );
+	bool Init( CBaseDemoAction &self, KeyValues *pInitData );
+	void			FireAction( CBaseDemoAction &self );
+	void SaveKeysToBuffer( CBaseDemoAction &self, int depth, ks::text_writer& buf );
 
 	void		SetSoundName( char const *name );
 	char const	*GetSoundName( void ) const;
@@ -189,14 +182,13 @@ public:
 //-----------------------------------------------------------------------------
 // Purpose: Base for actions that go on until a specified stop frame/time
 //-----------------------------------------------------------------------------
-class CBaseDemoActionWithStopTime : public CBaseDemoAction
+class CBaseDemoActionWithStopTime
 {
-	typedef CBaseDemoAction BaseClass;
 
 public:
-	bool Init( KeyValues *pInitData );
-	bool Update( const DemoActionTimingContext& tc );
-	void SaveKeysToBuffer( int depth, ks::text_writer& buf );
+	bool Init( CBaseDemoAction &self, KeyValues *pInitData );
+	bool Update( CBaseDemoAction &self, const DemoActionTimingContext& tc );
+	void SaveKeysToBuffer( CBaseDemoAction &self, int depth, ks::text_writer& buf );
 
 	void		SetStopTick( int tick );
 	void		SetStopTime( float time );
@@ -220,11 +212,11 @@ class CDemoActionChangePlaybackRate : public CBaseDemoActionWithStopTime
 public:
 	CDemoActionChangePlaybackRate();
 
-	bool Init( KeyValues *pInitData );
-	void FireAction( void );
-	void	OnActionFinished( void );
+	bool Init( CBaseDemoAction &self, KeyValues *pInitData );
+	void FireAction( CBaseDemoAction &self );
+	void	OnActionFinished( CBaseDemoAction &self );
 
-	void SaveKeysToBuffer( int depth, ks::text_writer& buf );
+	void SaveKeysToBuffer( CBaseDemoAction &self, int depth, ks::text_writer& buf );
 
 	void		SetPlaybackRate( float rate );
 	float		GetPlaybackRate( void ) const;
@@ -247,10 +239,10 @@ class CDemoActionPausePlayback : public CBaseDemoActionWithStopTime
 public:
 	CDemoActionPausePlayback();
 
-	bool Init( KeyValues *pInitData );
-	void FireAction( void );
+	bool Init( CBaseDemoAction &self, KeyValues *pInitData );
+	void FireAction( CBaseDemoAction &self );
 
-	void SaveKeysToBuffer( int depth, ks::text_writer& buf );
+	void SaveKeysToBuffer( CBaseDemoAction &self, int depth, ks::text_writer& buf );
 
 	void		SetPauseTime( float t );
 	float		GetPauseTime( void ) const;
@@ -262,16 +254,15 @@ public:
 	friend class CBaseActionPauseDialog;
 };
 
-class CDemoActionZoom : public CBaseDemoAction
+class CDemoActionZoom
 {
-	typedef CBaseDemoAction BaseClass;
 public:
 	CDemoActionZoom();
 
-	bool Init( KeyValues *pInitData );
-	bool Update( const DemoActionTimingContext& tc );
-	void FireAction( void );
-	void SaveKeysToBuffer( int depth, ks::text_writer& buf );
+	bool Init( CBaseDemoAction &self, KeyValues *pInitData );
+	bool Update( CBaseDemoAction &self, const DemoActionTimingContext& tc );
+	void FireAction( CBaseDemoAction &self );
+	void SaveKeysToBuffer( CBaseDemoAction &self, int depth, ks::text_writer& buf );
 public:
 
 	bool			m_bSpline;

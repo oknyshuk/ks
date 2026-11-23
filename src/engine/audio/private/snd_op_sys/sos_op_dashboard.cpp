@@ -7,7 +7,6 @@ import std;
 import ks.core.color;
 import ks.core.logging;
 import ks.platform;
-import ks.simd;
 import ks.tier1.keyvalues;
 import ks.tier1.strtools;
 
@@ -23,6 +22,7 @@ import ks.tier1.strtools;
 
 #include "sos_op.h"
 #include "sos_op_dashboard.h"
+#include "sos_op_kinds.h"
 
 #include "snd_dma.h"
 
@@ -38,7 +38,7 @@ SOS_BEGIN_OPERATOR_CONSTRUCTOR( CSosOperatorDashboard, "get_dashboard" )
 SOS_REGISTER_OUTPUT_FLOAT( CSosOperatorDashboard, m_flOutput, SO_SINGLE, "output" )
 SOS_END_OPERATOR_CONSTRUCTOR( CSosOperatorDashboard, "get_dashboard" )
 
-void CSosOperatorDashboard::SetDefaults( void *pVoidMem ) const
+void CSosOperatorDashboard::SetDefaults_Impl( void *pVoidMem ) const
 {
 	CSosOperatorDashboard_t *pStructMem = (CSosOperatorDashboard_t *)pVoidMem;
 
@@ -47,7 +47,7 @@ void CSosOperatorDashboard::SetDefaults( void *pVoidMem ) const
 
 }
 
-void CSosOperatorDashboard::Execute( void *pVoidMem, channel_t *pChannel, CScratchPad *pScratchPad, CSosOperatorStack *pStack, int nOpIndex ) const
+void CSosOperatorDashboard::Execute_Impl( void *pVoidMem, channel_t *pChannel, CScratchPad *pScratchPad, CSosOperatorStack *pStack, int nOpIndex ) const
 {
 	CSosOperatorDashboard_t *pStructMem = (CSosOperatorDashboard_t *)pVoidMem;
 
@@ -59,17 +59,17 @@ void CSosOperatorDashboard::Execute( void *pVoidMem, channel_t *pChannel, CScrat
 	pStructMem->m_flOutput[0] = flValue;
 
 }
-void CSosOperatorDashboard::Print( void *pVoidMem, CSosOperatorStack *pStack, int nOpIndex, int nLevel ) const
+void CSosOperatorDashboard::Print_Impl( void *pVoidMem, CSosOperatorStack *pStack, int nOpIndex, int nLevel ) const
 {
 	//	CSosOperatorDashboard_t *pStructMem = (CSosOperatorDashboard_t *)pVoidMem;
 	PrintBaseParams( pVoidMem, pStack, nOpIndex, nLevel );
 	///	Log_Msg( LOG_SND_OPERATORS, OpColor, "%*sDashboard: %s\n", nLevel, "    ", pStructMem->m_nConvar );
 }
-void CSosOperatorDashboard::OpHelp( ) const
+void CSosOperatorDashboard::OpHelp_Impl( ) const
 {
 }
 
-void CSosOperatorDashboard::ParseKV( CSosOperatorStack *pStack, void *pVoidMem, KeyValues *pOpKeys ) const
+void CSosOperatorDashboard::ParseKV_Impl( CSosOperatorStack *pStack, void *pVoidMem, KeyValues *pOpKeys ) const
 {
 	CSosOperatorDashboard_t *pStructMem = (CSosOperatorDashboard_t *)pVoidMem;
 	KeyValues *pParams = pOpKeys->GetFirstSubKey();

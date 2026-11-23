@@ -9,7 +9,6 @@ import ks.math.quadric;
 import ks.math.ssemath;
 import ks.math.vector;
 import ks.platform;
-import ks.simd;
 #include "polygon.h"
 import std;
 

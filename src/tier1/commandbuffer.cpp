@@ -4,7 +4,6 @@
 import ks.core.dbg;
 import ks.core.scratcharena;
 import ks.platform;
-import ks.simd;
 import ks.tier1.commandbuffer;
 import ks.tier1.convar;
 import ks.tier1.keyvalues;
@@ -32,6 +31,7 @@ CCommandBuffer::CCommandBuffer( )
 {
 	m_itNextCommand = m_Commands.end();
 	m_nWaitDelayTicks = 1;
+	m_bWaitEnabled = true;
 	m_nCurrentTick = 0;
 	m_nLastTickToProcess = -1;
 	m_nArgSBufferSize = 0;

@@ -3,7 +3,8 @@
 // Copyright (c) 2005 Valve Corporation
 
 // The meshes and index buffer a queued render context hands out.  The shader API libraries dispatch
-// to them as they do to their own meshes (see MeshKind in materialsystem/imesh.h).
+// to them as they do to their own meshes (see materialsystem/imesh.h): every shader API's sets of
+// buffers list them first, so their kinds there are the ones of the sets below.
 
 import ks.core.basetypes;
 import ks.core.dbg;
@@ -13,17 +14,18 @@ import ks.core.vprof;
 import ks.core.wchartypes;
 import ks.math.vector4d;
 import ks.platform;
-import ks.simd;
 import ks.tier1.functors;
 import std;
+import ks.tier1.closed_set;
 #include "materialsystem/imesh.h"
-#include "imatrendercontextinternal.h"
+#include "materialsystem/imaterialsystem.h"
+#include "materialsystem/imesh.h"
 #include "imaterialsysteminternal.h"
 
-class CMatQueuedRenderContext;
-class IMaterialInternal;
+class IMatRenderContext;
+class IMaterial;
 
-#define Unsupported( funcName ) ExecuteOnce( [&]{ Msg( "CMatQueuedRenderContext: %s is unsupported\n", #funcName ); } )
+#define Unsupported( funcName ) ExecuteOnce( [&]{ Msg( "IMatRenderContext: %s is unsupported\n", #funcName ); } )
 #define FATAL_QUEUE 1
 
 #ifdef FATAL_QUEUE
@@ -35,66 +37,67 @@ class IMaterialInternal;
 //-----------------------------------------------------------------------------
 class CMatQueuedMesh : public IMesh
 {
+	template < std::meta::info, const auto & > friend struct ks::closed_set;
 	friend class IVertexBuffer;
 	friend class IIndexBuffer;
 	friend class IMesh;
 	// Methods of IVertexBuffer, called from the main (client) thread
 public:
-	int VertexCount() const;
-	VertexFormat_t GetVertexFormat() const;
-	bool IsDynamic() const												{ return true; } 
-	void BeginCastBuffer( VertexFormat_t format )						{ CannotSupport(); }
-	void EndCastBuffer( )												{ CannotSupport(); }
-	int GetRoomRemaining() const										{ CannotSupport(); return 0; }
-	void * AccessRawHardwareDataStream( uint8 nRawStreamIndex, uint32 numBytes, uint32 uiFlags, void *pvContext ) {	CannotSupport(); return nullptr; }
-	bool Lock( int nVertexCount, bool bAppend, VertexDesc_t &desc )		{ CannotSupport(); return false; }
-	void Unlock( int nVertexCount, VertexDesc_t &desc )					{ CannotSupport(); }
-	void Spew( int nVertexCount, const VertexDesc_t &desc )				{ }
-	void ValidateData( int nVertexCount, const VertexDesc_t & desc )	{ }
+	int VertexCount_Impl() const;
+	VertexFormat_t GetVertexFormat_Impl() const;
+	bool IsDynamic_Impl() const												{ return true; } 
+	void BeginCastBuffer_Impl( VertexFormat_t format )						{ CannotSupport(); }
+	void EndCastBuffer_Impl( )												{ CannotSupport(); }
+	int GetRoomRemaining_Impl() const										{ CannotSupport(); return 0; }
+	void * AccessRawHardwareDataStream_Impl( uint8 nRawStreamIndex, uint32 numBytes, uint32 uiFlags, void *pvContext ) {	CannotSupport(); return nullptr; }
+	bool Lock_Impl( int nVertexCount, bool bAppend, VertexDesc_t &desc )		{ CannotSupport(); return false; }
+	void Unlock_Impl( int nVertexCount, VertexDesc_t &desc )					{ CannotSupport(); }
+	void Spew_Impl( int nVertexCount, const VertexDesc_t &desc )				{ }
+	void ValidateData_Impl( int nVertexCount, const VertexDesc_t & desc )	{ }
 
 	// Methods of IIndexBuffer, called from the main (client) thread
 public:
-	int IndexCount() const;
-	MaterialIndexFormat_t IndexFormat() const												{ CannotSupport(); return MATERIAL_INDEX_FORMAT_16BIT; }
-	void BeginCastBuffer( MaterialIndexFormat_t format )									{ CannotSupport(); }
-	bool Lock( int nMaxIndexCount, bool bAppend, IndexDesc_t& desc )						{ CannotSupport(); return false; }
-	void Unlock( int nWrittenIndexCount, IndexDesc_t& desc )								{ CannotSupport(); }
-	void ModifyBegin( bool bReadOnly, int nFirstIndex, int nIndexCount, IndexDesc_t& desc )	{ CannotSupport(); }
-	void ModifyEnd( IndexDesc_t& desc )														{ CannotSupport(); }
-	void Spew( int nIndexCount, const IndexDesc_t & desc )									{ }
-	void ValidateData( int nIndexCount, const IndexDesc_t &desc )							{ }
-	IMesh *GetMesh()																		{ return this; }
+	int IndexCount_Impl() const;
+	MaterialIndexFormat_t IndexFormat_Impl() const												{ CannotSupport(); return MATERIAL_INDEX_FORMAT_16BIT; }
+	void IndexBeginCastBuffer_Impl( MaterialIndexFormat_t format )									{ CannotSupport(); }
+	bool IndexLock_Impl( int nMaxIndexCount, bool bAppend, IndexDesc_t& desc )						{ CannotSupport(); return false; }
+	void IndexUnlock_Impl( int nWrittenIndexCount, IndexDesc_t& desc )								{ CannotSupport(); }
+	void IndexModifyBegin_Impl( bool bReadOnly, int nFirstIndex, int nIndexCount, IndexDesc_t& desc )	{ CannotSupport(); }
+	void IndexModifyEnd_Impl( IndexDesc_t& desc )														{ CannotSupport(); }
+	void IndexSpew_Impl( int nIndexCount, const IndexDesc_t & desc )									{ }
+	void IndexValidateData_Impl( int nIndexCount, const IndexDesc_t &desc )							{ }
+	IMesh *GetMesh_Impl()																		{ return this; }
 
 	// Methods of IMesh, called from the main (client) thread
 public:
-	void SetPrimitiveType( MaterialPrimitiveType_t type );
-	void Draw( int firstIndex = -1, int numIndices = 0 );
-	void SetColorMesh( IMesh *pColorMesh, int nVertexOffset );
-	void Draw( CPrimList *pLists, int nLists )																					{ CannotSupport(); }
-	void CopyToMeshBuilder( int iStartVert, int nVerts, int iStartIndex, int nIndices, int indexOffset, CMeshBuilder &builder )	{ CannotSupport(); }
-	void Spew( int numVerts, int numIndices, const MeshDesc_t & desc )															{ }
-	void ValidateData( int numVerts, int numIndices, const MeshDesc_t & desc )													{ }
-	void LockMesh( int numVerts, int numIndices, MeshDesc_t& desc, MeshBuffersAllocationSettings_t *pSettings = 0 );
-	void ModifyBegin( int firstVertex, int numVerts, int firstIndex, int numIndices, MeshDesc_t& desc )							{ CannotSupport(); }
-	void ModifyEnd( MeshDesc_t& desc )																							{ CannotSupport(); }
-	void UnlockMesh( int numVerts, int numIndices, MeshDesc_t& desc );
-	void ModifyBeginEx( bool bReadOnly, int firstVertex, int numVerts, int firstIndex, int numIndices, MeshDesc_t& desc )		{ CannotSupport(); }
-	void SetFlexMesh( IMesh *pMesh, int nVertexOffset );
-	void DisableFlexMesh();
-	void MarkAsDrawn();
-	void DrawModulated( const Vector4D &vecDiffuseModulation, int firstIndex = -1, int numIndices = 0 );
-	unsigned int ComputeMemoryUsed() { return 0; }
-	ICachedPerFrameMeshData *GetCachedPerFrameMeshData();
-	void ReconstructFromCachedPerFrameMeshData( ICachedPerFrameMeshData *pData );
+	void SetPrimitiveType_Impl( MaterialPrimitiveType_t type );
+	void Draw_Impl( int firstIndex = -1, int numIndices = 0 );
+	void SetColorMesh_Impl( IMesh *pColorMesh, int nVertexOffset );
+	void Draw_Impl( CPrimList *pLists, int nLists )																					{ CannotSupport(); }
+	void CopyToMeshBuilder_Impl( int iStartVert, int nVerts, int iStartIndex, int nIndices, int indexOffset, CMeshBuilder &builder )	{ CannotSupport(); }
+	void MeshSpew_Impl( int numVerts, int numIndices, const MeshDesc_t & desc )															{ }
+	void MeshValidateData_Impl( int numVerts, int numIndices, const MeshDesc_t & desc )													{ }
+	void LockMesh_Impl( int numVerts, int numIndices, MeshDesc_t& desc, MeshBuffersAllocationSettings_t *pSettings = 0 );
+	void MeshModifyBegin_Impl( int firstVertex, int numVerts, int firstIndex, int numIndices, MeshDesc_t& desc )							{ CannotSupport(); }
+	void MeshModifyEnd_Impl( MeshDesc_t& desc )																							{ CannotSupport(); }
+	void UnlockMesh_Impl( int numVerts, int numIndices, MeshDesc_t& desc );
+	void ModifyBeginEx_Impl( bool bReadOnly, int firstVertex, int numVerts, int firstIndex, int numIndices, MeshDesc_t& desc )		{ CannotSupport(); }
+	void SetFlexMesh_Impl( IMesh *pMesh, int nVertexOffset );
+	void DisableFlexMesh_Impl();
+	void MarkAsDrawn_Impl();
+	void DrawModulated_Impl( const Vector4D &vecDiffuseModulation, int firstIndex = -1, int numIndices = 0 );
+	unsigned int ComputeMemoryUsed_Impl() { return 0; }
+	ICachedPerFrameMeshData *GetCachedPerFrameMeshData_Impl();
+	void ReconstructFromCachedPerFrameMeshData_Impl( ICachedPerFrameMeshData *pData );
 
 	// Other methods called from the main (client) thread
 public:
-	CMatQueuedMesh( CMatQueuedRenderContext *pOwner, IMatRenderContextInternal *pHardwareContext, bool bFlexMesh );
+	CMatQueuedMesh( IMatRenderContext *pOwner, IMatRenderContext *pHardwareContext, bool bFlexMesh );
 	byte *GetVertexData()				{ return m_pVertexData; }
 	uint16 *GetIndexData()				{ return m_pIndexData; }
 	void InvalidateAuxMeshSet()			{ m_bCanSetAuxMeshes = false; }
 	int GetVertexSize()					{ return m_VertexSize; }
-	bool OnGetDynamicMesh( VertexFormat_t vertexFormat, unsigned flags, IMesh* pVertexOverride, IMesh* pIndexOverride, IMaterialInternal *pMaterial, int nHWSkinBoneCount );
+	bool OnGetDynamicMesh( VertexFormat_t vertexFormat, unsigned flags, IMesh* pVertexOverride, IMesh* pIndexOverride, IMaterial *pMaterial, int nHWSkinBoneCount );
 	void QueueBuild( );
 	void FreeBuffers();
 
@@ -154,9 +157,9 @@ private:
 
 	CLateBoundPtr<IMesh> m_pLateBoundMesh;
 
-	CMatQueuedRenderContext *m_pOwner;
+	IMatRenderContext *m_pOwner;
 	CMatCallQueue *m_pCallQueue;
-	IMatRenderContextInternal *m_pHardwareContext;
+	IMatRenderContext *m_pHardwareContext;
 
 	// The vertex format we're using...
 	VertexFormat_t m_VertexFormat;
@@ -189,26 +192,27 @@ enum MatQueuedMeshFlags_t
 //-----------------------------------------------------------------------------
 class CMatQueuedIndexBuffer : public IIndexBuffer
 {
+	template < std::meta::info, const auto & > friend struct ks::closed_set;
 	friend class IIndexBuffer;
 	// Inherited from IIndexBuffer
 public:
-	int IndexCount() const;
-	MaterialIndexFormat_t IndexFormat() const;
-	bool IsDynamic() const;
-	void BeginCastBuffer( MaterialIndexFormat_t format );
-	void EndCastBuffer();
-	int GetRoomRemaining() const;
-	bool Lock( int nMaxIndexCount, bool bAppend, IndexDesc_t &desc );
-	void Unlock( int nWrittenIndexCount, IndexDesc_t &desc );
-	void ModifyBegin( bool bReadOnly, int nFirstIndex, int nIndexCount, IndexDesc_t& desc );
-	void ModifyEnd( IndexDesc_t& desc );
-	void Spew( int nIndexCount, const IndexDesc_t &desc );
-	void ValidateData( int nIndexCount, const IndexDesc_t &desc );
-	IMesh *GetMesh() { return nullptr; }
+	int IndexCount_Impl() const;
+	MaterialIndexFormat_t IndexFormat_Impl() const;
+	bool IsDynamic_Impl() const;
+	void IndexBeginCastBuffer_Impl( MaterialIndexFormat_t format );
+	void EndCastBuffer_Impl();
+	int GetRoomRemaining_Impl() const;
+	bool IndexLock_Impl( int nMaxIndexCount, bool bAppend, IndexDesc_t &desc );
+	void IndexUnlock_Impl( int nWrittenIndexCount, IndexDesc_t &desc );
+	void IndexModifyBegin_Impl( bool bReadOnly, int nFirstIndex, int nIndexCount, IndexDesc_t& desc );
+	void IndexModifyEnd_Impl( IndexDesc_t& desc );
+	void IndexSpew_Impl( int nIndexCount, const IndexDesc_t &desc );
+	void IndexValidateData_Impl( int nIndexCount, const IndexDesc_t &desc );
+	IMesh *GetMesh_Impl() { return nullptr; }
 	
 	// Other public methods, accessible from the main thread
 public:
-	CMatQueuedIndexBuffer( CMatQueuedRenderContext *pOwner, IMatRenderContextInternal *pHardwareContext );
+	CMatQueuedIndexBuffer( IMatRenderContext *pOwner, IMatRenderContext *pHardwareContext );
 	~CMatQueuedIndexBuffer();
 	const void *GetIndexData() const;
 
@@ -225,9 +229,9 @@ private:
 	void RT_CopyIndexData( int nIndexCount, MaterialIndexFormat_t fmt, void *pIndexData, bool bIsExternal );
 	void RT_FreeIndexData( int nIndexCount, MaterialIndexFormat_t fmt, void *pIndexData );
 
-	CMatQueuedRenderContext *m_pOwner;
+	IMatRenderContext *m_pOwner;
 	CMatCallQueue *m_pCallQueue;
-	IMatRenderContextInternal *m_pHardwareContext;
+	IMatRenderContext *m_pHardwareContext;
 	void *m_pIndexData;
 	int m_nIndices;
 	bool m_bExternalIB;
@@ -237,3 +241,9 @@ private:
 	int m_nRTStartIndex;
 	IIndexBuffer *m_pRTDynamicIndexBuffer;
 };
+
+// The kinds the queued classes have in every shader API's sets of buffers (which list them first).
+inline constexpr std::meta::info kQueuedVertexBuffers[] = { ^^CMatQueuedMesh };
+using QueuedVertexBufferKinds = ks::closed_set< ^^IVertexBuffer, kQueuedVertexBuffers >;
+inline constexpr std::meta::info kQueuedIndexBuffers[] = { ^^CMatQueuedIndexBuffer, ^^CMatQueuedMesh };
+using QueuedIndexBufferKinds = ks::closed_set< ^^IIndexBuffer, kQueuedIndexBuffers >;

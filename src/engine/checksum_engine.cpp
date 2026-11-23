@@ -156,7 +156,46 @@ bool CRC_MapFile(unsigned short *crcvalue, char *pszFileName)
 
 ConVar debug_map_crc( "debug_map_crc", "0", FCVAR_RELEASE, "Prints CRC for each map lump loaded" );
 
+// The listen server and its own client both CRC the same map, which is hundreds of MB: remember the
+// result per file, keyed by what identifies its contents on disk (size and modification time).
+struct MapCRC_t
+{
+	std::string	path;
+	long		fileTime;
+	int			size;
+	CRC32_t		crc;
+};
+static std::vector< MapCRC_t > s_MapCRCs;
+
+static bool CRC_MapFileUncached(CRC32_t *crcvalue, const char *pszFileName);
+
 bool CRC_MapFile(CRC32_t *crcvalue, const char *pszFileName)
+{
+	// Only a fresh CRC (what every caller passes) is a function of the file alone.
+	CRC32_t fresh;
+	CRC32_Init( &fresh );
+	if ( *crcvalue != fresh )
+		return CRC_MapFileUncached( crcvalue, pszFileName );
+
+	const long fileTime = g_pFileSystem->GetFileTime( pszFileName, "GAME" );
+	const int size = g_pFileSystem->Size( pszFileName, "GAME" );
+	for ( const MapCRC_t &entry : s_MapCRCs )
+	{
+		if ( entry.fileTime == fileTime && entry.size == size && entry.path == pszFileName )
+		{
+			*crcvalue = entry.crc;
+			return true;
+		}
+	}
+
+	if ( !CRC_MapFileUncached( crcvalue, pszFileName ) )
+		return false;
+
+	s_MapCRCs.push_back( { pszFileName, fileTime, size, *crcvalue } );
+	return true;
+}
+
+static bool CRC_MapFileUncached(CRC32_t *crcvalue, const char *pszFileName)
 {
 	FileHandle_t fp;
 	byte chunk[CRC_BUFSIZE];

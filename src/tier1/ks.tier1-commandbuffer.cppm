@@ -7,7 +7,6 @@ export module ks.tier1.commandbuffer;
 import std;
 import ks.core.types;
 import ks.platform;
-import ks.simd;
 export import ks.tier1.convar;
 
 export extern "C++" {

@@ -6,6 +6,7 @@
 #include "emissive_scroll_blended_pass_helper.h"
 #include "cloak_blended_pass_helper.h"
 #include "flesh_interior_blended_pass_helper.h"
+#include "shader_classes.h"
 import ks.core.basetypes;
 
 BEGIN_VS_SHADER( VertexLitGeneric, "Help for VertexLitGeneric" )
@@ -178,7 +179,7 @@ BEGIN_VS_SHADER( VertexLitGeneric, "Help for VertexLitGeneric" )
 
 	END_SHADER_PARAMS
 
-	void SetupVars( VertexLitGeneric_DX9_Vars_t& info )
+	void CShader::SetupVars( VertexLitGeneric_DX9_Vars_t& info )
 	{
 		info.m_nBaseTexture = BASETEXTURE;
 		info.m_nWrinkle = COMPRESS;
@@ -309,7 +310,7 @@ BEGIN_VS_SHADER( VertexLitGeneric, "Help for VertexLitGeneric" )
 	}
 
 	// Cloak Pass
-	void SetupVarsCloakBlendedPass( CloakBlendedPassVars_t &info )
+	void CShader::SetupVarsCloakBlendedPass( CloakBlendedPassVars_t &info )
 	{
 		info.m_nCloakFactor = CLOAKFACTOR;
 		info.m_nCloakColorTint = CLOAKCOLORTINT;
@@ -321,7 +322,7 @@ BEGIN_VS_SHADER( VertexLitGeneric, "Help for VertexLitGeneric" )
 		info.m_nBumpTransform = BUMPTRANSFORM;
 	}
 
-	bool NeedsPowerOfTwoFrameBufferTexture( IMaterialVar **params, bool bCheckSpecificToThisFrame ) const 
+	bool CShader::NeedsPowerOfTwoFrameBufferTexture_Impl( IMaterialVar **params, bool bCheckSpecificToThisFrame ) const 
 	{ 
 		if ( params[CLOAKPASSENABLED]->GetIntValue() ) // If material supports cloaking
 		{
@@ -336,7 +337,7 @@ BEGIN_VS_SHADER( VertexLitGeneric, "Help for VertexLitGeneric" )
 		return IS_FLAG2_SET( MATERIAL_VAR2_NEEDS_POWER_OF_TWO_FRAME_BUFFER_TEXTURE ); 
 	}
 
-	bool IsTranslucent( IMaterialVar **params ) const
+	bool CShader::IsTranslucent_Impl( IMaterialVar **params ) const
 	{
 		if ( params[CLOAKPASSENABLED]->GetIntValue() ) // If material supports cloaking
 		{
@@ -350,7 +351,7 @@ BEGIN_VS_SHADER( VertexLitGeneric, "Help for VertexLitGeneric" )
 	}
 
 	// Emissive Scroll Pass
-	void SetupVarsEmissiveScrollBlendedPass( EmissiveScrollBlendedPassVars_t &info )
+	void CShader::SetupVarsEmissiveScrollBlendedPass( EmissiveScrollBlendedPassVars_t &info )
 	{
 		info.m_nBlendStrength = EMISSIVEBLENDSTRENGTH;
 		info.m_nBaseTexture = EMISSIVEBLENDBASETEXTURE;
@@ -362,7 +363,7 @@ BEGIN_VS_SHADER( VertexLitGeneric, "Help for VertexLitGeneric" )
 	}
 
 	// Flesh Interior Pass
-	void SetupVarsFleshInteriorBlendedPass( FleshInteriorBlendedPassVars_t &info )
+	void CShader::SetupVarsFleshInteriorBlendedPass( FleshInteriorBlendedPassVars_t &info )
 	{
 		info.m_nFleshTexture = FLESHINTERIORTEXTURE;
 		info.m_nFleshNoiseTexture = FLESHINTERIORNOISETEXTURE;
@@ -576,8 +577,7 @@ BEGIN_VS_SHADER( VertexLitGeneric, "Help for VertexLitGeneric" )
 	}
 
 
-	void ExecuteFastPath( int *dynVSIdx, int *dynPSIdx,  IMaterialVar** params, IShaderDynamicAPI * pShaderAPI, 
-		VertexCompressionType_t vertexCompression, CBasePerMaterialContextData **pContextDataPtr, BOOL bCSMEnabled )
+	void CShader::ExecuteFastPath_Impl( int *dynVSIdx, int *dynPSIdx, IMaterialVar** params, IShaderDynamicAPI * pShaderAPI, VertexCompressionType_t vertexCompression, CBasePerMaterialContextData **pContextDataPtr, BOOL bCSMEnabled )
 	{
 		*dynVSIdx = -1;
 		*dynPSIdx = -1;

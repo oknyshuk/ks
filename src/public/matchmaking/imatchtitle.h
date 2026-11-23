@@ -4,8 +4,11 @@
 
 import ks.core.types;
 import ks.platform;
-import ks.simd;
+import ks.tier1.iappsystem;
 import ks.tier1.keyvalues;
+
+class CGameEvent;
+using IGameEvent = CGameEvent;
 
 inline constexpr const char *TITLE_DATA_PREFIX = "";
 
@@ -117,6 +120,25 @@ public:
 
 	// Run every frame
 	void RunFrame();
+
+	// Methods exposed for the framework
+public:
+	InitReturnVal_t Init();
+	void Shutdown();
+
+	// Match events
+	void OnEvent( KeyValues *pEvent );
+
+	// Game event listener
+	// FireEvent is called by EventManager if event just occured
+	// KeyValue memory will be freed by manager if not needed anymore
+	void FireGameEvent( IGameEvent *event );
+
+	IMatchTitle();
+	~IMatchTitle();
+
+	IMatchTitle( const IMatchTitle & ) = delete;
+	IMatchTitle &operator=( const IMatchTitle & ) = delete;
 };
 
 //
@@ -152,4 +174,9 @@ public:
 	// join a game in progress, this function is allowed to modify
 	// Members/Game subkeys and has to fill in modified players KeyValues
 	void PrepareLobbyForGame( KeyValues *pSettings, KeyValues **ppPlayersUpdated );
+
+	IMatchTitleGameSettingsMgr() = default;
+
+	IMatchTitleGameSettingsMgr( const IMatchTitleGameSettingsMgr & ) = delete;
+	IMatchTitleGameSettingsMgr &operator=( const IMatchTitleGameSettingsMgr & ) = delete;
 };

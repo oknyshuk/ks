@@ -2,7 +2,6 @@
 // Copyright (c) Valve Corporation
 
 import ks.platform;
-import ks.simd;
 #include "BaseVSShader.h"
 import std;
 
@@ -11,6 +10,7 @@ import std;
 #include "unlitworld_screensample_ps20b.inc"
 
 #include "shaderlib/commandbuilder.h"
+#include "shader_classes.h"
 
 BEGIN_VS_SHADER( UnLitWorld_ScreenSample, "Help for UnLitWorld_ScreenSample" )
 
@@ -38,7 +38,7 @@ BEGIN_VS_SHADER( UnLitWorld_ScreenSample, "Help for UnLitWorld_ScreenSample" )
 		if ( params[BASETEXTURE]->IsDefined() )	{ LoadTexture( BASETEXTURE ); }
 	}
 
-	inline void DrawUnLitWorld_ScreenSample( IMaterialVar **params, IShaderShadow* pShaderShadow, IShaderDynamicAPI* pShaderAPI, int vertexCompression )
+	void CShader::DrawUnLitWorld_ScreenSample( IMaterialVar **params, IShaderShadow* pShaderShadow, IShaderDynamicAPI* pShaderAPI, int vertexCompression )
 	{
 		SHADOW_STATE
 		{
@@ -174,7 +174,7 @@ BEGIN_VS_SHADER( UnLitWorld_ScreenSample, "Help for UnLitWorld_ScreenSample" )
 	//	DrawUnLitWorld_ScreenSample( params, pShaderShadow, pShaderAPI, vertexCompression );
 	//}
 
-	bool IsTranslucent( IMaterialVar **params ) const
+	bool CShader::IsTranslucent_Impl( IMaterialVar **params ) const
 	{
 		return false;
 	}

@@ -1,0 +1,67 @@
+[workspace]
+resolver = "3"
+members = ["engine/net", "engine/audio/mp3"]
+default-members = ["engine/net", "engine/audio/mp3"]
+
+[workspace.package]
+edition = "2024"
+publish = false
+
+[workspace.lints.rust]
+unsafe_code = "warn" # the ks crate (cxx bridges) allows it; nothing else may
+future_incompatible = { level = "warn", priority = -1 }
+let_underscore = { level = "warn", priority = -1 }
+nonstandard_style = { level = "warn", priority = -1 }
+rust_2018_idioms = { level = "warn", priority = -1 }
+unused = { level = "warn", priority = -1 }
+incomplete_features = "warn"
+unreachable_pub = "warn"
+unused_qualifications = "warn"
+
+[workspace.lints.clippy]
+all = { level = "warn", priority = -1 }
+pedantic = { level = "warn", priority = -1 }
+nursery = { level = "warn", priority = -1 }
+# restriction picks
+allow_attributes_without_reason = "warn"
+clone_on_ref_ptr = "warn"
+dbg_macro = "warn"
+exit = "warn"
+expect_used = "warn"
+indexing_slicing = "warn"
+let_underscore_must_use = "warn"
+mem_forget = "warn"
+panic = "warn"
+rest_pat_in_fully_bound_structs = "warn"
+string_slice = "warn"
+todo = "warn"
+undocumented_unsafe_blocks = "warn"
+unimplemented = "warn"
+unwrap_in_result = "warn"
+unwrap_used = "warn"
+wildcard_enum_match_arm = "warn"
+# contradicts rustc's unreachable_pub, which is the one kept
+redundant_pub_crate = "allow"
+
+[workspace.dependencies]
+cxx = "=1.0.194"
+
+[package]
+name = "ks"
+version = "0.0.0"
+edition.workspace = true
+publish.workspace = true
+
+[lib]
+path = "ks.rs"
+crate-type = ["staticlib"]
+test = false
+doctest = false
+
+[lints]
+workspace = true
+
+[dependencies]
+cxx.workspace = true
+ks_net = { path = "engine/net" }
+ks_mp3 = { path = "engine/audio/mp3" }

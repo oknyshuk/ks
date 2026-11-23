@@ -8,30 +8,55 @@ module;
 #include "../util.h"
 module ks.server;
 
+
+import :entity_kinds;
 import ks.math.mathlib;
 import ks.platform;
-import ks.simd;
 import ks.tier1.interfaces;
 import ks.tier1.reflect_wirevar;
 import ks.tier1.strtools;
-import :vscript;
-import :fish;
-import :sharedvar;
+import :shared_defs;
+import :vscript_glue;
+import :game_system;
+import :weapon_info;
+import :entity_list;
+import :physics;
+import :animating;
+import :combat_character;
+import :breakable;
+import :props;
+import :triggers;
+import :env;
+import :effects;
+import :logic;
 import :player;
-import :cstrike15.cs_player;
-import :cstrike15.cs_playeranimstate;
-import :cstrike15.cs_player_2;
-import :baseentity;
-import :nav_4;
+import :gamerules;
+import :entity_handle;
+import :entity_io;
+import :flex;
+import :brush;
+import :tempent;
+import :nav;
+import :entity;
+import :sharedvar;
+import :sound;
+import :cstrike15.weapons;
+import :cstrike15.gamerules;
+import :cstrike15.nav;
+import :cstrike15.player;
+import :cstrike15.stats;
+import :reflect_fields;
+import :phys_objects;
 import ks.game.shareddefs;
 import :cstrike15.bot.bot;
 import :cstrike15.bot.cs_bot;
 import :cstrike15.hostage.cs_simple_hostage;
 import :econ.econ_item_schema_minimal;
-import :entityutil;
+import :functors;
 import ks.game.gamemovement;
 import std;
 import ks.tier1.createinterface;
+import :gamesystem_kinds;
 
 class CBasePlayer;
 class CCSPlayer;
@@ -182,16 +207,15 @@ bool GameQualifies( e_RoundEndReason roundResult, int gameFlags )
 // Function type that we use to evaluate our fun facts.  The data is returned as ints then floats that are passed in as reference parameters
 typedef bool (*fFunFactEval)( int &iPlayer, int &data1, int &data2, int &data3 );
 
-class CFunFact_GenericEvalFunction : public FunFactEvaluator
+class CFunFact_GenericEvalFunction
 {
 public:
-	CFunFact_GenericEvalFunction(FunFactId id, const char* szLocalizationToken, float fCoolness, fFunFactEval pfnEval, int gameFlags ) :
-		FunFactEvaluator(id, szLocalizationToken, fCoolness),
+	CFunFact_GenericEvalFunction( fFunFactEval pfnEval, int gameFlags ) :
 		m_pfnEval(pfnEval),
 		m_gameFlags(gameFlags)
 		{}
 
-	virtual bool Evaluate( e_RoundEndReason roundResult, FunFactVector& results ) const
+	bool operator()( const FunFactEvaluator &ff, e_RoundEndReason roundResult, FunFactVector& results ) const
 	{
 		if ( !GameQualifies(roundResult, m_gameFlags) )
 			return false;
@@ -199,8 +223,8 @@ public:
 		FunFact funfact;
 		if (m_pfnEval(funfact.iPlayer, funfact.iData1, funfact.iData2, funfact.iData3))
 		{
-			funfact.id = GetId();
-			funfact.szLocalizationToken = GetLocalizationToken();
+			funfact.id = ff.GetId();
+			funfact.szLocalizationToken = ff.GetLocalizationToken();
 			funfact.fMagnitude = 0.0f;
 			results.push_back( funfact );
 			return true;
@@ -213,12 +237,6 @@ public:
 		fFunFactEval	m_pfnEval;
 		int				m_gameFlags;
 };
-#define DECLARE_FUNFACT_EVALFUNC(funfactId, szLocalizationToken, fCoolness, pfnEval, gameFlags)				\
-static FunFactEvaluator *CreateFunFact_##funfactId( void )													\
-{																											\
-	return new CFunFact_GenericEvalFunction(funfactId, szLocalizationToken, fCoolness, pfnEval, gameFlags);	\
-};																											\
-static CFunFactHelper g_##funfactId##_Helper( CreateFunFact_##funfactId );
 
 //=============================================================================
 // Per-player evaluation Fun Fact
@@ -279,19 +297,17 @@ bool PlayerQualifies( CBasePlayer* pPlayer, int playerFlags )
 
 typedef int (*PlayerEvalFunction)(CCSPlayer* pPlayer);
 
-class CFunFact_PlayerEvalFunction : public FunFactEvaluator
+class CFunFact_PlayerEvalFunction
 {
 public:
-	CFunFact_PlayerEvalFunction(FunFactId id, const char* szLocalizationToken, float fCoolness, PlayerEvalFunction pfnEval, 
-		int iMin, int gameFlags, int playerFlags ) : 
-	FunFactEvaluator(id, szLocalizationToken, fCoolness),
+	CFunFact_PlayerEvalFunction( PlayerEvalFunction pfnEval, int iMin, int gameFlags, int playerFlags ) : 
 		m_pfnEval(pfnEval),
 		m_min(iMin),
 		m_gameFlags(gameFlags),
 		m_playerFlags(playerFlags)
 	{}
 
-	virtual bool Evaluate( e_RoundEndReason roundResult, FunFactVector& results ) const
+	bool operator()( const FunFactEvaluator &ff, e_RoundEndReason roundResult, FunFactVector& results ) const
 	{
 		if ( !GameQualifies(roundResult, m_gameFlags) )
 			return false;
@@ -330,8 +346,8 @@ public:
 					if ( iValue >= m_min )
 					{
 						FunFact funfact;
-						funfact.id = GetId();
-						funfact.szLocalizationToken = GetLocalizationToken();
+						funfact.id = ff.GetId();
+						funfact.szLocalizationToken = ff.GetLocalizationToken();
 						funfact.iPlayer = i;
 						funfact.iData1 = iValue;
 						funfact.fMagnitude = 1.0f - ((float)m_min / iValue);
@@ -344,8 +360,8 @@ public:
 		if ( (m_playerFlags & PlayerFlags::HighestOnly) && iBestValue >= m_min && !bTied )
 		{
 			FunFact funfact;
-			funfact.id = GetId();
-			funfact.szLocalizationToken = GetLocalizationToken();
+			funfact.id = ff.GetId();
+			funfact.szLocalizationToken = ff.GetLocalizationToken();
 			funfact.iPlayer = iBestPlayer;
 			funfact.iData1 = iBestValue;
 			funfact.fMagnitude = 1.0f - ((float)m_min / iBestValue);
@@ -362,12 +378,6 @@ private:
 	int					m_gameFlags;
 	int					m_playerFlags;
 };
-#define DECLARE_FUNFACT_PLAYERFUNC(funfactId, szLocalizationToken, fCoolness, pfnEval, iMin, gameFlags, playerFlags )			\
-static FunFactEvaluator *CreateFunFact_##funfactId( void )																		\
-{																																\
-	return new CFunFact_PlayerEvalFunction(funfactId, szLocalizationToken, fCoolness, pfnEval,	iMin, gameFlags, playerFlags);	\
-};																																\
-static CFunFactHelper g_##funfactId##_Helper( CreateFunFact_##funfactId );
 
 //=============================================================================
 // Per-team evaluation Fun Fact
@@ -375,17 +385,16 @@ static CFunFactHelper g_##funfactId##_Helper( CreateFunFact_##funfactId );
 
 typedef bool (*TeamEvalFunction)(int iTeam, int &data1, int &data2, int &data3);
 
-class CFunFact_TeamEvalFunction : public FunFactEvaluator
+class CFunFact_TeamEvalFunction
 {
 public:
-	CFunFact_TeamEvalFunction(FunFactId id, const char* szLocalizationToken, float fCoolness, TeamEvalFunction pfnEval, int iTeam, int gameFlags ) : 
-	  FunFactEvaluator(id, szLocalizationToken, fCoolness),
+	CFunFact_TeamEvalFunction( TeamEvalFunction pfnEval, int iTeam, int gameFlags ) : 
 		  m_pfnEval(pfnEval),
 		  m_team(iTeam),
 		  m_gameFlags(gameFlags)
 	  {}
 
-	virtual bool Evaluate( e_RoundEndReason roundResult, FunFactVector& results ) const
+	bool operator()( const FunFactEvaluator &ff, e_RoundEndReason roundResult, FunFactVector& results ) const
 	{
 		if ( !GameQualifies(roundResult, m_gameFlags) )
 			return false;
@@ -394,8 +403,8 @@ public:
 		if ( m_pfnEval(m_team, iData1, iData2, iData3) )
 		{
 			FunFact funfact;
-			funfact.id = GetId();
-			funfact.szLocalizationToken = GetLocalizationToken();
+			funfact.id = ff.GetId();
+			funfact.szLocalizationToken = ff.GetLocalizationToken();
 			funfact.fMagnitude = 0.0f;
 			results.push_back( funfact );
 			return true;
@@ -408,23 +417,16 @@ private:
 	int					m_team;
 	int					m_gameFlags;
 };
-#define DECLARE_FUNFACT_TEAMFUNC(funfactId, szLocalizationToken, fCoolness, pfnEval, iTeam, gameFlags)			\
-static FunFactEvaluator *CreateFunFact_##funfactId( void )														\
-{																												\
-	return new CFunFact_TeamEvalFunction(funfactId, szLocalizationToken, fCoolness, pfnEval, iTeam, gameFlags);	\
-};																												\
-static CFunFactHelper g_##funfactId##_Helper( CreateFunFact_##funfactId );
 
 //=============================================================================
 // High Stat-based Fun Fact
 // This fun fact will find the player with the highest value for a particular
 // stat, and validate when that stat exceeds a specified minimum
 //=============================================================================
-class CFunFact_StatBest : public FunFactEvaluator
+class CFunFact_StatBest
 {
 public:
-	CFunFact_StatBest(FunFactId id, const char* szLocalizationToken, float fCoolness, CSStatType_t statId, int iMin, int gameFlags, int playerFlags ) :
-	  FunFactEvaluator(id, szLocalizationToken, fCoolness),
+	CFunFact_StatBest( const char* szLocalizationToken, CSStatType_t statId, int iMin, int gameFlags, int playerFlags ) :
 		m_statId(statId),
 		m_min(iMin),
 		m_gameFlags(gameFlags),
@@ -437,7 +439,7 @@ public:
 		}
 	}
 
-	virtual bool Evaluate( e_RoundEndReason roundResult, FunFactVector& results ) const
+	bool operator()( const FunFactEvaluator &ff, e_RoundEndReason roundResult, FunFactVector& results ) const
 	{
 		if ( !GameQualifies(roundResult, m_gameFlags) )
 			return false;
@@ -463,8 +465,8 @@ public:
 		if ( iBestValue >= m_min )
 		{
 			FunFact funfact;
-			funfact.id = GetId();
-			funfact.szLocalizationToken = iBestValue == 1 ? m_singularLocalizationToken : GetLocalizationToken();
+			funfact.id = ff.GetId();
+			funfact.szLocalizationToken = iBestValue == 1 ? m_singularLocalizationToken : ff.GetLocalizationToken();
 			funfact.iPlayer = iBestPlayer;
 			funfact.iData1 = iBestValue;
 			funfact.fMagnitude = 1.0f - ((float)m_min / iBestValue);
@@ -483,30 +485,23 @@ private:
 	int				m_playerFlags;
 
 };
-#define DECLARE_FUNFACT_STATBEST(funfactId, szLocalizationToken, fCoolness, statId, iMin, gameFlags, playerFlags)	\
-static FunFactEvaluator *CreateFunFact_##funfactId( void )															\
-{																													\
-	return new CFunFact_StatBest(funfactId, szLocalizationToken, fCoolness, statId, iMin, gameFlags, playerFlags);	\
-};																													\
-static CFunFactHelper g_##funfactId##_Helper( CreateFunFact_##funfactId );
 
 //=============================================================================
 // Sum-based Fun Fact
 // This fun fact will add up a stat for all players, and is valid when the 
 // sum exceeds a threshold
 //=============================================================================
-class CFunFact_StatSum : public FunFactEvaluator
+class CFunFact_StatSum
 {
 public:
-	CFunFact_StatSum(FunFactId id, const char* szLocalizationToken, float fCoolness, CSStatType_t statId, int iMin, int gameFlags, int playerFlags ) :
-	  FunFactEvaluator(id, szLocalizationToken, fCoolness),
+	CFunFact_StatSum( CSStatType_t statId, int iMin, int gameFlags, int playerFlags ) :
 		m_statId(statId),
 		m_min(iMin),
 		m_gameFlags(gameFlags),
 		m_playerFlags(playerFlags)
 	{}
 
-	virtual bool Evaluate( e_RoundEndReason roundResult, FunFactVector& results ) const
+	bool operator()( const FunFactEvaluator &ff, e_RoundEndReason roundResult, FunFactVector& results ) const
 	{
 		if ( !GameQualifies(roundResult, m_gameFlags) )
 			return false;
@@ -526,8 +521,8 @@ public:
 		if ( iSum >= m_min )
 		{
 			FunFact funfact;
-			funfact.id = GetId();
-			funfact.szLocalizationToken = GetLocalizationToken();
+			funfact.id = ff.GetId();
+			funfact.szLocalizationToken = ff.GetLocalizationToken();
 			funfact.iPlayer = 0;
 			funfact.iData1 = iSum;
 			funfact.fMagnitude = 1.0f - ((float)m_min / iSum);
@@ -544,12 +539,6 @@ private:
 	int				m_gameFlags;
 	int				m_playerFlags;
 };
-#define DECLARE_FUNFACT_STATSUM(funfactId, szLocalizationToken, fCoolness, statId, iMin, gameFlags, playerFlags)	\
-static FunFactEvaluator *CreateFunFact_##funfactId( void )															\
-{																													\
-	return new CFunFact_StatSum(funfactId, szLocalizationToken, fCoolness, statId, iMin, gameFlags, playerFlags);	\
-};																													\
-static CFunFactHelper g_##funfactId##_Helper( CreateFunFact_##funfactId );
 
 //=============================================================================
 // Helper function to calculate team accuracy
@@ -991,8 +980,8 @@ int FFEVAL_MULTIPLE_ATTACKER_COUNT( CCSPlayer* pPlayer )
 
 int FFEVAL_USED_ALL_AMMO( CCSPlayer* pPlayer )
 {
-    CWeaponCSBase *pRifleWeapon = dynamic_cast< CWeaponCSBase * >(pPlayer->Weapon_GetSlot( WEAPON_SLOT_RIFLE ));
-    CWeaponCSBase *pHandgunWeapon = dynamic_cast< CWeaponCSBase * >(pPlayer->Weapon_GetSlot( WEAPON_SLOT_PISTOL ));
+    CWeaponCSBase *pRifleWeapon = entity_cast<CWeaponCSBase>(pPlayer->Weapon_GetSlot( WEAPON_SLOT_RIFLE ));
+    CWeaponCSBase *pHandgunWeapon = entity_cast<CWeaponCSBase>(pPlayer->Weapon_GetSlot( WEAPON_SLOT_PISTOL ));
     if ( pRifleWeapon && !pRifleWeapon->HasAmmo() && pHandgunWeapon && !pHandgunWeapon->HasAmmo() )
 		return 1;
 	else
@@ -1162,87 +1151,89 @@ bool FFEVAL_BEST_COUNTERTERRORIST_ACCURACY( int &iPlayer, int &data1, int &data2
 // Fun Fact Declarations
 //=============================================================================
 
-DECLARE_FUNFACT_STATBEST(	FF_KILL_WOUNDED_ENEMIES,	"#funfact_kill_wounded_enemies",			0.2f,	CSSTAT_KILLS_ENEMY_WOUNDED,			3,		GameFlags::AllModes | GameFlags::Elimination,	PlayerFlags::HighestOnly );
-DECLARE_FUNFACT_STATBEST(	FF_KILLS_HEADSHOTS,			"#funfact_kills_headshots",					0.4f,	CSSTAT_KILLS_HEADSHOT,				2,		GameFlags::AllModes,							PlayerFlags::HighestOnly );
-DECLARE_FUNFACT_STATBEST(	FF_KILLS_WITH_STATTRAK_WEAPON,	"#funfact_kills_with_stattrak_weapon",	0.3f,	CSSTAT_KILLS_WITH_STATTRAK_WEAPON,	3,		GameFlags::AllModes,	                        PlayerFlags::HighestOnly );
-DECLARE_FUNFACT_STATBEST(	FF_NUM_TIMES_JUMPED,		"#funfact_num_times_jumped",				0.1f,	CSSTAT_TOTAL_JUMPS,					20,		GameFlags::AllModes,							PlayerFlags::HighestOnly );
-DECLARE_FUNFACT_STATBEST(	FF_KILLED_ENEMIES,			"#funfact_killed_enemies",					0.4f,	CSSTAT_KILLS,						3,		GameFlags::NotGunGame | GameFlags::Elimination,	PlayerFlags::HighestOnly );
-DECLARE_FUNFACT_STATBEST(	FF_KNIFE_KILLS,				"#funfact_knife_kills",						0.4f,	CSSTAT_KILLS_KNIFE,					1,		GameFlags::NotGunGame,							PlayerFlags::HighestOnly );
-DECLARE_FUNFACT_STATBEST(	FF_REVENGE,					"#funfact_revenge",							0.3f,	CSSTAT_REVENGES,					1,		GameFlags::NotGunGame,							PlayerFlags::HighestOnly );
-DECLARE_FUNFACT_STATBEST(	FF_BLIND_KILLS,				"#funfact_blind_kills",						0.9f,	CSSTAT_KILLS_WHILE_BLINDED,			1,		GameFlags::NotGunGame,							PlayerFlags::HighestOnly );
-DECLARE_FUNFACT_STATBEST(	FF_DAMAGE_WITH_GRENADES,	"#funfact_damage_with_grenade",				0.5f,	CSSTAT_GRENADE_DAMAGE,				150,	GameFlags::NotGunGame,							PlayerFlags::HighestOnly );
-DECLARE_FUNFACT_STATBEST(	FF_KILLS_WITH_GRENADES,		"#funfact_kills_grenades",					0.7f, 	CSSTAT_KILLS_HEGRENADE,				2,		GameFlags::NotGunGame,							PlayerFlags::HighestOnly );
-DECLARE_FUNFACT_STATBEST(	FF_POSTHUMOUS_GRENADE_KILLS,"#funfact_posthumous_kills_with_grenade",	1.0f,	CSSTAT_GRENADE_POSTHUMOUSKILLS,		1,		GameFlags::NotGunGame,							PlayerFlags::HighestOnly );
-DECLARE_FUNFACT_STATBEST(	FF_GRENADES_THROWN,			"#funfact_grenades_thrown",					0.3f,	CSSTAT_GRENADES_THROWN,				3,		GameFlags::NotGunGame,							PlayerFlags::HighestOnly );
-DECLARE_FUNFACT_STATBEST(	FF_DEFENDED_BOMB,			"#funfact_defended_bomb",					0.5f,	CSSTAT_KILLS_WHILE_DEFENDING_BOMB,	2,		GameFlags::NotGunGame,							PlayerFlags::HighestOnly );
-DECLARE_FUNFACT_STATBEST(	FF_KILLS_WITH_LAST_ROUND,	"#funfact_kills_with_last_round",			0.6f,	CSSTAT_KILLS_WITH_LAST_ROUND,		1,		GameFlags::Classic,								PlayerFlags::HighestOnly );
-DECLARE_FUNFACT_STATBEST(	FF_DONATED_WEAPONS,			"#funfact_donated_weapons",					0.3f,	CSSTAT_WEAPONS_DONATED,				2,		GameFlags::Classic,								PlayerFlags::HighestOnly );
-DECLARE_FUNFACT_STATBEST(	FF_ITEMS_PURCHASED,			"#funfact_items_purchased",					0.2f,	CSSTAT_ITEMS_PURCHASED,				4,		GameFlags::Classic,								PlayerFlags::HighestOnly );
-DECLARE_FUNFACT_STATBEST(	FF_FALL_DAMAGE,				"#funfact_fall_damage",						0.2f,	CSSTAT_FALL_DAMAGE,					50,		GameFlags::Classic,								PlayerFlags::HighestOnly );
-DECLARE_FUNFACT_STATBEST(	FF_BROKE_WINDOWS,			"#funfact_broke_windows",					0.1f,	CSSTAT_NUM_BROKEN_WINDOWS,			5,		GameFlags::Classic,								PlayerFlags::HighestOnly );
-DECLARE_FUNFACT_STATBEST(	FF_TASER_KILL,				"#funfact_taser_kill",						0.7f,	CSSTAT_KILLS_TASER,					1,		GameFlags::Classic,								PlayerFlags::HighestOnly );
-DECLARE_FUNFACT_STATBEST(	FF_NUMBER_OF_OVERKILLS,		"#funfact_number_of_overkills",				0.5f,	CSSTAT_DOMINATION_OVERKILLS,		2,		GameFlags::Classic,								PlayerFlags::HighestOnly );
-DECLARE_FUNFACT_STATBEST(	FF_MONEY_SPENT,				"#funfact_money_spent",						0.2f,	CSSTAT_MONEY_SPENT,					5000,	GameFlags::Classic,								PlayerFlags::HighestOnly );
-DECLARE_FUNFACT_STATBEST(	FF_ITEMS_DROPPED_VALUE,		"#funfact_items_dropped_value",				0.4f,	CSTAT_ITEMS_DROPPED_VALUE,			10000,	GameFlags::Classic,								PlayerFlags::HighestOnly );
+static CFunFactHelper g_FF_KILL_WOUNDED_ENEMIES_Helper( [] { return new FunFactEvaluator( FF_KILL_WOUNDED_ENEMIES, "#funfact_kill_wounded_enemies", 0.2f, CFunFact_StatBest( "#funfact_kill_wounded_enemies", CSSTAT_KILLS_ENEMY_WOUNDED, 3, GameFlags::AllModes | GameFlags::Elimination, PlayerFlags::HighestOnly ) ); } );
+static CFunFactHelper g_FF_KILLS_HEADSHOTS_Helper( [] { return new FunFactEvaluator( FF_KILLS_HEADSHOTS, "#funfact_kills_headshots", 0.4f, CFunFact_StatBest( "#funfact_kills_headshots", CSSTAT_KILLS_HEADSHOT, 2, GameFlags::AllModes, PlayerFlags::HighestOnly ) ); } );
+static CFunFactHelper g_FF_KILLS_WITH_STATTRAK_WEAPON_Helper( [] { return new FunFactEvaluator( FF_KILLS_WITH_STATTRAK_WEAPON, "#funfact_kills_with_stattrak_weapon", 0.3f, CFunFact_StatBest( "#funfact_kills_with_stattrak_weapon", CSSTAT_KILLS_WITH_STATTRAK_WEAPON, 3, GameFlags::AllModes, PlayerFlags::HighestOnly ) ); } );
+static CFunFactHelper g_FF_NUM_TIMES_JUMPED_Helper( [] { return new FunFactEvaluator( FF_NUM_TIMES_JUMPED, "#funfact_num_times_jumped", 0.1f, CFunFact_StatBest( "#funfact_num_times_jumped", CSSTAT_TOTAL_JUMPS, 20, GameFlags::AllModes, PlayerFlags::HighestOnly ) ); } );
+static CFunFactHelper g_FF_KILLED_ENEMIES_Helper( [] { return new FunFactEvaluator( FF_KILLED_ENEMIES, "#funfact_killed_enemies", 0.4f, CFunFact_StatBest( "#funfact_killed_enemies", CSSTAT_KILLS, 3, GameFlags::NotGunGame | GameFlags::Elimination, PlayerFlags::HighestOnly ) ); } );
+static CFunFactHelper g_FF_KNIFE_KILLS_Helper( [] { return new FunFactEvaluator( FF_KNIFE_KILLS, "#funfact_knife_kills", 0.4f, CFunFact_StatBest( "#funfact_knife_kills", CSSTAT_KILLS_KNIFE, 1, GameFlags::NotGunGame, PlayerFlags::HighestOnly ) ); } );
+static CFunFactHelper g_FF_REVENGE_Helper( [] { return new FunFactEvaluator( FF_REVENGE, "#funfact_revenge", 0.3f, CFunFact_StatBest( "#funfact_revenge", CSSTAT_REVENGES, 1, GameFlags::NotGunGame, PlayerFlags::HighestOnly ) ); } );
+static CFunFactHelper g_FF_BLIND_KILLS_Helper( [] { return new FunFactEvaluator( FF_BLIND_KILLS, "#funfact_blind_kills", 0.9f, CFunFact_StatBest( "#funfact_blind_kills", CSSTAT_KILLS_WHILE_BLINDED, 1, GameFlags::NotGunGame, PlayerFlags::HighestOnly ) ); } );
+static CFunFactHelper g_FF_DAMAGE_WITH_GRENADES_Helper( [] { return new FunFactEvaluator( FF_DAMAGE_WITH_GRENADES, "#funfact_damage_with_grenade", 0.5f, CFunFact_StatBest( "#funfact_damage_with_grenade", CSSTAT_GRENADE_DAMAGE, 150, GameFlags::NotGunGame, PlayerFlags::HighestOnly ) ); } );
+static CFunFactHelper g_FF_KILLS_WITH_GRENADES_Helper( [] { return new FunFactEvaluator( FF_KILLS_WITH_GRENADES, "#funfact_kills_grenades", 0.7f, CFunFact_StatBest( "#funfact_kills_grenades", CSSTAT_KILLS_HEGRENADE, 2, GameFlags::NotGunGame, PlayerFlags::HighestOnly ) ); } );
+static CFunFactHelper g_FF_POSTHUMOUS_GRENADE_KILLS_Helper( [] { return new FunFactEvaluator( FF_POSTHUMOUS_GRENADE_KILLS, "#funfact_posthumous_kills_with_grenade", 1.0f, CFunFact_StatBest( "#funfact_posthumous_kills_with_grenade", CSSTAT_GRENADE_POSTHUMOUSKILLS, 1, GameFlags::NotGunGame, PlayerFlags::HighestOnly ) ); } );
+static CFunFactHelper g_FF_GRENADES_THROWN_Helper( [] { return new FunFactEvaluator( FF_GRENADES_THROWN, "#funfact_grenades_thrown", 0.3f, CFunFact_StatBest( "#funfact_grenades_thrown", CSSTAT_GRENADES_THROWN, 3, GameFlags::NotGunGame, PlayerFlags::HighestOnly ) ); } );
+static CFunFactHelper g_FF_DEFENDED_BOMB_Helper( [] { return new FunFactEvaluator( FF_DEFENDED_BOMB, "#funfact_defended_bomb", 0.5f, CFunFact_StatBest( "#funfact_defended_bomb", CSSTAT_KILLS_WHILE_DEFENDING_BOMB, 2, GameFlags::NotGunGame, PlayerFlags::HighestOnly ) ); } );
+static CFunFactHelper g_FF_KILLS_WITH_LAST_ROUND_Helper( [] { return new FunFactEvaluator( FF_KILLS_WITH_LAST_ROUND, "#funfact_kills_with_last_round", 0.6f, CFunFact_StatBest( "#funfact_kills_with_last_round", CSSTAT_KILLS_WITH_LAST_ROUND, 1, GameFlags::Classic, PlayerFlags::HighestOnly ) ); } );
+static CFunFactHelper g_FF_DONATED_WEAPONS_Helper( [] { return new FunFactEvaluator( FF_DONATED_WEAPONS, "#funfact_donated_weapons", 0.3f, CFunFact_StatBest( "#funfact_donated_weapons", CSSTAT_WEAPONS_DONATED, 2, GameFlags::Classic, PlayerFlags::HighestOnly ) ); } );
+static CFunFactHelper g_FF_ITEMS_PURCHASED_Helper( [] { return new FunFactEvaluator( FF_ITEMS_PURCHASED, "#funfact_items_purchased", 0.2f, CFunFact_StatBest( "#funfact_items_purchased", CSSTAT_ITEMS_PURCHASED, 4, GameFlags::Classic, PlayerFlags::HighestOnly ) ); } );
+static CFunFactHelper g_FF_FALL_DAMAGE_Helper( [] { return new FunFactEvaluator( FF_FALL_DAMAGE, "#funfact_fall_damage", 0.2f, CFunFact_StatBest( "#funfact_fall_damage", CSSTAT_FALL_DAMAGE, 50, GameFlags::Classic, PlayerFlags::HighestOnly ) ); } );
+static CFunFactHelper g_FF_BROKE_WINDOWS_Helper( [] { return new FunFactEvaluator( FF_BROKE_WINDOWS, "#funfact_broke_windows", 0.1f, CFunFact_StatBest( "#funfact_broke_windows", CSSTAT_NUM_BROKEN_WINDOWS, 5, GameFlags::Classic, PlayerFlags::HighestOnly ) ); } );
+static CFunFactHelper g_FF_TASER_KILL_Helper( [] { return new FunFactEvaluator( FF_TASER_KILL, "#funfact_taser_kill", 0.7f, CFunFact_StatBest( "#funfact_taser_kill", CSSTAT_KILLS_TASER, 1, GameFlags::Classic, PlayerFlags::HighestOnly ) ); } );
+static CFunFactHelper g_FF_NUMBER_OF_OVERKILLS_Helper( [] { return new FunFactEvaluator( FF_NUMBER_OF_OVERKILLS, "#funfact_number_of_overkills", 0.5f, CFunFact_StatBest( "#funfact_number_of_overkills", CSSTAT_DOMINATION_OVERKILLS, 2, GameFlags::Classic, PlayerFlags::HighestOnly ) ); } );
+static CFunFactHelper g_FF_MONEY_SPENT_Helper( [] { return new FunFactEvaluator( FF_MONEY_SPENT, "#funfact_money_spent", 0.2f, CFunFact_StatBest( "#funfact_money_spent", CSSTAT_MONEY_SPENT, 5000, GameFlags::Classic, PlayerFlags::HighestOnly ) ); } );
+static CFunFactHelper g_FF_ITEMS_DROPPED_VALUE_Helper( [] { return new FunFactEvaluator( FF_ITEMS_DROPPED_VALUE, "#funfact_items_dropped_value", 0.4f, CFunFact_StatBest( "#funfact_items_dropped_value", CSTAT_ITEMS_DROPPED_VALUE, 10000, GameFlags::Classic, PlayerFlags::HighestOnly ) ); } );
 
-DECLARE_FUNFACT_STATSUM(	FF_SHOTS_FIRED,				"#funfact_shots_fired",						0.2f,	CSSTAT_SHOTS_FIRED,					100,	GameFlags::NotGunGame,							PlayerFlags::All );
-DECLARE_FUNFACT_STATSUM(	FF_SHOTS_FIRED_GG,			"#funfact_shots_fired",						0.1f,	CSSTAT_SHOTS_FIRED,					250,	GameFlags::GunGame,								PlayerFlags::All );
+static CFunFactHelper g_FF_SHOTS_FIRED_Helper( [] { return new FunFactEvaluator( FF_SHOTS_FIRED, "#funfact_shots_fired", 0.2f, CFunFact_StatSum( CSSTAT_SHOTS_FIRED, 100, GameFlags::NotGunGame, PlayerFlags::All ) ); } );
+static CFunFactHelper g_FF_SHOTS_FIRED_GG_Helper( [] { return new FunFactEvaluator( FF_SHOTS_FIRED_GG, "#funfact_shots_fired", 0.1f, CFunFact_StatSum( CSSTAT_SHOTS_FIRED, 250, GameFlags::GunGame, PlayerFlags::All ) ); } );
 
-DECLARE_FUNFACT_PLAYERFUNC( FF_BEST_ACCURACY,			"#funfact_best_accuracy",					0.2f,	FFEVAL_ACCURACY,					50,		GameFlags::AllModes,							PlayerFlags::HighestOnly | PlayerFlags::Alive );
-DECLARE_FUNFACT_PLAYERFUNC(	FF_BOTS_ASSUMED,			"#funfact_bots_assumed",					0.2f, 	FFEVAL_MOST_BOTS_ASSUMED,			2,		GameFlags::AllModes,							PlayerFlags::HighestOnly | PlayerFlags::AllowIfControlledBot );
-DECLARE_FUNFACT_PLAYERFUNC(	FF_DOMINATION,				"#funfact_domination",						0.3f, 	FFEVAL_MOST_CONCURRENT_DOMINATIONS,	1,		GameFlags::AllModes,							PlayerFlags::HighestOnly | PlayerFlags::HasKilledThisRound );
-DECLARE_FUNFACT_PLAYERFUNC(	FF_USED_ALL_AMMO,			"#funfact_used_all_ammo",					0.5f,	FFEVAL_USED_ALL_AMMO,				1,		GameFlags::NotGunGame,							PlayerFlags::All );
-DECLARE_FUNFACT_PLAYERFUNC(	FF_DAMAGE_NO_KILLS,			"#funfact_damage_no_kills",					0.2f, 	FFEVAL_DAMAGE_NO_KILLS,				250,	GameFlags::NotGunGame,							PlayerFlags::All );
-DECLARE_FUNFACT_PLAYERFUNC(	FF_SINGLE_GRENADE_KILLS,	"#funfact_kills_with_single_grenade",		0.8f, 	FFEVAL_KILLS_SINGLE_GRENADE,		2,		GameFlags::NotGunGame,							PlayerFlags::HighestOnly );
-DECLARE_FUNFACT_PLAYERFUNC(	FF_EMPTY_GUNS,				"#funfact_empty_guns",						0.3f, 	FFEVAL_EMPTY_GUNS,					2,		GameFlags::NotGunGame,							PlayerFlags::HighestOnly );
-DECLARE_FUNFACT_PLAYERFUNC(	FF_MULTIPLE_ATTACKS_LIVED,	"#funfact_survived_multiple_attackers",		0.4f,	FFEVAL_MULTIPLE_ATTACKER_COUNT,		3,		GameFlags::NotGunGame,							PlayerFlags::HighestOnly | PlayerFlags::Alive );
-DECLARE_FUNFACT_PLAYERFUNC(	FF_MULTIPLE_ATTACKS_DIED,	"#funfact_died_from_multiple_attackers",	0.3f,	FFEVAL_MULTIPLE_ATTACKER_COUNT,		3,		GameFlags::NotGunGame,							PlayerFlags::HighestOnly | PlayerFlags::Dead );
-DECLARE_FUNFACT_PLAYERFUNC(	FF_DAMAGE_MULTIPLE_ENEMIES,	"#funfact_damage_multiple_enemies",			0.2f,	FFEVAL_DAMAGE_MULTIPLE_ENEMIES,		3,		GameFlags::NotGunGame,							PlayerFlags::HighestOnly );
-DECLARE_FUNFACT_PLAYERFUNC(	FF_BOMB_CARRIERS,			"#funfact_bomb_carriers",					0.3f, 	FFEVAL_BOMB_CARRIERS,				2,		GameFlags::NotGunGame,							PlayerFlags::HighestOnly );
-DECLARE_FUNFACT_PLAYERFUNC(	FF_KNIFE_BOMB_PLANTER,		"#funfact_knife_bomb_planter",				0.8f, 	FFEVAL_KNIFE_BOMB_PLANTER,			1,		GameFlags::NotGunGame,							PlayerFlags::HighestOnly | PlayerFlags::Alive );
-DECLARE_FUNFACT_PLAYERFUNC(	FF_KNIFE_WITHOUT_AMMO,		"#funfact_knife_without_ammo",				0.3f, 	FFEVAL_KNIFE_WITHOUT_AMMO,			2,		GameFlags::NotGunGame,							PlayerFlags::HighestOnly );
-DECLARE_FUNFACT_PLAYERFUNC(	FF_KILL_DEFUSER,			"#funfact_kill_defuser",					0.5f, 	FFEVAL_KILLED_DEFUSER,				1,		GameFlags::NotGunGame,							PlayerFlags::TeamTerrorist | PlayerFlags::WinningTeam );
-DECLARE_FUNFACT_PLAYERFUNC( FF_KILL_RESCUER,			"#funfact_kill_rescuer",					0.5f, 	FFEVAL_KILLED_RESCUER,				1,		GameFlags::Classic,								PlayerFlags::TeamTerrorist );
-DECLARE_FUNFACT_PLAYERFUNC(	FF_DEFAULT_WEAPON,			"#funfact_default_weapon",					0.1f, 	FFEVAL_DEFAULT_WEAPON,				1,		GameFlags::Classic,								PlayerFlags::WinningTeam | PlayerFlags::HasKilledThisRound | PlayerFlags::Alive );
-DECLARE_FUNFACT_PLAYERFUNC(	FF_ROUNDS_WITHOUT_DYING,	"#funfact_rounds_without_dying",			0.6f, 	FFEVAL_ROUNDS_WITHOUT_DYING,		3,		GameFlags::Classic,								PlayerFlags::HighestOnly | PlayerFlags::WinningTeam | PlayerFlags::Alive );
-DECLARE_FUNFACT_PLAYERFUNC( FF_KNIFE_IN_GUNFIGHT,		"#funfact_knife_in_gunfight",				0.4f, 	FFEVAL_KNIFE_IN_GUNFIGHT ,			1,		GameFlags::Classic,								PlayerFlags::All );
-DECLARE_FUNFACT_PLAYERFUNC(	FF_USED_MULTIPLE_WEAPONS,	"#funfact_used_multiple_weapons",			0.5f,	FFEVAL_USED_MULTIPLE_WEAPONS,		4,		GameFlags::Classic,								PlayerFlags::HighestOnly );
-DECLARE_FUNFACT_PLAYERFUNC(	FF_DEFUSED_WITH_DROPPED_KIT,"#funfact_defused_with_dropped_kit",        0.5f, 	FFEVAL_DEFUSED_WITH_DROPPED_KIT,	1,		GameFlags::Classic,								PlayerFlags::TeamCT );
-DECLARE_FUNFACT_PLAYERFUNC(	FF_KILLED_HALF_OF_ENEMIES,  "#funfact_killed_half_of_enemies",          0.4f, 	FFEVAL_KILLED_PERCENT_OF_ENEMIES,	50,		GameFlags::NotGunGame,							PlayerFlags::WinningTeam | PlayerFlags::HighestOnly );
-DECLARE_FUNFACT_PLAYERFUNC(	FF_KILLED_ALL_ENEMIES,      "#funfact_ace",                             0.9f, 	FFEVAL_KILLED_PERCENT_OF_ENEMIES,	100,	GameFlags::Classic,							    PlayerFlags::WinningTeam | PlayerFlags::HighestOnly );
-DECLARE_FUNFACT_PLAYERFUNC(	FF_MOLOTOV_BURNS,			"#funfact_molotov_burns",					0.3f, 	FFEVAL_MOLOTOV_BURNS,				2,		GameFlags::Classic,								PlayerFlags::HighestOnly );
-DECLARE_FUNFACT_PLAYERFUNC(	FF_MAX_KILLED_BEFORE_DYING,	"#funfact_killed_before_dying",				0.3f, 	FFEVAL_KILL_STREAK_BEFORE_DYING,	3,		GameFlags::GunGame,								PlayerFlags::HighestOnly );
-DECLARE_FUNFACT_PLAYERFUNC(	FF_MAX_RESPAWNS,			"#funfact_respawned",						0.3f, 	FFEVAL_MAX_NUM_RESPAWNS,			3,		GameFlags::GunGame,								PlayerFlags::HighestOnly );
-DECLARE_FUNFACT_PLAYERFUNC(	FF_SURVIVAL_TIME,			"#funfact_survival_time",					0.2f, 	FFEVAL_SURVIVAL_TIME,				20,		GameFlags::GunGame,								PlayerFlags::HighestOnly );
-DECLARE_FUNFACT_PLAYERFUNC(	FF_PULLED_TRIGGER,			"#funfact_pulled_trigger",					0.1f, 	FFEVAL_PULLED_TRIGGER,				20,		GameFlags::GunGame,								PlayerFlags::HighestOnly );
-DECLARE_FUNFACT_PLAYERFUNC(	FF_STEPS_TAKEN,				"#funfact_steps_taken",						0.1f, 	FFEVAL_STEPS_TAKEN,					100,	GameFlags::GunGame,								PlayerFlags::HighestOnly );
-DECLARE_FUNFACT_PLAYERFUNC(	FF_QUARTER_HEALTH,			"#funfact_quarter_health",					0.3f, 	FFEVAL_QUARTER_HEALTH,				2,		GameFlags::GunGame,								PlayerFlags::HighestOnly );
+static CFunFactHelper g_FF_BEST_ACCURACY_Helper( [] { return new FunFactEvaluator( FF_BEST_ACCURACY, "#funfact_best_accuracy", 0.2f, CFunFact_PlayerEvalFunction( FFEVAL_ACCURACY, 50, GameFlags::AllModes, PlayerFlags::HighestOnly | PlayerFlags::Alive ) ); } );
+static CFunFactHelper g_FF_BOTS_ASSUMED_Helper( [] { return new FunFactEvaluator( FF_BOTS_ASSUMED, "#funfact_bots_assumed", 0.2f, CFunFact_PlayerEvalFunction( FFEVAL_MOST_BOTS_ASSUMED, 2, GameFlags::AllModes, PlayerFlags::HighestOnly | PlayerFlags::AllowIfControlledBot ) ); } );
+static CFunFactHelper g_FF_DOMINATION_Helper( [] { return new FunFactEvaluator( FF_DOMINATION, "#funfact_domination", 0.3f, CFunFact_PlayerEvalFunction( FFEVAL_MOST_CONCURRENT_DOMINATIONS, 1, GameFlags::AllModes, PlayerFlags::HighestOnly | PlayerFlags::HasKilledThisRound ) ); } );
+static CFunFactHelper g_FF_USED_ALL_AMMO_Helper( [] { return new FunFactEvaluator( FF_USED_ALL_AMMO, "#funfact_used_all_ammo", 0.5f, CFunFact_PlayerEvalFunction( FFEVAL_USED_ALL_AMMO, 1, GameFlags::NotGunGame, PlayerFlags::All ) ); } );
+static CFunFactHelper g_FF_DAMAGE_NO_KILLS_Helper( [] { return new FunFactEvaluator( FF_DAMAGE_NO_KILLS, "#funfact_damage_no_kills", 0.2f, CFunFact_PlayerEvalFunction( FFEVAL_DAMAGE_NO_KILLS, 250, GameFlags::NotGunGame, PlayerFlags::All ) ); } );
+static CFunFactHelper g_FF_SINGLE_GRENADE_KILLS_Helper( [] { return new FunFactEvaluator( FF_SINGLE_GRENADE_KILLS, "#funfact_kills_with_single_grenade", 0.8f, CFunFact_PlayerEvalFunction( FFEVAL_KILLS_SINGLE_GRENADE, 2, GameFlags::NotGunGame, PlayerFlags::HighestOnly ) ); } );
+static CFunFactHelper g_FF_EMPTY_GUNS_Helper( [] { return new FunFactEvaluator( FF_EMPTY_GUNS, "#funfact_empty_guns", 0.3f, CFunFact_PlayerEvalFunction( FFEVAL_EMPTY_GUNS, 2, GameFlags::NotGunGame, PlayerFlags::HighestOnly ) ); } );
+static CFunFactHelper g_FF_MULTIPLE_ATTACKS_LIVED_Helper( [] { return new FunFactEvaluator( FF_MULTIPLE_ATTACKS_LIVED, "#funfact_survived_multiple_attackers", 0.4f, CFunFact_PlayerEvalFunction( FFEVAL_MULTIPLE_ATTACKER_COUNT, 3, GameFlags::NotGunGame, PlayerFlags::HighestOnly | PlayerFlags::Alive ) ); } );
+static CFunFactHelper g_FF_MULTIPLE_ATTACKS_DIED_Helper( [] { return new FunFactEvaluator( FF_MULTIPLE_ATTACKS_DIED, "#funfact_died_from_multiple_attackers", 0.3f, CFunFact_PlayerEvalFunction( FFEVAL_MULTIPLE_ATTACKER_COUNT, 3, GameFlags::NotGunGame, PlayerFlags::HighestOnly | PlayerFlags::Dead ) ); } );
+static CFunFactHelper g_FF_DAMAGE_MULTIPLE_ENEMIES_Helper( [] { return new FunFactEvaluator( FF_DAMAGE_MULTIPLE_ENEMIES, "#funfact_damage_multiple_enemies", 0.2f, CFunFact_PlayerEvalFunction( FFEVAL_DAMAGE_MULTIPLE_ENEMIES, 3, GameFlags::NotGunGame, PlayerFlags::HighestOnly ) ); } );
+static CFunFactHelper g_FF_BOMB_CARRIERS_Helper( [] { return new FunFactEvaluator( FF_BOMB_CARRIERS, "#funfact_bomb_carriers", 0.3f, CFunFact_PlayerEvalFunction( FFEVAL_BOMB_CARRIERS, 2, GameFlags::NotGunGame, PlayerFlags::HighestOnly ) ); } );
+static CFunFactHelper g_FF_KNIFE_BOMB_PLANTER_Helper( [] { return new FunFactEvaluator( FF_KNIFE_BOMB_PLANTER, "#funfact_knife_bomb_planter", 0.8f, CFunFact_PlayerEvalFunction( FFEVAL_KNIFE_BOMB_PLANTER, 1, GameFlags::NotGunGame, PlayerFlags::HighestOnly | PlayerFlags::Alive ) ); } );
+static CFunFactHelper g_FF_KNIFE_WITHOUT_AMMO_Helper( [] { return new FunFactEvaluator( FF_KNIFE_WITHOUT_AMMO, "#funfact_knife_without_ammo", 0.3f, CFunFact_PlayerEvalFunction( FFEVAL_KNIFE_WITHOUT_AMMO, 2, GameFlags::NotGunGame, PlayerFlags::HighestOnly ) ); } );
+static CFunFactHelper g_FF_KILL_DEFUSER_Helper( [] { return new FunFactEvaluator( FF_KILL_DEFUSER, "#funfact_kill_defuser", 0.5f, CFunFact_PlayerEvalFunction( FFEVAL_KILLED_DEFUSER, 1, GameFlags::NotGunGame, PlayerFlags::TeamTerrorist | PlayerFlags::WinningTeam ) ); } );
+static CFunFactHelper g_FF_KILL_RESCUER_Helper( [] { return new FunFactEvaluator( FF_KILL_RESCUER, "#funfact_kill_rescuer", 0.5f, CFunFact_PlayerEvalFunction( FFEVAL_KILLED_RESCUER, 1, GameFlags::Classic, PlayerFlags::TeamTerrorist ) ); } );
+static CFunFactHelper g_FF_DEFAULT_WEAPON_Helper( [] { return new FunFactEvaluator( FF_DEFAULT_WEAPON, "#funfact_default_weapon", 0.1f, CFunFact_PlayerEvalFunction( FFEVAL_DEFAULT_WEAPON, 1, GameFlags::Classic, PlayerFlags::WinningTeam | PlayerFlags::HasKilledThisRound | PlayerFlags::Alive ) ); } );
+static CFunFactHelper g_FF_ROUNDS_WITHOUT_DYING_Helper( [] { return new FunFactEvaluator( FF_ROUNDS_WITHOUT_DYING, "#funfact_rounds_without_dying", 0.6f, CFunFact_PlayerEvalFunction( FFEVAL_ROUNDS_WITHOUT_DYING, 3, GameFlags::Classic, PlayerFlags::HighestOnly | PlayerFlags::WinningTeam | PlayerFlags::Alive ) ); } );
+static CFunFactHelper g_FF_KNIFE_IN_GUNFIGHT_Helper( [] { return new FunFactEvaluator( FF_KNIFE_IN_GUNFIGHT, "#funfact_knife_in_gunfight", 0.4f, CFunFact_PlayerEvalFunction( FFEVAL_KNIFE_IN_GUNFIGHT, 1, GameFlags::Classic, PlayerFlags::All ) ); } );
+static CFunFactHelper g_FF_USED_MULTIPLE_WEAPONS_Helper( [] { return new FunFactEvaluator( FF_USED_MULTIPLE_WEAPONS, "#funfact_used_multiple_weapons", 0.5f, CFunFact_PlayerEvalFunction( FFEVAL_USED_MULTIPLE_WEAPONS, 4, GameFlags::Classic, PlayerFlags::HighestOnly ) ); } );
+static CFunFactHelper g_FF_DEFUSED_WITH_DROPPED_KIT_Helper( [] { return new FunFactEvaluator( FF_DEFUSED_WITH_DROPPED_KIT, "#funfact_defused_with_dropped_kit", 0.5f, CFunFact_PlayerEvalFunction( FFEVAL_DEFUSED_WITH_DROPPED_KIT, 1, GameFlags::Classic, PlayerFlags::TeamCT ) ); } );
+static CFunFactHelper g_FF_KILLED_HALF_OF_ENEMIES_Helper( [] { return new FunFactEvaluator( FF_KILLED_HALF_OF_ENEMIES, "#funfact_killed_half_of_enemies", 0.4f, CFunFact_PlayerEvalFunction( FFEVAL_KILLED_PERCENT_OF_ENEMIES, 50, GameFlags::NotGunGame, PlayerFlags::WinningTeam | PlayerFlags::HighestOnly ) ); } );
+static CFunFactHelper g_FF_KILLED_ALL_ENEMIES_Helper( [] { return new FunFactEvaluator( FF_KILLED_ALL_ENEMIES, "#funfact_ace", 0.9f, CFunFact_PlayerEvalFunction( FFEVAL_KILLED_PERCENT_OF_ENEMIES, 100, GameFlags::Classic, PlayerFlags::WinningTeam | PlayerFlags::HighestOnly ) ); } );
+static CFunFactHelper g_FF_MOLOTOV_BURNS_Helper( [] { return new FunFactEvaluator( FF_MOLOTOV_BURNS, "#funfact_molotov_burns", 0.3f, CFunFact_PlayerEvalFunction( FFEVAL_MOLOTOV_BURNS, 2, GameFlags::Classic, PlayerFlags::HighestOnly ) ); } );
+static CFunFactHelper g_FF_MAX_KILLED_BEFORE_DYING_Helper( [] { return new FunFactEvaluator( FF_MAX_KILLED_BEFORE_DYING, "#funfact_killed_before_dying", 0.3f, CFunFact_PlayerEvalFunction( FFEVAL_KILL_STREAK_BEFORE_DYING, 3, GameFlags::GunGame, PlayerFlags::HighestOnly ) ); } );
+static CFunFactHelper g_FF_MAX_RESPAWNS_Helper( [] { return new FunFactEvaluator( FF_MAX_RESPAWNS, "#funfact_respawned", 0.3f, CFunFact_PlayerEvalFunction( FFEVAL_MAX_NUM_RESPAWNS, 3, GameFlags::GunGame, PlayerFlags::HighestOnly ) ); } );
+static CFunFactHelper g_FF_SURVIVAL_TIME_Helper( [] { return new FunFactEvaluator( FF_SURVIVAL_TIME, "#funfact_survival_time", 0.2f, CFunFact_PlayerEvalFunction( FFEVAL_SURVIVAL_TIME, 20, GameFlags::GunGame, PlayerFlags::HighestOnly ) ); } );
+static CFunFactHelper g_FF_PULLED_TRIGGER_Helper( [] { return new FunFactEvaluator( FF_PULLED_TRIGGER, "#funfact_pulled_trigger", 0.1f, CFunFact_PlayerEvalFunction( FFEVAL_PULLED_TRIGGER, 20, GameFlags::GunGame, PlayerFlags::HighestOnly ) ); } );
+static CFunFactHelper g_FF_STEPS_TAKEN_Helper( [] { return new FunFactEvaluator( FF_STEPS_TAKEN, "#funfact_steps_taken", 0.1f, CFunFact_PlayerEvalFunction( FFEVAL_STEPS_TAKEN, 100, GameFlags::GunGame, PlayerFlags::HighestOnly ) ); } );
+static CFunFactHelper g_FF_QUARTER_HEALTH_Helper( [] { return new FunFactEvaluator( FF_QUARTER_HEALTH, "#funfact_quarter_health", 0.3f, CFunFact_PlayerEvalFunction( FFEVAL_QUARTER_HEALTH, 2, GameFlags::GunGame, PlayerFlags::HighestOnly ) ); } );
 
-DECLARE_FUNFACT_EVALFUNC(	FF_DEFUSE_WAS_CLOSE_CALL_TENTHS,		"#funfact_defuse_was_close_call_tenths",		0.8f,	FFEVAL_DEFUSE_WAS_CLOSE_CALL_TENTHS,		GameFlags::Classic );
-DECLARE_FUNFACT_EVALFUNC(	FF_DEFUSE_WAS_CLOSE_CALL_HUNDREDTHS,	"#funfact_defuse_was_close_call_hundredths",	0.9f,	FFEVAL_DEFUSE_WAS_CLOSE_CALL_HUNDREDTHS,	GameFlags::Classic );
-DECLARE_FUNFACT_EVALFUNC(	FF_DEFUSE_WAS_CLOSE_CALL_THOUSANDTHS,	"#funfact_defuse_was_close_call_thousandths",	1.0f,	FFEVAL_DEFUSE_WAS_CLOSE_CALL_THOUSANDTHS,	GameFlags::Classic );
+static CFunFactHelper g_FF_DEFUSE_WAS_CLOSE_CALL_TENTHS_Helper( [] { return new FunFactEvaluator( FF_DEFUSE_WAS_CLOSE_CALL_TENTHS, "#funfact_defuse_was_close_call_tenths", 0.8f, CFunFact_GenericEvalFunction( FFEVAL_DEFUSE_WAS_CLOSE_CALL_TENTHS, GameFlags::Classic ) ); } );
+static CFunFactHelper g_FF_DEFUSE_WAS_CLOSE_CALL_HUNDREDTHS_Helper( [] { return new FunFactEvaluator( FF_DEFUSE_WAS_CLOSE_CALL_HUNDREDTHS, "#funfact_defuse_was_close_call_hundredths", 0.9f, CFunFact_GenericEvalFunction( FFEVAL_DEFUSE_WAS_CLOSE_CALL_HUNDREDTHS, GameFlags::Classic ) ); } );
+static CFunFactHelper g_FF_DEFUSE_WAS_CLOSE_CALL_THOUSANDTHS_Helper( [] { return new FunFactEvaluator( FF_DEFUSE_WAS_CLOSE_CALL_THOUSANDTHS, "#funfact_defuse_was_close_call_thousandths", 1.0f, CFunFact_GenericEvalFunction( FFEVAL_DEFUSE_WAS_CLOSE_CALL_THOUSANDTHS, GameFlags::Classic ) ); } );
 
-DECLARE_FUNFACT_EVALFUNC(	FF_CT_WIN_NO_KILLS,			"#funfact_ct_win_no_kills",					0.4f,	FFEVAL_CT_WIN_NO_KILLS,						GameFlags::NotGunGame ); 
-DECLARE_FUNFACT_EVALFUNC( 	FF_T_WIN_NO_KILLS,			"#funfact_t_win_no_kills",					0.4f, 	FFEVAL_T_WIN_NO_KILLS,						GameFlags::NotGunGame ); 
-DECLARE_FUNFACT_EVALFUNC( 	FF_T_WIN_NO_CASUALTIES,		"#funfact_t_win_no_casualties",				0.2f, 	FFEVAL_T_WIN_NO_CASUALTIES,					GameFlags::NotGunGame ); 
-DECLARE_FUNFACT_EVALFUNC( 	FF_CT_WIN_NO_CASUALTIES,	"#funfact_ct_win_no_casualties",			0.2f, 	FFEVAL_CT_WIN_NO_CASUALTIES,				GameFlags::NotGunGame );
-DECLARE_FUNFACT_EVALFUNC(	FF_FIRST_KILL,				"#funfact_first_kill",						0.2f, 	FFEVAL_FIRST_KILL,							GameFlags::NotGunGame );
-DECLARE_FUNFACT_EVALFUNC(	FF_FIRST_BLOOD,				"#funfact_first_blood",						0.2f, 	FFEVAL_FIRST_BLOOD,							GameFlags::NotGunGame );
-DECLARE_FUNFACT_EVALFUNC( 	FF_WON_AS_LAST_MEMBER,		"#funfact_won_as_last_member",				0.6f, 	FFEVAL_WON_AS_LAST_MEMBER,					GameFlags::NotGunGame );
-DECLARE_FUNFACT_EVALFUNC( 	FF_SHORT_ROUND,				"#funfact_short_round",						0.2f, 	FFEVAL_SHORT_ROUND,							GameFlags::Classic );
-DECLARE_FUNFACT_EVALFUNC(	FF_T_ACCURACY,				"#funfact_terrorist_accuracy",				0.1f,	FFEVAL_T_ACCURACY,							GameFlags::AllModes );
-DECLARE_FUNFACT_EVALFUNC(	FF_CT_ACCURACY,				"#funfact_ct_accuracy",						0.1f,	FFEVAL_CT_ACCURACY,							GameFlags::AllModes );
-DECLARE_FUNFACT_EVALFUNC(	FF_BEST_T_ACCURACY,			"#funfact_best_terrorist_accuracy",			0.1f,	FFEVAL_BEST_TERRORIST_ACCURACY,				GameFlags::AllModes );
-DECLARE_FUNFACT_EVALFUNC(	FF_BEST_CT_ACCURACY,		"#funfact_best_counterterrorist_accuracy",	0.1f,	FFEVAL_BEST_COUNTERTERRORIST_ACCURACY,		GameFlags::AllModes );
-DECLARE_FUNFACT_EVALFUNC(	FF_KNIFE_LEVEL_REACHED,     "#funfact_knife_level_reached",				0.3f,	FFEVAL_KNIFE_LEVEL_REACHED,					GameFlags::GunGame );
-DECLARE_FUNFACT_EVALFUNC(	FF_TICKING_TIME,			"#funfact_ticking_time",					0.3f, 	FFEVAL_TICKING_TIME,						GameFlags::Demolition );
-DECLARE_FUNFACT_EVALFUNC( 	FF_CT_WIN_TIME,				"#funfact_ct_win_time",						0.2f,	FFEVAL_CT_WIN_TIME ,						GameFlags::NotGunGame | GameFlags::Elimination );
-DECLARE_FUNFACT_EVALFUNC( 	FF_TER_WIN_TIME,			"#funfact_ter_win_time",					0.2f,	FFEVAL_TER_WIN_TIME,						GameFlags::NotGunGame | GameFlags::Elimination );
-DECLARE_FUNFACT_EVALFUNC( 	FF_PICKUP_BOMB,				"#funfact_pickup_bomb",						0.3f,	FFEVAL_PICKUP_BOMB,							GameFlags::Demolition );
-DECLARE_FUNFACT_EVALFUNC(	FF_BOMB_PLANTED_BEFORE_KILL,"#funfact_bomb_planted_before_kill",		0.3f, 	FFEVAL_BOMB_PLANTED_BEFORE_KILL,			GameFlags::Demolition );
-DECLARE_FUNFACT_EVALFUNC(	FF_FAILED_BOMB_PLANTS,		"#funfact_failed_bomb_plants",				0.3f, 	FFEVAL_FAILED_BOMB_PLANTS,					GameFlags::Demolition );
+static CFunFactHelper g_FF_CT_WIN_NO_KILLS_Helper( [] { return new FunFactEvaluator( FF_CT_WIN_NO_KILLS, "#funfact_ct_win_no_kills", 0.4f, CFunFact_GenericEvalFunction( FFEVAL_CT_WIN_NO_KILLS, GameFlags::NotGunGame ) ); } );
+static CFunFactHelper g_FF_T_WIN_NO_KILLS_Helper( [] { return new FunFactEvaluator( FF_T_WIN_NO_KILLS, "#funfact_t_win_no_kills", 0.4f, CFunFact_GenericEvalFunction( FFEVAL_T_WIN_NO_KILLS, GameFlags::NotGunGame ) ); } );
+static CFunFactHelper g_FF_T_WIN_NO_CASUALTIES_Helper( [] { return new FunFactEvaluator( FF_T_WIN_NO_CASUALTIES, "#funfact_t_win_no_casualties", 0.2f, CFunFact_GenericEvalFunction( FFEVAL_T_WIN_NO_CASUALTIES, GameFlags::NotGunGame ) ); } );
+static CFunFactHelper g_FF_CT_WIN_NO_CASUALTIES_Helper( [] { return new FunFactEvaluator( FF_CT_WIN_NO_CASUALTIES, "#funfact_ct_win_no_casualties", 0.2f, CFunFact_GenericEvalFunction( FFEVAL_CT_WIN_NO_CASUALTIES, GameFlags::NotGunGame ) ); } );
+static CFunFactHelper g_FF_FIRST_KILL_Helper( [] { return new FunFactEvaluator( FF_FIRST_KILL, "#funfact_first_kill", 0.2f, CFunFact_GenericEvalFunction( FFEVAL_FIRST_KILL, GameFlags::NotGunGame ) ); } );
+static CFunFactHelper g_FF_FIRST_BLOOD_Helper( [] { return new FunFactEvaluator( FF_FIRST_BLOOD, "#funfact_first_blood", 0.2f, CFunFact_GenericEvalFunction( FFEVAL_FIRST_BLOOD, GameFlags::NotGunGame ) ); } );
+static CFunFactHelper g_FF_WON_AS_LAST_MEMBER_Helper( [] { return new FunFactEvaluator( FF_WON_AS_LAST_MEMBER, "#funfact_won_as_last_member", 0.6f, CFunFact_GenericEvalFunction( FFEVAL_WON_AS_LAST_MEMBER, GameFlags::NotGunGame ) ); } );
+static CFunFactHelper g_FF_SHORT_ROUND_Helper( [] { return new FunFactEvaluator( FF_SHORT_ROUND, "#funfact_short_round", 0.2f, CFunFact_GenericEvalFunction( FFEVAL_SHORT_ROUND, GameFlags::Classic ) ); } );
+static CFunFactHelper g_FF_T_ACCURACY_Helper( [] { return new FunFactEvaluator( FF_T_ACCURACY, "#funfact_terrorist_accuracy", 0.1f, CFunFact_GenericEvalFunction( FFEVAL_T_ACCURACY, GameFlags::AllModes ) ); } );
+static CFunFactHelper g_FF_CT_ACCURACY_Helper( [] { return new FunFactEvaluator( FF_CT_ACCURACY, "#funfact_ct_accuracy", 0.1f, CFunFact_GenericEvalFunction( FFEVAL_CT_ACCURACY, GameFlags::AllModes ) ); } );
+static CFunFactHelper g_FF_BEST_T_ACCURACY_Helper( [] { return new FunFactEvaluator( FF_BEST_T_ACCURACY, "#funfact_best_terrorist_accuracy", 0.1f, CFunFact_GenericEvalFunction( FFEVAL_BEST_TERRORIST_ACCURACY, GameFlags::AllModes ) ); } );
+static CFunFactHelper g_FF_BEST_CT_ACCURACY_Helper( [] { return new FunFactEvaluator( FF_BEST_CT_ACCURACY, "#funfact_best_counterterrorist_accuracy", 0.1f, CFunFact_GenericEvalFunction( FFEVAL_BEST_COUNTERTERRORIST_ACCURACY, GameFlags::AllModes ) ); } );
+static CFunFactHelper g_FF_KNIFE_LEVEL_REACHED_Helper( [] { return new FunFactEvaluator( FF_KNIFE_LEVEL_REACHED, "#funfact_knife_level_reached", 0.3f, CFunFact_GenericEvalFunction( FFEVAL_KNIFE_LEVEL_REACHED, GameFlags::GunGame ) ); } );
+static CFunFactHelper g_FF_TICKING_TIME_Helper( [] { return new FunFactEvaluator( FF_TICKING_TIME, "#funfact_ticking_time", 0.3f, CFunFact_GenericEvalFunction( FFEVAL_TICKING_TIME, GameFlags::Demolition ) ); } );
+static CFunFactHelper g_FF_CT_WIN_TIME_Helper( [] { return new FunFactEvaluator( FF_CT_WIN_TIME, "#funfact_ct_win_time", 0.2f, CFunFact_GenericEvalFunction( FFEVAL_CT_WIN_TIME, GameFlags::NotGunGame | GameFlags::Elimination ) ); } );
+static CFunFactHelper g_FF_TER_WIN_TIME_Helper( [] { return new FunFactEvaluator( FF_TER_WIN_TIME, "#funfact_ter_win_time", 0.2f, CFunFact_GenericEvalFunction( FFEVAL_TER_WIN_TIME, GameFlags::NotGunGame | GameFlags::Elimination ) ); } );
+static CFunFactHelper g_FF_PICKUP_BOMB_Helper( [] { return new FunFactEvaluator( FF_PICKUP_BOMB, "#funfact_pickup_bomb", 0.3f, CFunFact_GenericEvalFunction( FFEVAL_PICKUP_BOMB, GameFlags::Demolition ) ); } );
+static CFunFactHelper g_FF_BOMB_PLANTED_BEFORE_KILL_Helper( [] { return new FunFactEvaluator( FF_BOMB_PLANTED_BEFORE_KILL, "#funfact_bomb_planted_before_kill", 0.3f, CFunFact_GenericEvalFunction( FFEVAL_BOMB_PLANTED_BEFORE_KILL, GameFlags::Demolition ) ); } );
+static CFunFactHelper g_FF_FAILED_BOMB_PLANTS_Helper( [] { return new FunFactEvaluator( FF_FAILED_BOMB_PLANTS, "#funfact_failed_bomb_plants", 0.3f, CFunFact_GenericEvalFunction( FFEVAL_FAILED_BOMB_PLANTS, GameFlags::Demolition ) ); } );
 
-DECLARE_FUNFACT_EVALFUNC(	FF_FALLBACK,				"",											0.0f, 	FFEVAL_ALWAYS_TRUE,							GameFlags::AllModes );
+static CFunFactHelper g_FF_FALLBACK_Helper( [] { return new FunFactEvaluator( FF_FALLBACK, "", 0.0f, CFunFact_GenericEvalFunction( FFEVAL_ALWAYS_TRUE, GameFlags::AllModes ) ); } );
+
+FunFactEvaluator::~FunFactEvaluator() = default;
 
 CFunFactHelper::CFunFactHelper( funfactCreateFunc createFunc)
 {
@@ -1251,11 +1242,6 @@ CFunFactHelper::CFunFactHelper( funfactCreateFunc createFunc)
 	s_pFirst = this;
 }
 
-#undef DECLARE_FUNFACT_EVALFUNC
-#undef DECLARE_FUNFACT_PLAYERFUNC
-#undef DECLARE_FUNFACT_TEAMFUNC
-#undef DECLARE_FUNFACT_STATBEST
-#undef DECLARE_FUNFACT_STATSUM
 
 class CCSFunFactMgr;
 
@@ -1275,6 +1261,7 @@ static const float kWeightRarity			= 1.0f;
 CCSFunFactMgr::CCSFunFactMgr() : 
 	CAutoGameSystemPerFrame( "CCSFunFactMgr" )
 {
+	m_kind = GameSystemKindIds::kind_of< CCSFunFactMgr >;
 	for ( int i = 0; i < std::size( m_playerCooldown ); ++i )
 	{
 		m_playerCooldown[i] = 0.0f;
@@ -1289,7 +1276,7 @@ CCSFunFactMgr::~CCSFunFactMgr()
 //-----------------------------------------------------------------------------
 // Purpose: Initializes the fun fact manager
 //-----------------------------------------------------------------------------
-bool CCSFunFactMgr::Init()
+bool CCSFunFactMgr::Init_Impl()
 {
 	ListenForGameEvent( "player_connect" );
 
@@ -1321,7 +1308,7 @@ bool CCSFunFactMgr::Init()
 //-----------------------------------------------------------------------------
 // Purpose: Shuts down the fun fact manager
 //-----------------------------------------------------------------------------
-void CCSFunFactMgr::Shutdown()
+void CCSFunFactMgr::Shutdown_Impl()
 {
 	m_funFactDatabase.clear();
 }

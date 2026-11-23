@@ -105,7 +105,6 @@ import ks.core.types;
 import ks.core.vprof;
 import ks.math.ssequaternion;
 import ks.platform;
-import ks.simd;
 import ks.tier1.appinstance;
 import ks.tier1.strtools;
 #include "zip/XZip.h"

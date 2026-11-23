@@ -6,12 +6,10 @@
 
 import std;
 import ks.platform;
-import ks.simd;
 
 inline constexpr auto BYTES_PER_SAMPLE = 2;
 
 
-// This interface is for voice codecs to implement.
 
 // Codecs are guaranteed to be called with the exact output from Compress into Decompress (ie:
 // data won't be stuck together and sent to Decompress).
@@ -23,18 +21,23 @@ inline constexpr auto BYTES_PER_SAMPLE = 2;
 // In the same vein, calling Decompress twice with the same data is a bad idea since the state will be
 // expecting the next block of data, not the same block.
 
-class IVoiceCodec
-{
-protected:
-	virtual			~IVoiceCodec() {}
+// The one voice codec: it queues sound data until it has a full frame for the frame encoder
+// (VoiceEncoder_Celt), then compresses it; same thing for decompression.
+class VoiceEncoder_Celt;
 
+class CVoiceCodec
+{
 public:
+	enum {MAX_FRAMEBUFFER_SAMPLES=1024};
+
+	CVoiceCodec();
+	~CVoiceCodec();
+
 	// Initialize the object. The uncompressed format is always 8-bit signed mono.
-	virtual bool	Init( int quality )=0;
+	bool	Init( int quality );
 
 	// Use this to delete the object.
-	virtual void	Release()=0;
-
+	void	Release();
 
 	// Compress the voice data.
 	// pUncompressed		-	16-bit signed mono voice data.
@@ -43,11 +46,21 @@ public:
 	//							Some codecs like big block sizes and will hang onto data you give them in Compress calls.
 	//							When you call with bFinal, the codec will give you compressed data no matter what.
 	// Return the number of bytes you filled into pCompressed.
-	virtual int		Compress(const char *pUncompressed, int nSamples, char *pCompressed, int maxCompressedBytes, bool bFinal)=0;
+	int		Compress(const char *pUncompressed, int nSamples, char *pCompressed, int maxCompressedBytes, bool bFinal);
 
 	// Decompress voice data. pUncompressed is 16-bit signed mono.
-	virtual int		Decompress(const char *pCompressed, int compressedBytes, char *pUncompressed, int maxUncompressedBytes)=0;
+	int		Decompress(const char *pCompressed, int compressedBytes, char *pUncompressed, int maxUncompressedBytes);
 
 	// Some codecs maintain state between Compress and Decompress calls. This should clear that state.
-	virtual bool	ResetState()=0;
+	bool	ResetState();
+
+private:
+	// The codec encodes and decodes samples in fixed-size blocks, so we queue up uncompressed and decompressed data 
+	// until we have blocks large enough to give to the codec.
+	short				m_EncodeBuffer[MAX_FRAMEBUFFER_SAMPLES];
+	int					m_nEncodeBufferSamples;
+
+	VoiceEncoder_Celt	*m_pFrameEncoder;
+	int					m_nRawBytes, m_nRawSamples;
+	int					m_nEncodedBytes;
 };

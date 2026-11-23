@@ -2,14 +2,12 @@
 // SPDX-License-Identifier: LicenseRef-Valve-Source-1-SDK
 // Copyright (c) 1996-2005 Valve Corporation
 
-#include <iserver.h>
 import std;
 import ks.core.basetypes;
 import ks.core.platform;
 import ks.core.types;
 import ks.core.wchartypes;
 import ks.platform;
-import ks.simd;
 import ks.tier1.bitbuf;
 import ks.tier1.checksum_crc;
 import ks.tier1.convar;
@@ -19,12 +17,21 @@ import ks.tier1.ns_address;
 #include "netmessages.h"
 #include "net.h"
 #include "event_system.h"
+#include "filesystem.h"
+#include "packed_entity.h"
+#include "quakedef.h"
+#include "engine/IEngineSound.h"
+#include "precache.h"
+#include <ihltvdirector.h>
 
-class CNetworkStringTableContainer;
+class INetworkStringTableContainer;
 class PackedEntity;
 class ServerClass;
 class INetworkStringTable;	
 typedef intp SerializedEntityHandle_t;
+typedef struct player_info_s player_info_t;
+class INetMessage;
+class IRecipientFilter;
 
 enum server_state_t
 {
@@ -58,28 +65,40 @@ typedef struct
 // Owned split-screen connect messages, as read from the connectionless packet.
 using SplitPlayerConnects_t = std::vector< std::unique_ptr< CCLCMsg_SplitPlayerConnect_t > >;
 
-class CBaseServer  : public IServer
+class CGameTrace;
+class CEventInfo;
+typedef CGameTrace trace_t;
+typedef int TABLEID;
+class IChangeInfoAccessor;
+class CPureServerWhitelist;
+
+
+class CHLTVServer;
+
+class CBaseServer
 {
 friend class CMaster;
 
 public:
 	enum class server_kind_t : unsigned char { game, hltv };
 
-	explicit CBaseServer( server_kind_t kind );
+	explicit CBaseServer( server_kind_t kind = server_kind_t::game );
+	CBaseServer( const CBaseServer & ) = delete;
+	CBaseServer &operator=( const CBaseServer & ) = delete;
 	~CBaseServer();
 
-	server_kind_t m_server_kind;	// the class this object really is (see facade/baseserver.inl)
+	server_kind_t m_server_kind;	// the class this object really is (game server or HLTV relay)
 
 	bool RestartOnLevelChange() { return m_bRestartOnLevelChange; }
 
-public: // IServer implementation
+public: // CBaseServer implementation
 
 	int		GetNumClients( void ) const; // returns current number of clients
 	int		GetNumProxies( void ) const; // returns number of attached HLTV proxies
 	int		GetNumFakeClients() const; // returns number of fake clients/bots
 	int		GetMaxClients( void ) const; // returns current client limit
 	int		GetUDPPort( void ) const { return NET_GetUDPPort( m_Socket );	}
-	IClient	*GetClient( int index ) { return m_Clients[index]; } // returns interface to client 
+	CBaseClient	*GetClient( int index ) { return m_Clients[index]; } // returns interface to client 
 	int		GetClientCount() const { return std::ssize( m_Clients ); } // for iteration;
 	float	GetTime( void ) const;
 	int		GetTick( void ) const { return m_nTickCount; }
@@ -131,7 +150,7 @@ public: // IServer implementation
 	void	SetTimescale( float flTimescale );
 	void	SetPassword(const char *password);
 
-	void	DisconnectClient(IClient *client, const char *reason );
+	void	DisconnectClient(CBaseClient *client, const char *reason );
 	
 	void 	WriteDeltaEntities( CBaseClient *client, CClientFrame *to, CClientFrame *from, CSVCMsg_PacketEntities_t &msg );
 	void	WriteTempEntities( CBaseClient *client, CFrameSnapshot *to, CFrameSnapshot *from, CSVCMsg_TempEntities_t &msg, int ev_max );
@@ -214,13 +233,12 @@ public: // IConnectionlessPacketHandler implementation
 	void ShowTags() const;
 	uint64 GetMatchId()const { return m_nMatchId; }
 public:
-	IClient * ConnectClient( const ns_address &adr, int protocol, int challenge, int authProtocol, const char *name, const char *password, const char *hashedCDkey, int cdKeyLen, const SplitPlayerConnects_t &splitScreenClients, bool isClientLowViolence, CrossPlayPlatform_t clientPlatform, const byte *pbEncryptionKey, int nEncryptionKeyIndex );
+	CBaseClient * ConnectClient( const ns_address &adr, int protocol, int challenge, int authProtocol, const char *name, const char *password, const char *hashedCDkey, int cdKeyLen, const SplitPlayerConnects_t &splitScreenClients, bool isClientLowViolence, CrossPlayPlatform_t clientPlatform );
 
 
-	IClient *ConnectClientBase ( const ns_address &adr, int protocol, int challenge, int authProtocol, 
+	CBaseClient *ConnectClientBase ( const ns_address &adr, int protocol, int challenge, int authProtocol, 
 					    const char *name, const char *password, const char *hashedCDkey, int cdKeyLen,
-						const SplitPlayerConnects_t &splitScreenClients, bool isClientLowViolence, CrossPlayPlatform_t clientPlatform,
-						const byte *pbEncryptionKey, int nEncryptionKeyIndex );
+						const SplitPlayerConnects_t &splitScreenClients, bool isClientLowViolence, CrossPlayPlatform_t clientPlatform );
 	bool GetRedirectAddressForConnectClient( const ns_address &adr, const SplitPlayerConnects_t &splitScreenClients, ns_address *pNetAdrRedirect );
 
 	
@@ -231,11 +249,10 @@ public:
 
 
 	CBaseClient *CreateNewClientBase( int slot ) { return nullptr; };
-	bool FinishCertificateCheck( const ns_address &adr, int nAuthProtocol, const char *szRawCertificate );
  // must be derived
 
 	
-	bool	FinishCertificateCheckBase( const ns_address &adr, int nAuthProtocol, const char *szRawCertificate ) { return true; };
+	bool	FinishCertificateCheck( const ns_address &adr, int nAuthProtocol, const char *szRawCertificate ) { return true; }
 	
 	int		GetChallengeNr ( const ns_address &adr );
 	int GetChallengeType( const ns_address &adr );
@@ -276,7 +293,7 @@ public:
 	CRC32_t			worldmapCRC;      // For detecting that client has a hacked local copy of map, the client will be dropped if this occurs.
 	CRC32_t			clientDllCRC; // The dll that this server is expecting clients to be using.
 	CRC32_t			stringTableCRC;
-	CNetworkStringTableContainer *m_StringTables;	// newtork string table container
+	INetworkStringTableContainer *m_StringTables;	// newtork string table container
 
 	INetworkStringTable *m_pInstanceBaselineTable; 
 	INetworkStringTable *m_pLightStyleTable;
@@ -390,6 +407,89 @@ public:
 
 	ReservationStatus_t m_ReservationStatus;
 	uint64 m_nMatchId;
+
+
+// Game server part (m_server_kind == game)
+public:
+	void	game_Construct();
+	void	game_Destruct();
+	bool	game_IsPausable( void ) const;
+	void	game_Init( bool isDedicated );
+	void	game_Clear( void );
+	void	game_Shutdown( void );
+	void	game_SetMaxClients(int number);
+	void	InitMaxClients( void );
+	bool	SpawnServer( char *mapname, char *mapGroupNmae, char *startspot );
+	void	SetMapGroupName( char const *mapGroupName );
+	void	CopyPureServerWhitelistToStringTable();
+	void 	game_RemoveClientFromGame( CBaseClient *client );
+	void	SyncClientUpdates();
+	bool	ShouldSyncClientUpdates();
+	void	game_SendClientMessages( bool bSendSnapshots );
+	void	FinishRestore();
+	void	BroadcastSound( SoundInfo_t &sound, IRecipientFilter &filter );
+	bool	IsLevelMainMenuBackground( void )	{ return m_bIsLevelMainMenuBackground; }
+	bool	IsInPureServerMode() const;
+	CPureServerWhitelist * GetPureServerWhitelist() const;
+	inline  CBaseClient *Client( int i ) { return m_Clients[i]; }
+	bool	AnyClientsInHltvReplayMode();
+	void		ReloadWhitelist( const char *pMapName );
+	CBaseClient *game_CreateNewClient( int slot );
+	bool		game_FinishCertificateCheck( netadr_t &adr, int nAuthProtocol, const char *szRawCertificate );
+	void		CopyTempEntities( CFrameSnapshot* pSnapshot );
+	void		AssignClassIds();
+	bool		m_bLoadgame;
+	char		m_szStartspot[64];
+	int			num_edicts;
+	int			max_edicts;
+	edict_t		*edicts;
+	IChangeInfoAccessor *edictchangeinfo;
+	int			m_nMinClientsLimit;
+	int			m_nMaxClientsLimit;
+	bool		allowsignonwrites;
+	bool	    dll_initialized;
+	bool		m_bIsLevelMainMenuBackground;
+	std::vector< CEventInfo* >	m_TempEntities;
+	bf_write			m_FullSendTables;
+	std::vector< byte >	m_FullSendTablesBuffer;
+	bool		m_bLoadedPlugins;
+	INetworkStringTable *m_pDynamicModelTable;
+	void		CreateEngineStringTables( void );
+	INetworkStringTable *GetModelPrecacheTable( void ) const;
+	INetworkStringTable *GetGenericPrecacheTable( void ) const;
+	INetworkStringTable *GetSoundPrecacheTable( void ) const;
+	INetworkStringTable *GetDecalPrecacheTable( void ) const;
+	int			PrecacheModel( char const *name, int flags, model_t *model = nullptr );
+	model_t		*GetModel( int index );
+	int			LookupModelIndex( char const *name );
+	int			PrecacheSound( char const *name, int flags );
+	char const	*GetSound( int index );
+	int			LookupSoundIndex( char const *name );
+	int			PrecacheGeneric( char const *name, int flags );
+	char const	*GetGeneric( int index );
+	int			LookupGenericIndex( char const *name );
+	int			PrecacheDecal( char const *name, int flags );
+	int			LookupDecalIndex( char const *name );
+	void		DumpPrecacheStats( INetworkStringTable *table );
+	bool		IsHibernating() const;
+	void		UpdateHibernationState();
+	void		UpdateHibernationStateDeferred();
+	void		ExecGameTypeCfg( const char *mapname );
+	void		SetHibernating( bool bHibernating );
+	CPrecacheItem	model_precache[ MAX_MODELS ];
+	CPrecacheItem	generic_precache[ MAX_GENERIC ];
+	CPrecacheItem	sound_precache[ MAX_SOUNDS ];
+	CPrecacheItem	decal_precache[ MAX_BASE_DECALS ];
+	INetworkStringTable *m_pModelPrecacheTable;
+	INetworkStringTable *m_pSoundPrecacheTable;
+	INetworkStringTable *m_pGenericPrecacheTable;
+	INetworkStringTable *m_pDecalPrecacheTable;
+	CPureServerWhitelist *m_pPureServerWhitelist;
+	bool m_bUpdateHibernationStateDeferred;
+	bool m_bHibernating;
+
+	// The HLTV server this object is, or nullptr
+	CHLTVServer *as_hltv();
 };
 
 extern std::recursive_mutex g_svInstanceBaselineMutex;

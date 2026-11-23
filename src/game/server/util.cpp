@@ -2,14 +2,11 @@
 // Copyright (c) 1996-2005 Valve Corporation
 
 module;
-#include <math.h>
-#include <stdlib.h>
-#include <string.h>
 #include <wchar.h>
 #include "collisionutils.h"
 #include "eiface.h"
 #include "engine/IEngineTrace.h"
-#include "inetchannelinfo.h"
+#include "inetchannel.h"
 #include "irecipientfilter.h"
 #include "networkvar.h"
 #include "shake.h"
@@ -26,7 +23,10 @@ module;
 #include "reflect_annotations.h"
 module ks.server;
 
+import ks.tier1.closed_set;
+
 import std;
+import std.compat;
 import ks.core.basetypes;
 import ks.core.color;
 import ks.core.dbg;
@@ -44,7 +44,6 @@ import ks.math.vector;
 import ks.math.vector2d;
 import ks.math.vmatrix;
 import ks.platform;
-import ks.simd;
 import ks.tier1.convar;
 import ks.tier1.cvar;
 import ks.tier1.exprevaluator;
@@ -60,32 +59,54 @@ import ks.tier1.reflect_wirevar;
 import ks.tier1.registry;
 import ks.tier1.strtools;
 import ks.tier1.vector_ops;
+import :shared_defs;
+import :entity;
+import :entity_list;
+import :flex;
+import :combat_character;
+import :sound;
+import :tempent;
+import :logic;
 import :player;
-import :baseentity;
-import :vscript;
-import :fish;
+import :gamerules;
+import :vscript_glue;
+import :reflect_fields;
+import :game_system;
+import :entity_handle;
+import :entity_io;
+import :nav;
+import :weapon_info;
+import :physics;
+import :animating;
+import :breakable;
+import :props;
+import :triggers;
+import :env;
+import :effects;
+import :brush;
 import :sharedvar;
-import :nav_4;
-import :entity_kind;
+import :phys_objects;
 import ks.game.shareddefs;
 import :cstrike15.bot.bot;
-import :entityutil;
+import :functors;
 import ks.game.gamemovement;
 import ks.game.mapentities_shared;
-import :entity_2;
 import ks.core.cmdline;
 import ks.core.random;
 import ks.core.scratcharena;
 import ks.math.vplane;
 import ks.tier1.checksum_crc;
 import ks.math.ssequaternion;
+import :entity_kinds;
+import :util_ents;
+import :gamesystem_kinds;
 
 class CBaseAnimating;
 class CBaseCombatCharacter;
 class CBaseEntity;
 class CBasePlayer;
 class CRecipientFilter;
-class IEntityFactory;
+struct EntityFactory;
 
 using namespace ::ks::reflect;
 
@@ -113,29 +134,9 @@ void DBG_AssertFunction( bool fExpr, const char *szExpr, const char *szFile, int
 #endif	// DEBUG
 
 //-----------------------------------------------------------------------------
-// Entity creation factory
-//-----------------------------------------------------------------------------
-class CEntityFactoryDictionary : public IEntityFactoryDictionary
-{
-public:
-	CEntityFactoryDictionary();
-
-	virtual void InstallFactory( IEntityFactory *pFactory, const char *pClassName );
-	virtual IServerNetworkable *Create( const char *pClassName );
-	virtual void Destroy( const char *pClassName, IServerNetworkable *pNetworkable );
-	virtual const char *GetCannonicalName( const char *pClassName );
-	void ReportEntitySizes();
-
-private:
-	IEntityFactory *FindFactory( const char *pClassName );
-public:
-	ks::idict< IEntityFactory * > m_Factories;
-};
-
-//-----------------------------------------------------------------------------
 // Singleton accessor
 //-----------------------------------------------------------------------------
-IEntityFactoryDictionary *EntityFactoryDictionary()
+CEntityFactoryDictionary *EntityFactoryDictionary()
 {
 	static CEntityFactoryDictionary s_EntityFactory;
 	return &s_EntityFactory;
@@ -146,7 +147,7 @@ void DumpEntityFactories_f()
 	if ( !UTIL_IsCommandIssuedByServerAdmin() )
 		return;
 
-	CEntityFactoryDictionary *dict = ( CEntityFactoryDictionary * )EntityFactoryDictionary();
+	CEntityFactoryDictionary *dict = EntityFactoryDictionary();
 	if ( dict )
 	{
 		for ( const auto &[name, pFactory] : dict->m_Factories )
@@ -168,7 +169,7 @@ static void dump_entity_sizes( const CCommand &args )
 	if ( !UTIL_IsCommandIssuedByServerAdmin() )
 		return;
 
-	((CEntityFactoryDictionary*)EntityFactoryDictionary())->ReportEntitySizes();
+	EntityFactoryDictionary()->ReportEntitySizes();
 }
 
 //-----------------------------------------------------------------------------
@@ -178,19 +179,21 @@ CEntityFactoryDictionary::CEntityFactoryDictionary()
 {
 }
 
+CEntityFactoryDictionary::~CEntityFactoryDictionary() = default;
+
 //-----------------------------------------------------------------------------
 // Finds a new factory
 //-----------------------------------------------------------------------------
-IEntityFactory *CEntityFactoryDictionary::FindFactory( const char *pClassName )
+EntityFactory *CEntityFactoryDictionary::FindFactory( const char *pClassName )
 {
-	IEntityFactory **ppFactory = ks::find_ptr( m_Factories, pClassName );
+	EntityFactory **ppFactory = ks::find_ptr( m_Factories, pClassName );
 	return ppFactory ? *ppFactory : nullptr;
 }
 
 //-----------------------------------------------------------------------------
 // Install a new factory
 //-----------------------------------------------------------------------------
-void CEntityFactoryDictionary::InstallFactory( IEntityFactory *pFactory, const char *pClassName )
+void CEntityFactoryDictionary::InstallFactory( EntityFactory *pFactory, const char *pClassName )
 {
 	m_Factories.emplace( pClassName, pFactory );
 }
@@ -200,13 +203,13 @@ void CEntityFactoryDictionary::InstallFactory( IEntityFactory *pFactory, const c
 //-----------------------------------------------------------------------------
 IServerNetworkable *CEntityFactoryDictionary::Create( const char *pClassName )
 {
-	IEntityFactory *pFactory = FindFactory( pClassName );
+	EntityFactory *pFactory = FindFactory( pClassName );
 	if ( !pFactory )
 	{
 		Warning("Attempted to create unknown entity type %s!\n", pClassName );
 		return nullptr;
 	}
-	return pFactory->Create( pClassName );
+	return pFactory->create( pClassName, pFactory->kind );
 }
 
 //-----------------------------------------------------------------------------
@@ -223,14 +226,15 @@ const char *CEntityFactoryDictionary::GetCannonicalName( const char *pClassName 
 //-----------------------------------------------------------------------------
 void CEntityFactoryDictionary::Destroy( const char *pClassName, IServerNetworkable *pNetworkable )
 {
-	IEntityFactory *pFactory = FindFactory( pClassName );
+	EntityFactory *pFactory = FindFactory( pClassName );
 	if ( !pFactory )
 	{
 		Warning("Attempted to destroy unknown entity type %s!\n", pClassName );
 		return;
 	}
 
-	pFactory->Destroy( pNetworkable );
+	if ( pNetworkable )
+		pNetworkable->Release();
 }
 
 //-----------------------------------------------------------------------------
@@ -240,7 +244,7 @@ void CEntityFactoryDictionary::ReportEntitySizes()
 {
 	for ( const auto &[name, pFactory] : m_Factories )
 	{
-		Msg( " %s: %d", name.c_str(), (int)pFactory->GetEntitySize() );
+		Msg( " %s: %d", name.c_str(), (int)pFactory->size );
 	}
 }
 
@@ -358,7 +362,7 @@ int UTIL_DropToFloor( CBaseEntity *pEntity, unsigned int mask, CBaseEntity *pIgn
 // Returns false if any part of the bottom of the entity is off an edge that
 // is not a staircase.
 //-----------------------------------------------------------------------------
-bool UTIL_CheckBottom( CBaseEntity *pEntity, ITraceFilter *pTraceFilter, float flStepSize )
+bool UTIL_CheckBottom( CBaseEntity *pEntity, TraceFilterView pTraceFilter, float flStepSize )
 {
 	Vector	mins, maxs, start, stop;
 	trace_t	trace;
@@ -516,7 +520,7 @@ void UTIL_RemoveImmediate( CBaseEntity *oldObj )
 	// Entities shouldn't reference other entities in their destructors
 	//  that type of code should only occur in an UpdateOnRemove call
 	g_bDisableEhandleAccess = true;
-	delete oldObj;
+	CBaseEntity::DestroyEntity( oldObj );
 	g_bDisableEhandleAccess = false;
 
 }
@@ -714,7 +718,7 @@ void UTIL_GetPlayerConnectionInfo( int playerIndex, int& ping, int &packetloss )
 		playerIndex = player->entindex();
 	}
 
-	INetChannelInfo *nci = engine->GetPlayerNetInfo(playerIndex);
+	INetChannel *nci = engine->GetPlayerNetInfo(playerIndex);
 
 	if ( nci && player && !player->IsBot() )
 	{
@@ -1774,27 +1778,13 @@ bool UTIL_IsValidEntity( CBaseEntity *pEnt )
 
 // UNDONE: Do we need this to avoid doing too much of this?  Measure startup times and see
 
-class CPrecacheOtherList : public CAutoGameSystem
-{
-public:
-	CPrecacheOtherList( char const *name ) : CAutoGameSystem( name )
-	{
-	}
-	virtual void LevelInitPreEntity();
-	virtual void LevelShutdownPostEntity();
 
-	bool AddOrMarkPrecached( const char *pClassname );
-
-private:
-	ks::intern_pool		m_list;
-};
-
-void CPrecacheOtherList::LevelInitPreEntity()
+void CPrecacheOtherList::LevelInitPreEntity_Impl()
 {
 	m_list.clear();
 }
 
-void CPrecacheOtherList::LevelShutdownPostEntity()
+void CPrecacheOtherList::LevelShutdownPostEntity_Impl()
 {
 	m_list.clear();
 }
@@ -2071,28 +2061,6 @@ void UTIL_ValidateSoundName( string_t &name, const char *defaultStr )
 // Output : static int UTIL_GetNewCheckClient
 //-----------------------------------------------------------------------------
 // FIXME:  include bspfile.h here?
-class CCheckClient : public CAutoGameSystem
-{
-public:
-	CCheckClient( char const *name ) : CAutoGameSystem( name )
-	{
-	}
-
-	void LevelInitPreEntity()
-	{
-		m_checkCluster = -1;
-		m_lastcheck = 1;
-		m_lastchecktime = -1;
-		m_bClientPVSIsExpanded = false;
-	}
-
-	byte	m_checkPVS[MAX_MAP_LEAFS/8];
-	byte	m_checkVisibilityPVS[MAX_MAP_LEAFS/8];
-	int		m_checkCluster;
-	int		m_lastcheck;
-	float	m_lastchecktime;
-	bool	m_bClientPVSIsExpanded;
-};
 
 CCheckClient g_CheckClient( "CCheckClient" );
 
@@ -3796,68 +3764,7 @@ bool UTIL_EntityHasMatchingRootParent( CBaseEntity *pRootParent, CBaseEntity *pE
 //-----------------------------------------------------------------------------
 // Sweep an entity from the starting to the ending position 
 //-----------------------------------------------------------------------------
-class CTraceFilterEntity : public CTraceFilterSimple
-{
-	DECLARE_CLASS( CTraceFilterEntity, CTraceFilterSimple );
 
-public:
-	CTraceFilterEntity( CBaseEntity *pEntity, int nCollisionGroup ) 
-		: CTraceFilterSimple( pEntity, nCollisionGroup )
-	{
-		m_pRootParent = pEntity->GetRootMoveParent();
-		m_pEntity = pEntity;
-		m_checkHash = g_EntityCollisionHash->IsObjectInHash(pEntity);
-	}
-
-	bool ShouldHitEntity( IHandleEntity *pHandleEntity, int contentsMask )
-	{
-		CBaseEntity *pEntity = EntityFromEntityHandle( pHandleEntity );
-		if ( !pEntity )
-			return false;
-
-		// Check parents against each other
-		// NOTE: Don't let siblings/parents collide.
-		if ( UTIL_EntityHasMatchingRootParent( m_pRootParent, pEntity ) )
-			return false;
-
-		if ( m_checkHash )
-		{
-			if ( g_EntityCollisionHash->IsObjectPairInHash( m_pEntity, pEntity ) )
-				return false;
-		}
-
-		
-
-		return BaseClass::ShouldHitEntity( pHandleEntity, contentsMask );
-	}
-
-private:
-
-	CBaseEntity *m_pRootParent;
-	CBaseEntity *m_pEntity;
-	bool		m_checkHash;
-};
-
-class CTraceFilterEntityIgnoreOther : public CTraceFilterEntity
-{
-	DECLARE_CLASS( CTraceFilterEntityIgnoreOther, CTraceFilterEntity );
-public:
-	CTraceFilterEntityIgnoreOther( CBaseEntity *pEntity, const IHandleEntity *pIgnore, int nCollisionGroup ) : 
-		CTraceFilterEntity( pEntity, nCollisionGroup ), m_pIgnoreOther( pIgnore )
-	{
-	}
-
-	bool ShouldHitEntity( IHandleEntity *pHandleEntity, int contentsMask )
-	{
-		if ( pHandleEntity == m_pIgnoreOther )
-			return false;
-
-		return BaseClass::ShouldHitEntity( pHandleEntity, contentsMask );
-	}
-
-private:
-	const IHandleEntity *m_pIgnoreOther;
-};
 
 //-----------------------------------------------------------------------------
 // Sweeps a particular entity through the world 
@@ -3891,7 +3798,7 @@ void UTIL_TraceEntity( CBaseEntity *pEntity, const Vector &vecAbsStart, const Ve
 }
 
 void UTIL_TraceEntity( CBaseEntity *pEntity, const Vector &vecAbsStart, const Vector &vecAbsEnd, 
-					  unsigned int mask, ITraceFilter *pFilter, trace_t *ptr )
+					  unsigned int mask, TraceFilterView pFilter, trace_t *ptr )
 {
 	ICollideable *pCollision;
 	pCollision = pEntity->GetCollideable();
@@ -3912,7 +3819,7 @@ void UTIL_TraceLineFilterEntity( CBaseEntity *pEntity, const Vector &vecAbsStart
 	UTIL_TraceLine( vecAbsStart, vecAbsEnd, mask, &traceFilter, ptr );
 }
 
-void UTIL_ClipTraceToPlayers( const Vector& vecAbsStart, const Vector& vecAbsEnd, unsigned int mask, ITraceFilter *filter, trace_t *tr )
+void UTIL_ClipTraceToPlayers( const Vector& vecAbsStart, const Vector& vecAbsEnd, unsigned int mask, TraceFilterView filter, trace_t *tr )
 {
 	trace_t playerTrace;
 	Ray_t ray;
@@ -3928,7 +3835,7 @@ void UTIL_ClipTraceToPlayers( const Vector& vecAbsStart, const Vector& vecAbsEnd
 		if ( !player || !player->IsAlive() )
 			continue;
 
-		if ( filter && filter->ShouldHitEntity( player, mask ) == false )
+		if ( filter && filter.ShouldHitEntity( player, mask ) == false )
 			continue;
 
 		float range = DistanceToRay( player->WorldSpaceCenter(), vecAbsStart, vecAbsEnd );
@@ -4129,7 +4036,7 @@ bool UTIL_IsSpaceEmpty( CBaseEntity *pMainEnt, const Vector &vMin, const Vector 
 	return bClear;
 }
 
-bool UTIL_IsSpaceEmpty( CBaseEntity *pMainEnt, const Vector &vMin, const Vector &vMax, unsigned int mask, ITraceFilter *pFilter )
+bool UTIL_IsSpaceEmpty( CBaseEntity *pMainEnt, const Vector &vMin, const Vector &vMax, unsigned int mask, TraceFilterView pFilter )
 {
 	Vector vHalfDims = ( vMax - vMin ) * 0.5f;
 	Vector vCenter = vMin + vHalfDims;
@@ -4833,7 +4740,7 @@ static bool EnginePointOutsideWorldFunc( const Vector &vTest, FindClosestPassabl
 	return enginetrace->PointOutsideWorld( vTest );
 }
 
-bool UTIL_FindClosestPassableSpace( const Vector &vOriginalCenter, const Vector &vExtents, const Vector &vIndecisivePush, ITraceFilter *pTraceFilter, unsigned int fMask, unsigned int iIterations, Vector &vCenterOut, int nAxisRestrictionFlags )
+bool UTIL_FindClosestPassableSpace( const Vector &vOriginalCenter, const Vector &vExtents, const Vector &vIndecisivePush, TraceFilterView pTraceFilter, unsigned int fMask, unsigned int iIterations, Vector &vCenterOut, int nAxisRestrictionFlags )
 {
 	FindClosestPassableSpace_TraceAdapter_t adapter;
 	adapter.pTraceFunc = EngineTraceFunc;
@@ -5283,3 +5190,48 @@ float CTimeline::GetValueTime( int i) const
 	contract_assert( i >= 0 && i < m_nBucketCount );
 	return static_cast<float>( i ) * m_flInterval;
 }
+
+
+CPrecacheOtherList::~CPrecacheOtherList() = default;
+CCheckClient::~CCheckClient() = default;
+
+CCheckClient::CCheckClient( char const *name) : CAutoGameSystem( name )
+{
+	m_kind = GameSystemKindIds::kind_of< CCheckClient >;
+}
+
+CPrecacheOtherList::CPrecacheOtherList( char const *name) : CAutoGameSystem( name )
+{
+	m_kind = GameSystemKindIds::kind_of< CPrecacheOtherList >;
+}
+
+
+CTraceFilterEntity::~CTraceFilterEntity() = default;
+CTraceFilterEntityIgnoreOther::~CTraceFilterEntityIgnoreOther() = default;
+
+CTraceFilterEntity::CTraceFilterEntity( CBaseEntity *pEntity, int nCollisionGroup) : CTraceFilterSimple( pEntity, nCollisionGroup )
+{
+		m_pRootParent = pEntity->GetRootMoveParent();
+		m_pEntity = pEntity;
+		m_checkHash = g_EntityCollisionHash->IsObjectInHash(pEntity);
+	
+}
+
+CTraceFilterEntityIgnoreOther::CTraceFilterEntityIgnoreOther( CBaseEntity *pEntity, const IHandleEntity *pIgnore, int nCollisionGroup) : 
+		CTraceFilterEntity( pEntity, nCollisionGroup ), m_pIgnoreOther( pIgnore )
+{
+}
+
+CTraceFilterNoNPCsOrPlayer::CTraceFilterNoNPCsOrPlayer( const IHandleEntity *passentity, int collisionGroup) : CTraceFilterSimple( passentity, collisionGroup )
+{
+}
+
+CTraceFilterNoPlayers::CTraceFilterNoPlayers( const IHandleEntity *passentity, int collisionGroup) : CTraceFilterSimple( passentity, collisionGroup )
+{
+}
+
+CTraceFilterOnlyClassname::CTraceFilterOnlyClassname( const IHandleEntity *passentity, const char *pchClassname, int collisionGroup) :
+		CTraceFilterSimple( passentity, collisionGroup ), m_pchClassname( pchClassname )
+{
+}
+

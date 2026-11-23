@@ -11,23 +11,45 @@ import ks.core.random;
 import ks.math.compressed_vector;
 import ks.math.vector;
 import ks.platform;
-import ks.simd;
 import ks.tier1.interfaces;
 import ks.tier1.reflect_wirevar;
 import :cstrike15.bot.bot;
 import :cstrike15.bot.cs_bot;
-import :cstrike15.cs_player;
-import :cstrike15.cs_playeranimstate;
+import :shared_defs;
+import :gamerules;
+import :cstrike15.weapons;
+import :cstrike15.gamerules;
+import :cstrike15.nav;
+import :cstrike15.player;
+import :cstrike15.stats;
+import :weapon_info;
 import :cstrike15.hostage.cs_simple_hostage;
-import :fish;
-import :nav_4;
+import :game_system;
+import :entity_handle;
+import :entity_io;
+import :physics;
+import :animating;
+import :flex;
+import :combat_character;
+import :breakable;
+import :brush;
+import :env;
+import :effects;
+import :tempent;
+import :logic;
 import :player;
-import :baseentity;
+import :nav;
+import :entity_list;
+import :phys_objects;
+import :props;
+import :entity;
+import :sound;
+import :vscript_glue;
+import :reflect_fields;
 import :sharedvar;
-import :vscript;
-import :cstrike15.cs_player_2;
+import :triggers;
 import :econ.econ_item_schema_minimal;
-import :entityutil;
+import :functors;
 import ks.game.gamemovement;
 import ks.core.vprof;
 import ks.tier1.strtools;
@@ -45,6 +67,8 @@ using namespace ::ks::reflect;
 // Author: Michael S. Booth (mike@turtlerockstudios.com), 2003
 
 //--------------------------------------------------------------------------------------------------------------
+CSGameState::~CSGameState() = default;
+
 CSGameState::CSGameState( CCSBot *owner )
 {
 	m_owner = owner;

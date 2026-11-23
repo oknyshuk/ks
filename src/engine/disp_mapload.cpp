@@ -12,7 +12,6 @@ import ks.math.vector;
 import ks.math.vector2d;
 import ks.math.vector4d;
 import ks.platform;
-import ks.simd;
 import ks.tier1.bit_ops;
 import ks.tier1.convar;
 import ks.tier1.interfaces;
@@ -29,14 +28,14 @@ import ks.tier1.interfaces;
 #include "render.h"
 #include "modelloader.h"
 #include "gl_model_private.h"
-#include "disp.h"
+#include "idispinfo.h"
 #include "gl_rsurf.h"
 #include "gl_matsysiface.h"
 #include "materialsystem/imesh.h"
 #include "materialsystem/ivballoctracker.h"
 import std;
 
-void BuildTagData( CCoreDispInfo *pCoreDisp, CDispInfo *pDisp );
+void BuildTagData( CCoreDispInfo *pCoreDisp, IDispInfo *pDisp );
 void SmoothDispSurfNormals( CCoreDispInfo **ppListBase, int nListSize );
 
 // This makes sure that whoever is creating and deleting CDispInfos frees them all
@@ -106,10 +105,9 @@ static CDispGroup* AddCombo( std::vector< std::unique_ptr< CDispGroup > > &combo
 }
 
 
-static inline CDispInfo* GetModelDisp( model_t const *pWorld, int i )
+static inline IDispInfo* GetModelDisp( model_t const *pWorld, int i )
 {
-	return static_cast< CDispInfo* >(
-		DispInfo_IndexArray( pWorld->brush.pShared->hDispInfos, i ) );
+	return DispInfo_IndexArray( pWorld->brush.pShared->hDispInfos, i );
 }			
 
 
@@ -249,7 +247,7 @@ void AddEmptyMesh(
 	int iIndexOffset = 0;
 	for( int iDisp=0; iDisp < nDisps; iDisp++ )
 	{
-		CDispInfo *pDisp = GetModelDisp( pWorld, pDispInfos[iDisp] );
+		IDispInfo *pDisp = GetModelDisp( pWorld, pDispInfos[iDisp] );
 		const ddispinfo_t *pMapDisp = &pMapDisps[ pDispInfos[iDisp] ];
 
 		pDisp->m_pMesh = pMesh;
@@ -271,7 +269,7 @@ void AddEmptyMesh(
 
 void FillStaticBuffer( 
 	CGroupMesh *pMesh,
-	CDispInfo *pDisp,
+	IDispInfo *pDisp,
 	const CCoreDispInfo *pCoreDisp,
 	const CDispVert *pVerts,
 	int nLightmaps )
@@ -349,7 +347,7 @@ void FillStaticBuffer(
 }
 
 
-void CDispInfo::CopyMapDispData( const ddispinfo_t *pBuildDisp )
+void IDispInfo::CopyMapDispData( const ddispinfo_t *pBuildDisp )
 {
 	m_iLightmapAlphaStart = pBuildDisp->m_iLightmapAlphaStart;
 	m_Power = pBuildDisp->power;
@@ -376,7 +374,7 @@ void DispInfo_CreateMaterialGroups( model_t *pWorld, const MaterialSystem_SortIn
 {
 	for ( int iDisp=0; iDisp < pWorld->brush.pShared->numDispInfos; iDisp++ )
 	{
-		CDispInfo *pDisp = GetModelDisp( pWorld, iDisp );
+		IDispInfo *pDisp = GetModelDisp( pWorld, iDisp );
 
 		int idLMPage = pSortInfos[MSurf_MaterialSortID( pDisp->m_ParentSurfID )].lightmapPageID;
 		
@@ -394,7 +392,7 @@ void DispInfo_LinkToParentFaces( model_t *pWorld, const ddispinfo_t *pMapDisps, 
 	for ( int iDisp=0; iDisp < nDisplacements; iDisp++ )
 	{
 		const ddispinfo_t *pMapDisp = &pMapDisps[iDisp];
-		CDispInfo *pDisp = GetModelDisp( pWorld, iDisp );
+		IDispInfo *pDisp = GetModelDisp( pWorld, iDisp );
 
 		// Set its parent.
 		SurfaceHandle_t surfID = SurfaceHandleFromIndex( pMapDisp->m_iMapFace );
@@ -465,8 +463,8 @@ void DispInfo_CreateEmptyStaticBuffers( model_t *pWorld, const ddispinfo_t *pMap
 bool DispInfo_CreateFromMapDisp( model_t *pWorld, int iDisp, const ddispinfo_t *pMapDisp, CCoreDispInfo *pCoreDisp, const CDispVert *pVerts,
 								 const CDispTri *pTris, const CDispMultiBlend *pMultiBlend, const MaterialSystem_SortInfo_t *pSortInfos, bool bRestoring )
 {
-	// Get the matching CDispInfo to fill in.
-	CDispInfo *pDisp = GetModelDisp( pWorld, iDisp );
+	// Get the matching IDispInfo to fill in.
+	IDispInfo *pDisp = GetModelDisp( pWorld, iDisp );
 
 	// Initialize the core disp info with data from the map displacement.
 	pCoreDisp->GetSurface()->SetPointStart( pMapDisp->startPosition );
@@ -488,7 +486,7 @@ bool DispInfo_CreateFromMapDisp( model_t *pWorld, int iDisp, const ddispinfo_t *
 	// Save the point start index - needed for overlays.
 	pDisp->m_iPointStart = pCoreDisp->GetSurface()->GetPointStartIndex();
 
-	// Now setup the CDispInfo.
+	// Now setup the IDispInfo.
 	pDisp->m_Index = static_cast<unsigned short>( iDisp );
 
 	// Store ddispinfo_t data.
@@ -515,8 +513,8 @@ bool DispInfo_CreateFromMapDisp( model_t *pWorld, int iDisp, const ddispinfo_t *
 //-----------------------------------------------------------------------------
 void DispInfo_CreateStaticBuffersAndTags( model_t *pWorld, int iDisp, CCoreDispInfo *pCoreDisp, const CDispVert *pVerts )
 {
-	// Get the matching CDispInfo to fill in.
-	CDispInfo *pDisp = GetModelDisp( pWorld, iDisp );
+	// Get the matching IDispInfo to fill in.
+	IDispInfo *pDisp = GetModelDisp( pWorld, iDisp );
 
 	// Now copy the CCoreDisp's data into the static buffer.
 	FillStaticBuffer( pDisp->m_pMesh, pDisp, pCoreDisp, pVerts, pDisp->NumLightMaps() );
@@ -530,7 +528,7 @@ void SetupMeshReaders( model_t *pWorld, int nDisplacements )
 {
 	for ( int iDisp=0; iDisp < nDisplacements; iDisp++ )
 	{
-		CDispInfo *pDisp = GetModelDisp( pWorld, iDisp );
+		IDispInfo *pDisp = GetModelDisp( pWorld, iDisp );
 		
 		MeshDesc_t desc;
 		std::memset( &desc, 0, sizeof( desc ) );
@@ -561,7 +559,7 @@ void UpdateDispBBoxes( model_t *pWorld, int nDisplacements )
 {
 	for ( int iDisp=0; iDisp < nDisplacements; iDisp++ )
 	{
-		CDispInfo *pDisp = GetModelDisp( pWorld, iDisp );
+		IDispInfo *pDisp = GetModelDisp( pWorld, iDisp );
 		pDisp->UpdateBoundingBox();
 	}
 }		
@@ -685,7 +683,7 @@ bool DispInfo_LoadDisplacements( model_t *pWorld, bool bRestoring )
 		lhDispTris.LoadLumpData( iCurTri * sizeof(CDispTri), nTris*sizeof(CDispTri), tempTris );
 		iCurTri += nTris;
 
-		// Now create the CoreDispInfo and the base CDispInfo.
+		// Now create the CoreDispInfo and the base IDispInfo.
 		if ( !DispInfo_CreateFromMapDisp( pWorld, iDisp, pMapDisp, aCoreDisps[iDisp], tempVerts, tempTris, tempMultiBlend, pSortInfos, bRestoring ) )
 			return false;
 	}	
@@ -699,7 +697,7 @@ bool DispInfo_LoadDisplacements( model_t *pWorld, bool bRestoring )
 		DispInfo_CreateStaticBuffersAndTags( pWorld, iDisp, aCoreDisps[iDisp], tempVerts );
 		
 		// Copy over the now blended normals
-		CDispInfo *pDisp = GetModelDisp( pWorld, iDisp );
+		IDispInfo *pDisp = GetModelDisp( pWorld, iDisp );
 		pDisp->CopyCoreDispVertData( aCoreDisps[iDisp], pDisp->m_BumpSTexCoordOffset );
 
 	}
@@ -712,14 +710,14 @@ bool DispInfo_LoadDisplacements( model_t *pWorld, bool bRestoring )
 	// make sure they never change.
 	for ( iDisp=0; iDisp < nDisplacements; iDisp++ )
 	{
-		CDispInfo *pDisp = GetModelDisp( pWorld, iDisp );
+		IDispInfo *pDisp = GetModelDisp( pWorld, iDisp );
 		
 		pDisp->m_ActiveVerts = pDisp->m_AllowedVerts;
 	}
 
 	for ( iDisp=0; iDisp < nDisplacements; iDisp++ )
 	{
-		CDispInfo *pDisp = GetModelDisp( pWorld, iDisp );
+		IDispInfo *pDisp = GetModelDisp( pWorld, iDisp );
 		pDisp->TesselateDisplacement();			
 	}		
 
@@ -750,7 +748,7 @@ void DispInfo_ReleaseMaterialSystemObjects( model_t *pWorld )
 	{
 		for( int iDisp=0; iDisp < pWorld->brush.pShared->numDispInfos; iDisp++ )
 		{
-			CDispInfo *pDisp = GetModelDisp( pWorld, iDisp );
+			IDispInfo *pDisp = GetModelDisp( pWorld, iDisp );
 			if ( !pDisp )
 			{
 				contract_assert( 0 );
@@ -765,10 +763,11 @@ void DispInfo_ReleaseMaterialSystemObjects( model_t *pWorld )
 
 
 //-----------------------------------------------------------------------------
-// CDispInfo implementation.
+// IDispInfo implementation.
 //-----------------------------------------------------------------------------
 
-CDispInfo::CDispInfo()
+IDispInfo::IDispInfo()
+	: CDispUtilsHelper( KindOf( this ) )
 {
 	m_ParentSurfID = SURFACE_HANDLE_INVALID;
 
@@ -805,7 +804,7 @@ CDispInfo::CDispInfo()
 }
 
 
-CDispInfo::~CDispInfo()
+IDispInfo::~IDispInfo()
 {
 	if (m_pNodeInfo)
 		delete[] m_pNodeInfo;
@@ -816,13 +815,13 @@ CDispInfo::~CDispInfo()
 	--g_ConstructorChecker.m_nConstructedObjects;
 
 	// All the decals should have been freed through 
-	// CModelLoader::Map_UnloadModel -> R_DecalTerm
+	// IModelLoader::Map_UnloadModel -> R_DecalTerm
 	contract_assert( m_FirstDecal == DISP_DECAL_HANDLE_INVALID );
 	contract_assert( m_FirstShadowDecal == DISP_SHADOW_HANDLE_INVALID );
 }
 
 
-void CDispInfo::CopyCoreDispVertData( const CCoreDispInfo *pCoreDisp, float bumpSTexCoordOffset )
+void IDispInfo::CopyCoreDispVertData( const CCoreDispInfo *pCoreDisp, float bumpSTexCoordOffset )
 {
 #ifndef DEDICATED
 	if( NumLightMaps() <= 1 )
@@ -847,7 +846,7 @@ void CDispInfo::CopyCoreDispVertData( const CCoreDispInfo *pCoreDisp, float bump
 #endif
 }
 
-bool CDispInfo::CopyCoreDispData( 
+bool IDispInfo::CopyCoreDispData( 
 	model_t *pWorld,
 	const MaterialSystem_SortInfo_t *pSortInfos,
 	const CCoreDispInfo *pCoreDisp,
@@ -908,7 +907,7 @@ bool CDispInfo::CopyCoreDispData(
 }
 
 
-int CDispInfo::NumLightMaps()
+int IDispInfo::NumLightMaps()
 {
 	return (MSurf_Flags( m_ParentSurfID ) & SURFDRAW_BUMPLIGHT) ? NUM_BUMP_VECTS+1 : 1;
 }
@@ -918,7 +917,7 @@ int CDispInfo::NumLightMaps()
 // NOTE: You cannot use the builddisp.cpp IsTriWalkable, IsTriBuildable functions
 //       because the flags are different having been collapsed in vbsp 
 //-----------------------------------------------------------------------------
-void BuildTagData( CCoreDispInfo *pCoreDisp, CDispInfo *pDisp )
+void BuildTagData( CCoreDispInfo *pCoreDisp, IDispInfo *pDisp )
 {
 	int nWalkTest = 0;
 	int nBuildTest = 0;

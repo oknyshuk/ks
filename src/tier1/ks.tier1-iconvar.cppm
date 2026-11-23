@@ -6,7 +6,6 @@ export module ks.tier1.iconvar;
 
 import std;
 import ks.platform;
-import ks.simd;
 export import ks.tier1.strtools;
 
 export extern "C++" {

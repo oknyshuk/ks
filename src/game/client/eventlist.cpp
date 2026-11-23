@@ -2,8 +2,6 @@
 // Copyright (c) 1996-2005 Valve Corporation
 
 module;
-#include <time.h>
-#include <math.h>
 #include "stringregistry.h"
 #include "eventlist.h"
 #include "client_class.h"
@@ -22,24 +20,46 @@ module;
 #include "cdll_client_int.h"
 #include "materialsystem/MaterialSystemUtil.h"
 module ks.client;
+import :eventlist;
 
+
+import :entity_kinds;
 import std;
+import std.compat;
 import ks.core.dbg;
 import ks.core.threadtools;
 import ks.platform;
-import ks.simd;
-import :sharedvar;
+import :animating;
+import :brush;
+import :clientmode;
+import :combat_character;
+import :core_types;
+import :cstrike15.gamerules;
+import :cstrike15.hud;
+import :cstrike15.player;
+import :cstrike15.stats;
+import :cstrike15.weapons;
+import :effects;
+import :entity;
+import :entity_core;
+import :entity_handle;
+import :entity_list;
+import :env_lighting;
+import :flex;
+import :game_system;
+import :gamerules;
+import :hud_core;
+import :particles;
+import :player;
+import :reflect_fields;
+import :render;
+import :shared_defs;
+import :vscript_glue;
+import :weapon_info;
 import ks.core.basetypes;
 import ks.tier1.reflect_wirevar;
-import :props;
-import :baseanimatedtextureproxy;
-import :iinput;
-import :util;
-import :particlemgr;
 import :precache;
-import :noopanimcontroller;
 import :achievements_and_stats_interface;
-import :baseentity;
 import ks.game.gamemovement;
 import ks.game.sun_shared;
 import ks.math.compressed_vector;
@@ -58,7 +78,6 @@ import ks.math.ssemath;
 import ks.tier1.interfaces;
 import ks.tier1.strtools;
 import ks.game.shareddefs;
-import :cstrike15.cs_player;
 import ks.game.mapentities_shared;
 
 // NOTE: If CStringRegistry allowed storing arbitrary data, we could just use that.
@@ -350,7 +369,7 @@ void EventList_RegisterSharedEvents( void )
 
 using namespace ::ks::reflect;
 
-PRECACHE_REGISTER_BEGIN( GLOBAL, SmokeStackMaterials )
+PRECACHE_REGISTER_BEGIN( CLIENTGLOBAL, SmokeStackMaterials )
 	PRECACHE( MATERIAL, "particle/SmokeStack" )
 PRECACHE_REGISTER_END()
 
@@ -416,10 +435,12 @@ IMPLEMENT_REFLECT_CLIENTCLASS( CFireSmoke, DT_FireSmoke, CFireSmoke )
 //==================================================
 
 CFireSmoke::CFireSmoke()
+	: m_entFlames( embedded_entities< CFireSprite, NUM_CHILD_FLAMES >() )
+	, m_entFlamesFromAbove( embedded_entities< CFireFromAboveSprite, NUM_CHILD_FLAMES >() )
 {
 }
 
-CFireSmoke::~CFireSmoke()
+CFireSmoke::~CFireSmoke() noexcept
 {
 
 	// Shut down our effect if we have it
@@ -447,9 +468,9 @@ void CFireSmoke::AddFlames( void )
 // Purpose: 
 // Input  : bnewentity - 
 //-----------------------------------------------------------------------------
-void CFireSmoke::OnDataChanged( DataUpdateType_t updateType )
+void CFireSmoke::OnDataChanged_Impl( DataUpdateType_t updateType )
 {
-	BaseClass::OnDataChanged( updateType );
+	BaseClass::OnDataChanged_Impl( updateType );
 
 	if ( updateType == DATA_UPDATE_CREATED )
 	{
@@ -468,7 +489,7 @@ void CFireSmoke::UpdateEffects( void )
 // Purpose: 
 // Output : Returns true on success, false on failure.
 //-----------------------------------------------------------------------------
-bool CFireSmoke::ShouldDraw()
+bool CFireSmoke::ShouldDraw_Impl()
 {
 
 	return true;
@@ -578,7 +599,7 @@ void CFireSmoke::SpawnSmoke( void )
 {
 }
 
-int CFireSprite::DrawModel( int flags, const RenderableInstance_t &instance)
+int CFireSprite::DrawModel_Impl( int flags, const RenderableInstance_t &instance)
 {
 	if ( m_bFadeFromAbove )
 	{
@@ -602,10 +623,10 @@ int CFireSprite::DrawModel( int flags, const RenderableInstance_t &instance)
 		SetColor( iAlpha, iAlpha, iAlpha );
 	}
 
-	return BaseClass::DrawModel( flags, instance );
+	return BaseClass::DrawModel_Impl( flags, instance );
 }
 
-int CFireFromAboveSprite::DrawModel( int flags, const RenderableInstance_t &instance)
+int CFireFromAboveSprite::DrawModel_Impl( int flags, const RenderableInstance_t &instance)
 {
 	// The sprites become more visible the more you look down or up at them
 	Vector vToPos = GetLocalOrigin() - CurrentViewOrigin();
@@ -626,15 +647,9 @@ int CFireFromAboveSprite::DrawModel( int flags, const RenderableInstance_t &inst
 
 	SetColor( iAlpha, iAlpha, iAlpha );
 
-	return BaseClass::DrawModel( flags, instance );
+	return BaseClass::DrawModel_Impl( flags, instance );
 }
 
-CFireOverlay::CFireOverlay( CFireSmoke *owner)
-{
-	m_pOwner	= owner;
-	m_flScale	= 0.0f;
-	m_nGUID		= random_valve->RandomInt( -999999, 999999 );
-}
 
 class CBaseAnimating;
 
@@ -652,62 +667,8 @@ ConVar FishDebug( side_registry(), "fish_debug", "0", FCVAR_CHEAT, "Show debug i
 /**
  * Client-side fish entity
  */
-void RecvProxy_FishOriginX( const CRecvProxyData *pData, void *pStruct, void *pOut );
 
-void RecvProxy_FishOriginY( const CRecvProxyData *pData, void *pStruct, void *pOut );
 
-class CFish : public CBaseAnimating
-{
-	[[= ks::reflect::NetTable{ .name = "DT_CFish", .base = false } ]]
-	[[= ks::reflect::From<"m_actualPos.x", ks::reflect::Net{ .wire = "m_x" }, RecvProxy_FishOriginX>{} ]]
-	[[= ks::reflect::From<"m_actualPos.y", ks::reflect::Net{ .wire = "m_y" }, RecvProxy_FishOriginY>{} ]]
-	[[= ks::reflect::From<"m_actualPos.z", ks::reflect::Net{ .wire = "m_z" }>{} ]]
-	[[= ks::reflect::From<"m_actualAngles.y", ks::reflect::Net{ .wire = "m_angle" }>{} ]]
-	[[= ks::reflect::From<"m_nModelIndex", ks::reflect::Net{}>{} ]]
-	[[= ks::reflect::From<"m_lifeState", ks::reflect::Net{}>{} ]]
-	static constexpr bool ks_class = true;
-
-public:
-	DECLARE_CLASS( CFish, CBaseAnimating );
-	DECLARE_CLIENTCLASS();
-
-	virtual void Spawn( void );
-	virtual void ClientThink();
-
-	virtual void OnDataChanged( DataUpdateType_t type );
-
-private:
-	friend void RecvProxy_FishOriginX( const CRecvProxyData *pData, void *pStruct, void *pOut );
-	friend void RecvProxy_FishOriginY( const CRecvProxyData *pData, void *pStruct, void *pOut );
-
-	Vector m_pos;						///< local position
-	Vector m_vel;						///< local velocity
-	QAngle m_angles;					///< local angles
-
-	int m_localLifeState;				///< our version of m_lifeState
-
-	float m_deathDepth;					///< water depth when we died
-	float m_deathAngle;					///< angle to float at when dead
-	float m_buoyancy;					///< so each fish floats at a different rate when dead
-
-	CountdownTimer m_wiggleTimer;		///< for simulating swimming motions
-	float m_wigglePhase;				///< where in the wiggle sinusoid we are
-	float m_wiggleRate;					///< the speed of our wiggling
-
-	Vector m_actualPos;					///< position from server
-	QAngle m_actualAngles;				///< angles from server
-
-	[[= ks::reflect::Net{} ]] Vector m_poolOrigin;
-	[[= ks::reflect::Net{} ]] float m_waterLevel;					///< Z coordinate of water surface
-
-	bool m_gotUpdate;					///< true after we have received a network update
-
-	enum { MAX_ERROR_HISTORY = 20 };
-	float m_errorHistory[ MAX_ERROR_HISTORY ];	///< error history samples
-	int m_errorHistoryIndex;
-	int m_errorHistoryCount;
-	float m_averageError;
-};
 
 //-----------------------------------------------------------------------------
 void RecvProxy_FishOriginX( const CRecvProxyData *pData, void *pStruct, void *pOut )
@@ -729,9 +690,9 @@ void RecvProxy_FishOriginY( const CRecvProxyData *pData, void *pStruct, void *pO
 IMPLEMENT_REFLECT_CLIENTCLASS( CFish, DT_CFish, CFish )
 
 //-----------------------------------------------------------------------------
-void CFish::Spawn( void )
+void CFish::Spawn_Impl( void )
 {
-	BaseClass::Spawn();
+	BaseClass::Spawn_Impl();
 
 	m_angles = QAngle( 0, 0, 0 );
 	m_actualAngles = m_angles;
@@ -749,7 +710,7 @@ void CFish::Spawn( void )
 }
 
 //-----------------------------------------------------------------------------
-void CFish::ClientThink()
+void CFish::ClientThink_Impl()
 {
 	if (FishDebug.GetBool())
 	{
@@ -949,7 +910,7 @@ void CFish::ClientThink()
 }
 
 //-----------------------------------------------------------------------------
-void CFish::OnDataChanged( DataUpdateType_t type )
+void CFish::OnDataChanged_Impl( DataUpdateType_t type )
 {
 	//if (!m_gotUpdate)
 
@@ -1039,7 +1000,7 @@ CFlashlightEffect::CFlashlightEffect(int nEntIndex, const char *pszTextureName, 
 //-----------------------------------------------------------------------------
 // Purpose: 
 //-----------------------------------------------------------------------------
-CFlashlightEffect::~CFlashlightEffect()
+CFlashlightEffect::~CFlashlightEffect() noexcept
 {
 	LightOff();
 }
@@ -1088,7 +1049,7 @@ public:
 		}
 	}
 
-	virtual bool ShouldHitEntity( IHandleEntity *pServerEntity, int contentsMask )
+	bool ShouldHitEntity( IHandleEntity *pServerEntity, int contentsMask )
 	{
 		// Test against the vehicle too?
 		// FLASHLIGHTFIXME: how do you know that you are actually inside of the vehicle?
@@ -1585,7 +1546,7 @@ CHeadlightEffect::CHeadlightEffect()
 
 }
 
-CHeadlightEffect::~CHeadlightEffect()
+CHeadlightEffect::~CHeadlightEffect() noexcept
 {
 	
 }

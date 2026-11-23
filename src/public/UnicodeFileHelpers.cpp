@@ -5,7 +5,6 @@ import std;
 import ks.core.basetypes;
 import ks.core.wchartypes;
 import ks.platform;
-import ks.simd;
 import ks.tier1.byte_writer;
 import ks.tier1.keyvalues;
 import ks.tier1.kvpacker;

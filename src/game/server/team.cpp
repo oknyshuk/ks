@@ -2,9 +2,6 @@
 // Copyright (c) 1996-2005 Valve Corporation
 
 module;
-#include <string.h>
-#include <time.h>
-#include <stdlib.h>
 #include "eiface.h"
 #include "igameevents.h"
 #include "networkvar.h"
@@ -14,15 +11,11 @@ module;
 #include "usermessages_schema.h"
 #include "vphysics_interface.h"
 #include "ai_criteria.h"
-#include "entity_dispatch.h"
-#include "entity_dispatch_list.h"
-#include "entity_kinds_dump.h"
 #include "reflect_sendtable.h"
 #include "util.h"
 #include "reflect.h"
 #include "reflect_datamap.h"
 #include "edict.h"
-#include "gamerules_register.h"
 #include "entitydefs.h"
 #include "baseentity.h"
 #include "enginecallback.h"
@@ -35,32 +28,52 @@ module;
 module ks.server;
 
 import std;
+import std.compat;
 import ks.core.basetypes;
 import ks.core.types;
 import ks.platform;
-import ks.simd;
 import ks.tier1.convar;
 import ks.tier1.interfaces;
 import ks.tier1.reflect_wirevar;
 import ks.tier1.strtools;
 import ks.tier1.vector_ops;
-import :fish;
-import :vscript;
-import :sharedvar;
-import :baseentity;
+import :shared_defs;
+import :game_system;
+import :entity_handle;
+import :entity_io;
+import :physics;
+import :animating;
+import :flex;
+import :combat_character;
+import :breakable;
+import :brush;
+import :env;
+import :effects;
+import :tempent;
+import :logic;
 import :player;
+import :gamerules;
+import :nav;
+import :vscript_glue;
+import :weapon_info;
+import :entity_list;
+import :props;
+import :triggers;
+import :entity;
+import :sharedvar;
+import :sound;
+import :reflect_fields;
 import :cstrike15.bot.cs_bot;
-import :cstrike15.cs_player;
-import :cstrike15.cs_playeranimstate;
-import :entity_dispatch;
-import :entity_kind;
-import :nav_4;
-import :entity_2;
+import :cstrike15.weapons;
+import :cstrike15.gamerules;
+import :cstrike15.nav;
+import :cstrike15.player;
+import :cstrike15.stats;
+import :phys_objects;
 import ks.game.shareddefs;
 import :cstrike15.bot.bot;
-import :cstrike15.cs_player_2;
 import :econ.econ_item_schema_minimal;
-import :entityutil;
+import :functors;
 import ks.game.gamemovement;
 import ks.game.mapentities_shared;
 import ks.core.dbg;
@@ -77,6 +90,9 @@ import ks.math.compressed_vector;
 import ks.math.vector;
 import ks.core.wchartypes;
 import ks.core.threadtools;
+import :team_ents;
+import :entity_kinds;
+import :gamesystem_kinds;
 
 class CBaseEntity;
 class CBasePlayer;
@@ -159,11 +175,11 @@ int CTeam::m_nStaticGGLeader_T = -1;
 //-----------------------------------------------------------------------------
 CTeam::CTeam( void )
 {
-	std::memset( m_szTeamname.GetForModify(), 0, sizeof(m_szTeamname) );
-	memset( m_szClanTeamname.GetForModify(), 0, sizeof(m_szClanTeamname) );
-	memset( m_szTeamFlagImage.GetForModify(), 0, sizeof(m_szTeamFlagImage) );
-	memset( m_szTeamLogoImage.GetForModify(), 0, sizeof(m_szTeamLogoImage) );
-	memset( m_szTeamMatchStat.GetForModify(), 0, sizeof( m_szTeamMatchStat ) );
+	std::memset( m_szTeamname.GetForModify(), 0, sizeof( m_szTeamname.m_Value ) );
+	memset( m_szClanTeamname.GetForModify(), 0, sizeof( m_szClanTeamname.m_Value ) );
+	memset( m_szTeamFlagImage.GetForModify(), 0, sizeof( m_szTeamFlagImage.m_Value ) );
+	memset( m_szTeamLogoImage.GetForModify(), 0, sizeof( m_szTeamLogoImage.m_Value ) );
+	memset( m_szTeamMatchStat.GetForModify(), 0, sizeof( m_szTeamMatchStat.m_Value ) );
 	m_numMapVictories.GetForModify() = 0;
 	ResetTeamLeaders();
 }
@@ -353,7 +369,7 @@ int CTeam::ShouldTransmitToPlayer( CBasePlayer* pRecipient, CBaseEntity* pEntity
 //-----------------------------------------------------------------------------
 // Initialization
 //-----------------------------------------------------------------------------
-void CTeam::Init( const char *pName, int iNumber )
+void CTeam::Init_Impl( const char *pName, int iNumber )
 {
 	InitializeSpawnpoints();
 	InitializePlayers();
@@ -388,7 +404,7 @@ void CTeam::SetName( const char *pName )
 //-----------------------------------------------------------------------------
 // Purpose: Get the team's name
 //-----------------------------------------------------------------------------
-const char *CTeam::GetName( void )
+const char *CTeam::GetName_Impl( void )
 {
 	return m_szTeamname;
 }
@@ -462,7 +478,7 @@ const char *CTeam::GetLogoImageString( void )
 //-----------------------------------------------------------------------------
 // Purpose: Update the player's client data
 //-----------------------------------------------------------------------------
-void CTeam::UpdateClientData( CBasePlayer *pPlayer )
+void CTeam::UpdateClientData_Impl( CBasePlayer *pPlayer )
 {
 }
 
@@ -551,7 +567,7 @@ void CTeam::InitializePlayers( void )
 //-----------------------------------------------------------------------------
 // Purpose: Add the specified player to this team. Remove them from their current team, if any.
 //-----------------------------------------------------------------------------
-void CTeam::AddPlayer( CBasePlayer *pPlayer )
+void CTeam::AddPlayer_Impl( CBasePlayer *pPlayer )
 {
 	m_aPlayers.push_back( pPlayer );
 	NetworkStateChanged();
@@ -560,7 +576,7 @@ void CTeam::AddPlayer( CBasePlayer *pPlayer )
 //-----------------------------------------------------------------------------
 // Purpose: Remove this player from the team
 //-----------------------------------------------------------------------------
-void CTeam::RemovePlayer( CBasePlayer *pPlayer )
+void CTeam::RemovePlayer_Impl( CBasePlayer *pPlayer )
 {
 	ks::erase_first( m_aPlayers, pPlayer );
 	NetworkStateChanged();
@@ -649,7 +665,7 @@ int CTeam::GetBotMembers( std::vector< CCSBot* > *pOutVecBots /*= NULL*/ )
 		{
 			if ( pOutVecBots )
 			{
-				CCSBot* pBot = dynamic_cast< CCSBot* > ( GetPlayer( i ) );
+				CCSBot* pBot = entity_cast<CCSBot>( GetPlayer( i ) );
 				if ( pBot )
 				{
 					pOutVecBots->push_back( pBot );
@@ -671,7 +687,7 @@ int CTeam::GetHumanMembers( std::vector< class CCSPlayer* > *pOutVecPlayers /*= 
 		{
 			if ( pOutVecPlayers )
 			{
-				CCSPlayer* pPlayer = dynamic_cast< CCSPlayer * > ( GetPlayer( i ) );
+				CCSPlayer* pPlayer = entity_cast<CCSPlayer>( GetPlayer( i ) );
 				if ( pPlayer )
 				{
 					pOutVecPlayers->push_back( pPlayer );
@@ -806,10 +822,11 @@ extern ConVar spec_replay_bot;
 // [jason] Used to allow dead chat as well
 extern ConVar sv_deadtalk;
 
-REGISTER_GAMERULES_CLASS( CTeamplayRules );
+static CGameRulesRegister s_GameRulesRegister_CTeamplayRules( "CTeamplayRules", &CGameRulesRegister::Create< CTeamplayRules > );
 
 CTeamplayRules::CTeamplayRules()
 {
+	m_kind = GameSystemKinds::kind_of< CTeamplayRules >;
 	m_DisableDeathMessages = false;
 	m_DisableDeathPenalty = false;
 	m_bSwitchTeams = false;
@@ -828,9 +845,9 @@ CTeamplayRules::CTeamplayRules()
 //-----------------------------------------------------------------------------
 // Purpose: 
 //-----------------------------------------------------------------------------
-void CTeamplayRules::Precache( void )
+void CTeamplayRules::Precache_Impl( void )
 {
-	BaseClass::Precache();
+	BaseClass::Precache_Impl();
 
 	// Call the Team Manager's precaches
 	for ( int i = 0; i < GetNumberOfTeams(); i++ )
@@ -851,15 +868,15 @@ void CTeamplayRules::Precache( void )
 //
 //  Code placed in here is likely to NEVER be called
 //-----------------------------------------------------------------------------
-void CTeamplayRules::Think ( void )
+void CTeamplayRules::Think_Impl ( void )
 {
-	BaseClass::Think();
+	BaseClass::Think_Impl();
 
 	///// Check game rules /////
 
 	if ( g_fGameOver )   // someone else quit the game already
 	{
-		BaseClass::Think();
+		BaseClass::Think_Impl();
 		return;
 	}
 
@@ -891,9 +908,9 @@ void CTeamplayRules::Think ( void )
 // the user has typed a command which is unrecognized by everything else;
 // this check to see if the gamerules knows anything about the command
 //=========================================================
-bool CTeamplayRules::ClientCommand( CBaseEntity *pEdict, const CCommand &args )
+bool CTeamplayRules::ClientCommand_Impl( CBaseEntity *pEdict, const CCommand &args )
 {
-	if( BaseClass::ClientCommand( pEdict, args ) )
+	if( BaseClass::ClientCommand_Impl( pEdict, args ) )
 		return true;
 	
 	if ( FStrEq( args[0], "menuselect" ) )
@@ -911,7 +928,7 @@ bool CTeamplayRules::ClientCommand( CBaseEntity *pEdict, const CCommand &args )
 	return false;
 }
 
-const char *CTeamplayRules::SetDefaultPlayerTeam( CBasePlayer *pPlayer )
+const char *CTeamplayRules::SetDefaultPlayerTeam_Impl( CBasePlayer *pPlayer )
 {
 	return "default";
 }
@@ -919,10 +936,10 @@ const char *CTeamplayRules::SetDefaultPlayerTeam( CBasePlayer *pPlayer )
 //=========================================================
 // InitHUD
 //=========================================================
-void CTeamplayRules::InitHUD( CBasePlayer *pPlayer )
+void CTeamplayRules::InitHUD_Impl( CBasePlayer *pPlayer )
 {
 	SetDefaultPlayerTeam( pPlayer );
-	BaseClass::InitHUD( pPlayer );
+	BaseClass::InitHUD_Impl( pPlayer );
 
 	// this does a string compare and doesn't need to happen every frame
 	//RecountTeams();
@@ -949,7 +966,7 @@ void CTeamplayRules::InitHUD( CBasePlayer *pPlayer )
 	RecountTeams(); */
 }
 
-void CTeamplayRules::ChangePlayerTeam( CBasePlayer *pPlayer, const char *pTeamName, bool bKill, bool bGib )
+void CTeamplayRules::ChangePlayerTeam_Impl( CBasePlayer *pPlayer, const char *pTeamName, bool bKill, bool bGib )
 {
 	int damageFlags = DMG_GENERIC;
 	// int clientIndex = pPlayer->entindex();
@@ -970,7 +987,7 @@ void CTeamplayRules::ChangePlayerTeam( CBasePlayer *pPlayer, const char *pTeamNa
 //-----------------------------------------------------------------------------
 // Purpose: Player has just left the game
 //-----------------------------------------------------------------------------
-void CTeamplayRules::ClientDisconnected( edict_t *pClient )
+void CTeamplayRules::ClientDisconnected_Impl( edict_t *pClient )
 {
 	// Msg( "CLIENT DISCONNECTED, REMOVING FROM TEAM.\n" );
 
@@ -986,13 +1003,13 @@ void CTeamplayRules::ClientDisconnected( edict_t *pClient )
 		}
 	}
 
-	BaseClass::ClientDisconnected( pClient );
+	BaseClass::ClientDisconnected_Impl( pClient );
 }
 
 //=========================================================
 // ClientUserInfoChanged
 //=========================================================
-void CTeamplayRules::ClientSettingsChanged( CBasePlayer *pPlayer )
+void CTeamplayRules::ClientSettingsChanged_Impl( CBasePlayer *pPlayer )
 {
 	/* TODO: handle skin, model & team changes 
 
@@ -1056,7 +1073,7 @@ void CTeamplayRules::ClientSettingsChanged( CBasePlayer *pPlayer )
 //=========================================================
 // Deathnotice. 
 //=========================================================
-void CTeamplayRules::DeathNotice( CBasePlayer *pVictim, const CTakeDamageInfo &info )
+void CTeamplayRules::DeathNotice_Impl( CBasePlayer *pVictim, const CTakeDamageInfo &info )
 {
 	if ( m_DisableDeathMessages )
 		return;
@@ -1086,16 +1103,16 @@ void CTeamplayRules::DeathNotice( CBasePlayer *pVictim, const CTakeDamageInfo &i
 		}
 	}
 
-	BaseClass::DeathNotice( pVictim, info );
+	BaseClass::DeathNotice_Impl( pVictim, info );
 }
 
 //=========================================================
 //=========================================================
-void CTeamplayRules::PlayerKilled( CBasePlayer *pVictim, const CTakeDamageInfo &info )
+void CTeamplayRules::PlayerKilled_Impl( CBasePlayer *pVictim, const CTakeDamageInfo &info )
 {
 	if ( !m_DisableDeathPenalty )
 	{
-		BaseClass::PlayerKilled( pVictim, info );
+		BaseClass::PlayerKilled_Impl( pVictim, info );
 		RecountTeams();
 	}
 }
@@ -1103,12 +1120,12 @@ void CTeamplayRules::PlayerKilled( CBasePlayer *pVictim, const CTakeDamageInfo &
 //=========================================================
 // IsTeamplay
 //=========================================================
-bool CTeamplayRules::IsTeamplay( void )
+bool CTeamplayRules::IsTeamplay_Impl( void )
 {
 	return true;
 }
 
-bool CTeamplayRules::FPlayerCanTakeDamage( CBasePlayer *pPlayer, CBaseEntity *pAttacker )
+bool CTeamplayRules::FPlayerCanTakeDamage_Impl( CBasePlayer *pPlayer, CBaseEntity *pAttacker )
 {
 	if ( pAttacker && PlayerRelationship( pPlayer, pAttacker ) == GR_TEAMMATE )
 	{
@@ -1120,12 +1137,12 @@ bool CTeamplayRules::FPlayerCanTakeDamage( CBasePlayer *pPlayer, CBaseEntity *pA
 		}
 	}
 
-	return BaseClass::FPlayerCanTakeDamage( pPlayer, pAttacker );
+	return BaseClass::FPlayerCanTakeDamage_Impl( pPlayer, pAttacker );
 }
 
 //=========================================================
 //=========================================================
-int CTeamplayRules::PlayerRelationship( CBaseEntity *pPlayer, CBaseEntity *pTarget )
+int CTeamplayRules::PlayerRelationship_Impl( CBaseEntity *pPlayer, CBaseEntity *pTarget )
 {
 	// half life multiplay has a simple concept of Player Relationships.
 	// you are either on another player's team, or you are not.
@@ -1152,7 +1169,7 @@ int CTeamplayRules::PlayerRelationship( CBaseEntity *pPlayer, CBaseEntity *pTarg
 //			*pSpeaker - 
 // Output : Returns true on success, false on failure.
 //-----------------------------------------------------------------------------
-bool CTeamplayRules::PlayerCanHearChat( CBasePlayer *pListener, CBasePlayer *pSpeaker, bool bTeamOnly )
+bool CTeamplayRules::PlayerCanHearChat_Impl( CBasePlayer *pListener, CBasePlayer *pSpeaker, bool bTeamOnly )
 {
 	if ( !bTeamOnly && sv_allchat.GetBool() )
 	{
@@ -1169,7 +1186,7 @@ bool CTeamplayRules::PlayerCanHearChat( CBasePlayer *pListener, CBasePlayer *pSp
 
 //=========================================================
 //=========================================================
-bool CTeamplayRules::ShouldAutoAim( CBasePlayer *pPlayer, edict_t *target )
+bool CTeamplayRules::ShouldAutoAim_Impl( CBasePlayer *pPlayer, edict_t *target )
 {
 	// always autoaim, unless target is a teammate
 	CBaseEntity *pTgt = CBaseEntity::Instance( target );
@@ -1179,12 +1196,12 @@ bool CTeamplayRules::ShouldAutoAim( CBasePlayer *pPlayer, edict_t *target )
 			return false; // don't autoaim at teammates
 	}
 
-	return BaseClass::ShouldAutoAim( pPlayer, target );
+	return BaseClass::ShouldAutoAim_Impl( pPlayer, target );
 }
 
 //=========================================================
 //=========================================================
-int CTeamplayRules::IPointsForKill( CBasePlayer *pAttacker, CBasePlayer *pKilled )
+int CTeamplayRules::IPointsForKill_Impl( CBasePlayer *pAttacker, CBasePlayer *pKilled )
 {
 	if ( !pKilled )
 		return 0;
@@ -1209,7 +1226,7 @@ int CTeamplayRules::IPointsForKill( CBasePlayer *pAttacker, CBasePlayer *pKilled
 // 	return pEntity->TeamID();
 // }
 
-int CTeamplayRules::GetTeamIndex( const char *pTeamName )
+int CTeamplayRules::GetTeamIndex_Impl( const char *pTeamName )
 {
 	if ( pTeamName && *pTeamName != 0 )
 	{
@@ -1224,7 +1241,7 @@ int CTeamplayRules::GetTeamIndex( const char *pTeamName )
 	return -1;	// No match
 }
 
-const char *CTeamplayRules::GetIndexedTeamName( int teamIndex )
+const char *CTeamplayRules::GetIndexedTeamName_Impl( int teamIndex )
 {
 	if ( teamIndex < 0 || teamIndex >= num_teams )
 		return "";
@@ -1232,7 +1249,7 @@ const char *CTeamplayRules::GetIndexedTeamName( int teamIndex )
 	return team_names[ teamIndex ];
 }
 
-bool CTeamplayRules::IsValidTeam( const char *pTeamName ) 
+bool CTeamplayRules::IsValidTeam_Impl( const char *pTeamName ) 
 {
 	if ( !m_teamLimit )	// Any team is valid if the teamlist isn't set
 		return true;
@@ -1787,18 +1804,6 @@ void Templates_RemoveAll(void)
 //-----------------------------------------------------------------------------
 // Purpose: Hooks in the template manager's callbacks.
 //-----------------------------------------------------------------------------
-class CTemplatesHook : public CAutoGameSystem
-{
-public:
-	CTemplatesHook( char const *name ) : CAutoGameSystem( name )
-	{
-	}
-
-	virtual void LevelShutdownPostEntity( void )
-	{
-		Templates_RemoveAll();
-	}
-};
 
 CTemplatesHook g_TemplateEntityHook( "CTemplatesHook" );
 
@@ -1949,41 +1954,6 @@ using namespace ::ks::reflect;
 	// ------------------------------------------------------------------------------------ //
 	// The main entity class (class A).
 	// ------------------------------------------------------------------------------------ //
-	class CHandleTest : public CBaseEntity
-{
-	[[= ks::reflect::NetTable{ .name = "DT_HandleTest" } ]]
-	static constexpr bool ks_class = true;
-
-	public:
-		DECLARE_CLASS( CHandleTest, CBaseEntity );
-		DECLARE_SERVERCLASS();
-
-		CHandleTest()
-		{
-			m_bSendHandle = false;
-		}
-		
-		 int UpdateTransmitState_Impl()
-		{
-			// ALWAYS transmit to all clients.
-			return SetTransmitState( FL_EDICT_ALWAYS );
-		}
-
-		 void SetTransmit_Impl( CCheckTransmitInfo *pInfo, bool bAlways )
-		{
-			if ( (*pInfo->m_pTransmitEdict)[ entindex() ] )
-				return;
-
-			BaseClass::SetTransmit_Impl( pInfo, bAlways );
-			
-			// Force the thing we're pointing at to be sent too?
-			if ( m_bSendHandle )
-				m_Handle->SetTransmit( pInfo, bAlways );
-		}
-
-		CNetworkHandle( CBaseEntity, m_Handle, [[= ks::reflect::Net{} ]] );
-		CNetworkVar( bool, m_bSendHandle, [[= ks::reflect::Net{ .bits = -1 } ]] );
-	};
 
 IMPLEMENT_REFLECT_SERVERCLASS( CHandleTest, DT_HandleTest )
 	
@@ -1992,11 +1962,6 @@ IMPLEMENT_REFLECT_SERVERCLASS( CHandleTest, DT_HandleTest )
 	// ------------------------------------------------------------------------------------ //
 	// The class pointed to by the handle.
 	// ------------------------------------------------------------------------------------ //
-	class CHandleDummy : public CBaseEntity
-	{
-		DECLARE_CLASS( CHandleDummy, CBaseEntity );
-	public:
-	};
 	LINK_ENTITY_TO_CLASS( handle_dummy, CHandleDummy );
 
 	CHandle<CHandleTest> g_HandleTest;
@@ -2024,47 +1989,15 @@ class CBaseEntity;
 using namespace ::ks::reflect;
 
 class CTest_ProxyToggle_Networkable;
-static CTest_ProxyToggle_Networkable *g_pTestObj = 0;
+CTest_ProxyToggle_Networkable *g_pTestObj = 0;
 static bool g_bEnableProxy = true;
 
 // ---------------------------------------------------------------------------------------- //
 // CTest_ProxyToggle_Networkable
 // ---------------------------------------------------------------------------------------- //
 
-namespace DT_ProxyToggle_ProxiedData { extern SendTable g_SendTable; }
-void *SendProxy_TestProxyToggle( const SendProp *pProp, const void *pStruct,
-    const void *pVarData, CSendProxyRecipients *pRecipients,
-    int objectID );
 
-class CTest_ProxyToggle_Networkable : public CBaseEntity
-{
-	[[= ks::reflect::NetTable{ .name = "DT_ProxyToggle_ProxiedData", .base = false } ]]
-	[[= ks::reflect::NetTable{ .name = "DT_ProxyToggle" } ]]
-	[[= ks::reflect::SubTable<"blah", &DT_ProxyToggle_ProxiedData::g_SendTable, SendProxy_TestProxyToggle, true>{} ]]
-	static constexpr bool ks_class = true;
 
-public:
-	DECLARE_CLASS( CTest_ProxyToggle_Networkable, CBaseEntity );
-	DECLARE_SERVERCLASS();
-
-			CTest_ProxyToggle_Networkable()
-			{
-				m_WithProxy = 1241;
-				g_pTestObj = this;
-			}
-
-			~CTest_ProxyToggle_Networkable()
-			{
-				g_pTestObj = nullptr;
-			}
-
-	int UpdateTransmitState_Impl()
-	{
-		return SetTransmitState( FL_EDICT_ALWAYS );
-	}
-
-	CNetworkVar( int, m_WithProxy, [[= ks::reflect::Net{ .bits = -1, .table = "DT_ProxyToggle_ProxiedData" } ]] );
-};
 
 void* SendProxy_TestProxyToggle( const SendProp *pProp, const void *pStructBase, const void *pData, CSendProxyRecipients *pRecipients, int objectID )
 {
@@ -2271,28 +2204,6 @@ using namespace ::ks::reflect;
 // An entity used to test traceline
 // -------------------------------------------------------------------------------- //
 
-class CTestTraceline : public CPointEntity
-{
-	[[= ks::reflect::NetTable{ .name = "DT_TestTraceline", .base = false } ]]
-	[[= ks::reflect::From<"m_clrRender", ks::reflect::Net{ .bits = 32, .flags = SPROP_UNSIGNED }, SendProxy_Color32ToInt32>{} ]]
-	[[= ks::reflect::From<"m_vecOrigin", ks::reflect::Net{ .bits = 19, .low = MIN_COORD_INTEGER, .high = MAX_COORD_INTEGER, .enc = ks::reflect::WireEnc::Vector }>{} ]]
-	[[= ks::reflect::From<"m_angRotation", ks::reflect::Net{ .bits = 19, .low = MIN_COORD_INTEGER, .high = MAX_COORD_INTEGER, .enc = ks::reflect::WireEnc::Float, .index = 0 }>{} ]]
-	[[= ks::reflect::From<"m_angRotation", ks::reflect::Net{ .bits = 19, .low = MIN_COORD_INTEGER, .high = MAX_COORD_INTEGER, .enc = ks::reflect::WireEnc::Float, .index = 1 }>{} ]]
-	[[= ks::reflect::From<"m_angRotation", ks::reflect::Net{ .bits = 19, .low = MIN_COORD_INTEGER, .high = MAX_COORD_INTEGER, .enc = ks::reflect::WireEnc::Float, .index = 2 }>{} ]]
-	[[= ks::reflect::From<"m_hMoveParent", ks::reflect::Net{ .wire = "moveparent" }>{} ]]
-	static constexpr bool ks_class = true;
-
-public:
-	DECLARE_CLASS( CTestTraceline, CPointEntity );
-
-	void	Spawn_Impl( void );
-	int  	UpdateTransmitState_Impl();
-
-	DECLARE_SERVERCLASS();
-
-private:
-	void	Spin( void );
-};
 							  
 // This table encodes the CBaseEntity data.
 IMPLEMENT_REFLECT_SERVERCLASS( CTestTraceline, DT_TestTraceline )
@@ -2595,4 +2506,16 @@ void CTimedEventMgr::RemoveEvent( CEventRegister *pEvent )
 		if ( i >= 0 )
 			ks::heap_erase( m_Events, i, TimedEventMgr_LessFunc );
 	}
+}
+
+
+CHandleTest::~CHandleTest() = default;
+CHandleDummy::~CHandleDummy() = default;
+CTestTraceline::~CTestTraceline() = default;
+
+CTemplatesHook::~CTemplatesHook() = default;
+
+CTemplatesHook::CTemplatesHook( char const *name) : CAutoGameSystem( name )
+{
+	m_kind = GameSystemKindIds::kind_of< CTemplatesHook >;
 }

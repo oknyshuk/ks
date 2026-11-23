@@ -2,11 +2,8 @@
 // SPDX-License-Identifier: LicenseRef-Valve-Source-1-SDK
 // Copyright (c) 1996-2005 Valve Corporation
 
-[[gnu::always_inline]] inline constexpr auto IsPlatformOpenGL() { return false; }
-
 import std;
 import ks.platform;
-import ks.simd;
 import ks.tier1.interfaces;
 //#include "tier2/tier2.h"
 #include "bitmap/imageformat.h"
@@ -14,11 +11,6 @@ import ks.tier1.interfaces;
 //-----------------------------------------------------------------------------
 // Material system interface version
 //-----------------------------------------------------------------------------
-
-[[gnu::always_inline]] inline bool IsOpenGL( void )
-{
-	return IsPlatformOpenGL();
-}
 
 //-----------------------------------------------------------------------------
 // Material system interface version
@@ -101,6 +93,10 @@ enum CSMShaderMode_t
 //-----------------------------------------------------------------------------
 class IMaterialSystemHardwareConfig
 {
+protected:
+	// Only the backend object of this program derives from it (and its members downcast to that object).
+	IMaterialSystemHardwareConfig() = default;
+
 public:
 	int	 GetFrameBufferColorDepth() const;
 	int  GetSamplerCount() const;
@@ -219,6 +215,5 @@ public:
 	inline bool SupportsPixelShaders_3_0() const { return GetDXSupportLevel() >= 95; }
 #endif
 
-	inline bool ShouldAlwaysUseShaderModel2bShaders() const { return IsOpenGL(); }
 	inline bool PlatformRequiresNonNullPixelShaders() const { return true; }
 };

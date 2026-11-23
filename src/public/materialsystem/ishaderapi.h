@@ -17,14 +17,3 @@
 class IMaterialVar;
 
 
-//-----------------------------------------------------------------------------
-// Methods that can be called from the SHADER_INIT blocks of shaders
-//-----------------------------------------------------------------------------
-class IShaderInit
-{
-public:
-	// Loads up a texture
-	void LoadTexture( IMaterialVar *pTextureVar, const char *pTextureGroupName, int nAdditionalCreationFlags = 0 ); 
-	void LoadBumpMap( IMaterialVar *pTextureVar, const char *pTextureGroupName, int nAdditionalCreationFlags = 0 );
-	void LoadCubeMap( IMaterialVar **ppParams, IMaterialVar *pTextureVar, int nAdditionalCreationFlags = 0 );
-};

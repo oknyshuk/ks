@@ -5,7 +5,6 @@
 import std;
 #include "sos_system.h"
 #include "snd_channels.h"
-#include "sos_op_list.h"
 import ks.core.logging;
 import ks.core.wchartypes;
 import ks.tier1.keyvalues;
@@ -76,7 +75,7 @@ classname::classname() \
 
 
 #define SOS_END_OPERATOR_CONSTRUCTOR( classname, operatorstring ) \
-	m_Kind = SosOperatorKind::classname; \
+	m_Kind = SosOperatorKinds::kind_of< classname >; \
 	g_pSoundOperatorSystem->m_vOperatorCollection.emplace(operatorstring, this ); \
 } \
 classname g_##classname;
@@ -85,12 +84,12 @@ classname g_##classname;
 #define SOS_HEADER_DESC( classname ) \
 public: \
 	classname(); \
-	void	SetDefaults( void *pVoidMem ) const ; \
-	std::size_t	GetSize() const { return sizeof( classname##_t ); } \
-	void	Execute( void *pVoidMem, channel_t *pChannel, CScratchPad *pScratchPad, CSosOperatorStack *pStack, int nOpIndex ) const ; \
-	void	Print( void *pVoidMem, CSosOperatorStack *pStack, int nOpIndex, int nLevel ) const ; \
-	void    OpHelp( ) const ; \
-	void	ParseKV( CSosOperatorStack *pStack, void *pVoidMem, KeyValues *pParamKV ) const ; \
+	void	SetDefaults_Impl( void *pVoidMem ) const ; \
+	std::size_t	GetSize_Impl() const { return sizeof( classname##_t ); } \
+	void	Execute_Impl( void *pVoidMem, channel_t *pChannel, CScratchPad *pScratchPad, CSosOperatorStack *pStack, int nOpIndex ) const ; \
+	void	Print_Impl( void *pVoidMem, CSosOperatorStack *pStack, int nOpIndex, int nLevel ) const ; \
+	void    OpHelp_Impl( ) const ; \
+	void	ParseKV_Impl( CSosOperatorStack *pStack, void *pVoidMem, KeyValues *pParamKV ) const ; \
 
 
 
@@ -131,14 +130,30 @@ public:
 	int						BaseParseHasArrayIndice( const char *pParamString ) const;
 	void					SetBaseDefaults( void *pVoidMem ) const;
 
-	// SetDefaults, GetSize, Execute, Print, OpHelp and ParseKV are defined by every operator class
-	// (SOS_HEADER_DESC); SosOps calls the one of the operator's kind. StackInit and StackShutdown
-	// are the defaults of operators that do not define their own.
+	// The operators are a closed set (SosOperatorKinds, sos_op_kinds.h): these dispatch on m_Kind to
+	// the M_Impl of the operator's class (sos_op_dispatch.cpp).
+	void					SetDefaults( void *pVoidMem ) const;
+	std::size_t				GetSize() const;
+	void					Execute( void *pVoidMem, channel_t *pChannel, CScratchPad *pScratchPad, CSosOperatorStack *pStack, int nOpIndex ) const;
+	void					Print( void *pVoidMem, CSosOperatorStack *pStack, int nOpIndex, int nLevel ) const;
+	void					OpHelp() const;
+	void					ParseKV( CSosOperatorStack *pStack, void *pVoidMem, KeyValues *pParamKV ) const;
 	void					StackInit( void *pVoidMem, CSosOperatorStack *pStack, int nOpIndex );
 	void					StackShutdown( void *pVoidMem, CSosOperatorStack *pStack, int nOpIndex );
 
-	// which operator class this is: what SosOps dispatches on (set by the class' constructor)
-	SosOperatorKind			m_Kind;
+	// Every operator class defines the first six (SOS_HEADER_DESC); StackInit_Impl and
+	// StackShutdown_Impl are the defaults of operators that do not define their own.
+	void					SetDefaults_Impl( void *pVoidMem ) const = delete;
+	std::size_t				GetSize_Impl() const = delete;
+	void					Execute_Impl( void *pVoidMem, channel_t *pChannel, CScratchPad *pScratchPad, CSosOperatorStack *pStack, int nOpIndex ) const = delete;
+	void					Print_Impl( void *pVoidMem, CSosOperatorStack *pStack, int nOpIndex, int nLevel ) const = delete;
+	void					OpHelp_Impl() const = delete;
+	void					ParseKV_Impl( CSosOperatorStack *pStack, void *pVoidMem, KeyValues *pParamKV ) const = delete;
+	void					StackInit_Impl( void *pVoidMem, CSosOperatorStack *pStack, int nOpIndex );
+	void					StackShutdown_Impl( void *pVoidMem, CSosOperatorStack *pStack, int nOpIndex );
+
+	// which operator class this is (set by the class' constructor)
+	std::uint16_t			m_Kind;
 
 protected:
 public:
@@ -168,14 +183,3 @@ public:
 };
 
 
-//-----------------------------------------------------------------------------
-// Dispatch over the closed set of sound operators: SosOps::<entry>( pOp, ... ) calls the member of
-// that name of the operator's class (sos_op_dispatch.cpp).
-//-----------------------------------------------------------------------------
-struct SosOps
-{
-#define KS_SOS_OP_DECLARE_ENTRY( Ret, Name, Const, Params, Args ) \
-	static Ret Name( KS_SOS_OP_SIGNATURE( Const, KS_SOS_OP_UNPAREN Params ) );
-	KS_SOS_OP_ENTRIES( KS_SOS_OP_DECLARE_ENTRY )
-#undef KS_SOS_OP_DECLARE_ENTRY
-};

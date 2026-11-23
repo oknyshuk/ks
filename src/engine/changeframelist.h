@@ -5,7 +5,6 @@
 import std;
 import ks.core.types;
 import ks.platform;
-import ks.simd;
 import ks.tier1.fixed_pool;
 #include "dt_common.h"
 

@@ -12,7 +12,7 @@ import ks.math.compressed_vector;
 import ks.math.mathlib;
 import ks.math.vector;
 import ks.platform;
-import ks.simd;
+import ks.tier1.closed_set;
 #include "keyframe.h"
 #include "rope_shared.h"
 
@@ -145,38 +145,26 @@ bool Motion_CalculateModifiedTime( float time, int timeModifierFuncNum, float *o
 class CPositionInterpolator_Linear : public IPositionInterpolator
 {
 public:
-	virtual void		Release();
-	virtual void		GetDetails( char **outName, int *outMinKeyReq, int *outMaxKeyReq );
-	virtual void		SetKeyPosition( int keyNum, Vector const &vPos );
-	virtual void		InterpolatePosition( float time, Vector &vOut );
-	virtual bool		ProcessKey( char const *pName, char const *pValue ) { return false; }
+	CPositionInterpolator_Linear();
+	void	GetDetails_Impl( char **outName, int *outMinKeyReq, int *outMaxKeyReq );
+	void	SetKeyPosition_Impl( int keyNum, Vector const &vPos );
+	void	InterpolatePosition_Impl( float time, Vector &vOut );
 };
 
-CPositionInterpolator_Linear g_LinearInterpolator;
-
-IPositionInterpolator* GetLinearInterpolator()
-{
-	return &g_LinearInterpolator;
-}
-
-void CPositionInterpolator_Linear::Release()
-{
-}
-
-void CPositionInterpolator_Linear::GetDetails( char **outName, int *outMinKeyReq, int *outMaxKeyReq )
+void CPositionInterpolator_Linear::GetDetails_Impl( char **outName, int *outMinKeyReq, int *outMaxKeyReq )
 {
 	*outName = "Linear";
 	*outMinKeyReq = 0;
 	*outMaxKeyReq = 1;
 }
 
-void CPositionInterpolator_Linear::SetKeyPosition( int keyNum, Vector const &vPos )
+void CPositionInterpolator_Linear::SetKeyPosition_Impl( int keyNum, Vector const &vPos )
 {
 	contract_assert( keyNum <= HIGHEST_KEYFRAME && keyNum >= LOWEST_KEYFRAME );
 	VectorCopy( vPos, g_KeyFramePtr[keyNum].vPos );
 }
 
-void CPositionInterpolator_Linear::InterpolatePosition( float time, Vector &vOut )
+void CPositionInterpolator_Linear::InterpolatePosition_Impl( float time, Vector &vOut )
 {
 	VectorLerp( g_KeyFramePtr[0].vPos, g_KeyFramePtr[1].vPos, time, vOut );
 }
@@ -192,38 +180,26 @@ void CPositionInterpolator_Linear::InterpolatePosition( float time, Vector &vOut
 class CPositionInterpolator_CatmullRom : public IPositionInterpolator
 {
 public:
-	virtual void		Release();
-	virtual void		GetDetails( char **outName, int *outMinKeyReq, int *outMaxKeyReq );
-	virtual void		SetKeyPosition( int keyNum, Vector const &vPos );
-	virtual void		InterpolatePosition( float time, Vector &vOut );
-	virtual bool		ProcessKey( char const *pName, char const *pValue ) { return false; }
+	CPositionInterpolator_CatmullRom();
+	void	GetDetails_Impl( char **outName, int *outMinKeyReq, int *outMaxKeyReq );
+	void	SetKeyPosition_Impl( int keyNum, Vector const &vPos );
+	void	InterpolatePosition_Impl( float time, Vector &vOut );
 };
 
-CPositionInterpolator_CatmullRom g_CatmullRomInterpolator;
-
-IPositionInterpolator* GetCatmullRomInterpolator()
-{
-	return &g_CatmullRomInterpolator;
-}
-
-void CPositionInterpolator_CatmullRom::Release()
-{
-}
-
-void CPositionInterpolator_CatmullRom::GetDetails( char **outName, int *outMinKeyReq, int *outMaxKeyReq )
+void CPositionInterpolator_CatmullRom::GetDetails_Impl( char **outName, int *outMinKeyReq, int *outMaxKeyReq )
 {
 	*outName = "Catmull-Rom Spline";
 	*outMinKeyReq = -1;
 	*outMaxKeyReq = 2;
 }
 
-void CPositionInterpolator_CatmullRom::SetKeyPosition( int keyNum, Vector const &vPos )
+void CPositionInterpolator_CatmullRom::SetKeyPosition_Impl( int keyNum, Vector const &vPos )
 {
 	contract_assert( keyNum <= HIGHEST_KEYFRAME && keyNum >= LOWEST_KEYFRAME );
 	VectorCopy( vPos, g_KeyFramePtr[keyNum].vPos );
 }
 
-void CPositionInterpolator_CatmullRom::InterpolatePosition( float time, Vector &vOut )
+void CPositionInterpolator_CatmullRom::InterpolatePosition_Impl( float time, Vector &vOut )
 {
 	Catmull_Rom_Spline( 
 		g_KeyFramePtr[-1].vPos,
@@ -244,8 +220,9 @@ void CPositionInterpolator_CatmullRom::InterpolatePosition( float time, Vector &
 class CRopeDelegate : public CSimplePhysics::IHelper
 {
 public:
-	virtual void	GetNodeForces( CSimplePhysics::CNode *pNodes, int iNode, Vector *pAccel );
-	virtual void	ApplyConstraints( CSimplePhysics::CNode *pNodes, int nNodes );
+	CRopeDelegate() : CSimplePhysics::IHelper( this ) {}
+	void	GetNodeForces( CSimplePhysics::CNode *pNodes, int iNode, Vector *pAccel );
+	void	ApplyConstraints( CSimplePhysics::CNode *pNodes, int nNodes );
 
 
 public:
@@ -273,11 +250,11 @@ class CPositionInterpolator_Rope : public IPositionInterpolator
 public:
 						CPositionInterpolator_Rope();
 
-	virtual void		Release();
-	virtual void		GetDetails( char **outName, int *outMinKeyReq, int *outMaxKeyReq );
-	virtual void		SetKeyPosition( int keyNum, Vector const &vPos );
-	virtual void		InterpolatePosition( float time, Vector &vOut );
-	virtual bool		ProcessKey( char const *pName, char const *pValue );
+	void		Release_Impl() { delete this; }
+	void		GetDetails_Impl( char **outName, int *outMinKeyReq, int *outMaxKeyReq );
+	void		SetKeyPosition_Impl( int keyNum, Vector const &vPos );
+	void		InterpolatePosition_Impl( float time, Vector &vOut );
+	bool		ProcessKey_Impl( char const *pName, char const *pValue );
 
 
 private:
@@ -290,35 +267,14 @@ private:
 	int					m_nSegments;
 };
 
-IPositionInterpolator* GetRopeInterpolator()
-{
-	return new CPositionInterpolator_Rope;
-}
-
-
-CPositionInterpolator_Rope::CPositionInterpolator_Rope()
-{
-	m_flSlack = 0;
-	m_bChange = false;
-	m_nSegments = 5;
-
-	for( int i=0; i < 2; i++ )
-		m_Delegate.m_CurEndPoints[i] = Vector( 1e24, 1e24, 1e24 );
-}
-
-void CPositionInterpolator_Rope::Release()
-{
-	delete this;
-}
-
-void CPositionInterpolator_Rope::GetDetails( char **outName, int *outMinKeyReq, int *outMaxKeyReq )
+void CPositionInterpolator_Rope::GetDetails_Impl( char **outName, int *outMinKeyReq, int *outMaxKeyReq )
 {
 	*outName = "Rope";
 	*outMinKeyReq = 0;
 	*outMinKeyReq = 1;
 }
 
-void CPositionInterpolator_Rope::SetKeyPosition( int keyNum, Vector const &vPos )
+void CPositionInterpolator_Rope::SetKeyPosition_Impl( int keyNum, Vector const &vPos )
 {
 	if( keyNum == 0 || keyNum == 1 )
 	{
@@ -329,7 +285,7 @@ void CPositionInterpolator_Rope::SetKeyPosition( int keyNum, Vector const &vPos 
 	}
 }
 
-void CPositionInterpolator_Rope::InterpolatePosition( float time, Vector &vOut )
+void CPositionInterpolator_Rope::InterpolatePosition_Impl( float time, Vector &vOut )
 {
 	// Check if we need to resimulate..
 	if( m_bChange )
@@ -362,7 +318,7 @@ void CPositionInterpolator_Rope::InterpolatePosition( float time, Vector &vOut )
 		vOut );
 }
 
-bool CPositionInterpolator_Rope::ProcessKey( char const *pName, char const *pValue )
+bool CPositionInterpolator_Rope::ProcessKey_Impl( char const *pName, char const *pValue )
 {
 	if( stricmp( pName, "Slack" ) == 0 )
 	{
@@ -388,6 +344,65 @@ bool CPositionInterpolator_Rope::ProcessKey( char const *pName, char const *pVal
 }
 
 
+
+// ------------------------------------------------------------------------------------ //
+// IPositionInterpolator dispatch.
+// ------------------------------------------------------------------------------------ //
+
+inline constexpr std::meta::info kPositionInterpolators[] = {
+	^^CPositionInterpolator_Linear,
+	^^CPositionInterpolator_CatmullRom,
+	^^CPositionInterpolator_Rope,
+};
+using PositionInterpolatorKinds = ks::closed_set< ^^IPositionInterpolator, kPositionInterpolators >;
+
+CPositionInterpolator_Linear::CPositionInterpolator_Linear()
+	: IPositionInterpolator( PositionInterpolatorKinds::kind_of< CPositionInterpolator_Linear > ) {}
+CPositionInterpolator_CatmullRom::CPositionInterpolator_CatmullRom()
+	: IPositionInterpolator( PositionInterpolatorKinds::kind_of< CPositionInterpolator_CatmullRom > ) {}
+
+CPositionInterpolator_Rope::CPositionInterpolator_Rope()
+	: IPositionInterpolator( PositionInterpolatorKinds::kind_of< CPositionInterpolator_Rope > )
+{
+	m_flSlack = 0;
+	m_bChange = false;
+	m_nSegments = 5;
+
+	for( int i=0; i < 2; i++ )
+		m_Delegate.m_CurEndPoints[i] = Vector( 1e24, 1e24, 1e24 );
+}
+
+CPositionInterpolator_Linear g_LinearInterpolator;
+CPositionInterpolator_CatmullRom g_CatmullRomInterpolator;
+
+IPositionInterpolator* GetLinearInterpolator() { return &g_LinearInterpolator; }
+IPositionInterpolator* GetCatmullRomInterpolator() { return &g_CatmullRomInterpolator; }
+IPositionInterpolator* GetRopeInterpolator() { return new CPositionInterpolator_Rope; }
+
+void IPositionInterpolator::Release()
+{
+	PositionInterpolatorKinds::dispatch< ^^IPositionInterpolator::Release_Impl >( this, m_kind );
+}
+
+void IPositionInterpolator::GetDetails( char **outName, int *outMinKeyReq, int *outMaxKeyReq )
+{
+	PositionInterpolatorKinds::dispatch< ^^IPositionInterpolator::GetDetails_Impl >( this, m_kind, outName, outMinKeyReq, outMaxKeyReq );
+}
+
+void IPositionInterpolator::SetKeyPosition( int keyNum, Vector const &vPos )
+{
+	PositionInterpolatorKinds::dispatch< ^^IPositionInterpolator::SetKeyPosition_Impl >( this, m_kind, keyNum, vPos );
+}
+
+void IPositionInterpolator::InterpolatePosition( float time, Vector &vOut )
+{
+	PositionInterpolatorKinds::dispatch< ^^IPositionInterpolator::InterpolatePosition_Impl >( this, m_kind, time, vOut );
+}
+
+bool IPositionInterpolator::ProcessKey( char const *pName, char const *pValue )
+{
+	return PositionInterpolatorKinds::dispatch< ^^IPositionInterpolator::ProcessKey_Impl >( this, m_kind, pName, pValue );
+}
 
 // ------------------------------------------------------------------------------------ //
 // The global table of all the position interpolators.

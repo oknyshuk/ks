@@ -6,7 +6,6 @@ export module ks.math.aabb;
 
 import std;
 import ks.platform;
-import ks.simd;
 export import ks.math.vector4d;
 export import ks.math.mathlib;
 

@@ -25,6 +25,7 @@ import ks.tier1.interfaces;
 #include "materialsystem/imesh.h"
 #include "materialsystem/imaterial.h"
 import std;
+import std.compat;
 #include "optimize.h"
 #include "cmodel.h"
 #include "materialsystem/imaterialvar.h"

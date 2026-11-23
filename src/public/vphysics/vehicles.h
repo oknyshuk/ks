@@ -3,9 +3,9 @@
 // Copyright (c) 1996-2005 Valve Corporation
 
 #include "datamap.h"
+#include "vphysics_interface.h"
 import ks.math.compressed_vector;
 import ks.math.vector;
-class IPhysicsObject;
 
 inline constexpr auto VEHICLE_TYPE_CAR_WHEELS = (1<<0);
 inline constexpr auto VEHICLE_TYPE_CAR_RAYCAST = (1<<1);
@@ -64,33 +64,6 @@ struct vehicle_debugcarsystem_t
 	Vector vecWheelRaycastImpacts[VEHICLE_DEBUGRENDERDATA_MAX_WHEELS];
 };
 
-struct vehicleparams_t;
-
-class IPhysicsVehicleController
-{
-public:
-	// call this from the game code with the control parameters
-	void Update( float dt, vehicle_controlparams_t &controls );
-	const vehicle_operatingparams_t &GetOperatingParams();
-	const vehicleparams_t &GetVehicleParams();
-	vehicleparams_t &GetVehicleParamsForChange();
-	float UpdateBooster(float dt);
-	int GetWheelCount(void);
-	IPhysicsObject *GetWheel(int index);
-	bool GetWheelContactPoint( int index, Vector *pContactPoint, int *pSurfaceProps );
-	void SetSpringLength(int wheelIndex, float length);
-	void SetWheelFriction(int wheelIndex, float friction);
-
-	void OnVehicleEnter( void );
-	void OnVehicleExit( void );
-
-	void SetEngineDisabled( bool bDisable );
-	bool IsEngineDisabled( void );
-
-	// Debug
-	void GetCarSystemDebugData( vehicle_debugcarsystem_t &debugCarSystem );
-	void VehicleDataReload();
-};
 
 
 // parameters for the body object control of the vehicle
@@ -217,6 +190,94 @@ struct vehicleparams_t
 	vehicle_axleparams_t		axles[VEHICLE_MAX_AXLE_COUNT];
 	vehicle_engineparams_t		engine;
 	vehicle_steeringparams_t	steering;
+};
+
+class IPhysicsVehicleController
+{
+public:
+	// call this from the game code with the control parameters
+	void Update( float dt, vehicle_controlparams_t &controls );
+	const vehicle_operatingparams_t &GetOperatingParams();
+	const vehicleparams_t &GetVehicleParams();
+	vehicleparams_t &GetVehicleParamsForChange();
+	float UpdateBooster(float dt);
+	int GetWheelCount(void);
+	IPhysicsObject *GetWheel(int index);
+	bool GetWheelContactPoint( int index, Vector *pContactPoint, int *pSurfaceProps );
+	void SetSpringLength(int wheelIndex, float length);
+	void SetWheelFriction(int wheelIndex, float friction);
+
+	void OnVehicleEnter( void );
+	void OnVehicleExit( void );
+
+	void SetEngineDisabled( bool bDisable );
+	bool IsEngineDisabled( void );
+
+	// Debug
+	void GetCarSystemDebugData( vehicle_debugcarsystem_t &debugCarSystem );
+	void VehicleDataReload();
+
+	static constexpr int MaxWheels = VEHICLE_MAX_WHEEL_COUNT;
+
+	IPhysicsVehicleController( IPhysicsEnvironment *pEnvironment, JPH::PhysicsSystem *pPhysicsSystem, IPhysicsObject *pVehicleBodyObject, const vehicleparams_t &params, unsigned int nVehicleType );
+	~IPhysicsVehicleController();
+	IPhysicsVehicleController( const IPhysicsVehicleController & ) = delete;
+	IPhysicsVehicleController &operator=( const IPhysicsVehicleController & ) = delete;
+
+	// JoltObjectListener
+	void OnJoltPhysicsObjectDestroyed( IPhysicsObject *pObject );
+
+	float GetSpeed();
+
+	// JoltPhysicsController
+	void OnPreSimulate( float flDeltaTime );
+	void OnPostSimulate( float flDeltaTime );
+
+private:
+	struct Wheel
+	{
+		IPhysicsObject *pObject = nullptr;
+		bool InWater = false;
+		float Depth = 0.0f;
+	};
+
+	struct InternalState
+	{
+		bool  EngineDisabled = false;
+		float BoostDelay = 0.0f;
+		float BoosterRemainingTime = 0.0f;
+		float LargestWheelRadius = 0.0f;
+	};
+
+	void HandleBoostKey();
+	void HandleBoostDecay();
+
+	void CreateWheel( JPH::VehicleConstraintSettings &vehicleSettings, matrix3x4_t &bodyMatrix, int axleIdx, int wheelIdx );
+	void CreateWheels( JPH::VehicleConstraintSettings &vehicleSettings );
+
+	JPH::WheeledVehicleControllerSettings *CreateVehicleController();
+	JPH::WheeledVehicleController *GetWheeledVehicleController();
+
+	matrix3x4_t GetBodyMatrix() const;
+
+	void DetachObject();
+
+	IPhysicsEnvironment					*m_pEnvironment = nullptr;
+	JPH::PhysicsSystem						*m_pPhysicsSystem = nullptr;
+	IPhysicsObject							*m_pCarBodyObject = nullptr;
+	vehicleparams_t							m_VehicleParams = {};
+	unsigned int							m_VehicleType = 0u;
+
+	vehicle_operatingparams_t				m_OperatingParams = {};
+	vehicle_controlparams_t					m_ControlParams = {};
+
+	std::vector< Wheel >					m_Wheels;
+
+	float									m_TotalWheelMass = 0.0f;
+	InternalState							m_InternalState;
+
+	JoltRef< JPH::VehicleConstraint >		m_VehicleConstraint;
+	JoltRef< JPH::VehicleCollisionTester >	m_Tester;
 };
 
 // Iterator for queries

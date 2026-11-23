@@ -6,6 +6,7 @@
 #include "screenspaceeffect_vs20.inc"
 #include "floatcombine_autoexpose_ps20.inc"
 #include "floatcombine_autoexpose_ps20b.inc"
+#include "shader_classes.h"
 
 BEGIN_VS_SHADER( floatcombine_autoexpose, "Help for floatcombine_autoexpose" )
 	

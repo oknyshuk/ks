@@ -2,7 +2,6 @@
 // SPDX-License-Identifier: LicenseRef-Valve-Source-1-SDK
 // Copyright (c) 1996-2005 Valve Corporation
 import ks.platform;
-import ks.simd;
 
 #include "iserverunknown.h"
 #include "string_t.h"
@@ -17,11 +16,9 @@ class IServerNetworkable;
 class IServerEntity	: public IServerUnknown
 {
 public:
-	virtual					~IServerEntity() {}
-
 // Previously in pev
-	virtual int				GetModelIndex( void ) const = 0;
- 	virtual string_t		GetModelName( void ) const = 0;
+	[[gnu::weak]] int				GetModelIndex( void ) const;
+ 	[[gnu::weak]] string_t		GetModelName( void ) const;
 
-	virtual void			SetModelIndex( int index ) = 0;
+	[[gnu::weak]] void			SetModelIndex( int index );
 };

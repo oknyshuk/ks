@@ -10,6 +10,7 @@ module;
 #include "usermessages_schema.h"
 #include "../cdll_client_int.h"
 module ks.client;
+import :gamesystem_kinds;
 
 import ks.core.basetypes;
 import ks.core.dbg;
@@ -18,24 +19,41 @@ import ks.core.types;
 import ks.core.vprof;
 import ks.core.wchartypes;
 import ks.platform;
-import ks.simd;
 import ks.tier1.checksum_crc;
 import ks.tier1.interfaces;
 import ks.tier1.reflect_wirevar;
 import ks.tier1.strtools;
-import :particlemgr;
-import :props;
-import :baseanimatedtextureproxy;
-import :iinput;
-import :sharedvar;
-import :util;
-import :cstrike15.cs_player;
-import :cstrike15.cs_shareddefs;
+import :animating;
+import :brush;
+import :clientmode;
+import :combat_character;
+import :core_types;
+import :cstrike15.gamerules;
+import :cstrike15.hud;
+import :cstrike15.player;
+import :cstrike15.stats;
+import :cstrike15.weapons;
+import :effects;
+import :entity;
+import :entity_core;
+import :entity_handle;
+import :entity_list;
+import :env_lighting;
+import :flex;
+import :game_system;
+import :gamerules;
+import :hud_core;
+import :particles;
+import :player;
+import :reflect_fields;
+import :render;
+import :shared_defs;
+import :vscript_glue;
+import :weapon_info;
 import :cstrike15.gameui.bonusmapsdatabase;
 import :precache;
 import ks.game.shareddefs;
 import :achievements_and_stats_interface;
-import :baseentity;
 import :cstrike15.cs_player_shared;
 import ks.game.gamemovement;
 
@@ -65,12 +83,13 @@ bool MsgFunc_PlayerStatsUpdate( const ks::net::CCSUsrMsg_PlayerStatsUpdate &msg 
 //-----------------------------------------------------------------------------
 CCSClientGameStats::CCSClientGameStats() 
 {
+	m_kind = GameSystemKindIds::kind_of< CCSClientGameStats >;
 }
 
 //-----------------------------------------------------------------------------
 // Purpose: called at init time after all systems are init'd.
 //-----------------------------------------------------------------------------
-void CCSClientGameStats::PostInit()
+void CCSClientGameStats::PostInit_Impl()
 {
 	ACTIVE_SPLITSCREEN_PLAYER_GUARD( 0 );
 
@@ -94,7 +113,7 @@ void CCSClientGameStats::PostInit()
 //-----------------------------------------------------------------------------
 // Purpose: called at level shutdown
 //-----------------------------------------------------------------------------
-void CCSClientGameStats::LevelShutdownPreEntity()
+void CCSClientGameStats::LevelShutdownPreEntity_Impl()
 {
 	ResetRoundStats();
 
@@ -529,3 +548,4 @@ void CCSClientGameStats::UpdateMatchmakingData( void )
 void CCSClientGameStats::ResetMatchmakingData( MatchmakingDataScope mmDataScope )
 {
 }
+

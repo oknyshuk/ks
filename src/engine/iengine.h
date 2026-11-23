@@ -4,7 +4,6 @@
 
 import std;
 import ks.platform;
-import ks.simd;
 
 //-----------------------------------------------------------------------------
 // Purpose: 
@@ -29,20 +28,39 @@ public:
 		DLL_PAUSED,				// engine is paused, can become active from this state
 	};
 
+	IEngine( const IEngine & ) = delete;
+	IEngine &operator=( const IEngine & ) = delete;
+					IEngine( void );
+	~IEngine( void );
 
+	bool			Load( bool dedicated, const char *basedir );
 
-	bool	Load( bool dedicated, const char *rootdir );
 	void	Unload( void );
-	void	SetNextState( EngineState_t iNextState );
 	EngineState_t GetState( void );
+	void	SetNextState( EngineState_t iNextState );
 
-	void	Frame( void );
+	void			Frame( void );
 
-	float	GetFrameTime( void );
-	float	GetCurTime( void );
+	float			GetFrameTime( void );
+	float			GetCurTime( void );
 
-	int		GetQuitting( void );
-	void	SetQuitting( int quittype );
+	int				GetQuitting( void );
+	void			SetQuitting( int quittype );
+
+public:
+	bool			FilterTime( float t );
+
+	int				m_nQuitting;
+
+	EngineState_t	m_nDLLState;
+	EngineState_t	m_nNextDLLState;
+
+	double			m_flCurrentTime;
+	float			m_flFrameTime;
+	double			m_flPreviousTime;
+	float			m_flFilteredTime;
+	float			m_flMinFrameTime; // Expected duration of a frame, or zero if it is unlimited.
+
 };
 
 extern IEngine *eng;

@@ -13,12 +13,12 @@ import ks.math.ssemath;
 import ks.math.vector;
 import ks.math.vmatrix;
 import ks.platform;
-import ks.simd;
 import ks.tier1.convar;
 import ks.tier1.exprevaluator;
 import ks.tier1.iconvar;
 import ks.tier1.interfaces;
 #include "materialsystem/imesh.h"
+#include "modelloader.h"
 #include "materialsystem/imaterial.h"
 #include "materialsystem/imaterialvar.h"
 #include "materialsystem/imaterialsystemhardwareconfig.h"
@@ -56,6 +56,7 @@ import ks.tier1.interfaces;
 #include "demo.h"
 #include "ivideomode.h"
 import std;
+import std.compat;
 #include "r_decal.h"
 #include "cl_main.h"
 #include "paint.h"
@@ -254,126 +255,54 @@ void R_DrawPortals()
 // Loose collection of functions related to rendering the world in a particular view
 //
 //-----------------------------------------------------------------------------
-class CRender : public IRender
-{
-public:
-	CRender();
+const Vector &IRender::ViewOrigin( )
+{ return CurrentView().origin; }
 
-	void FrameBegin( void );
-	void FrameEnd( void );
+const QAngle &IRender::ViewAngles( )
+{ return CurrentView().angles; }
 
-	void ViewSetupVis( bool novis, int numorigins, const Vector origin[] );
-	void ViewSetupVisEx( bool novis, int numorigins, const Vector origin[], unsigned int &returnFlags );
+const CViewSetup &IRender::ViewGetCurrent( void )
+{ return CurrentView(); }
 
-	void ViewEnd( void );
+float IRender::GetFramerate( void )
+{ return m_framerate; }
 
-	void ViewDrawFade( byte *color, IMaterial* pMaterial, bool mapFullTextureToScreen = true );
+float IRender::GetZNear( void )
+{ return m_zNear; }
 
-	IWorldRenderList * CreateWorldList();
-	void BuildWorldLists_Epilogue( IWorldRenderList *pList, WorldListInfo_t* pInfo, bool bShadowDepth );
+float IRender::GetZFar( void )
+{ return m_zFar; }
 
-	void BuildWorldLists( IWorldRenderList *pList, WorldListInfo_t* pInfo, int iForceViewLeaf, const VisOverrideData_t* pVisData, bool bShadowDepth, float *pWaterReflectionHeight );
-	void DrawWorldLists( IMatRenderContext *pRenderContext, IWorldRenderList *pList, unsigned long flags, float waterZAdjust );
+float IRender::GetFov( void )
+{ return CurrentView().fov; }
 
-	void DrawSceneBegin( void );
-	void DrawSceneEnd( void );
+float IRender::GetFovY( void )
+{ return m_yFOV; }
 
-	// utility functions
-	void ExtractMatrices( void );
-	void ExtractFrustumPlanes( Frustum frustumPlanes );
-	void OrthoExtractFrustumPlanes( Frustum frustumPlanes );
-	void OverrideViewFrustum( Frustum custom );
+float IRender::GetFovViewmodel( void )
+{ return CurrentView().fovViewmodel; }
 
-	void SetViewport( int x, int y, int w, int h );
-	// UNDONE: these are temporary functions that will end up on the other
-	// side of this interface
-	const Vector &ViewOrigin( ) { return CurrentView().origin; }
-	const QAngle &ViewAngles( ) { return CurrentView().angles; }
-	const CViewSetup &ViewGetCurrent( void ) { return CurrentView(); }
-	const VMatrix &ViewMatrix( void );
-	const VMatrix &WorldToScreenMatrix( void );
+const CViewSetup &IRender::CurrentView() const
+{ return m_ViewStack.back().m_View; }
 
-	float	GetFramerate( void ) { return m_framerate; }
-	float	GetZNear( void ) { return m_zNear; }
-	float	GetZFar( void ) { return m_zFar; }
-
-	// Query current fov and view model fov
-	float	GetFov( void ) { return CurrentView().fov; };
-	float	GetFovY( void ) { return m_yFOV; };
-	float	GetFovViewmodel( void ) { return CurrentView().fovViewmodel; };
-
-	bool	ClipTransform( const Vector& point, Vector* pClip );
-	bool	ScreenTransform( const Vector& point, Vector* pScreen );
-
-	void Push3DView( IMatRenderContext *pRenderContext, const CViewSetup &view, int nFlags, ITexture* pRenderTarget, Frustum frustumPlanes );
-	void Push3DView( IMatRenderContext *pRenderContext, const CViewSetup &view, int nFlags, ITexture* pRenderTarget, Frustum frustumPlanes, ITexture* pDepthTexture );
-	void Push2DView( IMatRenderContext *pRenderContext, const CViewSetup &view, int nFlags, ITexture* pRenderTarget, Frustum frustumPlanes );
-	void PopView( IMatRenderContext *pRenderContext, Frustum frustumPlanes );
-	void SetMainView( const Vector &vecOrigin, const QAngle &angles );
-
-	void UpdateBrushModelLightmap( model_t *model, IClientRenderable *Renderable );
-	void BeginUpdateLightmaps( void );
-	void EndUpdateLightmaps( void );
-	bool InLightmapUpdate( void ) const;
-
-public:
-	// Called when a particular view becomes active
-	void OnViewActive( Frustum frustumPlanes );
-
-	// Clear the view (assumes the render target has already been pushed)
-	void ClearView( IMatRenderContext *pRenderContext, CViewSetup &view, int nFlags, ITexture* pRenderTarget, ITexture* pDepthTexture = nullptr );
-
-	const CViewSetup &CurrentView() const { return m_ViewStack.back().m_View; }
-	CViewSetup &CurrentView() { return m_ViewStack.back().m_View; }
-
-	// Stack of view info
-	struct ViewStack_t
-	{
-		CViewSetup m_View;
-
-		// matrices
-		VMatrix	m_matrixView;
-		VMatrix	m_matrixProjection;
-		VMatrix	m_matrixWorldToScreen;
-
-		bool m_bIs2DView;
-		bool m_bNoDraw;
-	};
+CViewSetup &IRender::CurrentView()
+{ return m_ViewStack.back().m_View; }
 
 
-	// Y field of view, calculated from X FOV and screen aspect ratio.
-	float			m_yFOV;
-
-	// timing
-	float		m_framerate;
-
-	float		m_zNear;
-	float		m_zFar;
-	
-	// matrices
-	VMatrix		m_matrixView;
-	VMatrix		m_matrixProjection;
-	VMatrix		m_matrixWorldToScreen;
-
-	std::vector< ViewStack_t > m_ViewStack;
-	int m_iLightmapUpdateDepth;
-};
-
-#include "facade/irender.inl"
 
 
 
 //-----------------------------------------------------------------------------
 // Singleton
 //-----------------------------------------------------------------------------
-static CRender gRender;
+static IRender gRender;
 IRender *g_EngineRenderer = &gRender;
 
 
 //-----------------------------------------------------------------------------
 // Called when the engine is about to begin rendering for any reason
 //-----------------------------------------------------------------------------
-CRender::CRender()
+IRender::IRender()
 {
 	// Make sure the stack isn't empty
 	const int i = std::ssize( m_ViewStack );
@@ -387,7 +316,7 @@ CRender::CRender()
 //-----------------------------------------------------------------------------
 // Called when the engine is about to begin rendering for any reason
 //-----------------------------------------------------------------------------
-void CRender::FrameBegin( void )
+void IRender::FrameBegin( void )
 {
 	if ( host_state.worldmodel )
 	{
@@ -441,7 +370,7 @@ static void PrintRenderedFaceInfoCallback( int nTopN, IStudioRender::FacesRender
 //-----------------------------------------------------------------------------
 // Called when the engine has finished rendering
 //-----------------------------------------------------------------------------
-void CRender::FrameEnd( void )
+void IRender::FrameEnd( void )
 {
 	// A debugging overlay that renders all raycasts.
 	// Why, or why is this being done here instead of 
@@ -462,7 +391,7 @@ void CRender::FrameEnd( void )
 }
 
 
-const VMatrix &CRender::ViewMatrix( ) 
+const VMatrix &IRender::ViewMatrix( ) 
 { 
 	// If we aren't in a valid view, then use the last value cached off into the global variable instead
 	if ( std::ssize( m_ViewStack ) > 1 )
@@ -472,7 +401,7 @@ const VMatrix &CRender::ViewMatrix( )
 	return m_matrixView; 
 }
 
-const VMatrix &CRender::WorldToScreenMatrix( void ) 
+const VMatrix &IRender::WorldToScreenMatrix( void ) 
 { 
 	// If we aren't in a valid view, then use the last value cached off into the global variable instead
 	if ( std::ssize( m_ViewStack ) > 1 )
@@ -482,13 +411,13 @@ const VMatrix &CRender::WorldToScreenMatrix( void )
 	return m_matrixWorldToScreen;
 }
 
-void CRender::ViewSetupVis( bool novis, int numorigins, const Vector origin[] )
+void IRender::ViewSetupVis( bool novis, int numorigins, const Vector origin[] )
 {
 	unsigned int returnFlags = 0;
 	ViewSetupVisEx( novis, numorigins, origin, returnFlags );
 }
 
-void CRender::ViewSetupVisEx( bool novis, int numorigins, const Vector origin[], unsigned int &returnFlags )
+void IRender::ViewSetupVisEx( bool novis, int numorigins, const Vector origin[], unsigned int &returnFlags )
 {
 	Map_VisSetup( host_state.worldmodel, numorigins, origin, novis, returnFlags );
 }
@@ -496,7 +425,7 @@ void CRender::ViewSetupVisEx( bool novis, int numorigins, const Vector origin[],
 //-----------------------------------------------------------------------------
 // Called when a particular view becomes active
 //-----------------------------------------------------------------------------
-void CRender::OnViewActive( Frustum frustumPlanes )
+void IRender::OnViewActive( Frustum frustumPlanes )
 {
 	const CViewSetup &view = CurrentView();
 
@@ -540,7 +469,7 @@ void CRender::OnViewActive( Frustum frustumPlanes )
 //-----------------------------------------------------------------------------
 // Clear the view (assumes the render target has already been pushed)
 //-----------------------------------------------------------------------------
-void CRender::ClearView( IMatRenderContext *pRenderContext, CViewSetup &view, int nFlags, ITexture* pRenderTarget, ITexture* pDepthTexture /* = NULL */ )
+void IRender::ClearView( IMatRenderContext *pRenderContext, CViewSetup &view, int nFlags, ITexture* pRenderTarget, ITexture* pDepthTexture /* = NULL */ )
 {
 	bool bClearColor = (nFlags & VIEW_CLEAR_COLOR) != 0;
 	bool bClearDepth = (nFlags & VIEW_CLEAR_DEPTH) != 0;
@@ -596,7 +525,7 @@ void CRender::ClearView( IMatRenderContext *pRenderContext, CViewSetup &view, in
 //-----------------------------------------------------------------------------
 // Push, pop views
 //-----------------------------------------------------------------------------
-void CRender::Push3DView( IMatRenderContext *pRenderContext, const CViewSetup &view, int nFlags, ITexture* pRenderTarget, Frustum frustumPlanes )
+void IRender::Push3DView( IMatRenderContext *pRenderContext, const CViewSetup &view, int nFlags, ITexture* pRenderTarget, Frustum frustumPlanes )
 {
 	Push3DView( pRenderContext, view, nFlags, pRenderTarget, frustumPlanes, nullptr );
 }
@@ -626,7 +555,7 @@ void ComputeWorldToScreenMatrix( VMatrix *pWorldToScreen, const VMatrix &worldTo
 //-----------------------------------------------------------------------------
 // Push, pop views
 //-----------------------------------------------------------------------------
-void CRender::Push3DView( IMatRenderContext *pRenderContext, const CViewSetup &view, int nFlags, ITexture* pRenderTarget, Frustum frustumPlanes, ITexture* pDepthTexture )
+void IRender::Push3DView( IMatRenderContext *pRenderContext, const CViewSetup &view, int nFlags, ITexture* pRenderTarget, Frustum frustumPlanes, ITexture* pDepthTexture )
 {
 
 	const int i = std::ssize( m_ViewStack );
@@ -682,7 +611,7 @@ void CRender::Push3DView( IMatRenderContext *pRenderContext, const CViewSetup &v
 	}
 }
 
-void CRender::Push2DView( IMatRenderContext *pRenderContext, const CViewSetup &view, int nFlags, ITexture* pRenderTarget, Frustum frustumPlanes )
+void IRender::Push2DView( IMatRenderContext *pRenderContext, const CViewSetup &view, int nFlags, ITexture* pRenderTarget, Frustum frustumPlanes )
 {
 	const int i = std::ssize( m_ViewStack );
 	m_ViewStack.emplace_back();
@@ -722,7 +651,7 @@ void CRender::Push2DView( IMatRenderContext *pRenderContext, const CViewSetup &v
 	pRenderContext->LoadIdentity();
 }
 
-void CRender::PopView( IMatRenderContext *pRenderContext, Frustum frustumPlanes )
+void IRender::PopView( IMatRenderContext *pRenderContext, Frustum frustumPlanes )
 {
 	if ( !m_ViewStack.back().m_bNoDraw )
 	{
@@ -762,7 +691,7 @@ void CRender::PopView( IMatRenderContext *pRenderContext, Frustum frustumPlanes 
 //-----------------------------------------------------------------------------
 // Sets the main 3D view (for console commands, sound, etc.)
 //-----------------------------------------------------------------------------
-void CRender::SetMainView( const Vector &vecOrigin, const QAngle &angles )
+void IRender::SetMainView( const Vector &vecOrigin, const QAngle &angles )
 {
 	ASSERT_LOCAL_PLAYER_RESOLVABLE();
 	int nSlot = GET_ACTIVE_SPLITSCREEN_SLOT();
@@ -771,7 +700,7 @@ void CRender::SetMainView( const Vector &vecOrigin, const QAngle &angles )
 	AngleVectors( angles, &g_MainViewForward[ nSlot ], &g_MainViewRight[ nSlot ], &g_MainViewUp[ nSlot ] );
 }
 
-void CRender::BeginUpdateLightmaps( void )
+void IRender::BeginUpdateLightmaps( void )
 {
 	if ( ++m_iLightmapUpdateDepth  == 1)
 	{
@@ -780,7 +709,7 @@ void CRender::BeginUpdateLightmaps( void )
 	}
 }
 
-void CRender::UpdateBrushModelLightmap( model_t *model, IClientRenderable *pRenderable )
+void IRender::UpdateBrushModelLightmap( model_t *model, IClientRenderable *pRenderable )
 {
 	contract_assert( m_iLightmapUpdateDepth );
 
@@ -820,7 +749,7 @@ void CRender::UpdateBrushModelLightmap( model_t *model, IClientRenderable *pRend
 	}
 }
 
-void CRender::EndUpdateLightmaps( void )
+void IRender::EndUpdateLightmaps( void )
 {
 	contract_assert( m_iLightmapUpdateDepth > 0 );
 	if ( --m_iLightmapUpdateDepth == 0 )
@@ -842,7 +771,7 @@ void CRender::EndUpdateLightmaps( void )
 	}
 }
 	
-bool CRender::InLightmapUpdate( void ) const
+bool IRender::InLightmapUpdate( void ) const
 {
 	return ( m_iLightmapUpdateDepth != 0 );
 }
@@ -851,7 +780,7 @@ bool CRender::InLightmapUpdate( void ) const
 //-----------------------------------------------------------------------------
 // Compute the scene coordinates of a point in 3D
 //-----------------------------------------------------------------------------
-bool CRender::ClipTransform( const Vector& point, Vector* pClip )
+bool IRender::ClipTransform( const Vector& point, Vector* pClip )
 {
 // UNDONE: Clean this up some, handle off-screen vertices
 	float w;
@@ -886,7 +815,7 @@ bool CRender::ClipTransform( const Vector& point, Vector* pClip )
 //-----------------------------------------------------------------------------
 // Purpose: Given a point, return the screen position in pixels
 //-----------------------------------------------------------------------------
-bool CRender::ScreenTransform( const Vector& point, Vector* pScreen )
+bool IRender::ScreenTransform( const Vector& point, Vector* pScreen )
 {
 	bool retval = ClipTransform( point, pScreen );
 
@@ -896,7 +825,7 @@ bool CRender::ScreenTransform( const Vector& point, Vector* pScreen )
 	return retval;
 }
 
-void CRender::ViewDrawFade( byte *color, IMaterial* pFadeMaterial, bool mapFullTextureToScreen )
+void IRender::ViewDrawFade( byte *color, IMaterial* pFadeMaterial, bool mapFullTextureToScreen )
 {		
 	if ( !color || !color[3] )
 		return;
@@ -997,7 +926,7 @@ void CRender::ViewDrawFade( byte *color, IMaterial* pFadeMaterial, bool mapFullT
 	pRenderContext->PopRenderTargetAndViewport();
 }
 
-void CRender::ExtractFrustumPlanes( Frustum frustumPlanes )
+void IRender::ExtractFrustumPlanes( Frustum frustumPlanes )
 {
 	const CViewSetup &view = CurrentView();
 
@@ -1007,7 +936,7 @@ void CRender::ExtractFrustumPlanes( Frustum frustumPlanes )
 	g_Frustum.SetPlanes(frustumPlanes);
 }
 
-void CRender::OrthoExtractFrustumPlanes( Frustum frustumPlanes )
+void IRender::OrthoExtractFrustumPlanes( Frustum frustumPlanes )
 {
 	const CViewSetup &view = CurrentView();
 
@@ -1038,19 +967,19 @@ void CRender::OrthoExtractFrustumPlanes( Frustum frustumPlanes )
 	g_Frustum.SetPlanes( frustumPlanes );
 }
 
-void CRender::OverrideViewFrustum( Frustum custom )
+void IRender::OverrideViewFrustum( Frustum custom )
 {
 	g_Frustum.SetPlanes( custom );
 }
 
-void CRender::ExtractMatrices( void )
+void IRender::ExtractMatrices( void )
 {
 	m_matrixView = m_ViewStack.back().m_matrixView;
 	m_matrixProjection = m_ViewStack.back().m_matrixProjection;
 	m_matrixWorldToScreen = m_ViewStack.back().m_matrixWorldToScreen;
 }
 
-void CRender::SetViewport( int x, int y, int w, int h )
+void IRender::SetViewport( int x, int y, int w, int h )
 {
 	int	x2, y2;
 	int windowWidth = w, windowHeight = h;
@@ -1182,18 +1111,18 @@ void R_CheckForPaintmapChanges()
 }
 
 
-void CRender::DrawSceneBegin( void )
+void IRender::DrawSceneBegin( void )
 {
 	R_CheckForLightingConfigChanges();
 }
 
-void CRender::DrawSceneEnd( void )
+void IRender::DrawSceneEnd( void )
 {
 	R_SceneEnd();
 	LeafVisDraw();
 }
 
-IWorldRenderList * CRender::CreateWorldList()
+IWorldRenderList * IRender::CreateWorldList()
 {
 	return AllocWorldRenderList();
 }
@@ -1201,7 +1130,7 @@ IWorldRenderList * CRender::CreateWorldList()
 
 
 // JasonM TODO: optimize in the case of shadow depth mapping (i.e. don't update lightmaps)
-void CRender::BuildWorldLists( IWorldRenderList *pList, WorldListInfo_t* pInfo, int iForceViewLeaf, const VisOverrideData_t* pVisData, bool bShadowDepth, float *pWaterReflectionHeight )
+void IRender::BuildWorldLists( IWorldRenderList *pList, WorldListInfo_t* pInfo, int iForceViewLeaf, const VisOverrideData_t* pVisData, bool bShadowDepth, float *pWaterReflectionHeight )
 {	
 	VProfIncrementCounter<"BuildWorldLists">( 1 );
 
@@ -1223,7 +1152,7 @@ void CRender::BuildWorldLists( IWorldRenderList *pList, WorldListInfo_t* pInfo, 
 	contract_assert( m_iLightmapUpdateDepth > 0 || std::ssize( g_LightmapUpdateList ) == 0 );
 }
 
-void CRender::BuildWorldLists_Epilogue( IWorldRenderList *pList, WorldListInfo_t* pInfo, bool bShadowDepth )
+void IRender::BuildWorldLists_Epilogue( IWorldRenderList *pList, WorldListInfo_t* pInfo, bool bShadowDepth )
 {	
 	contract_assert( pList );
 	contract_assert( m_iLightmapUpdateDepth > 0 || std::ssize( g_LightmapUpdateList ) == 0 );
@@ -1243,7 +1172,7 @@ void CRender::BuildWorldLists_Epilogue( IWorldRenderList *pList, WorldListInfo_t
 	contract_assert( m_iLightmapUpdateDepth > 0 || std::ssize( g_LightmapUpdateList ) == 0 );
 }
 
-void CRender::DrawWorldLists( IMatRenderContext *pRenderContext, IWorldRenderList *pList, unsigned long flags, float flWaterZAdjust )
+void IRender::DrawWorldLists( IMatRenderContext *pRenderContext, IWorldRenderList *pList, unsigned long flags, float flWaterZAdjust )
 {
 	contract_assert( ( flags & DRAWWORLDLISTS_DRAW_SIMPLE_WORLD_MODEL ) || pList );
 	R_DrawWorldLists( pRenderContext, pList, flags, flWaterZAdjust );

@@ -3,7 +3,6 @@
 
 module;
 #include <stddef.h>
-#include <string.h>
 #include "eiface.h"
 #include "networkvar.h"
 #include "reflect.h"
@@ -12,9 +11,6 @@ module;
 #include "studio.h"
 #include "vphysics_interface.h"
 #include "baseentity.h"
-#include "entity_dispatch.h"
-#include "entity_dispatch_list.h"
-#include "entity_kinds_dump.h"
 #include "reflect_datamap.h"
 #include "reflect_sendtable.h"
 #include "util.h"
@@ -31,6 +27,7 @@ module;
 module ks.server;
 
 import std;
+import std.compat;
 import ks.core.dbg;
 import ks.core.platform;
 import ks.core.tslist;
@@ -38,7 +35,6 @@ import ks.core.types;
 import ks.math.compressed_vector;
 import ks.math.vector;
 import ks.platform;
-import ks.simd;
 import ks.tier1.convar;
 import ks.tier1.iconvar;
 import ks.tier1.createinterface;
@@ -47,20 +43,38 @@ import ks.tier1.intrusive_list;
 import ks.tier1.reflect_wirevar;
 import ks.tier1.registry;
 import ks.vstdlib.jobthread;
-import :vscript;
-import :fish;
-import :sharedvar;
-import :baseentity;
+import :shared_defs;
+import :vscript_glue;
+import :game_system;
+import :weapon_info;
+import :entity_list;
+import :physics;
+import :animating;
+import :combat_character;
+import :breakable;
+import :props;
+import :triggers;
+import :env;
+import :effects;
+import :logic;
 import :player;
+import :gamerules;
+import :entity_handle;
+import :entity_io;
+import :flex;
+import :brush;
+import :tempent;
+import :nav;
+import :entity;
+import :sharedvar;
+import :sound;
+import :reflect_fields;
 import ks.game.shareddefs;
 import ks.game.mapentities_shared;
-import :nav_4;
-import :entity_2;
+import :phys_objects;
 import ks.tier1.strtools;
-import :entity_dispatch;
-import :entity_kind;
 import :cstrike15.bot.bot;
-import :entityutil;
+import :functors;
 import ks.game.gamemovement;
 import ks.core.basetypes;
 import ks.core.numeric;
@@ -72,8 +86,15 @@ import ks.tier1.bit_ops;
 import ks.tier1.small_vector;
 import ks.tier1.vector_ops;
 import :cstrike15.bot.cs_bot;
-import :cstrike15.cs_player;
+import :cstrike15.weapons;
+import :cstrike15.gamerules;
+import :cstrike15.nav;
+import :cstrike15.player;
+import :cstrike15.stats;
 import ks.game.rope_helpers;
+import :querycache_ents;
+import :entity_kinds;
+import :gamesystem_kinds;
 
 class CBaseEntity;
 
@@ -386,35 +407,6 @@ struct inputdata_t;
 
 using namespace ::ks::reflect;
 
-class CRagdollManager : public CBaseEntity
-{
-	[[= ks::reflect::NetTable{ .name = "DT_RagdollManager", .base = false } ]]
-	static constexpr bool ks_class = true;
-
-public:
-	DECLARE_CLASS( CRagdollManager, CBaseEntity );
-	DECLARE_SERVERCLASS();
-	DECLARE_DATADESC();
-
-	CRagdollManager();
-
-	void	Activate_Impl();
-	int		UpdateTransmitState_Impl();
-
-	[[= ks::reflect::Input{ .name = "SetMaxRagdollCount", .type = FIELD_INTEGER } ]] void InputSetMaxRagdollCount(inputdata_t &data);
-
-	int DrawDebugTextOverlays_Impl(void);
-
-public:
-
-	void UpdateCurrentMaxRagDollCount();
-
-	CNetworkVar( int,  m_iCurrentMaxRagdollCount, [[= ks::reflect::Net{ .bits = 6 } ]] );
-
-	[[= ks::reflect::Key{ .name = "MaxRagdollCount" } ]] int m_iMaxRagdollCount;
-
-	[[= ks::reflect::Key{ .name = "SaveImportant" } ]] bool m_bSaveImportant;
-};
 
 IMPLEMENT_REFLECT_SERVERCLASS( CRagdollManager, DT_RagdollManager )
 
@@ -1212,7 +1204,7 @@ ConVar g_debug_ragdoll_removal(side_registry(), "g_debug_ragdoll_removal", "0", 
 
 CRagdollLRURetirement s_RagdollLRU( "CRagdollLRURetirement" );
 
-void CRagdollLRURetirement::LevelInitPreEntity( void )
+void CRagdollLRURetirement::LevelInitPreEntity_Impl( void )
 {
 	m_iMaxRagdolls = -1;
 	m_LRUImportantRagdolls.clear();
@@ -1349,7 +1341,7 @@ void CRagdollLRURetirement::Update( float frametime ) // Non-episodic version
 }
 
 //This is pretty hacky, it's only called on the server so it just calls the update method.
-void CRagdollLRURetirement::FrameUpdatePostEntityThink( void )
+void CRagdollLRURetirement::FrameUpdatePostEntityThink_Impl( void )
 {
 	Update( 0 );
 }
@@ -1410,7 +1402,7 @@ void CBaseAnimating::TransferDissolveFrom( CBaseAnimating *pAnim )
 		AddFlag( FL_DISSOLVING );
 		m_flDissolveStartTime = pAnim->m_flDissolveStartTime;
 
-		CEntityDissolve *pDissolveFrom = dynamic_cast < CEntityDissolve * > (pAnim->GetEffectEntity());
+		CEntityDissolve *pDissolveFrom = entity_cast<CEntityDissolve>(pAnim->GetEffectEntity());
 
 		if ( pDissolveFrom )
 		{
@@ -1458,7 +1450,7 @@ LINK_ENTITY_TO_CLASS( env_ragdoll_boogie, CRagdollBoogie );
 CRagdollBoogie *CRagdollBoogie::Create( CBaseEntity *pTarget, float flMagnitude, 
 	float flStartTime, float flLengthTime, int nSpawnFlags )
 {
-	CRagdollProp *pRagdoll = dynamic_cast< CRagdollProp* >( pTarget );
+	CRagdollProp *pRagdoll = entity_cast<CRagdollProp>( pTarget );
 	if ( !pRagdoll )
 		return nullptr;
 
@@ -1547,7 +1539,7 @@ void CRagdollBoogie::IncrementSuppressionCount( CBaseEntity *pTarget )
 	// Look for other boogies on the ragdoll + kill them
 	for ( CBaseEntity *pChild = pTarget->FirstMoveChild(); pChild; pChild = pChild->NextMovePeer() )
 	{
-		CRagdollBoogie *pBoogie = dynamic_cast<CRagdollBoogie*>(pChild);
+		CRagdollBoogie *pBoogie = entity_cast<CRagdollBoogie>(pChild);
 		if ( !pBoogie )
 			continue;
 
@@ -1562,7 +1554,7 @@ void CRagdollBoogie::DecrementSuppressionCount( CBaseEntity *pTarget )
 	for ( CBaseEntity *pChild = pTarget->FirstMoveChild(); pChild; pChild = pNext )
 	{
 		pNext = pChild->NextMovePeer();
-		CRagdollBoogie *pBoogie = dynamic_cast<CRagdollBoogie*>(pChild);
+		CRagdollBoogie *pBoogie = entity_cast<CRagdollBoogie>(pChild);
 		if ( !pBoogie )
 			continue;
 
@@ -1591,7 +1583,7 @@ void CRagdollBoogie::AttachToEntity( CBaseEntity *pTarget )
 	for ( CBaseEntity *pChild = pTarget->FirstMoveChild(); pChild; pChild = pNext )
 	{
 		pNext = pChild->NextMovePeer();
-		CRagdollBoogie *pBoogie = dynamic_cast<CRagdollBoogie*>(pChild);
+		CRagdollBoogie *pBoogie = entity_cast<CRagdollBoogie>(pChild);
 		if ( !pBoogie )
 			continue;
 
@@ -1625,7 +1617,7 @@ void CRagdollBoogie::SetMagnitude( float flMagnitude )
 //-----------------------------------------------------------------------------
 void CRagdollBoogie::BoogieThink( void )
 {
-	CRagdollProp *pRagdoll = dynamic_cast< CRagdollProp* >( GetMoveParent() );
+	CRagdollProp *pRagdoll = entity_cast<CRagdollProp>( GetMoveParent() );
 	if ( !pRagdoll )
 	{
 		UTIL_Remove( this );
@@ -1728,24 +1720,6 @@ void CRecipientFilter::Reset( void )
 void CRecipientFilter::MakeReliable( void )
 {
 	m_bReliable = true;
-}
-
-bool CRecipientFilter::IsReliable( void ) const
-{
-	return m_bReliable;
-}
-
-int CRecipientFilter::GetRecipientCount( void ) const
-{
-	return std::ssize( m_Recipients );
-}
-
-int	CRecipientFilter::GetRecipientIndex( int slot ) const
-{
-	if ( slot < 0 || slot >= GetRecipientCount() )
-		return -1;
-
-	return m_Recipients[ slot ];
 }
 
 void CRecipientFilter::AddAllPlayers( void )
@@ -1938,11 +1912,6 @@ void CRecipientFilter::AddRecipientsByPAS( const Vector& origin )
 		engine->Message_DetermineMulticastRecipients( true, origin, playerbits );
 		AddPlayersFromBitMask( playerbits );
 	}
-}
-
-bool CRecipientFilter::IsInitMessage( void ) const
-{
-	return m_bInitMessage;
 }
 
 void CRecipientFilter::MakeInitMessage( void )
@@ -2492,7 +2461,7 @@ bool CRopeKeyframe::SetupHangDistance( float flHangDist )
 	return true;
 }
 
-void CRopeKeyframe::Init()
+void CRopeKeyframe::Init_Impl()
 {
 	SetLocalAngles( vec3_angle );
 	RecalculateLength();
@@ -2721,7 +2690,7 @@ void CRopeKeyframe::PropagateForce(CBaseEntity *pActivator, CBaseEntity *pCaller
 
 	// UNDONE: Doesn't deal with intermediate loops
 	// Propagate to next segment
-	CRopeKeyframe *pNextLink = dynamic_cast<CRopeKeyframe*>((CBaseEntity *)m_hEndPoint);
+	CRopeKeyframe *pNextLink = entity_cast<CRopeKeyframe>((CBaseEntity *)m_hEndPoint);
 	if (pNextLink && pNextLink != pFirstLink)
 	{
 		pNextLink->PropagateForce(pActivator, pCaller, pFirstLink, x, y, z);
@@ -2777,7 +2746,7 @@ bool CRopeKeyframe::Break( void )
 //-----------------------------------------------------------------------------
 // Purpose:
 //-----------------------------------------------------------------------------
-void CRopeKeyframe::NotifyPositionChanged( CBaseEntity *pEntity )
+void CRopeKeyframe::NotifyPositionChanged_Impl( CBaseEntity *pEntity )
 {
 	++m_nChangeCount;
 
@@ -2962,4 +2931,12 @@ int CRopeKeyframe::UpdateTransmitState_Impl()
 	// the client. Otherwise, the server will have to send big bursts of data with the entity states
 	// as they come in and out of the PVS.
 	return SetTransmitState( FL_EDICT_ALWAYS );
+}
+
+
+CRagdollManager::~CRagdollManager() = default;
+
+CRagdollLRURetirement::CRagdollLRURetirement( char const *name) : CAutoGameSystemPerFrame( name )
+{
+	m_kind = GameSystemKindIds::kind_of< CRagdollLRURetirement >;
 }

@@ -8,7 +8,6 @@ import ks.core.basetypes;
 import ks.core.dbg;
 import ks.core.types;
 import ks.platform;
-import ks.simd;
 import ks.tier1.convar;
 import ks.tier1.generichash;
 import ks.tier1.iconvar;
@@ -26,122 +25,7 @@ import ks.tier1.strtools;
 //
 //-----------------------------------------------------------------------------
 
-#if ENABLE_VB_ALLOC_TRACKER
 
-// FIXME: combine this into the lower bits of VertexFormat_t
-typedef uint64 VertexElementMap_t;
-
-enum Saving_t
-{
-	SAVING_COMPRESSION = 0,
-	SAVING_REMOVAL     = 1,
-	SAVING_ALIGNMENT   = 2
-};
-
-struct ElementData
-{
-	VertexElement_t element;
-	int uncompressed;		// uncompressed vertex size
-	int currentCompressed;	// current compressed vertex element size
-	int idealCompressed;	// ideal future compressed vertex element size
-	const char *name;
-};
-
-class CounterData
-{
-public:
-	CounterData() : m_memCount( 0 ), m_vertCount( 0 ), m_paddingCount( 0 )
-	{
-		for ( int i = 0; i < VERTEX_ELEMENT_NUMELEMENTS; i++ )
-		{
-			m_elementsCompressed[ i ] = 0;
-			m_elementsUncompressed[ i ] = 0;
-		}
-		m_AllocatorName[ 0 ] = 0;
-	}
-
-	static const int MAX_NAME_SIZE = 128;
-	int			m_memCount;
-	int			m_vertCount;
-	int			m_paddingCount;
-	int			m_elementsCompressed[ VERTEX_ELEMENT_NUMELEMENTS ];		// Number of compressed verts using each element
-	int			m_elementsUncompressed[ VERTEX_ELEMENT_NUMELEMENTS ];	// Number of uncompressed verts using each element
-	char		m_AllocatorName[ MAX_NAME_SIZE ];
-};
-
-class AllocData
-{
-public:
-	AllocData( void * buffer, int bufferSize, VertexFormat_t fmt, int numVerts, int allocatorHash )
-		: m_buffer( buffer ), m_bufferSize( bufferSize ), m_fmt( fmt ), m_numVerts( numVerts ), m_allocatorHash( allocatorHash ) {}
-	AllocData() : m_buffer( nullptr ), m_bufferSize( 0 ), m_fmt( 0 ), m_numVerts( 0 ), m_allocatorHash( 0 ) {}
-
-	VertexFormat_t	m_fmt;
-	void		*	m_buffer;
-	int				m_bufferSize;
-	int				m_numVerts;
-	short			m_allocatorHash;
-};
-
-typedef std::unordered_map< short, CounterData >	CCounterTable;	// allocator name hash -> counters
-typedef std::unordered_map< void *, AllocData >		CAllocTable;	// buffer -> its allocation
-typedef std::vector< short				>	CAllocNameHashes;
-
-#endif // ENABLE_VB_ALLOC_TRACKER
-
-
-class CVBAllocTracker
-{
-public:
-	void			CountVB( void * buffer, bool isDynamic, int bufferSize, int vertexSize, VertexFormat_t fmt );
-	void			UnCountVB( void * buffer );
-	bool			TrackMeshAllocations( const char * allocatorName );
-
-	void					DumpVBAllocs();
-
-#if ENABLE_VB_ALLOC_TRACKER
-
-public:
-	CVBAllocTracker();
-
-private:
-
-	void					TrackAlloc( void * buffer, int   bufferSize, VertexFormat_t   fmt, int   numVerts, short   allocatorHash );
-	bool					KillAlloc(  void * buffer, int & bufferSize, VertexFormat_t & fmt, int & numVerts, short & allocatorHash );
-
-	CounterData *			GetCounterHandle( const char * allocatorName, short allocatorHash );
-
-	void					SpewElements( const char * allocatorName, short nameHash );
-	int						ComputeVertexSize( VertexElementMap_t map, VertexFormat_t fmt, bool compressed );
-	VertexElementMap_t		ComputeElementMap( VertexFormat_t fmt, int vertexSize, bool isDynamic );
-	void					UpdateElements( CounterData & data, VertexFormat_t fmt, int numVerts, int vertexSize,
-											bool isDynamic, bool isCompressed );
-
-	int						ComputeAlignmentWastage( int bufferSize );
-	void					AddSaving( int & alreadySaved, int & yetToSave, const char *allocatorName, VertexElement_t element, Saving_t savingType );
-	void					SpewExpectedSavings( void );
-	void					UpdateData( const char * allocatorName, short allocatorKey, int bufferSize, VertexFormat_t fmt,
-										int numVerts, int vertexSize, bool isDynamic, bool isCompressed );
-
-	const char *			GetNameString( int allocatorKey );
-	void					SpewData( const char * allocatorName, short nameHash = 0 );
-	void					SpewDataSometimes( int inc );
-
-
-	static const int SPEW_RATE  = 64;
-	static const int MAX_ALLOCATOR_NAME_SIZE = 128;
-	char m_MeshAllocatorName[ MAX_ALLOCATOR_NAME_SIZE ];
-	bool m_bSuperSpew;
-
-	CCounterTable			m_VBCountTable;
-	CAllocTable				m_VBAllocTable;
-	CAllocNameHashes		m_VBTableNameHashes;
-
-	// We use a mutex since allocation tracking is accessed from multiple loading threads.
-	// std::recursive_mutex is used as contention is expected to be low during loading.
-	std::recursive_mutex		m_VBAllocMutex;
-#endif // ENABLE_VB_ALLOC_TRACKER
-};
 
 
 //-----------------------------------------------------------------------------
@@ -229,27 +113,9 @@ static ConVar mem_vballocspew( "mem_vballocspew", "0", FCVAR_MATERIAL_SYSTEM_THR
 // Singleton instance exposed to the engine
 //-----------------------------------------------------------------------------
 
-static CVBAllocTracker s_VBAllocTracker;
+static IVBAllocTracker s_VBAllocTracker;
 
-// IVBAllocTracker is a stateless facade that forwards to the one tracker.
-static IVBAllocTracker s_VBAllocTrackerFacade;
-
-void IVBAllocTracker::CountVB( void * buffer, bool isDynamic, int bufferSize, int vertexSize, VertexFormat_t fmt )
-{
-	s_VBAllocTracker.CountVB( buffer, isDynamic, bufferSize, vertexSize, fmt );
-}
-
-void IVBAllocTracker::UnCountVB( void * buffer )
-{
-	s_VBAllocTracker.UnCountVB( buffer );
-}
-
-bool IVBAllocTracker::TrackMeshAllocations( const char * allocatorName )
-{
-	return s_VBAllocTracker.TrackMeshAllocations( allocatorName );
-}
-
-static InterfaceReg s_Reg_CVBAllocTracker_IVBAllocTracker( []() -> void * { return &s_VBAllocTrackerFacade; }, VB_ALLOC_TRACKER_INTERFACE_VERSION );;
+IVBAllocTracker *g_VBAllocTracker = &s_VBAllocTracker;
 
 //-----------------------------------------------------------------------------
 //
@@ -260,7 +126,7 @@ static InterfaceReg s_Reg_CVBAllocTracker_IVBAllocTracker( []() -> void * { retu
 #if ENABLE_VB_ALLOC_TRACKER
 
 
-CVBAllocTracker::CVBAllocTracker()
+IVBAllocTracker::IVBAllocTracker()
 {
 	static_assert( VERTEX_ELEMENT_NUMELEMENTS == std::size( elementTable ) );
 	m_bSuperSpew = false;
@@ -269,12 +135,12 @@ CVBAllocTracker::CVBAllocTracker()
 	m_VBAllocTable.reserve( 4096 );
 }
 
-void CVBAllocTracker::TrackAlloc( void * buffer, int bufferSize, VertexFormat_t fmt, int numVerts, short allocatorHash )
+void IVBAllocTracker::TrackAlloc( void * buffer, int bufferSize, VertexFormat_t fmt, int numVerts, short allocatorHash )
 {
 	m_VBAllocTable.try_emplace( buffer, buffer, bufferSize, fmt, numVerts, allocatorHash );
 }
 
-bool CVBAllocTracker::KillAlloc( void * buffer, int & bufferSize, VertexFormat_t & fmt, int & numVerts, short & allocatorHash )
+bool IVBAllocTracker::KillAlloc( void * buffer, int & bufferSize, VertexFormat_t & fmt, int & numVerts, short & allocatorHash )
 {
 	auto it = m_VBAllocTable.find( buffer );
 	if ( it != m_VBAllocTable.end() )
@@ -291,7 +157,7 @@ bool CVBAllocTracker::KillAlloc( void * buffer, int & bufferSize, VertexFormat_t
 	return false;
 }
 
-CounterData *CVBAllocTracker::GetCounterHandle( const char * allocatorName, short allocatorHash )
+CounterData *IVBAllocTracker::GetCounterHandle( const char * allocatorName, short allocatorHash )
 {
 	auto [it, bInserted] = m_VBCountTable.try_emplace( allocatorHash );
 	if ( bInserted )
@@ -319,7 +185,7 @@ void CheckForElementTableUpdates( const ElementData & element )
 	}
 }
 
-void CVBAllocTracker::SpewElements( const char * allocatorName, short nameHash )
+void IVBAllocTracker::SpewElements( const char * allocatorName, short nameHash )
 {
 	short allocatorHash = allocatorName ? HashString( allocatorName ) : nameHash;
 	CounterData *pCounter = GetCounterHandle( allocatorName, allocatorHash );
@@ -368,7 +234,7 @@ void CVBAllocTracker::SpewElements( const char * allocatorName, short nameHash )
 	}
 }
 
-int CVBAllocTracker::ComputeVertexSize( VertexElementMap_t map, VertexFormat_t fmt, bool compressed )
+int IVBAllocTracker::ComputeVertexSize( VertexElementMap_t map, VertexFormat_t fmt, bool compressed )
 {
 	int vertexSize = 0;
 	for ( int i = 0;i < VERTEX_ELEMENT_NUMELEMENTS;i++ )
@@ -393,7 +259,7 @@ int CVBAllocTracker::ComputeVertexSize( VertexElementMap_t map, VertexFormat_t f
 	return vertexSize;
 }
 
-VertexElementMap_t CVBAllocTracker::ComputeElementMap( VertexFormat_t fmt, int vertexSize, bool isDynamic )
+VertexElementMap_t IVBAllocTracker::ComputeElementMap( VertexFormat_t fmt, int vertexSize, bool isDynamic )
 {
 	VertexElementMap_t map = 0, LSB = 1;
 	if ( fmt & VERTEX_POSITION	) map |= LSB <<   VERTEX_ELEMENT_POSITION;
@@ -451,7 +317,7 @@ VertexElementMap_t CVBAllocTracker::ComputeElementMap( VertexFormat_t fmt, int v
 	return map;
 }
 
-void CVBAllocTracker::UpdateElements( CounterData & data, VertexFormat_t fmt, int numVerts, int vertexSize,
+void IVBAllocTracker::UpdateElements( CounterData & data, VertexFormat_t fmt, int numVerts, int vertexSize,
 									bool isDynamic, bool isCompressed )
 {
 	VertexElementMap_t map = ComputeElementMap( fmt, vertexSize, isDynamic );
@@ -472,7 +338,7 @@ void CVBAllocTracker::UpdateElements( CounterData & data, VertexFormat_t fmt, in
 	}
 }
 
-int CVBAllocTracker::ComputeAlignmentWastage( int bufferSize )
+int IVBAllocTracker::ComputeAlignmentWastage( int bufferSize )
 {
 		return 0;
 
@@ -480,7 +346,7 @@ int CVBAllocTracker::ComputeAlignmentWastage( int bufferSize )
 	return ( ( 4096 - (bufferSize & 4095)) & 4095 );
 }
 
-void CVBAllocTracker::AddSaving( int & alreadySaved, int & yetToSave, const char *allocatorName, VertexElement_t element, Saving_t savingType )
+void IVBAllocTracker::AddSaving( int & alreadySaved, int & yetToSave, const char *allocatorName, VertexElement_t element, Saving_t savingType )
 {
 	CounterData *pCounter = GetCounterHandle( allocatorName, HashString( allocatorName ) );
 	if ( pCounter )
@@ -511,7 +377,7 @@ void CVBAllocTracker::AddSaving( int & alreadySaved, int & yetToSave, const char
 	}
 }
 
-void CVBAllocTracker::SpewExpectedSavings( void )
+void IVBAllocTracker::SpewExpectedSavings( void )
 {
 	int alreadySaved = 0, yetToSave = 0;
 
@@ -553,7 +419,7 @@ void CVBAllocTracker::SpewExpectedSavings( void )
 	Msg("[VBMEM]\n");
 }
 
-void CVBAllocTracker::UpdateData( const char * allocatorName, short allocatorKey, int bufferSize, VertexFormat_t fmt,
+void IVBAllocTracker::UpdateData( const char * allocatorName, short allocatorKey, int bufferSize, VertexFormat_t fmt,
 								 int numVerts, int vertexSize, bool isDynamic, bool isCompressed )
 {
 	CounterData *pCounter = GetCounterHandle( allocatorName, allocatorKey );
@@ -569,7 +435,7 @@ void CVBAllocTracker::UpdateData( const char * allocatorName, short allocatorKey
 	}
 }
 
-const char * CVBAllocTracker::GetNameString( int allocatorKey )
+const char * IVBAllocTracker::GetNameString( int allocatorKey )
 {
 	CounterData *pCounter = GetCounterHandle( nullptr, allocatorKey );
 	if ( pCounter )
@@ -580,7 +446,7 @@ const char * CVBAllocTracker::GetNameString( int allocatorKey )
 	return "null";
 }
 
-void CVBAllocTracker::SpewData( const char * allocatorName, short nameHash )
+void IVBAllocTracker::SpewData( const char * allocatorName, short nameHash )
 {
 	short allocatorHash = allocatorName ? HashString( allocatorName ) : nameHash;
 	CounterData *pCounter = GetCounterHandle( allocatorName, allocatorHash );
@@ -603,7 +469,7 @@ void CVBAllocTracker::SpewData( const char * allocatorName, short nameHash )
 	}
 }
 
-void CVBAllocTracker::SpewDataSometimes( int inc )
+void IVBAllocTracker::SpewDataSometimes( int inc )
 {
 	static int count = 0;
 
@@ -626,7 +492,7 @@ void CVBAllocTracker::SpewDataSometimes( int inc )
 	if ( inc > 0 ) count += inc;
 }
 
-void CVBAllocTracker::DumpVBAllocs()
+void IVBAllocTracker::DumpVBAllocs()
 {
 	m_VBAllocMutex.lock();
 
@@ -657,7 +523,7 @@ void CVBAllocTracker::DumpVBAllocs()
 
 #endif // ENABLE_VB_ALLOC_TRACKER
 
-void CVBAllocTracker::CountVB( void * buffer, bool isDynamic, int bufferSize, int vertexSize, VertexFormat_t fmt )
+void IVBAllocTracker::CountVB( void * buffer, bool isDynamic, int bufferSize, int vertexSize, VertexFormat_t fmt )
 {
 #if ENABLE_VB_ALLOC_TRACKER
 	m_VBAllocMutex.lock();
@@ -697,7 +563,7 @@ void CVBAllocTracker::CountVB( void * buffer, bool isDynamic, int bufferSize, in
 #endif // ENABLE_VB_ALLOC_TRACKER
 }
 
-void CVBAllocTracker::UnCountVB( void * buffer )
+void IVBAllocTracker::UnCountVB( void * buffer )
 {
 #if ENABLE_VB_ALLOC_TRACKER
 	m_VBAllocMutex.lock();
@@ -736,7 +602,7 @@ void CVBAllocTracker::UnCountVB( void * buffer )
 #endif // ENABLE_VB_ALLOC_TRACKER
 }
 
-bool CVBAllocTracker::TrackMeshAllocations( const char * allocatorName )
+bool IVBAllocTracker::TrackMeshAllocations( const char * allocatorName )
 {
 #if ENABLE_VB_ALLOC_TRACKER
 	// Tracks mesh allocations by name (set this before an alloc, clear it after)

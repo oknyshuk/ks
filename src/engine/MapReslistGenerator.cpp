@@ -5,7 +5,6 @@ import ks.core.cmdline;
 import ks.core.dbg;
 import ks.core.platform;
 import ks.platform;
-import ks.simd;
 import ks.tier1.byte_reader;
 import ks.tier1.characterset;
 import ks.tier1.commandbuffer;
@@ -26,6 +25,7 @@ import ks.tier1.vector_ops;
 #include "quakedef.h"
 #include "vengineserver_impl.h"
 import std;
+import std.compat;
 #include "host.h"
 #include "host_state.h"
 

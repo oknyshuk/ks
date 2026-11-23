@@ -2,7 +2,7 @@
 // Copyright (c) 1996-2005 Valve Corporation
 
 #include <netmessages.h>
-#include "hltvclientstate.h"
+#include "baseclientstate.h"
 #include "hltvserver.h"
 #include "quakedef.h"
 #include "cl_main.h"
@@ -53,8 +53,9 @@ static	ConVar tv_timeout( "tv_timeout", "30", FCVAR_RELEASE, "GOTV connection ti
 
 
 
-CHLTVClientState::CHLTVClientState(CHLTVServer *pHltvServer) : CBaseClientState( state_kind_t::hltv ), m_pHLTV( pHltvServer )
+void CClientState::hltv_Init( CHLTVServer *pHltvServer )
 {
+	m_pHLTV = pHltvServer;
 	m_pNewClientFrame = nullptr;
 	m_pCurrentClientFrame = nullptr;
 	m_bSaveMemory = false;
@@ -63,12 +64,8 @@ CHLTVClientState::CHLTVClientState(CHLTVServer *pHltvServer) : CBaseClientState(
 	eventid_hltv_title = -1;
 }
 
-CHLTVClientState::~CHLTVClientState()
-{
 
-}
-
-void CHLTVClientState::CopyNewEntity( 
+void CClientState::CopyNewEntity( 
 	CEntityReadInfo &u,
 	int iClass,
 	int iSerialNum
@@ -187,11 +184,11 @@ static inline void HLTV_CopyExitingEnt( CEntityReadInfo &u )
 // Purpose: A svc_signonnum has been received, perform a client side setup
 // Output : void CL_SignonReply
 //-----------------------------------------------------------------------------
-bool CHLTVClientState::SetSignonState ( int state, int count, const ks::net::CNETMsg_SignonState *msg )
+bool CClientState::hltv_SetSignonState ( int state, int count, const ks::net::CNETMsg_SignonState *msg )
 {
 	//	ConDMsg ("CL_SignonReply: %i\n", GetBaseLocalClient().signon);
 
-	if ( !CBaseClientState::SetSignonStateBase( state, count, msg ) )
+	if ( !CClientState::SetSignonStateBase( state, count, msg ) )
 		return false;
 	
 	contract_assert( m_nSignonState == state );
@@ -215,7 +212,7 @@ bool CHLTVClientState::SetSignonState ( int state, int count, const ks::net::CNE
 										}
 										break;
 
-		case SIGNONSTATE_NEW		:	SendClientInfo();
+		case SIGNONSTATE_NEW		:	hltv_SendClientInfo();
 										break;
 
 		case SIGNONSTATE_PRESPAWN	:	break;
@@ -228,7 +225,7 @@ bool CHLTVClientState::SetSignonState ( int state, int count, const ks::net::CNE
 										if ( tv_autorecord.GetBool() )
 										{
 											m_pHLTV->m_DemoRecorder.StartAutoRecording();
-											m_NetChannel->SetDemoRecorder( m_pHLTV->m_DemoRecorder.GetDemoRecorder() );
+											m_NetChannel->SetDemoRecorder( &m_pHLTV->m_DemoRecorder );
 										}
 										break;
 
@@ -247,7 +244,7 @@ bool CHLTVClientState::SetSignonState ( int state, int count, const ks::net::CNE
 	return true;
 }
 
-void CHLTVClientState::SendClientInfo( void )
+void CClientState::hltv_SendClientInfo( void )
 {
 	CCLCMsg_ClientInfo_t info;
 
@@ -266,7 +263,7 @@ void CHLTVClientState::SendClientInfo( void )
 }
 
 
-void CHLTVClientState::SendPacket()
+void CClientState::SendPacket()
 {
 	if ( !IsConnected() )
 		return;
@@ -297,16 +294,16 @@ void CHLTVClientState::SendPacket()
 	}
 }
 
-bool CHLTVClientState::NETMsg_StringCmd(const ks::net::CNETMsg_StringCmd& msg)
+bool CClientState::hltv_NETMsg_StringCmd(const ks::net::CNETMsg_StringCmd& msg)
 {
 	CNETMsg_StringCmd_t stringcmd( msg.command->c_str() );
 	stringcmd.SetReliable( m_NetChannel->WasLastMessageReliable() );
 	return m_pHLTV->SendNetMsg( stringcmd ); // relay to server
 }
 
-bool CHLTVClientState::NETMsg_SetConVar(const ks::net::CNETMsg_SetConVar& msg)
+bool CClientState::hltv_NETMsg_SetConVar(const ks::net::CNETMsg_SetConVar& msg)
 {
-	if ( !CBaseClientState::NETMsg_SetConVarBase( msg ) )
+	if ( !CClientState::NETMsg_SetConVarBase( msg ) )
 		return false;
 
 	CNETMsg_SetConVar_t sendmsg;
@@ -323,15 +320,15 @@ bool CHLTVClientState::NETMsg_SetConVar(const ks::net::CNETMsg_SetConVar& msg)
 	return m_pHLTV->SendNetMsg( sendmsg ); // relay to server
 }
 
-bool CHLTVClientState::NETMsg_PlayerAvatarData( const ks::net::CNETMsg_PlayerAvatarData& msg )
+bool CClientState::hltv_NETMsg_PlayerAvatarData( const ks::net::CNETMsg_PlayerAvatarData& msg )
 {
 	// Don't chain to the base client implementation
 	return m_pHLTV->NETMsg_PlayerAvatarData( msg ); // relay to server
 }
 
-void CHLTVClientState::Clear()
+void CClientState::hltv_Clear()
 {
-	CBaseClientState::ClearBase();
+	CClientState::ClearBase();
 
 	m_pNewClientFrame = nullptr;
 	m_pCurrentClientFrame = nullptr;
@@ -340,7 +337,7 @@ void CHLTVClientState::Clear()
 	eventid_hltv_title = -1;
 }
 
-bool CHLTVClientState::SVCMsg_ServerInfo( const ks::net::CSVCMsg_ServerInfo& msg )
+bool CClientState::hltv_SVCMsg_ServerInfo( const ks::net::CSVCMsg_ServerInfo& msg )
 {
 	// Reset client state
 	Clear();
@@ -360,7 +357,7 @@ bool CHLTVClientState::SVCMsg_ServerInfo( const ks::net::CSVCMsg_ServerInfo& msg
 	m_pHLTV->StartRelay();
 
 	// Process the message
-	if ( !CBaseClientState::SVCMsg_ServerInfoBase( msg ) )
+	if ( !CClientState::SVCMsg_ServerInfoBase( msg ) )
 	{
 		Disconnect();
 		return false;
@@ -393,7 +390,7 @@ bool CHLTVClientState::SVCMsg_ServerInfo( const ks::net::CSVCMsg_ServerInfo& msg
 	return true;
 }
 
-bool CHLTVClientState::SVCMsg_ClassInfo( const ks::net::CSVCMsg_ClassInfo& msg )
+bool CClientState::hltv_SVCMsg_ClassInfo( const ks::net::CSVCMsg_ClassInfo& msg )
 {
 	if ( !msg.create_on_client )
 	{
@@ -424,7 +421,7 @@ bool CHLTVClientState::SVCMsg_ClassInfo( const ks::net::CSVCMsg_ClassInfo& msg )
 	return true;
 }
 
-void CHLTVClientState::PacketEnd( void )
+void CClientState::hltv_PacketEnd( void )
 {
 	// did we get a snapshot with this packet ?
 	if ( m_pNewClientFrame )
@@ -436,7 +433,7 @@ void CHLTVClientState::PacketEnd( void )
 	}
 }
 
-bool CHLTVClientState::HookClientStringTable( char const *tableName )
+bool CClientState::hltv_HookClientStringTable( char const *tableName )
 {
 	INetworkStringTable *table = GetStringTable( tableName );
 	if ( !table )
@@ -452,7 +449,7 @@ bool CHLTVClientState::HookClientStringTable( char const *tableName )
 	return false;
 }
 
-void CHLTVClientState::InstallStringTableCallback( char const *tableName )
+void CClientState::hltv_InstallStringTableCallback( char const *tableName )
 {
 	INetworkStringTable *table = GetStringTable( tableName );
 
@@ -467,9 +464,9 @@ void CHLTVClientState::InstallStringTableCallback( char const *tableName )
 	}
 }
 
-bool CHLTVClientState::SVCMsg_SetView( const ks::net::CSVCMsg_SetView& msg )
+bool CClientState::hltv_SVCMsg_SetView( const ks::net::CSVCMsg_SetView& msg )
 {
-	if ( !CBaseClientState::SVCMsg_SetViewBase( msg ) )
+	if ( !CClientState::SVCMsg_SetViewBase( msg ) )
 		return false;
 
 	CSVCMsg_SetView_t sendmsg;
@@ -478,7 +475,7 @@ bool CHLTVClientState::SVCMsg_SetView( const ks::net::CSVCMsg_SetView& msg )
 	return m_pHLTV->SendNetMsg( sendmsg );
 }
 
-bool CHLTVClientState::SVCMsg_VoiceInit( const ks::net::CSVCMsg_VoiceInit& msg )
+bool CClientState::hltv_SVCMsg_VoiceInit( const ks::net::CSVCMsg_VoiceInit& msg )
 {
 	CSVCMsg_VoiceInit_t sendmsg;
 	sendmsg.CopyFrom( msg );
@@ -486,7 +483,7 @@ bool CHLTVClientState::SVCMsg_VoiceInit( const ks::net::CSVCMsg_VoiceInit& msg )
 	return m_pHLTV->SendNetMsg( sendmsg ); // relay to server
 }
 
-bool CHLTVClientState::SVCMsg_VoiceData( const ks::net::CSVCMsg_VoiceData &msg )
+bool CClientState::hltv_SVCMsg_VoiceData( const ks::net::CSVCMsg_VoiceData &msg )
 {   									 
 	CSVCMsg_VoiceData_t sendmsg;
 	sendmsg.CopyFrom( msg );
@@ -494,7 +491,7 @@ bool CHLTVClientState::SVCMsg_VoiceData( const ks::net::CSVCMsg_VoiceData &msg )
 	return m_pHLTV->SendNetMsg( sendmsg ); // relay to server
 }
 
-bool CHLTVClientState::SVCMsg_EncryptedData( const ks::net::CSVCMsg_EncryptedData& msg )
+bool CClientState::hltv_SVCMsg_EncryptedData( const ks::net::CSVCMsg_EncryptedData& msg )
 {   									 
 	CSVCMsg_EncryptedData_t sendmsg;
 	sendmsg.CopyFrom( msg );
@@ -502,7 +499,7 @@ bool CHLTVClientState::SVCMsg_EncryptedData( const ks::net::CSVCMsg_EncryptedDat
 	return m_pHLTV->SendNetMsg( sendmsg ); // relay to server
 }
 
-bool CHLTVClientState::SVCMsg_Sounds(const ks::net::CSVCMsg_Sounds& msg)
+bool CClientState::hltv_SVCMsg_Sounds(const ks::net::CSVCMsg_Sounds& msg)
 {
 	CSVCMsg_Sounds_t sendmsg;
 	sendmsg.CopyFrom( msg );
@@ -510,7 +507,7 @@ bool CHLTVClientState::SVCMsg_Sounds(const ks::net::CSVCMsg_Sounds& msg)
 	return m_pHLTV->SendNetMsg( sendmsg ); // relay to server
 }
 
-bool CHLTVClientState::SVCMsg_Prefetch( const ks::net::CSVCMsg_Prefetch& msg )
+bool CClientState::hltv_SVCMsg_Prefetch( const ks::net::CSVCMsg_Prefetch& msg )
 {
 	CSVCMsg_Prefetch_t sendmsg;
 	sendmsg.CopyFrom( msg );
@@ -518,7 +515,7 @@ bool CHLTVClientState::SVCMsg_Prefetch( const ks::net::CSVCMsg_Prefetch& msg )
 	return m_pHLTV->SendNetMsg( sendmsg ); // relay to server
 }
 
-bool CHLTVClientState::SVCMsg_FixAngle( const ks::net::CSVCMsg_FixAngle& msg )
+bool CClientState::hltv_SVCMsg_FixAngle( const ks::net::CSVCMsg_FixAngle& msg )
 {
 	CSVCMsg_FixAngle_t sendmsg;
 	sendmsg.CopyFrom( msg );
@@ -526,7 +523,7 @@ bool CHLTVClientState::SVCMsg_FixAngle( const ks::net::CSVCMsg_FixAngle& msg )
 	return m_pHLTV->SendNetMsg( sendmsg ); // relay to server
 }
 
-bool CHLTVClientState::SVCMsg_CrosshairAngle( const ks::net::CSVCMsg_CrosshairAngle& msg )
+bool CClientState::hltv_SVCMsg_CrosshairAngle( const ks::net::CSVCMsg_CrosshairAngle& msg )
 {
 	CSVCMsg_CrosshairAngle_t sendmsg;
 	sendmsg.CopyFrom( msg );
@@ -534,7 +531,7 @@ bool CHLTVClientState::SVCMsg_CrosshairAngle( const ks::net::CSVCMsg_CrosshairAn
 	return m_pHLTV->SendNetMsg( sendmsg ); // relay to server
 }
 
-bool CHLTVClientState::SVCMsg_BSPDecal( const ks::net::CSVCMsg_BSPDecal& msg )
+bool CClientState::hltv_SVCMsg_BSPDecal( const ks::net::CSVCMsg_BSPDecal& msg )
 {
 	CSVCMsg_BSPDecal_t sendmsg;
 	sendmsg.CopyFrom( msg );
@@ -542,7 +539,7 @@ bool CHLTVClientState::SVCMsg_BSPDecal( const ks::net::CSVCMsg_BSPDecal& msg )
 	return m_pHLTV->SendNetMsg( sendmsg ); // relay to server
 }
 
-bool CHLTVClientState::SVCMsg_GameEvent( const ks::net::CSVCMsg_GameEvent& msg )
+bool CClientState::hltv_SVCMsg_GameEvent( const ks::net::CSVCMsg_GameEvent& msg )
 {
 	const char *pszName = msg.event_name->c_str();
 
@@ -583,9 +580,9 @@ bool CHLTVClientState::SVCMsg_GameEvent( const ks::net::CSVCMsg_GameEvent& msg )
 	return m_pHLTV->SendNetMsg( sendmsg ); // relay to server
 }
 
-bool CHLTVClientState::SVCMsg_GameEventList( const ks::net::CSVCMsg_GameEventList& msg )
+bool CClientState::hltv_SVCMsg_GameEventList( const ks::net::CSVCMsg_GameEventList& msg )
 {
-	if ( !CBaseClientState::SVCMsg_GameEventListBase( msg ) )
+	if ( !CClientState::SVCMsg_GameEventListBase( msg ) )
 		return false;
 
 	// cache off the eventids for hltv_status and hltv_title
@@ -607,7 +604,7 @@ bool CHLTVClientState::SVCMsg_GameEventList( const ks::net::CSVCMsg_GameEventLis
 	return m_pHLTV->SendNetMsg( sendmsg ); // relay to server
 }
 
-bool CHLTVClientState::SVCMsg_UserMessage( const ks::net::CSVCMsg_UserMessage& msg )
+bool CClientState::hltv_SVCMsg_UserMessage( const ks::net::CSVCMsg_UserMessage& msg )
 {
 	CSVCMsg_UserMessage_t sendmsg;
 	sendmsg.CopyFrom( msg );
@@ -615,7 +612,7 @@ bool CHLTVClientState::SVCMsg_UserMessage( const ks::net::CSVCMsg_UserMessage& m
 	return m_pHLTV->SendNetMsg( sendmsg ); // relay to server
 }
 
-bool CHLTVClientState::SVCMsg_EntityMsg( const ks::net::CSVCMsg_EntityMsg& msg )
+bool CClientState::hltv_SVCMsg_EntityMsg( const ks::net::CSVCMsg_EntityMsg& msg )
 {
 	CSVCMsg_EntityMsg_t sendmsg;
 	sendmsg.CopyFrom( msg );
@@ -623,7 +620,7 @@ bool CHLTVClientState::SVCMsg_EntityMsg( const ks::net::CSVCMsg_EntityMsg& msg )
 	return m_pHLTV->SendNetMsg( sendmsg ); // relay to server
 }
 
-bool CHLTVClientState::SVCMsg_Menu( const ks::net::CSVCMsg_Menu& msg )
+bool CClientState::hltv_SVCMsg_Menu( const ks::net::CSVCMsg_Menu& msg )
 {
 	CSVCMsg_Menu_t sendmsg;
 	sendmsg.CopyFrom( msg );
@@ -631,7 +628,7 @@ bool CHLTVClientState::SVCMsg_Menu( const ks::net::CSVCMsg_Menu& msg )
 	return m_pHLTV->SendNetMsg( sendmsg ); // relay to server
 }
 
-bool CHLTVClientState::SVCMsg_PacketEntities( const ks::net::CSVCMsg_PacketEntities &msg )
+bool CClientState::hltv_SVCMsg_PacketEntities( const ks::net::CSVCMsg_PacketEntities &msg )
 {
 	CClientFrame *oldFrame = nullptr;
 
@@ -704,10 +701,10 @@ bool CHLTVClientState::SVCMsg_PacketEntities( const ks::net::CSVCMsg_PacketEntit
 	// adjust reference count to be 1
 	pSnapshot->ReleaseReference();
 
-	return CBaseClientState::SVCMsg_PacketEntitiesBase( msg );
+	return CClientState::SVCMsg_PacketEntitiesBase( msg );
 }
 
-bool CHLTVClientState::SVCMsg_TempEntities( const ks::net::CSVCMsg_TempEntities &msg )
+bool CClientState::hltv_SVCMsg_TempEntities( const ks::net::CSVCMsg_TempEntities &msg )
 {
 	CSVCMsg_TempEntities_t copy;
 	copy.CopyFrom( msg );
@@ -715,7 +712,7 @@ bool CHLTVClientState::SVCMsg_TempEntities( const ks::net::CSVCMsg_TempEntities 
 	return m_pHLTV->SendNetMsg( copy ); // relay to server
 }
 
-bool CHLTVClientState::SVCMsg_PaintmapData( const ks::net::CSVCMsg_PaintmapData& msg )
+bool CClientState::hltv_SVCMsg_PaintmapData( const ks::net::CSVCMsg_PaintmapData& msg )
 {
 	CSVCMsg_PaintmapData_t sendmsg;
 	sendmsg.CopyFrom( msg );
@@ -724,7 +721,7 @@ bool CHLTVClientState::SVCMsg_PaintmapData( const ks::net::CSVCMsg_PaintmapData&
 }
 
 
-void CHLTVClientState::ReadEnterPVS( CEntityReadInfo &u )
+void CClientState::ReadEnterPVS( CEntityReadInfo &u )
 {
 	int iClass = u.m_pBuf->ReadUBitLong( m_nServerClassBits );
 
@@ -736,7 +733,7 @@ void CHLTVClientState::ReadEnterPVS( CEntityReadInfo &u )
 		u.NextOldEntity();
 }
 
-void CHLTVClientState::ReadLeavePVS( CEntityReadInfo &u )
+void CClientState::ReadLeavePVS( CEntityReadInfo &u )
 {
 	// do nothing, this entity was removed
 	contract_assert( !u.m_pTo->transmit_entity[u.m_nOldEntity] );
@@ -756,7 +753,7 @@ void CHLTVClientState::ReadLeavePVS( CEntityReadInfo &u )
 
 }
 
-void CHLTVClientState::ReadDeltaEnt( CEntityReadInfo &u )
+void CClientState::ReadDeltaEnt( CEntityReadInfo &u )
 {
 	const int i = u.m_nNewEntity;
 	CFrameSnapshot *pFromSnapshot =	u.m_pFrom->GetSnapshot();
@@ -805,29 +802,31 @@ void CHLTVClientState::ReadDeltaEnt( CEntityReadInfo &u )
 	u.NextOldEntity();
 }
 
-void CHLTVClientState::ReadPreserveEnt( CEntityReadInfo &u )
+void CClientState::ReadPreserveEnt( CEntityReadInfo &u )
 {
-	// copy one of the old entities over to the new packet unchanged
-	if ( u.m_nNewEntity < 0 || u.m_nNewEntity >= MAX_EDICTS )
-	{
-		Host_Error ("CL_ReadPreserveEnt: u.m_nNewEntity == MAX_EDICTS");
-	}
-
 	HLTV_CopyExitingEnt( u );
 	
 	u.NextOldEntity();
 }
 
-void CHLTVClientState::ReadDeletions( CEntityReadInfo &u )
+void CClientState::hltv_ReadDeletions( CEntityReadInfo &u )
 {
 	int nBase = -1;
 	int nCount = u.m_pBuf->ReadUBitVar();
 	for ( int i = 0; i < nCount; ++i )
 	{
-		int nDelta = u.m_pBuf->ReadUBitVar();
-		int nSlot = nBase + nDelta;
-
-		contract_assert( !u.m_pTo->transmit_entity[nSlot] );
+		const unsigned int nDelta = u.m_pBuf->ReadUBitVar();
+		if ( u.m_pBuf->IsOverflowed() || nDelta < 1 || nDelta > unsigned( MAX_EDICTS ) )
+		{
+			Host_Error( "ReadDeletions: bad slot delta %u\n", nDelta );
+			return;
+		}
+		const int nSlot = nBase + int( nDelta );
+		if ( nSlot >= MAX_EDICTS || nSlot >= u.m_pTo->GetSnapshot()->m_nNumEntities || u.m_pTo->transmit_entity[nSlot] )
+		{
+			Host_Error( "ReadDeletions: bad slot %d\n", nSlot );
+			return;
+		}
 
 		CFrameSnapshot *pSnapshot = u.m_pTo->GetSnapshot();
 		CFrameSnapshotEntry *pEntry = &pSnapshot->m_pEntities[nSlot];
@@ -883,6 +882,16 @@ static inline void CL_ParseDeltaHeader( CEntityReadInfo &u )
 	u.m_UpdateFlags = FHDR_ZERO;
 
 	u.m_nNewEntity = u.m_nHeaderBase + 1 + u.m_pBuf->ReadUBitVar();
+	if ( u.m_nNewEntity < 0 || u.m_nNewEntity >= MAX_EDICTS )
+	{
+		Host_Error( "CL_ParseDeltaHeader: bad entity index %d\n", u.m_nNewEntity );
+		// Host_Error can return: stop reading headers and fail the overflow check at the end.
+		u.m_pBuf->SetOverflowFlag();
+		u.m_nHeaderCount = 0;
+		u.m_bIsEntity = false;
+		u.m_nNewEntity = ENTITY_SENTINEL;
+		return;
+	}
 
 
 	u.m_nHeaderBase = u.m_nNewEntity;
@@ -910,7 +919,7 @@ static inline void CL_ParseDeltaHeader( CEntityReadInfo &u )
 }
 
 
-void CHLTVClientState::ReadPacketEntities( CEntityReadInfo &u )
+void CClientState::hltv_ReadPacketEntities( CEntityReadInfo &u )
 {
 	// Loop until there are no more entities to read
 
@@ -958,7 +967,7 @@ void CHLTVClientState::ReadPacketEntities( CEntityReadInfo &u )
 	// Now process explicit deletes 
 	if ( u.m_bAsDelta && u.m_UpdateType == Finished )
 	{
-		ReadDeletions( u );
+		hltv_ReadDeletions( u );
 	}
 
 	// Something didn't parse...
@@ -977,7 +986,7 @@ void CHLTVClientState::ReadPacketEntities( CEntityReadInfo &u )
 	} 
 }
 
-int CHLTVClientState::GetConnectionRetryNumber() const
+int CClientState::hltv_GetConnectionRetryNumber() const
 {
 	if ( tv_autoretry.GetBool() )
 	{
@@ -985,12 +994,12 @@ int CHLTVClientState::GetConnectionRetryNumber() const
 		return CL_CONNECTION_RETRIES * 4;
 	}
 
-	return CBaseClientState::GetConnectionRetryNumberBase();
+	return CClientState::GetConnectionRetryNumberBase();
 }
 
-void CHLTVClientState::ConnectionCrashed(const char *reason)
+void CClientState::hltv_ConnectionCrashed(const char *reason)
 {
-	CBaseClientState::ConnectionCrashedBase( reason );
+	CClientState::ConnectionCrashedBase( reason );
 
 	if ( tv_autoretry.GetBool() && m_Remote.Count() > 0 )
 	{
@@ -998,9 +1007,9 @@ void CHLTVClientState::ConnectionCrashed(const char *reason)
 	}
 }
 
-void CHLTVClientState::ConnectionClosing( const char *reason )
+void CClientState::hltv_ConnectionClosing( const char *reason )
 {
-	CBaseClientState::ConnectionClosingBase( reason );
+	CClientState::ConnectionClosingBase( reason );
 
 	if ( tv_autoretry.GetBool() && m_Remote.Count() > 0 )
 	{
@@ -1008,9 +1017,9 @@ void CHLTVClientState::ConnectionClosing( const char *reason )
 	}
 }
 
-void CHLTVClientState::Disconnect( bool bShowMainMenu /* = true */ )
+void CClientState::hltv_Disconnect( bool bShowMainMenu /* = true */ )
 {
-	CBaseClientState::DisconnectBase( bShowMainMenu );
+	CClientState::DisconnectBase( bShowMainMenu );
 
 	// Update hibernation state on the main server which controls hibernation and shutdown criteria
 	sv.UpdateHibernationState();
@@ -1023,9 +1032,9 @@ void CHLTVClientState::Disconnect( bool bShowMainMenu /* = true */ )
 	}
 }
 
-void CHLTVClientState::RunFrame()
+void CClientState::hltv_RunFrame()
 {
-	CBaseClientState::RunFrameBase();
+	CClientState::RunFrameBase();
 
 	if ( m_NetChannel && m_NetChannel->IsTimedOut() && IsConnected() )
 	{
@@ -1037,7 +1046,7 @@ void CHLTVClientState::RunFrame()
 	UpdateStats();
 }
 
-void CHLTVClientState::SetLocalInfoConvarsForUpstreamConnection( ks::net::CMsg_CVars &cvars, bool bMaxSlots )
+void CClientState::SetLocalInfoConvarsForUpstreamConnection( ks::net::CMsg_CVars &cvars, bool bMaxSlots )
 {
 	int proxies, slots, clients;
 
@@ -1084,7 +1093,7 @@ void CHLTVClientState::SetLocalInfoConvarsForUpstreamConnection( ks::net::CMsg_C
 	NetMsgSetCVarUsingDictionary( &cvars.cvars.emplace_back(), "hltv_addr", va( "%s:%u", netAdrHltvRelay.ToString( true ), m_pHLTV->GetUDPPort() ) );
 }
 
-void CHLTVClientState::UpdateStats()
+void CClientState::UpdateStats()
 {
 	if ( m_nSignonState < SIGNONSTATE_FULL )
 	{

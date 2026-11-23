@@ -7,7 +7,6 @@ export module ks.vstdlib.ikeyvaluessystem;
 import std;
 import ks.core.wchartypes;
 import ks.platform;
-import ks.simd;
 import ks.tier1.fixed_pool;
 import ks.tier1.memstack;
 

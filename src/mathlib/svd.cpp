@@ -4,7 +4,6 @@ import std;
 import ks.core.dbg;
 import ks.math.svd;
 import ks.platform;
-import ks.simd;
 
 namespace SVD
 {

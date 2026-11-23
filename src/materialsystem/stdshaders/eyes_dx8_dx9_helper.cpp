@@ -3,7 +3,6 @@
 
 import ks.math.vmatrix;
 import ks.platform;
-import ks.simd;
 #include "BaseVSShader.h"
 import std;
 #include "eyes_dx8_dx9_helper.h"

@@ -6,7 +6,6 @@ import ks.math.anorms;
 import ks.math.compressed_vector;
 import ks.math.vector;
 import ks.platform;
-import ks.simd;
 
 Vector g_anorms[NUMVERTEXNORMALS] =
 {

@@ -2,8 +2,6 @@
 // Copyright (c) 1996-2010 Valve Corporation
 
 module;
-#include <stdlib.h>
-#include <math.h>
 #include "declare_class.h"
 #include "eiface.h"
 #include "networkvar.h"
@@ -12,9 +10,6 @@ module;
 #include "studio.h"
 #include "vphysics_interface.h"
 #include "baseentity.h"
-#include "entity_dispatch.h"
-#include "entity_dispatch_list.h"
-#include "entity_kinds_dump.h"
 #include "reflect_datamap.h"
 #include "util.h"
 #include "server_class.h"
@@ -32,24 +27,42 @@ module;
 module ks.server;
 
 import std;
+import std.compat;
 import ks.math.compressed_vector;
 import ks.math.vector;
 import ks.platform;
-import ks.simd;
 import ks.tier1.interfaces;
 import ks.tier1.reflect_wirevar;
-import :fish;
-import :vscript;
-import :sharedvar;
-import :baseentity;
+import :shared_defs;
+import :game_system;
+import :entity_handle;
+import :entity_io;
+import :physics;
+import :animating;
+import :flex;
+import :combat_character;
+import :breakable;
+import :brush;
+import :env;
+import :effects;
+import :tempent;
+import :logic;
 import :player;
-import :entity_dispatch;
-import :entity_kind;
-import :nav_4;
-import :entity_2;
+import :gamerules;
+import :nav;
+import :vscript_glue;
+import :weapon_info;
+import :entity_list;
+import :props;
+import :triggers;
+import :entity;
+import :sharedvar;
+import :sound;
+import :reflect_fields;
+import :phys_objects;
 import ks.game.shareddefs;
 import :cstrike15.bot.bot;
-import :entityutil;
+import :functors;
 import ks.game.gamemovement;
 import ks.game.mapentities_shared;
 import ks.math.vplane;
@@ -71,6 +84,9 @@ import ks.core.platform;
 import ks.core.wchartypes;
 import ks.game.func_dust_shared;
 import ks.core.vprof;
+import :func_ents;
+import :entity_kinds;
+import :tempent_kinds;
 
 class CBaseEntity;
 struct inputdata_t;
@@ -88,37 +104,6 @@ enum areaportal_state
 	AREAPORTAL_OPEN = 1,
 };
 
-class CAreaPortal : public CFuncAreaPortalBase
-{
-	[[= ks::reflect::KeyFrom<"m_portalNumber", ks::reflect::Key{ .name = "portalnumber" } >{} ]]
-	static constexpr bool ks_class = true;
-
-public:
-	DECLARE_CLASS( CAreaPortal, CFuncAreaPortalBase );
-
-					CAreaPortal();
-
-	void	Spawn_Impl( void );
-	void	Precache_Impl( void );
-	void	Use_Impl( CBaseEntity *pActivator, CBaseEntity *pCaller, USE_TYPE useType, float value );
-	using BaseClass::KeyValue_Impl;
-	bool	KeyValue_Impl( const char *szKeyName, const char *szValue );
-	int		UpdateTransmitState_Impl();
-
-	// Input handlers
-	[[= ks::reflect::Input{ .name = "Open", .type = FIELD_VOID } ]] [[= ks::reflect::Input{ .name = "TurnOff", .type = FIELD_VOID } ]] void InputOpen( inputdata_t &inputdata );
-	[[= ks::reflect::Input{ .name = "Close", .type = FIELD_VOID } ]] [[= ks::reflect::Input{ .name = "TurnOn", .type = FIELD_VOID } ]] void InputClose( inputdata_t &inputdata );
-	[[= ks::reflect::Input{ .name = "Toggle", .type = FIELD_VOID } ]] void InputToggle( inputdata_t &inputdata );
-
-	virtual bool	UpdateVisibility( const std::vector< Vector > &vecOrigins, float fovDistanceAdjustFactor, bool &bIsOpenOnClient );
-
-	DECLARE_DATADESC();
-
-private:
-	bool	UpdateState( void );
-
-	int		m_state;
-};
 
 LINK_ENTITY_TO_CLASS( func_areaportal, CAreaPortal );
 
@@ -170,12 +155,12 @@ void CAreaPortal::InputToggle( inputdata_t &inputdata )
 	UpdateState();
 }
 
-bool CAreaPortal::UpdateVisibility( const std::vector< Vector > &vecOrigins, float fovDistanceAdjustFactor, bool &bIsOpenOnClient )
+bool CAreaPortal::UpdateVisibility_Impl( const std::vector< Vector > &vecOrigins, float fovDistanceAdjustFactor, bool &bIsOpenOnClient )
 {
 	if ( m_state )
 	{
 		// We're not closed, so give the base class a chance to close it.
-		return BaseClass::UpdateVisibility( vecOrigins, fovDistanceAdjustFactor, bIsOpenOnClient );
+		return BaseClass::UpdateVisibility_Impl( vecOrigins, fovDistanceAdjustFactor, bIsOpenOnClient );
 	}
 	else
 	{
@@ -257,7 +242,7 @@ CFuncAreaPortalBase::~CFuncAreaPortalBase()
 	ks::erase_first( g_AreaPortals, this );
 }
 
-bool CFuncAreaPortalBase::UpdateVisibility( const std::vector< Vector > &vecOrigins, float fovDistanceAdjustFactor, bool &bIsOpenOnClient )
+bool CFuncAreaPortalBase::UpdateVisibility_Impl( const std::vector< Vector > &vecOrigins, float fovDistanceAdjustFactor, bool &bIsOpenOnClient )
 {
 	// NOTE: We leave bIsOpenOnClient alone on purpose here. See the header for a description of why.
 	
@@ -352,11 +337,11 @@ bool CFuncAreaPortalWindow::IsWindowOpen( const std::vector< Vector > &vecOrigin
 	return ( flClosestDistance <= (m_flFadeDist + FADE_DIST_BUFFER) );
 }
 
-bool CFuncAreaPortalWindow::UpdateVisibility( const std::vector< Vector > &vecOrigins, float fovDistanceAdjustFactor, bool &bIsOpenOnClient )
+bool CFuncAreaPortalWindow::UpdateVisibility_Impl( const std::vector< Vector > &vecOrigins, float fovDistanceAdjustFactor, bool &bIsOpenOnClient )
 {
 	if ( IsWindowOpen( vecOrigins, fovDistanceAdjustFactor ) )
 	{
-		return BaseClass::UpdateVisibility( vecOrigins, fovDistanceAdjustFactor, bIsOpenOnClient );
+		return BaseClass::UpdateVisibility_Impl( vecOrigins, fovDistanceAdjustFactor, bIsOpenOnClient );
 	}
 	else
 	{
@@ -1375,13 +1360,13 @@ int CBreakable::DrawDebugTextOverlays_Impl(void)
 // Purpose: Keep track of physgun influence
 //-----------------------------------------------------------------------------
 
-void CBreakable::OnPhysGunPickup( CBasePlayer *pPhysGunUser, PhysGunPickup_t reason )
+void CBreakable::OnPhysGunPickup_Impl( CBasePlayer *pPhysGunUser, PhysGunPickup_t reason )
 {
 	m_hPhysicsAttacker = pPhysGunUser;
 	m_flLastPhysicsInfluenceTime = gpGlobals->curtime;
 }
 
-void CBreakable::OnPhysGunDrop( CBasePlayer *pPhysGunUser, PhysGunDrop_t reason )
+void CBreakable::OnPhysGunDrop_Impl( CBasePlayer *pPhysGunUser, PhysGunDrop_t reason )
 {
 	m_hPhysicsAttacker = pPhysGunUser;
 	m_flLastPhysicsInfluenceTime = gpGlobals->curtime;
@@ -1403,22 +1388,6 @@ CBasePlayer *CBreakable::HasPhysicsAttacker_Impl( float dt )
 //-----------------------------------------------------------------------------
 // Purpose: 
 //-----------------------------------------------------------------------------
-class CPushable : public CBreakable
-{
-public:
-	DECLARE_CLASS( CPushable, CBreakable );
-
-	void	Spawn_Impl ( void );
-	bool	CreateVPhysics_Impl( void );
-	void	Use_Impl( CBaseEntity *pActivator, CBaseEntity *pCaller, USE_TYPE useType, float value );
-
-	int	ObjectCaps_Impl( void ) { return BaseClass::ObjectCaps_Impl() | FCAP_ONOFF_USE; }
-
-	// breakables use an overridden takedamage
-	int OnTakeDamage_Impl( const CTakeDamageInfo &info );
-	void VPhysicsCollision_Impl( int index, gamevcollisionevent_t *pEvent );
-	unsigned int PhysicsSolidMaskForEntity_Impl( void ) const { return MASK_PLAYERSOLID; }
-};
 
 LINK_ENTITY_TO_CLASS( func_pushable, CPushable );
 
@@ -2691,80 +2660,9 @@ using namespace ::ks::reflect;
 
 // Purpose: Volumetric dust motes.
 
-static constexpr auto DUST_LIFETIME_NETWORK_BITS = 4;
 
-class CFunc_Dust : public CBaseEntity
-{
-	[[= ks::reflect::NetTable{ .name = "DT_Func_Dust", .base = false } ]]
-	[[= ks::reflect::From<"m_nModelIndex", ks::reflect::Net{ .enc = ks::reflect::WireEnc::ModelIndex } >{} ]]
-	[[= ks::reflect::FromTable<"m_Collision", &REFERENCE_SEND_TABLE( DT_CollisionProperty )>{} ]]
-	static constexpr bool ks_class = true;
 
-public:
-	DECLARE_CLASS( CFunc_Dust, CBaseEntity );
-	DECLARE_SERVERCLASS();
-	DECLARE_DATADESC();
 
-					CFunc_Dust();
-	virtual 		~CFunc_Dust();
-
-// CBaseEntity overrides.
-public:
-
-	void	Spawn_Impl();
-	void	Activate_Impl();
-	void	Precache_Impl();
-	using BaseClass::KeyValue_Impl;
-	bool	KeyValue_Impl( const char *szKeyName, const char *szValue );
-
-// Input handles.
-public:
-	
-	[[= ks::reflect::Input{ .name = "TurnOn", .type = FIELD_VOID } ]] void InputTurnOn( inputdata_t &inputdata );
-	[[= ks::reflect::Input{ .name = "TurnOff", .type = FIELD_VOID } ]] void InputTurnOff( inputdata_t &inputdata );
-
-// FGD properties.
-public:
-
-	CNetworkVar( color32, m_Color, [[= ks::reflect::Net{ .bits = 32, .flags = SPROP_UNSIGNED } ]]
-	                              [[= ks::reflect::Proxy<SendProxy_Color32ToInt32, ks::reflect::WireSide::Send>{} ]] [[= ks::reflect::Key{ .name = "Color" } ]] );
-	CNetworkVar( int, m_SpawnRate, [[= ks::reflect::Net{ .bits = 12, .flags = SPROP_UNSIGNED } ]] [[= ks::reflect::Key{ .name = "SpawnRate" } ]] );
-	
-	CNetworkVar( float, m_flSizeMin, [[= ks::reflect::Net{ .flags = SPROP_NOSCALE } ]] [[= ks::reflect::Key{ .name = "SizeMin" } ]] );
-	CNetworkVar( float, m_flSizeMax, [[= ks::reflect::Net{ .flags = SPROP_NOSCALE } ]] [[= ks::reflect::Key{ .name = "SizeMax" } ]] );
-
-	CNetworkVar( int, m_SpeedMax, [[= ks::reflect::Net{ .bits = 12, .flags = SPROP_UNSIGNED } ]] [[= ks::reflect::Key{ .name = "SpeedMax" } ]] );
-
-	CNetworkVar( int, m_LifetimeMin, [[= ks::reflect::Net{ .bits = DUST_LIFETIME_NETWORK_BITS, .flags = SPROP_UNSIGNED } ]] [[= ks::reflect::Key{ .name = "LifetimeMin" } ]] );
-	CNetworkVar( int, m_LifetimeMax, [[= ks::reflect::Net{ .bits = DUST_LIFETIME_NETWORK_BITS, .flags = SPROP_UNSIGNED } ]] [[= ks::reflect::Key{ .name = "LifetimeMax" } ]] );
-
-	CNetworkVar( int, m_DistMax, [[= ks::reflect::Net{ .bits = 16, .flags = SPROP_UNSIGNED } ]] [[= ks::reflect::Key{ .name = "DistMax" } ]] );
-
-	CNetworkVar( float, m_FallSpeed, [[= ks::reflect::Net{ .flags = SPROP_NOSCALE } ]] [[= ks::reflect::Key{ .name = "FallSpeed" } ]] );
-
-	CNetworkVar( bool, m_bAffectedByWind, [[= ks::reflect::Net{} ]] [[= ks::reflect::Key{ .name = "AffectedByWind" } ]] );
-
-public:
-
-	CNetworkVar( int, m_DustFlags, [[= ks::reflect::Net{ .bits = DUST_NUMFLAGS, .flags = SPROP_UNSIGNED } ]] );	// Combination of DUSTFLAGS_
-
-private:	
-	int			m_iAlpha;
-
-};
-
-class CFunc_DustMotes : public CFunc_Dust
-{
-	DECLARE_CLASS( CFunc_DustMotes, CFunc_Dust );
-public:
-					CFunc_DustMotes();
-};
-
-class CFunc_DustCloud : public CFunc_Dust
-{
-	DECLARE_CLASS( CFunc_DustCloud, CFunc_Dust );
-public:
-};
 
 // Changing this will break demos. Peeling it out to clamp post creation to fix some shipped maps that specify out of range lifetimes. 
 IMPLEMENT_REFLECT_SERVERCLASS( CFunc_Dust, DT_Func_Dust )
@@ -2880,27 +2778,10 @@ void CFunc_Dust::InputTurnOff( inputdata_t &inputdata )
 // Dust
 //
 
-class CTEDust : public CTEParticleSystem
-{
-	[[= ks::reflect::NetTable{ .name = "DT_TEDust" } ]]
-	static constexpr bool ks_class = true;
-
-public:
-	DECLARE_CLASS( CTEDust, CTEParticleSystem );
-	DECLARE_SERVERCLASS();
-
-					CTEDust( const char *name );
-	virtual			~CTEDust( void );
-
-	virtual void	Test( const Vector& current_origin, const QAngle& current_angles ) { };
-	
-	CNetworkVar( float, m_flSize, [[= ks::reflect::Net{ .bits = -1, .flags = SPROP_COORD } ]] );
-	CNetworkVar( float, m_flSpeed, [[= ks::reflect::Net{ .bits = -1, .flags = SPROP_COORD } ]] );
-	CNetworkVector( m_vecDirection, [[= ks::reflect::Net{ .bits = 4, .low = -1.0f, .high = 1.0f, .enc = ks::reflect::WireEnc::Vector } ]] );
-};
 
 CTEDust::CTEDust( const char *name ) : BaseClass( name )
 {
+	m_kind = TempEntKinds::kind_of< CTEDust >;
 	m_flSize = 1.0f;
 	m_flSpeed = 1.0f;
 	m_vecDirection.Init();
@@ -2913,6 +2794,7 @@ CTEDust::~CTEDust( void )
 IMPLEMENT_REFLECT_SERVERCLASS( CTEDust, DT_TEDust )
 
 static CTEDust g_TEDust( "Dust" );
+
 
 //-----------------------------------------------------------------------------
 // Purpose: 
@@ -2933,22 +2815,6 @@ void TE_Dust( IRecipientFilter& filter, float delay,
 	g_TEDust.Create( filter, delay );
 }
 
-class CEnvDustPuff : public CPointEntity
-{
-	DECLARE_CLASS( CEnvDustPuff, CPointEntity );
-
-public:
-	
-	DECLARE_DATADESC();
-
-protected:
-
-	// Input handlers
-	[[= ks::reflect::Input{ .name = "SpawnDust", .type = FIELD_VOID } ]] void InputSpawnDust( inputdata_t &inputdata );
-
-	[[= ks::reflect::Key{ .name = "scale" } ]] float		m_flScale;
-	[[= ks::reflect::Key{ .name = "color" } ]] color32		m_rgbaColor;
-};
 
 LINK_ENTITY_TO_CLASS( env_dustpuff, CEnvDustPuff );
 
@@ -2973,80 +2839,6 @@ struct inputdata_t;
 
 using namespace ::ks::reflect;
 
-class CFuncInstanceIoProxy : public CBaseEntity
-{
-public:
-	DECLARE_CLASS( CFuncInstanceIoProxy, CBaseEntity );
-
-	// Input handlers
-	[[= ks::reflect::Input{ .name = "OnProxyRelay1", .type = FIELD_STRING } ]] void InputProxyRelay1( inputdata_t &inputdata );
-	[[= ks::reflect::Input{ .name = "OnProxyRelay2", .type = FIELD_STRING } ]] void InputProxyRelay2( inputdata_t &inputdata );
-	[[= ks::reflect::Input{ .name = "OnProxyRelay3", .type = FIELD_STRING } ]] void InputProxyRelay3( inputdata_t &inputdata );
-	[[= ks::reflect::Input{ .name = "OnProxyRelay4", .type = FIELD_STRING } ]] void InputProxyRelay4( inputdata_t &inputdata );
-	[[= ks::reflect::Input{ .name = "OnProxyRelay5", .type = FIELD_STRING } ]] void InputProxyRelay5( inputdata_t &inputdata );
-	[[= ks::reflect::Input{ .name = "OnProxyRelay6", .type = FIELD_STRING } ]] void InputProxyRelay6( inputdata_t &inputdata );
-	[[= ks::reflect::Input{ .name = "OnProxyRelay7", .type = FIELD_STRING } ]] void InputProxyRelay7( inputdata_t &inputdata );
-	[[= ks::reflect::Input{ .name = "OnProxyRelay8", .type = FIELD_STRING } ]] void InputProxyRelay8( inputdata_t &inputdata );
-	[[= ks::reflect::Input{ .name = "OnProxyRelay9", .type = FIELD_STRING } ]] void InputProxyRelay9( inputdata_t &inputdata );
-	[[= ks::reflect::Input{ .name = "OnProxyRelay10", .type = FIELD_STRING } ]] void InputProxyRelay10( inputdata_t &inputdata );
-	[[= ks::reflect::Input{ .name = "OnProxyRelay11", .type = FIELD_STRING } ]] void InputProxyRelay11( inputdata_t &inputdata );
-	[[= ks::reflect::Input{ .name = "OnProxyRelay12", .type = FIELD_STRING } ]] void InputProxyRelay12( inputdata_t &inputdata );
-	[[= ks::reflect::Input{ .name = "OnProxyRelay13", .type = FIELD_STRING } ]] void InputProxyRelay13( inputdata_t &inputdata );
-	[[= ks::reflect::Input{ .name = "OnProxyRelay14", .type = FIELD_STRING } ]] void InputProxyRelay14( inputdata_t &inputdata );
-	[[= ks::reflect::Input{ .name = "OnProxyRelay15", .type = FIELD_STRING } ]] void InputProxyRelay15( inputdata_t &inputdata );
-	[[= ks::reflect::Input{ .name = "OnProxyRelay16", .type = FIELD_STRING } ]] void InputProxyRelay16( inputdata_t &inputdata );
-	[[= ks::reflect::Input{ .name = "OnProxyRelay17", .type = FIELD_STRING } ]] void InputProxyRelay17( inputdata_t &inputdata );
-	[[= ks::reflect::Input{ .name = "OnProxyRelay18", .type = FIELD_STRING } ]] void InputProxyRelay18( inputdata_t &inputdata );
-	[[= ks::reflect::Input{ .name = "OnProxyRelay19", .type = FIELD_STRING } ]] void InputProxyRelay19( inputdata_t &inputdata );
-	[[= ks::reflect::Input{ .name = "OnProxyRelay20", .type = FIELD_STRING } ]] void InputProxyRelay20( inputdata_t &inputdata );
-	[[= ks::reflect::Input{ .name = "OnProxyRelay21", .type = FIELD_STRING } ]] void InputProxyRelay21( inputdata_t &inputdata );
-	[[= ks::reflect::Input{ .name = "OnProxyRelay22", .type = FIELD_STRING } ]] void InputProxyRelay22( inputdata_t &inputdata );
-	[[= ks::reflect::Input{ .name = "OnProxyRelay23", .type = FIELD_STRING } ]] void InputProxyRelay23( inputdata_t &inputdata );
-	[[= ks::reflect::Input{ .name = "OnProxyRelay24", .type = FIELD_STRING } ]] void InputProxyRelay24( inputdata_t &inputdata );
-	[[= ks::reflect::Input{ .name = "OnProxyRelay25", .type = FIELD_STRING } ]] void InputProxyRelay25( inputdata_t &inputdata );
-	[[= ks::reflect::Input{ .name = "OnProxyRelay26", .type = FIELD_STRING } ]] void InputProxyRelay26( inputdata_t &inputdata );
-	[[= ks::reflect::Input{ .name = "OnProxyRelay27", .type = FIELD_STRING } ]] void InputProxyRelay27( inputdata_t &inputdata );
-	[[= ks::reflect::Input{ .name = "OnProxyRelay28", .type = FIELD_STRING } ]] void InputProxyRelay28( inputdata_t &inputdata );
-	[[= ks::reflect::Input{ .name = "OnProxyRelay29", .type = FIELD_STRING } ]] void InputProxyRelay29( inputdata_t &inputdata );
-	[[= ks::reflect::Input{ .name = "OnProxyRelay30", .type = FIELD_STRING } ]] void InputProxyRelay30( inputdata_t &inputdata );
-;
-
-	DECLARE_DATADESC();
-
-private:
-
-	[[= ks::reflect::Key{ .name = "OnProxyRelay1" } ]] COutputEvent m_OnProxyRelay1;
-	[[= ks::reflect::Key{ .name = "OnProxyRelay2" } ]] COutputEvent m_OnProxyRelay2;
-	[[= ks::reflect::Key{ .name = "OnProxyRelay3" } ]] COutputEvent m_OnProxyRelay3;
-	[[= ks::reflect::Key{ .name = "OnProxyRelay4" } ]] COutputEvent m_OnProxyRelay4;
-	[[= ks::reflect::Key{ .name = "OnProxyRelay5" } ]] COutputEvent m_OnProxyRelay5;
-	[[= ks::reflect::Key{ .name = "OnProxyRelay6" } ]] COutputEvent m_OnProxyRelay6;
-	[[= ks::reflect::Key{ .name = "OnProxyRelay7" } ]] COutputEvent m_OnProxyRelay7;
-	[[= ks::reflect::Key{ .name = "OnProxyRelay8" } ]] COutputEvent m_OnProxyRelay8;
-	[[= ks::reflect::Key{ .name = "OnProxyRelay9" } ]] COutputEvent m_OnProxyRelay9;
-	[[= ks::reflect::Key{ .name = "OnProxyRelay10" } ]] COutputEvent m_OnProxyRelay10;
-	[[= ks::reflect::Key{ .name = "OnProxyRelay11" } ]] COutputEvent m_OnProxyRelay11;
-	[[= ks::reflect::Key{ .name = "OnProxyRelay12" } ]] COutputEvent m_OnProxyRelay12;
-	[[= ks::reflect::Key{ .name = "OnProxyRelay13" } ]] COutputEvent m_OnProxyRelay13;
-	[[= ks::reflect::Key{ .name = "OnProxyRelay14" } ]] COutputEvent m_OnProxyRelay14;
-	[[= ks::reflect::Key{ .name = "OnProxyRelay15" } ]] COutputEvent m_OnProxyRelay15;
-	[[= ks::reflect::Key{ .name = "OnProxyRelay16" } ]] COutputEvent m_OnProxyRelay16;
-	[[= ks::reflect::Key{ .name = "OnProxyRelay17" } ]] COutputEvent m_OnProxyRelay17;
-	[[= ks::reflect::Key{ .name = "OnProxyRelay18" } ]] COutputEvent m_OnProxyRelay18;
-	[[= ks::reflect::Key{ .name = "OnProxyRelay19" } ]] COutputEvent m_OnProxyRelay19;
-	[[= ks::reflect::Key{ .name = "OnProxyRelay20" } ]] COutputEvent m_OnProxyRelay20;
-	[[= ks::reflect::Key{ .name = "OnProxyRelay21" } ]] COutputEvent m_OnProxyRelay21;
-	[[= ks::reflect::Key{ .name = "OnProxyRelay22" } ]] COutputEvent m_OnProxyRelay22;
-	[[= ks::reflect::Key{ .name = "OnProxyRelay23" } ]] COutputEvent m_OnProxyRelay23;
-	[[= ks::reflect::Key{ .name = "OnProxyRelay24" } ]] COutputEvent m_OnProxyRelay24;
-	[[= ks::reflect::Key{ .name = "OnProxyRelay25" } ]] COutputEvent m_OnProxyRelay25;
-	[[= ks::reflect::Key{ .name = "OnProxyRelay26" } ]] COutputEvent m_OnProxyRelay26;
-	[[= ks::reflect::Key{ .name = "OnProxyRelay27" } ]] COutputEvent m_OnProxyRelay27;
-	[[= ks::reflect::Key{ .name = "OnProxyRelay28" } ]] COutputEvent m_OnProxyRelay28;
-	[[= ks::reflect::Key{ .name = "OnProxyRelay29" } ]] COutputEvent m_OnProxyRelay29;
-	[[= ks::reflect::Key{ .name = "OnProxyRelay30" } ]] COutputEvent m_OnProxyRelay30;
-
-};
 
 LINK_ENTITY_TO_CLASS( func_instance_io_proxy, CFuncInstanceIoProxy );
 
@@ -3648,7 +3440,7 @@ LINK_ENTITY_TO_CLASS_ALIASED( info_ladder_dismount, InfoLadderDismount );
 
 const char *FuncLadder_GetSurfaceprops(CBaseEntity *pLadderEntity)
 {
-	CFuncLadder *pLadder = dynamic_cast<CFuncLadder *>(pLadderEntity);
+	CFuncLadder *pLadder = entity_cast<CFuncLadder>(pLadderEntity);
 	if ( pLadder )
 	{
 		if ( pLadder->GetSurfacePropName() )
@@ -3671,16 +3463,6 @@ using namespace ::ks::reflect;
 // Purpose: A transient entity used to construct a true CFuncLadder
 // FIXME:  THIS ENTITY IS OBSOLETE NOW, SHOULD BE REMOVED FROM HERE AND .FGD AT SOME POINT!!!
 //-----------------------------------------------------------------------------
-class CFuncLadderEndPoint : public CBaseEntity
-{
-public:
-	DECLARE_CLASS( CFuncLadderEndPoint, CBaseEntity );
-
-	void Activate_Impl();
-
-private:
-	bool		Validate();
-};
 
 LINK_ENTITY_TO_CLASS( func_ladderendpoint, CFuncLadderEndPoint );
 
@@ -3699,7 +3481,7 @@ bool CFuncLadderEndPoint::Validate()
 	// Find the the other end
 	Vector startPos = GetAbsOrigin();
 	
-	CFuncLadderEndPoint *other = dynamic_cast< CFuncLadderEndPoint * >( GetNextTarget() );
+	CFuncLadderEndPoint *other = entity_cast<CFuncLadderEndPoint>( GetNextTarget() );
 	if ( !other )
 	{
 		DevMsg( 1, "func_ladderendpoint(%s) without matching target\n", GetEntityName().ToCStr() );
@@ -3729,36 +3511,6 @@ class CBaseEntity;
 
 using namespace ::ks::reflect;
 
-class CFunc_LOD : public CBaseEntity
-{
-	[[= ks::reflect::NetTable{ .name = "DT_Func_LOD" } ]]
-	static constexpr bool ks_class = true;
-
-	DECLARE_DATADESC();
-	DECLARE_CLASS( CFunc_LOD, CBaseEntity );
-public:
-	DECLARE_SERVERCLASS();
-
-					CFunc_LOD();
-	virtual 		~CFunc_LOD();
-
-	// When the viewer is between:
-	// (0 and m_fNonintrusiveDist):					the bmodel is forced to be visible
-	// (m_fNonintrusiveDist and m_fDisappearDist):	the bmodel is trying to appear or disappear nonintrusively
-	//												(waits until it's out of the view frustrum or until there's a lot of motion)
-	// (m_fDisappearDist+):							the bmodel is forced to be invisible
-	CNetworkVar( int, m_nDisappearMinDist, [[= ks::reflect::Net{ .bits = 16, .flags = SPROP_UNSIGNED } ]] [[= ks::reflect::Key{ .name = "DisappearMinDist" } ]] );
-	CNetworkVar( int, m_nDisappearMaxDist, [[= ks::reflect::Net{ .bits = 16, .flags = SPROP_UNSIGNED } ]] [[= ks::reflect::Key{ .name = "DisappearMaxDist" } ]] );
-
-// CBaseEntity overrides.
-public:
-
-	void	Spawn_Impl();
-	bool			CreateVPhysics_Impl();
-	void	Activate_Impl();
-	using BaseClass::KeyValue_Impl;
-	bool	KeyValue_Impl( const char *szKeyName, const char *szValue );
-};
 
 IMPLEMENT_REFLECT_SERVERCLASS( CFunc_LOD, DT_Func_LOD )
 
@@ -3823,10 +3575,6 @@ bool CFunc_LOD::KeyValue_Impl( const char *szKeyName, const char *szValue )
 
 	return true;
 }
-
-KS_ENTITY_ABSTRACT_KIND( CFuncAreaPortalBase )
-
-KS_ENTITY_ABSTRACT_KIND( CFunc_Dust )
 
 class CBaseEntity;
 class CTakeDamageInfo;
@@ -4211,31 +3959,6 @@ using namespace ::ks::reflect;
 // designer/worldcraft perspective, but by the time they reach the game, the
 // brush model is gone and this is, in effect, a point entity.
 
-class CFuncOccluder : public CBaseEntity
-{
-	[[= ks::reflect::NetTable{ .name = "DT_FuncOccluder", .base = false } ]]
-	static constexpr bool ks_class = true;
-
-public:
-	DECLARE_CLASS( CFuncOccluder, CBaseEntity );
-
-					CFuncOccluder();
-
-	void	Spawn_Impl( void );
-	int		UpdateTransmitState_Impl( void );
-
-	// Input handlers
-	[[= ks::reflect::Input{ .name = "Activate", .type = FIELD_VOID } ]] void InputActivate( inputdata_t &inputdata );
-	[[= ks::reflect::Input{ .name = "Deactivate", .type = FIELD_VOID } ]] void InputDeactivate( inputdata_t &inputdata );
-	[[= ks::reflect::Input{ .name = "Toggle", .type = FIELD_VOID } ]] void InputToggle( inputdata_t &inputdata );
-
-	DECLARE_DATADESC();
-	DECLARE_SERVERCLASS();
-
-private:
-	CNetworkVar( bool, m_bActive, [[= ks::reflect::Net{} ]] [[= ks::reflect::Key{ .name = "StartActive" } ]] );
-	CNetworkVar( int, m_nOccluderIndex, [[= ks::reflect::Net{ .bits = 10, .flags = SPROP_UNSIGNED } ]] [[= ks::reflect::Key{ .name = "occludernumber" } ]] );
-};
 
 LINK_ENTITY_TO_CLASS( func_occluder, CFuncOccluder );
 
@@ -4301,14 +4024,6 @@ int CFuncOccluder::UpdateTransmitState_Impl()
 
 using namespace ::ks::reflect;
 
-class CFuncReflectiveGlass : public CFuncBrush
-{
-	[[= ks::reflect::NetTable{ .name = "DT_FuncReflectiveGlass" } ]]
-	static constexpr bool ks_class = true;
-
-	DECLARE_CLASS( CFuncReflectiveGlass, CFuncBrush );
-	DECLARE_SERVERCLASS();
-};
 
 // automatically hooks in the system's callbacks
 
@@ -4318,37 +4033,6 @@ IMPLEMENT_REFLECT_SERVERCLASS( CFuncReflectiveGlass, DT_FuncReflectiveGlass )
 
 using namespace ::ks::reflect;
 
-class CFuncSmokeVolume : public CBaseParticleEntity
-{
-	[[= ks::reflect::NetTable{ .name = "DT_FuncSmokeVolume" } ]]
-	[[= ks::reflect::From<"m_spawnflags", ks::reflect::Net{ .bits = 8, .flags = SPROP_UNSIGNED }>{} ]]
-	static constexpr bool ks_class = true;
-
-public:
-	DECLARE_CLASS( CFuncSmokeVolume, CBaseParticleEntity );
-	DECLARE_SERVERCLASS();
-	DECLARE_DATADESC();
-
-	CFuncSmokeVolume();
-	void Spawn_Impl();
-	void Activate_Impl( void );
-
-	// Set the times it fades out at.
-	void SetDensity( float density );
-
-private:
-	CNetworkVar( color32, m_Color1, [[= ks::reflect::Net{ .bits = 32, .flags = SPROP_UNSIGNED } ]] [[= ks::reflect::Proxy<SendProxy_Color32ToInt32, ks::reflect::WireSide::Send>{} ]] [[= ks::reflect::Key{ .name = "Color1" } ]] );
-	CNetworkVar( color32, m_Color2, [[= ks::reflect::Net{ .bits = 32, .flags = SPROP_UNSIGNED } ]] [[= ks::reflect::Proxy<SendProxy_Color32ToInt32, ks::reflect::WireSide::Send>{} ]] [[= ks::reflect::Key{ .name = "Color2" } ]] );
-	CNetworkString( m_MaterialName, 255, [[= ks::reflect::Net{} ]] );
-	[[= ks::reflect::Key{ .name = "Material" } ]] string_t m_String_tMaterialName;
-	CNetworkVar( float, m_ParticleDrawWidth, [[= ks::reflect::Net{ .bits = 0, .flags = SPROP_NOSCALE } ]] [[= ks::reflect::Key{ .name = "ParticleDrawWidth" } ]] );
-	CNetworkVar( float, m_ParticleSpacingDistance, [[= ks::reflect::Net{ .bits = 0, .flags = SPROP_NOSCALE } ]] [[= ks::reflect::Key{ .name = "ParticleSpacingDistance" } ]] );
-	CNetworkVar( float, m_DensityRampSpeed, [[= ks::reflect::Net{ .bits = 0, .flags = SPROP_NOSCALE } ]] [[= ks::reflect::Key{ .name = "DensityRampSpeed" } ]] );
-	CNetworkVar( float, m_RotationSpeed, [[= ks::reflect::Net{ .bits = 0, .flags = SPROP_NOSCALE } ]] [[= ks::reflect::Key{ .name = "RotationSpeed" } ]] [[= ks::reflect::Key{ .name = "SetRotationSpeed", .input = true } ]] );
-	CNetworkVar( float, m_MovementSpeed, [[= ks::reflect::Net{ .bits = 0, .flags = SPROP_NOSCALE } ]] [[= ks::reflect::Key{ .name = "MovementSpeed" } ]] [[= ks::reflect::Key{ .name = "SetMovementSpeed", .input = true } ]] );
-	CNetworkVar( float, m_Density, [[= ks::reflect::Net{ .bits = 0, .flags = SPROP_NOSCALE } ]] [[= ks::reflect::Key{ .name = "Density" } ]] [[= ks::reflect::Key{ .name = "SetDensity", .input = true } ]] );
-	CNetworkVar( float, m_maxDrawDistance, [[= ks::reflect::Net{ .bits = 0, .flags = SPROP_NOSCALE } ]] [[= ks::reflect::Key{ .name = "MaxDrawDistance" } ]] );
-};
 
 IMPLEMENT_REFLECT_DATAMAP( CFuncSmokeVolume )
 
@@ -4369,7 +4053,7 @@ void CFuncSmokeVolume::SetDensity( float density )
 
 void CFuncSmokeVolume::Spawn_Impl()
 {
-	std::memset( m_MaterialName.GetForModify(), 0, sizeof( m_MaterialName ) );
+	std::memset( m_MaterialName.GetForModify(), 0, sizeof( m_MaterialName.m_Value ) );
 
 	// Bind to our bmodel.
 	SetModel( STRING( GetModelName() ) );
@@ -4382,3 +4066,15 @@ void CFuncSmokeVolume::Activate_Impl( void )
 	BaseClass::Activate_Impl();
 	V_strncpy( m_MaterialName.GetForModify(), STRING( m_String_tMaterialName ), 255 );
 }
+
+
+CAreaPortal::~CAreaPortal() = default;
+CPushable::~CPushable() = default;
+CFunc_DustMotes::~CFunc_DustMotes() = default;
+CFunc_DustCloud::~CFunc_DustCloud() = default;
+CEnvDustPuff::~CEnvDustPuff() = default;
+CFuncInstanceIoProxy::~CFuncInstanceIoProxy() = default;
+CFuncLadderEndPoint::~CFuncLadderEndPoint() = default;
+CFuncOccluder::~CFuncOccluder() = default;
+CFuncReflectiveGlass::~CFuncReflectiveGlass() = default;
+CFuncSmokeVolume::~CFuncSmokeVolume() = default;

@@ -6,17 +6,38 @@ module;
 #include "reflect_recvtable.h"
 module ks.client;
 
+
+import :entity_kinds;
 import ks.platform;
-import ks.simd;
 import ks.tier1.reflect_wirevar;
-import :props;
-import :baseanimatedtextureproxy;
-import :iinput;
-import :util;
+import :animating;
+import :brush;
+import :clientmode;
+import :combat_character;
+import :core_types;
+import :cstrike15.gamerules;
+import :cstrike15.hud;
+import :cstrike15.player;
+import :cstrike15.stats;
+import :cstrike15.weapons;
+import :effects;
+import :entity;
+import :entity_core;
+import :entity_handle;
+import :entity_list;
+import :env_lighting;
+import :flex;
+import :game_system;
+import :gamerules;
+import :hud_core;
+import :particles;
+import :player;
+import :reflect_fields;
+import :render;
+import :shared_defs;
+import :vscript_glue;
+import :weapon_info;
 import :precache;
-import :noopanimcontroller;
-import :baseentity;
-import :sharedvar;
 
 using namespace ::ks::reflect;
 
@@ -27,6 +48,6 @@ CBaseDoor::CBaseDoor( void )
 	m_flWaveHeight = 0.0f;
 }
 
-CBaseDoor::~CBaseDoor( void )
+CBaseDoor::~CBaseDoor() noexcept
 {
 }

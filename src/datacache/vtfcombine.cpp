@@ -12,6 +12,7 @@ import ks.tier1.strtools;
 #include "datacache/imdlcache.h"
 #include "vtfcombine.h"
 import std;
+import std.compat;
 #include "filesystem.h"
 #include "vtf/vtf.h"
 #include "materialsystem/imaterialsystem.h"

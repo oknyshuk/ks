@@ -3,7 +3,6 @@
 // Copyright (c) 1996-2007 Valve Corporation
 
 import ks.platform;
-import ks.simd;
 
 enum LocalFlexController_t
 {

@@ -4,7 +4,6 @@
 
 import ks.core.basetypes;
 import ks.platform;
-import ks.simd;
 import ks.tier1.netadr;
 import std;
 
@@ -24,21 +23,13 @@ inline constexpr auto UDP_HEADER_SIZE = (20+8); // IP = 20, UDP = 8
 #error Bit buffers must be a multiple of 4 bytes
 #endif
 
-inline constexpr auto MIN_ROUTABLE_PAYLOAD = 16; // minimum playload size
-
 inline constexpr auto NETMSG_TYPE_BITS = 8; // must be 2^NETMSG_TYPE_BITS > SVC_LASTMSG
 
-// This is the payload plus any header info (excluding UDP header)
+// Packet layer overhead of one datagram (engine/net/channel/wire.rs: datagram, packet and two chunk headers)
+inline constexpr auto HEADER_BYTES = 64;
 
-inline constexpr auto HEADER_BYTES = 9; // 2*4 bytes seqnr, 1 byte flags
-
-// Pad this to next higher 16 byte boundary
-// This is the largest packet that can come in/out over the wire, before processing the header
-//  bytes will be stripped by the networking channel layer
+// The largest datagram, padded to 16 bytes: a loopback packet of up to NET_MAX_PAYLOAD bytes of payload
 inline constexpr auto NET_MAX_MESSAGE = PAD_NUMBER( ( NET_MAX_PAYLOAD + HEADER_BYTES ), 16 );
-
-inline constexpr auto NET_HEADER_FLAG_SPLITPACKET = -2;
-inline constexpr auto NET_HEADER_FLAG_COMPRESSEDPACKET = -3;
 
 //-----------------------------------------------------------------------------
 // Forward declarations: 

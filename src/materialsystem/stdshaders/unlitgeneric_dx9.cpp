@@ -5,6 +5,7 @@
 #include "vertexlitgeneric_dx9_helper.h"
 
 #include "shaderapifast.h"
+#include "shader_classes.h"
 import ks.core.basetypes;
 
 BEGIN_VS_SHADER( UnlitGeneric, "Help for UnlitGeneric" )
@@ -80,7 +81,7 @@ BEGIN_VS_SHADER( UnlitGeneric, "Help for UnlitGeneric" )
 
 	END_SHADER_PARAMS
 
-	void SetupVars( VertexLitGeneric_DX9_Vars_t& info )
+	void CShader::SetupVars( VertexLitGeneric_DX9_Vars_t& info )
 	{
 		info.m_nBaseTexture = BASETEXTURE;
 		info.m_nBaseTextureFrame = FRAME;
@@ -205,8 +206,7 @@ BEGIN_VS_SHADER( UnlitGeneric, "Help for UnlitGeneric" )
 		}
 	}
 
-	void ExecuteFastPath( int *dynVSIdx, int *dynPSIdx,  IMaterialVar** params, IShaderDynamicAPI * pShaderAPI, 
-		VertexCompressionType_t vertexCompression, CBasePerMaterialContextData **pContextDataPtr, BOOL bCSMEnabled )
+	void CShader::ExecuteFastPath_Impl( int *dynVSIdx, int *dynPSIdx, IMaterialVar** params, IShaderDynamicAPI * pShaderAPI, VertexCompressionType_t vertexCompression, CBasePerMaterialContextData **pContextDataPtr, BOOL bCSMEnabled )
 	{
 		*dynVSIdx = -1;
 		*dynPSIdx = -1;

@@ -3,12 +3,12 @@
 
 module;
 
-#include <string.h>
 
 
 #include <SDL3/SDL.h>
 
 module ks.desktop;
+import std.compat;
 
 namespace
 {

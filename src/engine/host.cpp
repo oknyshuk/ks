@@ -3,8 +3,10 @@
 
 
 #include <stdio.h>
+#include "modelloader.h"
 
 import std;
+import std.compat;
 
 
 import ks.core.basetypes;
@@ -24,7 +26,6 @@ import ks.core.wchartypes;
 import ks.math.mathlib;
 import ks.math.ssemath;
 import ks.platform;
-import ks.simd;
 import ks.tier1.convar;
 import ks.tier1.cvar;
 import ks.tier1.functors;
@@ -613,7 +614,7 @@ unsigned int host_jitterhistorypos = 0;
 int			host_framecount;
 static int	host_hunklevel;
 
-CGameClient	*host_client;			// current client
+CBaseClient	*host_client;			// current client
 
 
 static ConVar	host_profile( "host_profile","0" );
@@ -3926,23 +3927,6 @@ void Host_Init( bool bDedicated )
 	{
 		Cbuf_AddText( Cbuf_GetCurrentPlayer(), "quit\n" );
 	}
-
-	// Official valve servers must be running with a certificate
-	if ( CommandLine()->FindParm( "-certificate" ) ||
-		( serverGameDLL && serverGameDLL->IsValveDS() && !CommandLine()->FindParm( "-ignore_certificate_valveds" ) ) )
-	{
-		const byte *pbNetEncryptPrivateKey = nullptr;
-		int cbNetEncryptPrivateKey = 0;
-		bool bHasPrivateKey =
-			NET_CryptGetNetworkCertificate( k_ENetworkCertificate_PublicKey, &pbNetEncryptPrivateKey, &cbNetEncryptPrivateKey ) &&
-			NET_CryptGetNetworkCertificate( k_ENetworkCertificate_Signature, &pbNetEncryptPrivateKey, &cbNetEncryptPrivateKey ) &&
-			NET_CryptGetNetworkCertificate( k_ENetworkCertificate_PrivateKey, &pbNetEncryptPrivateKey, &cbNetEncryptPrivateKey );
-		if ( !bHasPrivateKey || !pbNetEncryptPrivateKey || !cbNetEncryptPrivateKey )
-		{
-			Warning( "NET_CryptGetNetworkCertificate is missing server certificates!\n" );
-			Plat_ExitProcess( 0 );
-		}
-	}
 }
 
 
@@ -4181,8 +4165,6 @@ bool Host_NewGame( char *mapName, char *mapGroupName, bool loadGame, bool bBackg
 	if ( !sv.IsMultiplayer() )
 		NET_SetMultiplayer( ( g_pMatchFramework->GetMatchTitle()->GetTitleSettingsFlags() & MATCHTITLE_SETTING_MULTIPLAYER ) != 0 );
 
-	NET_ListenSocket( sv.m_Socket, true );	// activated server TCP socket
-
 	// let's not have any servers with no name
 	Host_EnsureHostNameSet();
 
@@ -4384,11 +4366,7 @@ void Host_Shutdown(void)
 
 		TRACESHUTDOWN( SCR_Shutdown() );
 
-		if ( g_pMatchFramework )
-		{
-			g_pMatchFramework->Shutdown();
-			g_pMatchFramework = nullptr;
-		}
+		g_pMatchFramework->Shutdown();
 
 		TRACESHUTDOWN( ClientDLL_Shutdown() );
 
@@ -4413,11 +4391,7 @@ void Host_Shutdown(void)
 	else
 #endif
 	{
-		if ( g_pMatchFramework )
-		{
-			g_pMatchFramework->Shutdown();
-			g_pMatchFramework = nullptr;
-		}
+		g_pMatchFramework->Shutdown();
 
 #ifndef DEDICATED
 		TRACESHUTDOWN( S_Shutdown() );

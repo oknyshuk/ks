@@ -2,9 +2,7 @@
 // Copyright (c) 1996-2008 Valve Corporation
 
 module;
-#include <math.h>
 #include <stddef.h>
-#include <string.h>
 #include "const.h"
 #include "filesystem.h"
 #include "con_nprint.h"
@@ -34,13 +32,42 @@ module;
 #include "cdll_int.h"
 #include "shake.h"
 module ks.client;
+import :gamesystem_kinds;
+import :voice;
 
+
+import :entity_kinds;
 import std;
-import :util;
+import std.compat;
+import :animating;
+import :brush;
+import :clientmode;
+import :combat_character;
+import :core_types;
+import :cstrike15.gamerules;
+import :cstrike15.hud;
+import :cstrike15.player;
+import :cstrike15.stats;
+import :cstrike15.weapons;
+import :effects;
+import :entity;
+import :entity_core;
+import :entity_handle;
+import :entity_list;
+import :env_lighting;
+import :flex;
+import :game_system;
+import :gamerules;
+import :hud_core;
+import :particles;
+import :player;
+import :reflect_fields;
+import :render;
+import :shared_defs;
+import :vscript_glue;
+import :weapon_info;
 import :achievements_and_stats_interface;
-import :baseanimatedtextureproxy;
-import :baseentity;
-import :sharedvar;
+import ks.game.entity_cast;
 import ks.tier1.keyvalues;
 import ks.core.basetypes;
 import ks.core.dbg;
@@ -49,7 +76,6 @@ import ks.math.compressed_vector;
 import ks.math.ssemath;
 import ks.math.vector;
 import ks.platform;
-import ks.simd;
 import ks.tier1.bit_ops;
 import ks.tier1.convar;
 import ks.tier1.iconvar;
@@ -58,22 +84,15 @@ import ks.tier1.interfaces;
 import ks.tier1.reflect_wirevar;
 import ks.tier1.registry;
 import ks.tier1.strtools;
-import :props;
-import :iinput;
-import :particlemgr;
-import :cstrike15.cs_player;
-import :cstrike15.cs_shareddefs;
 import :precache;
 import ks.game.shareddefs;
 import :cstrike15.cs_player_shared;
 import :econ.econ_item_schema_minimal;
 import ks.game.gamemovement;
-import :noopanimcontroller;
 import ks.core.wchartypes;
 import ks.core.cmdline;
 import ks.core.logging;
 import ks.tier1.fmtstr;
-import :basetoggle;
 import ks.game.mapentities_shared;
 import ks.tier1.byte_reader;
 import ks.core.mem;
@@ -103,7 +122,7 @@ CVoiceBanMgr::CVoiceBanMgr()
 	Clear();
 }
 
-CVoiceBanMgr::~CVoiceBanMgr()
+CVoiceBanMgr::~CVoiceBanMgr() noexcept
 {
 	Term();
 }
@@ -354,7 +373,7 @@ CVoiceStatus::CVoiceStatus()
 	m_bHeadLabelsDisabled = false;
 }
 
-CVoiceStatus::~CVoiceStatus()
+CVoiceStatus::~CVoiceStatus() noexcept
 {
 	if ( m_pHeadLabelMaterial )
 	{
@@ -488,7 +507,7 @@ void CVoiceStatus::DrawHeadLabels()
 	{
 		IClientNetworkable *pClient = cl_entitylist->GetClientEntity( i+1 );
 
-		CBasePlayer *pPlayer = dynamic_cast< CBasePlayer* >( pClient );
+		CBasePlayer *pPlayer = pClient ? entity_cast< CBasePlayer >( EntityCast< CBaseEntity >( pClient->GetIClientUnknown()->GetBaseEntity() ) ) : nullptr;
 		if( !pPlayer )
 			continue;
 
@@ -977,7 +996,7 @@ CVoteController::CVoteController()
 //-----------------------------------------------------------------------------
 // Purpose:
 //-----------------------------------------------------------------------------
-CVoteController::~CVoteController()
+CVoteController::~CVoteController() noexcept
 {
 }
 
@@ -1000,19 +1019,19 @@ void CVoteController::ResetData()
 //-----------------------------------------------------------------------------
 // Purpose:
 //-----------------------------------------------------------------------------
-void CVoteController::Spawn( void )
+void CVoteController::Spawn_Impl( void )
 {
 	ResetData();
-	BaseClass::Spawn();
+	BaseClass::Spawn_Impl();
 	SetNextClientThink( gpGlobals->curtime );
 }
 
 //-----------------------------------------------------------------------------
 // Purpose:
 //-----------------------------------------------------------------------------
-void CVoteController::ClientThink()
+void CVoteController::ClientThink_Impl()
 {
-	BaseClass::ClientThink();
+	BaseClass::ClientThink_Impl();
 
 	CBasePlayer *pLocalPlayer = CBasePlayer::GetLocalPlayer();
 
@@ -1222,39 +1241,6 @@ void VScriptClientTerm()
 	}
 }
 
-class CVScriptGameSystem : public CAutoGameSystemPerFrame
-{
-public:
-	// Inherited from IAutoServerSystem
-	virtual void LevelInitPreEntity( void )
-	{
-		// <sergiy> Note: we may need script VM garbage collection at this point in the future. Currently, VM does not persist 
-		//          across level boundaries. GC is not necessary because our scripts are supposed to never create circular references
-		//          and everything else is handled with ref counting. For the case of bugs creating circular references, the plan is to add
-		//          diagnostics that detects such loops and warns the developer.
-
-		m_bAllowEntityCreationInScripts = true;
-		VScriptClientInit();
-	}
-
-	virtual void LevelInitPostEntity( void )
-	{
-		m_bAllowEntityCreationInScripts = false;
-	}
-
-	virtual void LevelShutdownPostEntity( void )
-	{
-		VScriptClientTerm();
-	}
-
-	virtual void FrameUpdatePostEntityThink() 
-	{ 
-		if ( g_pScriptVM )
-			g_pScriptVM->Frame( gpGlobals->frametime );
-	}
-
-	bool m_bAllowEntityCreationInScripts;
-};
 
 CVScriptGameSystem g_VScriptGameSystem;
 
@@ -1516,14 +1502,14 @@ using namespace ::ks::reflect;
 
 // Purpose: Screen warp overlay
 
-PRECACHE_REGISTER_BEGIN( GLOBAL, PrecacheEffectWarp )
+PRECACHE_REGISTER_BEGIN( CLIENTGLOBAL, PrecacheEffectWarp )
 PRECACHE( MATERIAL, "sun/overlay" )
 PRECACHE_REGISTER_END()
 
 //-----------------------------------------------------------------------------
 // Purpose: Special draw for the warped overlay
 //-----------------------------------------------------------------------------
-void CWarpOverlay::Draw( bool bCacheFullSceneState )
+void CWarpOverlay::Draw_Impl( bool bCacheFullSceneState )
 {
 	// Get the vector to the sun.
 	Vector vToGlow;
@@ -1610,23 +1596,6 @@ using namespace ::ks::reflect;
 //------------------------------------------------------------------------------
 // Purpose : Water LOD control entity
 //------------------------------------------------------------------------------
-class CWaterLODControl : public CBaseEntity
-{
-	[[= ks::reflect::NetTable{ .name = "DT_WaterLODControl" } ]]
-	static constexpr bool ks_class = true;
-
-public:
-	DECLARE_CLASS( CWaterLODControl, CBaseEntity );
-
-	DECLARE_CLIENTCLASS();
-
-	void OnDataChanged(DataUpdateType_t updateType);
-	bool ShouldDraw();
-
-private:
-	[[= ks::reflect::Net{} ]] float m_flCheapWaterStartDistance;
-	[[= ks::reflect::Net{} ]] float m_flCheapWaterEndDistance;
-};
 
 IMPLEMENT_REFLECT_CLIENTCLASS( CWaterLODControl, DT_WaterLODControl, CWaterLODControl )
 
@@ -1635,7 +1604,7 @@ IMPLEMENT_REFLECT_CLIENTCLASS( CWaterLODControl, DT_WaterLODControl, CWaterLODCo
 // Input   :
 // Output  :
 //------------------------------------------------------------------------------
-void CWaterLODControl::OnDataChanged(DataUpdateType_t updateType)
+void CWaterLODControl::OnDataChanged_Impl(DataUpdateType_t updateType)
 {
 	view->SetCheapWaterStartDistance( m_flCheapWaterStartDistance );
 	view->SetCheapWaterEndDistance( m_flCheapWaterEndDistance );
@@ -1644,26 +1613,12 @@ void CWaterLODControl::OnDataChanged(DataUpdateType_t updateType)
 //------------------------------------------------------------------------------
 // We don't draw...
 //------------------------------------------------------------------------------
-bool CWaterLODControl::ShouldDraw()
+bool CWaterLODControl::ShouldDraw_Impl()
 {
 	return false;
 }
 
 // no inputs, assumes that the results go into $CHEAPWATERSTARTDISTANCE and $CHEAPWATERENDDISTANCE
-class CWaterLODMaterialProxy : public IMaterialProxy
-{
-public:
-	CWaterLODMaterialProxy();
-	virtual ~CWaterLODMaterialProxy();
-	virtual bool Init( IMaterial *pMaterial, KeyValues *pKeyValues );
-	virtual void OnBind( void *pC_BaseEntity );
-	virtual void Release( void ) { delete this; }
-	virtual IMaterial *GetMaterial();
-
-private:
-	IMaterialVar *m_pCheapWaterStartDistanceVar;
-	IMaterialVar *m_pCheapWaterEndDistanceVar;
-};
 
 CWaterLODMaterialProxy::CWaterLODMaterialProxy()
 {
@@ -1671,11 +1626,11 @@ CWaterLODMaterialProxy::CWaterLODMaterialProxy()
 	m_pCheapWaterEndDistanceVar = nullptr;
 }
 
-CWaterLODMaterialProxy::~CWaterLODMaterialProxy()
+CWaterLODMaterialProxy::~CWaterLODMaterialProxy() noexcept
 {
 }
 
-bool CWaterLODMaterialProxy::Init( IMaterial *pMaterial, KeyValues *pKeyValues )
+bool CWaterLODMaterialProxy::Init_Impl( IMaterial *pMaterial, KeyValues *pKeyValues )
 {
 	bool foundVar;
 	m_pCheapWaterStartDistanceVar = pMaterial->FindVar( "$CHEAPWATERSTARTDISTANCE", &foundVar, false );
@@ -1689,7 +1644,7 @@ bool CWaterLODMaterialProxy::Init( IMaterial *pMaterial, KeyValues *pKeyValues )
 	return true;
 }
 
-void CWaterLODMaterialProxy::OnBind( void *pC_BaseEntity )
+void CWaterLODMaterialProxy::OnBind_Impl( void *pC_BaseEntity )
 {
 	if( !m_pCheapWaterStartDistanceVar || !m_pCheapWaterEndDistanceVar )
 	{
@@ -1701,16 +1656,14 @@ void CWaterLODMaterialProxy::OnBind( void *pC_BaseEntity )
 	m_pCheapWaterEndDistanceVar->SetFloatValue( end );
 }
 
-IMaterial *CWaterLODMaterialProxy::GetMaterial()
+IMaterial *CWaterLODMaterialProxy::GetMaterial_Impl()
 {
 	return m_pCheapWaterStartDistanceVar->GetOwningMaterial();
 }
 
-EXPOSE_MATERIAL_PROXY( CWaterLODMaterialProxy, WaterLOD );
 
 class CEconItemDefinition;
 class CEconItemView;
-class FileWeaponInfo_t;
 
 using namespace ::ks::reflect;
 
@@ -1791,7 +1744,7 @@ WEAPON_FILE_INFO_HANDLE LookupWeaponInfoSlot( const char *name )
 	return g_WeaponDatabase.FindWeaponInfo( name );
 }
 
-FileWeaponInfo_t *GetFileWeaponInfoFromHandle( WEAPON_FILE_INFO_HANDLE handle )
+CCSWeaponInfo *GetFileWeaponInfoFromHandle( WEAPON_FILE_INFO_HANDLE handle )
 {
 	return g_WeaponDatabase.GetFileWeaponInfoFromHandle( handle );
 }
@@ -1868,9 +1821,9 @@ KeyValues* ReadEncryptedKVFile( IFileSystem *filesystem, const char *szFilenameW
 	return pKV;
 }
 
-std::vector< WeaponInfoLookup* > FileWeaponInfo_t::ms_vecWeaponInfoLookup;
+std::vector< WeaponInfoLookup* > CCSWeaponInfo::ms_vecWeaponInfoLookup;
 
-bool							FileWeaponInfo_t::ms_bWeaponInfoLookupInitialized;
+bool							CCSWeaponInfo::ms_bWeaponInfoLookupInitialized;
 
 WeaponInfoLookup::WeaponInfoLookup( size_t offset, _fieldtypes p_fieldType, const char *szAttribClassName )
 {
@@ -1887,66 +1840,12 @@ WeaponInfoLookup::WeaponInfoLookup( const WeaponInfoLookup &WepInfoLookup )
 }
 
 //-----------------------------------------------------------------------------
-// FileWeaponInfo_t implementation.
+// CCSWeaponInfo implementation.
 //-----------------------------------------------------------------------------
-
-FileWeaponInfo_t::FileWeaponInfo_t()
-{
-	bParsedScript = false;
-	bLoadedHudElements = false;
-	szClassName[0] = 0;
-	szPrintName[0] = 0;
-
-	szViewModel[0] = 0;
-	szWorldModel[0] = 0;
-	szAnimationPrefix[0] = 0;
-	iSlot = 0;
-	iPosition = 0;
-	iMaxClip1 = 0;
-	iMaxClip2 = 0;
-	iDefaultClip1 = 0;
-	iDefaultClip2 = 0;
-	iWeight = 0;
-	iRumbleEffect = -1;
-	bAutoSwitchTo = false;
-	bAutoSwitchFrom = false;
-	iFlags = 0;
-	szAmmo1[0] = 0;
-	szAmmo2[0] = 0;
-	szAIAddOn[0] = 0;
-	std::memset( aShootSounds, 0, sizeof( aShootSounds ) );
-	iAmmoType = 0;
-	iAmmo2Type = 0;
-	m_bMeleeWeapon = false;
-	iSpriteCount = 0;
-	iconActive = 0;
-	iconInactive = 0;
-	iconAmmo = 0;
-	iconAmmo2 = 0;
-	iconCrosshair = 0;
-	iconAutoaim = 0;
-	iconZoomedCrosshair = 0;
-	iconZoomedAutoaim = 0;
-	bShowUsageHint = false;
-	m_bAllowFlipping = true;
-	m_bBuiltRightHanded = true;
-
-	if ( !ms_bWeaponInfoLookupInitialized )
-	{
-		ms_vecWeaponInfoLookup.push_back( new WeaponInfoLookup( __builtin_offsetof( FileWeaponInfo_t, iMaxClip1 ), FIELD_INTEGER, "primary clip size" ) );
-		ms_vecWeaponInfoLookup.push_back( new WeaponInfoLookup( __builtin_offsetof( FileWeaponInfo_t, iMaxClip2 ), FIELD_INTEGER, "secondary clip size" ) );
-		ms_vecWeaponInfoLookup.push_back( new WeaponInfoLookup( __builtin_offsetof( FileWeaponInfo_t, iDefaultClip1 ), FIELD_INTEGER, "primary default clip size" ) );
-		ms_vecWeaponInfoLookup.push_back( new WeaponInfoLookup( __builtin_offsetof( FileWeaponInfo_t, iDefaultClip2 ), FIELD_INTEGER, "secondary default clip size" ) );
-		ms_vecWeaponInfoLookup.push_back( new WeaponInfoLookup( __builtin_offsetof( FileWeaponInfo_t, iSlot ), FIELD_INTEGER, "bucket slot" ) );
-
-		std::ranges::stable_sort( ms_vecWeaponInfoLookup, CWeaponInfoLookupListLess() );
-		ms_bWeaponInfoLookupInitialized = true;
-	}
-}
 
 extern ConVar hud_fastswitch;
 
-void FileWeaponInfo_t::Parse( KeyValues *pKeyValuesData, const char *szWeaponName )
+void CCSWeaponInfo::BaseParse( KeyValues *pKeyValuesData, const char *szWeaponName )
 {
 	// Okay, we tried at least once to look this up...
 	bParsedScript = true;
@@ -2052,7 +1951,7 @@ void FileWeaponInfo_t::Parse( KeyValues *pKeyValuesData, const char *szWeaponNam
 	}
 }
 
-const char* FileWeaponInfo_t::GetWorldModel( const CEconItemView* pWepView, int iTeam ) const
+const char* CCSWeaponInfo::GetWorldModel( const CEconItemView* pWepView, int iTeam ) const
 {
 	if ( pWepView && pWepView->IsValid() )
 	{
@@ -2070,7 +1969,7 @@ const char* FileWeaponInfo_t::GetWorldModel( const CEconItemView* pWepView, int 
 	}
 }
 
-const char* FileWeaponInfo_t::GetViewModel( const CEconItemView* pWepView, int iTeam ) const
+const char* CCSWeaponInfo::GetViewModel( const CEconItemView* pWepView, int iTeam ) const
 {
 	if ( pWepView && pWepView->IsValid() )
 	{
@@ -2088,7 +1987,7 @@ const char* FileWeaponInfo_t::GetViewModel( const CEconItemView* pWepView, int i
 	}
 }
 
-const char* FileWeaponInfo_t::GetWorldDroppedModel( const CEconItemView* pWepView, int iTeam ) const
+const char* CCSWeaponInfo::GetWorldDroppedModel( const CEconItemView* pWepView, int iTeam ) const
 {
 	if ( pWepView && pWepView->IsValid() )
 	{
@@ -2102,7 +2001,7 @@ const char* FileWeaponInfo_t::GetWorldDroppedModel( const CEconItemView* pWepVie
 	return szWorldDroppedModel;
 }
 
-const char* FileWeaponInfo_t::GetPrimaryAmmo( const CEconItemView* pWepView ) const
+const char* CCSWeaponInfo::GetPrimaryAmmo( const CEconItemView* pWepView ) const
 {
 
 	if ( pWepView && pWepView->IsValid() )
@@ -2119,7 +2018,7 @@ const char* FileWeaponInfo_t::GetPrimaryAmmo( const CEconItemView* pWepView ) co
 	return szAmmo1;
 }
 
-int FileWeaponInfo_t::GetPrimaryAmmoType( const CEconItemView* pWepView ) const
+int CCSWeaponInfo::GetPrimaryAmmoType( const CEconItemView* pWepView ) const
 {
 
 	if ( pWepView && pWepView->IsValid() )
@@ -2148,7 +2047,7 @@ static int WeaponInfoLookupCompare( WeaponInfoLookup * const * src1, WeaponInfoL
 }
 
 // Convert a schema attribute classname into an index of g_WeaponInfoTable
-int FileWeaponInfo_t::GetIndexofAttribute( string_t iszAttribClassName ) const
+int CCSWeaponInfo::GetIndexofAttribute( string_t iszAttribClassName ) const
 {
 	if ( ms_vecWeaponInfoLookup.empty() )
 		return -1;
@@ -2174,9 +2073,10 @@ int FileWeaponInfo_t::GetIndexofAttribute( string_t iszAttribClassName ) const
 
 CWeaponDatabase::CWeaponDatabase() : m_bPreCached( false )
 {
+	m_kind = GameSystemKindIds::kind_of< CWeaponDatabase >;
 }
 
-bool CWeaponDatabase::Init()
+bool CWeaponDatabase::Init_Impl()
 {
 	ListenForGameEvent( "weapon_reload_database" );
 	return LoadManifest();
@@ -2237,7 +2137,7 @@ void CWeaponDatabase::RefreshAllWeapons()
 {
 	for ( const auto &[name, handle] : m_WeaponInfoDatabase )
 	{
-		FileWeaponInfo_t* pWeaponInfo = m_WeaponInfos[handle].get();
+		CCSWeaponInfo* pWeaponInfo = m_WeaponInfos[handle].get();
 		if ( pWeaponInfo )
 		{
 			pWeaponInfo->RefreshDynamicParameters();
@@ -2267,13 +2167,14 @@ WEAPON_FILE_INFO_HANDLE CWeaponDatabase::FindOrCreateWeaponInfo( const char *nam
 	return lookup;
 }
 
-static FileWeaponInfo_t * Helper_GetNullWeaponInfo()
+static CCSWeaponInfo * Helper_GetNullWeaponInfo()
 {
-	static FileWeaponInfo_t gNullWeaponInfo;
-	return &gNullWeaponInfo;
+	// an unparsed weapon info of the implementation class (its former virtuals dispatch to it)
+	static const std::unique_ptr< CCSWeaponInfo > s_pNullWeaponInfo( CreateWeaponInfo() );
+	return s_pNullWeaponInfo.get();
 }
 
-FileWeaponInfo_t * CWeaponDatabase::GetFileWeaponInfoFromHandle( WEAPON_FILE_INFO_HANDLE handle )
+CCSWeaponInfo * CWeaponDatabase::GetFileWeaponInfoFromHandle( WEAPON_FILE_INFO_HANDLE handle )
 {
 	if ( handle >= m_WeaponInfos.size() )
 	{
@@ -2297,7 +2198,7 @@ bool CWeaponDatabase::LoadWeaponDataFromFile( IFileSystem* filesystem, const cha
 		return false;
 
 	WEAPON_FILE_INFO_HANDLE handle = FindOrCreateWeaponInfo( szWeaponName );
-	FileWeaponInfo_t *pFileInfo = GetFileWeaponInfoFromHandle( handle );
+	CCSWeaponInfo *pFileInfo = GetFileWeaponInfoFromHandle( handle );
 	contract_assert( pFileInfo );
 
 	pFileInfo->Parse( pKV, szWeaponName );
@@ -2417,7 +2318,7 @@ CBaseHudWeaponSelection::CBaseHudWeaponSelection( const char *pElementName ) : C
 //-----------------------------------------------------------------------------
 // Purpose: 
 //-----------------------------------------------------------------------------
-void CBaseHudWeaponSelection::Init(void)
+void CBaseHudWeaponSelection::Init_Impl(void)
 {
 	Reset();
 
@@ -2430,7 +2331,7 @@ void CBaseHudWeaponSelection::Init(void)
 //-----------------------------------------------------------------------------
 // Purpose: 
 //-----------------------------------------------------------------------------
-void CBaseHudWeaponSelection::Reset(void)
+void CBaseHudWeaponSelection::Reset_Impl(void)
 {
 	gWR.Reset();
 
@@ -2450,7 +2351,7 @@ void CBaseHudWeaponSelection::UpdateSelectionTime( void )
 //-----------------------------------------------------------------------------
 // Purpose: 
 //-----------------------------------------------------------------------------
-void CBaseHudWeaponSelection::VidInit(void)
+void CBaseHudWeaponSelection::VidInit_Impl(void)
 {
 	// If we've already loaded weapons, let's get new sprites
 	gWR.LoadAllWeaponSprites();
@@ -2477,7 +2378,7 @@ void CBaseHudWeaponSelection::OnThink( void )
 //-----------------------------------------------------------------------------
 // Purpose: Think used for selection of weapon menu item.
 //-----------------------------------------------------------------------------
-void CBaseHudWeaponSelection::ProcessInput()
+void CBaseHudWeaponSelection::ProcessInput_Impl()
 {
 	CBasePlayer *pPlayer = CBasePlayer::GetLocalPlayer();
 	if ( !pPlayer )
@@ -2532,7 +2433,7 @@ bool CBaseHudWeaponSelection::IsInSelectionMode()
 //-----------------------------------------------------------------------------
 // Purpose: 
 //-----------------------------------------------------------------------------
-void CBaseHudWeaponSelection::OpenSelection( void )
+void CBaseHudWeaponSelection::OpenSelection_Impl( void )
 {
 	m_bSelectionVisible = true;
 }
@@ -2540,7 +2441,7 @@ void CBaseHudWeaponSelection::OpenSelection( void )
 //-----------------------------------------------------------------------------
 // Purpose: 
 //-----------------------------------------------------------------------------
-void CBaseHudWeaponSelection::HideSelection( void )
+void CBaseHudWeaponSelection::HideSelection_Impl( void )
 {
 	m_bSelectionVisible = false;
 }
@@ -2590,7 +2491,7 @@ int	CBaseHudWeaponSelection::KeyInput( int down, ButtonCode_t keynum, const char
 //-----------------------------------------------------------------------------
 // Purpose: called when a weapon has been picked up
 //-----------------------------------------------------------------------------
-void CBaseHudWeaponSelection::OnWeaponPickup( CBaseCombatWeapon *pWeapon )
+void CBaseHudWeaponSelection::OnWeaponPickup_Impl( CBaseCombatWeapon *pWeapon )
 {
 }
 
@@ -2621,7 +2522,7 @@ void CBaseHudWeaponSelection::UserCmd_Slot2(void)
 	}
 }
 
-void CBaseHudWeaponSelection::UserCmd_Slot3(void)
+void CBaseHudWeaponSelection::UserCmd_Slot3_Impl(void)
 {
 	if( HUDTYPE_CAROUSEL == hud_fastswitch.GetInt() )
 	{
@@ -2633,7 +2534,7 @@ void CBaseHudWeaponSelection::UserCmd_Slot3(void)
 	}
 }
 
-void CBaseHudWeaponSelection::UserCmd_Slot4(void)
+void CBaseHudWeaponSelection::UserCmd_Slot4_Impl(void)
 {
 	if( HUDTYPE_CAROUSEL == hud_fastswitch.GetInt() )
 	{
@@ -2645,27 +2546,27 @@ void CBaseHudWeaponSelection::UserCmd_Slot4(void)
 	}
 }
 
-void CBaseHudWeaponSelection::UserCmd_Slot5(void)
+void CBaseHudWeaponSelection::UserCmd_Slot5_Impl(void)
 {
 	SelectSlot( 5 );
 }
 
-void CBaseHudWeaponSelection::UserCmd_Slot6(void)
+void CBaseHudWeaponSelection::UserCmd_Slot6_Impl(void)
 {
 	SelectSlot( 6 );
 }
 
-void CBaseHudWeaponSelection::UserCmd_Slot7(void)
+void CBaseHudWeaponSelection::UserCmd_Slot7_Impl(void)
 {
 	SelectSlot( 7 );
 }
 
-void CBaseHudWeaponSelection::UserCmd_Slot8(void)
+void CBaseHudWeaponSelection::UserCmd_Slot8_Impl(void)
 {
 	SelectSlot( 8 );
 }
 
-void CBaseHudWeaponSelection::UserCmd_Slot9(void)
+void CBaseHudWeaponSelection::UserCmd_Slot9_Impl(void)
 {
 	SelectSlot( 9 );
 }
@@ -2675,12 +2576,12 @@ void CBaseHudWeaponSelection::UserCmd_Slot0(void)
 	SelectSlot( 0 );
 }
 
-void CBaseHudWeaponSelection::UserCmd_Slot10(void)
+void CBaseHudWeaponSelection::UserCmd_Slot10_Impl(void)
 {
 	SelectSlot( 10 );
 }
 
-void CBaseHudWeaponSelection::UserCmd_Slot11(void)
+void CBaseHudWeaponSelection::UserCmd_Slot11_Impl(void)
 {
 	SelectSlot( 11 );
 }
@@ -2718,7 +2619,7 @@ void CBaseHudWeaponSelection::UserCmd_Slot11(void)
 //-----------------------------------------------------------------------------
 // Purpose: returns true if the CHudMenu should take slot1, etc commands
 //-----------------------------------------------------------------------------
-bool CBaseHudWeaponSelection::IsHudMenuTakingInput()
+bool CBaseHudWeaponSelection::IsHudMenuTakingInput_Impl()
 {
 	CHudMenu *pHudMenu = GET_HUDELEMENT( CHudMenu );
 	return ( pHudMenu && pHudMenu->IsMenuOpen() );
@@ -2742,7 +2643,7 @@ bool CBaseHudWeaponSelection::HandleHudMenuInput( int iSlot )
 // Purpose: returns true if the weapon selection hud should be hidden because
 //          the CHudMenu is open
 //-----------------------------------------------------------------------------
-bool CBaseHudWeaponSelection::IsHudMenuPreventingWeaponSelection()
+bool CBaseHudWeaponSelection::IsHudMenuPreventingWeaponSelection_Impl()
 {
 	// Don't allow weapon selection if we're frozen in place
 	CBasePlayer *pPlayer = CBasePlayer::GetLocalPlayer();
@@ -2764,7 +2665,7 @@ void CBaseHudWeaponSelection::SelectSlot( int iSlot )
 	}
 
 	// If we're not allowed to draw, ignore weapon selections
-	if ( !BaseClass::ShouldDraw() )
+	if ( !BaseClass::ShouldDraw_Impl() )
 	{
 		return;
 	}
@@ -2787,7 +2688,7 @@ void CBaseHudWeaponSelection::UserCmd_Close(void)
 void CBaseHudWeaponSelection::UserCmd_NextWeapon(void)
 {
 	// If we're not allowed to draw, ignore weapon selections
-	if ( !BaseClass::ShouldDraw() )
+	if ( !BaseClass::ShouldDraw_Impl() )
 		return;
 
 	CycleToNextWeapon();
@@ -2804,7 +2705,7 @@ void CBaseHudWeaponSelection::UserCmd_NextWeapon(void)
 void CBaseHudWeaponSelection::UserCmd_NextGrenadeWeapon(void)
 {
 	// If we're not allowed to draw, ignore weapon selections
-	if ( !BaseClass::ShouldDraw() )
+	if ( !BaseClass::ShouldDraw_Impl() )
 		return;
 
 	CycleToNextGrenadeOrBomb();
@@ -2821,7 +2722,7 @@ void CBaseHudWeaponSelection::UserCmd_NextGrenadeWeapon(void)
 void CBaseHudWeaponSelection::UserCmd_NextItemWeapon(void)
 {
 	// If we're not allowed to draw, ignore weapon selections
-	if ( !BaseClass::ShouldDraw() )
+	if ( !BaseClass::ShouldDraw_Impl() )
 		return;
 
 	CycleToNextGrenadeBombOrMelee();
@@ -2838,7 +2739,7 @@ void CBaseHudWeaponSelection::UserCmd_NextItemWeapon(void)
 void CBaseHudWeaponSelection::UserCmd_NextNonGrenadeWeapon(void)
 {
 	// If we're not allowed to draw, ignore weapon selections
-	if ( !BaseClass::ShouldDraw() )
+	if ( !BaseClass::ShouldDraw_Impl() )
 		return;
 
 	CycleToNextNonGrenadeOrBomb();
@@ -2855,7 +2756,7 @@ void CBaseHudWeaponSelection::UserCmd_NextNonGrenadeWeapon(void)
 void CBaseHudWeaponSelection::UserCmd_PrevWeapon(void)
 {
 	// If we're not allowed to draw, ignore weapon selections
-	if ( !BaseClass::ShouldDraw() )
+	if ( !BaseClass::ShouldDraw_Impl() )
 		return;
 
 	CycleToPrevWeapon();
@@ -2874,7 +2775,7 @@ void CBaseHudWeaponSelection::UserCmd_PrevWeapon(void)
 void CBaseHudWeaponSelection::UserCmd_LastWeapon(void)
 {
 	// If we're not allowed to draw, ignore weapon selections
-	if ( !BaseClass::ShouldDraw() )
+	if ( !BaseClass::ShouldDraw_Impl() )
 		return;
 
 	/*
@@ -2890,7 +2791,7 @@ void CBaseHudWeaponSelection::UserCmd_LastWeapon(void)
 //-----------------------------------------------------------------------------
 // Purpose: Switches the last weapon the player was using
 //-----------------------------------------------------------------------------
-void CBaseHudWeaponSelection::SwitchToLastWeapon( void )
+void CBaseHudWeaponSelection::SwitchToLastWeapon_Impl( void )
 {
 	// Get the player's last weapon
 	CBasePlayer *player = CBasePlayer::GetLocalPlayer();
@@ -2912,7 +2813,7 @@ void CBaseHudWeaponSelection::SetWeaponSelected( void )
 //-----------------------------------------------------------------------------
 // Purpose: Player has chosen to draw the currently selected weapon
 //-----------------------------------------------------------------------------
-void CBaseHudWeaponSelection::SelectWeapon( void )
+void CBaseHudWeaponSelection::SelectWeapon_Impl( void )
 {
 	if ( !GetSelectedWeapon() )
 	{
@@ -2955,7 +2856,7 @@ void CBaseHudWeaponSelection::SelectWeapon( void )
 //-----------------------------------------------------------------------------
 // Purpose: Abort selecting a weapon
 //-----------------------------------------------------------------------------
-void CBaseHudWeaponSelection::CancelWeaponSelection( void )
+void CBaseHudWeaponSelection::CancelWeaponSelection_Impl( void )
 {
 	CBasePlayer *player = CBasePlayer::GetLocalPlayer();
 	if ( !player )
@@ -3061,7 +2962,6 @@ CBaseCombatWeapon *CBaseHudWeaponSelection::GetNextActivePos( int iSlot, int iSl
 class CHudTexture;
 class CBaseCombatWeapon;
 class CBasePlayer;
-class FileWeaponInfo_t;
 class WeaponsResource;
 
 using namespace ::ks::reflect;
@@ -3092,7 +2992,7 @@ WeaponsResource::WeaponsResource( void )
 // Purpose: 
 // Output : 
 //-----------------------------------------------------------------------------
-WeaponsResource::~WeaponsResource( void )
+WeaponsResource::~WeaponsResource() noexcept
 {
 }
 
@@ -3135,7 +3035,7 @@ void WeaponsResource::LoadAllWeaponSprites( void )
 void WeaponsResource::LoadWeaponSprites( WEAPON_FILE_INFO_HANDLE hWeaponFileInfo )
 {
 	// WeaponsResource is a friend of CBaseCombatWeapon
-	FileWeaponInfo_t *pWeaponInfo = GetFileWeaponInfoFromHandle( hWeaponFileInfo );
+	CCSWeaponInfo *pWeaponInfo = GetFileWeaponInfoFromHandle( hWeaponFileInfo );
 
 	if ( !pWeaponInfo )
 		return;
@@ -3285,7 +3185,7 @@ CHudTexture *WeaponsResource::GetAmmoIconFromWeapon( int iAmmoId )
 //-----------------------------------------------------------------------------
 // Purpose: Get a pointer to a weapon using this ammo
 //-----------------------------------------------------------------------------
-const FileWeaponInfo_t *WeaponsResource::GetWeaponFromAmmo( int iAmmoId )
+const CCSWeaponInfo *WeaponsResource::GetWeaponFromAmmo( int iAmmoId )
 {
 	CBasePlayer *player = CBasePlayer::GetLocalPlayer();
 	if ( !player )
@@ -3317,7 +3217,7 @@ static CWorld *g_pClientWorld;
 
 void ClientWorldFactoryInit()
 {
-	g_pClientWorld = new CWorld;
+	g_pClientWorld = NewEntity< CWorld >(  );
 }
 
 void ClientWorldFactoryShutdown()
@@ -3342,30 +3242,30 @@ CWorld::CWorld( void )
 {
 }
 
-CWorld::~CWorld( void )
+CWorld::~CWorld() noexcept
 {
 }
 
-bool CWorld::Init( int entnum, int iSerialNum )
+bool CWorld::Init_Impl( int entnum, int iSerialNum )
 {
 	m_flWaveHeight = 0.0f;
 
-	return BaseClass::Init( entnum, iSerialNum );
+	return BaseClass::Init_Impl( entnum, iSerialNum );
 }
 
-void CWorld::Release()
+void CWorld::Release_Impl()
 {
 	Term();
 }
 
-void CWorld::PreDataUpdate( DataUpdateType_t updateType )
+void CWorld::PreDataUpdate_Impl( DataUpdateType_t updateType )
 {
-	BaseClass::PreDataUpdate( updateType );
+	BaseClass::PreDataUpdate_Impl( updateType );
 }
 
-void CWorld::OnDataChanged( DataUpdateType_t updateType )
+void CWorld::OnDataChanged_Impl( DataUpdateType_t updateType )
 {
-	BaseClass::OnDataChanged( updateType );
+	BaseClass::OnDataChanged_Impl( updateType );
 
 	// Always force reset to normal mode upon receipt of world in new map
 	if ( updateType == DATA_UPDATE_CREATED )
@@ -3416,7 +3316,7 @@ int		g_sModelIndexBloodDrop;		// holds the sprite index for the initial blood
 //-----------------------------------------------------------------------------
 // Purpose: Precache global weapon resources
 //-----------------------------------------------------------------------------
-PRECACHE_REGISTER_BEGIN( GLOBAL, WeaponSprites )
+PRECACHE_REGISTER_BEGIN( CLIENTGLOBAL, WeaponSprites )
 	PRECACHE_INDEX( MODEL, "sprites/zerogxplode.vmt", g_sModelIndexFireball )
 	PRECACHE_INDEX( MODEL, "sprites/WXplo1.vmt", g_sModelIndexWExplosion )
 	PRECACHE_INDEX( MODEL, "sprites/steam1.vmt", g_sModelIndexSmoke )
@@ -3432,13 +3332,13 @@ void W_Precache(void)
 	PrecacheFileWeaponInfoDatabase();
 }
 
-void CWorld::Precache( void )
+void CWorld::Precache_Impl( void )
 {
 	// Get weapon precaches
 	W_Precache();	
 }
 
-void CWorld::Spawn( void )
+void CWorld::Spawn_Impl( void )
 {
 	Precache();
 }
@@ -3461,38 +3361,24 @@ const char *CWorld::GetDetailSpriteMaterial() const
 
 using namespace ::ks::reflect;
 
-class CWorldDimsProxy : public IMaterialProxy
-{
-public:
-	CWorldDimsProxy();
-	virtual ~CWorldDimsProxy();
-	virtual bool Init( IMaterial *pMaterial, KeyValues *pKeyValues );
-	virtual void OnBind( void *pC_BaseEntity );
-	virtual void Release( void ) { delete this; }
-	virtual IMaterial *GetMaterial();
-
-public:
-	IMaterialVar *m_pMinsVar;
-	IMaterialVar *m_pMaxsVar;
-};
 
 CWorldDimsProxy::CWorldDimsProxy()
 {
 	m_pMinsVar = m_pMaxsVar = nullptr;
 }
 
-CWorldDimsProxy::~CWorldDimsProxy()
+CWorldDimsProxy::~CWorldDimsProxy() noexcept
 {
 }
 
-bool CWorldDimsProxy::Init( IMaterial *pMaterial, KeyValues *pKeyValues )
+bool CWorldDimsProxy::Init_Impl( IMaterial *pMaterial, KeyValues *pKeyValues )
 {
 	m_pMinsVar = pMaterial->FindVar( "$world_mins", nullptr, false );
 	m_pMaxsVar = pMaterial->FindVar( "$world_maxs", nullptr, false );
 	return true;
 }
 
-void CWorldDimsProxy::OnBind( void *pC_BaseEntity )
+void CWorldDimsProxy::OnBind_Impl( void *pC_BaseEntity )
 {
 	if ( m_pMinsVar && m_pMaxsVar )
 	{
@@ -3505,9 +3391,42 @@ void CWorldDimsProxy::OnBind( void *pC_BaseEntity )
 	}
 }
 
-IMaterial *CWorldDimsProxy::GetMaterial()
+IMaterial *CWorldDimsProxy::GetMaterial_Impl()
 {
 	return m_pMinsVar->GetOwningMaterial();
 }
 
-EXPOSE_MATERIAL_PROXY( CWorldDimsProxy, WorldDims );
+
+void CVScriptGameSystem::LevelInitPreEntity_Impl( void )
+{
+	// <sergiy> Note: we may need script VM garbage collection at this point in the future. Currently, VM does not persist 
+	//          across level boundaries. GC is not necessary because our scripts are supposed to never create circular references
+	//          and everything else is handled with ref counting. For the case of bugs creating circular references, the plan is to add
+	//          diagnostics that detects such loops and warns the developer.
+
+	m_bAllowEntityCreationInScripts = true;
+	VScriptClientInit();
+}
+
+void CVScriptGameSystem::LevelInitPostEntity_Impl( void )
+{
+	m_bAllowEntityCreationInScripts = false;
+}
+
+void CVScriptGameSystem::LevelShutdownPostEntity_Impl( void )
+{
+	VScriptClientTerm();
+}
+
+void CVScriptGameSystem::FrameUpdatePostEntityThink()
+{ 
+	if ( g_pScriptVM )
+		g_pScriptVM->Frame( gpGlobals->frametime );
+}
+
+
+CVScriptGameSystem::CVScriptGameSystem()
+{
+	m_kind = GameSystemKindIds::kind_of< CVScriptGameSystem >;
+}
+

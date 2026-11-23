@@ -10,7 +10,6 @@ import ks.math.vector;
 import ks.math.vector4d;
 import ks.math.vmatrix;
 import ks.platform;
-import ks.simd;
 import ks.tier1.iappsystem;
 import ks.tier1.createinterface;
 import ks.tier1.interfaces;
@@ -30,55 +29,21 @@ import std;
 //-----------------------------------------------------------------------------
 // Foward declarations
 //-----------------------------------------------------------------------------
-class IStudioDataCache;
 class CStudioRender;
 
 
 //-----------------------------------------------------------------------------
 // Global interfaces
 //-----------------------------------------------------------------------------
-extern IStudioDataCache *g_pStudioDataCache;
 extern CStudioRender *g_pStudioRenderImp;
 
 
-//-----------------------------------------------------------------------------
-// Internal config structure
-//-----------------------------------------------------------------------------
-struct StudioRenderConfigInternal_t : public StudioRenderConfig_t
-{
-	bool m_bSupportsVertexAndPixelShaders : 1;
-	bool m_bSupportsOverbright : 1;
-	bool m_bEnableHWMorph : 1;
-};
-
-
-//-----------------------------------------------------------------------------
-// All the data needed to render a studiomodel
-//-----------------------------------------------------------------------------
 struct FlexWeights_t
 {
 	float *m_pFlexWeights;
 	float *m_pFlexDelayedWeights;
 };
 
-struct StudioRenderContext_t
-{
-	StudioRenderConfigInternal_t	m_Config;
-	Vector					m_ViewTarget;
-	Vector					m_ViewOrigin;
-	Vector					m_ViewRight;
-	Vector					m_ViewUp;
-	Vector					m_ViewPlaneNormal;
-	Vector4D				m_LightBoxColors[6];
-	LightDesc_t				m_LocalLights[MAXLOCALLIGHTS];
-	int						m_NumLocalLights;
-	float					m_ColorMod[3];
-	float					m_AlphaMod;
-	IMaterial*				m_pForcedMaterial[MAX_MAT_OVERRIDES];
-	OverrideType_t			m_nForcedMaterialType;
-	int						m_nForcedMaterialIndex[MAX_MAT_OVERRIDES];
-	int						m_nForcedMaterialIndexCount;
-};
 
 
 //-----------------------------------------------------------------------------
@@ -106,143 +71,3 @@ struct StudioRenderContext_t
 	{																	\
 		pCallQueue->QueueCall( pObject, &ClassName::FuncName, ##__VA_ARGS__ );	\
 	}
-
-
-//-----------------------------------------------------------------------------
-// Implementation of IStudioRender
-//-----------------------------------------------------------------------------
-class CStudioRenderContext : public IStudioRender
-{
-	// App system protocol (a tier 3 system)
-public:
-	bool Connect( CreateInterfaceFn factory );
-	void Disconnect();
-	void *QueryInterface( const char *pInterfaceName );
-	InitReturnVal_t Init();
-	void Shutdown();
-
-	// Methods of IStudioRender
-public:
-	void BeginFrame( void );
-	void EndFrame( void );
-	void UpdateConfig( const StudioRenderConfig_t& config );
-	void GetCurrentConfig( StudioRenderConfig_t& config );
-	bool LoadModel(studiohdr_t *pStudioHdr, void *pVtxData, studiohwdata_t *pHardwareData);
-	void UnloadModel( studiohwdata_t *pHardwareData );
-	void RefreshStudioHdr( studiohdr_t* pStudioHdr, studiohwdata_t* pHardwareData );
-	void SetEyeViewTarget( const studiohdr_t *pStudioHdr, int nBodyIndex, const Vector& worldPosition );
-	void SetAmbientLightColors( const Vector *pAmbientOnlyColors );
-	void SetAmbientLightColors( const Vector4D *pAmbientOnlyColors );
-	void SetLocalLights( int numLights, const LightDesc_t *pLights );
-	int GetNumAmbientLightSamples();
-	const Vector *GetAmbientLightDirections();
-	void SetViewState( const Vector& viewOrigin, const Vector& viewRight, const Vector& viewUp, const Vector& viewPlaneNormal );
-	int GetNumLODs( const studiohwdata_t &hardwareData ) const;
-	float GetLODSwitchValue( const studiohwdata_t &hardwareData, int lod ) const;
-	void SetLODSwitchValue( studiohwdata_t &hardwareData, int lod, float switchValue );
-	void SetColorModulation( const float* pColor );
-	void SetAlphaModulation( float alpha );
-	void DrawModel( DrawModelResults_t *pResults, const DrawModelInfo_t& info, matrix3x4_t *pCustomBoneToWorld, float *pFlexWeights, float *pFlexDelayedWeights, const Vector& origin, int flags = STUDIORENDER_DRAW_ENTIRE_MODEL );
-	void DrawModelArray( const StudioModelArrayInfo_t &drawInfo, int arrayCount, StudioArrayInstanceData_t *pInstanceData, int instanceStride, int flags );
-	void DrawModelArray( const StudioModelArrayInfo2_t &drawInfo, int nArrayCount, StudioArrayData_t *pArrayData, int nInstanceStride, int flags = STUDIORENDER_DRAW_ENTIRE_MODEL );
-	void DrawModelShadowArray( int nCount, StudioArrayData_t *pShadowData, int nInstanceStride, int flags );
-	void DrawModelStaticProp( const DrawModelInfo_t& info, const matrix3x4_t &modelToWorld, int flags = STUDIORENDER_DRAW_ENTIRE_MODEL );
-	void DrawModelArrayStaticProp( const DrawModelInfo_t& info, int nInstanceCount, const MeshInstanceData_t *pInstanceData, ColorMeshInfo_t **pColorMeshes );
-	void DrawStaticPropDecals( const DrawModelInfo_t &drawInfo, const matrix3x4_t &modelToWorld );
-	void DrawStaticPropShadows( const DrawModelInfo_t &drawInfo, const matrix3x4_t &modelToWorld, int flags );
-	void ForcedMaterialOverride( IMaterial *newMaterial, OverrideType_t nOverrideType = OVERRIDE_NORMAL, int nMaterialIndex = -1 );
-	bool IsForcedMaterialOverride();
-	StudioDecalHandle_t CreateDecalList( studiohwdata_t * a1 )	{ return (g_pStudioRenderImp)->CreateDecalList( a1 ); };
-	void DestroyDecalList( StudioDecalHandle_t handle );
-	void AddDecal( StudioDecalHandle_t handle, studiohdr_t *pStudioHdr, matrix3x4_t *pBoneToWorld, const Ray_t & ray, const Vector& decalUp, IMaterial* pDecalMaterial, float radius, int body, bool noPokethru, int maxLODToDecal = ADDDECAL_TO_ALL_LODS, void *pvProxyUserData = nullptr, int nAdditionalDecalFlags = 0 );
-	void ComputeLighting( const Vector* pAmbient, int lightCount, LightDesc_t* pLights, const Vector& pt, const Vector& normal, Vector& lighting );
-	void ComputeLightingConstDirectional( const Vector* pAmbient, int lightCount, LightDesc_t* pLights, const Vector& pt, const Vector& normal, Vector& lighting, float flDirectionalAmount );
-	void AddShadow( IMaterial* pMaterial, void* pProxyData, FlashlightState_t *pFlashlightState, VMatrix *pWorldToTexture, ITexture *pFlashlightDepthTexture );
-	void ClearAllShadows();
-	int ComputeModelLod( studiohwdata_t* pHardwareData, float flUnitSphereSize, float *pMetric = nullptr );
-	void GetPerfStats( DrawModelResults_t *pResults, const DrawModelInfo_t &info, ks::text_writer *pSpewBuf = nullptr ) const;
-	void GetTriangles( const DrawModelInfo_t& info, matrix3x4_t *pBoneToWorld, GetTriangles_Output_t &out );
-	int GetMaterialList( studiohdr_t *pStudioHdr, int count, IMaterial** ppMaterials );
-	int GetMaterialListFromBodyAndSkin( MDLHandle_t studio, int nSkin, int nBody, int nCountOutputMaterials, IMaterial** ppOutputMaterials );
-
-	// Gathers information about faces rendered this past frame and feeds them into the given callback function (presuambly to spew)
-	// Callback may be invoked on mat queue thread!
-	void GatherRenderedFaceInfo( IStudioRender::FaceInfoCallbackFunc_t pFunc );
-
-	// Other public methods
-public:
-	CStudioRenderContext();
-	~CStudioRenderContext();
-
-private:
-	// Load, unload materials
-	void LoadMaterials( studiohdr_t *phdr, OptimizedModel::FileHeader_t *, studioloddata_t &lodData, int lodID );
-
-	// Determines material flags
-	void ComputeMaterialFlags( studiohdr_t *phdr, IMaterial *pMaterial );
-
-	// Creates, destroys static meshes
-	void R_StudioCreateStaticMeshes( studiohdr_t *pStudioHdr, OptimizedModel::FileHeader_t* pVtxHdr,
-		studiohwdata_t *pStudioHWData, int lodID, int *pColorMeshID );
-	void R_StudioCreateSingleMesh( studiohdr_t *pStudioHdr, studioloddata_t *pStudioLodData, 
-		mstudiomesh_t* pMesh, OptimizedModel::MeshHeader_t* pVtxMesh, int numBones, 
-		studiomeshdata_t* pMeshData, int *pColorMeshID );
-	void R_StudioDestroyStaticMeshes( int numStudioMeshes, studiomeshdata_t **ppStudioMeshes );
-
-	// Determine if any strip groups shouldn't be morphed
-	void DetermineHWMorphing( mstudiomodel_t *pModel, OptimizedModel::ModelLODHeader_t *pVtxLOD );
-
-	// Count deltas affecting a particular stripgroup
-	int CountDeltaFlexedStripGroups( mstudiomodel_t *pModel, OptimizedModel::ModelLODHeader_t *pVtxLOD );
-
-	// Count vertices affected by deltas in a particular strip group
-	int CountFlexedVertices( mstudiomesh_t* pMesh, OptimizedModel::StripGroupHeader_t* pStripGroup );
-
-	// Builds morph data
-	void R_StudioBuildMorph( studiohdr_t *pStudioHdr, studiomeshgroup_t* pMeshGroup,	mstudiomesh_t* pMesh,
-		OptimizedModel::StripGroupHeader_t *pStripGroup );
-
-	// Builds the decal bone remap for a particular mesh
-	void ComputeHWMorphDecalBoneRemap( studiohdr_t *pStudioHdr, OptimizedModel::FileHeader_t *pVtxHdr, studiohwdata_t *pStudioHWData, int nLOD );
-	void BuildDecalBoneMap( studiohdr_t *pStudioHdr, int *pUsedBones, int *pBoneRemap, int *pMaxBoneCount, mstudiomesh_t* pMesh, OptimizedModel::StripGroupHeader_t* pStripGroup );
-
-	// Helper methods used to construct static meshes
-	int GetNumBoneWeights( const OptimizedModel::StripGroupHeader_t *pGroup );
-	VertexFormat_t CalculateVertexFormat( const studiohdr_t *pStudioHdr, const studioloddata_t *pStudioLodData,
-										  const mstudiomesh_t* pMesh, OptimizedModel::StripGroupHeader_t *pGroup, bool bIsHwSkinned );
-	VertexStreamSpec_t *CalculateStreamSpec(	const studiohdr_t *pStudioHdr, const studioloddata_t *pStudioLodData,
-		const mstudiomesh_t* pMesh, OptimizedModel::StripGroupHeader_t *pGroup, bool bIsHwSkinned, VertexFormat_t *pVertexFormat );
-	bool MeshNeedsTangentSpace( studiohdr_t *pStudioHdr, studioloddata_t *pStudioLodData, mstudiomesh_t* pMesh );
-	void R_StudioBuildMeshGroup( const char *pModelName, bool bNeedsTangentSpace, studioloddata_t *pStudioLodData,
-		studiomeshgroup_t* pMeshGroup, OptimizedModel::StripGroupHeader_t *pStripGroup, mstudiomesh_t* pMesh,
-		studiohdr_t *pStudioHdr, VertexFormat_t vertexFormat, VertexStreamSpec_t *pStreamSpec );
-	void R_StudioBuildMeshStrips( studiomeshgroup_t* pMeshGroup,
-		OptimizedModel::StripGroupHeader_t *pStripGroup );
-	template <VertexCompressionType_t T> bool R_AddVertexToMesh( const char *pModelName, bool bNeedsTangentSpace, CMeshBuilder& meshBuilder, 
-		OptimizedModel::Vertex_t* pVertex, mstudiomesh_t* pMesh, const mstudio_meshvertexdata_t *vertData, bool hwSkin, bool bExtraUv );
-
-	// This will generate random flex data that has a specified # of non-zero values
-	void GenerateRandomFlexWeights( int nWeightCount, float* pWeights, float *pDelayedWeights );
-
-	// Computes LOD
-	int ComputeRenderLOD( IMatRenderContext *pRenderContext, const DrawModelInfo_t& info, const Vector &origin, float *pMetric );
-
-	// This invokes proxies of all materials that are queued to be rendered
-	void InvokeBindProxies( IMatRenderContext *pRenderContext, ICallQueue *pCallQueue, const DrawModelInfo_t &info );
-
-private:
-	StudioRenderContext_t m_RC;
-
-	// Used by the lighting computation methods,
-	// this is only here to prevent constructors in lightpos_t from being repeatedly run
-	lightpos_t m_pLightPos[MAXLIGHTCOMPUTE];
-};
-
-
-//-----------------------------------------------------------------------------
-// Inline methods
-//-----------------------------------------------------------------------------
-inline int CStudioRenderContext::ComputeModelLod( studiohwdata_t *pHardwareData, float flUnitSphereSize, float *pMetric )
-{
-	return ComputeModelLODAndMetric( pHardwareData, flUnitSphereSize, pMetric );
-}

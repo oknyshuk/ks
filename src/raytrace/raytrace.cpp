@@ -641,7 +641,7 @@ void RayTracingEnvironment::Trace4Rays(const FourRays &rays, fltx4 TMin, fltx4 T
 							// Also B2 is currently B1 + B0 and needs to be 1 - (B1+B0) in order to be a real
 							// barycentric coordinate.  Compute that now and pass it to the callback
 							fltx4 b2 = SubSIMD( Four_Ones, B2 );
-							if ( pCallback->VisitTriangle_ShouldContinue( *tri, rays, &did_hit, &B1, &b2, &B0, tnum ) )
+							if ( ( *pCallback )( *tri, rays, &did_hit, &B1, &b2, &B0, tnum ) )
 							{
 								did_hit = (bi32x4)Four_Zeros;
 							}

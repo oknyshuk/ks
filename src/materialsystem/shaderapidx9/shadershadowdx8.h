@@ -159,6 +159,10 @@ struct ShadowShaderState_t
 //-----------------------------------------------------------------------------
 class IShaderShadowDX8 : public IShaderShadow
 {
+protected:
+	// Only the backend object of this program derives from it (and its members downcast to that object).
+	IShaderShadowDX8() = default;
+
 public:
 	// Initializes it
 	void Init();

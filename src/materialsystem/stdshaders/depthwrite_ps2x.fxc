@@ -11,7 +11,7 @@ struct PS_INPUT
 #endif
 
 #if 0
-#if !defined( _X360 ) && !defined( _PS3 ) && defined(SHADER_MODEL_PS_3_0)
+#if defined(SHADER_MODEL_PS_3_0)
 	float2 vScreenPos : VPOS;
 #endif
 #endif
@@ -35,7 +35,7 @@ float4 main( PS_INPUT i ) : COLOR
 
 #if 0
 		// rg - shadow buffer dithering - experimental, but shows promise on large transparent shadow casters. May put this on a combo in CS:GO.
-		#if !defined( _X360 ) && !defined( _PS3 ) && defined(SHADER_MODEL_PS_3_0)
+		#if defined(SHADER_MODEL_PS_3_0)
 		{
 			float2 vScreenPos = frac( i.vScreenPos * .5f ) * 2.0f;
 			threshold = ( ( vScreenPos.y * 3.0f + ( vScreenPos.y * 2.0f - 1.0f ) * vScreenPos.x * -2.0f ) - 2.0f ) * ( 1.0f / 4.0f );

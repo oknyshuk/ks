@@ -10,7 +10,6 @@ import ks.core.color;
 import ks.core.tslist;
 import ks.core.types;
 import ks.platform;
-import ks.simd;
 export import ks.tier1.iappsystem;
 export import ks.tier1.icvar;
 export import ks.tier1.convar;
@@ -219,14 +218,11 @@ class ICvar
 public:
 	ICvar();
 
-	// App system protocol. Not an IAppSystem: CAppSystemGroup drives it by kind (see AppSystemRef).
-	bool Connect( CreateInterfaceFn factory );
+	// Lifetime: the startup code calls Connect, Init, Shutdown, Disconnect in a fixed order.
+	bool Connect();
 	void Disconnect();
-	void *QueryInterface( const char *pInterfaceName );
 	InitReturnVal_t Init();
 	void Shutdown();
-	const AppSystemInfo_t *GetDependencies() { return nullptr; }
-	void Reconnect( CreateInterfaceFn factory, const char *pInterfaceName ) { ReconnectInterface( factory, pInterfaceName ); }
 
 	// Allocate a unique DLL identifier
 	CVarDLLIdentifier_t AllocateDLLIdentifier();

@@ -3,7 +3,6 @@
 import std;
 import ks.core.dbg;
 import ks.platform;
-import ks.simd;
 import ks.tier1.interfaces;
 
 #include "resourcefile/resourcestream.h"
@@ -29,7 +28,7 @@ public: \
 #define DECLARE_SCHEMA_VIRTUAL_CLASS_HELPER( _className, _bindingType ) \
 	DECLARE_SCHEMA_CLASS_HELPER( _className, _bindingType ); \
 public: \
-	virtual const CSchemaClassBindingBase *Schema_GetBinding( ) const { return &s_##_className##SchemaBinding; } \
+	const CSchemaClassBindingBase *Schema_GetBinding( ) const { return &s_##_className##SchemaBinding; } \
 	const CResourceStructIntrospection *Schema_GetIntrospection( ) const { return Schema_GetBinding()->GetIntrospection(); }
 
 #define DECLARE_SCHEMA_PLAIN_CLASS_HELPER( _className, _bindingType ) \
@@ -108,12 +107,17 @@ void PrintGeneric( const void *pData, const CResourceStructIntrospection *pIntro
 
 //////////////////////////////////////////////////////////////////////////
 
+// Type-erased class binding: each binding records how to construct, destruct and size
+// its class as plain function pointers (no vtable).
 class CSchemaClassBindingBase
 {
 public:
-	CSchemaClassBindingBase( const char* pClassName ):
+	CSchemaClassBindingBase( const char* pClassName, void (*pfnConstruct)( void* ), void (*pfnDestruct)( void* ), int nSize ):
 		m_pClassName(pClassName),
-		m_pIntrospection(nullptr)
+		m_pIntrospection(nullptr),
+		m_pfnConstruct(pfnConstruct),
+		m_pfnDestruct(pfnDestruct),
+		m_nSize(nSize)
 	{
 		// Hook into the local class binding list
 		m_pNextBinding = sm_pClassBindingList;
@@ -125,9 +129,9 @@ public:
 		return m_pClassName;
 	}
 
-	virtual void ConstructInPlace( void* pMemory ) const = 0;
-	virtual void DestructInPlace( void* pMemory ) const = 0;
-	virtual int GetSize() const = 0;
+	void ConstructInPlace( void* pMemory ) const { m_pfnConstruct( pMemory ); }
+	void DestructInPlace( void* pMemory ) const { m_pfnDestruct( pMemory ); }
+	int GetSize() const { return m_nSize; }
 
 	const CResourceStructIntrospection *GetIntrospection() const;
 	static void Install();
@@ -136,6 +140,9 @@ protected:
 	const char *m_pClassName;
 	mutable const CResourceStructIntrospection *m_pIntrospection;
 	CSchemaClassBindingBase *m_pNextBinding;
+	void (*m_pfnConstruct)( void* );
+	void (*m_pfnDestruct)( void* );
+	int m_nSize;
 
 	static CSchemaClassBindingBase *sm_pClassBindingList;
 };
@@ -144,24 +151,12 @@ template<class TSchemaClass> class CSchemaClassBinding: public CSchemaClassBindi
 {
 public:
 	CSchemaClassBinding( const char* pClassName ):
-		CSchemaClassBindingBase( pClassName )
+		CSchemaClassBindingBase( pClassName,
+			[]( void *pMemory ) { new(pMemory) TSchemaClass; },
+			[]( void *pMemory ) { ((TSchemaClass*)(pMemory))->~TSchemaClass(); },
+			(int)sizeof(TSchemaClass) )
 	{
 		// nop
-	}
-
-	virtual void ConstructInPlace( void* pMemory ) const
-	{
-		new(pMemory) TSchemaClass;
-	}
-
-	virtual void DestructInPlace( void* pMemory ) const
-	{
-		((TSchemaClass*)(pMemory))->~TSchemaClass();
-	}
-
-	virtual int GetSize() const
-	{
-		return sizeof(TSchemaClass);
 	}
 };
 
@@ -169,24 +164,12 @@ template<class TSchemaClass> class CSchemaAbstractClassBinding: public CSchemaCl
 {
 public:
 	CSchemaAbstractClassBinding( const char* pClassName ):
-		CSchemaClassBindingBase(pClassName)
+		CSchemaClassBindingBase( pClassName,
+			[]( void * ) { Error( "Cannot construct abstract schema class\n" ); },
+			[]( void * ) { Error( "Cannot destruct abstract schema class\n" ); },
+			(int)sizeof(TSchemaClass) )
 	{
 		// nop
-	}
-
-	virtual void ConstructInPlace( void* pMemory ) const
-	{
-		Error( "Cannot construct abstract class %s\n", m_pClassName );
-	}
-
-	virtual void DestructInPlace( void* pMemory ) const
-	{
-		Error( "Cannot destruct abstract class %s\n", m_pClassName );
-	}
-
-	virtual int GetSize() const
-	{
-		return sizeof(TSchemaClass);
 	}
 };
 

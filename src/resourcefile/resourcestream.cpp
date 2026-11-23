@@ -8,13 +8,21 @@ import ks.core.dbg;
 import ks.core.platform;
 import ks.core.types;
 import ks.platform;
-import ks.simd;
 import ks.tier1.strtools;
 #include "resourcefile/resourcestream.h"
 import std;
+import ks.tier1.closed_set;
 
-CResourceStream::CResourceStream(  )
+inline constexpr std::meta::info kResourceStreams[] = {
+	^^CResourceStreamVM,
+	^^CResourceStreamFixed,
+	^^CResourceStreamGrowable,
+};
+using ResourceStreamKinds = ks::closed_set< ^^CResourceStream, kResourceStreams >;
+
+CResourceStream::CResourceStream( std::uint16_t kind )
 {
+	m_kind = kind;
 	m_pData = nullptr;
 	m_nCommitted = 0;
 	m_nUsed = 0;
@@ -22,8 +30,13 @@ CResourceStream::CResourceStream(  )
 	m_nMaxAlignment = 4;
 }
 
-										   
+void CResourceStream::Commit( uint nNewCommit )
+{
+	ResourceStreamKinds::dispatch< ^^CResourceStream::Commit_Impl >( this, m_kind, nNewCommit );
+}
+
 CResourceStreamVM::CResourceStreamVM( uint nReserveSize )
+	: CResourceStream( ResourceStreamKinds::kind_of< CResourceStreamVM > )
 {
 	m_pData = nullptr;
 	m_nReserved = 0;
@@ -42,6 +55,7 @@ CResourceStreamVM::~CResourceStreamVM( )
 
 
 CResourceStreamFixed::CResourceStreamFixed( void *pPreallocatedData, uint nPreallocatedDataSize ):
+	CResourceStream( ResourceStreamKinds::kind_of< CResourceStreamFixed > ),
 	m_bOwnMemory( false )
 {
 	m_pData = ( uint8* )pPreallocatedData;
@@ -53,6 +67,7 @@ CResourceStreamFixed::CResourceStreamFixed( void *pPreallocatedData, uint nPreal
 
 
 CResourceStreamFixed::CResourceStreamFixed( uint nPreallocatedDataSize ):
+	CResourceStream( ResourceStreamKinds::kind_of< CResourceStreamFixed > ),
 	m_bOwnMemory( true )
 {
 	m_pData = new uint8[ nPreallocatedDataSize ];
@@ -68,7 +83,7 @@ CResourceStreamFixed::~CResourceStreamFixed()
 	m_nCommitted = 0;
 }
 
-void CResourceStreamFixed::Commit( uint nNewCommit )
+void CResourceStreamFixed::Commit_Impl( uint nNewCommit )
 {
 	if ( nNewCommit > m_nCommitted )
 	{
@@ -78,6 +93,7 @@ void CResourceStreamFixed::Commit( uint nNewCommit )
 
 
 CResourceStreamGrowable::CResourceStreamGrowable( uint nReserveDataSize )
+	: CResourceStream( ResourceStreamKinds::kind_of< CResourceStreamGrowable > )
 {
 	m_pData = nReserveDataSize ? new uint8[ nReserveDataSize ] : nullptr;
 	m_nCommitted = nReserveDataSize;
@@ -90,7 +106,7 @@ CResourceStreamGrowable::~CResourceStreamGrowable( )
 }
 
 
-void CResourceStreamGrowable::Commit( uint nNewCommit )
+void CResourceStreamGrowable::Commit_Impl( uint nNewCommit )
 {
 	if ( nNewCommit > m_nCommitted )
 	{
@@ -183,7 +199,7 @@ void* CResourceStream::AllocateBytes( uint numBytes )
 }
 
 
-void CResourceStreamVM::Commit( uint nNewCommit )
+void CResourceStreamVM::Commit_Impl( uint nNewCommit )
 {
 	if ( nNewCommit > m_nReserved )
 	{

@@ -5,6 +5,7 @@ module;
 #include <stddef.h>
 #include <rocketui/rmlui.h>
 #include <rocketui/rocketui.h>
+#include "../../../../adapters/rmlui/rocketui_adapter.h"
 #include "rkhud_model.h"
 #include "../../hud_element_helper.h"
 #include "igameevents.h"
@@ -14,18 +15,19 @@ module ks.client:cstrike15.RocketUI.rkconsole;
 import std;
 import ks.core.color;
 import ks.platform;
-import ks.simd;
 import ks.tier1.icvar;
-import :particlemgr;
 import ks.core.basetypes;
 import ks.tier1.convar;
 import ks.game.shareddefs;
+import :core_types;
+import :game_system;
+import :hud_core;
 
 class RocketConsole
 {
 public:
     RocketConsole();
-    ~RocketConsole();
+    ~RocketConsole() noexcept;
 
     void Initialize();
     void Shutdown();
@@ -171,7 +173,6 @@ Rml::ElementDocument *RkLoadDocument( RocketDesinationContext_t ctx, const char 
 // that section are re-evaluated, so one element updating does not cost the rest.
 void RkHudDirty( const char *section );
 
-class CHudElement;
 
 // Document lifetime for the RmlUi-backed HUD elements.
 //
@@ -196,8 +197,8 @@ public:
     explicit RkHudDocument( const char *pElementName ) : CHudElement( pElementName ) {}
 
     // CHudElement
-    void LevelInit() override { Load(); }
-    void LevelShutdown() override { Unload(); }
+    void LevelInit_Impl() { Load(); }
+    void LevelShutdown_Impl() { Unload(); }
 
     Rml::ElementDocument *m_pDocument = nullptr;
     bool m_bVisible = false;
@@ -253,12 +254,12 @@ public:
     static const char *kDocument;
 
     explicit RkHudBuyMenu( const char * value );
-    virtual ~RkHudBuyMenu();
+    ~RkHudBuyMenu() noexcept;
 
     // Overrides from CHudElement
-    void LevelInit() override;
-    virtual void SetActive(bool bActive);
-    virtual bool ShouldDraw(void);
+    void LevelInit_Impl();
+    void SetActive_Impl(bool bActive);
+    bool ShouldDraw_Impl(void);
     void ShowPanel(bool bShow, bool force);
 
     // Game event handler
@@ -268,8 +269,6 @@ public:
     void OnNewFrameBuyMenu();
 };
 
-extern ConVar cl_drawhud;
-extern ConVar cl_showtextmsg;
 
 class RkHudChat : public RkHudDocument<RkHudChat> {
 public:
@@ -282,7 +281,7 @@ public:
         FOE,
     };
     explicit RkHudChat(const char *value);
-    virtual ~RkHudChat();
+    ~RkHudChat() noexcept;
 
     bool ChatRaised();
 
@@ -299,10 +298,10 @@ public:
     }
 
     // Overrides from CHudElement
-    void LevelInit() override;
-    void LevelShutdown() override;
-    virtual void SetActive(bool bActive);
-    virtual bool ShouldDraw(void);
+    void LevelInit_Impl();
+    void LevelShutdown_Impl();
+    void SetActive_Impl(bool bActive);
+    bool ShouldDraw_Impl(void);
     void ShowPanel(bool bShow, bool force);
     void OnLoad();
     void OnUnload();
@@ -315,41 +314,38 @@ public:
     CUserMessageBinder m_UMCMsgTextMsg;
 };
 
-extern ConVar cl_drawhud;
 
 class RkHudCrosshair : public RkHudDocument<RkHudCrosshair> {
 public:
     static const char *kDocument;
 
     explicit RkHudCrosshair(const char *pElementName);
-    virtual ~RkHudCrosshair();
+    ~RkHudCrosshair() noexcept;
 
     // Overrides from CHudElement
-    virtual void SetActive(bool bActive);
-    virtual bool ShouldDraw(void);
+    void SetActive_Impl(bool bActive);
+    bool ShouldDraw_Impl(void);
     void ShowPanel(bool bShow, bool force);
 
-private:
+public:
     void UpdateCrosshair();
 };
 
-extern ConVar cl_drawhud;
 
 class RkHudInfoBar : public RkHudDocument<RkHudInfoBar> {
 public:
     static const char *kDocument;
 
     explicit RkHudInfoBar(const char *value);
-    virtual ~RkHudInfoBar();
+    ~RkHudInfoBar() noexcept;
 
     // Overrides from CHudElement
-    virtual void SetActive(bool bActive);
-    virtual bool ShouldDraw(void);
+    void SetActive_Impl(bool bActive);
+    bool ShouldDraw_Impl(void);
     void ShowPanel(bool bShow, bool force);
 
 };
 
-extern ConVar cl_drawhud;
 
 class RkHudKillfeed : public RkHudDocument<RkHudKillfeed>
 {
@@ -357,20 +353,20 @@ public:
     static const char *kDocument;
 
     explicit RkHudKillfeed( const char *value );
-    virtual ~RkHudKillfeed();
+    ~RkHudKillfeed() noexcept;
 
     // Overrides from CHudElement
-    void LevelInit() override;
-    void LevelShutdown() override;
-    virtual void SetActive(bool bActive);
-    virtual bool ShouldDraw(void);
+    void LevelInit_Impl();
+    void LevelShutdown_Impl();
+    void SetActive_Impl(bool bActive);
+    bool ShouldDraw_Impl(void);
     void ShowPanel(bool bShow, bool force);
     void OnLoad();
 
     // Game event handler
     void FireGameEvent( IGameEvent *event );
 
-private:
+public:
     void CheckForOldEntries();
     void OnPlayerDeath( IGameEvent *event );
 };
@@ -391,7 +387,6 @@ private:
     static bool m_bVisible;
 };
 
-class RkPauseMenuButtons;
 
 // Dismiss the in-game UI and hand the mouse back to the game. See the definition:
 // hiding our own documents is not enough.
@@ -413,7 +408,6 @@ private:
     static bool m_bVisible;
 };
 
-extern ConVar cl_drawhud;
 
 struct SpottedInfo
 {
@@ -437,12 +431,12 @@ public:
     static const char *kDocument;
 
     explicit RkHudRadar( const char *value );
-    virtual ~RkHudRadar();
+    ~RkHudRadar() noexcept;
 
     // Overrides from CHudElement
-    void LevelInit() override;
-    virtual void SetActive(bool bActive);
-    virtual bool ShouldDraw(void);
+    void LevelInit_Impl();
+    void SetActive_Impl(bool bActive);
+    bool ShouldDraw_Impl(void);
     void ShowPanel(bool bShow, bool force);
     void OnLoad();
 
@@ -463,36 +457,34 @@ public:
     CUserMessageBinder m_UMCMsgProcessSpottedEntityUpdate;
 };
 
-extern ConVar cl_drawhud;
 
 class RkHudRoundTimer : public RkHudDocument<RkHudRoundTimer> {
 public:
     static const char *kDocument;
 
     explicit RkHudRoundTimer( const char *value );
-    virtual ~RkHudRoundTimer();
+    ~RkHudRoundTimer() noexcept;
 
     // Overrides from CHudElement
-    virtual void SetActive(bool bActive);
-    virtual bool ShouldDraw(void);
+    void SetActive_Impl(bool bActive);
+    bool ShouldDraw_Impl(void);
     void ShowPanel(bool bShow, bool force);
 
 };
 
-extern ConVar cl_drawhud;
 
 class RkHudScope : public RkHudDocument<RkHudScope> {
 public:
     static const char *kDocument;
 
     explicit RkHudScope(const char *pElementName);
-    virtual ~RkHudScope();
+    ~RkHudScope() noexcept;
 
-    virtual void SetActive(bool bActive);
-    virtual bool ShouldDraw(void);
+    void SetActive_Impl(bool bActive);
+    bool ShouldDraw_Impl(void);
     void ShowPanel(bool bShow, bool force);
 
-private:
+public:
     void UpdateScope();
 
     // Animation state
@@ -500,18 +492,17 @@ private:
     float m_fLineSpreadDistance;
 };
 
-extern ConVar cl_drawhud;
 
 class RkHudScoreboard : public RkHudDocument<RkHudScoreboard> {
 public:
     static const char *kDocument;
 
     explicit RkHudScoreboard(const char *value);
-    virtual ~RkHudScoreboard();
+    ~RkHudScoreboard() noexcept;
 
     // Overrides from CHudElement
-    virtual void SetActive(bool bActive);
-    virtual bool ShouldDraw(void);
+    void SetActive_Impl(bool bActive);
+    bool ShouldDraw_Impl(void);
     void ShowPanel(bool bShow, bool force);
     void OnLoad();
 
@@ -519,7 +510,7 @@ public:
     Rml::Element *m_elemCtSection;
     Rml::Element *m_elemTSection;
 
-private:
+public:
     void Update();
 };
 
@@ -567,21 +558,12 @@ private:
     static bool showing;
 };
 
-// The shared half of a menu panel's lifecycle.
+// The shared half of a menu panel's lifecycle: load the document, warn on failure, Close() on the way out,
+// and Show()/Hide() with a visible flag. The panels keep their own statics and pass them by reference.
 //
-// Six panels (main menu, pause menu, team menu, loading screen, options, play)
-// each had their own copy of: load the document if it isn't up, warn if that
-// failed, Close() and forget it on the way out, and Show()/Hide() while tracking a
-// visible flag. The panels keep their own statics -- these take them by reference,
-// so nothing about how a panel is declared or reached has to change.
-//
-// What stays with the panel is what differs: which controls to populate, and
-// whether it is allowed to open at all.
-//
-// A panel must not close its own document from one of its data-event callbacks:
-// that callback is a data controller, and the close destroys it while the data
-// interpreter is still running its expression. So dismissal only hides, and the
-// transient panels (play, options) are rebuilt on the next load.
+// A panel must not close its own document from a data-event callback: the callback is a data controller,
+// and the close destroys it while the data interpreter still runs its expression. Dismissal only hides;
+// the transient panels (play, options) are rebuilt on the next load.
 
 // Loads the document if needed. Returns it, or nullptr if the load failed; the
 // caller's pointer is updated either way. onLoad/onUnload are the hot-reload pair
@@ -649,17 +631,18 @@ private:
 
 inline constexpr auto MAX_POPUP_TEXT = 256;
 
-class RocketPopupDocument : Rml::EventListener
+class RocketPopupDocument
 {
 public:
     RocketPopupDocument( const char *text, float timeout = 5.0f );
-    virtual ~RocketPopupDocument();
+    ~RocketPopupDocument() noexcept;
     bool IsActive() { return m_pInstance != nullptr; }
     bool IsVisible() { return m_bVisible; }
     Rml::ElementDocument *GetInstance() { return m_pInstance; }
 
-    void ProcessEvent( Rml::Event &event ) override;
+    void ProcessEvent( Rml::Event &event );
 private:
+    RocketEventHook m_hook;
     Rml::ElementDocument *m_pInstance;
     char m_textBuffer[MAX_POPUP_TEXT];
 

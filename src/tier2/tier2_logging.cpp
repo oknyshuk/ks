@@ -6,7 +6,6 @@
 import ks.core.logging;
 import ks.core.wchartypes;
 import ks.platform;
-import ks.simd;
 import ks.tier1.icvar;
 import ks.tier1.interfaces;
 import ks.tier1.strtools;

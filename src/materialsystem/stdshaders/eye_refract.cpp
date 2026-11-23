@@ -5,6 +5,7 @@
 #include "eye_refract_helper.h"
 #include "cloak_blended_pass_helper.h"
 #include "emissive_scroll_blended_pass_helper.h"
+#include "shader_classes.h"
 
 DEFINE_FALLBACK_SHADER( EyeRefract, EyeRefract_dx9 )
 BEGIN_VS_SHADER( EyeRefract_dx9, "Help for Eyes" )
@@ -52,7 +53,7 @@ BEGIN_VS_SHADER( EyeRefract_dx9, "Help for Eyes" )
 		SHADER_PARAM( EMISSIVEBLENDFLOWTEXTURE, SHADER_PARAM_TYPE_TEXTURE, "", "flow map" )
 	END_SHADER_PARAMS
 
-	void SetupVarsEyeRefract( Eye_Refract_Vars_t &info )
+	void CShader::SetupVarsEyeRefract( Eye_Refract_Vars_t &info )
 	{
 		info.m_nFrame = FRAME;
 		info.m_nIris = IRIS;
@@ -78,14 +79,14 @@ BEGIN_VS_SHADER( EyeRefract_dx9, "Help for Eyes" )
 	}
 
 	// Cloak Pass
-	void SetupVarsCloakBlendedPass( CloakBlendedPassVars_t &info )
+	void CShader::SetupVarsCloakBlendedPass( CloakBlendedPassVars_t &info )
 	{
 		info.m_nCloakFactor = CLOAKFACTOR;
 		info.m_nCloakColorTint = CLOAKCOLORTINT;
 		info.m_nRefractAmount = REFRACTAMOUNT;
 	}
 
-	bool NeedsPowerOfTwoFrameBufferTexture( IMaterialVar **params, bool bCheckSpecificToThisFrame ) const 
+	bool CShader::NeedsPowerOfTwoFrameBufferTexture_Impl( IMaterialVar **params, bool bCheckSpecificToThisFrame ) const 
 	{ 
 		if ( params[CLOAKPASSENABLED]->GetIntValue() ) // If material supports cloaking
 		{
@@ -100,7 +101,7 @@ BEGIN_VS_SHADER( EyeRefract_dx9, "Help for Eyes" )
 		return IS_FLAG2_SET( MATERIAL_VAR2_NEEDS_POWER_OF_TWO_FRAME_BUFFER_TEXTURE ); 
 	}
 
-	bool IsTranslucent( IMaterialVar **params ) const
+	bool CShader::IsTranslucent_Impl( IMaterialVar **params ) const
 	{
 		if ( params[CLOAKPASSENABLED]->GetIntValue() ) // If material supports cloaking
 		{
@@ -114,7 +115,7 @@ BEGIN_VS_SHADER( EyeRefract_dx9, "Help for Eyes" )
 	}
 
 	// Emissive Scroll Pass
-	void SetupVarsEmissiveScrollBlendedPass( EmissiveScrollBlendedPassVars_t &info )
+	void CShader::SetupVarsEmissiveScrollBlendedPass( EmissiveScrollBlendedPassVars_t &info )
 	{
 		info.m_nBlendStrength = EMISSIVEBLENDSTRENGTH;
 		info.m_nBaseTexture = IRIS;

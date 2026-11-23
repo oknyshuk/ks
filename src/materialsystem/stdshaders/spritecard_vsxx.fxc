@@ -473,7 +473,7 @@ VS_OUTPUT main( CONST_PC VS_INPUT v
 	}
 	#endif
 
-	#if ( !defined( _X360 ) && !defined( SHADER_MODEL_VS_3_0 ) )
+	#if ( !defined( SHADER_MODEL_VS_3_0 ) )
 	{
 		o.fog = 1.0f;
 	}

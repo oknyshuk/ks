@@ -38,8 +38,8 @@ liability, or tort (including negligence or otherwise) arising in any way
 out of the use of this software, even if advised of the possibility of such
 damage. */
 
+#include "voiceencoder_celt.h"
 #include "ivoicecodec.h"
-#include "iframeencoder.h"
 
 import std;
 #include "celt.h"
@@ -77,41 +77,6 @@ celt_versions g_CeltVersion[CELT_VERSION] =
 	},
 };
 
-class VoiceEncoder_Celt : public IFrameEncoder
-{
-public:
-	VoiceEncoder_Celt();
-	virtual ~VoiceEncoder_Celt();
-
-	// Interfaces IFrameDecoder
-
-	bool Init(int quality, int &rawFrameSize, int &encodedFrameSize);
-	void Release();
-	void DecodeFrame(const char *pCompressed, char *pDecompressedBytes);
-	void EncodeFrame(const char *pUncompressedBytes, char *pCompressed);
-	bool ResetState();
-
-private:
-
-	bool	InitStates();
-	void	TermStates();
-		
-	CELTEncoder *m_EncoderState;	// Celt internal encoder state
-	CELTDecoder *m_DecoderState; // Celt internal decoder state
-	CELTMode	*m_Mode;
-
-	int m_iVersion;
-};
-
-extern IVoiceCodec* CreateVoiceCodec_Frame(IFrameEncoder *pEncoder);
-
-void* CreateCeltVoiceCodec()
-{
-	IFrameEncoder *pEncoder = new VoiceEncoder_Celt;
-	return CreateVoiceCodec_Frame( pEncoder );
-}
-
-static InterfaceReg s_Reg_CreateCeltVoiceCodec( CreateCeltVoiceCodec, "vaudio_celt" );;
 
 //////////////////////////////////////////////////////////////////////
 // Construction/Destruction

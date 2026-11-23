@@ -6,7 +6,6 @@
 import std;
 import ks.math.polyhedron;
 import ks.platform;
-import ks.simd;
 #include "tier2/meshutils.h"
 
 

@@ -11,7 +11,6 @@ import ks.math.mathlib;
 import ks.math.ssemath;
 import ks.math.vector;
 import ks.platform;
-import ks.simd;
 #include "cmodel_engine.h"
 #include "dispcoll_common.h"
 #include "cmodel_private.h"
@@ -24,7 +23,7 @@ import ks.simd;
 int g_DispCollTreeCount = 0;
 CDispCollTree *g_pDispCollTrees = nullptr;
 alignedbbox_t *g_pDispBounds = nullptr;
-class CVirtualTerrain;
+class IVirtualMeshEvent;
 
 //csurface_t dispSurf = { "terrain", 0, 0 };
 
@@ -227,88 +226,82 @@ void DispCollTrees_FreeLeafList( CCollisionBSPData *pBSPData )
 }
 
 // Virtual collision models for terrain
-class CVirtualTerrain : public IVirtualMeshEvent
+IVirtualMeshEvent::IVirtualMeshEvent()
 {
-public:
-	CVirtualTerrain()
+	m_pDispHullData =  nullptr;
+}
+
+void IVirtualMeshEvent::GetVirtualMesh( void *userData, virtualmeshlist_t *pList )
+{
+	int index = size_cast< int >( (intp) userData );
+	contract_assert( index >= 0 && index < g_DispCollTreeCount );
+	g_pDispCollTrees[index].GetVirtualMeshList( pList );
+	pList->pHull = nullptr;
+	if ( m_pDispHullData )
 	{
-		m_pDispHullData =  nullptr;
-	}
-	// Fill out the meshlist for this terrain patch
-	void GetVirtualMesh( void *userData, virtualmeshlist_t *pList )
-	{
-		int index = size_cast< int >( (intp) userData );
-		contract_assert( index >= 0 && index < g_DispCollTreeCount );
-		g_pDispCollTrees[index].GetVirtualMeshList( pList );
-		pList->pHull = nullptr;
-		if ( m_pDispHullData )
+		if ( m_dispHullOffset[index] >= 0 )
 		{
-			if ( m_dispHullOffset[index] >= 0 )
-			{
-				pList->pHull = m_pDispHullData + m_dispHullOffset[index];
-			}
+			pList->pHull = m_pDispHullData + m_dispHullOffset[index];
 		}
 	}
-	// returns the bounds for the terrain patch
-	void GetWorldspaceBounds( void *userData, Vector *pMins, Vector *pMaxs )
+}
+
+void IVirtualMeshEvent::GetWorldspaceBounds( void *userData, Vector *pMins, Vector *pMaxs )
+{
+	int index = size_cast< int >( (intp) userData );
+	*pMins = g_pDispBounds[index].mins;
+	*pMaxs = g_pDispBounds[index].maxs;
+}
+
+void IVirtualMeshEvent::GetTrianglesInSphere( void *userData, const Vector &center, float radius, virtualmeshtrianglelist_t *pList )
+{
+	int index = size_cast< int > ( (intp) userData );
+	pList->triangleCount = g_pDispCollTrees[index].AABBTree_GetTrisInSphere( center, radius, pList->triangleIndices, std::size( pList->triangleIndices ) );
+}
+
+void IVirtualMeshEvent::LevelInit( dphysdisp_t *pLump, int lumpSize )
+{
+	if ( !pLump )
 	{
-		int index = size_cast< int >( (intp) userData );
-		*pMins = g_pDispBounds[index].mins;
-		*pMaxs = g_pDispBounds[index].maxs;
-	}
-	// Query against the AABB tree to find the list of triangles for this patch in a sphere
-	void GetTrianglesInSphere( void *userData, const Vector &center, float radius, virtualmeshtrianglelist_t *pList )
-	{
-		int index = size_cast< int > ( (intp) userData );
-		pList->triangleCount = g_pDispCollTrees[index].AABBTree_GetTrisInSphere( center, radius, pList->triangleIndices, std::size( pList->triangleIndices ) );
-	}
-	void LevelInit( dphysdisp_t *pLump, int lumpSize )
-	{
-		if ( !pLump )
-		{
-			m_pDispHullData = nullptr;
-			return;
-		}
-		int totalHullData = 0;
-		m_dispHullOffset.assign( g_DispCollTreeCount, {} );
-		contract_assert( pLump->numDisplacements==g_DispCollTreeCount );
-		// count the size of the lump
-		unsigned short *pDataSize = (unsigned short *)(pLump+1);
-		for ( int i = 0; i < pLump->numDisplacements; i++ )
-		{
-			if ( pDataSize[i] == (unsigned short)-1 )
-			{
-				m_dispHullOffset[i] = -1;
-				continue;
-			}
-			m_dispHullOffset[i] = totalHullData;
-			totalHullData += pDataSize[i];
-		}
-		m_pDispHullData = new byte[totalHullData];
-		byte *pData = (byte *)(pDataSize + pLump->numDisplacements);
-		std::memcpy( m_pDispHullData, pData, totalHullData );
-#if _DEBUG
-		int offset = pData - ((byte *)pLump);
-		contract_assert( offset + totalHullData == lumpSize );
-#endif
-	}
-	void LevelShutdown()
-	{
-		m_dispHullOffset.clear(); m_dispHullOffset.shrink_to_fit();
-		delete[] m_pDispHullData;
 		m_pDispHullData = nullptr;
+		return;
 	}
+	int totalHullData = 0;
+	m_dispHullOffset.assign( g_DispCollTreeCount, {} );
+	contract_assert( pLump->numDisplacements==g_DispCollTreeCount );
+	// count the size of the lump
+	unsigned short *pDataSize = (unsigned short *)(pLump+1);
+	for ( int i = 0; i < pLump->numDisplacements; i++ )
+	{
+		if ( pDataSize[i] == (unsigned short)-1 )
+		{
+			m_dispHullOffset[i] = -1;
+			continue;
+		}
+		m_dispHullOffset[i] = totalHullData;
+		totalHullData += pDataSize[i];
+	}
+	m_pDispHullData = new byte[totalHullData];
+	byte *pData = (byte *)(pDataSize + pLump->numDisplacements);
+	std::memcpy( m_pDispHullData, pData, totalHullData );
+#if _DEBUG
+	int offset = pData - ((byte *)pLump);
+	contract_assert( offset + totalHullData == lumpSize );
+#endif
+}
 
-public:
-	byte			*m_pDispHullData;
-	std::vector< int > m_dispHullOffset;
-};
+void IVirtualMeshEvent::LevelShutdown()
+{
+	m_dispHullOffset.clear(); m_dispHullOffset.shrink_to_fit();
+	delete[] m_pDispHullData;
+	m_pDispHullData = nullptr;
+}
 
-#include "facade/ivirtualmeshevent.inl"
+
 
 
 // Singleton to implement the callbacks
-static CVirtualTerrain g_VirtualTerrain;
+static IVirtualMeshEvent g_VirtualTerrain;
 // List of terrain collision models for the currently loaded level, indexed by terrain patch index
 static std::vector< CPhysCollide * > g_TerrainList;
 

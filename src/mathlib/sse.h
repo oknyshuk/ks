@@ -4,7 +4,6 @@
 import ks.core.vprof;
 import ks.math.mathlib;
 import ks.platform;
-import ks.simd;
 
 
 float _SSE_Sqrt(float x);

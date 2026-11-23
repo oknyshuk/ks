@@ -4,10 +4,10 @@
 
 import std;
 import ks.platform;
-import ks.simd;
 import ks.tier1.iappsystem;
 import ks.tier1.createinterface;
 import ks.tier1.interfaces;
+import ks.tier1.map_ops;
 #include "tier2/tier2.h"
 #include "tier2/resourceprecacher.h"
 
@@ -24,15 +24,12 @@ class IPrecacheSystem
 {
 public:
 	//--------------------------------------------------------
-	// App system protocol. Not an IAppSystem: CAppSystemGroup drives it by kind (see AppSystemRef).
+	// Lifetime: the startup code calls Connect, Init, Shutdown, Disconnect in a fixed order.
 	//--------------------------------------------------------
-	bool Connect( CreateInterfaceFn factory );
+	bool Connect();
 	void Disconnect();
-	void *QueryInterface( const char *pInterfaceName );
 	InitReturnVal_t Init();
 	void Shutdown();
-	const AppSystemInfo_t *GetDependencies() { return nullptr; }
-	void Reconnect( CreateInterfaceFn factory, const char *pInterfaceName ) { ReconnectInterface( factory, pInterfaceName ); }
 
 	// Precaches/uncaches all resources used by a particular system
 	void Cache( PrecacheHandler_t pPrecacheHandler, PrecacheSystem_t nSystem, 
@@ -46,6 +43,14 @@ public:
 	// Use GLOBAL system, and NULL name to disable limited resource access
 	void LimitResourceAccess( PrecacheSystem_t nSystem, const char *pName );
 	void EndLimitedResourceAccess();
+
+	IPrecacheSystem() = default;
+	IPrecacheSystem( const IPrecacheSystem & ) = delete;
+	IPrecacheSystem &operator=( const IPrecacheSystem & ) = delete;
+
+private:
+	CBaseResourcePrecacher *m_pFirstPrecacher[PRECACHE_SYSTEM_COUNT];
+	ks::idict< ResourceList_t > m_ResourceList[ PRECACHE_SYSTEM_COUNT ];
 };
 
 extern IPrecacheSystem *g_pPrecacheSystem;;

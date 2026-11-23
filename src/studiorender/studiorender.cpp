@@ -2,6 +2,7 @@
 // Copyright (c) 1996-2007 Valve Corporation
 
 import std;
+import std.compat;
 
 import ks.core.dbg;
 import ks.core.memalloc;
@@ -13,7 +14,6 @@ import ks.math.mathlib;
 import ks.math.vector4d;
 import ks.math.vmatrix;
 import ks.platform;
-import ks.simd;
 import ks.tier1.convar;
 import ks.tier1.exprevaluator;
 import ks.tier1.iappsystem;

@@ -153,7 +153,7 @@ public:
 	// Creation/Destruction.
 	CDispCollTree();
 	~CDispCollTree();
-	virtual bool Create( CCoreDispInfo *pDisp );
+	bool Create( CCoreDispInfo *pDisp );
 
 	// Raycasts.
 	// NOTE: These assume you've precalculated invDelta as well as culled to the bounds of this disp

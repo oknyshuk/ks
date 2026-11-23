@@ -3,11 +3,9 @@
 // Copyright (c) 1996-2005 Valve Corporation
 
 #include <protocol.h>
-#include <iserver.h>
 import std;
 import ks.core.types;
 import ks.platform;
-import ks.simd;
 import ks.tier1.bit_ops;
 import ks.tier1.bitbuf;
 #include "clientframe.h"
@@ -24,9 +22,19 @@ enum
 class ISerializedEntities
 {
 public:
-	SerializedEntityHandle_t AllocateSerializedEntity( char const *pFile, int nLine );
+	ISerializedEntities( const ISerializedEntities & ) = delete;
+	ISerializedEntities &operator=( const ISerializedEntities & ) = delete;
+
+	ISerializedEntities();
+
+	~ISerializedEntities();
+
+	SerializedEntityHandle_t AllocateSerializedEntity(char const *pFile, int nLine );
+
 	void ReleaseSerializedEntity( SerializedEntityHandle_t handle );
+
 	SerializedEntityHandle_t CopySerializedEntity( SerializedEntityHandle_t handle, char const *pFile, int nLine );
+
 };
 
 extern ISerializedEntities *g_pSerializedEntities;
@@ -69,7 +77,7 @@ public:
 		m_nNewEntity = -1;
 		m_nHeaderBase = -1;
 	}
-	virtual	~CEntityInfo() {};
+	~CEntityInfo() = default;
 	
 	CClientFrame	*m_pFrom;
 	CClientFrame	*m_pTo;

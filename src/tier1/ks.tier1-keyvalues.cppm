@@ -10,13 +10,12 @@ import ks.core.color;
 import ks.core.dbg;
 import ks.core.types;
 import ks.platform;
-import ks.simd;
 export import ks.tier1.utlvector;
 export import ks.tier1.exprevaluator;
 
 export extern "C++" {
 
-class IBaseFileSystem;
+class IFileSystem;
 class Color;
 class CKeyValuesTokenReader;
 class KeyValues;
@@ -133,15 +132,15 @@ public:
 
 	// File access. Set UsesEscapeSequences true, if resource file/buffer uses Escape Sequences (eg \n, \t)
 	void UsesEscapeSequences(bool state); // default false
-	bool LoadFromFile( IBaseFileSystem *filesystem, const char *resourceName, const char *pathID = nullptr, GetSymbolProc_t pfnEvaluateSymbolProc = nullptr);
-	bool SaveToFile( IBaseFileSystem *filesystem, const char *resourceName, const char *pathID = nullptr, bool bWriteEmptySubkeys = false);
+	bool LoadFromFile( IFileSystem *filesystem, const char *resourceName, const char *pathID = nullptr, GetSymbolProc_t pfnEvaluateSymbolProc = nullptr);
+	bool SaveToFile( IFileSystem *filesystem, const char *resourceName, const char *pathID = nullptr, bool bWriteEmptySubkeys = false);
 
 	// Read from a buffer...  Note that the buffer must be null terminated
-	bool LoadFromBuffer( char const *resourceName, const char *pBuffer, IBaseFileSystem* pFileSystem = nullptr, const char *pPathID = nullptr, GetSymbolProc_t pfnEvaluateSymbolProc = nullptr );
+	bool LoadFromBuffer( char const *resourceName, const char *pBuffer, IFileSystem* pFileSystem = nullptr, const char *pPathID = nullptr, GetSymbolProc_t pfnEvaluateSymbolProc = nullptr );
 
-	bool LoadFromBuffer( char const *resourceName, std::string_view text, IBaseFileSystem* pFileSystem = nullptr, const char *pPathID = nullptr, GetSymbolProc_t pfnEvaluateSymbolProc = nullptr );
+	bool LoadFromBuffer( char const *resourceName, std::string_view text, IFileSystem* pFileSystem = nullptr, const char *pPathID = nullptr, GetSymbolProc_t pfnEvaluateSymbolProc = nullptr );
 
-	bool LoadFromBuffer( char const *resourceName, ks::text_reader &text, IBaseFileSystem* pFileSystem = nullptr, const char *pPathID = nullptr, GetSymbolProc_t pfnEvaluateSymbolProc = nullptr );
+	bool LoadFromBuffer( char const *resourceName, ks::text_reader &text, IFileSystem* pFileSystem = nullptr, const char *pPathID = nullptr, GetSymbolProc_t pfnEvaluateSymbolProc = nullptr );
 
 	// Find a keyValue, create it if it is not found.
 	// Set bCreate to true to create the key if it doesn't already exist (which ensures a valid pointer will be returned)
@@ -320,15 +319,15 @@ private:
 	void RemoveEverything();
 	// NOTE: If both filesystem and pBuf are non-null, it'll save to both of them.
 	// If filesystem is null, it'll ignore f.
-	void RecursiveSaveToFile( IBaseFileSystem *filesystem, FileHandle_t f, ks::text_writer *pBuf, int indentLevel, bool bWriteEmptySubkeys = false );
-	void WriteConvertedString( IBaseFileSystem *filesystem, FileHandle_t f, ks::text_writer *pBuf, const char *pszString );
+	void RecursiveSaveToFile( IFileSystem *filesystem, FileHandle_t f, ks::text_writer *pBuf, int indentLevel, bool bWriteEmptySubkeys = false );
+	void WriteConvertedString( IFileSystem *filesystem, FileHandle_t f, ks::text_writer *pBuf, const char *pszString );
 	
 	void RecursiveLoadFromBuffer( char const *resourceName, CKeyValuesTokenReader &buf, GetSymbolProc_t pfnEvaluateSymbolProc );
 
 	// for handling #include "filename"
 	void AppendIncludedKeys( std::vector< KeyValues * >& includedKeys );
 	void ParseIncludedKeys( char const *resourceName, const char *filetoinclude, 
-		IBaseFileSystem* pFileSystem, const char *pPathID, std::vector< KeyValues * >& includedKeys, GetSymbolProc_t pfnEvaluateSymbolProc );
+		IFileSystem* pFileSystem, const char *pPathID, std::vector< KeyValues * >& includedKeys, GetSymbolProc_t pfnEvaluateSymbolProc );
 
 	// For handling #base "filename"
 	void MergeBaseKeys( std::vector< KeyValues * >& baseKeys );
@@ -336,22 +335,22 @@ private:
 
 	// NOTE: If both filesystem and pBuf are non-null, it'll save to both of them.
 	// If filesystem is null, it'll ignore f.
-	void InternalWrite( IBaseFileSystem *filesystem, FileHandle_t f, ks::text_writer *pBuf, const void *pData, int len );
+	void InternalWrite( IFileSystem *filesystem, FileHandle_t f, ks::text_writer *pBuf, const void *pData, int len );
 
 	// Writes through the file context the callers already hold.
 	template <typename T1, typename T2>
-	void InternalWriteTo( IBaseFileSystem *filesystem, FileHandle_t f, ks::text_writer *pBuf, T1 pData, T2 len )
+	void InternalWriteTo( IFileSystem *filesystem, FileHandle_t f, ks::text_writer *pBuf, T1 pData, T2 len )
 	{
 		InternalWrite( filesystem, f, pBuf, pData, len );
 	}
 	
 	void Init();
-	void WriteIndents( IBaseFileSystem *filesystem, FileHandle_t f, ks::text_writer *pBuf, int indentLevel );
+	void WriteIndents( IFileSystem *filesystem, FileHandle_t f, ks::text_writer *pBuf, int indentLevel );
 
 	void FreeAllocatedValue();
 	void AllocateValueBlock(int size);
 
-	bool ReadAsBinaryPooledFormat( ks::byte_reader &buf, IBaseFileSystem *pFileSystem, unsigned int poolKey, GetSymbolProc_t pfnEvaluateSymbolProc );
+	bool ReadAsBinaryPooledFormat( ks::byte_reader &buf, IFileSystem *pFileSystem, unsigned int poolKey, GetSymbolProc_t pfnEvaluateSymbolProc );
 
 	bool EvaluateConditional( const char *pExpressionString, GetSymbolProc_t pfnEvaluateSymbolProc );
 

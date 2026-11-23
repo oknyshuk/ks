@@ -5,6 +5,7 @@
 
 #include "BaseVSShader.h"
 #include "eyes_dx8_dx9_helper.h"
+#include "shader_classes.h"
 
 DEFINE_FALLBACK_SHADER( eyes, Eyes_dx9 )
 
@@ -25,7 +26,7 @@ BEGIN_VS_SHADER( Eyes_dx9, "Help for Eyes" )
  	    SHADER_PARAM( WARPPARAM, SHADER_PARAM_TYPE_FLOAT,"0.0","animation param between 0 and 1" )
 	END_SHADER_PARAMS
 
-	void SetupVars( Eyes_DX8_DX9_Vars_t &info )
+	void CShader::SetupVars( Eyes_DX8_DX9_Vars_t &info )
 	{
 		info.m_nBaseTexture = BASETEXTURE;
 		info.m_nFrame = FRAME;

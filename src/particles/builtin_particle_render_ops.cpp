@@ -28,6 +28,7 @@ import ks.tier1.strtools;
 #include "tier2/renderutils.h"
 #include "tier2/beamsegdraw.h"
 import std;
+import std.compat;
 #include "materialsystem/imesh.h"
 #include "materialsystem/itexture.h"
 #include "materialsystem/imaterial.h"
@@ -43,6 +44,7 @@ import std;
 	#include "../common/blobulator/implicit/userfunctions.h"
 	#include "../common/blobulator/iblob_renderer.h"
 #endif
+#include "particle_operator_kinds.h"
 
 // Vertex instancing (1 vert submitted per particle, duplicated to 4 (a quad) on the GPU) is supported only on 360
 const bool bUseInstancing = false;
@@ -147,11 +149,7 @@ void SetupParticleVisibility( CParticleCollection *pParticles, CParticleVisibili
 inline constexpr const char *CULL_CP_NORMAL_DESCRIPTOR = "cull system when CP normal faces away from camera";
 inline constexpr const char *CULL_RECURSION_DEPTH_DESCRIPTOR = "cull system starting at this recursion depth";
 	
-struct CullSystemByControlPointData_t
-{
-	int m_nCullControlPoint;		// Control point who's position and orientation we use for culling (-1 for no culling)
-	int m_nViewRecursionDepthStart; // Start culling at this view recursion depth (-1 for no culling)
-};
+
 
 bool ShouldCullParticleSystem( const CullSystemByControlPointData_t *pCullData, CParticleCollection *pParticles, IMatRenderContext *pRenderContext, int nViewResursionDepth )
 {
@@ -196,55 +194,43 @@ static SheetSequenceSample_t s_DefaultSheetSequence =
 };
 
 
-class C_OP_RenderPoints : public CParticleRenderOperatorInstance
+uint32 C_OP_RenderPoints::GetWrittenAttributes_Impl( void ) const
 {
-	DECLARE_PARTICLE_OPERATOR( C_OP_RenderPoints );
+	return 0;
+}
 
-	uint32 GetWrittenAttributes( void ) const
-	{
-		return 0;
-	}
+uint32 C_OP_RenderPoints::GetReadAttributes_Impl( void ) const
+{
+	return PARTICLE_ATTRIBUTE_XYZ_MASK;
+}
 
-	uint32 GetReadAttributes( void ) const
-	{
-		return PARTICLE_ATTRIBUTE_XYZ_MASK;
-	}
+uint64 C_OP_RenderPoints::GetReadControlPointMask_Impl() const
+{
+	uint64 nMask = 0;
+	if ( VisibilityInputs.m_nCPin >= 0 )
+		nMask |= 1ULL << VisibilityInputs.m_nCPin; 
+	return nMask;
+}
 
-	uint64 GetReadControlPointMask() const
-	{
-		uint64 nMask = 0;
-		if ( VisibilityInputs.m_nCPin >= 0 )
-			nMask |= 1ULL << VisibilityInputs.m_nCPin; 
-		return nMask;
-	}
+std::size_t C_OP_RenderPoints::GetRequiredContextBytes_Impl( void ) const
+{
+	return sizeof( C_OP_RenderPointsContext_t );
+}
 
-	void Render( IMatRenderContext *pRenderContext, CParticleCollection *pParticles, const Vector4D &vecDiffuseModulation, void *pContext, int nViewRecursionDepth ) const;
+void C_OP_RenderPoints::InitializeContextData_Impl( CParticleCollection *pParticles, void *pContext ) const
+{
+	C_OP_RenderPointsContext_t *pCtx = reinterpret_cast<C_OP_RenderPointsContext_t *>( pContext );
+	pCtx->m_VisibilityData.m_bUseVisibility = false;
+	pCtx->m_nQueryHandle = 0;
+}
 
-	struct C_OP_RenderPointsContext_t
-	{
-		CParticleVisibilityData m_VisibilityData;
-		int		m_nQueryHandle;
-	};
-
-	std::size_t GetRequiredContextBytes( void ) const
-	{
-		return sizeof( C_OP_RenderPointsContext_t );
-	}
-
-	void InitializeContextData( CParticleCollection *pParticles, void *pContext ) const
-	{
-		C_OP_RenderPointsContext_t *pCtx = reinterpret_cast<C_OP_RenderPointsContext_t *>( pContext );
-		pCtx->m_VisibilityData.m_bUseVisibility = false;
-		pCtx->m_nQueryHandle = 0;
-	}
-};
 
 DEFINE_PARTICLE_OPERATOR( C_OP_RenderPoints, "render_points", OPERATOR_SINGLETON );
 
 BEGIN_PARTICLE_RENDER_OPERATOR_UNPACK( C_OP_RenderPoints ) 
 END_PARTICLE_OPERATOR_UNPACK( C_OP_RenderPoints )
 
-void C_OP_RenderPoints::Render( IMatRenderContext *pRenderContext, CParticleCollection *pParticles, const Vector4D &vecDiffuseModulation, void *pContext, int nViewRecursionDepth ) const
+void C_OP_RenderPoints::Render_Impl( IMatRenderContext *pRenderContext, CParticleCollection *pParticles, const Vector4D &vecDiffuseModulation, void *pContext, int nViewRecursionDepth ) const
 {
 	C_OP_RenderPointsContext_t *pCtx = reinterpret_cast<C_OP_RenderPointsContext_t *>( pContext );
 	IMaterial *pMaterial = pParticles->m_pDef->GetMaterial();
@@ -332,75 +318,29 @@ struct SpriteRenderInfo_t
 	}
 };
 
-class C_OP_RenderSprites : public C_OP_RenderPoints
+std::size_t C_OP_RenderSprites::GetRequiredContextBytes_Impl( void ) const
 {
-	DECLARE_PARTICLE_OPERATOR( C_OP_RenderSprites );
+	return sizeof( C_OP_RenderSpritesContext_t );
+}
 
-	struct C_OP_RenderSpritesContext_t
-	{
-		unsigned int m_nOrientationVarToken;
-		unsigned int m_nOrientationMatrixVarToken;
-		CParticleVisibilityData m_VisibilityData;
-		int		m_nQueryHandle;
-		bool	m_bDidPerfWarning;
-		bool	m_bPerParticleGlow;
-		
-	};
+uint64 C_OP_RenderSprites::GetReadControlPointMask_Impl() const
+{
+	uint64 nMask = 0;
+	if ( m_nOrientationControlPoint >= 0 )
+		nMask |= 1ULL << m_nOrientationControlPoint;
+	if ( VisibilityInputs.m_nCPin >= 0 )
+		nMask |= 1ULL << VisibilityInputs.m_nCPin; 
+	return nMask;
+}
 
-	std::size_t GetRequiredContextBytes( void ) const
-	{
-		return sizeof( C_OP_RenderSpritesContext_t );
-	}
+uint32 C_OP_RenderSprites::GetReadAttributes_Impl( void ) const
+{
+	return PARTICLE_ATTRIBUTE_XYZ_MASK | PARTICLE_ATTRIBUTE_ROTATION_MASK | PARTICLE_ATTRIBUTE_RADIUS_MASK | 
+		PARTICLE_ATTRIBUTE_TINT_RGB_MASK | PARTICLE_ATTRIBUTE_ALPHA_MASK | PARTICLE_ATTRIBUTE_CREATION_TIME_MASK |
+		PARTICLE_ATTRIBUTE_SEQUENCE_NUMBER1_MASK |
+		PARTICLE_ATTRIBUTE_SEQUENCE_NUMBER_MASK | PARTICLE_ATTRIBUTE_LIFE_DURATION_MASK;
+}
 
-	void InitializeContextData( CParticleCollection *pParticles, void *pContext ) const;
-
-	uint64 GetReadControlPointMask() const
-	{
-		uint64 nMask = 0;
-		if ( m_nOrientationControlPoint >= 0 )
-			nMask |= 1ULL << m_nOrientationControlPoint;
-		if ( VisibilityInputs.m_nCPin >= 0 )
-			nMask |= 1ULL << VisibilityInputs.m_nCPin; 
-		return nMask;
-	}
-
-	uint32 GetReadAttributes( void ) const
-	{
-		return PARTICLE_ATTRIBUTE_XYZ_MASK | PARTICLE_ATTRIBUTE_ROTATION_MASK | PARTICLE_ATTRIBUTE_RADIUS_MASK | 
-			PARTICLE_ATTRIBUTE_TINT_RGB_MASK | PARTICLE_ATTRIBUTE_ALPHA_MASK | PARTICLE_ATTRIBUTE_CREATION_TIME_MASK |
-			PARTICLE_ATTRIBUTE_SEQUENCE_NUMBER1_MASK |
-			PARTICLE_ATTRIBUTE_SEQUENCE_NUMBER_MASK | PARTICLE_ATTRIBUTE_LIFE_DURATION_MASK;
-	}
-
-	int GetParticlesToRender( CParticleCollection *pParticles, void *pContext, int nFirstParticle, int nRemainingVertices, int nRemainingIndices, int *pVertsUsed, int *pIndicesUsed ) const;
-	void Render( IMatRenderContext *pRenderContext, CParticleCollection *pParticles, const Vector4D &vecDiffuseModulation, void *pContext, int nViewRecursionDepth ) const;
-	void RenderUnsorted( CParticleCollection *pParticles, void *pContext, IMatRenderContext *pRenderContext, CMeshBuilder &meshBuilder, int nVertexOffset, int nFirstParticle, int nParticleCount ) const;
-	void RenderSpriteCard( CMeshBuilder &meshBuilder, SpriteRenderInfo_t& info, int hParticle, ParticleRenderData_t const *pSortList ) const;
-	template<bool bPerParticleOutline, bool bDoNormals, class T> void RenderSpriteCardNew( CMeshBuilder &meshBuilder, SpriteRenderInfo_t& info, T const *pSortList ) const;
-	void RenderTwoSequenceSpriteCardNew(  CMeshBuilder &meshBuilder, SpriteRenderInfo_t& info, ParticleFullRenderData_Scalar_View const *pSortList ) const;
-
-
-	void RenderNonSpriteCardCameraFacingOld( CParticleCollection *pParticles, const Vector4D &vecDiffuseModulation, void *pContext, IMatRenderContext *pRenderContext, IMaterial *pMaterial ) const;
-	void RenderNonSpriteCardCameraFacing( CParticleCollection *pParticles, const Vector4D &vecDiffuseModulation, void *pContext, IMatRenderContext *pRenderContext, IMaterial *pMaterial ) const;
-
-	void RenderNonSpriteCardZRotating( CMeshBuilder &meshBuilder, SpriteRenderInfo_t& info, int hParticle, const Vector& vecCameraPos, ParticleRenderData_t const *pSortList ) const;
-	void RenderNonSpriteCardZRotating( CParticleCollection *pParticles, const Vector4D &vecDiffuseModulation, void *pContext, IMatRenderContext *pRenderContext, IMaterial *pMaterial ) const;
-	void RenderUnsortedNonSpriteCardZRotating( CParticleCollection *pParticles, void *pContext, IMatRenderContext *pRenderContext, CMeshBuilder &meshBuilder, int nVertexOffset, int nFirstParticle, int nParticleCount ) const;
-	void RenderUnsortedNonSpriteCardZRotatingOld( CParticleCollection *pParticles, void *pContext, IMatRenderContext *pRenderContext, CMeshBuilder &meshBuilder, int nVertexOffset, int nFirstParticle, int nParticleCount ) const;
-
-	void RenderNonSpriteCardOriented( CMeshBuilder &meshBuilder, SpriteRenderInfo_t& info, int hParticle, const Vector& vecCameraPos, ParticleRenderData_t const *pSortList ) const;
-	void RenderNonSpriteCardOriented( CParticleCollection *pParticles, const Vector4D &vecDiffuseModulation, void *pContext, IMatRenderContext *pRenderContext, IMaterial *pMaterial ) const;
-	void RenderUnsortedNonSpriteCardOriented( CParticleCollection *pParticles, void *pContext, IMatRenderContext *pRenderContext, CMeshBuilder &meshBuilder, int nVertexOffset, int nFirstParticle, int nParticleCount ) const;
-
-	// cycles per second
-	float	m_flAnimationRate;
-	float	m_flAnimationRate2;
-	bool	m_bFitCycleToLifetime;
-	bool	m_bAnimateInFPS;
-	int		m_nOrientationType;
-	int		m_nOrientationControlPoint;
-	CullSystemByControlPointData_t m_cullData;
-};
 
 DEFINE_PARTICLE_OPERATOR( C_OP_RenderSprites, "render_animated_sprites", OPERATOR_GENERIC );
 
@@ -415,7 +355,7 @@ BEGIN_PARTICLE_RENDER_OPERATOR_UNPACK( C_OP_RenderSprites )
 	DMXELEMENT_UNPACK_FIELD( CULL_RECURSION_DEPTH_DESCRIPTOR, "-1", int, m_cullData.m_nViewRecursionDepthStart )
 END_PARTICLE_OPERATOR_UNPACK( C_OP_RenderSprites )
 
-void C_OP_RenderSprites::InitializeContextData( CParticleCollection *pParticles, void *pContext ) const
+void C_OP_RenderSprites::InitializeContextData_Impl( CParticleCollection *pParticles, void *pContext ) const
 {
 	C_OP_RenderSpritesContext_t *pCtx = reinterpret_cast<C_OP_RenderSpritesContext_t *>( pContext );
 	pCtx->m_nOrientationVarToken = 0;
@@ -455,7 +395,7 @@ const SheetSequenceSample_t *GetSampleForSequence( CSheet *pSheet, float flAge, 
 	return (const SheetSequenceSample_t *) &pSheet->m_SheetInfo[nSequence].m_pSamples[nFrame];
 }
 
-int C_OP_RenderSprites::GetParticlesToRender( CParticleCollection *pParticles, 
+int C_OP_RenderSprites::GetParticlesToRender_Impl( CParticleCollection *pParticles, 
 											 void *pContext, int nFirstParticle, 
 											  int nRemainingVertices, int nRemainingIndices,
 											  int *pVertsUsed, int *pIndicesUsed ) const
@@ -1342,7 +1282,7 @@ void C_OP_RenderSprites::RenderTwoSequenceSpriteCardNew(  CMeshBuilder &meshBuil
 //-----------------------------------------------------------------------------
 // Purpose: 
 //-----------------------------------------------------------------------------
-void C_OP_RenderSprites::Render( IMatRenderContext *pRenderContext, CParticleCollection *pParticles, const Vector4D &vecDiffuseModulation, void *pContext, int nViewRecursionDepth ) const
+void C_OP_RenderSprites::Render_Impl( IMatRenderContext *pRenderContext, CParticleCollection *pParticles, const Vector4D &vecDiffuseModulation, void *pContext, int nViewRecursionDepth ) const
 {
 	// See if we need to cull this system
 	if ( ShouldCullParticleSystem( &m_cullData, pParticles, pRenderContext, nViewRecursionDepth ) )
@@ -1602,7 +1542,7 @@ void C_OP_RenderSprites::Render( IMatRenderContext *pRenderContext, CParticleCol
 
 
 
-void C_OP_RenderSprites::RenderUnsorted( CParticleCollection *pParticles, void *pContext, IMatRenderContext *pRenderContext, CMeshBuilder &meshBuilder, int nVertexOffset, int nFirstParticle, int nParticleCount ) const
+void C_OP_RenderSprites::RenderUnsorted_Impl( CParticleCollection *pParticles, void *pContext, IMatRenderContext *pRenderContext, CMeshBuilder &meshBuilder, int nVertexOffset, int nFirstParticle, int nParticleCount ) const
 {
 	if ( !pParticles->m_pDef->GetMaterial()->IsSpriteCard() )
 	{
@@ -1678,79 +1618,45 @@ struct FastSpriteTrailVertex_t
 	Vector4D m_vTexcoord[ 6 ];
 };
 
-class C_OP_RenderSpritesTrail : public CParticleRenderOperatorInstance
+uint64 C_OP_RenderSpritesTrail::GetReadControlPointMask_Impl() const
 {
-	DECLARE_PARTICLE_OPERATOR( C_OP_RenderSpritesTrail );
+	uint64 nMask = 0;
+	if ( VisibilityInputs.m_nCPin >= 0 )
+		nMask |= 1ULL << VisibilityInputs.m_nCPin; 
+	return nMask;
+}
 
-	struct C_OP_RenderSpriteTrailContext_t
-	{
-		CParticleVisibilityData m_VisibilityData;
-		int		m_nQueryHandle;
-	};
+std::size_t C_OP_RenderSpritesTrail::GetRequiredContextBytes_Impl( void ) const
+{
+	return sizeof( C_OP_RenderSpriteTrailContext_t );
+}
 
-	uint64 GetReadControlPointMask() const
-	{
-		uint64 nMask = 0;
-		if ( VisibilityInputs.m_nCPin >= 0 )
-			nMask |= 1ULL << VisibilityInputs.m_nCPin; 
-		return nMask;
-	}
+void C_OP_RenderSpritesTrail::InitializeContextData_Impl( CParticleCollection *pParticles, void *pContext ) const
+{
+	C_OP_RenderSpriteTrailContext_t *pCtx = reinterpret_cast<C_OP_RenderSpriteTrailContext_t *>( pContext );
+	if ( ( VisibilityInputs.m_nCPin >= 0 ) || ( VisibilityInputs.m_flRadiusScaleFOVBase > 0 ) )
+		pCtx->m_VisibilityData.m_bUseVisibility = true;
+	else
+		pCtx->m_VisibilityData.m_bUseVisibility = false;
+}
 
-	std::size_t GetRequiredContextBytes( void ) const
-	{
-		return sizeof( C_OP_RenderSpriteTrailContext_t );
-	}
+uint32 C_OP_RenderSpritesTrail::GetWrittenAttributes_Impl( void ) const
+{
+	return 0;
+}
 
-	void InitializeContextData( CParticleCollection *pParticles, void *pContext ) const
-	{
-		C_OP_RenderSpriteTrailContext_t *pCtx = reinterpret_cast<C_OP_RenderSpriteTrailContext_t *>( pContext );
-		if ( ( VisibilityInputs.m_nCPin >= 0 ) || ( VisibilityInputs.m_flRadiusScaleFOVBase > 0 ) )
-			pCtx->m_VisibilityData.m_bUseVisibility = true;
-		else
-			pCtx->m_VisibilityData.m_bUseVisibility = false;
-	}
+void C_OP_RenderSpritesTrail::InitParams_Impl( CParticleSystemDefinition *pDef )
+{
+	pDef->SetMaxTailLength( m_flMaxLength );
+}
 
-	uint32 GetWrittenAttributes( void ) const
-	{
-		return 0;
-	}
+uint32 C_OP_RenderSpritesTrail::GetReadAttributes_Impl( void ) const
+{
+	return PARTICLE_ATTRIBUTE_XYZ_MASK | PARTICLE_ATTRIBUTE_PREV_XYZ_MASK | PARTICLE_ATTRIBUTE_RADIUS_MASK | 
+		PARTICLE_ATTRIBUTE_TINT_RGB_MASK | PARTICLE_ATTRIBUTE_ALPHA_MASK | PARTICLE_ATTRIBUTE_CREATION_TIME_MASK |
+		PARTICLE_ATTRIBUTE_SEQUENCE_NUMBER_MASK | PARTICLE_ATTRIBUTE_TRAIL_LENGTH_MASK;
+}
 
-	void InitParams( CParticleSystemDefinition *pDef )
-	{
-		pDef->SetMaxTailLength( m_flMaxLength );
-	}
-
-	uint32 GetReadAttributes( void ) const
-	{
-		return PARTICLE_ATTRIBUTE_XYZ_MASK | PARTICLE_ATTRIBUTE_PREV_XYZ_MASK | PARTICLE_ATTRIBUTE_RADIUS_MASK | 
-			PARTICLE_ATTRIBUTE_TINT_RGB_MASK | PARTICLE_ATTRIBUTE_ALPHA_MASK | PARTICLE_ATTRIBUTE_CREATION_TIME_MASK |
-			PARTICLE_ATTRIBUTE_SEQUENCE_NUMBER_MASK | PARTICLE_ATTRIBUTE_TRAIL_LENGTH_MASK;
-	}
-
-	int GetParticlesToRender( CParticleCollection *pParticles, void *pContext, int nFirstParticle, int nRemainingVertices, int nRemainingIndices, int *pVertsUsed, int *pIndicesUsed ) const ;
-	void Render( IMatRenderContext *pRenderContext, CParticleCollection *pParticles, const Vector4D &vecDiffuseModulation, void *pContext, int nViewRecursionDepth ) const;
-	void RenderUnsorted( CParticleCollection *pParticles, void *pContext, IMatRenderContext *pRenderContext, CMeshBuilder &meshBuilder, int nVertexOffset, int nFirstParticle, int nParticleCount ) const;
-
-	bool RenderSpriteTrail( CMeshBuilder &meshBuilder, 
-							int nCurrentVertex, int nCurrentIndex,
-							SpriteTrailRenderInfo_t& info, int hParticle,
-							const Vector &vecCameraPos, float flOODt, ParticleRenderData_t const *pSortList ) const;
-
-	template <bool bFastPath>
-	bool RenderSpriteTrailSpriteCard( CMeshBuilder &meshBuilder, int nCurrentVertex, // Slow method params
-							FastSpriteTrailVertex_t *__restrict__ pVertices, uint32 *__restrict__ pIndices, int nIndexOffset,	// Fast method params
-							SpriteTrailRenderInfo_t& info, int hParticle, 
-							float flOODt, ParticleRenderData_t const *pSortlist ) const;
-
-	Vector4D m_FadeColor;
-	float m_flAnimationRate;
-	float m_flLengthFadeInTime;
-	float m_flMaxLength;
-	float m_flMinLength;
-	bool m_bConstrainRadius;
-	bool m_bIgnoreDT;
-	CullSystemByControlPointData_t m_cullData;
-};
 
 DEFINE_PARTICLE_OPERATOR( C_OP_RenderSpritesTrail, "render_sprite_trail", OPERATOR_SINGLETON );
 
@@ -1766,7 +1672,7 @@ BEGIN_PARTICLE_RENDER_OPERATOR_UNPACK( C_OP_RenderSpritesTrail )
 	DMXELEMENT_UNPACK_FIELD( CULL_RECURSION_DEPTH_DESCRIPTOR, "-1", int, m_cullData.m_nViewRecursionDepthStart )
 END_PARTICLE_OPERATOR_UNPACK( C_OP_RenderSpritesTrail )
 
-int C_OP_RenderSpritesTrail::GetParticlesToRender( CParticleCollection *pParticles, 
+int C_OP_RenderSpritesTrail::GetParticlesToRender_Impl( CParticleCollection *pParticles, 
 												   void *pContext, int nFirstParticle, int nRemainingVertices,
 												   int nRemainingIndices, 
 												   int *pVertsUsed, int *pIndicesUsed ) const
@@ -2105,7 +2011,7 @@ bool C_OP_RenderSpritesTrail::RenderSpriteTrail( CMeshBuilder &meshBuilder,
 	return true;
 }
 
-void C_OP_RenderSpritesTrail::Render( IMatRenderContext *pRenderContext, CParticleCollection *pParticles, const Vector4D &vecDiffuseModulation, void *pContext, int nViewRecursionDepth ) const
+void C_OP_RenderSpritesTrail::Render_Impl( IMatRenderContext *pRenderContext, CParticleCollection *pParticles, const Vector4D &vecDiffuseModulation, void *pContext, int nViewRecursionDepth ) const
 {
 	// See if we need to cull this system
 	if ( ShouldCullParticleSystem( &m_cullData, pParticles, pRenderContext, nViewRecursionDepth ) )
@@ -2293,7 +2199,7 @@ void C_OP_RenderSpritesTrail::Render( IMatRenderContext *pRenderContext, CPartic
 }
 
 
-void C_OP_RenderSpritesTrail::RenderUnsorted( CParticleCollection *pParticles, void *pContext, IMatRenderContext *pRenderContext, CMeshBuilder &meshBuilder, int nVertexOffset, int nFirstParticle, int nParticleCount ) const
+void C_OP_RenderSpritesTrail::RenderUnsorted_Impl( CParticleCollection *pParticles, void *pContext, IMatRenderContext *pRenderContext, CMeshBuilder &meshBuilder, int nVertexOffset, int nFirstParticle, int nParticleCount ) const
 {
 	C_OP_RenderSpriteTrailContext_t *pCtx = reinterpret_cast<C_OP_RenderSpriteTrailContext_t *>( pContext );
 	// NOTE: This is interesting to support because at first we won't have all the various
@@ -2376,103 +2282,72 @@ struct RenderRopeContext_t
 	float m_flRenderedRopeLength;
 };
 
-class C_OP_RenderRope : public CParticleOperatorInstance
+uint32 C_OP_RenderRope::GetWrittenAttributes_Impl( void ) const
 {
-	DECLARE_PARTICLE_OPERATOR( C_OP_RenderRope );
+	return 0;
+}
 
-	uint32 GetWrittenAttributes( void ) const
+uint32 C_OP_RenderRope::GetReadAttributes_Impl( void ) const
+{
+	return PARTICLE_ATTRIBUTE_XYZ_MASK | PARTICLE_ATTRIBUTE_RADIUS_MASK | 
+		PARTICLE_ATTRIBUTE_TINT_RGB_MASK | PARTICLE_ATTRIBUTE_ALPHA_MASK |
+		PARTICLE_ATTRIBUTE_ALPHA2_MASK;
+}
+
+void C_OP_RenderRope::InitializeContextData_Impl( CParticleCollection *pParticles, void *pContext ) const
+{
+	RenderRopeContext_t *pCtx = reinterpret_cast<RenderRopeContext_t *>( pContext );
+	pCtx->m_flRenderedRopeLength = false;
+	float *pSubdivList = (float*)( pCtx + 1 );
+	for ( int iSubdiv = 0; iSubdiv < m_nSubdivCount; iSubdiv++ )
 	{
-		return 0;
+		pSubdivList[iSubdiv] = (float)iSubdiv / (float)m_nSubdivCount;
 	}
 
-	uint32 GetReadAttributes( void ) const
+	// NOTE: Has to happen here, and not in InitParams, since the material isn't set up yet
+	IMaterial *pMaterial = pParticles->m_pDef->GetMaterial();
+	float flTscale = 1.0;
+	if ( pMaterial )
 	{
-		return PARTICLE_ATTRIBUTE_XYZ_MASK | PARTICLE_ATTRIBUTE_RADIUS_MASK | 
-			PARTICLE_ATTRIBUTE_TINT_RGB_MASK | PARTICLE_ATTRIBUTE_ALPHA_MASK |
-			PARTICLE_ATTRIBUTE_ALPHA2_MASK;
+		flTscale = 1.0f / ( pMaterial->GetMappingHeight() * m_flTexelSizeInUnits );
 	}
+	const_cast<C_OP_RenderRope*>( this )->m_flTextureScale = flTscale; // this is a little bogus but safe
+}
 
-	void InitializeContextData( CParticleCollection *pParticles, void *pContext ) const
+std::size_t C_OP_RenderRope::GetRequiredContextBytes_Impl( void ) const
+{
+	return sizeof( RenderRopeContext_t ) + m_nSubdivCount * sizeof(float);
+}
+
+void C_OP_RenderRope::InitParams_Impl( CParticleSystemDefinition *pDef )
+{
+	if ( m_nSubdivCount <= 0 )
 	{
-		RenderRopeContext_t *pCtx = reinterpret_cast<RenderRopeContext_t *>( pContext );
-		pCtx->m_flRenderedRopeLength = false;
-		float *pSubdivList = (float*)( pCtx + 1 );
-		for ( int iSubdiv = 0; iSubdiv < m_nSubdivCount; iSubdiv++ )
-		{
-			pSubdivList[iSubdiv] = (float)iSubdiv / (float)m_nSubdivCount;
-		}
-
-		// NOTE: Has to happen here, and not in InitParams, since the material isn't set up yet
-		IMaterial *pMaterial = pParticles->m_pDef->GetMaterial();
-		float flTscale = 1.0;
-		if ( pMaterial )
-		{
-			flTscale = 1.0f / ( pMaterial->GetMappingHeight() * m_flTexelSizeInUnits );
-		}
-		const_cast<C_OP_RenderRope*>( this )->m_flTextureScale = flTscale; // this is a little bogus but safe
+		m_nSubdivCount = 1;
 	}
-
-	std::size_t GetRequiredContextBytes( void ) const
+	if ( m_flTexelSizeInUnits <= 0 )
 	{
-		return sizeof( RenderRopeContext_t ) + m_nSubdivCount * sizeof(float);
+		m_flTexelSizeInUnits = 1.0f;
 	}
+	m_flTStep = 1.0 / m_nSubdivCount;
+	if ( ( m_bScaleByControlPointDistance || m_bScaleScrollByControlPointDistance || m_bScaleOffsetByControlPointDistance ) && ( m_nScaleCP1 > -1 && m_nScaleCP2 > -1 ) )
+		m_bUsesCPScaling = true;
+	else
+		m_bUsesCPScaling = false;
+}
 
-	void InitParams( CParticleSystemDefinition *pDef )
-	{
-		if ( m_nSubdivCount <= 0 )
-		{
-			m_nSubdivCount = 1;
-		}
-		if ( m_flTexelSizeInUnits <= 0 )
-		{
-			m_flTexelSizeInUnits = 1.0f;
-		}
-		m_flTStep = 1.0 / m_nSubdivCount;
-		if ( ( m_bScaleByControlPointDistance || m_bScaleScrollByControlPointDistance || m_bScaleOffsetByControlPointDistance ) && ( m_nScaleCP1 > -1 && m_nScaleCP2 > -1 ) )
-			m_bUsesCPScaling = true;
-		else
-			m_bUsesCPScaling = false;
-	}
+uint64 C_OP_RenderRope::GetReadControlPointMask_Impl() const
+{
+	if ( m_bUsesCPScaling )
+		return ( 1ULL << m_nScaleCP1 ) | ( 1ULL << m_nScaleCP2 );
+	return 0;
+}
 
-	uint64 GetReadControlPointMask() const
-	{
-		if ( m_bUsesCPScaling )
-			return ( 1ULL << m_nScaleCP1 ) | ( 1ULL << m_nScaleCP2 );
-		return 0;
-	}
+bool C_OP_RenderRope::IsOrderImportant_Impl() const
+{
+	return true;
+}
 
-	bool IsOrderImportant() const
-	{
-		return true;
-	}
-
-	int GetParticlesToRender( CParticleCollection *pParticles, void *pContext, int nFirstParticle, int nRemainingVertices, int nRemainingIndices, int *pVertsUsed, int *pIndicesUsed ) const;
-	void Render( IMatRenderContext *pRenderContext, CParticleCollection *pParticles, const Vector4D &vecDiffuseModulation, void *pContext, int nViewRecursionDepth ) const;
-	void RenderSpriteCard( CParticleCollection *pParticles, const Vector4D &vecDiffuseModulation, void *pContext, IMaterial *pMaterial ) const;
-	void RenderUnsorted( CParticleCollection *pParticles, void *pContext, IMatRenderContext *pRenderContext, CMeshBuilder &meshBuilder, int nVertexOffset, int nFirstParticle, int nParticleCount ) const;
-
-	template< class T >
-	void RenderSpriteCard_Internal( T *pVertices, CCachedParticleBatches *pCachedBatches, IMesh *pMesh, CMeshBuilder &meshBuilder, 
-		int nSegmentsAvailableInBuffer, int nNumSegmentsIWillRenderPerBatch, float flMaterialMappingHeight,
-		CParticleCollection *pParticles, const Vector4D &vecDiffuseModulation ) const;
-
-	int		m_nSubdivCount;
-	int		m_nScaleCP1;
-	int		m_nScaleCP2;
-
-	float	m_flTexelSizeInUnits;
-	float	m_flTextureScale;
-	float	m_flTextureScrollRate;
-	float	m_flTextureOffset;
-	float	m_flTStep;
-
-	bool	m_bScaleByControlPointDistance;
-	bool	m_bScaleScrollByControlPointDistance;
-	bool	m_bScaleOffsetByControlPointDistance;
-	bool	m_bUsesCPScaling;
-
-	CullSystemByControlPointData_t m_cullData;
-};
 
 DEFINE_PARTICLE_OPERATOR( C_OP_RenderRope, "render_rope", OPERATOR_SINGLETON );
 
@@ -2493,7 +2368,7 @@ END_PARTICLE_OPERATOR_UNPACK( C_OP_RenderRope )
 //-----------------------------------------------------------------------------
 // Returns the number of particles to render
 //-----------------------------------------------------------------------------
-int C_OP_RenderRope::GetParticlesToRender( CParticleCollection *pParticles, 
+int C_OP_RenderRope::GetParticlesToRender_Impl( CParticleCollection *pParticles, 
 	void *pContext, int nFirstParticle, int nRemainingVertices, int nRemainingIndices, 
 										   int *pVertsUsed, int *pIndicesUsed ) const
 {
@@ -2926,7 +2801,7 @@ void C_OP_RenderRope::RenderSpriteCard( CParticleCollection *pParticles, const V
 //-----------------------------------------------------------------------------
 // Renders particles, sorts them (?)
 //-----------------------------------------------------------------------------
-void C_OP_RenderRope::Render( IMatRenderContext *pRenderContext, CParticleCollection *pParticles, const Vector4D &vecDiffuseModulation, void *pContext, int nViewRecursionDepth ) const
+void C_OP_RenderRope::Render_Impl( IMatRenderContext *pRenderContext, CParticleCollection *pParticles, const Vector4D &vecDiffuseModulation, void *pContext, int nViewRecursionDepth ) const
 {
 	// See if we need to cull this system
 	if ( ShouldCullParticleSystem( &m_cullData, pParticles, pRenderContext, nViewRecursionDepth ) )
@@ -2972,7 +2847,7 @@ void C_OP_RenderRope::Render( IMatRenderContext *pRenderContext, CParticleCollec
 //-----------------------------------------------------------------------------
 // Purpose:
 //-----------------------------------------------------------------------------
-void C_OP_RenderRope::RenderUnsorted( CParticleCollection *pParticles, void *pContext, IMatRenderContext *pRenderContext, CMeshBuilder &meshBuilder, int nVertexOffset, int nFirstParticle, int nParticleCount ) const
+void C_OP_RenderRope::RenderUnsorted_Impl( CParticleCollection *pParticles, void *pContext, IMatRenderContext *pRenderContext, CMeshBuilder &meshBuilder, int nVertexOffset, int nFirstParticle, int nParticleCount ) const
 {
 	IMaterial *pMaterial = pParticles->m_pDef->GetMaterial();
 
@@ -3228,52 +3103,38 @@ void C_OP_RenderBlobs::Render( IMatRenderContext *pRenderContext, CParticleColle
 //-----------------------------------------------------------------------------
 // Installs renderers
 //-----------------------------------------------------------------------------
-class C_OP_RenderScreenVelocityRotate : public CParticleRenderOperatorInstance
+std::size_t C_OP_RenderScreenVelocityRotate::GetRequiredContextBytes_Impl( void ) const
 {
-	DECLARE_PARTICLE_OPERATOR( C_OP_RenderScreenVelocityRotate );
+	return sizeof( C_OP_RenderScreenVelocityRotateContext_t );
+}
 
-	float m_flRotateRateDegrees;
-	float m_flForwardDegrees;
+uint64 C_OP_RenderScreenVelocityRotate::GetReadControlPointMask_Impl() const
+{
+	uint64 nMask = 0;
+	if ( VisibilityInputs.m_nCPin >= 0 )
+		nMask |= 1ULL << VisibilityInputs.m_nCPin; 
+	return nMask;
+}
 
-	struct C_OP_RenderScreenVelocityRotateContext_t
-	{
-		CParticleVisibilityData m_VisibilityData;
-		int		m_nQueryHandle;
-	};
+void C_OP_RenderScreenVelocityRotate::InitializeContextData_Impl( CParticleCollection *pParticles, void *pContext ) const
+{
+	C_OP_RenderScreenVelocityRotateContext_t *pCtx = reinterpret_cast<C_OP_RenderScreenVelocityRotateContext_t *>( pContext );
+	if ( ( VisibilityInputs.m_nCPin >= 0 ) || ( VisibilityInputs.m_flRadiusScaleFOVBase > 0 ) )
+		pCtx->m_VisibilityData.m_bUseVisibility = true;
+	else
+		pCtx->m_VisibilityData.m_bUseVisibility = false;
+}
 
-	std::size_t GetRequiredContextBytes( void ) const
-	{
-		return sizeof( C_OP_RenderScreenVelocityRotateContext_t );
-	}
+uint32 C_OP_RenderScreenVelocityRotate::GetWrittenAttributes_Impl( void ) const
+{
+	return PARTICLE_ATTRIBUTE_ROTATION_MASK;
+}
 
-	uint64 GetReadControlPointMask() const
-	{
-		uint64 nMask = 0;
-		if ( VisibilityInputs.m_nCPin >= 0 )
-			nMask |= 1ULL << VisibilityInputs.m_nCPin; 
-		return nMask;
-	}
+uint32 C_OP_RenderScreenVelocityRotate::GetReadAttributes_Impl( void ) const
+{
+	return PARTICLE_ATTRIBUTE_XYZ_MASK | PARTICLE_ATTRIBUTE_PREV_XYZ_MASK | PARTICLE_ATTRIBUTE_ROTATION_MASK ;
+}
 
-	void InitializeContextData( CParticleCollection *pParticles, void *pContext ) const
-	{
-		C_OP_RenderScreenVelocityRotateContext_t *pCtx = reinterpret_cast<C_OP_RenderScreenVelocityRotateContext_t *>( pContext );
-		if ( ( VisibilityInputs.m_nCPin >= 0 ) || ( VisibilityInputs.m_flRadiusScaleFOVBase > 0 ) )
-			pCtx->m_VisibilityData.m_bUseVisibility = true;
-		else
-			pCtx->m_VisibilityData.m_bUseVisibility = false;
-	}
-	uint32 GetWrittenAttributes( void ) const
-	{
-		return PARTICLE_ATTRIBUTE_ROTATION_MASK;
-	}
-
-	uint32 GetReadAttributes( void ) const
-	{
-		return PARTICLE_ATTRIBUTE_XYZ_MASK | PARTICLE_ATTRIBUTE_PREV_XYZ_MASK | PARTICLE_ATTRIBUTE_ROTATION_MASK ;
-	}
-
-	void Render( IMatRenderContext *pRenderContext, CParticleCollection *pParticles, const Vector4D &vecDiffuseModulation, void *pContext, int nViewRecursionDepth ) const;
-};
 
 DEFINE_PARTICLE_OPERATOR( C_OP_RenderScreenVelocityRotate, "render_screen_velocity_rotate", OPERATOR_SINGLETON );
 
@@ -3283,7 +3144,7 @@ BEGIN_PARTICLE_RENDER_OPERATOR_UNPACK( C_OP_RenderScreenVelocityRotate )
 END_PARTICLE_OPERATOR_UNPACK( C_OP_RenderScreenVelocityRotate )
 
 
-void C_OP_RenderScreenVelocityRotate::Render( IMatRenderContext *pRenderContext, CParticleCollection *pParticles, const Vector4D &vecDiffuseModulation, void *pContext, int nViewRecursionDepth ) const
+void C_OP_RenderScreenVelocityRotate::Render_Impl( IMatRenderContext *pRenderContext, CParticleCollection *pParticles, const Vector4D &vecDiffuseModulation, void *pContext, int nViewRecursionDepth ) const
 {
 	C_OP_RenderScreenVelocityRotateContext_t *pCtx = reinterpret_cast<C_OP_RenderScreenVelocityRotateContext_t *>( pContext );
 	if ( pCtx->m_VisibilityData.m_bUseVisibility )
@@ -3342,44 +3203,25 @@ void C_OP_RenderScreenVelocityRotate::Render( IMatRenderContext *pRenderContext,
 
 
 
-constexpr auto MAX_MODEL_CHOICES = 1;
 
 
-class C_OP_RenderModels : public CParticleRenderOperatorInstance
+
+uint32 C_OP_RenderModels::GetReadAttributes_Impl( void ) const
 {
-	DECLARE_PARTICLE_OPERATOR( C_OP_RenderModels );
+	return PARTICLE_ATTRIBUTE_XYZ_MASK | PARTICLE_ATTRIBUTE_SEQUENCE_NUMBER_MASK | PARTICLE_ATTRIBUTE_TINT_RGB_MASK | PARTICLE_ATTRIBUTE_ALPHA_MASK | PARTICLE_ATTRIBUTE_ALPHA2_MASK | PARTICLE_ATTRIBUTE_RADIUS_MASK |
+		   PARTICLE_ATTRIBUTE_ROTATION_MASK | PARTICLE_ATTRIBUTE_YAW_MASK | PARTICLE_ATTRIBUTE_PITCH_MASK | PARTICLE_ATTRIBUTE_NORMAL_MASK | 1 << m_nAnimationScaleField;
+}
 
+uint32 C_OP_RenderModels::GetWrittenAttributes_Impl( void ) const
+{
+	return 0;
+}
 
-	uint32 GetReadAttributes( void ) const
-	{
-		return PARTICLE_ATTRIBUTE_XYZ_MASK | PARTICLE_ATTRIBUTE_SEQUENCE_NUMBER_MASK | PARTICLE_ATTRIBUTE_TINT_RGB_MASK | PARTICLE_ATTRIBUTE_ALPHA_MASK | PARTICLE_ATTRIBUTE_ALPHA2_MASK | PARTICLE_ATTRIBUTE_RADIUS_MASK |
-			   PARTICLE_ATTRIBUTE_ROTATION_MASK | PARTICLE_ATTRIBUTE_YAW_MASK | PARTICLE_ATTRIBUTE_PITCH_MASK | PARTICLE_ATTRIBUTE_NORMAL_MASK | 1 << m_nAnimationScaleField;
-	}
+bool C_OP_RenderModels::IsBatchable_Impl() const
+{
+	return false;
+}
 
-	uint32 GetWrittenAttributes( void ) const
-	{
-		return 0;
-	}
-
-	bool IsBatchable() const
-	{
-		return false;
-	}
-
-	void Render( IMatRenderContext *pRenderContext, CParticleCollection *pParticles, const Vector4D &vecDiffuseModulation, void *pContext, int nViewRecursionDepth ) const;
-
-	void Precache( void );
-	char m_ActivityName[256];
-	char m_pszModelNames[ MAX_MODEL_CHOICES ][256];
-	void *m_pModels[ MAX_MODEL_CHOICES ];
-	bool m_bOrientZ;
-	bool m_bScaleAnimationRate;
-	int m_nAnimationScaleField;
-	int m_nSkin;
-	int m_nActivity;
-	float m_flAnimationRate;
-
-};
 
 DEFINE_PARTICLE_OPERATOR( C_OP_RenderModels, "Render models", OPERATOR_SINGLETON );
 
@@ -3394,7 +3236,7 @@ BEGIN_PARTICLE_RENDER_OPERATOR_UNPACK( C_OP_RenderModels )
 END_PARTICLE_OPERATOR_UNPACK( C_OP_RenderModels )
 
 
-void C_OP_RenderModels::Precache( void )
+void C_OP_RenderModels::Precache_Impl( void )
 {
 	// this is the the render operator sequences above, as each one has to be hard coded
 	contract_assert( MAX_MODEL_CHOICES == 1 );	
@@ -3424,7 +3266,7 @@ static void AVectorPerpendicularToVector( Vector const &in, Vector *pvecOut )
 	pvecOut->NormalizeInPlace();
 }
 
-void C_OP_RenderModels::Render( IMatRenderContext *pRenderContext, CParticleCollection *pParticles, const Vector4D &vecDiffuseModulation, void *pContext, int nViewRecursionDepth ) const
+void C_OP_RenderModels::Render_Impl( IMatRenderContext *pRenderContext, CParticleCollection *pParticles, const Vector4D &vecDiffuseModulation, void *pContext, int nViewRecursionDepth ) const
 {
 	int nNumParticles;
 	CParticleVisibilityData visibilityData;
@@ -3548,71 +3390,65 @@ void C_OP_RenderModels::Render( IMatRenderContext *pRenderContext, CParticleColl
 // Projected renderer
 //
 //-----------------------------------------------------------------------------
-class C_OP_RenderProjected : public CParticleRenderOperatorInstance
+uint32 C_OP_RenderProjected::GetReadAttributes_Impl( void ) const
 {
-	DECLARE_PARTICLE_OPERATOR( C_OP_RenderProjected );
+	return PARTICLE_ATTRIBUTE_XYZ_MASK | PARTICLE_ATTRIBUTE_PARTICLE_ID_MASK | PARTICLE_ATTRIBUTE_TINT_RGB_MASK | PARTICLE_ATTRIBUTE_ALPHA_MASK | PARTICLE_ATTRIBUTE_ALPHA2_MASK |
+		   PARTICLE_ATTRIBUTE_RADIUS_MASK | PARTICLE_ATTRIBUTE_ROTATION_MASK;
+}
 
-	uint32 GetReadAttributes( void ) const
+uint32 C_OP_RenderProjected::GetWrittenAttributes_Impl( void ) const
+{
+	return 0;
+}
+
+void C_OP_RenderProjected::InitializeContextData_Impl( CParticleCollection *pParticles, void *pContext ) const
+{
+	void **pCtx = reinterpret_cast< void ** >( pContext );
+
+	*pCtx = nullptr;
+}
+
+std::size_t C_OP_RenderProjected::GetRequiredContextBytes_Impl( void ) const
+{
+	return sizeof( void * );
+}
+
+void C_OP_RenderProjected::PostSimulate_Impl( CParticleCollection *pParticles, void *pContext ) const
+{
+	void **pCtx = reinterpret_cast< void ** >( pContext );
+
+	IMaterial *pMaterial = pParticles->m_pDef->GetMaterial();
+
+	//	size_t xyz_stride;
+	//	const fltx4 *xyz = pParticles->GetM128AttributePtr( PARTICLE_ATTRIBUTE_XYZ, &xyz_stride );
+
+	if ( pParticles->m_nActiveParticles >= 1 )
 	{
-		return PARTICLE_ATTRIBUTE_XYZ_MASK | PARTICLE_ATTRIBUTE_PARTICLE_ID_MASK | PARTICLE_ATTRIBUTE_TINT_RGB_MASK | PARTICLE_ATTRIBUTE_ALPHA_MASK | PARTICLE_ATTRIBUTE_ALPHA2_MASK |
-			   PARTICLE_ATTRIBUTE_RADIUS_MASK | PARTICLE_ATTRIBUTE_ROTATION_MASK;
+		for ( int i = 0; i < pParticles->m_nActiveParticles; ++i )
+		{
+			Vector vPosition;
+
+			const float *pflXYZ = pParticles->GetFloatAttributePtr( PARTICLE_ATTRIBUTE_XYZ, i );
+			SetVectorFromAttribute( vPosition, pflXYZ );
+
+			const int *pParticleID = pParticles->GetIntAttributePtr( PARTICLE_ATTRIBUTE_PARTICLE_ID, i );
+
+			const float *pAlpha = pParticles->GetFloatAttributePtr( PARTICLE_ATTRIBUTE_ALPHA, i );
+			const float *pAlpha2 = pParticles->GetFloatAttributePtr( PARTICLE_ATTRIBUTE_ALPHA2, i );
+			const float *pColor = pParticles->GetFloatAttributePtr( PARTICLE_ATTRIBUTE_TINT_RGB, i );
+			const float *pRadius = pParticles->GetFloatAttributePtr( PARTICLE_ATTRIBUTE_RADIUS, i );
+			const float *pRotation = pParticles->GetFloatAttributePtr( PARTICLE_ATTRIBUTE_ROTATION, i );
+
+			g_pParticleSystemMgr->Query()->UpdateProjectedTexture( *pParticleID, pMaterial, vPosition, pRadius[ 0 ], pRotation[ 0 ], pColor[ 0 ], pColor[ 1 ], pColor[ 2 ], pAlpha[ 0 ] * pAlpha2[ 0 ], *pCtx );
+			break;
+		}
 	}
-
-	uint32 GetWrittenAttributes( void ) const
+	else
 	{
-		return 0;
-	}
-
-	void InitializeContextData( CParticleCollection *pParticles, void *pContext ) const
-	{
-		void **pCtx = reinterpret_cast< void ** >( pContext );
-
 		*pCtx = nullptr;
 	}
+}
 
-	std::size_t GetRequiredContextBytes( void ) const
-	{
-		return sizeof( void * );
-	}
-
-	void PostSimulate( CParticleCollection *pParticles, void *pContext ) const
-	{
-		void **pCtx = reinterpret_cast< void ** >( pContext );
-
-		IMaterial *pMaterial = pParticles->m_pDef->GetMaterial();
-
-		//	size_t xyz_stride;
-		//	const fltx4 *xyz = pParticles->GetM128AttributePtr( PARTICLE_ATTRIBUTE_XYZ, &xyz_stride );
-
-		if ( pParticles->m_nActiveParticles >= 1 )
-		{
-			for ( int i = 0; i < pParticles->m_nActiveParticles; ++i )
-			{
-				Vector vPosition;
-
-				const float *pflXYZ = pParticles->GetFloatAttributePtr( PARTICLE_ATTRIBUTE_XYZ, i );
-				SetVectorFromAttribute( vPosition, pflXYZ );
-
-				const int *pParticleID = pParticles->GetIntAttributePtr( PARTICLE_ATTRIBUTE_PARTICLE_ID, i );
-
-				const float *pAlpha = pParticles->GetFloatAttributePtr( PARTICLE_ATTRIBUTE_ALPHA, i );
-				const float *pAlpha2 = pParticles->GetFloatAttributePtr( PARTICLE_ATTRIBUTE_ALPHA2, i );
-				const float *pColor = pParticles->GetFloatAttributePtr( PARTICLE_ATTRIBUTE_TINT_RGB, i );
-				const float *pRadius = pParticles->GetFloatAttributePtr( PARTICLE_ATTRIBUTE_RADIUS, i );
-				const float *pRotation = pParticles->GetFloatAttributePtr( PARTICLE_ATTRIBUTE_ROTATION, i );
-
-				g_pParticleSystemMgr->Query()->UpdateProjectedTexture( *pParticleID, pMaterial, vPosition, pRadius[ 0 ], pRotation[ 0 ], pColor[ 0 ], pColor[ 1 ], pColor[ 2 ], pAlpha[ 0 ] * pAlpha2[ 0 ], *pCtx );
-				break;
-			}
-		}
-		else
-		{
-			*pCtx = nullptr;
-		}
-	}
-
-	void Render( IMatRenderContext *pRenderContext, CParticleCollection *pParticles, const Vector4D &vecDiffuseModulation, void *pContext, int nViewRecursionDepth ) const;
-};
 
 
 DEFINE_PARTICLE_OPERATOR( C_OP_RenderProjected, "Render projected", OPERATOR_SINGLETON );
@@ -3621,7 +3457,7 @@ BEGIN_PARTICLE_RENDER_OPERATOR_UNPACK( C_OP_RenderProjected )
 END_PARTICLE_OPERATOR_UNPACK( C_OP_RenderProjected )
 
 
-void C_OP_RenderProjected::Render( IMatRenderContext *pRenderContext, CParticleCollection *pParticles, const Vector4D &vecDiffuseModulation, void *pContext, int nViewRecursionDepth ) const
+void C_OP_RenderProjected::Render_Impl( IMatRenderContext *pRenderContext, CParticleCollection *pParticles, const Vector4D &vecDiffuseModulation, void *pContext, int nViewRecursionDepth ) const
 {
 	if ( g_pParticleSystemMgr->Query()->IsEditor() == false )
 	{
@@ -3715,5 +3551,3 @@ void AddBuiltInParticleRenderers( void )
 }
 
 
-#define KS_PARTICLE_OP_GROUP Renderers
-#include "particle_operator_dispatch.inl"

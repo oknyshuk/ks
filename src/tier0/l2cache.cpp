@@ -4,7 +4,6 @@
 import std;
 import ks.core.l2cache;
 import ks.platform;
-import ks.simd;
 
 //-----------------------------------------------------------------------------
 // Purpose:

@@ -17,7 +17,6 @@ import ks.core.vprof;
 import ks.math.compressed_vector;
 import ks.math.vector;
 import ks.platform;
-import ks.simd;
 #include "datamap.h"
 import std;
 
@@ -121,7 +120,7 @@ struct Net
 	int    elem  = -1;
 	// SendProp's trailing priority argument, which SendTable_SortByPriority uses to order the
 	// flattened array. -1 leaves it at SENDPROP_DEFAULT_PRIORITY. Send-only: RecvProp has no such
-	// field. The comparator already checks m_priority, so getting this wrong fails the gate rather
+	// field. The comparator already checks m_priority, so getting this wrong fails a check rather
 	// than shipping quietly.
 	int    priority = -1;
 	// The OLD Send/RecvPropArray, i.e. Send/RecvPropVariableLengthArray: emits TWO entries, the

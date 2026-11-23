@@ -7,7 +7,6 @@ import ks.core.basetypes;
 import ks.math.compressed_vector;
 import ks.math.vector;
 import ks.platform;
-import ks.simd;
 import ks.tier1.strtools;
 
 inline constexpr const char *DEMO_HEADER_ID = "HL2DEMO";

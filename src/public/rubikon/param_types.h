@@ -14,7 +14,6 @@ import ks.math.ssequaternion;
 import ks.math.transform;
 import ks.math.vector;
 import ks.platform;
-import ks.simd;
 import ks.tier1.small_vector;
 import ks.tier1.strtools;
 #include "rubikon/serializehelpers.h"
@@ -403,7 +402,7 @@ struct RnMaterial_t
 	float m_flDensity;
 	float m_flFriction;
 	float m_flRestitution;
-	uintp m_pUserData AUTO_SERIALIZE_AS( CPhysSurfacePropertiesHandle );
+	uintp m_pUserData; // serialized as: CPhysSurfacePropertiesHandle
 };
 
 

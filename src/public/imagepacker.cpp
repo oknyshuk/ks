@@ -3,7 +3,6 @@
 
 import ks.math.mathlib;
 import ks.platform;
-import ks.simd;
 #include "imagepacker.h"
 import std;
 

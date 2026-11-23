@@ -10,7 +10,6 @@ import ks.math.vector2d;
 import ks.math.vector4d;
 import ks.math.vmatrix;
 import ks.platform;
-import ks.simd;
 import ks.tier1.envelope;
 import ks.tier1.fixed_pool;
 import ks.tier1.functors;
@@ -21,6 +20,7 @@ import ks.vstdlib.jobthread;
 #include "materialsystem/imaterialsystem.h"
 #include "materialsystem/itexture.h"
 import std;
+import std.compat;
 #include "materialsystem_global.h"
 #include "shaderapi/ishaderapi.h"
 #include "imaterialinternal.h"
@@ -62,114 +62,12 @@ struct MaterialVarMatrix_t
 	bool m_bIsIdent;
 };
 
-class CMaterialVar : public IMaterialVar, public ks::pooled< CMaterialVar >
+ks::fixed_pool IMaterialVar::s_Allocator( sizeof(IMaterialVar), 1024, ks::fixed_pool::grow::fast, "IMaterialVar pool", alignof(IMaterialVar) );
+
+IMaterial *IMaterialVar::GetOwningMaterial()
 {
-public:
-	// stuff from IMaterialVar
-	const char *		GetName( void ) const;
-	MaterialVarSym_t	GetNameAsSymbol() const;
-	void				SetFloatValue( float val );
-	void				SetIntValue( int val );
-	void				SetStringValue( const char *val );
-	const char *		GetStringValue( void ) const;
-	void				SetMatrixValue( VMatrix const& matrix );
-	VMatrix const&		GetMatrixValue( );
-	bool				MatrixIsIdentity( void ) const;
-	void				SetVecValue( const float* pVal, int numComps );
-	void				SetVecValue( float x, float y );
-	void				SetVecValue( float x, float y, float z );
-	void				SetVecValue( float x, float y, float z, float w );
-	void						SetVecValueInternal( const Vector4D &vec, int nComps );
-	void				SetVecComponentValue( float fVal, int nComponent );
-	void				GetLinearVecValue( float *val, int numComps ) const;
-	void				SetFourCCValue( FourCC type, void *pData );
-	void				GetFourCCValue( FourCC *type, void **ppData );
-	int					GetIntValueInternal( void ) const;
-	float				GetFloatValueInternal( void ) const;
-	float const*		GetVecValueInternal( ) const;
-	void				GetVecValueInternal( float *val, int numcomps ) const;
-	int					VectorSizeInternal() const;
-
-	// revisit: is this a good interface for textures?
-
-	ITexture *			GetTextureValue( void );
-	bool				IsTextureValueInternalEnvCubemap( void ) const;
-	void				SetTextureValue( ITexture * );
-	IMaterial *			GetMaterialValue( void );
-	void				SetMaterialValue( IMaterial * );
-
-	operator ITexture *() { return GetTextureValue(); }
-	bool				IsDefined() const;
-	void				SetUndefined();
-
-	void				CopyFrom( IMaterialVar *pMaterialVar );
-
-	 void Init( void )
-	{
-		m_nNumVectorComps = 4;
-		m_VecVal.Init();
-		m_pStringVal = nullptr;
-		m_intVal = 0;
-		m_nTempIndex = 0xFF;
-		m_bFakeMaterialVar = false;
-		m_Type = MATERIAL_VAR_TYPE_INT;
-	}
-
-	// stuff that is only visible inside of the material system
-	CMaterialVar();
-	CMaterialVar( IMaterial* pMaterial, const char *key, VMatrix const& matrix );
-	CMaterialVar( IMaterial* pMaterial, const char *key, const char *val );
-	CMaterialVar( IMaterial* pMaterial, const char *key, float* pVal, int numcomps );
-	CMaterialVar( IMaterial* pMaterial, const char *key, float val );
-	CMaterialVar( IMaterial* pMaterial, const char *key, int val );
-	CMaterialVar( IMaterial* pMaterial, const char *key );
-	~CMaterialVar();
-
-	void			SetValueAutodetectType( const char *val );
-
-	IMaterial *		GetOwningMaterial() { return m_pMaterial; }
-
-	private:
-		static ks::fixed_pool s_Allocator;
-		friend class ks::pooled< CMaterialVar >;
-
-private:
-	// Cleans up material var data
-	void CleanUpData();
-
-	// NOTE: Dummy vars have no backlink so we have to check the pointer here
-	void VarChanged();
-
-	// class data
-	static char s_CharBuf[MATERIALVAR_CHAR_BUF_SIZE];
-	static ITextureInternal *m_dummyTexture;
-
-	// Owning material....
-	IMaterialInternal* m_pMaterial;
-
-	// Only using one of these at a time...
-	struct FourCC_t
-	{
-		FourCC	m_FourCC;
-		void	*m_pFourCCData;
-	};
-
-	FourCC_t *AllocFourCC();
-
-	union
-	{
-		IMaterialInternal* m_pMaterialValue;
-		ITextureInternal *m_pTexture;
-		MaterialVarMatrix_t* m_pMatrix;
-		FourCC_t *m_pFourCC;
-	};
-};
-
-typedef CMaterialVar *CMaterialVarPtr;
-
-ks::fixed_pool CMaterialVar::s_Allocator( sizeof(CMaterialVar), 1024, ks::fixed_pool::grow::fast, "CMaterialVar pool", alignof(CMaterialVar) );
-
-#include "facade/imaterialvar.inl"
+	return m_pMaterial;
+}
 
 // Stores symbols for the material vars. Dense 16-bit ids: they are packed into IMaterialVar and
 // the tokencache_t behind FindVarFast.
@@ -215,7 +113,7 @@ static bool g_bDeleteUnreferencedTexturesEnabled = false;
 //-----------------------------------------------------------------------------
 // Used to make GetIntValue thread safe from within proxy calls
 //-----------------------------------------------------------------------------
-static CMaterialVar s_pTempMaterialVar[254];
+static IMaterialVar s_pTempMaterialVar[254];
 static MaterialVarMatrix_t s_pTempMatrix[254];
 static bool s_bEnableThreadedAccess = false;
 static int s_nTempVarsUsed = 0;
@@ -265,39 +163,39 @@ void IMaterialVar::DeleteUnreferencedTextures( bool enable )
 //-----------------------------------------------------------------------------
 IMaterialVar* IMaterialVar::Create( IMaterial* pMaterial, const char* pKey, VMatrix const& matrix )
 {
-	return new CMaterialVar( pMaterial, pKey, matrix );
+	return new IMaterialVar( pMaterial, pKey, matrix );
 }
 
 IMaterialVar* IMaterialVar::Create( IMaterial* pMaterial, const char* pKey, const char* pVal )
 {
-	return new CMaterialVar( pMaterial, pKey, pVal );
+	return new IMaterialVar( pMaterial, pKey, pVal );
 }
 
 IMaterialVar* IMaterialVar::Create( IMaterial* pMaterial, const char* pKey, float* pVal, int numComps )
 {
-	return new CMaterialVar( pMaterial, pKey, pVal, numComps );
+	return new IMaterialVar( pMaterial, pKey, pVal, numComps );
 }
 
 IMaterialVar* IMaterialVar::Create( IMaterial* pMaterial, const char* pKey, float val )
 {
-	return new CMaterialVar( pMaterial, pKey, val );
+	return new IMaterialVar( pMaterial, pKey, val );
 }
 
 IMaterialVar* IMaterialVar::Create( IMaterial* pMaterial, const char* pKey, int val )
 {
-	return new CMaterialVar( pMaterial, pKey, val );
+	return new IMaterialVar( pMaterial, pKey, val );
 }
 
 IMaterialVar* IMaterialVar::Create( IMaterial* pMaterial, const char* pKey )
 {
-	return new CMaterialVar( pMaterial, pKey );
+	return new IMaterialVar( pMaterial, pKey );
 }
 
 void IMaterialVar::Destroy( IMaterialVar* pVar )
 {
 	if (pVar)
 	{
-		CMaterialVar* pVarImp = static_cast<CMaterialVar*>(pVar);
+		IMaterialVar* pVarImp = static_cast<IMaterialVar*>(pVar);
 		delete pVarImp;
 	}
 }
@@ -330,13 +228,13 @@ bool IMaterialVar::SymbolMatches( const char* pName, MaterialVarSym_t symbol )
 //-----------------------------------------------------------------------------
 // class globals
 //-----------------------------------------------------------------------------
-char CMaterialVar::s_CharBuf[MATERIALVAR_CHAR_BUF_SIZE];
+char IMaterialVar::s_CharBuf[MATERIALVAR_CHAR_BUF_SIZE];
 
 
 //-----------------------------------------------------------------------------
 // constructors
 //-----------------------------------------------------------------------------
-inline CMaterialVar::FourCC_t *CMaterialVar::AllocFourCC()
+inline IMaterialVar::FourCC_t *IMaterialVar::AllocFourCC()
 {
 	return new FourCC_t;
 }
@@ -346,7 +244,7 @@ inline CMaterialVar::FourCC_t *CMaterialVar::AllocFourCC()
 // NOTE: This constructor is only used by the "fake" material vars
 // used to get thread mode working
 //-----------------------------------------------------------------------------
-CMaterialVar::CMaterialVar()
+IMaterialVar::IMaterialVar()
 {
 	Init();
 	m_pMaterial = nullptr;
@@ -355,13 +253,13 @@ CMaterialVar::CMaterialVar()
 
 //-------------------------------------
 
-CMaterialVar::CMaterialVar( IMaterial* pMaterial, const char *pKey, VMatrix const& matrix )
+IMaterialVar::IMaterialVar( IMaterial* pMaterial, const char *pKey, VMatrix const& matrix )
 {
 
 	Init();
 	contract_assert( pKey );
 
-	m_pMaterial = static_cast<IMaterialInternal*>(pMaterial);
+	m_pMaterial = static_cast<IMaterial*>(pMaterial);
 	m_Name = GetSymbol( pKey );
 	contract_assert( m_Name != INVALID_MATERIAL_VAR_SYMBOL );
 	m_Type = MATERIAL_VAR_TYPE_MATRIX;
@@ -374,12 +272,12 @@ CMaterialVar::CMaterialVar( IMaterial* pMaterial, const char *pKey, VMatrix cons
 
 }
 
-CMaterialVar::CMaterialVar( IMaterial* pMaterial, const char *pKey, const char *pVal )
+IMaterialVar::IMaterialVar( IMaterial* pMaterial, const char *pKey, const char *pVal )
 {
 	Init();
 	contract_assert( pVal && pKey );
 
-	m_pMaterial = static_cast<IMaterialInternal*>(pMaterial);
+	m_pMaterial = static_cast<IMaterial*>(pMaterial);
 	m_Name = GetSymbol( pKey );
 	contract_assert( m_Name != INVALID_MATERIAL_VAR_SYMBOL );
 	int len = V_strlen( pVal ) + 1;
@@ -390,12 +288,12 @@ CMaterialVar::CMaterialVar( IMaterial* pMaterial, const char *pKey, const char *
 	m_intVal = int( atof( m_pStringVal ) );
 }
 
-CMaterialVar::CMaterialVar( IMaterial* pMaterial, const char *pKey, float* pVal, int numComps )
+IMaterialVar::IMaterialVar( IMaterial* pMaterial, const char *pKey, float* pVal, int numComps )
 {
 	Init();
 	contract_assert( pVal && pKey && (numComps <= 4) );
 
-	m_pMaterial = static_cast<IMaterialInternal*>(pMaterial);;
+	m_pMaterial = static_cast<IMaterial*>(pMaterial);;
 	m_Name = GetSymbol( pKey );
 	contract_assert( m_Name != INVALID_MATERIAL_VAR_SYMBOL );
 	m_Type = MATERIAL_VAR_TYPE_VECTOR;
@@ -407,10 +305,10 @@ CMaterialVar::CMaterialVar( IMaterial* pMaterial, const char *pKey, float* pVal,
 	m_nNumVectorComps = numComps;
 }
 
-CMaterialVar::CMaterialVar( IMaterial* pMaterial, const char *pKey, float val )
+IMaterialVar::IMaterialVar( IMaterial* pMaterial, const char *pKey, float val )
 {
 	Init();
-	m_pMaterial = static_cast<IMaterialInternal*>(pMaterial);
+	m_pMaterial = static_cast<IMaterial*>(pMaterial);
 	m_Name = GetSymbol( pKey );
 	contract_assert( m_Name != INVALID_MATERIAL_VAR_SYMBOL );
 	m_Type = MATERIAL_VAR_TYPE_FLOAT;
@@ -419,10 +317,10 @@ CMaterialVar::CMaterialVar( IMaterial* pMaterial, const char *pKey, float val )
 
 }
 
-CMaterialVar::CMaterialVar( IMaterial* pMaterial, const char *pKey, int val )
+IMaterialVar::IMaterialVar( IMaterial* pMaterial, const char *pKey, int val )
 {
 	Init();
-	m_pMaterial = static_cast<IMaterialInternal*>(pMaterial);
+	m_pMaterial = static_cast<IMaterial*>(pMaterial);
 	m_Name = GetSymbol( pKey );
 	contract_assert( m_Name != INVALID_MATERIAL_VAR_SYMBOL );
 	m_Type = MATERIAL_VAR_TYPE_INT;
@@ -430,10 +328,10 @@ CMaterialVar::CMaterialVar( IMaterial* pMaterial, const char *pKey, int val )
 	m_intVal = val;
 }
 
-CMaterialVar::CMaterialVar( IMaterial* pMaterial, const char *pKey )
+IMaterialVar::IMaterialVar( IMaterial* pMaterial, const char *pKey )
 {
 	Init();
-	m_pMaterial = static_cast<IMaterialInternal*>(pMaterial);
+	m_pMaterial = static_cast<IMaterial*>(pMaterial);
 	m_Name = GetSymbol( pKey );
 	contract_assert( m_Name != INVALID_MATERIAL_VAR_SYMBOL );
 	m_Type = MATERIAL_VAR_TYPE_UNDEFINED;
@@ -443,7 +341,7 @@ CMaterialVar::CMaterialVar( IMaterial* pMaterial, const char *pKey )
 //-----------------------------------------------------------------------------
 // destructor
 //-----------------------------------------------------------------------------
-CMaterialVar::~CMaterialVar()
+IMaterialVar::~IMaterialVar()
 {
 	CleanUpData();
 }
@@ -452,7 +350,7 @@ CMaterialVar::~CMaterialVar()
 //-----------------------------------------------------------------------------
 // Cleans up material var allocated data if necessary
 //-----------------------------------------------------------------------------
-void CMaterialVar::CleanUpData()
+void IMaterialVar::CleanUpData()
 {
 	switch ( m_Type )
 	{
@@ -475,7 +373,7 @@ void CMaterialVar::CleanUpData()
 	case MATERIAL_VAR_TYPE_MATERIAL:
 		if( m_pMaterialValue != nullptr )
 		{
-			m_pMaterialValue->DecrementReferenceCount();
+			m_pMaterialValue->DecrementReferenceCountImmediate();
 		}
 		break;
 
@@ -499,16 +397,16 @@ void CMaterialVar::CleanUpData()
 //-----------------------------------------------------------------------------
 // name	+ type
 //-----------------------------------------------------------------------------
-MaterialVarSym_t CMaterialVar::GetNameAsSymbol() const
+MaterialVarSym_t IMaterialVar::GetNameAsSymbol() const
 {
 	return m_Name;
 }
 
-const char *CMaterialVar::GetName( ) const
+const char *IMaterialVar::GetName( ) const
 {
 	if( m_Name == INVALID_MATERIAL_VAR_SYMBOL )
 	{
-		Warning( "m_pName is NULL for CMaterialVar\n" );
+		Warning( "m_pName is NULL for IMaterialVar\n" );
 		return "";
 	}
 	return s_MaterialVarSymbols.String( m_Name );
@@ -518,14 +416,14 @@ const char *CMaterialVar::GetName( ) const
 //-----------------------------------------------------------------------------
 // Thread-safe versions
 //-----------------------------------------------------------------------------
-int	CMaterialVar::GetIntValueInternal( void ) const
+int	IMaterialVar::GetIntValueInternal( void ) const
 {
 	CMatCallQueue *pCallQueue = MaterialSystem()->GetRenderCallQueue();
 	if ( pCallQueue && !m_bFakeMaterialVar )
 	{
 		if ( !s_bEnableThreadedAccess )
 		{
-			//DevMsg( 2, "Non-thread safe call to CMaterialVar %s!\n", GetName() );
+			//DevMsg( 2, "Non-thread safe call to IMaterialVar %s!\n", GetName() );
 		}
 
 		if ( m_nTempIndex != 0xFF )
@@ -536,14 +434,14 @@ int	CMaterialVar::GetIntValueInternal( void ) const
 	return m_intVal;
 }
 
-float CMaterialVar::GetFloatValueInternal( void ) const
+float IMaterialVar::GetFloatValueInternal( void ) const
 {
 	CMatCallQueue *pCallQueue = MaterialSystem()->GetRenderCallQueue();
 	if ( pCallQueue && !m_bFakeMaterialVar )
 	{
 		if ( !s_bEnableThreadedAccess )
 		{
-			//DevMsg( 2, "Non-thread safe call to CMaterialVar %s!\n", GetName() );
+			//DevMsg( 2, "Non-thread safe call to IMaterialVar %s!\n", GetName() );
 		}
 
 		if ( m_nTempIndex != 0xFF )
@@ -553,14 +451,14 @@ float CMaterialVar::GetFloatValueInternal( void ) const
 	return m_VecVal[0];
 }
 
-float const* CMaterialVar::GetVecValueInternal( ) const
+float const* IMaterialVar::GetVecValueInternal( ) const
 {
 	CMatCallQueue *pCallQueue = MaterialSystem()->GetRenderCallQueue();
 	if ( pCallQueue && !m_bFakeMaterialVar )
 	{
 		if ( !s_bEnableThreadedAccess )
 		{
-			//DevMsg( 2, "Non-thread safe call to CMaterialVar %s!\n", GetName() );
+			//DevMsg( 2, "Non-thread safe call to IMaterialVar %s!\n", GetName() );
 		}
 
 		if ( m_nTempIndex != 0xFF )
@@ -570,14 +468,14 @@ float const* CMaterialVar::GetVecValueInternal( ) const
 	return m_VecVal.Base();
 }
 
-void CMaterialVar::GetVecValueInternal( float *val, int numcomps ) const
+void IMaterialVar::GetVecValueInternal( float *val, int numcomps ) const
 {
 	CMatCallQueue *pCallQueue = MaterialSystem()->GetRenderCallQueue();
 	if ( pCallQueue && !m_bFakeMaterialVar )
 	{
 		if ( !s_bEnableThreadedAccess )
 		{
-			//DevMsg( 2, "Non-thread safe call to CMaterialVar %s!\n", GetName() );
+			//DevMsg( 2, "Non-thread safe call to IMaterialVar %s!\n", GetName() );
 		}
 
 		if ( m_nTempIndex != 0xFF )
@@ -594,14 +492,14 @@ void CMaterialVar::GetVecValueInternal( float *val, int numcomps ) const
 	}
 }
 
-int	CMaterialVar::VectorSizeInternal() const
+int	IMaterialVar::VectorSizeInternal() const
 {
 	CMatCallQueue *pCallQueue = MaterialSystem()->GetRenderCallQueue();
 	if ( pCallQueue && !m_bFakeMaterialVar )
 	{
 		if ( !s_bEnableThreadedAccess )
 		{
-			//DevMsg( 2, "Non-thread safe call to CMaterialVar %s!\n", GetName() );
+			//DevMsg( 2, "Non-thread safe call to IMaterialVar %s!\n", GetName() );
 		}
 
 		if ( m_nTempIndex != 0xFF )
@@ -617,7 +515,7 @@ int	CMaterialVar::VectorSizeInternal() const
 //-----------------------------------------------------------------------------
 // float
 //-----------------------------------------------------------------------------
-void CMaterialVar::SetFloatValue( float val )
+void IMaterialVar::SetFloatValue( float val )
 {
 	ASSERT_NOT_DUMMY_VAR();
 	CMatCallQueue *pCallQueue = MaterialSystem()->GetRenderCallQueue();
@@ -631,7 +529,7 @@ void CMaterialVar::SetFloatValue( float val )
 			}
 			s_pTempMaterialVar[m_nTempIndex].SetFloatValue( val );
 		}
-		pCallQueue->QueueCall( this, &CMaterialVar::SetFloatValue, val );
+		pCallQueue->QueueCall( this, &IMaterialVar::SetFloatValue, val );
 		return;
 	}
 
@@ -652,7 +550,7 @@ void CMaterialVar::SetFloatValue( float val )
 //-----------------------------------------------------------------------------
 // int
 //-----------------------------------------------------------------------------
-void CMaterialVar::SetIntValue( int val )
+void IMaterialVar::SetIntValue( int val )
 {
 	ASSERT_NOT_DUMMY_VAR();
 	CMatCallQueue *pCallQueue = MaterialSystem()->GetRenderCallQueue();
@@ -666,7 +564,7 @@ void CMaterialVar::SetIntValue( int val )
 			}
 			s_pTempMaterialVar[m_nTempIndex].SetIntValue( val );
 		}
-		pCallQueue->QueueCall( this, &CMaterialVar::SetIntValue, val );
+		pCallQueue->QueueCall( this, &IMaterialVar::SetIntValue, val );
 		return;
 	}
 
@@ -687,14 +585,14 @@ void CMaterialVar::SetIntValue( int val )
 //-----------------------------------------------------------------------------
 // string
 //-----------------------------------------------------------------------------
-const char *CMaterialVar::GetStringValue( void ) const
+const char *IMaterialVar::GetStringValue( void ) const
 {
 	CMatCallQueue *pCallQueue = MaterialSystem()->GetRenderCallQueue();
 	if ( pCallQueue && !m_bFakeMaterialVar )
 	{
 		if ( !s_bEnableThreadedAccess )
 		{
-			//DevMsg( 2, "Non-thread safe call to CMaterialVar %s!\n", GetName() );
+			//DevMsg( 2, "Non-thread safe call to IMaterialVar %s!\n", GetName() );
 		}
 
 		if ( m_nTempIndex != 0xFF )
@@ -783,12 +681,12 @@ const char *CMaterialVar::GetStringValue( void ) const
 		return "<UNDEFINED>";
 
 	default:
-		Warning( "CMaterialVar::GetStringValue: Unknown material var type\n" );
+		Warning( "IMaterialVar::GetStringValue: Unknown material var type\n" );
 		return "";
 	}
 }
 
-void CMaterialVar::SetStringValue( const char *val )
+void IMaterialVar::SetStringValue( const char *val )
 {
 	ASSERT_NOT_DUMMY_VAR();
 	CMatCallQueue *pCallQueue = MaterialSystem()->GetRenderCallQueue();
@@ -802,7 +700,7 @@ void CMaterialVar::SetStringValue( const char *val )
 			}
 			s_pTempMaterialVar[m_nTempIndex].SetStringValue( val );
 		}
-		pCallQueue->QueueCall( this, &CMaterialVar::SetStringValue, ks::envelope<const char *>(val) );
+		pCallQueue->QueueCall( this, &IMaterialVar::SetStringValue, ks::envelope<const char *>(val) );
 		return;
 	}
 
@@ -816,7 +714,7 @@ void CMaterialVar::SetStringValue( const char *val )
 	VarChanged();
 }
 
-void CMaterialVar::SetFourCCValue( FourCC type, void *pData )
+void IMaterialVar::SetFourCCValue( FourCC type, void *pData )
 {
 	ASSERT_NOT_DUMMY_VAR();
 	CMatCallQueue *pCallQueue = MaterialSystem()->GetRenderCallQueue();
@@ -830,7 +728,7 @@ void CMaterialVar::SetFourCCValue( FourCC type, void *pData )
 			}
 			s_pTempMaterialVar[m_nTempIndex].SetFourCCValue( type, pData );
 		}
-		pCallQueue->QueueCall( this, &CMaterialVar::SetFourCCValue, type, pData );
+		pCallQueue->QueueCall( this, &IMaterialVar::SetFourCCValue, type, pData );
 		return;
 	}
 
@@ -850,14 +748,14 @@ void CMaterialVar::SetFourCCValue( FourCC type, void *pData )
 	VarChanged();
 }
 
-void CMaterialVar::GetFourCCValue( FourCC *type, void **ppData )
+void IMaterialVar::GetFourCCValue( FourCC *type, void **ppData )
 {
 	CMatCallQueue *pCallQueue = MaterialSystem()->GetRenderCallQueue();
 	if ( pCallQueue && !m_bFakeMaterialVar )
 	{
 		if ( !s_bEnableThreadedAccess )
 		{
-			//DevMsg( 2, "Non-thread safe call to CMaterialVar %s!\n", GetName() );
+			//DevMsg( 2, "Non-thread safe call to IMaterialVar %s!\n", GetName() );
 		}
 
 		if ( m_nTempIndex != 0xFF )
@@ -877,21 +775,21 @@ void CMaterialVar::GetFourCCValue( FourCC *type, void **ppData )
 		static int bitchCount;
 		if( bitchCount < 10 )
 		{
-			Warning( "CMaterialVar::GetVecValue: trying to get a vec value for %s which is of type %d\n",
+			Warning( "IMaterialVar::GetVecValue: trying to get a vec value for %s which is of type %d\n",
 				GetName(), ( int )m_Type );
 			bitchCount++;
 		}
 	}
 }
 
-bool CMaterialVar::IsTextureValueInternalEnvCubemap( void ) const
+bool IMaterialVar::IsTextureValueInternalEnvCubemap( void ) const
 {
 	CMatCallQueue *pCallQueue = MaterialSystem()->GetRenderCallQueue();
 	if ( pCallQueue && !m_bFakeMaterialVar )
 	{
 		if ( !s_bEnableThreadedAccess )
 		{
-			//DevMsg( 2, "Non-thread safe call to CMaterialVar %s!\n", GetName() );
+			//DevMsg( 2, "Non-thread safe call to IMaterialVar %s!\n", GetName() );
 		}
 
 		if ( m_nTempIndex != 0xFF )
@@ -916,14 +814,14 @@ bool CMaterialVar::IsTextureValueInternalEnvCubemap( void ) const
 //-----------------------------------------------------------------------------
 // texture
 //-----------------------------------------------------------------------------
-ITexture *CMaterialVar::GetTextureValue( void )
+ITexture *IMaterialVar::GetTextureValue( void )
 {
 	CMatCallQueue *pCallQueue = MaterialSystem()->GetRenderCallQueue();
 	if ( pCallQueue && !m_bFakeMaterialVar )
 	{
 		if ( !s_bEnableThreadedAccess )
 		{
-			//DevMsg( 2, "Non-thread safe call to CMaterialVar %s!\n", GetName() );
+			//DevMsg( 2, "Non-thread safe call to IMaterialVar %s!\n", GetName() );
 		}
 
 		if ( m_nTempIndex != 0xFF )
@@ -952,7 +850,7 @@ ITexture *CMaterialVar::GetTextureValue( void )
 			static int bitchCount = 0;
 			if( bitchCount < 10 )
 			{
-				Warning( "Invalid texture value in CMaterialVar::GetTextureValue\n" );
+				Warning( "Invalid texture value in IMaterialVar::GetTextureValue\n" );
 				bitchCount++;
 			}
 		}
@@ -976,7 +874,7 @@ ITexture *CMaterialVar::GetTextureValue( void )
 	return retVal;
 }
 
-void CMaterialVar::SetTextureValue( ITexture *texture )
+void IMaterialVar::SetTextureValue( ITexture *texture )
 {
 	ASSERT_NOT_DUMMY_VAR();
 	CMatCallQueue *pCallQueue = MaterialSystem()->GetRenderCallQueue();
@@ -991,12 +889,12 @@ void CMaterialVar::SetTextureValue( ITexture *texture )
 			}
 			s_pTempMaterialVar[m_nTempIndex].SetTextureValue( texture );
 		}
-		pCallQueue->QueueCall( this, &CMaterialVar::SetTextureValue, texture );
+		pCallQueue->QueueCall( this, &IMaterialVar::SetTextureValue, texture );
 		return;
 	}
 
 	// May be the env_cubemap sentinel ((ITexture*)-1), which is not a real object.
-	ITextureInternal* pTexImp = reinterpret_cast<ITextureInternal *>( texture );
+	ITexture* pTexImp = reinterpret_cast<ITexture *>( texture );
 
 	// Suppress all this if we're not actually changing anything
 	if ((m_Type == MATERIAL_VAR_TYPE_TEXTURE) && (m_pTexture == pTexImp))
@@ -1021,14 +919,14 @@ void CMaterialVar::SetTextureValue( ITexture *texture )
 //-----------------------------------------------------------------------------
 // material
 //-----------------------------------------------------------------------------
-IMaterial *CMaterialVar::GetMaterialValue( void )
+IMaterial *IMaterialVar::GetMaterialValue( void )
 {
 	CMatCallQueue *pCallQueue = MaterialSystem()->GetRenderCallQueue();
 	if ( pCallQueue && !m_bFakeMaterialVar )
 	{
 		if ( !s_bEnableThreadedAccess )
 		{
-			//DevMsg( 2, "Non-thread safe call to CMaterialVar %s!\n", GetName() );
+			//DevMsg( 2, "Non-thread safe call to IMaterialVar %s!\n", GetName() );
 		}
 
 		if ( m_nTempIndex != 0xFF )
@@ -1060,7 +958,7 @@ IMaterial *CMaterialVar::GetMaterialValue( void )
 	return retVal;
 }
 
-void CMaterialVar::SetMaterialValue( IMaterial *pMaterial )
+void IMaterialVar::SetMaterialValue( IMaterial *pMaterial )
 {
 	ASSERT_NOT_DUMMY_VAR();
 	CMatCallQueue *pCallQueue = MaterialSystem()->GetRenderCallQueue();
@@ -1075,15 +973,15 @@ void CMaterialVar::SetMaterialValue( IMaterial *pMaterial )
 			}
 			s_pTempMaterialVar[m_nTempIndex].SetMaterialValue( pMaterial );
 		}
-		pCallQueue->QueueCall( this, &CMaterialVar::SetMaterialValue, pMaterial );
+		pCallQueue->QueueCall( this, &IMaterialVar::SetMaterialValue, pMaterial );
 		return;
 	}
 
 	//HACKHACK: Only use the realtime material as the material value since converting it every time it's loaded could be forgotten, and chance of game code usage is low
 	if( pMaterial )
-		pMaterial = ((IMaterialInternal *)pMaterial)->GetRealTimeVersion();
+		pMaterial = ((IMaterial *)pMaterial);
 
-	IMaterialInternal* pMaterialImp = static_cast<IMaterialInternal *>( pMaterial );
+	IMaterial* pMaterialImp = static_cast<IMaterial *>( pMaterial );
 
 	// Suppress all this if we're not actually changing anything
 	if ((m_Type == MATERIAL_VAR_TYPE_MATERIAL) && (m_pMaterialValue == pMaterialImp))
@@ -1108,14 +1006,14 @@ void CMaterialVar::SetMaterialValue( IMaterial *pMaterial )
 //-----------------------------------------------------------------------------
 // Vector
 //-----------------------------------------------------------------------------
-void CMaterialVar::GetLinearVecValue( float *pVal, int numComps ) const
+void IMaterialVar::GetLinearVecValue( float *pVal, int numComps ) const
 {
 	CMatCallQueue *pCallQueue = MaterialSystem()->GetRenderCallQueue();
 	if ( pCallQueue && !m_bFakeMaterialVar )
 	{
 		if ( !s_bEnableThreadedAccess )
 		{
-			//DevMsg( 2, "Non-thread safe call to CMaterialVar %s!\n", GetName() );
+			//DevMsg( 2, "Non-thread safe call to IMaterialVar %s!\n", GetName() );
 		}
 
 		if ( m_nTempIndex != 0xFF )
@@ -1164,13 +1062,13 @@ void CMaterialVar::GetLinearVecValue( float *pVal, int numComps ) const
 		break;
 
 	default:
-		Warning( "CMaterialVar::GetVecValue: trying to get a vec value for %s which is of type %d\n",
+		Warning( "IMaterialVar::GetVecValue: trying to get a vec value for %s which is of type %d\n",
 			GetName(), ( int )m_Type );
 		break;
 	}
 }
 
-void CMaterialVar::SetVecValueInternal( const Vector4D &vec, int nComps )
+void IMaterialVar::SetVecValueInternal( const Vector4D &vec, int nComps )
 {
 	ASSERT_NOT_DUMMY_VAR();
 	CMatCallQueue *pCallQueue = MaterialSystem()->GetRenderCallQueue();
@@ -1184,7 +1082,7 @@ void CMaterialVar::SetVecValueInternal( const Vector4D &vec, int nComps )
 			}
 			s_pTempMaterialVar[m_nTempIndex].SetVecValueInternal( vec, nComps );
 		}
-		pCallQueue->QueueCall( this, &CMaterialVar::SetVecValueInternal, RefToVal( vec ), nComps );
+		pCallQueue->QueueCall( this, &IMaterialVar::SetVecValueInternal, RefToVal( vec ), nComps );
 		return;
 	}
 	// Suppress all this if we're not actually changing anything
@@ -1210,7 +1108,7 @@ void CMaterialVar::SetVecValueInternal( const Vector4D &vec, int nComps )
 	VarChanged();
 }
 
-void CMaterialVar::SetVecValue( const float* pVal, int numComps )
+void IMaterialVar::SetVecValue( const float* pVal, int numComps )
 {
 	Vector4D vec;
 	std::memcpy( vec.Base(), pVal, numComps * sizeof(float) );
@@ -1221,23 +1119,23 @@ void CMaterialVar::SetVecValue( const float* pVal, int numComps )
 	SetVecValueInternal( vec, numComps);
 }
 
-void CMaterialVar::SetVecValue( float x, float y )
+void IMaterialVar::SetVecValue( float x, float y )
 {
 	SetVecValueInternal( Vector4D( x, y, 0.0f, 0.0f ), 2 );
 }
 
-void CMaterialVar::SetVecValue( float x, float y, float z )
+void IMaterialVar::SetVecValue( float x, float y, float z )
 {
 	SetVecValueInternal( Vector4D( x, y, z, 0.0f ), 3 );
 }
 
-void CMaterialVar::SetVecValue( float x, float y, float z, float w )
+void IMaterialVar::SetVecValue( float x, float y, float z, float w )
 {
 	SetVecValueInternal( Vector4D( x, y, z, w ), 4 );
 }
 
 
-void CMaterialVar::SetVecComponentValue( float fVal, int nComponent )
+void IMaterialVar::SetVecComponentValue( float fVal, int nComponent )
 {
 	ASSERT_NOT_DUMMY_VAR();
 	
@@ -1260,7 +1158,7 @@ void CMaterialVar::SetVecComponentValue( float fVal, int nComponent )
 			}
 			s_pTempMaterialVar[m_nTempIndex].SetVecComponentValue( fVal, nComponent );
 		}
-		pCallQueue->QueueCall( this, &CMaterialVar::SetVecComponentValue, fVal, nComponent );
+		pCallQueue->QueueCall( this, &IMaterialVar::SetVecComponentValue, fVal, nComponent );
 		return;
 	}
 
@@ -1298,14 +1196,14 @@ void CMaterialVar::SetVecComponentValue( float fVal, int nComponent )
 //-----------------------------------------------------------------------------
 // Matrix 
 //-----------------------------------------------------------------------------
-VMatrix const& CMaterialVar::GetMatrixValue( )
+VMatrix const& IMaterialVar::GetMatrixValue( )
 {
 	CMatCallQueue *pCallQueue = MaterialSystem()->GetRenderCallQueue();
 	if ( pCallQueue && !m_bFakeMaterialVar )
 	{
 		if ( !s_bEnableThreadedAccess )
 		{
-			//DevMsg( 2, "Non-thread safe call to CMaterialVar %s!\n", GetName() );
+			//DevMsg( 2, "Non-thread safe call to IMaterialVar %s!\n", GetName() );
 		}
 
 		if ( m_nTempIndex != 0xFF )
@@ -1319,7 +1217,7 @@ VMatrix const& CMaterialVar::GetMatrixValue( )
 	return identity;
 }
 
-void CMaterialVar::SetMatrixValue( VMatrix const& matrix )
+void IMaterialVar::SetMatrixValue( VMatrix const& matrix )
 {
 	ASSERT_NOT_DUMMY_VAR();
 	CMatCallQueue *pCallQueue = MaterialSystem()->GetRenderCallQueue();
@@ -1333,7 +1231,7 @@ void CMaterialVar::SetMatrixValue( VMatrix const& matrix )
 			}
 			s_pTempMaterialVar[m_nTempIndex].SetMatrixValue( matrix );
 		}
-		pCallQueue->QueueCall( this, &CMaterialVar::SetMatrixValue, RefToVal( matrix ) );
+		pCallQueue->QueueCall( this, &IMaterialVar::SetMatrixValue, RefToVal( matrix ) );
 		return;
 	}
 
@@ -1350,7 +1248,7 @@ void CMaterialVar::SetMatrixValue( VMatrix const& matrix )
 	VarChanged();
 }
 
-bool CMaterialVar::MatrixIsIdentity( void ) const
+bool IMaterialVar::MatrixIsIdentity( void ) const
 {
 	if( m_Type != MATERIAL_VAR_TYPE_MATRIX ) 
 	{
@@ -1362,12 +1260,12 @@ bool CMaterialVar::MatrixIsIdentity( void ) const
 //-----------------------------------------------------------------------------
 // Undefined 
 //-----------------------------------------------------------------------------
-bool CMaterialVar::IsDefined() const
+bool IMaterialVar::IsDefined() const
 {
 	return m_Type != MATERIAL_VAR_TYPE_UNDEFINED;
 }
 
-void CMaterialVar::SetUndefined()
+void IMaterialVar::SetUndefined()
 {
 	ASSERT_NOT_DUMMY_VAR();
 	CMatCallQueue *pCallQueue = MaterialSystem()->GetRenderCallQueue();
@@ -1381,7 +1279,7 @@ void CMaterialVar::SetUndefined()
 			}
 			s_pTempMaterialVar[m_nTempIndex].SetUndefined( );
 		}
-		pCallQueue->QueueCall( this, &CMaterialVar::SetUndefined );
+		pCallQueue->QueueCall( this, &IMaterialVar::SetUndefined );
 		return;
 	}
 
@@ -1397,7 +1295,7 @@ void CMaterialVar::SetUndefined()
 //-----------------------------------------------------------------------------
 // Copy from another material var 
 //-----------------------------------------------------------------------------
-void CMaterialVar::CopyFrom( IMaterialVar *pMaterialVar )
+void IMaterialVar::CopyFrom( IMaterialVar *pMaterialVar )
 {
 	CMatCallQueue *pCallQueue = MaterialSystem()->GetRenderCallQueue();
 	if ( !m_bFakeMaterialVar && pCallQueue )
@@ -1410,7 +1308,7 @@ void CMaterialVar::CopyFrom( IMaterialVar *pMaterialVar )
 			}
 			s_pTempMaterialVar[m_nTempIndex].CopyFrom( pMaterialVar );
 		}
-		pCallQueue->QueueCall( this, &CMaterialVar::CopyFrom, pMaterialVar );
+		pCallQueue->QueueCall( this, &IMaterialVar::CopyFrom, pMaterialVar );
 		return;
 	}
 
@@ -1462,7 +1360,7 @@ void CMaterialVar::CopyFrom( IMaterialVar *pMaterialVar )
 	}
 }
 
-void CMaterialVar::VarChanged()
+void IMaterialVar::VarChanged()
 {
 	if ( !m_pMaterial )
 		return;
@@ -1564,7 +1462,7 @@ static int ParseVectorFromKeyValueString( const char *pString, float vecVal[4] )
 	return i;
 }
 
-void CMaterialVar::SetValueAutodetectType( const char *val )
+void IMaterialVar::SetValueAutodetectType( const char *val )
 {
 	ASSERT_NOT_DUMMY_VAR();
 	int len = V_strlen( val );

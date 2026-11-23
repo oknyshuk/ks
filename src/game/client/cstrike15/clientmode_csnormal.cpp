@@ -2,9 +2,6 @@
 // Copyright (c) 1996-2005 Valve Corporation
 
 module;
-#include <math.h>
-#include <stdlib.h>
-#include <string.h>
 #include <wchar.h>
 #include <engine/IEngineSound.h>
 #include "GameUI/IGameUI.h"
@@ -31,7 +28,14 @@ module;
 #include "../reflect_recvtable.h"
 module ks.client;
 
+import ks.tier1.closed_set;
+import :cstrike15.weapon_guns;
+
+
+import :entity_kinds;
+import :clientmode_kinds;
 import std;
+import std.compat;
 import ks.core.basetypes;
 import ks.core.dbg;
 import ks.core.platform;
@@ -46,7 +50,6 @@ import ks.math.mathlib;
 import ks.math.ssemath;
 import ks.math.vector;
 import ks.platform;
-import ks.simd;
 import ks.tier1.convar;
 import ks.tier1.fmtstr;
 import ks.tier1.iconvar;
@@ -58,23 +61,39 @@ import ks.tier1.reflect_wirevar;
 import ks.tier1.registry;
 import ks.tier1.strtools;
 import ks.tier1.vector_ops;
-import :particlemgr;
-import :baseentity;
-import :iinput;
-import :props;
-import :baseanimatedtextureproxy;
-import :sharedvar;
-import :util;
+import :animating;
+import :brush;
+import :clientmode;
+import :combat_character;
+import :core_types;
+import :cstrike15.gamerules;
+import :cstrike15.hud;
+import :cstrike15.player;
+import :cstrike15.stats;
+import :cstrike15.weapons;
+import :effects;
+import :entity;
+import :entity_core;
+import :entity_handle;
+import :entity_list;
+import :env_lighting;
+import :flex;
+import :game_system;
+import :gamerules;
+import :hud_core;
+import :particles;
+import :player;
+import :reflect_fields;
+import :render;
+import :shared_defs;
+import :vscript_glue;
+import :weapon_info;
 import :cstrike15.RocketUI.rkconsole;
-import :cstrike15.VGUI.counterstrikeviewport;
-import :cstrike15.cs_player;
 import :cstrike15.buy_presets.buy;
-import :cstrike15.cs_shareddefs;
 import :cstrike15.gameui.bonusmapsdatabase;
 import :game_controls.baseviewport;
 import :gamevars_shared;
 import :precache;
-import :noopanimcontroller;
 import ks.game.shareddefs;
 import :triggers;
 import :achievements_and_stats_interface;
@@ -97,7 +116,7 @@ class CColorCorrection;
 class CEconItemView;
 class CPostProcessController;
 class CWeaponCSBase;
-class IClientMode;
+class ClientModeShared;
 
 using namespace ::ks::reflect;
 
@@ -140,8 +159,8 @@ ConVar cl_radar_square_with_scoreboard( side_registry(), "cl_radar_square_with_s
 ConVar default_fov( side_registry(), "default_fov", "90", FCVAR_CHEAT );
 ConVar fov_desired( side_registry(), "fov_desired", "90", FCVAR_ARCHIVE | FCVAR_USERINFO, "Sets the base field-of-view.", true, MIN_FOV, true, MAX_FOV );
 
-static IClientMode *g_pClientMode[ MAX_SPLITSCREEN_PLAYERS ];
-IClientMode *GetClientMode()
+static ClientModeShared *g_pClientMode[ MAX_SPLITSCREEN_PLAYERS ];
+ClientModeShared *GetClientMode()
 {
 	ASSERT_LOCAL_PLAYER_RESOLVABLE();
 	return g_pClientMode[ GET_ACTIVE_SPLITSCREEN_SLOT() ];
@@ -151,8 +170,8 @@ IClientMode *GetClientMode()
 CHandle<CBaseAnimatingOverlay> g_ClassImagePlayer;	// player
 CHandle<CBaseAnimating> g_ClassImageWeapon;	// weapon
 
-STUB_WEAPON_CLASS( cycler_weapon,	WeaponCycler,	CBaseCombatWeapon );
-STUB_WEAPON_CLASS( weapon_cubemap,	WeaponCubemap,	CBaseCombatWeapon );
+STUB_WEAPON_CLASS( cycler_weapon, WeaponCycler );
+STUB_WEAPON_CLASS( weapon_cubemap, WeaponCubemap );
 
 //-----------------------------------------------------------------------------
 // HACK: the detail sway convars are archive, and default to 0.  Existing CS:S players thus have no detail
@@ -395,18 +414,8 @@ bool MsgFunc_DisplayInventory( const ks::net::CCSUsrMsg_DisplayInventory &msg )
 // CCSModeManager.
 // --------------------------------------------------------------------------------- //
 
-class CCSModeManager : public IVModeManager
-{
-public:
-	virtual void	Init();
-	virtual void	SwitchMode( bool commander, bool force ) {}
-	virtual void	LevelInit( const char *newmap );
-	virtual void	LevelShutdown( void );
-	virtual void	ActivateMouse( bool isactive ) {}
-};
-
 static CCSModeManager g_ModeManager;
-IVModeManager *modemanager = ( IVModeManager * )&g_ModeManager;
+CCSModeManager *modemanager = &g_ModeManager;
 
 // --------------------------------------------------------------------------------- //
 // CCSModeManager implementation.
@@ -474,6 +483,7 @@ void CCSModeManager::LevelShutdown( void )
 //-----------------------------------------------------------------------------
 ClientModeCSNormal::ClientModeCSNormal()
 {
+	m_ClientModeKind = ClientModeKinds::kind_of< ClientModeCSNormal >;
 	SetGameEventHandler( this );
 
 	m_CCKillCamReplay = INVALID_CLIENT_CCHANDLE;
@@ -500,13 +510,13 @@ ClientModeCSNormal::ClientModeCSNormal()
 	m_nRoundMVP = 0;
 }
 
-ClientModeCSNormal::~ClientModeCSNormal()
+ClientModeCSNormal::~ClientModeCSNormal() noexcept
 {
 }
 
-void ClientModeCSNormal::Init()
+void ClientModeCSNormal::Init_Impl()
 {
-	BaseClass::Init();
+	BaseClass::Init_Impl();
 
 	g_pMatchFramework->GetEventsSubscription()->Subscribe( this, [this]( KeyValues *pEvent ) { OnEvent( pEvent ); } );
 
@@ -641,27 +651,27 @@ void ClientModeCSNormal::Init()
 	m_hCurrentColorCorrection = nullptr;
 }
 
-void ClientModeCSNormal::InitViewport()
+void ClientModeCSNormal::InitViewport_Impl()
 {
-	BaseClass::InitViewport();
+	BaseClass::InitViewport_Impl();
 
-	m_pViewport = new CounterStrikeViewport();
+	m_pViewport = new CBaseViewport( CBaseViewport::Kind::Normal );
 	m_pViewport->Start( gameuifuncs, gameeventmanager );
 }
 
 // dgoodenough - fix GCC shortcoming
 // PS3_BUILDFIX
-// ClientModeCSFullscreen::InitViewport() wants to do
+// ClientModeCSFullscreen::InitViewport_Impl() wants to do
 // BaseClass::BaseClass::InitViewport() to bypass the immediate BaseClass,
 // And just init the next class below.  GCC doesn't grok this, so we have
 // to do this explicitly.
-void ClientModeCSNormal::InitViewport( bool bOnlyBaseClass )
+void ClientModeCSNormal::InitViewport_BaseOnly( bool bOnlyBaseClass )
 {
-	BaseClass::InitViewport();
+	BaseClass::InitViewport_Impl();
 
 	if ( !bOnlyBaseClass )
 	{
-		m_pViewport = new CounterStrikeViewport();
+		m_pViewport = new CBaseViewport( CBaseViewport::Kind::Normal );
 		m_pViewport->Start( gameuifuncs, gameeventmanager );
 	}
 }
@@ -790,10 +800,10 @@ bool ClientModeCSNormal::GetIdealCameraPosForPlayer( int playerindex )
 			for ( int j = 0; j < count; j++ )
 			{
 				CBaseEntity *pOther = pEntList[j];
-				if ( focusCount < nMaxFocusPoints && (dynamic_cast<CCSPlayer*>(pOther) || 
-					(dynamic_cast<CWeaponCSBase*>(pOther) && (dynamic_cast<CWeaponCSBase*>(pOther)->GetWeaponType() == WEAPONTYPE_C4)  ) || 
-					dynamic_cast<CPlantedC4*>(pOther) || 
-					dynamic_cast<CBaseCSGrenadeProjectile*>(pOther)) )
+				if ( focusCount < nMaxFocusPoints && (entity_cast<CCSPlayer>(pOther) || 
+					(entity_cast<CWeaponCSBase>(pOther) && (entity_cast<CWeaponCSBase>(pOther)->GetWeaponType() == WEAPONTYPE_C4)  ) || 
+					entity_cast<CPlantedC4>(pOther) || 
+					entity_cast<CBaseCSGrenadeProjectile>(pOther)) )
 				{
 					Vector vecOtherPos = pOther->IsPlayer() ? pOther->EyePosition() : pOther->GetAbsOrigin();
 					Vector forward;
@@ -866,9 +876,9 @@ bool ClientModeCSNormal::GetIdealCameraPosForPlayer( int playerindex )
 // Purpose: 
 //-----------------------------------------------------------------------------
 extern void OnPlayerDecalsLevelShutdown();
-void ClientModeCSNormal::LevelShutdown( void )
+void ClientModeCSNormal::LevelShutdown_Impl( void )
 {
-	BaseClass::LevelShutdown();
+	BaseClass::LevelShutdown_Impl();
 
 	// reset all of the post process effects
 	m_lastPostProcessEffect = POST_EFFECT_DEFAULT;
@@ -905,9 +915,9 @@ void ClientModeCSNormal::LevelShutdown( void )
 uint32 ClientModeCSNormal::s_numLevelTransitions = 0;
 
 extern void OnPlayerDecalsUpdate();
-void ClientModeCSNormal::Update()
+void ClientModeCSNormal::Update_Impl()
 {
-	BaseClass::Update();
+	BaseClass::Update_Impl();
 
 	UpdatePostProcessingEffects();
 
@@ -1186,7 +1196,7 @@ void ClientModeCSNormal::UpdateColorCorrectionWeights( void )
 
 }
 
-void ClientModeCSNormal::OnColorCorrectionWeightsReset( void )
+void ClientModeCSNormal::OnColorCorrectionWeightsReset_Impl( void )
 {
 	UpdateColorCorrectionWeights();
 	g_pColorCorrectionMgr->SetColorCorrectionWeight( m_CCKillCamReplay, m_CCKillCamReplayPercent );
@@ -1214,7 +1224,7 @@ void ClientModeCSNormal::OnColorCorrectionWeightsReset( void )
 	}
 }
 
-float ClientModeCSNormal::GetColorCorrectionScale( void ) const
+float ClientModeCSNormal::GetColorCorrectionScale_Impl( void ) const
 {
 	return 1.0f;
 }
@@ -1594,85 +1604,46 @@ ConVar cl_scoreboard_mouse_enable_binding( side_registry(), "cl_scoreboard_mouse
 //-----------------------------------------------------------------------------
 // Purpose: We've received a keypress from the engine. Return 1 if the engine is allowed to handle it.
 //-----------------------------------------------------------------------------
-int	ClientModeCSNormal::KeyInput( int down, ButtonCode_t keynum, const char *pszCurrentBinding )
+int	ClientModeCSNormal::KeyInput_Impl( int down, ButtonCode_t keynum, const char *pszCurrentBinding )
 {
 	// don't process input in LogoMaps
 	if( CSGameRules() && CSGameRules()->IsLogoMap() )
 		return 1;
 
-	return BaseClass::KeyInput( down, keynum, pszCurrentBinding );
+	return BaseClass::KeyInput_Impl( down, keynum, pszCurrentBinding );
 }
 
-//-----------------------------------------------------------------------------
-// Purpose: this is the viewport that contains all the hud elements
-//-----------------------------------------------------------------------------
-class CHudViewport : public CBaseViewport
+ClientModeCSFullscreen::ClientModeCSFullscreen()
 {
-private:
-	typedef CBaseViewport BaseClass;
-	typedef CHudViewport ThisClass;
+	m_ClientModeKind = ClientModeKinds::kind_of< ClientModeCSFullscreen >;
+	SetGameEventHandler( this );
+}
 
-protected:
-	virtual void CreateDefaultPanels( void ) { /* don't create any panels yet*/ };
-};
-
-//--------------------------------------------------------------------------------------------------------
-class FullscreenCSViewport : public CHudViewport
+void ClientModeCSFullscreen::InitViewport_Impl()
 {
-private:
-	typedef CHudViewport BaseClass;
-	typedef FullscreenCSViewport ThisClass;
+	// dgoodenough - fix up GCC shortcoming.
+	// PS3_BUILDFIX
+	// FIXME - there may be a way to do this more elegantly under GCC, but for now,
+	// just write a second ClientModeCSNormal::InitViewport_Impl(); that takes a bool
+	// parameter that allows skipping the init on the immediate BaseClass
+	// Skip over BaseClass!!!
+	//BaseClass::BaseClass::InitViewport();
+	BaseClass::InitViewport_BaseOnly( true );
+	//BaseClass::InitViewport(  );
+	m_pViewport = new CBaseViewport( CBaseViewport::Kind::Fullscreen );
+	m_pViewport->Start( gameuifuncs, gameeventmanager );
+}
 
-private:
-	virtual void InitViewportSingletons( void )
-	{
-		SetAsFullscreenViewportInterface();
-	}
+ClientModeCSFullscreen g_ClientModeFullscreen;
 
-	virtual void SetUpPopup( void )
-	{
-	}
-};
-
-class ClientModeCSFullscreen : public ClientModeCSNormal
-{
-	typedef ClientModeCSNormal BaseClass;
-	typedef ClientModeCSFullscreen ThisClass;
-
-public:
-	ClientModeCSFullscreen()
-	{
-		SetGameEventHandler( this );
-	}
-
-	virtual void InitViewport()
-	{
-		// dgoodenough - fix up GCC shortcoming.
-		// PS3_BUILDFIX
-		// FIXME - there may be a way to do this more elegantly under GCC, but for now,
-		// just write a second ClientModeCSNormal::InitViewport(); that takes a bool
-		// parameter that allows skipping the init on the immediate BaseClass
-		// Skip over BaseClass!!!
-		//BaseClass::BaseClass::InitViewport();
-		BaseClass::InitViewport( true );
-		//BaseClass::InitViewport(  );
-		m_pViewport = new FullscreenCSViewport();
-		m_pViewport->Start( gameuifuncs, gameeventmanager );
-	}
-
-	virtual void Init( void );
-	virtual void OnEvent( KeyValues *pEvent );
-	void FireGameEvent( IGameEvent *event );
-} g_ClientModeFullscreen;
-
-IClientMode *GetFullscreenClientMode()
+ClientModeShared *GetFullscreenClientMode()
 {
 	return &g_ClientModeFullscreen;
 }
 
 ClientModeCSNormal g_ClientModeNormal[ MAX_SPLITSCREEN_PLAYERS ];
 
-IClientMode *GetClientModeNormal()
+ClientModeShared *GetClientModeNormal()
 {
 	ASSERT_LOCAL_PLAYER_RESOLVABLE();
 	return &g_ClientModeNormal[ GET_ACTIVE_SPLITSCREEN_SLOT() ];
@@ -1784,7 +1755,7 @@ void ClientModeCSNormal::FireGameEvent( IGameEvent *event )
 		if ( this == GetFullscreenClientMode() )
 			return;
 
-		bool bTeamPanelActive = ( GetViewPortInterface()->GetActivePanel() &&  ( V_strcmp( GetViewPortInterface()->GetActivePanel()->GetName(), PANEL_TEAM ) == 0 ) );
+		bool bTeamPanelActive = false; // no viewport panels exist any more
 	
 		if( !bTeamPanelActive )
 		{
@@ -1797,7 +1768,7 @@ void ClientModeCSNormal::FireGameEvent( IGameEvent *event )
 		if ( this == GetFullscreenClientMode() )
 			return;
 
-		bool bTeamPanelActive = ( GetViewPortInterface()->GetActivePanel() && ( V_strcmp( GetViewPortInterface()->GetActivePanel()->GetName(), PANEL_TEAM ) == 0 ) );
+		bool bTeamPanelActive = false; // no viewport panels exist any more
 
 		if( !bTeamPanelActive )
 		{
@@ -1827,7 +1798,7 @@ void ClientModeCSNormal::FireGameEvent( IGameEvent *event )
 		{
 			int nPlayerIndex = pPlayer->entindex();
 
-			if ( CCS_PlayerResource *cs_PR = dynamic_cast< CCS_PlayerResource * >( g_PR ) )
+			if ( CCS_PlayerResource *cs_PR = entity_cast<CCS_PlayerResource>( g_PR ) )
 			{
 				int nMusicID = cs_PR->GetMusicID( nPlayerIndex );
 				if ( nMusicID > 1 )
@@ -2159,7 +2130,7 @@ void ClientModeCSNormal::FireGameEvent( IGameEvent *event )
 			if ( !hudChat || !pPlayer )
 				return;
 
-			if ( CCS_PlayerResource *cs_PR = dynamic_cast<CCS_PlayerResource *>( g_PR ) )
+			if ( CCS_PlayerResource *cs_PR = entity_cast<CCS_PlayerResource>( g_PR ) )
 			{
 				wchar_t wszPlayerName[MAX_DECORATED_PLAYER_NAME_LENGTH];
 				cs_PR->GetDecoratedPlayerName( iPlayerIndex, wszPlayerName, sizeof( wszPlayerName ), k_EDecoratedPlayerNameFlag_DontMakeStringSafe );
@@ -2192,7 +2163,7 @@ void ClientModeCSNormal::FireGameEvent( IGameEvent *event )
 			int iItemDef = event->GetInt( "itemdef" );
 			uint64 itemID = event->GetInt( "itemid", -1 );
 			CBasePlayer *pPlayer = UTIL_PlayerByIndex( iPlayerIndex );
-			const GameItemDefinition_t *pItemDefinition = dynamic_cast<const GameItemDefinition_t *>( GetItemSchema()->GetItemDefinition( iItemDef ) );
+			const GameItemDefinition_t *pItemDefinition = static_cast<const GameItemDefinition_t *>( GetItemSchema()->GetItemDefinition( iItemDef ) );
 
 			// White list of item acquisitions to print in chat.
  			if ( ( iMethod != ( UNACK_ITEM_FOUND_IN_CRATE - 1 ) ) && 
@@ -2205,7 +2176,7 @@ void ClientModeCSNormal::FireGameEvent( IGameEvent *event )
 			if ( !pPlayer || !pItemDefinition )
 				return;
 
-			if ( CCS_PlayerResource *cs_PR = dynamic_cast<CCS_PlayerResource *>( g_PR ) )
+			if ( CCS_PlayerResource *cs_PR = entity_cast<CCS_PlayerResource>( g_PR ) )
 			{
 				wchar_t wszPlayerName[MAX_DECORATED_PLAYER_NAME_LENGTH];
 				cs_PR->GetDecoratedPlayerName( iPlayerIndex, wszPlayerName, sizeof( wszPlayerName ), k_EDecoratedPlayerNameFlag_DontMakeStringSafe );
@@ -2263,12 +2234,12 @@ void ClientModeCSNormal::FireGameEvent( IGameEvent *event )
 			int iItemDef = event->GetInt( "itemdef" );
 			int numGifts = event->GetInt( "numgifts" );
 			CBasePlayer *pPlayer = UTIL_PlayerByIndex( iPlayerIndex );
-			const GameItemDefinition_t *pItemDefinition = dynamic_cast< const GameItemDefinition_t* >( GetItemSchema()->GetItemDefinition( iItemDef ) );
+			const GameItemDefinition_t *pItemDefinition = static_cast<const GameItemDefinition_t *>( GetItemSchema()->GetItemDefinition( iItemDef ) );
 
 			if ( !pPlayer || !pItemDefinition )
 				return;
 
-			if ( CCS_PlayerResource *cs_PR = dynamic_cast<CCS_PlayerResource *>( g_PR ) )
+			if ( CCS_PlayerResource *cs_PR = entity_cast<CCS_PlayerResource>( g_PR ) )
 			{	// [VITALIY] has given out a gift! ///OR/// [VITALIY] has given out 25 gifts!
 				char const *fmtMessageLoc = ( numGifts > 1 ) ? "#Item_GiftsSentMany" : "#Item_GiftsSent1Anon";
 				wchar_t wszArg2[MAX_DECORATED_PLAYER_NAME_LENGTH] = {};
@@ -2294,8 +2265,8 @@ void ClientModeCSNormal::FireGameEvent( IGameEvent *event )
 			uint32 unAccountID = event->GetInt( "accountid" );
 			CBasePlayer *pLocalPlayer = CBasePlayer::GetLocalPlayer();
 			CBasePlayer *pPlayer = UTIL_PlayerByIndex( iPlayerIndex );
-			const GameItemDefinition_t *pItemDefinition = dynamic_cast< const GameItemDefinition_t* >( GetItemSchema()->GetItemDefinition( iItemDef ) );
-			CCS_PlayerResource *cs_PR = dynamic_cast<CCS_PlayerResource *>( g_PR );
+			const GameItemDefinition_t *pItemDefinition = static_cast<const GameItemDefinition_t *>( GetItemSchema()->GetItemDefinition( iItemDef ) );
+			CCS_PlayerResource *cs_PR = entity_cast<CCS_PlayerResource>( g_PR );
 
 			if ( !pPlayer || !pItemDefinition || !pLocalPlayer || !cs_PR )
 				return;
@@ -2419,7 +2390,7 @@ bool __MsgFunc_SendPlayerItemFound( const ks::net::CCSUsrMsg_SendPlayerItemFound
 	if ( !pPlayer )
 		return true;
 
-	if ( CCS_PlayerResource *cs_PR = dynamic_cast< CCS_PlayerResource * >( g_PR ) )
+	if ( CCS_PlayerResource *cs_PR = entity_cast<CCS_PlayerResource>( g_PR ) )
 	{
 		wchar_t wszPlayerName[ MAX_DECORATED_PLAYER_NAME_LENGTH ];
 		cs_PR->GetDecoratedPlayerName( iPlayerIndex, wszPlayerName, sizeof( wszPlayerName ), k_EDecoratedPlayerNameFlag_DontMakeStringSafe );
@@ -2444,7 +2415,7 @@ bool __MsgFunc_SendPlayerItemFound( const ks::net::CCSUsrMsg_SendPlayerItemFound
 	return true;
 }
 
-void ClientModeCSNormal::OnEvent( KeyValues *pEvent )
+void ClientModeCSNormal::OnEvent_Impl( KeyValues *pEvent )
 {
 	const char *pEventName = pEvent->GetName();
 
@@ -2499,19 +2470,19 @@ bool ShouldRecreateClassImageEntity( CBaseAnimating *pEnt, const char *pNewModel
 }
 
 extern void UpdatePreviewDecal();
-void ClientModeCSNormal::PreRender(CViewSetup *pSetup)
+void ClientModeCSNormal::PreRender_Impl(CViewSetup *pSetup)
 {
-	ClientModeShared::PreRender( pSetup );
+	ClientModeShared::PreRender_Impl( pSetup );
 
 	// Make sure preview decals update before the current render pass every frame (if needed of course)
 	UpdatePreviewDecal();
 }
 
-void ClientModeCSNormal::PostRenderVGui()
+void ClientModeCSNormal::PostRenderVGui_Impl()
 {
 }
 
-bool ClientModeCSNormal::ShouldDrawViewModel( void )
+bool ClientModeCSNormal::ShouldDrawViewModel_Impl( void )
 {
 	CCSPlayer *pPlayer = GetHudPlayer();
 	
@@ -2525,10 +2496,10 @@ bool ClientModeCSNormal::ShouldDrawViewModel( void )
 		}
 	}
 
-	return BaseClass::ShouldDrawViewModel();
+	return BaseClass::ShouldDrawViewModel_Impl();
 }
 
-bool ClientModeCSNormal::CanRecordDemo( char *errorMsg, int length ) const
+bool ClientModeCSNormal::CanRecordDemo_Impl( char *errorMsg, int length ) const
 {
 	CCSPlayer *player = CCSPlayer::GetLocalCSPlayer();
 	if ( !player )
@@ -2563,21 +2534,21 @@ bool ClientModeCSNormal::CanRecordDemo( char *errorMsg, int length ) const
 	return true;
 }
 
-void ClientModeCSNormal::SetBlurFade( float scale )
+void ClientModeCSNormal::SetBlurFade_Impl( float scale )
 {
 }
 
-void ClientModeCSNormal::DoPostScreenSpaceEffects( const CViewSetup *pSetup ) 
+void ClientModeCSNormal::DoPostScreenSpaceEffects_Impl( const CViewSetup *pSetup ) 
 { 
 	GlowObjectManager().RenderGlowEffects( pSetup, GetSplitScreenPlayerSlot() );
 }
 
-void ClientModeCSNormal::SetServerName( wchar_t *name )
+void ClientModeCSNormal::SetServerName_Impl( wchar_t *name )
 {
 	V_wcsncpy( m_pServerName, name, sizeof( m_pServerName ) );
 }
 
-void ClientModeCSNormal::SetMapName( wchar_t *name )
+void ClientModeCSNormal::SetMapName_Impl( wchar_t *name )
 {
 	V_wcsncpy( m_pMapName, name, sizeof( m_pMapName ) );
 }
@@ -2642,7 +2613,7 @@ bool __MsgFunc_WarmupHasEnded( const ks::net::CCSUsrMsg_WarmupHasEnded &msg )
 //-----------------------------------------------------------------------------
 bool __MsgFunc_GlowPropTurnOff( const ks::net::CCSUsrMsg_GlowPropTurnOff &msg )
 {
-	CDynamicProp *pProp = dynamic_cast<CDynamicProp*>( ClientEntityList().GetEnt( msg.entidx ) );
+	CDynamicProp *pProp = entity_cast<CDynamicProp>( ClientEntityList().GetEnt( msg.entidx ) );
 	if ( pProp )
 		pProp->ForceTurnOffGlow();
 
@@ -2800,16 +2771,16 @@ void PlayerDecalDataSendActionSprayToServer( int nSlot )
 	engine->SendMessageToServer( &um );
 }
 
-void ClientModeCSFullscreen::Init( void )
+void ClientModeCSFullscreen::Init_Impl( void )
 {
-	BaseClass::Init();
+	BaseClass::Init_Impl();
 	ListenForGameEvent( "smokegrenade_detonate" );
 	ListenForGameEvent( "smokegrenade_expired" );
 }
 
-void ClientModeCSFullscreen::OnEvent( KeyValues *pEvent )
+void ClientModeCSFullscreen::OnEvent_Impl( KeyValues *pEvent )
 {
-	BaseClass::OnEvent( pEvent );
+	BaseClass::OnEvent_Impl( pEvent );
 
 	const char *pEventName = pEvent->GetName();
 
@@ -2939,3 +2910,124 @@ void ClientModeCSFullscreen::FireGameEvent( IGameEvent *event )
 		BaseClass::FireGameEvent( event );
 	}
 }
+
+
+//-----------------------------------------------------------------------------
+// Dispatch of the former virtual methods of ClientModeShared and ClientModeCSNormal over the client mode
+// classes (ClientModeKinds, clientmode_kinds.cppm): each M is a plain member that runs the M_Impl nearest
+// to the object's class (ks::closed_set::dispatch).
+//-----------------------------------------------------------------------------
+void ClientModeShared::Init(  )
+{
+	ClientModeKinds::dispatch< ^^ClientModeShared::Init_Impl >( this, m_ClientModeKind );
+}
+
+void ClientModeShared::InitViewport(  )
+{
+	ClientModeKinds::dispatch< ^^ClientModeShared::InitViewport_Impl >( this, m_ClientModeKind );
+}
+
+void ClientModeShared::LevelShutdown(  )
+{
+	ClientModeKinds::dispatch< ^^ClientModeShared::LevelShutdown_Impl >( this, m_ClientModeKind );
+}
+
+bool ClientModeShared::ShouldDrawViewModel(  )
+{
+	return ClientModeKinds::dispatch< ^^ClientModeShared::ShouldDrawViewModel_Impl >( this, m_ClientModeKind );
+}
+
+void ClientModeShared::PreRender( CViewSetup *pSetup )
+{
+	ClientModeKinds::dispatch< ^^ClientModeShared::PreRender_Impl >( this, m_ClientModeKind, pSetup );
+}
+
+void ClientModeShared::PostRenderVGui(  )
+{
+	ClientModeKinds::dispatch< ^^ClientModeShared::PostRenderVGui_Impl >( this, m_ClientModeKind );
+}
+
+void ClientModeShared::Update(  )
+{
+	ClientModeKinds::dispatch< ^^ClientModeShared::Update_Impl >( this, m_ClientModeKind );
+}
+
+void ClientModeShared::SetBlurFade( float scale )
+{
+	ClientModeKinds::dispatch< ^^ClientModeShared::SetBlurFade_Impl >( this, m_ClientModeKind, scale );
+}
+
+float ClientModeShared::GetBlurFade(  )
+{
+	return ClientModeKinds::dispatch< ^^ClientModeShared::GetBlurFade_Impl >( this, m_ClientModeKind );
+}
+
+int ClientModeShared::KeyInput( int down, ButtonCode_t keynum, const char *pszCurrentBinding )
+{
+	return ClientModeKinds::dispatch< ^^ClientModeShared::KeyInput_Impl >( this, m_ClientModeKind, down, keynum, pszCurrentBinding );
+}
+
+bool ClientModeShared::CanRecordDemo( char *errorMsg, int length ) const
+{
+	return ClientModeKinds::dispatch< ^^ClientModeShared::CanRecordDemo_Impl >( this, m_ClientModeKind, errorMsg, length );
+}
+
+wchar_t* ClientModeShared::GetServerName(  )
+{
+	return ClientModeKinds::dispatch< ^^ClientModeShared::GetServerName_Impl >( this, m_ClientModeKind );
+}
+
+void ClientModeShared::SetServerName( wchar_t *name )
+{
+	ClientModeKinds::dispatch< ^^ClientModeShared::SetServerName_Impl >( this, m_ClientModeKind, name );
+}
+
+wchar_t* ClientModeShared::GetMapName(  )
+{
+	return ClientModeKinds::dispatch< ^^ClientModeShared::GetMapName_Impl >( this, m_ClientModeKind );
+}
+
+void ClientModeShared::SetMapName( wchar_t *name )
+{
+	ClientModeKinds::dispatch< ^^ClientModeShared::SetMapName_Impl >( this, m_ClientModeKind, name );
+}
+
+void ClientModeCSNormal::OnEvent( KeyValues *pEvent )
+{
+	ClientModeKinds::dispatch< ^^ClientModeCSNormal::OnEvent_Impl >( this, m_ClientModeKind, pEvent );
+}
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+void ClientModeShared::OnColorCorrectionWeightsReset(  )
+{
+	ClientModeKinds::dispatch< ^^ClientModeCSNormal::OnColorCorrectionWeightsReset_Impl >( this, m_ClientModeKind );
+}
+
+float ClientModeShared::GetColorCorrectionScale(  ) const
+{
+	return ClientModeKinds::dispatch< ^^ClientModeCSNormal::GetColorCorrectionScale_Impl >( this, m_ClientModeKind );
+}
+
+void ClientModeShared::DoPostScreenSpaceEffects( const CViewSetup *pSetup )
+{
+	ClientModeKinds::dispatch< ^^ClientModeCSNormal::DoPostScreenSpaceEffects_Impl >( this, m_ClientModeKind, pSetup );
+}
+

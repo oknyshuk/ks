@@ -8,7 +8,6 @@
 import ks.core.cmdline;
 import ks.core.platform;
 import ks.platform;
-import ks.simd;
 import ks.tier1.interfaces;
 import ks.tier1.keyvalues;
 import ks.tier1.strtools;
@@ -38,6 +37,7 @@ import std;
 #include "lightcache.h"
 #include "host.h"
 #include "matchmaking/imatchframework.h"
+#include "cl_demo.h"
 
 
 // In other C files.

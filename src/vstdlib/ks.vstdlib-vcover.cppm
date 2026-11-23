@@ -7,7 +7,6 @@ export module ks.vstdlib.vcover;
 import std;
 import ks.core.dbg;
 import ks.platform;
-import ks.simd;
 import ks.tier1.strtools;
 
 export extern "C++" {

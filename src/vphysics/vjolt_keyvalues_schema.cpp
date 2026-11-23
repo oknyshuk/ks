@@ -2,6 +2,7 @@
 // Copyright 2022 Joshua Ashton and Josh Dowell (Slartibarty)
 
 
+#include "vjolt_jolt.h"
 #include <Jolt/Jolt.h>
 #include <Jolt/RegisterTypes.h>
 #include <Jolt/Core/JobSystemWithBarrier.h>
@@ -34,7 +35,6 @@ import ks.math.compressed_vector;
 import ks.math.vector;
 import ks.math.vector4d;
 import ks.platform;
-import ks.simd;
 import ks.tier1.keyvalues;
 import ks.tier1.strtools;
 import ks.tier1.text_writer;
@@ -58,7 +58,7 @@ const JoltKVSchemaFunc_t FillBaseProp =
 	{
 		surfacedata_t *pSurfaceDataPtr = reinterpret_cast< surfacedata_t * >( pPtr );
 
-		int nSurfaceIndex = JoltPhysicsSurfaceProps::GetInstance().GetSurfaceIndex( pProp->GetString() );
+		int nSurfaceIndex = IPhysicsSurfaceProps::GetInstance().GetSurfaceIndex( pProp->GetString() );
 		if ( nSurfaceIndex == -1 )
 		{
 			Log_Warning( LOG_VJolt, "You must specify the base material %s before it can be used. Defaulting to 'default' as a base.\n", pProp->GetString() );
@@ -66,7 +66,7 @@ const JoltKVSchemaFunc_t FillBaseProp =
 			nSurfaceIndex = 0;
 		}
 
-		*pSurfaceDataPtr = *JoltPhysicsSurfaceProps::GetInstance().GetSurfaceData( nSurfaceIndex );
+		*pSurfaceDataPtr = *IPhysicsSurfaceProps::GetInstance().GetSurfaceData( nSurfaceIndex );
 	}
 };
 
@@ -183,7 +183,7 @@ const JoltKVSchemaFunc_t FillSoundProp =
 		const char *pValue = pProp->GetString();
 		unsigned short *pShortPtr = reinterpret_cast< unsigned short * >( pPtr );
 
-		*pShortPtr = JoltPhysicsSurfaceProps::GetInstance().RegisterSound( pValue );
+		*pShortPtr = IPhysicsSurfaceProps::GetInstance().RegisterSound( pValue );
 	}
 };
 
@@ -195,13 +195,13 @@ const JoltKVSchemaFunc_t FillSurfaceProp =
 		const char* pValue = pProp->GetString();
 		int *pIntPtr = reinterpret_cast< int * >( pPtr );
 
-		*pIntPtr = JoltPhysicsSurfaceProps::GetInstance().GetSurfaceIndex( pValue );
+		*pIntPtr = IPhysicsSurfaceProps::GetInstance().GetSurfaceIndex( pValue );
 	}
 };
 
 //-------------------------------------------------------------------------------------------------
 
-void ParseJoltKVSchema( KeyValues *pKV, const JoltKVSchemaProp_t *pDescs, uint count, void *pObj, void *pUnknownKeyObj, IVPhysicsKeyHandler *pUnknownKeyHandler )
+void ParseJoltKVSchema( KeyValues *pKV, const JoltKVSchemaProp_t *pDescs, uint count, void *pObj, void *pUnknownKeyObj, IVPhysicsKeyHandler pUnknownKeyHandler )
 {
 	bool bHandled = false;
 
@@ -235,11 +235,11 @@ void ParseJoltKVSchema( KeyValues *pKV, const JoltKVSchemaProp_t *pDescs, uint c
         }
 
 		if ( !bHandled && pUnknownKeyHandler )
-			pUnknownKeyHandler->ParseKeyValue( pUnknownKeyObj, pName, pProp->GetString() );
+			pUnknownKeyHandler.ParseKeyValue( pUnknownKeyObj, pName, pProp->GetString() );
     }
 }
 
-void ParseJoltKVCustom( KeyValues *pKV, void *pUnknownKeyObj, IVPhysicsKeyHandler* pUnknownKeyHandler )
+void ParseJoltKVCustom( KeyValues *pKV, void *pUnknownKeyObj, IVPhysicsKeyHandler pUnknownKeyHandler )
 {
 	// Josh:
 	// Parse out custom KV entries like "vehicle_sounds" etc
@@ -248,7 +248,7 @@ void ParseJoltKVCustom( KeyValues *pKV, void *pUnknownKeyObj, IVPhysicsKeyHandle
 	for ( KeyValues* pProp = pKV->GetFirstSubKey(); pProp != nullptr; pProp = pProp->GetNextKey() )
 	{
 		if ( pUnknownKeyHandler )
-			pUnknownKeyHandler->ParseKeyValue( pUnknownKeyObj, pProp->GetName(), pProp->GetString());
+			pUnknownKeyHandler.ParseKeyValue( pUnknownKeyObj, pProp->GetName(), pProp->GetString());
 
 		ParseJoltKVCustom( pProp, pUnknownKeyObj, pUnknownKeyHandler );
 	}
@@ -256,11 +256,77 @@ void ParseJoltKVCustom( KeyValues *pKV, void *pUnknownKeyObj, IVPhysicsKeyHandle
 
 //-------------------------------------------------------------------------------------------------
 
+// Some compiled models carry a block with no name (`{ "model" ... }` where `break { ... }` was meant).
+// Source's own parser read the `{` as a block name and skipped the block; KeyValues rejects the whole
+// buffer, which would throw away the rest of the model's data (mass, damping, ...). Name such blocks:
+// a `{` is a nameless block when the token before it is not a string, i.e. it follows `}` or `{`.
+static std::string NameNamelessBlocks( std::string_view text, bool &bPatched )
+{
+	std::string out;
+	out.reserve( text.size() + 16 );
+
+	enum class Token { None, String, Open, Close } last = Token::None;
+	for ( std::size_t i = 0; i < text.size(); )
+	{
+		const char c = text[i];
+		if ( c == '"' )
+		{
+			// quoted string: no escapes in this format
+			const std::size_t end = text.find( '"', i + 1 );
+			const std::size_t stop = end == std::string_view::npos ? text.size() : end + 1;
+			out.append( text.substr( i, stop - i ) );
+			i = stop;
+			last = Token::String;
+		}
+		else if ( c == '/' && i + 1 < text.size() && text[i + 1] == '/' )
+		{
+			const std::size_t end = text.find( '\n', i );
+			const std::size_t stop = end == std::string_view::npos ? text.size() : end;
+			out.append( text.substr( i, stop - i ) );
+			i = stop;
+		}
+		else if ( c == '{' )
+		{
+			if ( last == Token::Close || last == Token::Open )
+			{
+				out.append( "\"unnamed\" " );
+				bPatched = true;
+			}
+			out.push_back( c );
+			++i;
+			last = Token::Open;
+		}
+		else if ( c == '}' )
+		{
+			out.push_back( c );
+			++i;
+			last = Token::Close;
+		}
+		else
+		{
+			if ( !std::isspace( static_cast< unsigned char >( c ) ) )
+			{
+				last = Token::String; // an unquoted word
+			}
+			out.push_back( c );
+			++i;
+		}
+	}
+	return out;
+}
+
 KeyValues *HeaderlessKVBufferToKeyValues( const char *pszBuffer, const char *pszSetName )
 {
+	bool bPatched = false;
+	const std::string body = NameNamelessBlocks( pszBuffer, bPatched );
+	if ( bPatched )
+	{
+		Log_Warning( LOG_VJolt, "%s: the key values have a block with no name; it is ignored.\n", pszSetName );
+	}
+
 	ks::text_writer buffer;
 	buffer.put( "\"PhysProps\"\r\n{" );
-	buffer.put( pszBuffer );
+	buffer.put( body );
 	buffer.put( "\r\n}" );
 
 	KeyValues *pszKV = new KeyValues( pszSetName );

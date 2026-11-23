@@ -6,7 +6,6 @@
 import std;
 import ks.math.ssequaternion;
 import ks.platform;
-import ks.simd;
 import ks.tier1.convar;
 import ks.tier1.iconvar;
 import ks.tier1.vector_ops;

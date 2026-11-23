@@ -10,9 +10,6 @@ module;
 #include "studio.h"
 #include "vphysics_interface.h"
 #include "../ai_criteria.h"
-#include "../entity_dispatch.h"
-#include "../entity_dispatch_list.h"
-#include "../entity_kinds_dump.h"
 #include "../predictable_entity.h"
 #include "../reflect_sendtable.h"
 #include "../util.h"
@@ -23,33 +20,54 @@ module ks.server;
 import ks.core.types;
 import ks.game.iplayeranimstate;
 import ks.platform;
-import ks.simd;
 import ks.tier1.interfaces;
 import ks.tier1.reflect_wirevar;
-import :fish;
-import ks.game.ai_activity;
-import :vscript;
-import :sharedvar;
-import :baseentity;
+import :shared_defs;
+import :game_system;
+import :entity_handle;
+import :entity_io;
+import :physics;
+import :animating;
+import :flex;
+import :combat_character;
+import :breakable;
+import :brush;
+import :env;
+import :effects;
+import :tempent;
+import :logic;
 import :player;
-import :cstrike15.cs_player;
-import :cstrike15.cs_playeranimstate;
-import :entity_dispatch;
-import :entity_kind;
-import :nav_4;
-import :entity_2;
+import :gamerules;
+import :nav;
+import ks.game.ai_activity;
+import :vscript_glue;
+import :weapon_info;
+import :entity_list;
+import :props;
+import :triggers;
+import :entity;
+import :sharedvar;
+import :sound;
+import :reflect_fields;
+import :cstrike15.weapons;
+import :cstrike15.gamerules;
+import :cstrike15.nav;
+import :cstrike15.player;
+import :cstrike15.stats;
+import :phys_objects;
 import ks.game.shareddefs;
 import :cstrike15.bot.bot;
 import :cstrike15.bot.cs_bot;
-import :cstrike15.cs_player_2;
 import :econ.econ_item_schema_minimal;
-import :entityutil;
+import :functors;
 import ks.game.gamemovement;
 import ks.game.mapentities_shared;
 import ks.math.compressed_vector;
 import ks.math.vector;
 import :cstrike15.Effects.chicken;
 import :cstrike15.hostage.cs_simple_hostage;
+import :cstrike15.weapon_3_ents;
+import :entity_kinds;
 
 class CBaseEntity;
 class CCSPlayer;
@@ -58,41 +76,13 @@ class CWeaponCSBase;
 
 using namespace ::ks::reflect;
 
-class CWeaponM3 : public CWeaponCSBase
-{
-	[[= ks::reflect::NetTable{ .name = "DT_WeaponM3" } ]]
-	static constexpr bool ks_class = true;
-
-public:
-	DECLARE_CLASS( CWeaponM3, CWeaponCSBase );
-	DECLARE_NETWORKCLASS(); 
-	DECLARE_PREDICTABLE();
-	
-	CWeaponM3();
-
-	virtual void PrimaryAttack();
-	virtual bool Reload();
-	virtual void WeaponIdle();
-
-	virtual CSWeaponID GetCSWeaponID( void ) const		{ return WEAPON_M3; }
-
-	virtual int GetShotgunReloadState( void ) { return m_reloadState; }
-
-private:
-
-	CWeaponM3( const CWeaponM3 & );
-
-	float m_flPumpTime;
-	CNetworkVar( int, m_reloadState, [[= ks::reflect::Net{ .bits = 2, .flags = SPROP_UNSIGNED } ]] [[= ks::reflect::Pred{ .flags = FTYPEDESC_INSENDTABLE } ]] );
-
-};
 
 IMPLEMENT_NETWORKCLASS_ALIASED( WeaponM3, DT_WeaponM3 )
 
 IMPLEMENT_REFLECT_TABLE( CWeaponM3, DT_WeaponM3 );
 
 LINK_ENTITY_TO_CLASS_ALIASED( weapon_m3, WeaponM3 );
-// PRECACHE_REGISTER( weapon_m3 );
+// PRECACHE_REGISTER( SERVERGLOBAL, weapon_m3 );
 
 CWeaponM3::CWeaponM3()
 {
@@ -100,7 +90,7 @@ CWeaponM3::CWeaponM3()
 	m_reloadState = 0;
 }
 
-void CWeaponM3::PrimaryAttack()
+void CWeaponM3::PrimaryAttack_Impl()
 {
 	CCSPlayer *pPlayer = GetPlayerOwner();
 	if ( !pPlayer )
@@ -181,7 +171,7 @@ void CWeaponM3::PrimaryAttack()
 	--m_iClip1;
 }
 
-bool CWeaponM3::Reload()
+bool CWeaponM3::Reload_Impl()
 {
 	CCSPlayer *pPlayer = GetPlayerOwner();
 	if ( !pPlayer )
@@ -246,7 +236,7 @@ bool CWeaponM3::Reload()
 	return true;
 }
 
-void CWeaponM3::WeaponIdle()
+void CWeaponM3::WeaponIdle_Impl()
 {
 	CCSPlayer *pPlayer = GetPlayerOwner();
 	if ( !pPlayer )
@@ -298,9 +288,9 @@ IMPLEMENT_NETWORKCLASS_ALIASED( MolotovGrenade, DT_MolotovGrenade )
 IMPLEMENT_REFLECT_TABLE( CMolotovGrenade, DT_MolotovGrenade );
 
 LINK_ENTITY_TO_CLASS_ALIASED( weapon_molotov, MolotovGrenade );
-PRECACHE_REGISTER( weapon_molotov );
+PRECACHE_REGISTER( SERVERGLOBAL, weapon_molotov );
 
-void CMolotovGrenade::EmitGrenade( Vector vecSrc, QAngle vecAngles, Vector vecVel, AngularImpulse angImpulse, CBasePlayer *pPlayer, const CCSWeaponInfo& weaponInfo )
+void CMolotovGrenade::EmitGrenade_Impl( Vector vecSrc, QAngle vecAngles, Vector vecVel, AngularImpulse angImpulse, CBasePlayer *pPlayer, const CCSWeaponInfo& weaponInfo )
 {
 	// [mlowrance] were throwing the grenade, be sure to remove flame sound effect
 	SetLoopingSoundPlaying( false );
@@ -316,9 +306,9 @@ void CMolotovGrenade::Precache_Impl( void )
 	PrecacheScriptSound( "Molotov.IdleLoop" );
 }
 
-void CMolotovGrenade::Drop(const Vector& vecVelocity)
+void CMolotovGrenade::Drop_Impl(const Vector& vecVelocity)
 {
-	CBaseCSGrenade::Drop(vecVelocity);
+	CBaseCSGrenade::Drop_Impl(vecVelocity);
 	StopSound( "Molotov.IdleLoop" ); 
 	SetLoopingSoundPlaying( false );
 }
@@ -331,9 +321,9 @@ IMPLEMENT_NETWORKCLASS_ALIASED( IncendiaryGrenade, DT_IncendiaryGrenade )
 	//END_PREDICTION_DATA()
 
 LINK_ENTITY_TO_CLASS_ALIASED( weapon_incgrenade, IncendiaryGrenade );
-PRECACHE_REGISTER( weapon_incgrenade );
+PRECACHE_REGISTER( SERVERGLOBAL, weapon_incgrenade );
 
-void CIncendiaryGrenade::EmitGrenade( Vector vecSrc, QAngle vecAngles, Vector vecVel, AngularImpulse angImpulse, CBasePlayer *pPlayer, const CCSWeaponInfo& weaponInfo )
+void CIncendiaryGrenade::EmitGrenade_Impl( Vector vecSrc, QAngle vecAngles, Vector vecVel, AngularImpulse angImpulse, CBasePlayer *pPlayer, const CCSWeaponInfo& weaponInfo )
 {
 	// [mlowrance] were throwing the grenade, be sure to remove flame sound effect
 	SetLoopingSoundPlaying( false );
@@ -356,41 +346,13 @@ class CWeaponCSBase;
 
 using namespace ::ks::reflect;
 
-class CWeaponNOVA : public CWeaponCSBase
-{
-	[[= ks::reflect::NetTable{ .name = "DT_WeaponNOVA" } ]]
-	static constexpr bool ks_class = true;
-
-public:
-	DECLARE_CLASS( CWeaponNOVA, CWeaponCSBase );
-	DECLARE_NETWORKCLASS(); 
-	DECLARE_PREDICTABLE();
-	
-	CWeaponNOVA( void );
-
-	virtual void PrimaryAttack( void );
-	virtual bool Reload( void );
-	virtual void WeaponIdle( void );
-
-	virtual CSWeaponID GetCSWeaponID( void ) const		{ return WEAPON_NOVA; }
-
-	virtual int GetShotgunReloadState( void ) { return m_reloadState; }
-
-private:
-
-	CWeaponNOVA( const CWeaponNOVA & );
-
-	float m_flPumpTime;
-	CNetworkVar( int, m_reloadState, [[= ks::reflect::Net{ .bits = 2, .flags = SPROP_UNSIGNED } ]] [[= ks::reflect::Pred{ .flags = FTYPEDESC_INSENDTABLE } ]] );
-
-};
 
 IMPLEMENT_NETWORKCLASS_ALIASED( WeaponNOVA, DT_WeaponNOVA )
 
 IMPLEMENT_REFLECT_TABLE( CWeaponNOVA, DT_WeaponNOVA );
 
 LINK_ENTITY_TO_CLASS_ALIASED( weapon_nova, WeaponNOVA );
-// PRECACHE_REGISTER( weapon_nova );
+// PRECACHE_REGISTER( SERVERGLOBAL, weapon_nova );
 
 CWeaponNOVA::CWeaponNOVA( void )
 {
@@ -398,7 +360,7 @@ CWeaponNOVA::CWeaponNOVA( void )
 	m_reloadState = 0;
 }
 
-void CWeaponNOVA::PrimaryAttack( void )
+void CWeaponNOVA::PrimaryAttack_Impl( void )
 {
 	CCSPlayer *pPlayer = GetPlayerOwner();
 	if ( !pPlayer )
@@ -479,7 +441,7 @@ void CWeaponNOVA::PrimaryAttack( void )
 	--m_iClip1;
 }
 
-bool CWeaponNOVA::Reload( void )
+bool CWeaponNOVA::Reload_Impl( void )
 {
 	CCSPlayer *pPlayer = GetPlayerOwner();
 	if ( !pPlayer )
@@ -534,7 +496,7 @@ bool CWeaponNOVA::Reload( void )
 	return true;
 }
 
-void CWeaponNOVA::WeaponIdle( void )
+void CWeaponNOVA::WeaponIdle_Impl( void )
 {
 	CCSPlayer *pPlayer = GetPlayerOwner();
 	if ( !pPlayer )
@@ -585,41 +547,13 @@ class CWeaponCSBase;
 
 using namespace ::ks::reflect;
 
-class CWeaponSawedoff : public CWeaponCSBase
-{
-	[[= ks::reflect::NetTable{ .name = "DT_WeaponSawedoff" } ]]
-	static constexpr bool ks_class = true;
-
-public:
-	DECLARE_CLASS( CWeaponSawedoff, CWeaponCSBase );
-	DECLARE_NETWORKCLASS(); 
-	DECLARE_PREDICTABLE();
-	
-	CWeaponSawedoff( void );
-
-	virtual void PrimaryAttack( void );
-	virtual bool Reload( void );
-	virtual void WeaponIdle( void );
-
-	virtual CSWeaponID GetCSWeaponID( void ) const		{ return WEAPON_SAWEDOFF; }
-
-	virtual int GetShotgunReloadState( void ) { return m_reloadState; }
-
-private:
-
-	CWeaponSawedoff( const CWeaponSawedoff & );
-
-	float m_flPumpTime;
-	CNetworkVar( int, m_reloadState, [[= ks::reflect::Net{ .bits = 2, .flags = SPROP_UNSIGNED } ]] [[= ks::reflect::Pred{ .flags = FTYPEDESC_INSENDTABLE } ]] );
-
-};
 
 IMPLEMENT_NETWORKCLASS_ALIASED( WeaponSawedoff, DT_WeaponSawedoff )
 
 IMPLEMENT_REFLECT_TABLE( CWeaponSawedoff, DT_WeaponSawedoff );
 
 LINK_ENTITY_TO_CLASS_ALIASED( weapon_sawedoff, WeaponSawedoff );
-// PRECACHE_REGISTER( weapon_sawedoff );
+// PRECACHE_REGISTER( SERVERGLOBAL, weapon_sawedoff );
 
 CWeaponSawedoff::CWeaponSawedoff( void )
 {
@@ -627,7 +561,7 @@ CWeaponSawedoff::CWeaponSawedoff( void )
 	m_reloadState = 0;
 }
 
-void CWeaponSawedoff::PrimaryAttack( void )
+void CWeaponSawedoff::PrimaryAttack_Impl( void )
 {
 	CCSPlayer *pPlayer = GetPlayerOwner();
 	if ( !pPlayer )
@@ -708,7 +642,7 @@ void CWeaponSawedoff::PrimaryAttack( void )
 	--m_iClip1;
 }
 
-bool CWeaponSawedoff::Reload( void )
+bool CWeaponSawedoff::Reload_Impl( void )
 {
 	CCSPlayer *pPlayer = GetPlayerOwner();
 	if ( !pPlayer )
@@ -763,7 +697,7 @@ bool CWeaponSawedoff::Reload( void )
 	return true;
 }
 
-void CWeaponSawedoff::WeaponIdle( void )
+void CWeaponSawedoff::WeaponIdle_Impl( void )
 {
 	CCSPlayer *pPlayer = GetPlayerOwner();
 	if ( !pPlayer )
@@ -817,9 +751,9 @@ IMPLEMENT_NETWORKCLASS_ALIASED( SensorGrenade, DT_SensorGrenade )
 IMPLEMENT_REFLECT_TABLE( CSensorGrenade, DT_SensorGrenade );
 
 LINK_ENTITY_TO_CLASS_ALIASED( weapon_tagrenade, SensorGrenade );
-PRECACHE_REGISTER( weapon_tagrenade );
+PRECACHE_REGISTER( SERVERGLOBAL, weapon_tagrenade );
 
-void CSensorGrenade::EmitGrenade( Vector vecSrc, QAngle vecAngles, Vector vecVel, AngularImpulse angImpulse, CBasePlayer *pPlayer, const CCSWeaponInfo& weaponInfo )
+void CSensorGrenade::EmitGrenade_Impl( Vector vecSrc, QAngle vecAngles, Vector vecVel, AngularImpulse angImpulse, CBasePlayer *pPlayer, const CCSWeaponInfo& weaponInfo )
 {
 	CSensorGrenadeProjectile::Create( vecSrc, vecAngles, vecVel, angImpulse, pPlayer, weaponInfo );
 }
@@ -835,38 +769,19 @@ class CCSPlayer;
 
 using namespace ::ks::reflect;
 
-class CWeaponSG552 : public CWeaponCSBaseGun
-{
-	[[= ks::reflect::NetTable{ .name = "DT_WeaponSG552" } ]]
-	static constexpr bool ks_class = true;
-
-public:
-	DECLARE_CLASS( CWeaponSG552, CWeaponCSBaseGun );
-	DECLARE_NETWORKCLASS(); 
-	DECLARE_PREDICTABLE();
-	
-	CWeaponSG552();
-
-	virtual void PrimaryAttack();
-	virtual CSWeaponID GetCSWeaponID( void ) const		{ return WEAPON_SG552; }
-
-private:
-
-	CWeaponSG552( const CWeaponSG552 & );
-};
 
 IMPLEMENT_NETWORKCLASS_ALIASED( WeaponSG552, DT_WeaponSG552 )
 
 IMPLEMENT_REFLECT_TABLE( CWeaponSG552, DT_WeaponSG552 );
 
 LINK_ENTITY_TO_CLASS_ALIASED( weapon_sg552, WeaponSG552 );
-// PRECACHE_REGISTER( weapon_sg552 );
+// PRECACHE_REGISTER( SERVERGLOBAL, weapon_sg552 );
 
 CWeaponSG552::CWeaponSG552()
 {
 }
 
-void CWeaponSG552::PrimaryAttack()
+void CWeaponSG552::PrimaryAttack_Impl()
 {
 	CCSPlayer *pPlayer = GetPlayerOwner();
 	if ( !pPlayer )
@@ -892,9 +807,9 @@ IMPLEMENT_NETWORKCLASS_ALIASED( SmokeGrenade, DT_SmokeGrenade )
 IMPLEMENT_REFLECT_TABLE( CSmokeGrenade, DT_SmokeGrenade );
 
 LINK_ENTITY_TO_CLASS_ALIASED( weapon_smokegrenade, SmokeGrenade );
-PRECACHE_REGISTER( weapon_smokegrenade );
+PRECACHE_REGISTER( SERVERGLOBAL, weapon_smokegrenade );
 
-	void CSmokeGrenade::EmitGrenade( Vector vecSrc, QAngle vecAngles, Vector vecVel, AngularImpulse angImpulse, CBasePlayer *pPlayer, const CCSWeaponInfo& weaponInfo )
+	void CSmokeGrenade::EmitGrenade_Impl( Vector vecSrc, QAngle vecAngles, Vector vecVel, AngularImpulse angImpulse, CBasePlayer *pPlayer, const CCSWeaponInfo& weaponInfo )
 	{
 		CSmokeGrenadeProjectile::Create( vecSrc, vecAngles, vecVel, angImpulse, pPlayer, weaponInfo );
 	}
@@ -906,39 +821,13 @@ using namespace ::ks::reflect;
 inline constexpr const char *TASER_BIRTHDAY_PARTICLES = "weapon_confetti";
 inline constexpr const char *TASER_BIRTHDAY_SOUND = "Weapon_PartyHorn.Single";
 
-class CWeaponTaser : public CWeaponCSBaseGun
-{
-	[[= ks::reflect::NetTable{ .name = "DT_WeaponTaser" } ]]
-	static constexpr bool ks_class = true;
-
-public:
-	DECLARE_CLASS( CWeaponTaser, CWeaponCSBaseGun );
-	DECLARE_NETWORKCLASS(); 
-	DECLARE_PREDICTABLE();
-	
-	CWeaponTaser();
-
-	 void Precache_Impl();
-	virtual void PrimaryAttack( void );
-	virtual const char* GetMuzzleFlashEffectName_1stPerson( void );
-	virtual const char* GetMuzzleFlashEffectName_3rdPerson( void );
-
-	virtual bool Holster( CBaseCombatWeapon *pSwitchingTo );
-	virtual void ItemPostFrame();
-
-	virtual CSWeaponID GetCSWeaponID( void ) const		{ return WEAPON_TASER; }
-
-private:
-	CWeaponTaser( const CWeaponTaser& );
-	float	m_fFireTime;
-};
 
 IMPLEMENT_NETWORKCLASS_ALIASED( WeaponTaser, DT_WeaponTaser )
 
 IMPLEMENT_REFLECT_TABLE( CWeaponTaser, DT_WeaponTaser );
 
 LINK_ENTITY_TO_CLASS_ALIASED( weapon_taser, WeaponTaser );
-// PRECACHE_REGISTER( weapon_taser );
+// PRECACHE_REGISTER( SERVERGLOBAL, weapon_taser );
 
 CWeaponTaser::CWeaponTaser() :
 	m_fFireTime(0.0f)
@@ -953,7 +842,7 @@ void CWeaponTaser::Precache_Impl()
 	PrecacheScriptSound( TASER_BIRTHDAY_SOUND );
 }
 
-void CWeaponTaser::PrimaryAttack( void )
+void CWeaponTaser::PrimaryAttack_Impl( void )
 {
 	if ( !CSBaseGunFire( GetCycleTime(), Primary_Mode ) )
 		return;
@@ -995,7 +884,7 @@ const char* CWeaponTaser::GetMuzzleFlashEffectName_3rdPerson( void )
 	}
 }
 
-bool CWeaponTaser::Holster( CBaseCombatWeapon *pSwitchingTo )
+bool CWeaponTaser::Holster_Impl( CBaseCombatWeapon *pSwitchingTo )
 {
 	if ( HasAmmo() == false )
 	{
@@ -1003,13 +892,13 @@ bool CWeaponTaser::Holster( CBaseCombatWeapon *pSwitchingTo )
 		GetPlayerOwner()->CSWeaponDrop( this );
 	}
 
-	return BaseClass::Holster(pSwitchingTo);
+	return BaseClass::Holster_Impl(pSwitchingTo);
 }
 
-void CWeaponTaser::ItemPostFrame()
+void CWeaponTaser::ItemPostFrame_Impl()
 {
 	const float kTaserDropDelay = 0.5f;
-	BaseClass::ItemPostFrame();
+	BaseClass::ItemPostFrame_Impl();
 
 	if ( HasAmmo() == false && gpGlobals->curtime >= m_fFireTime + kTaserDropDelay )
 	{
@@ -1019,50 +908,7 @@ void CWeaponTaser::ItemPostFrame()
 	}
 }
 
-/*
-class CWeaponPartyPopper : public CWeaponTaser
-{
-	[[= ks::reflect::NetTable{ .name = "DT_WeaponPartyPopper" } ]]
-	static constexpr bool ks_class = true;
 
-	public:
-	DECLARE_CLASS( CWeaponPartyPopper, CWeaponTaser );
-	DECLARE_NETWORKCLASS();
-	DECLARE_PREDICTABLE();
-
-	//CWeaponPartyPopper();
-
-	//virtual void PrimaryAttack( void );
-
-	//virtual CSWeaponID GetCSWeaponID( void ) const		{ return WEAPON_TASER; }
-
-	private:
-	//CWeaponPartyPopper( const CWeaponPartyPopper& );
-};
-
-IMPLEMENT_NETWORKCLASS_ALIASED( WeaponPartyPopper, DT_WeaponPartyPopper )
-
-IMPLEMENT_REFLECT_TABLE( CWeaponPartyPopper, DT_WeaponPartyPopper );
-
-#ifdef CLIENT_DLL
-IMPLEMENT_REFLECT_PREDMAP( CWeaponPartyPopper );
-#endif
-
-LINK_ENTITY_TO_CLASS_ALIASED( weapon_partypopper, WeaponPartyPopper );
-
-void CWeaponPartyPopper::PrimaryAttack( void )
-{
-	BaseClass::PrimaryAttack();
-
-	if ( CSGameRules() && CSGameRules()->IsCSGOBirthday() )
-	{
-		CPASAttenuationFilter filter( this );
-		filter.UsePredictionRules();
-		EmitSound( filter, entindex(), TASER_BIRTHDAY_SOUND );
-		//EmitSound( filter, entindex(), "Weapon_MAC10.Single" );
-	}
-}
-*/
 
 class CBaseEntity;
 class CCSPlayer;
@@ -1071,41 +917,13 @@ class CWeaponCSBase;
 
 using namespace ::ks::reflect;
 
-class CWeaponXM1014 : public CWeaponCSBase
-{
-	[[= ks::reflect::NetTable{ .name = "DT_WeaponXM1014" } ]]
-	static constexpr bool ks_class = true;
-
-public:
-	DECLARE_CLASS( CWeaponXM1014, CWeaponCSBase );
-	DECLARE_NETWORKCLASS(); 
-	DECLARE_PREDICTABLE();
-	
-	CWeaponXM1014( void );
-
-	virtual void PrimaryAttack( void );
-	virtual bool Reload( void );
-	virtual void WeaponIdle( void );
-
-	virtual CSWeaponID GetCSWeaponID( void ) const		{ return WEAPON_XM1014; }
-
-	virtual int GetShotgunReloadState( void ) { return m_reloadState; }
-
-private:
-
-	CWeaponXM1014( const CWeaponXM1014 & );
-
-	float m_flPumpTime;
-	CNetworkVar( int, m_reloadState, [[= ks::reflect::Net{ .bits = 2, .flags = SPROP_UNSIGNED } ]] [[= ks::reflect::Pred{ .flags = FTYPEDESC_INSENDTABLE } ]] );	// special reload state for shotgun
-
-};
 
 IMPLEMENT_NETWORKCLASS_ALIASED( WeaponXM1014, DT_WeaponXM1014 )
 
 IMPLEMENT_REFLECT_TABLE( CWeaponXM1014, DT_WeaponXM1014 );
 
 LINK_ENTITY_TO_CLASS_ALIASED( weapon_xm1014, WeaponXM1014 );
-// PRECACHE_REGISTER( weapon_xm1014 );
+// PRECACHE_REGISTER( SERVERGLOBAL, weapon_xm1014 );
 
 CWeaponXM1014::CWeaponXM1014( void )
 {
@@ -1113,7 +931,7 @@ CWeaponXM1014::CWeaponXM1014( void )
 	m_reloadState = 0;
 }
 
-void CWeaponXM1014::PrimaryAttack( void )
+void CWeaponXM1014::PrimaryAttack_Impl( void )
 {
 	CCSPlayer *pPlayer = GetPlayerOwner();
 	if ( !pPlayer )
@@ -1197,7 +1015,7 @@ void CWeaponXM1014::PrimaryAttack( void )
 	--m_iClip1;
 }
 
-bool CWeaponXM1014::Reload( void )
+bool CWeaponXM1014::Reload_Impl( void )
 {
 	CCSPlayer *pPlayer = GetPlayerOwner();
 	if ( !pPlayer )
@@ -1254,7 +1072,7 @@ bool CWeaponXM1014::Reload( void )
 	return true;
 }
 
-void CWeaponXM1014::WeaponIdle( void )
+void CWeaponXM1014::WeaponIdle_Impl( void )
 {
 	CCSPlayer *pPlayer = GetPlayerOwner();
 	if ( !pPlayer )
@@ -1297,3 +1115,12 @@ void CWeaponXM1014::WeaponIdle( void )
 		}
 	}
 }
+
+
+CWeaponM3::~CWeaponM3() = default;
+CWeaponNOVA::~CWeaponNOVA() = default;
+CWeaponSawedoff::~CWeaponSawedoff() = default;
+CWeaponSG552::~CWeaponSG552() = default;
+CWeaponTaser::~CWeaponTaser() = default;
+CWeaponXM1014::~CWeaponXM1014() = default;
+

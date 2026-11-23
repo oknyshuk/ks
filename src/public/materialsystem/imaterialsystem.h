@@ -22,20 +22,24 @@ import ks.math.vector2d;
 import ks.math.vector4d;
 import ks.math.vmatrix;
 import ks.platform;
-import ks.simd;
 import ks.tier1.exprevaluator;
 import ks.tier1.iappsystem;
 import ks.tier1.createinterface;
 import ks.tier1.interfaces;
 import ks.tier1.intrusive_ptr;
 import ks.tier1.keyvalues;
+import ks.tier1.memstack;
+import ks.tier1.fmtstr;
+import ks.core.perfstats;
 import ks.tier1.refcount;
 import ks.vstdlib.callqueue;
 import std;
+
 #include "bitmap/imageformat.h"
 #include "texture_group_names.h"
 #include "vtf/vtf.h"
 #include "materialsystem/deformations.h"
+#include "shaderapi/shareddefs.h"
 
 // HDRFIXME NOTE: must match common_ps_fxc.h
 enum HDRType_t
@@ -81,6 +85,11 @@ class IPaintmapTextureManager;
 struct GPUMemoryStats;
 class ICustomMaterialManager;
 class ICompositeTextureGenerator;
+class IMaterial;
+class CMatCallQueue;
+class CPrimList;
+struct ShaderColorCorrectionInfo_t;
+typedef intp ShaderAPITextureHandle_t;
 
 //-----------------------------------------------------------------------------
 // The vertex format type
@@ -257,7 +266,7 @@ struct MaterialLightingState_t
 		std::memcpy( this, &src, sizeof(MaterialLightingState_t) - MATERIAL_MAX_LIGHT_COUNT * sizeof(LightDesc_t) );
 		std::size_t byteCount = src.m_nLocalLightCount * sizeof(LightDesc_t);
 		contract_assert( byteCount <= sizeof(m_pLocalLightDesc) );
-		memcpy( m_pLocalLightDesc, &src.m_pLocalLightDesc, byteCount );
+		std::memcpy( m_pLocalLightDesc, &src.m_pLocalLightDesc, byteCount );
 		return *this;
 	}
 };
@@ -509,7 +518,7 @@ struct FlashlightState_t
 
 private:
 
-	friend class CShadowMgr;
+	friend class IShadowMgr;
 
 	bool m_bScissor; 
 	int m_nLeft;
@@ -651,7 +660,7 @@ using OcclusionQueryObjectHandle_t = OcclusionQueryObjectHandle_t__ *;
 class IMaterialProxyFactory;
 class ITexture;
 class IMaterialSystemHardwareConfig;
-class CShadowMgr;
+class IShadowMgr;
 
 struct MaterialLock_t__ { int unused; };
 using MaterialLock_t = MaterialLock_t__ *;
@@ -721,26 +730,15 @@ class IMaterialSystem
 {
 public:
 
-	// Connection and lifetime (this is an app system of the launcher's group)
-	bool Connect( CreateInterfaceFn factory );
+	// Connection and lifetime (the launcher calls these in order)
+	bool Connect();
 	void Disconnect();
-	void *QueryInterface( const char *pInterfaceName );
 	InitReturnVal_t Init();
 	void Shutdown();
-	const AppSystemInfo_t *GetDependencies();
-	AppSystemTier_t GetTier();
-	void Reconnect( CreateInterfaceFn factory, const char *pInterfaceName );
 
 	//---------------------------------------------------------
 	// Initialization and shutdown
 	//---------------------------------------------------------
-
-	// Call this to initialize the material system
-	// returns a method to create interfaces in the shader dll
-	CreateInterfaceFn	Init( char const* pShaderAPIDLL, 
-		IMaterialProxyFactory *pMaterialProxyFactory,
-		CreateInterfaceFn fileSystemFactory,
-		CreateInterfaceFn cvarFactory=nullptr );
 
 	// Call this to set an explicit shader version to use 
 	// Must be called before Init().
@@ -1224,8 +1222,213 @@ public:
 
 	ICustomMaterialManager *GetCustomMaterialManager();
 	ICompositeTextureGenerator *GetCompositeTextureGenerator();
+
+	//---------------------------------------------------------
+	// Used by the rest of the material system library
+	//---------------------------------------------------------
+	// Returns the current material
+	IMaterial* GetCurrentMaterial();
+
+	int GetLightmapPage( void );
+
+	// Gets the maximum lightmap page size...
+	int GetLightmapWidth( int lightmap ) const;
+	int GetLightmapHeight( int lightmap ) const;
+
+	ITexture *GetLocalCubemap( void );
+
+//	virtual bool RenderZOnlyWithHeightClipEnabled( void ) = 0;
+	void ForceDepthFuncEquals( bool bEnable );
+	enum MaterialHeightClipMode_t GetHeightClipMode( void );
+
+	// FIXME: Remove? Here for debugging shaders in CShaderSystem
+	void AddMaterialToMaterialList( IMaterial *pMaterial );
+	void RemoveMaterial( IMaterial *pMaterial );
+	void RemoveMaterialSubRect( IMaterial *pMaterial );
+	bool InFlashlightMode() const;
+	bool IsCascadedShadowMapping() const;
+
+	// Can we use editor materials?
+	bool CanUseEditorMaterials() const;
+	int GetConfigurationFlags( void ) const;
+	const char *GetForcedTextureLoadPathID();
+
+	CMatCallQueue *GetRenderCallQueue();
+
+	void UnbindMaterial( IMaterial *pMaterial );
+	uint GetRenderThreadId() const;
+
+	//---------------------------------------------------------
+	// Used by the shader API and the shaders (g_pShaderUtil)
+	//---------------------------------------------------------
+	// Method to allow clients access to the MaterialSystem_Config
+	MaterialSystem_Config_t& GetConfig();
+
+	// Allows us to convert image formats
+	bool ConvertImageFormat( unsigned char *src, enum ImageFormat srcImageFormat,
+									 unsigned char *dst, enum ImageFormat dstImageFormat, 
+									 int width, int height, int srcStride = 0, int dstStride = 0 );
+
+	// Figures out the amount of memory needed by a bitmap
+	int GetMemRequired( int width, int height, int depth, ImageFormat format, bool mipmap );
+
+	// Gets image format info
+	const ImageFormatInfo_t& ImageFormatInfo( ImageFormat fmt ) const;
+
+    // Bind standard textures
+	void BindStandardTexture( Sampler_t sampler, TextureBindFlags_t nBindFlags, StandardTextureId_t id );
+
+	// What are the lightmap dimensions?
+	void GetLightmapDimensions( int *w, int *h );
+
+	// These methods are called when the shader must eject + restore HW memory
+	void ReleaseShaderObjects( int nChangeFlags = 0 );
+	void RestoreShaderObjects( int nChangeFlags = 0 );
+
+
+	// For the shader API to shove the current version of aniso level into the
+	// "definitive" place (g_config) when the shader API decides to change it.
+	// Eventually, we should have a better system of who owns the definitive
+	// versions of config vars.
+	void NoteAnisotropicLevel( int currentLevel );
+
+	// NOTE: Stuff after this is added after shipping HL2.
+
+	// Are we rendering through the editor?
+	bool InEditorMode() const;
+
+	ITexture *GetRenderTargetEx( int nRenderTargetID );
+
+	// Tells the material system to draw a buffer clearing quad
+	void DrawClearBufferQuad( unsigned char r, unsigned char g, unsigned char b, unsigned char a, bool bClearColor, bool bClearAlpha, bool bClearDepth );
+
+
+
+	// Calls from meshes to material system to handle queing/threading
+	bool OnDrawMesh( IMesh *pMesh, int firstIndex, int numIndices );
+	bool OnDrawMesh( IMesh *pMesh, CPrimList *pLists, int nLists );
+	bool OnSetFlexMesh( IMesh *pStaticMesh, IMesh *pMesh, int nVertexOffsetInBytes );
+	bool OnSetColorMesh( IMesh *pStaticMesh, IMesh *pMesh, int nVertexOffsetInBytes );
+	bool OnSetPrimitiveType( IMesh *pMesh, MaterialPrimitiveType_t type );
+
+	void SyncMatrices();
+	void SyncMatrix( MaterialMatrixMode_t );
+
+	void BindStandardVertexTexture( VertexTextureSampler_t sampler, StandardTextureId_t id );
+	void GetStandardTextureDimensions( int *pWidth, int *pHeight, StandardTextureId_t id );
+
+	int MaxHWMorphBatchCount() const;
+
+	// Interface for mat system to tell shaderapi about color correction
+	void GetCurrentColorCorrection( ShaderColorCorrectionInfo_t* pInfo );
+
+	// Gets texture handles for ITextures
+	ShaderAPITextureHandle_t GetShaderAPITextureBindHandle( ITexture *pTexture, int nFrame, int nTextureChannel );
+
+	float GetSubDHeight();
+
+	bool OnDrawMeshModulated( IMesh *pMesh, const Vector4D &diffuseModulation, int firstIndex, int numIndices );
+
+	// received an event while not in owning thread, handle this outside
+	void OnThreadEvent( uint32 threadEvent );
+
+
+	// Remove any materials from memory that aren't in use as determined
+	// by the IMaterial's reference count.
+
+	
+	// Returns the texture for a particular lightmap page
+	ShaderAPITextureHandle_t GetLightmapTexture( ShaderAPITextureHandle_t nLightmapPage );
+	bool IsRenderingPaint() const;
+	ShaderAPITextureHandle_t GetPaintmapTexture( ShaderAPITextureHandle_t nLightmapPage );
+
+	ShaderAPITextureHandle_t GetStandardTexture( StandardTextureId_t id );
+
+protected:
+	// The only IMaterialSystem object is the material system implementation it is a base of
+	IMaterialSystem() = default;
+	IMaterialSystem( const IMaterialSystem & ) = delete;
+	IMaterialSystem &operator=( const IMaterialSystem & ) = delete;
 };
 
+//-----------------------------------------------------------------------------
+// Special call queue that knows (a) single threaded access, and (b) all
+// functions called after last function added
+//-----------------------------------------------------------------------------
+class CMatCallQueue : public ICallQueue
+{
+public:
+	CMatCallQueue()
+	{
+		static int nStackCount = 0;
+		CFmtStr stackName( "CMatCallQueue.m_Allocator[%d]", nStackCount++ );
+#ifdef DEDICATED
+		m_Allocator.Init( (const char *)stackName, 2*1024, 0, 0, 16 );
+#else
+		m_Allocator.Init( (const char *)stackName, 2*1024*1024, 64*1024, 256*1024, 16 );
+#endif
+	}
+
+	void CallQueued()
+	{
+		CPerfStatsScope _perfStatsScope3171( "RenderThread", PERF_STATS_SLOT_RENDERTHREAD );
+		ICallQueue::CallQueued();
+	}
+};
+
+//-----------------------------------------------------------------------------
+// Little utility class to deal with texture references
+//-----------------------------------------------------------------------------
+class CTextureReference
+{
+public:
+	// constructor, destructor
+	CTextureReference( );
+	CTextureReference( const CTextureReference &ref );
+	~CTextureReference();
+
+	// Attach to a texture
+	void Init( char const* pTexture, const char *pTextureGroupName, bool bComplain = true, int nAdditionalCreationFlags = 0 );
+	void InitProceduralTexture( const char *pTextureName, const char *pTextureGroupName, int w, int h, ImageFormat fmt, int nFlags );
+	void InitRenderTarget( int w, int h, RenderTargetSizeMode_t sizeMode, ImageFormat fmt, MaterialRenderTargetDepth_t depth, bool bHDR, char *pStrOptionalName = nullptr );
+	void Init( ITexture* pTexture );
+
+	// Detach from a texture
+	void Shutdown( bool bDeleteIfUnReferenced = false );
+	bool IsValid() const { return m_pTexture != 0; }
+
+	// Automatic casts to ITexture
+	operator ITexture*() { return m_pTexture; }
+	operator ITexture const*() const { return m_pTexture; }
+	ITexture* operator->() { return m_pTexture; }
+
+	// Copies take a reference; moves transfer it.
+	CTextureReference( CTextureReference &&ref ) : m_pTexture( std::exchange( ref.m_pTexture, nullptr ) ) {}
+	const CTextureReference& operator=( const CTextureReference &ref );
+	CTextureReference &operator=( CTextureReference &&ref )
+	{
+		if ( this != &ref )
+		{
+			Shutdown();
+			m_pTexture = std::exchange( ref.m_pTexture, nullptr );
+		}
+		return *this;
+	}
+
+private:
+	ITexture* m_pTexture;
+};
+
+class IMaterial;
+class CMaterialSystem;
+class CMatLightmaps;
+class CMatPaintmaps;
+class IMorphMgrRenderContext;
+class CMatQueuedMesh;
+class CMatQueuedIndexBuffer;
+class CPrimList;
+typedef Vector4D LightCube_t[6];
+inline constexpr auto MAX_RENDER_TARGETS = 4;
 
 //-----------------------------------------------------------------------------
 // 
@@ -1716,6 +1919,278 @@ public:
 	//virtual void DrawBatchedMaterials( int nBatchCount, const MaterialBatchData_t *pBatches ) = 0;
 
 	ColorCorrectionHandle_t FindLookup( const char *pName );
+
+	// ---- materialsystem-internal interface -------------------------------------------------
+	// The material system owns exactly three contexts: the hardware one, which draws through the
+	// shader API, and two queued ones (mat_queue_mode), which record the calls for the hardware one.
+	explicit IMatRenderContext( bool bQueued = false );
+	IMatRenderContext( const IMatRenderContext & ) = delete;
+	IMatRenderContext &operator=( const IMatRenderContext & ) = delete;
+
+	bool IsQueued() const { return m_bQueued; }
+
+
+	void SetFrameTime( float frameTime );
+	CMatCallQueue * GetCallQueueInternal();
+	IMaterial* GetCurrentMaterialInternal() const;
+	void SetCurrentMaterialInternal( IMaterial * a1 );
+	void SetCurrentProxy( void * a1 );
+	const VMatrix & AccessCurrentMatrix() const;
+	void UpdateHeightClipUserClipPlane( void );
+	void ApplyCustomClipPlanes( void );
+	void CommitRenderTargetAndViewport( void );
+	void OnRenderDataUnreferenced();
+	InitReturnVal_t Init();
+	void Shutdown();
+	void CompactMemory();
+	void MarkRenderDataUnused( bool bFrameEnd );
+	int RenderDataSizeUsed() const;
+	void InitializeFrom( IMatRenderContext *pInitialState );
+	ITexture * GetRenderTargetEx( int nRenderTargetID );
+	void SyncMatrices();
+	void SyncMatrix( MaterialMatrixMode_t );
+	ShaderAPITextureHandle_t GetLightmapTexture( int nLightmapPage );
+	ShaderAPITextureHandle_t GetPaintmapTexture( int nLightmapPage );
+	int GetLightmapPage();
+	void EvictManagedResources();
+	void ForceDepthFuncEquals( bool a1 );
+	float GetFloatRenderingParameter( int a1 ) const;
+	int GetIntRenderingParameter( int a1 ) const;
+	ITexture * GetTextureRenderingParameter( int a1 ) const;
+	Vector GetVectorRenderingParameter( int a1 ) const;
+	bool OnSetFlexMesh( IMesh *pStaticMesh, IMesh *pMesh, int nVertexOffsetInBytes );
+	bool OnSetColorMesh( IMesh *pStaticMesh, IMesh *pMesh, int nVertexOffsetInBytes );
+	bool OnSetPrimitiveType( IMesh *pMesh, MaterialPrimitiveType_t type );
+	void ForceHardwareSync();
+	void BeginFrame();
+	void EndFrame();
+	InitReturnVal_t Init( CMaterialSystem *pMaterialSystem );
+	void OnReleaseShaderObjects();
+	bool TestMatrixSync( MaterialMatrixMode_t );
+	void ForceSyncMatrix( MaterialMatrixMode_t );
+	void SwapBuffers();
+	void GetLightmapDimensions( int *w, int *h );
+	void DrawClearBufferQuad( unsigned char r, unsigned char g, unsigned char b, unsigned char a, bool bClearColor, bool bClearAlpha, bool bClearDepth );
+	ShaderAPITextureHandle_t GetStandardTexture( StandardTextureId_t id );
+	void BindStandardTexture( Sampler_t sampler, TextureBindFlags_t nBindFlags, StandardTextureId_t id );
+	void BindStandardVertexTexture( VertexTextureSampler_t sampler, StandardTextureId_t id );
+	float GetSubDHeight();
+	void GetStandardTextureDimensions( int *pWidth, int *pHeight, StandardTextureId_t id );
+	bool OnDrawMesh( IMesh *pMesh, int firstIndex, int numIndices );
+	bool OnDrawMesh( IMesh *pMesh, CPrimList *pLists, int nLists );
+	bool OnDrawMeshModulated( IMesh *pMesh, const Vector4D &diffuseModulation, int firstIndex, int numIndices );
+	bool InFlashlightMode() const;
+	bool IsRenderingPaint() const;
+	MorphFormat_t GetBoundMorphFormat();
+	CMaterialSystem							* GetMaterialSystem() const;
+	bool IsInitialized() const;
+	bool GetUserClipTransform( VMatrix &worldToView );
+	void Init( CMaterialSystem *pMaterialSystem, IMatRenderContext *pHardwareContext );
+	void CycleDynamicBuffers( );
+	void BeginQueue( IMatRenderContext *pInitialState = nullptr );
+	void EndQueue( bool bCallQueued = false );
+	void CallQueued( bool bTermAfterCall = false );
+	void FlushQueued();
+	void DeferredDrawPrimList( IMesh *pMesh, CPrimList *pLists, int nLists );
+	void DeferredSetFlexMesh( IMesh *pStaticMesh, int nVertexOffsetInBytes );
+	void DeferredBeginBatch( );
+	byte * AllocVertices( int nVerts, int nVertexSize, bool *pUsingExternalMemory );
+	byte * AllocIndices( int nIndices, int nIndexSize, bool *pUsingExternalMemory );
+	byte * ReallocVertices( byte *pVerts, int nVertsOld, int nVertsNew, int nVertexSize, bool bExternalMemory );
+	byte * ReallocIndices( byte *pIndices, int nIndicesOld, int nIndicesNew, int nIndexSize, bool bExternalMemory );
+	void FreeVertices( byte *pVerts, int nVerts, int nVertexSize );
+	void FreeIndices( byte *pIndices, int nIndices, int nIndexSize );
+
+private:
+	enum MatrixStackFlags_t
+	{
+		MSF_DIRTY		= ( 1 << 0 ),
+		MSF_IDENTITY	= ( 1 << 1 ),
+	};
+
+	struct MatrixStackItem_t
+	{
+		VMatrix matrix;
+		unsigned flags;
+	};
+
+	struct RenderTargetStackElement_t
+	{
+		// The render target
+		ITexture *m_pRenderTargets[MAX_RENDER_TARGETS];
+
+		// Optional depth texture (used for shadow mapping)
+		ITexture *m_pDepthTexture;
+
+		// Viewport dimensions
+		int m_nViewX;
+		int m_nViewY;
+		int m_nViewW;
+		int m_nViewH;
+	};
+
+	struct ScissorRectStackElement_t
+	{
+		int nLeft;
+		int nTop;
+		int nRight;
+		int nBottom;
+	};
+
+	struct PlaneStackElement
+	{
+		float fValues[4];
+		bool bHack_IsHeightClipPlane; //used to hack in compatibility between the user clip planes and the existing height clip plane code
+		//I'm doing the hack this way to retain modder's flexibility to mess with clip plane ordering so that they can make special hacks on their side if necessary
+		PlaneStackElement( void ) : bHack_IsHeightClipPlane( false ) { };
+	};
+
+
+	void ShutdownCommon();
+	void MultMatrixState( const VMatrix& matrix );
+	void MultMatrixLocalState( const VMatrix& matrix );
+	void BindCommon( IMaterial *pMaterial, void *proxyData );
+	void BindLightmapPageCommon( int lightmapPageID );
+	void SetRenderTargetExCommon( int nRenderTargetID, ITexture *pNewTarget );
+	void SetFrameBufferCopyTextureCommon( ITexture *pTexture, int textureIndex );
+	void CurrentMatrixChanged();
+	void PushMatrixCommon();
+	void PopMatrixCommon();
+	void GetMatrixCommon( MaterialMatrixMode_t matrixMode, VMatrix *pMatrix );
+	void GetMatrixCommon( MaterialMatrixMode_t matrixMode, matrix3x4_t *pMatrix );
+	void RecomputeViewState();
+	bool EnableClippingCommon( bool bEnable );
+	void PopRenderTargetAndViewportCommon();
+	void RecomputeViewProjState();
+	IMaterial * GetMaterialInternal( MaterialHandle_t ) const;
+	IMaterial * GetDrawFlatMaterial();
+	IMaterial * GetBufferClearObeyStencil( int i );
+	IMaterial * GetReloadZcullMaterial();
+	ShaderAPITextureHandle_t GetFullbrightLightmapTextureHandle() const;
+	ShaderAPITextureHandle_t GetFullbrightBumpedLightmapTextureHandle() const;
+	ShaderAPITextureHandle_t GetBlackTextureHandle() const;
+	ShaderAPITextureHandle_t GetBlackAlphaZeroTextureHandle() const;
+	ShaderAPITextureHandle_t GetFlatNormalTextureHandle() const;
+	ShaderAPITextureHandle_t GetFlatSSBumpTextureHandle() const;
+	ShaderAPITextureHandle_t GetGreyTextureHandle() const;
+	ShaderAPITextureHandle_t GetGreyAlphaZeroTextureHandle() const;
+	ShaderAPITextureHandle_t GetWhiteTextureHandle() const;
+	const CMatLightmaps * GetLightmaps() const;
+	CMatLightmaps * GetLightmaps();
+	const CMatPaintmaps * GetPaintmaps() const;
+	CMatPaintmaps * GetPaintmaps();
+	ShaderAPITextureHandle_t GetMaxDepthTextureHandle() const;
+	void BindLightmap( Sampler_t stage, TextureBindFlags_t nBindFlags );
+	void BindPaintTexture( Sampler_t stage, TextureBindFlags_t nBindFlags );
+	void BindBumpLightmap( Sampler_t stage, TextureBindFlags_t nBindFlags );
+	void BindFullbrightLightmap( Sampler_t stage, TextureBindFlags_t nBindFlags );
+	void BindBumpedFullbrightLightmap( Sampler_t stage, TextureBindFlags_t nBindFlags );
+	CMemoryStack & Vertices();
+	CMemoryStack & Indices();
+	void QueueMatrixSync();
+	void DeferredDrawInstances( int nInstanceCount, const MeshInstanceData_t *pInstances );
+
+	const bool							m_bQueued;
+	int									m_iRefs = 1;
+	IMaterial *					m_pCurrentMaterial;
+	void*								m_pCurrentProxyData;
+
+	// The lightmap page
+	int									m_lightmapPageID;
+	ITexture *					m_pUserDefinedLightmap;
+
+	ITexture *							m_pLocalCubemapTexture;
+	
+	ITexture *							m_pCurrentFrameBufferCopyTexture[MAX_FB_TEXTURES];
+
+	MaterialHeightClipMode_t			m_HeightClipMode;
+	float								m_HeightClipZ;
+	// The currently bound morph target
+	IMorph *					m_pBoundMorph;
+	IMorphMgrRenderContext				*m_pMorphRenderContext;
+
+	// Intially a stack of 32 elements allocated, growing by 16 on overflows
+	std::vector< RenderTargetStackElement_t >	m_RenderTargetStack;
+
+	// Intially a stack of 32 elements allocated, growing by 16 on overflows
+	std::vector< ScissorRectStackElement_t >	m_ScissorRectStack;
+
+	MaterialMatrixMode_t				m_MatrixMode;
+	MatrixStackItem_t *					m_pCurMatrixItem;
+	std::vector<MatrixStackItem_t>		m_MatrixStacks[NUM_MATRIX_MODES];
+
+	// View state
+	VMatrix								m_viewProjMatrix;
+	Vector								m_vecViewOrigin;
+	Vector								m_vecViewForward;
+	Vector								m_vecViewUp;
+	Vector								m_vecViewRight;
+
+	float								m_FrameTime;
+
+	Vector								m_LastSetToneMapScale;							   	
+	ShaderViewport_t					m_Viewport;
+	CMaterialSystem *					m_pMaterialSystem;
+
+	static CMemoryStack					sm_RenderData[2];
+	static int							sm_nRenderLockCount;
+	static int							sm_nRenderStack;
+	static MemoryStackMark_t			sm_nRenderCurrentAllocPoint;
+	static int							sm_nInitializeCount;
+
+	bool								m_bFlashlightEnable : 1;
+	bool								m_bDirtyViewState : 1;
+	bool								m_bDirtyViewProjState : 1;
+	bool								m_bEnableClipping : 1;
+	bool								m_bFullFrameDepthIsValid : 1;
+	bool								m_bRenderingPaint : 1;
+	bool								m_bCullingEnabledForSinglePassFlashlight : 1;
+	bool								m_bSinglePassFlashlightMode : 1;
+	bool								m_bCascadedShadowMappingEnabled : 1;
+
+	// hardware context
+	std::vector< PlaneStackElement >		m_CustomClipPlanes; //implemented as a vector so we can remove in special ways
+
+	IMesh *m_pBatchIndices;
+	IMesh *m_pBatchMesh;
+	IIndexBuffer *m_pCurrentIndexBuffer;
+
+	CTextureReference m_pNonInteractiveTempFullscreenBuffer[MATERIAL_NON_INTERACTIVE_MODE_COUNT];
+	CTextureReference m_pNonInteractivePacifier;
+	CTextureReference m_pNonInteractiveLogo;
+
+	MaterialNonInteractiveMode_t m_NonInteractiveMode;
+
+	float m_flNormalizedX;
+	float m_flNormalizedY;
+	float m_flNormalizedSize;
+
+	float m_flLogoNormalizedX;
+	float m_flLogoNormalizedY;
+	float m_flLogoNormalizedW;
+	float m_flLogoNormalizedH;
+
+	// queued contexts
+	CMatCallQueue m_queue;
+	CMatQueuedMesh *m_pQueuedMesh = nullptr;
+	CMatQueuedMesh *m_pQueuedFlexMesh = nullptr;
+	CMatQueuedIndexBuffer *m_pQueuedIndexBuffer = nullptr;
+
+	// The hardware context this one records the calls for; null for the hardware context itself
+	IMatRenderContext *m_pHardwareContext = nullptr;
+
+	int m_iRenderDepth = 0;
+	int m_WidthBackBuffer = 0, m_HeightBackBuffer = 0;
+	int m_nBoneCount;
+	MaterialFogMode_t m_FogMode = MATERIAL_FOG_NONE;
+	float m_flFogStart = 0;
+	float m_flFogEnd = 0;
+	float m_flFogZ = 0;
+	float m_flFogMaxDensity = 1.0;
+	color24 m_FogColor{};
+
+	CMemoryStack m_Vertices;
+	CMemoryStack m_Indices;
 };
 
 

@@ -2,7 +2,6 @@
 // Copyright (c) 1996-2005 Valve Corporation
 
 module;
-#include <time.h>
 #include "const.h"
 #include "irecipientfilter.h"
 #include "shattersurfacetypes.h"
@@ -21,28 +20,51 @@ module;
 #include "tier2/resourceprecacher.h"
 module ks.client;
 
+import :tempent_kinds;
+import :te;
+
+
+import :entity_kinds;
 import ks.core.basetypes;
 import ks.core.types;
 import ks.math.compressed_vector;
 import ks.math.vector;
 import ks.platform;
-import ks.simd;
 import ks.tier1.exprevaluator;
 import ks.tier1.keyvalues;
 import ks.tier1.reflect_wirevar;
-import :iinput;
-import :props;
-import :baseentity;
-import :sharedvar;
-import :util;
-import :particlemgr;
+import :animating;
+import :brush;
+import :clientmode;
+import :combat_character;
+import :core_types;
+import :cstrike15.gamerules;
+import :cstrike15.hud;
+import :cstrike15.player;
+import :cstrike15.stats;
+import :cstrike15.weapons;
+import :effects;
+import :entity;
+import :entity_core;
+import :entity_handle;
+import :entity_list;
+import :env_lighting;
+import :flex;
+import :game_system;
+import :gamerules;
+import :hud_core;
+import :particles;
+import :player;
+import :reflect_fields;
+import :render;
+import :shared_defs;
+import :vscript_glue;
+import :weapon_info;
 import :precache;
 import :achievements_and_stats_interface;
-import :baseanimatedtextureproxy;
 import ks.game.mapentities_shared;
 import ks.game.shareddefs;
 import ks.core.vprof;
-import :noopanimcontroller;
 import ks.game.tempentity;
 import ks.core.dbg;
 import ks.core.color;
@@ -54,6 +76,7 @@ import ks.tier1.createinterface;
 import ks.tier1.interfaces;
 import ks.tier1.map_ops;
 import std;
+import std.compat;
 import ks.core.wchartypes;
 import ks.tier1.convar;
 import ks.tier1.registry;
@@ -172,587 +195,580 @@ void TE_ConcussiveExplosion( IRecipientFilter& filter, float delay, KeyValues *p
 void TE_ClientProjectile( IRecipientFilter& filter, float delay,
 	 const Vector* vecOrigin, const Vector* vecVelocity, int modelindex, int lifetime, CBaseEntity *pOwner );
 
-class CTempEntsSystem : public ITempEntsSystem
+//-----------------------------------------------------------------------------
+// Purpose: Returning true means don't even call TE func
+// Input  : filter - 
+//			*suppress_host - 
+// Output : static bool
+//-----------------------------------------------------------------------------
+bool CTempEntsSystem::SuppressTE( IRecipientFilter& filter )
 {
-private:
-	//-----------------------------------------------------------------------------
-	// Purpose: Returning true means don't even call TE func
-	// Input  : filter - 
-	//			*suppress_host - 
-	// Output : static bool
-	//-----------------------------------------------------------------------------
-	bool SuppressTE( IRecipientFilter& filter )
+	if ( !CanPredict() )
+		return true;
+
+	CRecipientFilter& _filter = (( CRecipientFilter & )filter);
+
+	if ( !_filter.GetRecipientCount() )
 	{
-		if ( !CanPredict() )
-			return true;
-
-		CRecipientFilter& _filter = (( CRecipientFilter & )filter);
-
-		if ( !_filter.GetRecipientCount() )
-		{
-			// Suppress it
-			return true;
-		}
-
-		// There's at least one recipient
-		return false;
-	}
-public:
-
-	virtual void ArmorRicochet( IRecipientFilter& filter, float delay,
-		const Vector* pos, const Vector* dir )
-	{
-		if ( !SuppressTE( filter ) )
-		{
-			TE_ArmorRicochet( filter, delay, pos, dir );
-		}
+		// Suppress it
+		return true;
 	}
 
-	virtual void BeamEntPoint( IRecipientFilter& filter, float delay,
-		int	nStartEntity, const Vector *pStart, int nEndEntity, const Vector* pEnd,
-		int modelindex, int haloindex, int startframe, int framerate,
-		float life, float width, float endWidth, int fadeLength, float amplitude, 
-		int r, int g, int b, int a, int speed )
+	// There's at least one recipient
+	return false;
+}
+
+void CTempEntsSystem::ArmorRicochet( IRecipientFilter& filter, float delay,
+	const Vector* pos, const Vector* dir )
+{
+	if ( !SuppressTE( filter ) )
 	{
-		if ( !SuppressTE( filter ) )
+		TE_ArmorRicochet( filter, delay, pos, dir );
+	}
+}
+
+void CTempEntsSystem::BeamEntPoint( IRecipientFilter& filter, float delay,
+	int	nStartEntity, const Vector *pStart, int nEndEntity, const Vector* pEnd,
+	int modelindex, int haloindex, int startframe, int framerate,
+	float life, float width, float endWidth, int fadeLength, float amplitude, 
+	int r, int g, int b, int a, int speed )
+{
+	if ( !SuppressTE( filter ) )
+	{
+		TE_BeamEntPoint( filter, delay, nStartEntity, pStart, nEndEntity, pEnd,
+			modelindex, haloindex, startframe, framerate,
+			life, width, endWidth, fadeLength, amplitude, r, g, b, a, speed );
+	}
+}
+
+void CTempEntsSystem::BeamEnts( IRecipientFilter& filter, float delay,
+	int	start, int end, int modelindex, int haloindex, int startframe, int framerate,
+	float life, float width, float endWidth, int fadeLength, float amplitude, 
+	int r, int g, int b, int a, int speed )
+{
+	if ( !SuppressTE( filter ) )
+	{
+		TE_BeamEnts( filter, delay,
+			start, end, modelindex, haloindex, startframe, framerate,
+			life, width, endWidth, fadeLength, amplitude, 
+			r, g, b, a, speed );
+	}
+}
+
+void CTempEntsSystem::BeamFollow( IRecipientFilter& filter, float delay,
+	int iEntIndex, int modelIndex, int haloIndex, float life, float width, float endWidth, 
+	float fadeLength, float r, float g, float b, float a )
+{
+	if ( !SuppressTE( filter ) )
+	{
+		TE_BeamFollow( filter, delay,
+			iEntIndex, modelIndex, haloIndex, life, width, endWidth, fadeLength, 
+			r, g, b, a );
+	}
+}
+
+void CTempEntsSystem::BeamPoints( IRecipientFilter& filter, float delay,
+	const Vector* start, const Vector* end, int modelindex, int haloindex, int startframe, int framerate,
+	float life, float width, float endWidth, int fadeLength, float amplitude, 
+	int r, int g, int b, int a, int speed )
+{
+	if ( !SuppressTE( filter ) )
+	{
+		TE_BeamPoints( filter, delay,
+			start, end, modelindex, haloindex, startframe, framerate,
+			life, width, endWidth, fadeLength, amplitude, 
+			r, g, b, a, speed );
+	}
+}
+
+void CTempEntsSystem::BeamLaser( IRecipientFilter& filter, float delay,
+	int	start, int end, int modelindex, int haloindex, int startframe, int framerate,
+	float life, float width, float endWidth, int fadeLength, float amplitude, int r, int g, int b, int a, int speed )
+{
+	if ( !SuppressTE( filter ) )
+	{
+		TE_BeamLaser( filter, delay,
+			start, end, modelindex, haloindex, startframe, framerate,
+			life, width, endWidth, fadeLength, amplitude, r, g, b, a, speed );
+	}
+}
+
+void CTempEntsSystem::BeamRing( IRecipientFilter& filter, float delay,
+	int	start, int end, int modelindex, int haloindex, int startframe, int framerate,
+	float life, float width, int spread, float amplitude, int r, int g, int b, int a, int speed, int flags )
+{
+	if ( !SuppressTE( filter ) )
+	{
+		TE_BeamRing( filter, delay,
+			start, end, modelindex, haloindex, startframe, framerate,
+			life, width, spread, amplitude, r, g, b, a, speed, flags );
+	}
+}
+
+void CTempEntsSystem::BeamRingPoint( IRecipientFilter& filter, float delay,
+	const Vector& center, float start_radius, float end_radius, int modelindex, int haloindex, int startframe, int framerate,
+	float life, float width, int spread, float amplitude, int r, int g, int b, int a, int speed, int flags )
+{
+	if ( !SuppressTE( filter ) )
+	{
+		TE_BeamRingPoint( filter, delay,
+			center, start_radius, end_radius, modelindex, haloindex, startframe, framerate,
+			life, width, spread, amplitude, r, g, b, a, speed, flags );
+	}
+}
+
+void CTempEntsSystem::BeamSpline( IRecipientFilter& filter, float delay,
+	int points, Vector* rgPoints )
+{
+	if ( !SuppressTE( filter ) )
+	{
+		TE_BeamSpline( filter, delay, points, rgPoints );
+	}
+}
+
+void CTempEntsSystem::BloodStream( IRecipientFilter& filter, float delay,
+	const Vector* org, const Vector* dir, int r, int g, int b, int a, int amount )
+{
+	if ( !SuppressTE( filter ) )
+	{
+		TE_BloodStream( filter, delay, org, dir, r, g, b, a, amount );
+	}
+}
+
+void CTempEntsSystem::BloodSprite( IRecipientFilter& filter, float delay,
+	const Vector* org, const Vector *dir, int r, int g, int b, int a, int size )
+{
+	if ( !SuppressTE( filter ) )
+	{
+		TE_BloodSprite( filter, delay, org, dir, r, g, b, a, size );
+	}
+}
+
+void CTempEntsSystem::BreakModel( IRecipientFilter& filter, float delay,
+	const Vector& pos, const QAngle &angles, const Vector& size, const Vector& vel, 
+	int modelindex, int randomization, int count, float time, int flags )
+{
+	if ( !SuppressTE( filter ) )
+	{
+		TE_BreakModel( filter, delay, pos, angles, size, vel, modelindex, randomization,
+			count, time, flags );
+	}
+}
+
+void CTempEntsSystem::BSPDecal( IRecipientFilter& filter, float delay,
+	const Vector* pos, int entity, int index )
+{
+	if ( !SuppressTE( filter ) )
+	{
+		TE_BSPDecal( filter, delay, pos, entity, index );
+	}
+}
+
+void CTempEntsSystem::ProjectDecal( IRecipientFilter& filter, float delay,
+	const Vector* pos, const QAngle *angles, float distance, int index )
+{
+	if ( !SuppressTE( filter ) )
+	{
+		TE_ProjectDecal( filter, delay, pos, angles, distance, index );
+	}
+}
+
+void CTempEntsSystem::Bubbles( IRecipientFilter& filter, float delay,
+	const Vector* mins, const Vector* maxs, float height, int modelindex, int count, float speed )
+{
+	if ( !SuppressTE( filter ) )
+	{
+		TE_Bubbles( filter, delay, mins, maxs, height, modelindex, count, speed );
+	}
+}
+
+void CTempEntsSystem::BubbleTrail( IRecipientFilter& filter, float delay,
+	const Vector* mins, const Vector* maxs, float flWaterZ, int modelindex, int count, float speed )
+{
+	if ( !SuppressTE( filter ) )
+	{
+		TE_BubbleTrail( filter, delay, mins, maxs, flWaterZ, modelindex, count, speed );
+	}
+}
+
+void CTempEntsSystem::Decal( IRecipientFilter& filter, float delay,
+	const Vector* pos, const Vector* start, int entity, int hitbox, int index )
+{
+	if ( !SuppressTE( filter ) )
+	{
+		TE_Decal( filter, delay, pos, start, entity, hitbox, index );
+	}
+}
+
+void CTempEntsSystem::DynamicLight( IRecipientFilter& filter, float delay,
+	const Vector* org, int r, int g, int b, int exponent, float radius, float time, float decay )
+{
+	if ( !SuppressTE( filter ) )
+	{
+		TE_DynamicLight( filter, delay, org, r, g, b, exponent, radius, time, decay );
+	}
+}
+
+void CTempEntsSystem::Explosion( IRecipientFilter& filter, float delay,
+	const Vector& pos, int modelindex, float scale, int framerate, int flags, int radius, int magnitude, const Vector* pNormal, unsigned char materialType )
+{
+	if ( !SuppressTE( filter ) )
+	{
+		Vector normal = pNormal ? *pNormal : Vector( 0, 0, 1 );
+		TE_Explosion( filter, delay, pos, modelindex, scale, framerate, flags, radius, magnitude, 
+			normal, materialType );
+	}
+}
+
+void CTempEntsSystem::ShatterSurface( IRecipientFilter& filter, float delay,
+	const Vector* pos, const QAngle* angle, const Vector* vForce, const Vector* vForcePos, 
+	float width, float height, float shardsize, ShatterSurface_t surfacetype,
+	int front_r, int front_g, int front_b, int back_r, int back_g, int back_b)
+{
+	if ( !SuppressTE( filter ) )
+	{
+		TE_ShatterSurface( filter, delay, pos, angle, vForce, vForcePos, 
+			width, height, shardsize, surfacetype, front_r, front_g, front_b, back_r, back_g, back_b);
+	}
+}
+
+void CTempEntsSystem::GlowSprite( IRecipientFilter& filter, float delay,
+	const Vector* pos, int modelindex, float life, float size, int brightness )
+{
+	if ( !SuppressTE( filter ) )
+	{
+		TE_GlowSprite( filter, delay, pos, modelindex, life, size, brightness );
+	}
+}
+
+void CTempEntsSystem::FootprintDecal( IRecipientFilter& filter, float delay, const Vector* origin, const Vector* right, 
+	int entity, int index, unsigned char materialType )
+{
+	if ( !SuppressTE( filter ) )
+	{
+		TE_FootprintDecal( filter, delay, origin, right, 
+			entity, index, materialType );
+	}
+}
+
+void CTempEntsSystem::Fizz( IRecipientFilter& filter, float delay,
+	const CBaseEntity *ed, int modelindex, int density, int current )
+{
+	if ( !SuppressTE( filter ) )
+	{
+		TE_Fizz( filter, delay,
+			ed, modelindex, density, current );
+	}
+}
+
+void CTempEntsSystem::KillPlayerAttachments( IRecipientFilter& filter, float delay,
+	int player )
+{
+	if ( !SuppressTE( filter ) )
+	{
+		TE_KillPlayerAttachments( filter, delay, player );
+	}
+}
+
+void CTempEntsSystem::LargeFunnel( IRecipientFilter& filter, float delay,
+	const Vector* pos, int modelindex, int reversed )
+{
+	if ( !SuppressTE( filter ) )
+	{
+		TE_LargeFunnel( filter, delay, pos, modelindex, reversed );
+	}
+}
+
+void CTempEntsSystem::MetalSparks( IRecipientFilter& filter, float delay,
+	const Vector* pos, const Vector* dir )
+{
+	if ( !SuppressTE( filter ) )
+	{
+		TE_MetalSparks( filter, delay, pos, dir );
+	}
+}
+
+void CTempEntsSystem::EnergySplash( IRecipientFilter& filter, float delay,
+	const Vector* pos, const Vector* dir, bool bExplosive )
+{
+	if ( !SuppressTE( filter ) )
+	{
+		TE_EnergySplash( filter, delay,
+			pos, dir, bExplosive );
+	}
+}
+
+void CTempEntsSystem::PlayerDecal( IRecipientFilter& filter, float delay,
+	const Vector* pos, const Vector* start, const Vector* right, int player, int entity, int hitbox )
+{
+	if ( !SuppressTE( filter ) )
+	{
+		TE_PlayerDecal( filter, delay,
+			pos, start, right, player, entity, hitbox, 0 );
+	}
+}
+
+void CTempEntsSystem::ShowLine( IRecipientFilter& filter, float delay,
+	const Vector* start, const Vector* end )
+{
+	if ( !SuppressTE( filter ) )
+	{
+		TE_ShowLine( filter, delay,
+			start, end );
+	}
+}
+
+void CTempEntsSystem::Smoke( IRecipientFilter& filter, float delay,
+	const Vector* pos, int modelindex, float scale, int framerate )
+{
+	if ( !SuppressTE( filter ) )
+	{
+		TE_Smoke( filter, delay,
+			pos, modelindex, scale, framerate );
+	}
+}
+
+void CTempEntsSystem::Sparks( IRecipientFilter& filter, float delay,
+	const Vector* pos, int nMagnitude, int nTrailLength, const Vector *pDir )
+{
+	if ( !SuppressTE( filter ) )
+	{
+		TE_Sparks( filter, delay,
+			pos, nMagnitude, nTrailLength, pDir );
+	}
+}
+
+void CTempEntsSystem::Sprite( IRecipientFilter& filter, float delay,
+	const Vector* pos, int modelindex, float size, int brightness )
+{
+	if ( !SuppressTE( filter ) )
+	{
+		TE_Sprite( filter, delay,
+			pos, modelindex, size, brightness );
+	}
+}
+
+void CTempEntsSystem::SpriteSpray( IRecipientFilter& filter, float delay,
+	const Vector* pos, const Vector* dir, int modelindex, int speed, float noise, int count )
+{
+	if ( !SuppressTE( filter ) )
+	{
+		TE_SpriteSpray( filter, delay,
+			pos, dir, modelindex, speed, noise, count );
+	}
+}
+
+void CTempEntsSystem::WorldDecal( IRecipientFilter& filter, float delay,
+	const Vector* pos, int index )
+{
+	if ( !SuppressTE( filter ) )
+	{
+		TE_WorldDecal( filter, delay,
+			pos, index );
+	}
+}
+
+void CTempEntsSystem::MuzzleFlash( IRecipientFilter& filter, float delay,
+	const Vector &start, const QAngle &angles, float scale, int type )
+{
+	if ( !SuppressTE( filter ) )
+	{
+		TE_MuzzleFlash( filter, delay,
+			start, angles, scale, type );
+	}
+}
+
+void CTempEntsSystem::Dust( IRecipientFilter& filter, float delay,
+			 const Vector &pos, const Vector &dir, float size, float speed )
+{
+	if ( !SuppressTE( filter ) )
+	{
+		TE_Dust( filter, delay,
+			pos, dir, size, speed );
+	}
+}
+
+void CTempEntsSystem::GaussExplosion( IRecipientFilter& filter, float delay,
+			const Vector &pos, const Vector &dir, int type )
+{
+	if ( !SuppressTE( filter ) )
+	{
+		TE_GaussExplosion( filter, delay, pos, dir, type );
+	}
+}
+
+void CTempEntsSystem::PhysicsProp( IRecipientFilter& filter, float delay, int modelindex, int skin,
+	const Vector& pos, const QAngle &angles, const Vector& vel, int flags, int effects, color24 renderColor )
+{
+	if ( !SuppressTE( filter ) )
+	{
+		TE_PhysicsProp( filter, delay, modelindex, skin, pos, angles, vel, flags, effects, renderColor );
+	}
+}
+
+void CTempEntsSystem::ClientProjectile( IRecipientFilter& filter, float delay,
+	const Vector* vecOrigin, const Vector* vecVelocity, int modelindex, int lifetime, CBaseEntity *pOwner )
+{
+	if ( !SuppressTE( filter ) )
+	{
+		TE_ClientProjectile( filter, delay, vecOrigin, vecVelocity, modelindex, lifetime, pOwner );
+	}
+}
+
+// For playback from external tools
+void CTempEntsSystem::TriggerTempEntity( KeyValues *pKeyValues )
+{
+	g_pEffects->SuppressEffectsSounds( true );
+	SuppressParticleEffects( true );
+
+	CBroadcastRecipientFilter filter;
+
+	TERecordingType_t type = (TERecordingType_t)pKeyValues->GetInt( "te" );
+	switch( type )
+	{
+	case TE_DYNAMIC_LIGHT:
+		TE_DynamicLight( filter, 0.0f, pKeyValues );
+		break;
+
+	case TE_WORLD_DECAL:
+		TE_WorldDecal( filter, 0.0f, pKeyValues );
+		break;
+
+	case TE_DISPATCH_EFFECT:
+		DispatchEffect( filter, 0.0f, pKeyValues );
+		break;
+
+	case TE_MUZZLE_FLASH:
 		{
-			TE_BeamEntPoint( filter, delay, nStartEntity, pStart, nEndEntity, pEnd,
-				modelindex, haloindex, startframe, framerate,
-				life, width, endWidth, fadeLength, amplitude, r, g, b, a, speed );
+			Vector vecOrigin;
+			QAngle angles;
+			vecOrigin.x = pKeyValues->GetFloat( "originx" );
+			vecOrigin.y = pKeyValues->GetFloat( "originy" );
+			vecOrigin.z = pKeyValues->GetFloat( "originz" );
+			angles.x = pKeyValues->GetFloat( "anglesx" );
+			angles.y = pKeyValues->GetFloat( "anglesy" );
+			angles.z = pKeyValues->GetFloat( "anglesz" );
+			float flScale = pKeyValues->GetFloat( "scale" );
+			int nType = pKeyValues->GetInt( "type" ); 
+
+			TE_MuzzleFlash( filter, 0.0f, vecOrigin, angles, flScale, nType );
 		}
+		break;
+
+	case TE_ARMOR_RICOCHET:
+		{
+			Vector vecOrigin, vecDirection;
+			vecOrigin.x = pKeyValues->GetFloat( "originx" );
+			vecOrigin.y = pKeyValues->GetFloat( "originy" );
+			vecOrigin.z = pKeyValues->GetFloat( "originz" );
+			vecDirection.x = pKeyValues->GetFloat( "directionx" );
+			vecDirection.y = pKeyValues->GetFloat( "directiony" );
+			vecDirection.z = pKeyValues->GetFloat( "directionz" );
+
+			TE_ArmorRicochet( filter, 0.0f, &vecOrigin, &vecDirection );
+		}
+		break;
+
+	case TE_METAL_SPARKS:
+		{
+			Vector vecOrigin, vecDirection;
+			vecOrigin.x = pKeyValues->GetFloat( "originx" );
+			vecOrigin.y = pKeyValues->GetFloat( "originy" );
+			vecOrigin.z = pKeyValues->GetFloat( "originz" );
+			vecDirection.x = pKeyValues->GetFloat( "directionx" );
+			vecDirection.y = pKeyValues->GetFloat( "directiony" );
+			vecDirection.z = pKeyValues->GetFloat( "directionz" );
+
+			TE_MetalSparks( filter, 0.0f, &vecOrigin, &vecDirection );
+		}
+		break;
+
+	case TE_SMOKE:
+		{
+			Vector vecOrigin, vecDirection;
+			vecOrigin.x = pKeyValues->GetFloat( "originx" );
+			vecOrigin.y = pKeyValues->GetFloat( "originy" );
+			vecOrigin.z = pKeyValues->GetFloat( "originz" );
+			float flScale = pKeyValues->GetFloat( "scale" );
+			int nFrameRate = pKeyValues->GetInt( "framerate" );
+			TE_Smoke( filter, 0.0f, &vecOrigin, 0, flScale, nFrameRate );
+		}
+		break;
+
+	case TE_SPARKS:
+		{
+			Vector vecOrigin, vecDirection;
+			vecOrigin.x = pKeyValues->GetFloat( "originx" );
+			vecOrigin.y = pKeyValues->GetFloat( "originy" );
+			vecOrigin.z = pKeyValues->GetFloat( "originz" );
+			vecDirection.x = pKeyValues->GetFloat( "directionx" );
+			vecDirection.y = pKeyValues->GetFloat( "directiony" );
+			vecDirection.z = pKeyValues->GetFloat( "directionz" );
+			int nMagnitude = pKeyValues->GetInt( "magnitude" );
+			int nTrailLength = pKeyValues->GetInt( "traillength" );
+			TE_Sparks( filter, 0.0f, &vecOrigin, nMagnitude, nTrailLength, &vecDirection );
+		}
+		break;
+
+	case TE_BLOOD_STREAM:
+		TE_BloodStream( filter, 0.0f, pKeyValues );
+		break;
+
+	case TE_BLOOD_SPRITE:
+		TE_BloodSprite( filter, 0.0f, pKeyValues );
+		break;
+
+	case TE_BREAK_MODEL:
+		TE_BreakModel( filter, 0.0f, pKeyValues );
+		break;
+
+	case TE_GLOW_SPRITE:
+		TE_GlowSprite( filter, 0.0f, pKeyValues );
+		break;
+
+	case TE_PHYSICS_PROP:
+		TE_PhysicsProp( filter, 0.0f, pKeyValues );
+		break;
+
+	case TE_SPRITE_SINGLE:
+		TE_Sprite( filter, 0.0f, pKeyValues );
+		break;
+
+	case TE_SPRITE_SPRAY:
+		TE_SpriteSpray( filter, 0.0f, pKeyValues );
+		break;
+
+	case TE_SHATTER_SURFACE:
+		TE_ShatterSurface( filter, 0.0f, pKeyValues );
+		break;
+
+	case TE_DECAL:
+		TE_Decal( filter, 0.0f, pKeyValues );
+		break;
+
+	case TE_PROJECT_DECAL:
+		TE_ProjectDecal( filter, 0.0f, pKeyValues );
+		break;
+
+	case TE_EXPLOSION:
+		TE_Explosion( filter, 0.0f, pKeyValues );
+		break;
+
 	}
 
-	virtual void BeamEnts( IRecipientFilter& filter, float delay,
-		int	start, int end, int modelindex, int haloindex, int startframe, int framerate,
-		float life, float width, float endWidth, int fadeLength, float amplitude, 
-		int r, int g, int b, int a, int speed )
-	{
-		if ( !SuppressTE( filter ) )
-		{
-			TE_BeamEnts( filter, delay,
-				start, end, modelindex, haloindex, startframe, framerate,
-				life, width, endWidth, fadeLength, amplitude, 
-				r, g, b, a, speed );
-		}
-	}
-
-	virtual void BeamFollow( IRecipientFilter& filter, float delay,
-		int iEntIndex, int modelIndex, int haloIndex, float life, float width, float endWidth, 
-		float fadeLength, float r, float g, float b, float a )
-	{
-		if ( !SuppressTE( filter ) )
-		{
-			TE_BeamFollow( filter, delay,
-				iEntIndex, modelIndex, haloIndex, life, width, endWidth, fadeLength, 
-				r, g, b, a );
-		}
-	}
-
-	virtual void BeamPoints( IRecipientFilter& filter, float delay,
-		const Vector* start, const Vector* end, int modelindex, int haloindex, int startframe, int framerate,
-		float life, float width, float endWidth, int fadeLength, float amplitude, 
-		int r, int g, int b, int a, int speed )
-	{
-		if ( !SuppressTE( filter ) )
-		{
-			TE_BeamPoints( filter, delay,
-				start, end, modelindex, haloindex, startframe, framerate,
-				life, width, endWidth, fadeLength, amplitude, 
-				r, g, b, a, speed );
-		}
-	}
-
-	virtual void BeamLaser( IRecipientFilter& filter, float delay,
-		int	start, int end, int modelindex, int haloindex, int startframe, int framerate,
-		float life, float width, float endWidth, int fadeLength, float amplitude, int r, int g, int b, int a, int speed )
-	{
-		if ( !SuppressTE( filter ) )
-		{
-			TE_BeamLaser( filter, delay,
-				start, end, modelindex, haloindex, startframe, framerate,
-				life, width, endWidth, fadeLength, amplitude, r, g, b, a, speed );
-		}
-	}
-
-	virtual void BeamRing( IRecipientFilter& filter, float delay,
-		int	start, int end, int modelindex, int haloindex, int startframe, int framerate,
-		float life, float width, int spread, float amplitude, int r, int g, int b, int a, int speed, int flags = 0 )
-	{
-		if ( !SuppressTE( filter ) )
-		{
-			TE_BeamRing( filter, delay,
-				start, end, modelindex, haloindex, startframe, framerate,
-				life, width, spread, amplitude, r, g, b, a, speed, flags );
-		}
-	}
-
-	virtual void BeamRingPoint( IRecipientFilter& filter, float delay,
-		const Vector& center, float start_radius, float end_radius, int modelindex, int haloindex, int startframe, int framerate,
-		float life, float width, int spread, float amplitude, int r, int g, int b, int a, int speed, int flags = 0 )
-	{
-		if ( !SuppressTE( filter ) )
-		{
-			TE_BeamRingPoint( filter, delay,
-				center, start_radius, end_radius, modelindex, haloindex, startframe, framerate,
-				life, width, spread, amplitude, r, g, b, a, speed, flags );
-		}
-	}
-
-	virtual void BeamSpline( IRecipientFilter& filter, float delay,
-		int points, Vector* rgPoints )
-	{
-		if ( !SuppressTE( filter ) )
-		{
-			TE_BeamSpline( filter, delay, points, rgPoints );
-		}
-	}
-
-	virtual void BloodStream( IRecipientFilter& filter, float delay,
-		const Vector* org, const Vector* dir, int r, int g, int b, int a, int amount )
-	{
-		if ( !SuppressTE( filter ) )
-		{
-			TE_BloodStream( filter, delay, org, dir, r, g, b, a, amount );
-		}
-	}
-
-	virtual void BloodSprite( IRecipientFilter& filter, float delay,
-		const Vector* org, const Vector *dir, int r, int g, int b, int a, int size )
-	{
-		if ( !SuppressTE( filter ) )
-		{
-			TE_BloodSprite( filter, delay, org, dir, r, g, b, a, size );
-		}
-	}
-
-	virtual void BreakModel( IRecipientFilter& filter, float delay,
-		const Vector& pos, const QAngle &angles, const Vector& size, const Vector& vel, 
-		int modelindex, int randomization, int count, float time, int flags )
-	{
-		if ( !SuppressTE( filter ) )
-		{
-			TE_BreakModel( filter, delay, pos, angles, size, vel, modelindex, randomization,
-				count, time, flags );
-		}
-	}
-
-	virtual void BSPDecal( IRecipientFilter& filter, float delay,
-		const Vector* pos, int entity, int index )
-	{
-		if ( !SuppressTE( filter ) )
-		{
-			TE_BSPDecal( filter, delay, pos, entity, index );
-		}
-	}
-
-	virtual void ProjectDecal( IRecipientFilter& filter, float delay,
-		const Vector* pos, const QAngle *angles, float distance, int index )
-	{
-		if ( !SuppressTE( filter ) )
-		{
-			TE_ProjectDecal( filter, delay, pos, angles, distance, index );
-		}
-	}
-
-	virtual void Bubbles( IRecipientFilter& filter, float delay,
-		const Vector* mins, const Vector* maxs, float height, int modelindex, int count, float speed )
-	{
-		if ( !SuppressTE( filter ) )
-		{
-			TE_Bubbles( filter, delay, mins, maxs, height, modelindex, count, speed );
-		}
-	}
-
-	virtual void BubbleTrail( IRecipientFilter& filter, float delay,
-		const Vector* mins, const Vector* maxs, float flWaterZ, int modelindex, int count, float speed )
-	{
-		if ( !SuppressTE( filter ) )
-		{
-			TE_BubbleTrail( filter, delay, mins, maxs, flWaterZ, modelindex, count, speed );
-		}
-	}
-
-	virtual void Decal( IRecipientFilter& filter, float delay,
-		const Vector* pos, const Vector* start, int entity, int hitbox, int index )
-	{
-		if ( !SuppressTE( filter ) )
-		{
-			TE_Decal( filter, delay, pos, start, entity, hitbox, index );
-		}
-	}
-
-	virtual void DynamicLight( IRecipientFilter& filter, float delay,
-		const Vector* org, int r, int g, int b, int exponent, float radius, float time, float decay )
-	{
-		if ( !SuppressTE( filter ) )
-		{
-			TE_DynamicLight( filter, delay, org, r, g, b, exponent, radius, time, decay );
-		}
-	}
-
-	virtual void Explosion( IRecipientFilter& filter, float delay,
-		const Vector& pos, int modelindex, float scale, int framerate, int flags, int radius, int magnitude, const Vector* pNormal = nullptr, unsigned char materialType = 'C' )
-	{
-		if ( !SuppressTE( filter ) )
-		{
-			Vector normal = pNormal ? *pNormal : Vector( 0, 0, 1 );
-			TE_Explosion( filter, delay, pos, modelindex, scale, framerate, flags, radius, magnitude, 
-				normal, materialType );
-		}
-	}
-
-	virtual void ShatterSurface( IRecipientFilter& filter, float delay,
-		const Vector* pos, const QAngle* angle, const Vector* vForce, const Vector* vForcePos, 
-		float width, float height, float shardsize, ShatterSurface_t surfacetype,
-		int front_r, int front_g, int front_b, int back_r, int back_g, int back_b)
-	{
-		if ( !SuppressTE( filter ) )
-		{
-			TE_ShatterSurface( filter, delay, pos, angle, vForce, vForcePos, 
-				width, height, shardsize, surfacetype, front_r, front_g, front_b, back_r, back_g, back_b);
-		}
-	}
-	virtual void GlowSprite( IRecipientFilter& filter, float delay,
-		const Vector* pos, int modelindex, float life, float size, int brightness )
-	{
-		if ( !SuppressTE( filter ) )
-		{
-			TE_GlowSprite( filter, delay, pos, modelindex, life, size, brightness );
-		}
-	}
-	virtual void FootprintDecal( IRecipientFilter& filter, float delay, const Vector* origin, const Vector* right, 
-		int entity, int index, unsigned char materialType )
-	{
-		if ( !SuppressTE( filter ) )
-		{
-			TE_FootprintDecal( filter, delay, origin, right, 
-				entity, index, materialType );
-		}
-	}
-	virtual void Fizz( IRecipientFilter& filter, float delay,
-		const CBaseEntity *ed, int modelindex, int density, int current )
-	{
-		if ( !SuppressTE( filter ) )
-		{
-			TE_Fizz( filter, delay,
-				ed, modelindex, density, current );
-		}
-	}
-	virtual void KillPlayerAttachments( IRecipientFilter& filter, float delay,
-		int player )
-	{
-		if ( !SuppressTE( filter ) )
-		{
-			TE_KillPlayerAttachments( filter, delay, player );
-		}
-	}
-	virtual void LargeFunnel( IRecipientFilter& filter, float delay,
-		const Vector* pos, int modelindex, int reversed )
-	{
-		if ( !SuppressTE( filter ) )
-		{
-			TE_LargeFunnel( filter, delay, pos, modelindex, reversed );
-		}
-	}
-	virtual void MetalSparks( IRecipientFilter& filter, float delay,
-		const Vector* pos, const Vector* dir )
-	{
-		if ( !SuppressTE( filter ) )
-		{
-			TE_MetalSparks( filter, delay, pos, dir );
-		}
-	}
-	virtual void EnergySplash( IRecipientFilter& filter, float delay,
-		const Vector* pos, const Vector* dir, bool bExplosive )
-	{
-		if ( !SuppressTE( filter ) )
-		{
-			TE_EnergySplash( filter, delay,
-				pos, dir, bExplosive );
-		}
-	}
-	virtual void PlayerDecal( IRecipientFilter& filter, float delay,
-		const Vector* pos, const Vector* start, const Vector* right, int player, int entity, int hitbox )
-	{
-		if ( !SuppressTE( filter ) )
-		{
-			TE_PlayerDecal( filter, delay,
-				pos, start, right, player, entity, hitbox, 0 );
-		}
-	}
-	virtual void ShowLine( IRecipientFilter& filter, float delay,
-		const Vector* start, const Vector* end )
-	{
-		if ( !SuppressTE( filter ) )
-		{
-			TE_ShowLine( filter, delay,
-				start, end );
-		}
-	}
-	virtual void Smoke( IRecipientFilter& filter, float delay,
-		const Vector* pos, int modelindex, float scale, int framerate )
-	{
-		if ( !SuppressTE( filter ) )
-		{
-			TE_Smoke( filter, delay,
-				pos, modelindex, scale, framerate );
-		}
-	}
-	virtual void Sparks( IRecipientFilter& filter, float delay,
-		const Vector* pos, int nMagnitude, int nTrailLength, const Vector *pDir )
-	{
-		if ( !SuppressTE( filter ) )
-		{
-			TE_Sparks( filter, delay,
-				pos, nMagnitude, nTrailLength, pDir );
-		}
-	}
-	virtual void Sprite( IRecipientFilter& filter, float delay,
-		const Vector* pos, int modelindex, float size, int brightness )
-	{
-		if ( !SuppressTE( filter ) )
-		{
-			TE_Sprite( filter, delay,
-				pos, modelindex, size, brightness );
-		}
-	}
-	virtual void SpriteSpray( IRecipientFilter& filter, float delay,
-		const Vector* pos, const Vector* dir, int modelindex, int speed, float noise, int count )
-	{
-		if ( !SuppressTE( filter ) )
-		{
-			TE_SpriteSpray( filter, delay,
-				pos, dir, modelindex, speed, noise, count );
-		}
-	}
-	virtual void WorldDecal( IRecipientFilter& filter, float delay,
-		const Vector* pos, int index )
-	{
-		if ( !SuppressTE( filter ) )
-		{
-			TE_WorldDecal( filter, delay,
-				pos, index );
-		}
-	}
-	virtual void MuzzleFlash( IRecipientFilter& filter, float delay,
-		const Vector &start, const QAngle &angles, float scale, int type )
-	{
-		if ( !SuppressTE( filter ) )
-		{
-			TE_MuzzleFlash( filter, delay,
-				start, angles, scale, type );
-		}
-	}
-	virtual void Dust( IRecipientFilter& filter, float delay,
-				 const Vector &pos, const Vector &dir, float size, float speed )
-	{
-		if ( !SuppressTE( filter ) )
-		{
-			TE_Dust( filter, delay,
-				pos, dir, size, speed );
-		}
-	}
-	virtual void GaussExplosion( IRecipientFilter& filter, float delay,
-				const Vector &pos, const Vector &dir, int type )
-	{
-		if ( !SuppressTE( filter ) )
-		{
-			TE_GaussExplosion( filter, delay, pos, dir, type );
-		}
-	}
-	virtual void PhysicsProp( IRecipientFilter& filter, float delay, int modelindex, int skin,
-		const Vector& pos, const QAngle &angles, const Vector& vel, int flags, int effects, color24 renderColor )
-	{
-		if ( !SuppressTE( filter ) )
-		{
-			TE_PhysicsProp( filter, delay, modelindex, skin, pos, angles, vel, flags, effects, renderColor );
-		}
-	}
-	virtual void ClientProjectile( IRecipientFilter& filter, float delay,
-		const Vector* vecOrigin, const Vector* vecVelocity, int modelindex, int lifetime, CBaseEntity *pOwner )
-	{
-		if ( !SuppressTE( filter ) )
-		{
-			TE_ClientProjectile( filter, delay, vecOrigin, vecVelocity, modelindex, lifetime, pOwner );
-		}
-	}
-
-	// For playback from external tools
-	virtual void TriggerTempEntity( KeyValues *pKeyValues )
-	{
-		g_pEffects->SuppressEffectsSounds( true );
-		SuppressParticleEffects( true );
-
-		CBroadcastRecipientFilter filter;
-
-		TERecordingType_t type = (TERecordingType_t)pKeyValues->GetInt( "te" );
-		switch( type )
-		{
-		case TE_DYNAMIC_LIGHT:
-			TE_DynamicLight( filter, 0.0f, pKeyValues );
-			break;
-
-		case TE_WORLD_DECAL:
-			TE_WorldDecal( filter, 0.0f, pKeyValues );
-			break;
-
-		case TE_DISPATCH_EFFECT:
-			DispatchEffect( filter, 0.0f, pKeyValues );
-			break;
-
-		case TE_MUZZLE_FLASH:
-			{
-				Vector vecOrigin;
-				QAngle angles;
-				vecOrigin.x = pKeyValues->GetFloat( "originx" );
-				vecOrigin.y = pKeyValues->GetFloat( "originy" );
-				vecOrigin.z = pKeyValues->GetFloat( "originz" );
-				angles.x = pKeyValues->GetFloat( "anglesx" );
-				angles.y = pKeyValues->GetFloat( "anglesy" );
-				angles.z = pKeyValues->GetFloat( "anglesz" );
-				float flScale = pKeyValues->GetFloat( "scale" );
-				int nType = pKeyValues->GetInt( "type" ); 
-
-				TE_MuzzleFlash( filter, 0.0f, vecOrigin, angles, flScale, nType );
-			}
-			break;
-
-		case TE_ARMOR_RICOCHET:
-			{
-				Vector vecOrigin, vecDirection;
-				vecOrigin.x = pKeyValues->GetFloat( "originx" );
-				vecOrigin.y = pKeyValues->GetFloat( "originy" );
-				vecOrigin.z = pKeyValues->GetFloat( "originz" );
-				vecDirection.x = pKeyValues->GetFloat( "directionx" );
-				vecDirection.y = pKeyValues->GetFloat( "directiony" );
-				vecDirection.z = pKeyValues->GetFloat( "directionz" );
-
-				TE_ArmorRicochet( filter, 0.0f, &vecOrigin, &vecDirection );
-			}
-			break;
-
-		case TE_METAL_SPARKS:
-			{
-				Vector vecOrigin, vecDirection;
-				vecOrigin.x = pKeyValues->GetFloat( "originx" );
-				vecOrigin.y = pKeyValues->GetFloat( "originy" );
-				vecOrigin.z = pKeyValues->GetFloat( "originz" );
-				vecDirection.x = pKeyValues->GetFloat( "directionx" );
-				vecDirection.y = pKeyValues->GetFloat( "directiony" );
-				vecDirection.z = pKeyValues->GetFloat( "directionz" );
-
-				TE_MetalSparks( filter, 0.0f, &vecOrigin, &vecDirection );
-			}
-			break;
-
-		case TE_SMOKE:
-			{
-				Vector vecOrigin, vecDirection;
-				vecOrigin.x = pKeyValues->GetFloat( "originx" );
-				vecOrigin.y = pKeyValues->GetFloat( "originy" );
-				vecOrigin.z = pKeyValues->GetFloat( "originz" );
-				float flScale = pKeyValues->GetFloat( "scale" );
-				int nFrameRate = pKeyValues->GetInt( "framerate" );
-				TE_Smoke( filter, 0.0f, &vecOrigin, 0, flScale, nFrameRate );
-			}
-			break;
-
-		case TE_SPARKS:
-			{
-				Vector vecOrigin, vecDirection;
-				vecOrigin.x = pKeyValues->GetFloat( "originx" );
-				vecOrigin.y = pKeyValues->GetFloat( "originy" );
-				vecOrigin.z = pKeyValues->GetFloat( "originz" );
-				vecDirection.x = pKeyValues->GetFloat( "directionx" );
-				vecDirection.y = pKeyValues->GetFloat( "directiony" );
-				vecDirection.z = pKeyValues->GetFloat( "directionz" );
-				int nMagnitude = pKeyValues->GetInt( "magnitude" );
-				int nTrailLength = pKeyValues->GetInt( "traillength" );
-				TE_Sparks( filter, 0.0f, &vecOrigin, nMagnitude, nTrailLength, &vecDirection );
-			}
-			break;
-
-		case TE_BLOOD_STREAM:
-			TE_BloodStream( filter, 0.0f, pKeyValues );
-			break;
-
-		case TE_BLOOD_SPRITE:
-			TE_BloodSprite( filter, 0.0f, pKeyValues );
-			break;
-
-		case TE_BREAK_MODEL:
-			TE_BreakModel( filter, 0.0f, pKeyValues );
-			break;
-
-		case TE_GLOW_SPRITE:
-			TE_GlowSprite( filter, 0.0f, pKeyValues );
-			break;
-
-		case TE_PHYSICS_PROP:
-			TE_PhysicsProp( filter, 0.0f, pKeyValues );
-			break;
-
-		case TE_SPRITE_SINGLE:
-			TE_Sprite( filter, 0.0f, pKeyValues );
-			break;
-
-		case TE_SPRITE_SPRAY:
-			TE_SpriteSpray( filter, 0.0f, pKeyValues );
-			break;
-
-		case TE_SHATTER_SURFACE:
-			TE_ShatterSurface( filter, 0.0f, pKeyValues );
-			break;
-
-		case TE_DECAL:
-			TE_Decal( filter, 0.0f, pKeyValues );
-			break;
-
-		case TE_PROJECT_DECAL:
-			TE_ProjectDecal( filter, 0.0f, pKeyValues );
-			break;
-
-		case TE_EXPLOSION:
-			TE_Explosion( filter, 0.0f, pKeyValues );
-			break;
-
-		}
-
-		SuppressParticleEffects( false );
-		g_pEffects->SuppressEffectsSounds( false );
-	}
-};
+	SuppressParticleEffects( false );
+	g_pEffects->SuppressEffectsSounds( false );
+}
 
 static CTempEntsSystem g_TESystem;
 // Expose to rest of engine
-ITempEntsSystem *te = &g_TESystem;
+CTempEntsSystem *te = &g_TESystem;
 
 using namespace ::ks::reflect;
 
 //-----------------------------------------------------------------------------
 // Purpose: Armor Ricochet TE
 //-----------------------------------------------------------------------------
-class CTEMetalSparks : public CBaseTempEntity
-{
-	[[= ks::reflect::NetTable{ .name = "DT_TEMetalSparks", .base = false } ]]
-	static constexpr bool ks_class = true;
-
-public:
-	DECLARE_CLIENTCLASS();
-
-					CTEMetalSparks( void );
-	virtual			~CTEMetalSparks( void );
-
-	virtual void	PostDataUpdate( DataUpdateType_t updateType );
-
-	virtual void	Precache( void );
-
-public:
-	[[= ks::reflect::Net{} ]] Vector			m_vecPos;
-	[[= ks::reflect::Net{} ]] Vector			m_vecDir;
-
-	const struct model_t *m_pModel;
-};
 
 //-----------------------------------------------------------------------------
 // Purpose: 
@@ -767,11 +783,11 @@ CTEMetalSparks::CTEMetalSparks( void )
 //-----------------------------------------------------------------------------
 // Purpose: 
 //-----------------------------------------------------------------------------
-CTEMetalSparks::~CTEMetalSparks( void )
+CTEMetalSparks::~CTEMetalSparks() noexcept
 {
 }
 
-void CTEMetalSparks::Precache( void )
+void CTEMetalSparks::Precache_Impl( void )
 {
 	//m_pModel = engine->LoadModel( "sprites/richo1.vmt" );
 }
@@ -780,7 +796,7 @@ void CTEMetalSparks::Precache( void )
 // Purpose: 
 // Input  : bool - 
 //-----------------------------------------------------------------------------
-void CTEMetalSparks::PostDataUpdate( DataUpdateType_t updateType )
+void CTEMetalSparks::PostDataUpdate_Impl( DataUpdateType_t updateType )
 {
 	CVProfScope _( "CTEMetalSparks::PostDataUpdate", 1, VPROF_BUDGETGROUP_OTHER_UNACCOUNTED, false, 0 );
 
@@ -796,16 +812,6 @@ void TE_MetalSparks( IRecipientFilter& filter, float delay,
 //-----------------------------------------------------------------------------
 // Purpose: Armor Ricochet TE
 //-----------------------------------------------------------------------------
-class CTEArmorRicochet : public CTEMetalSparks
-{
-	[[= ks::reflect::NetTable{ .name = "DT_TEArmorRicochet" } ]]
-	static constexpr bool ks_class = true;
-
-	DECLARE_CLASS( CTEArmorRicochet, CTEMetalSparks );
-public:
-	DECLARE_CLIENTCLASS();
-	virtual void	PostDataUpdate( DataUpdateType_t updateType );
-};
 
 //-----------------------------------------------------------------------------
 // Purpose: Client side version of API
@@ -820,7 +826,7 @@ void TE_ArmorRicochet( IRecipientFilter& filter, float delay,
 // Purpose: 
 // Input  : bool - 
 //-----------------------------------------------------------------------------
-void CTEArmorRicochet::PostDataUpdate( DataUpdateType_t updateType )
+void CTEArmorRicochet::PostDataUpdate_Impl( DataUpdateType_t updateType )
 {
 	g_pEffects->Ricochet( m_vecPos, m_vecDir );
 }
@@ -857,7 +863,7 @@ CTEBaseBeam::CTEBaseBeam( void )
 //-----------------------------------------------------------------------------
 // Purpose: 
 //-----------------------------------------------------------------------------
-CTEBaseBeam::~CTEBaseBeam( void )
+CTEBaseBeam::~CTEBaseBeam() noexcept
 {
 }
 
@@ -873,7 +879,7 @@ void CTEBaseBeam::PreDataUpdate( DataUpdateType_t updateType )
 // Purpose: 
 // Input  : bool - 
 //-----------------------------------------------------------------------------
-void CTEBaseBeam::PostDataUpdate( DataUpdateType_t updateType )
+void CTEBaseBeam::PostDataUpdate_Impl( DataUpdateType_t updateType )
 {
 	contract_assert( 0 );
 }
@@ -887,26 +893,6 @@ using namespace ::ks::reflect;
 //-----------------------------------------------------------------------------
 // Purpose: BeamEntPoint TE
 //-----------------------------------------------------------------------------
-class CTEBeamEntPoint : public CTEBaseBeam
-{
-	[[= ks::reflect::NetTable{ .name = "DT_TEBeamEntPoint" } ]]
-	static constexpr bool ks_class = true;
-
-public:
-	DECLARE_CLASS( CTEBeamEntPoint, CTEBaseBeam );
-	DECLARE_CLIENTCLASS();
-
-					CTEBeamEntPoint( void );
-	virtual			~CTEBeamEntPoint( void );
-
-	virtual void	PostDataUpdate( DataUpdateType_t updateType );
-
-public:
-	[[= ks::reflect::Net{} ]] int				m_nStartEntity;
-	[[= ks::reflect::Net{} ]] int				m_nEndEntity;
-	[[= ks::reflect::Net{} ]] Vector			m_vecStartPoint;
-	[[= ks::reflect::Net{} ]] Vector			m_vecEndPoint;
-};
 
 //-----------------------------------------------------------------------------
 // Purpose: 
@@ -920,7 +906,7 @@ CTEBeamEntPoint::CTEBeamEntPoint( void )
 //-----------------------------------------------------------------------------
 // Purpose: 
 //-----------------------------------------------------------------------------
-CTEBeamEntPoint::~CTEBeamEntPoint( void )
+CTEBeamEntPoint::~CTEBeamEntPoint() noexcept
 {
 }
 
@@ -939,7 +925,7 @@ void TE_BeamEntPoint( IRecipientFilter& filter, float delay,
 // Purpose: 
 // Input  : bool - 
 //-----------------------------------------------------------------------------
-void CTEBeamEntPoint::PostDataUpdate( DataUpdateType_t updateType )
+void CTEBeamEntPoint::PostDataUpdate_Impl( DataUpdateType_t updateType )
 {
 	beams->CreateBeamEntPoint( m_nStartEntity, &m_vecStartPoint, m_nEndEntity, &m_vecEndPoint, 
 		m_nModelIndex, m_nHaloIndex, 0.0f,
@@ -954,24 +940,6 @@ using namespace ::ks::reflect;
 //-----------------------------------------------------------------------------
 // Purpose: BeamEnts TE
 //-----------------------------------------------------------------------------
-class CTEBeamEnts : public CTEBaseBeam
-{
-	[[= ks::reflect::NetTable{ .name = "DT_TEBeamEnts" } ]]
-	static constexpr bool ks_class = true;
-
-public:
-	DECLARE_CLASS( CTEBeamEnts, CTEBaseBeam );
-	DECLARE_CLIENTCLASS();
-
-					CTEBeamEnts( void );
-	virtual			~CTEBeamEnts( void );
-
-	virtual void	PostDataUpdate( DataUpdateType_t updateType );
-
-public:
-	[[= ks::reflect::Net{} ]] int				m_nStartEntity;
-	[[= ks::reflect::Net{} ]] int				m_nEndEntity;
-};
 
 //-----------------------------------------------------------------------------
 // Purpose: 
@@ -985,7 +953,7 @@ CTEBeamEnts::CTEBeamEnts( void )
 //-----------------------------------------------------------------------------
 // Purpose: 
 //-----------------------------------------------------------------------------
-CTEBeamEnts::~CTEBeamEnts( void )
+CTEBeamEnts::~CTEBeamEnts() noexcept
 {
 }
 
@@ -1003,7 +971,7 @@ void TE_BeamEnts( IRecipientFilter& filter, float delay,
 // Purpose: 
 // Input  : bool - 
 //-----------------------------------------------------------------------------
-void CTEBeamEnts::PostDataUpdate( DataUpdateType_t updateType )
+void CTEBeamEnts::PostDataUpdate_Impl( DataUpdateType_t updateType )
 {
 	beams->CreateBeamEnts( m_nStartEntity, m_nEndEntity, m_nModelIndex, m_nHaloIndex, 0.0f, 
 		m_fLife, m_fWidth,  m_fEndWidth, m_nFadeLength, m_fAmplitude, a, 0.1 * m_nSpeed, 
@@ -1020,24 +988,6 @@ using namespace ::ks::reflect;
 //-----------------------------------------------------------------------------
 // Purpose:
 //-----------------------------------------------------------------------------
-class CTEBeamFollow : public CTEBaseBeam
-{
-	[[= ks::reflect::NetTable{ .name = "DT_TEBeamFollow" } ]]
-	static constexpr bool ks_class = true;
-
-public:
-	DECLARE_CLASS( CTEBeamFollow, CTEBaseBeam );
-	DECLARE_CLIENTCLASS();
-
-					CTEBeamFollow( void );
-	virtual			~CTEBeamFollow( void );
-
-	virtual void	PostDataUpdate( DataUpdateType_t updateType );
-	
-public:
-
-	[[= ks::reflect::Net{} ]] int m_iEntIndex;
-};
 
 //-----------------------------------------------------------------------------
 // Purpose: 
@@ -1050,7 +1000,7 @@ CTEBeamFollow::CTEBeamFollow( void )
 //-----------------------------------------------------------------------------
 // Purpose: 
 //-----------------------------------------------------------------------------
-CTEBeamFollow::~CTEBeamFollow( void )
+CTEBeamFollow::~CTEBeamFollow() noexcept
 {
 }
 
@@ -1058,7 +1008,7 @@ CTEBeamFollow::~CTEBeamFollow( void )
 // Purpose: 
 // Input  : bool - 
 //-----------------------------------------------------------------------------
-void CTEBeamFollow::PostDataUpdate( DataUpdateType_t updateType )
+void CTEBeamFollow::PostDataUpdate_Impl( DataUpdateType_t updateType )
 {
 	beams->CreateBeamFollow( m_iEntIndex, m_nModelIndex, m_nHaloIndex, 0, m_fLife,
 		m_fWidth, m_fEndWidth, m_nFadeLength, r, g, b, a );
@@ -1084,24 +1034,6 @@ using namespace ::ks::reflect;
 //-----------------------------------------------------------------------------
 // Purpose: Beam used for Laser sights. Fades out when it's perpendicular to the viewpoint.
 //-----------------------------------------------------------------------------
-class CTEBeamLaser : public CTEBaseBeam
-{
-	[[= ks::reflect::NetTable{ .name = "DT_TEBeamLaser" } ]]
-	static constexpr bool ks_class = true;
-
-	DECLARE_CLASS( CTEBeamLaser, CTEBaseBeam );
-public:
-	DECLARE_CLIENTCLASS();
-
-	CTEBeamLaser( void );
-	virtual			~CTEBeamLaser( void );
-
-	virtual void	PostDataUpdate( DataUpdateType_t updateType );
-
-public:
-	[[= ks::reflect::Net{} ]] int				m_nStartEntity;
-	[[= ks::reflect::Net{} ]] int				m_nEndEntity;
-};
 
 //-----------------------------------------------------------------------------
 // Purpose: 
@@ -1115,7 +1047,7 @@ CTEBeamLaser::CTEBeamLaser( void )
 //-----------------------------------------------------------------------------
 // Purpose: 
 //-----------------------------------------------------------------------------
-CTEBeamLaser::~CTEBeamLaser( void )
+CTEBeamLaser::~CTEBeamLaser() noexcept
 {
 }
 
@@ -1132,7 +1064,7 @@ void TE_BeamLaser( IRecipientFilter& filter, float delay,
 // Purpose: 
 // Input  : bool - 
 //-----------------------------------------------------------------------------
-void CTEBeamLaser::PostDataUpdate( DataUpdateType_t updateType )
+void CTEBeamLaser::PostDataUpdate_Impl( DataUpdateType_t updateType )
 {
 	beams->CreateBeamEnts( m_nStartEntity, m_nEndEntity, m_nModelIndex, m_nHaloIndex, 0.0f, 
 		m_fLife, m_fWidth,  m_fEndWidth, m_nFadeLength, m_fAmplitude, a, 0.1 * m_nSpeed, 
@@ -1146,24 +1078,6 @@ using namespace ::ks::reflect;
 //-----------------------------------------------------------------------------
 // Purpose: BeamPoints TE
 //-----------------------------------------------------------------------------
-class CTEBeamPoints : public CTEBaseBeam
-{
-	[[= ks::reflect::NetTable{ .name = "DT_TEBeamPoints" } ]]
-	static constexpr bool ks_class = true;
-
-public:
-	DECLARE_CLASS( CTEBeamPoints, CTEBaseBeam );
-	DECLARE_CLIENTCLASS();
-
-					CTEBeamPoints( void );
-	virtual			~CTEBeamPoints( void );
-
-	virtual void	PostDataUpdate( DataUpdateType_t updateType );
-
-public:
-	[[= ks::reflect::Net{} ]] Vector			m_vecStartPoint;
-	[[= ks::reflect::Net{} ]] Vector			m_vecEndPoint;
-};
 
 //-----------------------------------------------------------------------------
 // Purpose: 
@@ -1177,7 +1091,7 @@ CTEBeamPoints::CTEBeamPoints( void )
 //-----------------------------------------------------------------------------
 // Purpose: 
 //-----------------------------------------------------------------------------
-CTEBeamPoints::~CTEBeamPoints( void )
+CTEBeamPoints::~CTEBeamPoints() noexcept
 {
 }
 
@@ -1195,7 +1109,7 @@ void TE_BeamPoints( IRecipientFilter& filter, float delay,
 // Purpose: 
 // Input  : bool - 
 //-----------------------------------------------------------------------------
-void CTEBeamPoints::PostDataUpdate( DataUpdateType_t updateType )
+void CTEBeamPoints::PostDataUpdate_Impl( DataUpdateType_t updateType )
 {
 	beams->CreateBeamPoints( m_vecStartPoint, m_vecEndPoint, m_nModelIndex, m_nHaloIndex, 0.0f, 
 		m_fLife, m_fWidth,  m_fEndWidth, m_nFadeLength, m_fAmplitude, a, 0.1 * m_nSpeed, 
@@ -1209,24 +1123,6 @@ using namespace ::ks::reflect;
 //-----------------------------------------------------------------------------
 // Purpose: BeamRing TE
 //-----------------------------------------------------------------------------
-class CTEBeamRing : public CTEBaseBeam
-{
-	[[= ks::reflect::NetTable{ .name = "DT_TEBeamRing" } ]]
-	static constexpr bool ks_class = true;
-
-public:
-	DECLARE_CLASS( CTEBeamRing, CTEBaseBeam );
-	DECLARE_CLIENTCLASS();
-
-					CTEBeamRing( void );
-	virtual			~CTEBeamRing( void );
-
-	virtual void	PostDataUpdate( DataUpdateType_t updateType );
-
-public:
-	[[= ks::reflect::Net{} ]] int				m_nStartEntity;
-	[[= ks::reflect::Net{} ]] int				m_nEndEntity;
-};
 
 //-----------------------------------------------------------------------------
 // Purpose: 
@@ -1240,7 +1136,7 @@ CTEBeamRing::CTEBeamRing( void )
 //-----------------------------------------------------------------------------
 // Purpose: 
 //-----------------------------------------------------------------------------
-CTEBeamRing::~CTEBeamRing( void )
+CTEBeamRing::~CTEBeamRing() noexcept
 {
 }
 
@@ -1257,7 +1153,7 @@ void TE_BeamRing( IRecipientFilter& filter, float delay,
 // Purpose: 
 // Input  : bool - 
 //-----------------------------------------------------------------------------
-void CTEBeamRing::PostDataUpdate( DataUpdateType_t updateType )
+void CTEBeamRing::PostDataUpdate_Impl( DataUpdateType_t updateType )
 {
 	beams->CreateBeamRing( m_nStartEntity, m_nEndEntity, m_nModelIndex, m_nHaloIndex, 0.0f,
 		m_fLife, m_fWidth, m_fEndWidth, m_nFadeLength, m_fAmplitude, a, 0.1 * m_nSpeed, 
@@ -1271,25 +1167,6 @@ using namespace ::ks::reflect;
 //-----------------------------------------------------------------------------
 // Purpose: BeamRingPoint TE
 //-----------------------------------------------------------------------------
-class CTEBeamRingPoint : public CTEBaseBeam
-{
-	[[= ks::reflect::NetTable{ .name = "DT_TEBeamRingPoint" } ]]
-	static constexpr bool ks_class = true;
-
-public:
-	DECLARE_CLASS( CTEBeamRingPoint, CTEBaseBeam );
-	DECLARE_CLIENTCLASS();
-
-					CTEBeamRingPoint( void );
-	virtual			~CTEBeamRingPoint( void );
-
-	virtual void	PostDataUpdate( DataUpdateType_t updateType );
-
-public:
-	[[= ks::reflect::Net{} ]] Vector			m_vecCenter;
-	[[= ks::reflect::Net{} ]] float			m_flStartRadius;
-	[[= ks::reflect::Net{} ]] float			m_flEndRadius;
-};
 
 //-----------------------------------------------------------------------------
 // Purpose: 
@@ -1304,7 +1181,7 @@ CTEBeamRingPoint::CTEBeamRingPoint( void )
 //-----------------------------------------------------------------------------
 // Purpose: 
 //-----------------------------------------------------------------------------
-CTEBeamRingPoint::~CTEBeamRingPoint( void )
+CTEBeamRingPoint::~CTEBeamRingPoint() noexcept
 {
 }
 
@@ -1321,7 +1198,7 @@ void TE_BeamRingPoint( IRecipientFilter& filter, float delay,
 // Purpose: 
 // Input  : bool - 
 //-----------------------------------------------------------------------------
-void CTEBeamRingPoint::PostDataUpdate( DataUpdateType_t updateType )
+void CTEBeamRingPoint::PostDataUpdate_Impl( DataUpdateType_t updateType )
 {
 	beams->CreateBeamRingPoint( m_vecCenter, m_flStartRadius, m_flEndRadius, m_nModelIndex, m_nHaloIndex, 0.0f,
 		m_fLife, m_fWidth, m_fEndWidth, m_nFadeLength, m_fAmplitude, a, 0.1 * m_nSpeed, 
@@ -1332,28 +1209,9 @@ IMPLEMENT_REFLECT_CLIENTCLASS_EVENT( CTEBeamRingPoint, DT_TEBeamRingPoint, CTEBe
 
 using namespace ::ks::reflect;
 
-static constexpr auto MAX_SPLINE_POINTS = 16;
 //-----------------------------------------------------------------------------
 // Purpose: BeamSpline TE
 //-----------------------------------------------------------------------------
-class CTEBeamSpline : public CBaseTempEntity
-{
-	[[= ks::reflect::NetTable{ .name = "DT_TEBeamSpline", .base = false } ]]
-	static constexpr bool ks_class = true;
-
-public:
-	DECLARE_CLASS( CTEBeamSpline, CBaseTempEntity );
-	DECLARE_CLIENTCLASS();
-
-					CTEBeamSpline( void );
-	virtual			~CTEBeamSpline( void );
-
-	virtual void	PostDataUpdate( DataUpdateType_t updateType );
-
-public:
-	[[= ks::reflect::Net{ .varlen = true } ]] Vector			m_vecPoints[ MAX_SPLINE_POINTS ];
-	[[= ks::reflect::Net{} ]] int				m_nPoints;
-};
 
 //-----------------------------------------------------------------------------
 // Purpose: 
@@ -1371,7 +1229,7 @@ CTEBeamSpline::CTEBeamSpline( void )
 //-----------------------------------------------------------------------------
 // Purpose: 
 //-----------------------------------------------------------------------------
-CTEBeamSpline::~CTEBeamSpline( void )
+CTEBeamSpline::~CTEBeamSpline() noexcept
 {
 }
 
@@ -1385,7 +1243,7 @@ void TE_BeamSpline( IRecipientFilter& filter, float delay,
 // Purpose: 
 // Input  : bool - 
 //-----------------------------------------------------------------------------
-void CTEBeamSpline::PostDataUpdate( DataUpdateType_t updateType )
+void CTEBeamSpline::PostDataUpdate_Impl( DataUpdateType_t updateType )
 {
 	CVProfScope _( "CTEBeamSpline::PostDataUpdate", 1, VPROF_BUDGETGROUP_OTHER_UNACCOUNTED, false, 0 );
 
@@ -1405,32 +1263,6 @@ extern int		g_sModelIndexBloodSpray;
 //-----------------------------------------------------------------------------
 // Purpose: Blood sprite
 //-----------------------------------------------------------------------------
-class CTEBloodSprite : public CBaseTempEntity
-{
-	[[= ks::reflect::NetTable{ .name = "DT_TEBloodSprite", .base = false } ]]
-	[[= ks::reflect::From<"r", ks::reflect::Net{}>{} ]]
-	[[= ks::reflect::From<"g", ks::reflect::Net{}>{} ]]
-	[[= ks::reflect::From<"b", ks::reflect::Net{}>{} ]]
-	[[= ks::reflect::From<"a", ks::reflect::Net{}>{} ]]
-	static constexpr bool ks_class = true;
-
-public:
-	DECLARE_CLASS( CTEBloodSprite, CBaseTempEntity );
-	DECLARE_CLIENTCLASS();
-
-					CTEBloodSprite( void );
-	virtual			~CTEBloodSprite( void );
-
-	virtual void	PostDataUpdate( DataUpdateType_t updateType );
-
-public:
-	[[= ks::reflect::Net{} ]] Vector			m_vecOrigin;
-	[[= ks::reflect::Net{} ]] Vector			m_vecDirection;
-	int				r, g, b, a;
-	[[= ks::reflect::Net{} ]] int				m_nDropModel;
-	[[= ks::reflect::Net{} ]] int				m_nSprayModel;
-	[[= ks::reflect::Net{} ]] int				m_nSize;
-};
 
 // Expose it to the engine.
 IMPLEMENT_CLIENTCLASS_EVENT( CTEBloodSprite, DT_TEBloodSprite, CTEBloodSprite );
@@ -1457,7 +1289,7 @@ CTEBloodSprite::CTEBloodSprite( void )
 //-----------------------------------------------------------------------------
 // Purpose: 
 //-----------------------------------------------------------------------------
-CTEBloodSprite::~CTEBloodSprite( void )
+CTEBloodSprite::~CTEBloodSprite() noexcept
 {
 }
 
@@ -1473,7 +1305,7 @@ void TE_BloodSprite( IRecipientFilter& filter, float delay,
 //-----------------------------------------------------------------------------
 // Purpose: 
 //-----------------------------------------------------------------------------
-void CTEBloodSprite::PostDataUpdate( DataUpdateType_t updateType )
+void CTEBloodSprite::PostDataUpdate_Impl( DataUpdateType_t updateType )
 {
 	CVProfScope _( "CTEBloodSprite::PostDataUpdate", 1, VPROF_BUDGETGROUP_OTHER_UNACCOUNTED, false, 0 );
 
@@ -1505,29 +1337,6 @@ using namespace ::ks::reflect;
 //-----------------------------------------------------------------------------
 // Purpose: Blood Stream TE
 //-----------------------------------------------------------------------------
-class CTEBloodStream : public CTEParticleSystem
-{
-	[[= ks::reflect::NetTable{ .name = "DT_TEBloodStream" } ]]
-	[[= ks::reflect::From<"r", ks::reflect::Net{}>{} ]]
-	[[= ks::reflect::From<"g", ks::reflect::Net{}>{} ]]
-	[[= ks::reflect::From<"b", ks::reflect::Net{}>{} ]]
-	[[= ks::reflect::From<"a", ks::reflect::Net{}>{} ]]
-	static constexpr bool ks_class = true;
-
-public:
-	DECLARE_CLASS( CTEBloodStream, CTEParticleSystem );
-	DECLARE_CLIENTCLASS();
-
-					CTEBloodStream( void );
-	virtual			~CTEBloodStream( void );
-
-	virtual void	PostDataUpdate( DataUpdateType_t updateType );
-
-public:
-	[[= ks::reflect::Net{} ]] Vector			m_vecDirection;
-	int				r, g, b, a;
-	[[= ks::reflect::Net{} ]] int				m_nAmount;
-};
 
 //-----------------------------------------------------------------------------
 // Networking
@@ -1548,7 +1357,7 @@ CTEBloodStream::CTEBloodStream( void )
 //-----------------------------------------------------------------------------
 // Purpose: 
 //-----------------------------------------------------------------------------
-CTEBloodStream::~CTEBloodStream( void )
+CTEBloodStream::~CTEBloodStream() noexcept
 {
 }
 
@@ -1652,7 +1461,7 @@ void TE_BloodStream( IRecipientFilter& filter, float delay,
 //-----------------------------------------------------------------------------
 // Purpose: 
 //-----------------------------------------------------------------------------
-void CTEBloodStream::PostDataUpdate( DataUpdateType_t updateType )
+void CTEBloodStream::PostDataUpdate_Impl( DataUpdateType_t updateType )
 {
 	CBroadcastRecipientFilter filter;
 	TE_BloodStream( filter, 0.0f, &m_vecOrigin, &m_vecDirection, r, g, b, a, m_nAmount );
@@ -1677,31 +1486,6 @@ using namespace ::ks::reflect;
 //-----------------------------------------------------------------------------
 // Purpose: Breakable Model TE
 //-----------------------------------------------------------------------------
-class CTEBreakModel : public CBaseTempEntity
-{
-	[[= ks::reflect::NetTable{ .name = "DT_TEBreakModel" } ]]
-	static constexpr bool ks_class = true;
-
-public:
-	DECLARE_CLASS( CTEBreakModel, CBaseTempEntity );
-	DECLARE_CLIENTCLASS();
-
-					CTEBreakModel( void );
-	virtual			~CTEBreakModel( void );
-
-	virtual void	PostDataUpdate( DataUpdateType_t updateType );
-
-public:
-	[[= ks::reflect::Net{} ]] Vector			m_vecOrigin;
-	[[= ks::reflect::Net{ .index = 2 } ]] [[= ks::reflect::Net{ .index = 1 } ]] [[= ks::reflect::Net{ .index = 0 } ]] QAngle			m_angRotation;
-	[[= ks::reflect::Net{} ]] Vector			m_vecSize;
-	[[= ks::reflect::Net{} ]] Vector			m_vecVelocity;
-	[[= ks::reflect::Net{} ]] int				m_nRandomization;
-	[[= ks::reflect::Net{} ]] int				m_nModelIndex;
-	[[= ks::reflect::Net{} ]] int				m_nCount;
-	[[= ks::reflect::Net{} ]] float			m_fTime;
-	[[= ks::reflect::Net{} ]] int				m_nFlags;
-};
 
 //-----------------------------------------------------------------------------
 // Networking
@@ -1724,7 +1508,7 @@ CTEBreakModel::CTEBreakModel( void )
 	m_nFlags			= 0;
 }
 
-CTEBreakModel::~CTEBreakModel( void )
+CTEBreakModel::~CTEBreakModel() noexcept
 {
 }
 
@@ -1741,7 +1525,7 @@ void TE_BreakModel( IRecipientFilter& filter, float delay,
 //-----------------------------------------------------------------------------
 // Purpose: 
 //-----------------------------------------------------------------------------
-void CTEBreakModel::PostDataUpdate( DataUpdateType_t updateType )
+void CTEBreakModel::PostDataUpdate_Impl( DataUpdateType_t updateType )
 {
 	CVProfScope _( "CTEBreakModel::PostDataUpdate", 1, VPROF_BUDGETGROUP_OTHER_UNACCOUNTED, false, 0 );
 
@@ -1786,27 +1570,6 @@ using namespace ::ks::reflect;
 //-----------------------------------------------------------------------------
 // Purpose: BSP Decal TE
 //-----------------------------------------------------------------------------
-class CTEBSPDecal : public CBaseTempEntity
-{
-	[[= ks::reflect::NetTable{ .name = "DT_TEBSPDecal" } ]]
-	static constexpr bool ks_class = true;
-
-public:
-	DECLARE_CLASS( CTEBSPDecal, CBaseTempEntity );
-	DECLARE_CLIENTCLASS();
-
-					CTEBSPDecal( void );
-	virtual			~CTEBSPDecal( void );
-
-	virtual void	PostDataUpdate( DataUpdateType_t updateType );
-
-	virtual void	Precache( void );
-
-public:
-	[[= ks::reflect::Net{} ]] Vector			m_vecOrigin;
-	[[= ks::reflect::Net{} ]] int				m_nEntity;
-	[[= ks::reflect::Net{} ]] int				m_nIndex;
-};
 
 //-----------------------------------------------------------------------------
 // Purpose: 
@@ -1821,14 +1584,14 @@ CTEBSPDecal::CTEBSPDecal( void )
 //-----------------------------------------------------------------------------
 // Purpose: 
 //-----------------------------------------------------------------------------
-CTEBSPDecal::~CTEBSPDecal( void )
+CTEBSPDecal::~CTEBSPDecal() noexcept
 {
 }
 
 //-----------------------------------------------------------------------------
 // Purpose: 
 //-----------------------------------------------------------------------------
-void CTEBSPDecal::Precache( void )
+void CTEBSPDecal::Precache_Impl( void )
 {
 }
 
@@ -1852,7 +1615,7 @@ void TE_BSPDecal( IRecipientFilter& filter, float delay,
 // Purpose: 
 // Input  : bool - 
 //-----------------------------------------------------------------------------
-void CTEBSPDecal::PostDataUpdate( DataUpdateType_t updateType )
+void CTEBSPDecal::PostDataUpdate_Impl( DataUpdateType_t updateType )
 {
 	CVProfScope _( "CTEBSPDecal::PostDataUpdate", 1, VPROF_BUDGETGROUP_OTHER_UNACCOUNTED, false, 0 );
 
@@ -1878,28 +1641,6 @@ using namespace ::ks::reflect;
 //-----------------------------------------------------------------------------
 // Purpose: Bubbles TE
 //-----------------------------------------------------------------------------
-class CTEBubbles : public CBaseTempEntity
-{
-	[[= ks::reflect::NetTable{ .name = "DT_TEBubbles" } ]]
-	static constexpr bool ks_class = true;
-
-public:
-	DECLARE_CLASS( CTEBubbles, CBaseTempEntity );
-	DECLARE_CLIENTCLASS();
-
-					CTEBubbles( void );
-	virtual			~CTEBubbles( void );
-
-	virtual void	PostDataUpdate( DataUpdateType_t updateType );
-
-public:
-	[[= ks::reflect::Net{} ]] Vector			m_vecMins;
-	[[= ks::reflect::Net{} ]] Vector			m_vecMaxs;
-	[[= ks::reflect::Net{} ]] float			m_fHeight;
-	[[= ks::reflect::Net{} ]] int				m_nModelIndex;
-	[[= ks::reflect::Net{} ]] int				m_nCount;
-	[[= ks::reflect::Net{} ]] float			m_fSpeed;
-};
 
 //-----------------------------------------------------------------------------
 // Purpose: 
@@ -1917,7 +1658,7 @@ CTEBubbles::CTEBubbles( void )
 //-----------------------------------------------------------------------------
 // Purpose: 
 //-----------------------------------------------------------------------------
-CTEBubbles::~CTEBubbles( void )
+CTEBubbles::~CTEBubbles() noexcept
 {
 }
 
@@ -1931,7 +1672,7 @@ void TE_Bubbles( IRecipientFilter& filter, float delay,
 // Purpose: 
 // Input  : bool - 
 //-----------------------------------------------------------------------------
-void CTEBubbles::PostDataUpdate( DataUpdateType_t updateType )
+void CTEBubbles::PostDataUpdate_Impl( DataUpdateType_t updateType )
 {
 	CVProfScope _( "CTEBubbles::PostDataUpdate", 1, VPROF_BUDGETGROUP_OTHER_UNACCOUNTED, false, 0 );
 
@@ -1945,28 +1686,6 @@ using namespace ::ks::reflect;
 //-----------------------------------------------------------------------------
 // Purpose: Bubble Trail TE
 //-----------------------------------------------------------------------------
-class CTEBubbleTrail : public CBaseTempEntity
-{
-	[[= ks::reflect::NetTable{ .name = "DT_TEBubbleTrail" } ]]
-	static constexpr bool ks_class = true;
-
-public:
-	DECLARE_CLASS( CTEBubbleTrail, CBaseTempEntity );
-	DECLARE_CLIENTCLASS();
-
-					CTEBubbleTrail( void );
-	virtual			~CTEBubbleTrail( void );
-
-	virtual void	PostDataUpdate( DataUpdateType_t updateType );
-
-public:
-	[[= ks::reflect::Net{} ]] Vector			m_vecMins;
-	[[= ks::reflect::Net{} ]] Vector			m_vecMaxs;
-	[[= ks::reflect::Net{} ]] float			m_flWaterZ;
-	[[= ks::reflect::Net{} ]] int				m_nModelIndex;
-	[[= ks::reflect::Net{} ]] int				m_nCount;
-	[[= ks::reflect::Net{} ]] float			m_fSpeed;
-};
 
 //-----------------------------------------------------------------------------
 // Purpose: 
@@ -1984,7 +1703,7 @@ CTEBubbleTrail::CTEBubbleTrail( void )
 //-----------------------------------------------------------------------------
 // Purpose: 
 //-----------------------------------------------------------------------------
-CTEBubbleTrail::~CTEBubbleTrail( void )
+CTEBubbleTrail::~CTEBubbleTrail() noexcept
 {
 }
 
@@ -1998,7 +1717,7 @@ void TE_BubbleTrail( IRecipientFilter& filter, float delay,
 // Purpose: 
 // Input  : bool - 
 //-----------------------------------------------------------------------------
-void CTEBubbleTrail::PostDataUpdate( DataUpdateType_t updateType )
+void CTEBubbleTrail::PostDataUpdate_Impl( DataUpdateType_t updateType )
 {
 	CVProfScope _( "CTEBubbleTrail::PostDataUpdate", 1, VPROF_BUDGETGROUP_OTHER_UNACCOUNTED, false, 0 );
 
@@ -2014,27 +1733,6 @@ using namespace ::ks::reflect;
 //-----------------------------------------------------------------------------
 // Purpose: Client Projectile TE
 //-----------------------------------------------------------------------------
-class CTEClientProjectile : public CBaseTempEntity
-{
-	[[= ks::reflect::NetTable{ .name = "DT_TEClientProjectile" } ]]
-	static constexpr bool ks_class = true;
-
-public:
-	DECLARE_CLASS( CTEClientProjectile, CBaseTempEntity );
-	DECLARE_CLIENTCLASS();
-
-	CTEClientProjectile( void );
-	virtual			~CTEClientProjectile( void );
-
-	virtual void	PostDataUpdate( DataUpdateType_t updateType );
-
-public:
-	[[= ks::reflect::Net{} ]] Vector m_vecOrigin;
-	[[= ks::reflect::Net{} ]] Vector m_vecVelocity;
-	[[= ks::reflect::Net{} ]] int m_nModelIndex;
-	[[= ks::reflect::Net{} ]] int m_nLifeTime;
-	[[= ks::reflect::Net{} ]] EHANDLE m_hOwner;
-};
 
 //-----------------------------------------------------------------------------
 // Purpose: 
@@ -2051,7 +1749,7 @@ CTEClientProjectile::CTEClientProjectile( void )
 //-----------------------------------------------------------------------------
 // Purpose: 
 //-----------------------------------------------------------------------------
-CTEClientProjectile::~CTEClientProjectile( void )
+CTEClientProjectile::~CTEClientProjectile() noexcept
 {
 }
 
@@ -2065,7 +1763,7 @@ void TE_ClientProjectile( IRecipientFilter& filter, float delay,
 // Purpose: 
 // Input  : bool - 
 //-----------------------------------------------------------------------------
-void CTEClientProjectile::PostDataUpdate( DataUpdateType_t updateType )
+void CTEClientProjectile::PostDataUpdate_Impl( DataUpdateType_t updateType )
 {
 	CVProfScope _( "CTEClientProjectile::PostDataUpdate", 1, VPROF_BUDGETGROUP_OTHER_UNACCOUNTED, false, 0 );
 
@@ -2081,29 +1779,6 @@ using namespace ::ks::reflect;
 //-----------------------------------------------------------------------------
 // Purpose: Decal TE
 //-----------------------------------------------------------------------------
-class CTEDecal : public CBaseTempEntity
-{
-	[[= ks::reflect::NetTable{ .name = "DT_TEDecal" } ]]
-	static constexpr bool ks_class = true;
-
-public:
-	DECLARE_CLASS( CTEDecal, CBaseTempEntity );
-	DECLARE_CLIENTCLASS();
-
-					CTEDecal( void );
-	virtual			~CTEDecal( void );
-
-	virtual void	PostDataUpdate( DataUpdateType_t updateType );
-
-	virtual void	Precache( void );
-
-public:
-	[[= ks::reflect::Net{} ]] Vector			m_vecOrigin;
-	[[= ks::reflect::Net{} ]] Vector			m_vecStart;
-	[[= ks::reflect::Net{} ]] int				m_nEntity;
-	[[= ks::reflect::Net{} ]] int				m_nHitbox;
-	[[= ks::reflect::Net{} ]] int				m_nIndex;
-};
 
 //-----------------------------------------------------------------------------
 // Networking
@@ -2126,14 +1801,14 @@ CTEDecal::CTEDecal( void )
 //-----------------------------------------------------------------------------
 // Purpose: 
 //-----------------------------------------------------------------------------
-CTEDecal::~CTEDecal( void )
+CTEDecal::~CTEDecal() noexcept
 {
 }
 
 //-----------------------------------------------------------------------------
 // Purpose: 
 //-----------------------------------------------------------------------------
-void CTEDecal::Precache( void )
+void CTEDecal::Precache_Impl( void )
 {											 
 }
 
@@ -2169,7 +1844,7 @@ void TE_Decal( IRecipientFilter& filter, float delay,
 //-----------------------------------------------------------------------------
 // Purpose: 
 //-----------------------------------------------------------------------------
-void CTEDecal::PostDataUpdate( DataUpdateType_t updateType )
+void CTEDecal::PostDataUpdate_Impl( DataUpdateType_t updateType )
 {
 	CVProfScope _( "CTEDecal::PostDataUpdate", 1, VPROF_BUDGETGROUP_OTHER_UNACCOUNTED, false, 0 );
 
@@ -2200,30 +1875,6 @@ using namespace ::ks::reflect;
 //-----------------------------------------------------------------------------
 // Purpose: Dynamic Light
 //-----------------------------------------------------------------------------
-class CTEDynamicLight : public CBaseTempEntity
-{
-	[[= ks::reflect::NetTable{ .name = "DT_TEDynamicLight" } ]]
-	static constexpr bool ks_class = true;
-
-public:
-	DECLARE_CLASS( CTEDynamicLight, CBaseTempEntity );
-	DECLARE_CLIENTCLASS();
-
-					CTEDynamicLight( void );
-	virtual			~CTEDynamicLight( void );
-
-	virtual void	PostDataUpdate( DataUpdateType_t updateType );
-
-public:
-	[[= ks::reflect::Net{} ]] Vector			m_vecOrigin;
-	[[= ks::reflect::Net{} ]] float			m_fRadius;
-	[[= ks::reflect::Net{} ]] int				r;
-	[[= ks::reflect::Net{} ]] int				g;
-	[[= ks::reflect::Net{} ]] int				b;
-	[[= ks::reflect::Net{} ]] int				exponent;
-	[[= ks::reflect::Net{} ]] float			m_fTime;
-	[[= ks::reflect::Net{} ]] float			m_fDecay;
-};
 
 //-----------------------------------------------------------------------------
 // Networking 
@@ -2248,7 +1899,7 @@ CTEDynamicLight::CTEDynamicLight( void )
 //-----------------------------------------------------------------------------
 // Purpose: 
 //-----------------------------------------------------------------------------
-CTEDynamicLight::~CTEDynamicLight( void )
+CTEDynamicLight::~CTEDynamicLight() noexcept
 {
 }
 
@@ -2274,7 +1925,7 @@ void TE_DynamicLight( IRecipientFilter& filter, float delay,
 // Purpose: 
 // Input  : bool - 
 //-----------------------------------------------------------------------------
-void CTEDynamicLight::PostDataUpdate( DataUpdateType_t updateType )
+void CTEDynamicLight::PostDataUpdate_Impl( DataUpdateType_t updateType )
 {
 	CVProfScope _( "CTEDynamicLight::PostDataUpdate", 1, VPROF_BUDGETGROUP_OTHER_UNACCOUNTED, false, 0 );
 
@@ -2324,24 +1975,6 @@ CClientEffectRegistration::CClientEffectRegistration( const char *pEffectName, C
 //-----------------------------------------------------------------------------
 // Purpose: EffectDispatch TE
 //-----------------------------------------------------------------------------
-class CTEEffectDispatch : public CBaseTempEntity
-{
-	[[= ks::reflect::NetTable{ .name = "DT_TEEffectDispatch" } ]]
-	[[= ks::reflect::FromTable<"m_EffectData", &REFERENCE_RECV_TABLE( DT_EffectData )>{} ]]
-	static constexpr bool ks_class = true;
-
-public:
-	DECLARE_CLASS( CTEEffectDispatch, CBaseTempEntity );
-	DECLARE_CLIENTCLASS();
-
-					CTEEffectDispatch( void );
-	virtual			~CTEEffectDispatch( void );
-
-	virtual void	PostDataUpdate( DataUpdateType_t updateType );
-
-public:
-CEffectData m_EffectData;
-};
 
 //-----------------------------------------------------------------------------
 // Purpose: 
@@ -2353,7 +1986,7 @@ CTEEffectDispatch::CTEEffectDispatch( void )
 //-----------------------------------------------------------------------------
 // Purpose: 
 //-----------------------------------------------------------------------------
-CTEEffectDispatch::~CTEEffectDispatch( void )
+CTEEffectDispatch::~CTEEffectDispatch() noexcept
 {
 }
 
@@ -2399,7 +2032,7 @@ void DispatchEffectToCallback( const char *pEffectName, const CEffectData &m_Eff
 //-----------------------------------------------------------------------------
 // Purpose: 
 //-----------------------------------------------------------------------------
-void CTEEffectDispatch::PostDataUpdate( DataUpdateType_t updateType )
+void CTEEffectDispatch::PostDataUpdate_Impl( DataUpdateType_t updateType )
 {
 	CVProfScope _( "CTEEffectDispatch::PostDataUpdate", 1, VPROF_BUDGETGROUP_OTHER_UNACCOUNTED, false, 0 );
 
@@ -2499,28 +2132,6 @@ using namespace ::ks::reflect;
 //-----------------------------------------------------------------------------
 // Purpose: Energy Splash TE
 //-----------------------------------------------------------------------------
-class CTEEnergySplash : public CBaseTempEntity
-{
-	[[= ks::reflect::NetTable{ .name = "DT_TEEnergySplash", .base = false } ]]
-	static constexpr bool ks_class = true;
-
-public:
-	DECLARE_CLIENTCLASS();
-
-					CTEEnergySplash( void );
-	virtual			~CTEEnergySplash( void );
-
-	virtual void	PostDataUpdate( DataUpdateType_t updateType );
-
-	virtual void	Precache( void );
-
-public:
-	[[= ks::reflect::Net{} ]] Vector			m_vecPos;
-	[[= ks::reflect::Net{} ]] Vector			m_vecDir;
-	[[= ks::reflect::Net{} ]] bool			m_bExplosive;
-
-	const struct model_t *m_pModel;
-};
 
 //-----------------------------------------------------------------------------
 // Purpose: 
@@ -2536,14 +2147,14 @@ CTEEnergySplash::CTEEnergySplash( void )
 //-----------------------------------------------------------------------------
 // Purpose: 
 //-----------------------------------------------------------------------------
-CTEEnergySplash::~CTEEnergySplash( void )
+CTEEnergySplash::~CTEEnergySplash() noexcept
 {
 }
 
 //-----------------------------------------------------------------------------
 // Purpose: 
 //-----------------------------------------------------------------------------
-void CTEEnergySplash::Precache( void )
+void CTEEnergySplash::Precache_Impl( void )
 {
 }
 
@@ -2551,7 +2162,7 @@ void CTEEnergySplash::Precache( void )
 // Purpose: 
 // Input  : bool - 
 //-----------------------------------------------------------------------------
-void CTEEnergySplash::PostDataUpdate( DataUpdateType_t updateType )
+void CTEEnergySplash::PostDataUpdate_Impl( DataUpdateType_t updateType )
 {
 	CVProfScope _( "CTEEnergySplash::PostDataUpdate", 1, VPROF_BUDGETGROUP_OTHER_UNACCOUNTED, false, 0 );
 
@@ -2608,7 +2219,7 @@ IterationRetval_t CRagdollExplosionEnumerator::EnumElement( IHandleEntity *pHand
 	return ITERATION_CONTINUE;
 }
 
-CRagdollExplosionEnumerator::~CRagdollExplosionEnumerator()
+CRagdollExplosionEnumerator::~CRagdollExplosionEnumerator() noexcept
 {
 	for (int i = 0; i < std::ssize( m_Entities ); i++ )
 	{
@@ -2646,39 +2257,6 @@ CRagdollExplosionEnumerator::~CRagdollExplosionEnumerator()
 //-----------------------------------------------------------------------------
 // Purpose: Explosion TE
 //-----------------------------------------------------------------------------
-class CTEExplosion : public CTEParticleSystem
-{
-	[[= ks::reflect::NetTable{ .name = "DT_TEExplosion" } ]]
-	static constexpr bool ks_class = true;
-
-public:
-	DECLARE_CLASS( CTEExplosion, CTEParticleSystem );
-	DECLARE_CLIENTCLASS();
-
-					CTEExplosion( void );
-	virtual			~CTEExplosion( void );
-
-	virtual void	PostDataUpdate( DataUpdateType_t updateType );
-	virtual void RenderParticles( CParticleRenderIterator *pIterator );
-	virtual void SimulateParticles( CParticleSimulateIterator *pIterator );
-
-public:
-	void			AffectRagdolls( void );
-
-	[[= ks::reflect::Net{} ]] int				m_nModelIndex;
-	[[= ks::reflect::Net{} ]] float			m_fScale;
-	[[= ks::reflect::Net{} ]] int				m_nFrameRate;
-	[[= ks::reflect::Net{} ]] int				m_nFlags;
-	[[= ks::reflect::Net{} ]] Vector			m_vecNormal;
-	[[= ks::reflect::Net{} ]] char			m_chMaterialType;
-	[[= ks::reflect::Net{} ]] int				m_nRadius;
-	[[= ks::reflect::Net{} ]] int				m_nMagnitude;
-
-	//CParticleCollision	m_ParticleCollision;
-	CParticleMgr		*m_pParticleMgr;
-	PMaterialHandle		m_MaterialHandle;
-	bool			m_bShouldAffectRagdolls;
-};
 
 //-----------------------------------------------------------------------------
 // Networking 
@@ -2707,7 +2285,7 @@ CTEExplosion::CTEExplosion( void )
 //-----------------------------------------------------------------------------
 // Purpose: 
 //-----------------------------------------------------------------------------
-CTEExplosion::~CTEExplosion( void )
+CTEExplosion::~CTEExplosion() noexcept
 {
 }
 
@@ -2727,7 +2305,7 @@ void CTEExplosion::AffectRagdolls( void )
 // CExplosionOverlay
 //
 
-bool CExplosionOverlay::Update( void )
+bool CExplosionOverlay::Update_Impl( void )
 {
 	m_flLifetime += gpGlobals->frametime;
 	
@@ -2755,7 +2333,7 @@ bool CExplosionOverlay::Update( void )
 // Purpose: 
 // Input  : bool - 
 //-----------------------------------------------------------------------------
-void CTEExplosion::PostDataUpdate( DataUpdateType_t updateType )
+void CTEExplosion::PostDataUpdate_Impl( DataUpdateType_t updateType )
 {
 	AffectRagdolls();
 
@@ -2843,26 +2421,6 @@ using namespace ::ks::reflect;
 //-----------------------------------------------------------------------------
 // Purpose: Fizz TE
 //-----------------------------------------------------------------------------
-class CTEFizz : public CBaseTempEntity
-{
-	[[= ks::reflect::NetTable{ .name = "DT_TEFizz" } ]]
-	static constexpr bool ks_class = true;
-
-public:
-	DECLARE_CLASS( CTEFizz, CBaseTempEntity );
-	DECLARE_CLIENTCLASS();
-
-					CTEFizz( void );
-	virtual			~CTEFizz( void );
-
-	virtual void	PostDataUpdate( DataUpdateType_t updateType );
-
-public:
-	[[= ks::reflect::Net{} ]] int				m_nEntity;
-	[[= ks::reflect::Net{} ]] int				m_nModelIndex;
-	[[= ks::reflect::Net{} ]] int				m_nDensity;
-	[[= ks::reflect::Net{} ]] int				m_nCurrent;
-};
 
 //-----------------------------------------------------------------------------
 // Purpose: 
@@ -2878,7 +2436,7 @@ CTEFizz::CTEFizz( void )
 //-----------------------------------------------------------------------------
 // Purpose: 
 //-----------------------------------------------------------------------------
-CTEFizz::~CTEFizz( void )
+CTEFizz::~CTEFizz() noexcept
 {
 }
 
@@ -2886,7 +2444,7 @@ CTEFizz::~CTEFizz( void )
 // Purpose: 
 // Input  : bool - 
 //-----------------------------------------------------------------------------
-void CTEFizz::PostDataUpdate( DataUpdateType_t updateType )
+void CTEFizz::PostDataUpdate_Impl( DataUpdateType_t updateType )
 {
 	CVProfScope _( "CTEFizz::PostDataUpdate", 1, VPROF_BUDGETGROUP_OTHER_UNACCOUNTED, false, 0 );
 
@@ -2917,30 +2475,6 @@ using namespace ::ks::reflect;
 // Purpose: Footprint Decal TE
 //-----------------------------------------------------------------------------
 
-class CTEFootprintDecal : public CBaseTempEntity
-{
-	[[= ks::reflect::NetTable{ .name = "DT_TEFootprintDecal" } ]]
-	static constexpr bool ks_class = true;
-
-public:
-	DECLARE_CLASS( CTEFootprintDecal, CBaseTempEntity );
-	DECLARE_CLIENTCLASS();
-
-					CTEFootprintDecal( void );
-	virtual			~CTEFootprintDecal( void );
-
-	virtual void	PostDataUpdate( DataUpdateType_t updateType );
-
-	virtual void	Precache( void );
-
-public:
-	[[= ks::reflect::Net{} ]] Vector			m_vecOrigin;
-	[[= ks::reflect::Net{} ]] Vector			m_vecDirection;
-	Vector			m_vecStart;
-	[[= ks::reflect::Net{} ]] int				m_nEntity;
-	[[= ks::reflect::Net{} ]] int				m_nIndex;
-	[[= ks::reflect::Net{} ]] char			m_chMaterialType;
-};
 
 IMPLEMENT_REFLECT_CLIENTCLASS_EVENT( CTEFootprintDecal, DT_TEFootprintDecal, CTEFootprintDecal )
 
@@ -2957,7 +2491,7 @@ CTEFootprintDecal::CTEFootprintDecal( void )
 	m_chMaterialType = 'C';
 }
 
-CTEFootprintDecal::~CTEFootprintDecal( void )
+CTEFootprintDecal::~CTEFootprintDecal() noexcept
 {
 }
 
@@ -2965,7 +2499,7 @@ CTEFootprintDecal::~CTEFootprintDecal( void )
 // Purpose: 
 //-----------------------------------------------------------------------------
 
-void CTEFootprintDecal::Precache( void )
+void CTEFootprintDecal::Precache_Impl( void )
 {
 }
 
@@ -2973,7 +2507,7 @@ void CTEFootprintDecal::Precache( void )
 // Do stuff when data changes
 //-----------------------------------------------------------------------------
 
-void CTEFootprintDecal::PostDataUpdate( DataUpdateType_t updateType )
+void CTEFootprintDecal::PostDataUpdate_Impl( DataUpdateType_t updateType )
 {
 	CVProfScope _( "CTEFootprintDecal::PostDataUpdate", 1, VPROF_BUDGETGROUP_OTHER_UNACCOUNTED, false, 0 );
 
@@ -3011,7 +2545,7 @@ static constexpr auto GLASS_SHARD_NOISE = 0.3;
 static constexpr auto GLASS_SHARD_GRAVITY = 500;
 static constexpr auto GLASS_SHARD_DAMPING = 0.3;
  
-PRECACHE_REGISTER_BEGIN( GLOBAL, PrecacheEffectGlassShatter )
+PRECACHE_REGISTER_BEGIN( CLIENTGLOBAL, PrecacheEffectGlassShatter )
 PRECACHE( MATERIAL, "effects/fleck_glass1" )
 PRECACHE( MATERIAL, "effects/fleck_glass2" )
 PRECACHE( MATERIAL, "effects/fleck_tile1" )
@@ -3023,33 +2557,6 @@ ConVar fx_glass_velocity_cap(side_registry(), "fx_glass_velocity_cap", "0", 0, "
 //###################################################
 // > CTEShatterSurface
 //###################################################
-class CTEShatterSurface : public CBaseTempEntity
-{
-	[[= ks::reflect::NetTable{ .name = "DT_TEShatterSurface" } ]]
-	static constexpr bool ks_class = true;
-
-public:
-	DECLARE_CLASS( CTEShatterSurface, CBaseTempEntity );
-	DECLARE_CLIENTCLASS();
-
-	CTEShatterSurface( void );
-	~CTEShatterSurface( void );
-
-	virtual void	PostDataUpdate( DataUpdateType_t updateType );
-
-public:
-	[[= ks::reflect::Net{} ]] Vector					m_vecOrigin;
-	[[= ks::reflect::Net{} ]] QAngle					m_vecAngles;
-	[[= ks::reflect::Net{} ]] Vector					m_vecForce;
-	[[= ks::reflect::Net{} ]] Vector					m_vecForcePos;
-	[[= ks::reflect::Net{} ]] float					m_flWidth;
-	[[= ks::reflect::Net{} ]] float					m_flHeight;
-	[[= ks::reflect::Net{} ]] float					m_flShardSize;
-	PMaterialHandle			m_pMaterialHandle;
-	[[= ks::reflect::Net{} ]] int						m_nSurfaceType;
-	[[= ks::reflect::Net{ .index = 2 } ]] [[= ks::reflect::Net{ .index = 1 } ]] [[= ks::reflect::Net{ .index = 0 } ]] byte					m_uchFrontColor[3];
-	[[= ks::reflect::Net{ .index = 2 } ]] [[= ks::reflect::Net{ .index = 1 } ]] [[= ks::reflect::Net{ .index = 0 } ]] byte					m_uchBackColor[3];
-};
 
 //------------------------------------------------------------------------------
 // Networking
@@ -3077,14 +2584,14 @@ CTEShatterSurface::CTEShatterSurface( void )
 	m_uchBackColor[2]	= 255;
 }
 
-CTEShatterSurface::~CTEShatterSurface()
+CTEShatterSurface::~CTEShatterSurface() noexcept
 {
 }
 
 //-----------------------------------------------------------------------------
 // Purpose: 
 //-----------------------------------------------------------------------------
-void CTEShatterSurface::PostDataUpdate( DataUpdateType_t updateType )
+void CTEShatterSurface::PostDataUpdate_Impl( DataUpdateType_t updateType )
 {
 	CVProfScope _( "CTEShatterSurface::PostDataUpdate", 1, VPROF_BUDGETGROUP_OTHER_UNACCOUNTED, false, 0 );
 
@@ -3257,27 +2764,6 @@ using namespace ::ks::reflect;
 //-----------------------------------------------------------------------------
 // Purpose: Glow Sprite TE
 //-----------------------------------------------------------------------------
-class CTEGlowSprite : public CBaseTempEntity
-{
-	[[= ks::reflect::NetTable{ .name = "DT_TEGlowSprite" } ]]
-	static constexpr bool ks_class = true;
-
-public:
-	DECLARE_CLASS( CTEGlowSprite, CBaseTempEntity );
-	DECLARE_CLIENTCLASS();
-
-					CTEGlowSprite( void );
-	virtual			~CTEGlowSprite( void );
-
-	virtual void	PostDataUpdate( DataUpdateType_t updateType );
-
-public:
-	[[= ks::reflect::Net{} ]] Vector			m_vecOrigin;
-	[[= ks::reflect::Net{} ]] int				m_nModelIndex;
-	[[= ks::reflect::Net{} ]] float			m_fScale;
-	[[= ks::reflect::Net{} ]] float			m_fLife;
-	[[= ks::reflect::Net{} ]] int				m_nBrightness;
-};
 
 //-----------------------------------------------------------------------------
 // Networking
@@ -3299,14 +2785,14 @@ CTEGlowSprite::CTEGlowSprite( void )
 //-----------------------------------------------------------------------------
 // Purpose: 
 //-----------------------------------------------------------------------------
-CTEGlowSprite::~CTEGlowSprite( void )
+CTEGlowSprite::~CTEGlowSprite() noexcept
 {
 }
 
 //-----------------------------------------------------------------------------
 // Purpose: 
 //-----------------------------------------------------------------------------
-void CTEGlowSprite::PostDataUpdate( DataUpdateType_t updateType )
+void CTEGlowSprite::PostDataUpdate_Impl( DataUpdateType_t updateType )
 {
 	CVProfScope _( "CTEGlowSprite::PostDataUpdate", 1, VPROF_BUDGETGROUP_OTHER_UNACCOUNTED, false, 0 );
 
@@ -3348,30 +2834,6 @@ using namespace ::ks::reflect;
 
 extern IPhysicsSurfaceProps *physprops;
 
-class CTEImpact : public CBaseTempEntity
-{
-	[[= ks::reflect::NetTable{ .name = "DT_TEImpact" } ]]
-	static constexpr bool ks_class = true;
-
-public:
-	DECLARE_CLASS( CTEImpact, CBaseTempEntity );
-	
-	DECLARE_CLIENTCLASS();
-
-	CTEImpact( void );
-	virtual	~CTEImpact( void );
-
-	virtual void	PostDataUpdate( DataUpdateType_t updateType );
-	virtual void	Precache( void );
-
-	virtual void	PlayImpactSound( trace_t &tr );
-	virtual void	PerformCustomEffects( trace_t &tr, Vector &shotDir );
-public:
-	[[= ks::reflect::Net{} ]] Vector			m_vecOrigin;
-	[[= ks::reflect::Net{} ]] Vector			m_vecNormal;
-	[[= ks::reflect::Net{} ]] int				m_iType;
-	[[= ks::reflect::Net{} ]] byte			m_ucFlags;
-};
 
 //-----------------------------------------------------------------------------
 // Purpose: 
@@ -3390,14 +2852,14 @@ CTEImpact::CTEImpact( void )
 // Purpose: 
 // Output : 
 //-----------------------------------------------------------------------------
-CTEImpact::~CTEImpact( void )
+CTEImpact::~CTEImpact() noexcept
 {
 }
 
 //-----------------------------------------------------------------------------
 // Purpose: 
 //-----------------------------------------------------------------------------
-void CTEImpact::Precache( void )
+void CTEImpact::Precache_Impl( void )
 {
 	//TODO: Precache all materials/sounds used by impacts here
 }
@@ -3406,7 +2868,7 @@ void CTEImpact::Precache( void )
 // Purpose: 
 // Input  : unused - 
 //-----------------------------------------------------------------------------
-void CTEImpact::PostDataUpdate( DataUpdateType_t updateType )
+void CTEImpact::PostDataUpdate_Impl( DataUpdateType_t updateType )
 {
 	CVProfScope _( "CTEImpact::PostDataUpdate", 1, VPROF_BUDGETGROUP_OTHER_UNACCOUNTED, false, 0 );
 }
@@ -3433,23 +2895,6 @@ using namespace ::ks::reflect;
 //-----------------------------------------------------------------------------
 // Purpose: Kills Player Attachments
 //-----------------------------------------------------------------------------
-class CTEKillPlayerAttachments : public CBaseTempEntity
-{
-	[[= ks::reflect::NetTable{ .name = "DT_TEKillPlayerAttachments" } ]]
-	static constexpr bool ks_class = true;
-
-public:
-	DECLARE_CLASS( CTEKillPlayerAttachments, CBaseTempEntity );
-	DECLARE_CLIENTCLASS();
-
-					CTEKillPlayerAttachments( void );
-	virtual			~CTEKillPlayerAttachments( void );
-
-	virtual void	PostDataUpdate( DataUpdateType_t updateType );
-
-public:
-	[[= ks::reflect::Net{} ]] int				m_nPlayer;
-};
 
 //-----------------------------------------------------------------------------
 // Purpose: 
@@ -3462,7 +2907,7 @@ CTEKillPlayerAttachments::CTEKillPlayerAttachments( void )
 //-----------------------------------------------------------------------------
 // Purpose: 
 //-----------------------------------------------------------------------------
-CTEKillPlayerAttachments::~CTEKillPlayerAttachments( void )
+CTEKillPlayerAttachments::~CTEKillPlayerAttachments() noexcept
 {
 }
 
@@ -3470,7 +2915,7 @@ CTEKillPlayerAttachments::~CTEKillPlayerAttachments( void )
 // Purpose: 
 // Input  : bool - 
 //-----------------------------------------------------------------------------
-void CTEKillPlayerAttachments::PostDataUpdate( DataUpdateType_t updateType )
+void CTEKillPlayerAttachments::PostDataUpdate_Impl( DataUpdateType_t updateType )
 {
 	CVProfScope _( "CTEKillPlayerAttachments::PostDataUpdate", 1, VPROF_BUDGETGROUP_OTHER_UNACCOUNTED, false, 0 );
 
@@ -3492,26 +2937,6 @@ using namespace ::ks::reflect;
 //-----------------------------------------------------------------------------
 // Purpose: Large Funnel TE
 //-----------------------------------------------------------------------------
-class CTELargeFunnel : public CTEParticleSystem
-{
-	[[= ks::reflect::NetTable{ .name = "DT_TELargeFunnel" } ]]
-	static constexpr bool ks_class = true;
-
-public:
-	DECLARE_CLASS( CTELargeFunnel, CTEParticleSystem );
-	DECLARE_CLIENTCLASS();
-
-					CTELargeFunnel( void );
-	virtual			~CTELargeFunnel( void );
-
-	virtual void	PostDataUpdate( DataUpdateType_t updateType );
-
-public:
-	void			CreateFunnel( void );
-
-	[[= ks::reflect::Net{} ]] int				m_nModelIndex;
-	[[= ks::reflect::Net{} ]] int				m_nReversed;
-};
 
 //-----------------------------------------------------------------------------
 // Purpose: 
@@ -3525,7 +2950,7 @@ CTELargeFunnel::CTELargeFunnel( void )
 //-----------------------------------------------------------------------------
 // Purpose: 
 //-----------------------------------------------------------------------------
-CTELargeFunnel::~CTELargeFunnel( void )
+CTELargeFunnel::~CTELargeFunnel() noexcept
 {
 }
 
@@ -3618,7 +3043,7 @@ void CTELargeFunnel::CreateFunnel( void )
 // Purpose: 
 // Input  : bool - 
 //-----------------------------------------------------------------------------
-void CTELargeFunnel::PostDataUpdate( DataUpdateType_t updateType )
+void CTELargeFunnel::PostDataUpdate_Impl( DataUpdateType_t updateType )
 {
 	CreateFunnel();
 }
@@ -3635,3 +3060,4 @@ void TE_LargeFunnel( IRecipientFilter& filter, float delay,
 
 	__g_CTELargeFunnel.PostDataUpdate( DATA_UPDATE_CREATED );
 }
+

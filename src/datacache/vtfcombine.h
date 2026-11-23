@@ -8,7 +8,6 @@ import ks.core.wchartypes;
 import ks.math.compressed_vector;
 import ks.math.vector2d;
 import ks.platform;
-import ks.simd;
 import ks.tier1.keyvalues;
 #include "mdlcombine.h"
 import std;

@@ -14,7 +14,6 @@ import ks.core.threadtools;
 import ks.core.types;
 import ks.core.vprof;
 import ks.platform;
-import ks.simd;
 import ks.tier1.appinstance;
 import ks.tier1.fileio;
 import ks.tier1.keyvalues;

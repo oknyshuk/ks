@@ -3,7 +3,6 @@
 
 import ks.math.vmatrix;
 import ks.platform;
-import ks.simd;
 #include "BaseVSShader.h"
 #include "paintblob_helper.h"
 /*

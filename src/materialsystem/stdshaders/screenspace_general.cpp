@@ -4,6 +4,7 @@
 #include "BaseVSShader.h"
 
 #include "screenspaceeffect_vs20.inc"
+#include "shader_classes.h"
 import ks.tier1.strtools;
 
 static void GetAdjustedShaderName( char *pOutputBuffer, char const *pShader20Name )
@@ -22,6 +23,19 @@ static void GetAdjustedShaderName( char *pOutputBuffer, char const *pShader20Nam
 			std::strcpy( pOutputBuffer + iLength - 2, "20b" );
 		}
 	}
+}
+
+// Only a var already resolved to a texture can be asked for its image format; a
+// still-unresolved var is loaded by LoadTexture and gets the default sRGB handling.
+static bool WantsSRGBRead( IMaterialVar *pTextureVar, IMaterialVar *pLinearReadVar )
+{
+	if ( pTextureVar->GetType() == MATERIAL_VAR_TYPE_TEXTURE )
+	{
+		ImageFormat fmt = pTextureVar->GetTextureValue()->GetImageFormat();
+		if ( ( fmt == IMAGE_FORMAT_RGBA16161616F ) || ( fmt == IMAGE_FORMAT_RGBA16161616 ) )
+			return false;
+	}
+	return !pLinearReadVar->IsDefined() || !pLinearReadVar->GetIntValue();
 }
 
 DEFINE_FALLBACK_SHADER( screenspace_general, screenspace_general_dx9 )
@@ -94,42 +108,22 @@ BEGIN_VS_SHADER_FLAGS( screenspace_general_dx9, "Help for screenspace_general", 
 
 		if ( params[BASETEXTURE]->IsDefined() )
 		{
-			ImageFormat fmt = params[BASETEXTURE]->GetTextureValue()->GetImageFormat();
-			bool bSRGB;
-			if ( ( fmt == IMAGE_FORMAT_RGBA16161616F ) || ( fmt == IMAGE_FORMAT_RGBA16161616 ) )
-				bSRGB = false;
-			else
-				bSRGB = !params[LINEARREAD_BASETEXTURE]->IsDefined() || !params[LINEARREAD_BASETEXTURE]->GetIntValue();
+			const bool bSRGB = WantsSRGBRead( params[BASETEXTURE], params[LINEARREAD_BASETEXTURE] );
 			LoadTexture( BASETEXTURE, bSRGB ? TEXTUREFLAGS_SRGB : 0 );
 		}
 		if ( params[TEXTURE1]->IsDefined() )
 		{
-			ImageFormat fmt = params[TEXTURE1]->GetTextureValue()->GetImageFormat();
-			bool bSRGB;
-			if ( ( fmt == IMAGE_FORMAT_RGBA16161616F ) || ( fmt == IMAGE_FORMAT_RGBA16161616 ) )
-				bSRGB = false;
-			else
-				bSRGB = !params[LINEARREAD_TEXTURE1]->IsDefined() || !params[LINEARREAD_TEXTURE1]->GetIntValue();
+			const bool bSRGB = WantsSRGBRead( params[TEXTURE1], params[LINEARREAD_TEXTURE1] );
 			LoadTexture( TEXTURE1, bSRGB ? TEXTUREFLAGS_SRGB : 0 );
 		}
 		if ( params[TEXTURE2]->IsDefined() )
 		{
-			ImageFormat fmt = params[TEXTURE2]->GetTextureValue()->GetImageFormat();
-			bool bSRGB;
-			if ( ( fmt == IMAGE_FORMAT_RGBA16161616F ) || ( fmt == IMAGE_FORMAT_RGBA16161616 ) )
-				bSRGB = false;
-			else
-				bSRGB = !params[LINEARREAD_TEXTURE2]->IsDefined() || !params[LINEARREAD_TEXTURE2]->GetIntValue();
+			const bool bSRGB = WantsSRGBRead( params[TEXTURE2], params[LINEARREAD_TEXTURE2] );
 			LoadTexture( TEXTURE2, bSRGB ? TEXTUREFLAGS_SRGB : 0 );
 		}
 		if ( params[TEXTURE3]->IsDefined() )
 		{
-			ImageFormat fmt = params[TEXTURE3]->GetTextureValue()->GetImageFormat();
-			bool bSRGB;
-			if ( ( fmt == IMAGE_FORMAT_RGBA16161616F ) || ( fmt == IMAGE_FORMAT_RGBA16161616 ) )
-				bSRGB = false;
-			else
-				bSRGB = !params[LINEARREAD_TEXTURE3]->IsDefined() || !params[LINEARREAD_TEXTURE3]->GetIntValue();
+			const bool bSRGB = WantsSRGBRead( params[TEXTURE3], params[LINEARREAD_TEXTURE3] );
 			LoadTexture( TEXTURE3, bSRGB ? TEXTUREFLAGS_SRGB : 0 );
 		}
 	}

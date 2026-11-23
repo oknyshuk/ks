@@ -2,7 +2,6 @@
 // Copyright (c) 1996-2005 Valve Corporation
 
 module;
-#include <math.h>
 #include "cdll_int.h"
 #include "client_class.h"
 #include "edict.h"
@@ -14,13 +13,16 @@ module;
 #include "usermessages_schema.h"
 #include "vphysics_interface.h"
 #include "cs_gamerules.h"
-#include "../gamerules_register.h"
 #include "../hud_macros.h"
 #include "../predictable_entity.h"
 #include "../reflect_recvtable.h"
 module ks.client;
+import :gamesystem_kinds;
 
+
+import :entity_kinds;
 import std;
+import std.compat;
 import ks.core.basetypes;
 import ks.core.dbg;
 import ks.core.platform;
@@ -32,7 +34,6 @@ import ks.math.mathlib;
 import ks.math.ssemath;
 import ks.math.vector;
 import ks.platform;
-import ks.simd;
 import ks.tier1.convar;
 import ks.tier1.iconvar;
 import ks.tier1.createinterface;
@@ -41,20 +42,37 @@ import ks.tier1.playerid;
 import ks.tier1.reflect_wirevar;
 import ks.tier1.registry;
 import ks.tier1.strtools;
-import :particlemgr;
-import :baseentity;
-import :iinput;
-import :props;
-import :baseanimatedtextureproxy;
-import :sharedvar;
-import :util;
-import :cstrike15.cs_player;
-import :cstrike15.cs_shareddefs;
+import :animating;
+import :brush;
+import :clientmode;
+import :combat_character;
+import :core_types;
+import :cstrike15.gamerules;
+import :cstrike15.hud;
+import :cstrike15.player;
+import :cstrike15.stats;
+import :cstrike15.weapons;
+import :effects;
+import :entity;
+import :entity_core;
+import :entity_handle;
+import :entity_list;
+import :env_lighting;
+import :flex;
+import :game_system;
+import :gamerules;
+import :hud_core;
+import :particles;
+import :player;
+import :reflect_fields;
+import :render;
+import :shared_defs;
+import :vscript_glue;
+import :weapon_info;
 import :econ.econ_item_schema_minimal;
 import :game_controls.baseviewport;
 import :gamevars_shared;
 import :precache;
-import :noopanimcontroller;
 import ks.game.shareddefs;
 import :achievements_and_stats_interface;
 import :cstrike15.cs_player_shared;
@@ -178,7 +196,7 @@ static CViewVectors g_CSViewVectors(
 	bool __MsgFunc_SendPlayerItemDrops( const ks::net::CCSUsrMsg_SendPlayerItemDrops &msg );
 	bool __MsgFunc_SendPlayerItemFound( const ks::net::CCSUsrMsg_SendPlayerItemFound &msg );
 
-REGISTER_GAMERULES_CLASS( CCSGameRules );
+static CGameRulesRegister s_GameRulesRegister_CCSGameRules( "CCSGameRules", &CGameRulesRegister::Create< CCSGameRules > );
 
 IMPLEMENT_REFLECT_TABLE( CCSGameRules, DT_CSGameRules );
 
@@ -1622,7 +1640,7 @@ int CCSGameRules::GetGunGameNumKillsRequiredForWeapon( int nCurrentWeaponIndex, 
     return GetProgressiveGunGameWeaponKillRequirement( nCurrentWeaponIndex, nTeamID );
 }
 
-CBaseCombatWeapon *CCSGameRules::GetNextBestWeapon( CBaseCombatCharacter *pPlayer, CBaseCombatWeapon *pCurrentWeapon )
+CBaseCombatWeapon *CCSGameRules::GetNextBestWeapon_Impl( CBaseCombatCharacter *pPlayer, CBaseCombatWeapon *pCurrentWeapon )
 {
     CBaseCombatWeapon *bestWeapon = nullptr;
 
@@ -1720,7 +1738,7 @@ float CCSGameRules::GetRoundElapsedTime()
         return 0.0f;
 }
 
-bool CCSGameRules::ShouldCollide( int collisionGroup0, int collisionGroup1 )
+bool CCSGameRules::ShouldCollide_Impl( int collisionGroup0, int collisionGroup1 )
 {
     if ( collisionGroup0 > collisionGroup1 )
     {
@@ -1749,7 +1767,7 @@ bool CCSGameRules::ShouldCollide( int collisionGroup0, int collisionGroup1 )
         return true;
     }
 
-    return BaseClass::ShouldCollide( collisionGroup0, collisionGroup1 ); 
+    return BaseClass::ShouldCollide_Impl( collisionGroup0, collisionGroup1 ); 
 }
 
 bool CCSGameRules::IsFreezePeriod()
@@ -1774,7 +1792,7 @@ bool CCSGameRules::AllowTaunts( void )
 	return false;
 }
 
-bool CCSGameRules::AllowThirdPersonCamera() 
+bool CCSGameRules::AllowThirdPersonCamera_Impl() 
 { 
 	return sv_allow_thirdperson.GetBool(); 
 }
@@ -1843,7 +1861,7 @@ bool CCSGameRules::IsWarmupPeriodPaused()
 	return mp_warmup_pausetimer.GetBool();
 }
 
-bool CCSGameRules::IsConnectedUserInfoChangeAllowed( CBasePlayer *pPlayer )
+bool CCSGameRules::IsConnectedUserInfoChangeAllowed_Impl( CBasePlayer *pPlayer )
 {
 	int iLocalPlayerTeam = GetLocalPlayerTeam();
 	if ( ( iLocalPlayerTeam == TEAM_TERRORIST ) || ( iLocalPlayerTeam == TEAM_CT ) )
@@ -2033,12 +2051,12 @@ bool CCSGameRules::IsMatchWaitingForResume()
 	return false;
 }
 
-int CCSGameRules::DefaultFOV()
+int CCSGameRules::DefaultFOV_Impl()
 {
     return 90;
 }
 
-const CViewVectors* CCSGameRules::GetViewVectors() const
+const CViewVectors* CCSGameRules::GetViewVectors_Impl() const
 {
     return &g_CSViewVectors;
 }
@@ -2282,7 +2300,7 @@ void CCSGameRules::RecordPlayerItemDrop( const ks::net::CEconItemPreviewDataBloc
 	// server just adds them
 	// don't put the local player's at the top anymore - matt wood
 // 	CCSPlayer *pLocalPlayer = CCSPlayer::GetLocalCSPlayer();
-// 	CCS_PlayerResource *cs_PR = dynamic_cast<CCS_PlayerResource *>( g_PR );
+// 	CCS_PlayerResource *cs_PR = entity_cast<CCS_PlayerResource>( g_PR );
 // 	if ( cs_PR && pLocalPlayer )
 // 	{
 // 		XUID localXuid = cs_PR->GetXuid( pLocalPlayer->entindex() );
@@ -2457,7 +2475,7 @@ int	CCSGameRules::GetCustomBotDifficulty( void ) const
     return ( g_pGameTypes->GetCustomBotDifficulty() );
 }
 
-bool CCSGameRules::ForceSplitScreenPlayersOnToSameTeam( void )
+bool CCSGameRules::ForceSplitScreenPlayersOnToSameTeam_Impl( void )
 {
     return game_online.GetBool();
 }
@@ -2539,6 +2557,7 @@ float CCSGameRules::GetRestartRoundTime( void ) const
 
 CCSGameRules::CCSGameRules()
 {
+	m_kind = GameSystemKindIds::kind_of< CCSGameRules >;
 	// Reset borrow music convar because player indices scramble after level transition.
 	cl_borrow_music_from_player_index.SetValue( cl_borrow_music_from_player_index.GetDefault() );
 
@@ -2582,7 +2601,7 @@ CCSGameRules::CCSGameRules()
 
 }
 
-CCSGameRules::~CCSGameRules()
+CCSGameRules::~CCSGameRules() noexcept
 {
 	ResetCasterConvars();
 
@@ -3173,7 +3192,7 @@ void PlayMusicSelection( IRecipientFilter& filter, CsMusicType_t nMusicType , in
 	{
 		if (  g_PR->IsConnected( nPlayerEntIndex ) )
 		{
-			if ( CCS_PlayerResource *cs_PR = dynamic_cast< CCS_PlayerResource * >( g_PR ) )
+			if ( CCS_PlayerResource *cs_PR = entity_cast<CCS_PlayerResource>( g_PR ) )
 			{
 				uint32 unMusicID = cs_PR->GetMusicID( nPlayerEntIndex );
 				if( unMusicID > 1 )
@@ -3207,7 +3226,7 @@ void PlayMusicSelection( IRecipientFilter& filter, CsMusicType_t nMusicType , in
 	{
 		uint32 unMusicID = 0;
 
-		if ( CCS_PlayerResource *cs_PR = dynamic_cast< CCS_PlayerResource * >( g_PR ) )
+		if ( CCS_PlayerResource *cs_PR = entity_cast<CCS_PlayerResource>( g_PR ) )
 		{
 			unMusicID = cs_PR->GetMusicID( nPlayerIndex );
 		}
@@ -3284,3 +3303,4 @@ float CCSGameRules::CheckTotalSmokedLength( float flSmokeRadiusSq, Vector vecGre
 	
 	return 0;
 }
+

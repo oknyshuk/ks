@@ -6,7 +6,6 @@ import ks.core.basetypes;
 import ks.math.compressed_vector;
 import ks.math.vector;
 import ks.platform;
-import ks.simd;
 import std;
 
 struct model_t;
@@ -53,7 +52,8 @@ public:
 
 	// Given an elight key, find it. Does not search ordinary dlights. May return NULL.
 	dlight_t   *GetElightByKey( int key );
+
+public:
 };
 
-inline constexpr const char *VENGINE_EFFECTS_INTERFACE_VERSION = "VEngineEffects001";
 

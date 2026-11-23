@@ -6,6 +6,7 @@
 #include "colorout_vs20.inc"
 #include "colorout_ps20.inc"
 #include "colorout_ps20b.inc"
+#include "shader_classes.h"
 
 BEGIN_VS_SHADER_FLAGS( ColorOut, "Help for ColorOut", SHADER_NOT_EDITABLE )
 	

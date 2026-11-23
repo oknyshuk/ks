@@ -9,7 +9,6 @@ import ks.core.types;
 import ks.core.vprof;
 import ks.core.wchartypes;
 import ks.platform;
-import ks.simd;
 import ks.tier1.bitbuf;
 import ks.tier1.convar;
 import ks.tier1.keyvalues;
@@ -26,6 +25,14 @@ import std;
 
 #include "matchmaking/imatchasync.h"
 #include "netmessages_schema.h"
+#include <qlimits.h>
+#include <globalvars_base.h>
+#include <soundflags.h>
+#include "host.h"
+#include "event_system.h"
+#include "precache.h"
+#include "clientframe.h"
+import ks.tier1.checksum_crc;
 
  // Only send this many requests before timing out.
 inline constexpr auto CL_CONNECTION_RETRIES = 4;
@@ -43,7 +50,7 @@ typedef intp SerializedEntityHandle_t;
 
 extern ConVar cl_name;
 
-class CBaseClientState;
+class CClientState;
 
 // This represents a server's 
 class C_ServerClassInfo
@@ -63,7 +70,7 @@ public:
 };
 
 
-class CNetworkStringTableContainer;
+class INetworkStringTableContainer;
 class PackedEntity;
 class INetworkStringTable;
 class CEntityReadInfo;	
@@ -79,8 +86,6 @@ struct DeferredConnection_t
 		m_bRequiresPassword = false;
 		m_bDCFriendsReqd = false;
 		m_bOfficialValveServer = false;
-		m_nEncryptionKey = 0;
-		m_nEncryptedSize = 0;
 		std::memset( m_chLobbyType, 0, sizeof( m_chLobbyType ) );
 	}
 
@@ -94,8 +99,6 @@ struct DeferredConnection_t
 	int		m_nAuthprotocol;
 	uint64	m_unLobbyID;
 	ns_address m_adrServerAddress;
-	int		m_nEncryptionKey;
-	int		m_nEncryptedSize;
 };
 
 // 0 == public, 1 == private, 2 == double NAT'd private (for  direct connection)
@@ -144,14 +147,8 @@ class CServerMsg : public IMatchAsyncOperation
 {
 public:
 
-	// Methods of IMatchAsyncOperation
-	bool IsFinished() { return m_eState > AOS_ABORTING; }
-	AsyncOperationState_t GetState() { return m_eState; }
-	uint64 GetResult() { return m_result; }
-	void Abort() { m_eState = AOS_ABORTED; }
-
 	// Timeout in seconds
-	explicit CServerMsg( CBaseClientState *pParent, IMatchAsyncOperationCallback *pCallback, 
+	explicit CServerMsg( Kind_t kind, CClientState *pParent, IMatchAsyncOperationCallback *pCallback, 
 		const ns_address& serverAdr, int socket, uint32 maxAttempts, double timeout );
 
 	// Per frame update, check for timeout etc if state == AOS_RUNNING
@@ -167,7 +164,7 @@ public:
 	// Methods derived class must implement. Token is a random number that can be 
 	// used to match up a message-response pair. A new token is generated for each
 	// SendMsg call; the last token generated can be queried using GetLastToken()
-	virtual void SendMsg( const ns_address& serverAdr, int socket, uint32 token ) = 0;
+	void SendMsg( const ns_address& serverAdr, int socket, uint32 token );
 
 	// See comment for SendMsg()
 	uint32 GetLastToken() { return m_lastToken; }
@@ -175,10 +172,9 @@ public:
 	const ns_address& GetServerAddr() { return m_serverAdr; }
 
 	// base client state parent
-	CBaseClientState *m_pParent;
+	CClientState *m_pParent;
 
 	// Data members
-	AsyncOperationState_t m_eState;
 
 	IMatchAsyncOperationCallback *m_pCallback;
 	ns_address m_serverAdr;
@@ -199,11 +195,11 @@ class CServerMsg_CheckReservation : public CServerMsg
 {
 public:
 
-	explicit CServerMsg_CheckReservation( CBaseClientState *pParent, IMatchAsyncOperationCallback *pCallback, 
+	explicit CServerMsg_CheckReservation( CClientState *pParent, IMatchAsyncOperationCallback *pCallback, 
 		const ns_address &serverAdr, int socket, uint64 reservationCookie, uint32 uiReservationStage );
 
-	void Release();
-	void SendMsg( const ns_address& serverAdr, int socket, uint32 token );
+	void ReleaseImpl();
+	void SendMsgImpl( const ns_address& serverAdr, int socket, uint32 token );
 	void ResponseReceived( const ns_address& from, bf_read &msg, int32 hostVersion, uint32 token );
 
 	uint64 m_reservationCookie;
@@ -214,28 +210,60 @@ class CServerMsg_Ping : public CServerMsg
 {
 public:
 
-	explicit CServerMsg_Ping( CBaseClientState *pParent, IMatchAsyncOperationCallback *pCallback, 
+	explicit CServerMsg_Ping( CClientState *pParent, IMatchAsyncOperationCallback *pCallback, 
 		const ns_address &serverAdr, int socket );
 
-	void Release();
-	void SendMsg( const ns_address& serverAdrserverAdr, int socket, uint32 token );
+	void ReleaseImpl();
+	void SendMsgImpl( const ns_address& serverAdrserverAdr, int socket, uint32 token );
 	void ResponseReceived( const ns_address& from, bf_read &msg, int32 hostVersion, uint32 token );
 
 	double m_timeLastMsgSent;
 };
 
-// CBaseClientState
-class CBaseClientState :
-	public INetChannelHandler
+// CClientState
+struct model_t;
+
+class ClientClass;
+class CSfxTable;
+class CPureServerWhitelist;
+
+inline constexpr int MAX_DEMOS = 32;
+inline constexpr int MAX_DEMONAME = 32;
+
+struct AddAngle
+{
+	float total;
+	float starttime;
+};
+
+class CQueuedEntityMessage
+{
+public:
+
+	bool operator==( const CQueuedEntityMessage &val ) const 
+	{ 
+		return this->m_msg.ent_index == val.m_msg.ent_index; 
+	}
+
+	ks::net::CSVCMsg_EntityMsg m_msg;
+};
+
+class CHLTVServer;
+extern ConVar tv_name;
+
+class CClientState :
+	public CClientFrameManager
 {
 	
 public:
 	enum class state_kind_t : unsigned char { game, hltv };
 
-	explicit CBaseClientState( state_kind_t kind );
-	~CBaseClientState();
+	explicit CClientState( state_kind_t kind = state_kind_t::game, CHLTVServer *pHltvServer = nullptr );
+	CClientState( const CClientState & ) = delete;
+	CClientState &operator=( const CClientState & ) = delete;
+	~CClientState();
 
-	state_kind_t m_state_kind;	// the class this object really is (see facade/baseclientstate.inl)
+	state_kind_t m_state_kind;	// the class this object really is 
 
 public:
 	bool ProcessConnectionlessPacket( struct netpacket_s *packet );
@@ -283,7 +311,7 @@ public:
  // IServerMessageHandlers
 	
 	bool NETMsg_TickBase( const ks::net::CNETMsg_Tick& msg );
-	static bool NETMsg_Tick_Delegate( CBaseClientState *pThis, const ks::net::CNETMsg_Tick& msg ) { return pThis->NETMsg_Tick( msg ); }
+	static bool NETMsg_Tick_Delegate( CClientState *pThis, const ks::net::CNETMsg_Tick& msg ) { return pThis->NETMsg_Tick( msg ); }
 	bool NETMsg_StringCmd( const ks::net::CNETMsg_StringCmd& msg );
 
 	bool NETMsg_StringCmdBase( const ks::net::CNETMsg_StringCmd& msg );
@@ -383,9 +411,9 @@ public:
 	void Clear( void );
 
 	void ClearBase( void );
-	void FullConnect( const ns_address &adr, int nEncryptionKey );
+	void FullConnect( const ns_address &adr );
 
-	void FullConnectBase( const ns_address &adr, int nEncryptionKey ); // a connection was established
+	void FullConnectBase( const ns_address &adr ); // a connection was established
 	void Connect( const char *pchPublicAddress, char const *pchPrivateAddress, const char* szJoinType ); // start a connection challenge
 	void ConnectSplitScreen( const char *pchPublicAddress, char const *pchPrivateAddress, int numPlayers, const char* szJoinType );
 	bool SetSignonState( int state, int count, const ks::net::CNETMsg_SignonState *msg );
@@ -543,30 +571,17 @@ public:
 	class CAsyncOperation_ReserveServer : public IMatchAsyncOperation
 	{
 	public:
-		explicit CAsyncOperation_ReserveServer( CBaseClientState *pParent ) : m_eState( AOS_RUNNING ), m_pParent( pParent ) 
+		explicit CAsyncOperation_ReserveServer( CClientState *pParent ) : IMatchAsyncOperation( KIND_RESERVE_SERVER ), m_pParent( pParent ) 
 		{
 			m_numGameSlotsForReservation = 0;
 		}
 
-		bool IsFinished() { return m_eState > AOS_ABORTING; }
-		AsyncOperationState_t GetState() { return m_eState; }
-		uint64 GetResult();
-		uint64 GetResultExtraInfo() { return m_numGameSlotsForReservation; }
-		void Abort() {}
-		void Release()
-		{
-			if ( m_pParent && m_pParent->m_pServerReservationOperation == this )
-			{
-				m_pParent->m_pServerReservationOperation = nullptr;
-				m_pParent->m_pServerReservationCallback = nullptr;
-			}
-			delete this;
-		}
+		uint64 GetResultImpl();
+		void ReleaseImpl();
 
 	public:
-		AsyncOperationState_t m_eState;
 		ns_address m_adr;
-		CBaseClientState *m_pParent;
+		CClientState *m_pParent;
 		uint32 m_numGameSlotsForReservation;
 	};
 	
@@ -585,7 +600,6 @@ public:
 	bool	m_bWaitingForPassword;
 
 	DeferredConnection_t			m_DeferredConnection;
-	std::map< int32, std::unique_ptr< byte[] > > m_mapGeneratedEncryptionKeys;
 
 	PackedEntity	*m_pEntityBaselines[2][MAX_EDICTS];	// storing entity baselines
 		
@@ -597,7 +611,7 @@ public:
 	char				m_szEncryptionKey[AUTH_KEYSIZE];
 	unsigned int		m_iEncryptionKeySize;
 
-	CNetworkStringTableContainer *m_StringTableContainer;
+	INetworkStringTableContainer *m_StringTableContainer;
 
 	std::map< int, SerializedEntityHandle_t > m_BaselineHandles;
 
@@ -612,36 +626,248 @@ public:
 	int m_nServerProtocolVersion;
 	int m_nServerInfoMsgProtocol;
 	bool m_bServerConnectionRedirect;
+
+
+// Game client state part (m_state_kind == game)
+public:
+	void	game_Init();
+	void	game_Destroy();
+	typedef struct CustomFile_s
+		{
+			CRC32_t			crc;	
+			unsigned int	reqID;	
+		}
+	CustomFile_t;
+	void ResetHltvReplayState();
+	bool game_ProcessConnectionlessPacket(struct netpacket_s *packet);
+	void game_Disconnect(bool bShowMainMenu);
+	void game_ConnectionStart( INetChannel *chan );
+	void game_ConnectionStop();
+	void game_FullConnect( const ns_address &adr );
+	bool game_SetSignonState( int state, int count, const ks::net::CNETMsg_SignonState *msg );
+	void game_PacketStart(int incoming_sequence, int outgoing_acknowledged);
+	void game_PacketEnd( void );
+	void game_FileReceived( const char *fileName, unsigned int transferID, bool isReplayDemoFile );
+	void game_FileRequested(const char *fileName, unsigned int transferID, bool isReplayDemoFile );
+	void game_FileDenied(const char *fileName, unsigned int transferID, bool isReplayDemoFile );
+	void game_ConnectionCrashed( const char * reason );
+	void game_ConnectionClosing( const char * reason );
+	const char *game_GetCDKeyHash( void );
+	void SetFriendsID( uint friendsID, const char *friendsName );
+	void game_SendClientInfo( void );
+	void SendLoadingProgress( int nProgress );
+	void SendServerCmdKeyValues( KeyValues *pKeyValues );
+	bool SendNetMsg( INetMessage &msg, bool bForceReliable = false, bool bVoice = false );
+	void game_InstallStringTableCallback( char const *tableName );
+	bool game_HookClientStringTable( char const *tableName );
+	bool InstallEngineStringTableCallback( char const *tableName );
+	void StartUpdatingResources();
+	void CheckUpdatingResources();
+	void CheckFileCRCsWithServer();
+	void FinishSignonState_New();
+	void ConsistencyCheck(bool bForce);
+	void game_RunFrame();
+	void game_ReadDeletions( CEntityReadInfo &u );
+	void game_ReadPacketEntities( CEntityReadInfo &u );
+	void SendQueuedEntityMessage( int iEntity );
+	void RemoveQueuedMessageForEntity( int iEntity );
+	void UpdateAreaBits_BackwardsCompatible();
+	unsigned char** GetAreaBits_BackwardCompatibility();
+	int GetHltvReplayDelay()const { return m_nHltvReplayDelay; }
+	float GetHltvReplayTimeScale()const;
+	void StopHltvReplay();
+	bool game_NETMsg_Tick( const ks::net::CNETMsg_Tick& msg );
+	bool game_NETMsg_StringCmd( const ks::net::CNETMsg_StringCmd& msg );
+	bool game_SVCMsg_ServerInfo( const ks::net::CSVCMsg_ServerInfo& msg );
+	bool game_SVCMsg_ClassInfo( const ks::net::CSVCMsg_ClassInfo& msg );
+	bool game_SVCMsg_SetPause( const ks::net::CSVCMsg_SetPause& msg );
+	bool game_SVCMsg_VoiceInit( const ks::net::CSVCMsg_VoiceInit& msg );
+	bool game_SVCMsg_VoiceData( const ks::net::CSVCMsg_VoiceData& msg );
+	bool game_SVCMsg_FixAngle( const ks::net::CSVCMsg_FixAngle& msg );
+	bool game_SVCMsg_Prefetch( const ks::net::CSVCMsg_Prefetch& msg );
+	bool game_SVCMsg_CrosshairAngle( const ks::net::CSVCMsg_CrosshairAngle& msg );
+	bool game_SVCMsg_BSPDecal( const ks::net::CSVCMsg_BSPDecal& msg );
+	bool game_SVCMsg_UserMessage( const ks::net::CSVCMsg_UserMessage& msg );
+	bool game_SVCMsg_PaintmapData( const ks::net::CSVCMsg_PaintmapData& msg );
+	bool game_SVCMsg_GameEvent( const ks::net::CSVCMsg_GameEvent& msg );
+	bool game_SVCMsg_TempEntities( const ks::net::CSVCMsg_TempEntities& msg );
+	bool game_SVCMsg_PacketEntities( const ks::net::CSVCMsg_PacketEntities &msg );
+	bool game_SVCMsg_Sounds( const ks::net::CSVCMsg_Sounds& msg );
+	bool game_SVCMsg_EntityMsg( const ks::net::CSVCMsg_EntityMsg& msg );
+	bool SVCMsg_HltvReplay( const ks::net::CSVCMsg_HltvReplay &msg );
+	CNetMessageBinder m_SVCMsgHltvReplay;
+	float		m_flLastServerTickTime;
+	bool		insimulation;
+	int			oldtickcount;
+	float		m_tickRemainder;
+	float		m_frameTime;
+	int			lastoutgoingcommand;
+	int			chokedcommands;
+	int			last_command_ack;
+	int			last_server_tick;
+	int			command_ack;
+	int			m_nSoundSequence;
+	int			m_nLastProgressPercent;
+	bool		ishltv;
+	CRC32_t		serverCRC;
+	CRC32_t		serverClientSideDllCRC;
+	unsigned char	m_chAreaBits[MAX_AREA_STATE_BYTES];
+	unsigned char	m_chAreaPortalBits[MAX_AREA_PORTAL_STATE_BYTES];
+	bool			m_bAreaBitsValid;
+	QAngle		viewangles;
+	std::vector< AddAngle >	addangle;
+	float		addangletotal;
+	float		prevaddangletotal;
+	int			cdtrack;
+	CustomFile_t	m_nCustomFiles[MAX_CUSTOM_FILES];
+	uint		m_nFriendsID;
+	char		m_FriendsName[MAX_PLAYER_NAME_LENGTH];
+	std::list< CEventInfo > events;
+	int			demonum;
+	char		demos[MAX_DEMOS][MAX_DEMONAME];
+	std::vector< CQueuedEntityMessage >	queuedmessage;
+	float				GetTime() const;
+	bool				IsPaused() const;
+	float				GetFrameTime( void ) const;
+	void				SetFrameTime( float dt ) { m_frameTime = dt; }
+	float				GetClientInterpAmount();
+	void				game_Clear( void );
+	void				DumpPrecacheStats(  const char * name );
+	model_t				*GetModel( int index );
+	void				SetModel( int tableIndex );
+	int					LookupModelIndex( char const *name );
+	char const			*GetGeneric( int index );
+	void				SetGeneric( int tableIndex );
+	int					LookupGenericIndex( char const *name );
+	CSfxTable			*GetSound( int index );
+	char const			*GetSoundName( int index );
+	void				SetSound( int tableIndex );
+	int					LookupSoundIndex( char const *name );
+	void				ClearSounds();
+	char const			*GetDecalName( int index );
+	void				SetDecal( int tableIndex );
+	void				CheckOwnCustomFiles();
+	void				CheckOthersCustomFile(CRC32_t crc);
+	void				AddCustomFile( int slot, const char *resourceFile);
+	INetworkStringTable *m_pModelPrecacheTable;
+	INetworkStringTable *m_pDynamicModelTable;
+	INetworkStringTable *m_pGenericPrecacheTable;
+	INetworkStringTable *m_pSoundPrecacheTable;
+	INetworkStringTable *m_pDecalPrecacheTable;
+	INetworkStringTable *m_pInstanceBaselineTable;
+	INetworkStringTable *m_pLightStyleTable;
+	INetworkStringTable *m_pUserInfoTable;
+	INetworkStringTable *m_pServerStartupTable;
+	INetworkStringTable *m_pDownloadableFileTable;
+	CPrecacheItem		model_precache[ MAX_MODELS ];
+	CPrecacheItem		generic_precache[ MAX_GENERIC ];
+	CPrecacheItem		sound_precache[ MAX_SOUNDS ];
+	CPrecacheItem		decal_precache[ MAX_BASE_DECALS ];
+	WaitForResourcesHandle_t m_hWaitForResourcesHandle;
+	bool m_bUpdateResources;
+	bool m_bShownResourceUpdateProgress;
+	bool m_bDownloadResources;
+	bool m_bCheckCRCsWithServer;
+	float m_flLastCRCBatchTime;
+	int m_modelIndexLoaded;
+	int m_lastModelPercent;
+	CPureServerWhitelist *m_pPureServerWhitelist;
+	int m_nHltvReplayDelay;
+	int m_nHltvReplayStopAt;
+	int m_nHltvReplayStartAt;
+	int m_nHltvReplaySlowdownBeginAt;
+	int m_nHltvReplaySlowdownEndAt;
+	float m_flHltvReplaySlowdownRate;
+	byte		*m_pAreaBits;
+	bool		m_bMarkedCRCsUnverified;
+
+// HLTV relay client state part (m_state_kind == hltv)
+public:
+	void	hltv_Init( CHLTVServer *pHltvServer );
+	friend class CHLTVServer;
+	const char *hltv_GetCDKeyHash() { return "HLTVHLTVHLTVHLTVHLTVHLTVHLTVHLTV"; }
+	bool hltv_SetSignonState( int state, int count, const ks::net::CNETMsg_SignonState *msg );
+	void hltv_SendClientInfo( void );
+	void hltv_PacketEnd( void );
+	void hltv_Clear( void );
+	void hltv_RunFrame( void );
+	void hltv_InstallStringTableCallback( char const *tableName );
+	bool hltv_HookClientStringTable( char const *tableName );
+	const char *hltv_GetClientName() { return tv_name.GetString(); }
+	void hltv_ConnectionCrashed( const char * reason );
+	void hltv_ConnectionClosing( const char * reason );
+	void hltv_Disconnect( bool bShowMainMenu = true );
+	int hltv_GetConnectionRetryNumber() const;
+	void ReadEnterPVS( CEntityReadInfo &u );
+	void ReadLeavePVS( CEntityReadInfo &u );
+	void ReadDeltaEnt( CEntityReadInfo &u );
+	void ReadPreserveEnt( CEntityReadInfo &u );
+	void hltv_ReadDeletions( CEntityReadInfo &u );
+	void hltv_ReadPacketEntities( CEntityReadInfo &u );
+	void CopyNewEntity( CEntityReadInfo &u,	int iClass,	int iSerialNum );
+	bool hltv_IsClientStateTv() const { return true; }
+	bool hltv_NETMsg_StringCmd( const ks::net::CNETMsg_StringCmd& msg );
+	bool hltv_NETMsg_SetConVar( const ks::net::CNETMsg_SetConVar& msg );
+	bool hltv_NETMsg_PlayerAvatarData( const ks::net::CNETMsg_PlayerAvatarData& msg );
+	bool hltv_SVCMsg_ServerInfo( const ks::net::CSVCMsg_ServerInfo& msg );
+	bool hltv_SVCMsg_ClassInfo( const ks::net::CSVCMsg_ClassInfo& msg );
+	bool hltv_SVCMsg_SetView( const ks::net::CSVCMsg_SetView& msg );
+	bool hltv_SVCMsg_VoiceInit( const ks::net::CSVCMsg_VoiceInit& msg );
+	bool hltv_SVCMsg_VoiceData( const ks::net::CSVCMsg_VoiceData& msg );
+	bool hltv_SVCMsg_FixAngle( const ks::net::CSVCMsg_FixAngle& msg );
+	bool hltv_SVCMsg_Prefetch( const ks::net::CSVCMsg_Prefetch& msg );
+	bool hltv_SVCMsg_CrosshairAngle( const ks::net::CSVCMsg_CrosshairAngle& msg );
+	bool hltv_SVCMsg_BSPDecal( const ks::net::CSVCMsg_BSPDecal& msg );
+	bool hltv_SVCMsg_Menu( const ks::net::CSVCMsg_Menu& msg );
+	bool hltv_SVCMsg_UserMessage( const ks::net::CSVCMsg_UserMessage& msg );
+	bool hltv_SVCMsg_PaintmapData( const ks::net::CSVCMsg_PaintmapData& msg );
+	bool hltv_SVCMsg_GameEvent( const ks::net::CSVCMsg_GameEvent& msg );
+	bool hltv_SVCMsg_GameEventList( const ks::net::CSVCMsg_GameEventList &msg );
+	bool hltv_SVCMsg_TempEntities( const ks::net::CSVCMsg_TempEntities &msg );
+	bool hltv_SVCMsg_PacketEntities( const ks::net::CSVCMsg_PacketEntities &msg );
+	bool hltv_SVCMsg_Sounds( const ks::net::CSVCMsg_Sounds& msg );
+	bool hltv_SVCMsg_EntityMsg( const ks::net::CSVCMsg_EntityMsg& msg);
+	bool hltv_SVCMsg_EncryptedData( const ks::net::CSVCMsg_EncryptedData& msg );
+	void SendPacket();
+	void UpdateStats();
+	void SetLocalInfoConvarsForUpstreamConnection( ks::net::CMsg_CVars &cvars, bool bMaxSlots = false );
+	CClientFrame	*m_pNewClientFrame;
+	CClientFrame	*m_pCurrentClientFrame;
+	bool			m_bSaveMemory;
+	float			m_fNextSendUpdateTime;
+	CHLTVServer		*m_pHLTV;
+	int				eventid_hltv_status;
+	int				eventid_hltv_title;
 };
 
 
-inline CClockDriftMgr& CBaseClientState::GetClockDriftMgr()
+inline CClockDriftMgr& CClientState::GetClockDriftMgr()
 {
 	return m_ClockDriftMgr;
 }
 
 
-inline void CBaseClientState::SetClientTickCount( int tick )
+inline void CClientState::SetClientTickCount( int tick )
 {
 	m_ClockDriftMgr.m_nClientTick = tick;
 }
 
-inline int CBaseClientState::GetClientTickCount() const
+inline int CClientState::GetClientTickCount() const
 {
 	return m_ClockDriftMgr.m_nClientTick;
 }
 
-inline int CBaseClientState::GetServerTickCount() const
+inline int CClientState::GetServerTickCount() const
 {
 	return m_ClockDriftMgr.m_nServerTick;
 }
 
-inline void CBaseClientState::SetServerTickCount( int tick )
+inline void CClientState::SetServerTickCount( int tick )
 {
 	m_ClockDriftMgr.m_nServerTick = tick;
 }
 
-inline void CBaseClientState::SetClientAndServerTickCount( int tick )
+inline void CClientState::SetClientAndServerTickCount( int tick )
 {
 	m_ClockDriftMgr.m_nServerTick = m_ClockDriftMgr.m_nClientTick = tick;
 }

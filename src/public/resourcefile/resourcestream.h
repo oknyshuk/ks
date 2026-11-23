@@ -22,7 +22,6 @@ import ks.core.wchartypes;
 import ks.math.polyhedron;
 import ks.math.ssemath;
 import ks.platform;
-import ks.simd;
 import ks.tier1.strtools;
 
 class CResourceStream;
@@ -477,8 +476,10 @@ class CResourceStream
 {
 public:
 	// Constructor, destructor
-	CResourceStream( );
-	virtual ~CResourceStream( ) {} // make sure to implement proper cleanup in derived classes
+	// The set of streams is closed (ResourceStreamKinds in resourcestream.cpp): Commit dispatches
+	// on the kind (no vtable). Derived classes are always destroyed through their own type.
+	explicit CResourceStream( std::uint16_t kind );
+	~CResourceStream( ) {} // make sure to implement proper cleanup in derived classes
 
 	// Methods used to allocate space in the stream
 	// just use Allocate<uint8>(100) to simply allocate 100 bytes of crap
@@ -534,13 +535,17 @@ protected:
 			Commit( nNewCommit ); // Commit is only called when necessary, as it may be expensive
 		}
 	}
-	// the only logic entry the derived class needs to reimplement, besides constructor+destructor pair. 
+	// the only logic entry the derived class needs to implement (Commit_Impl), besides constructor+destructor pair. 
 	// depending on how expensive it is to call this function, it may commit (allocate) large chunks of extra memory, that's totally ok
-	virtual void Commit( uint nNewCommit ) = 0;
+	void Commit( uint nNewCommit );
+public:
+	void Commit_Impl( uint nNewCommit ) = delete;
+protected:
 
 	template <typename T> friend class CUnlockedResource;
 
 protected:
+	std::uint16_t m_kind;
 	uint8 *m_pData;       // the reserved virtual address space address; or just the start of allocated block of memory if virtual memory is not being used
 	
 	uint m_nCommitted; // how much memory was already committed (or allocated, in case no virtual memory is being used)
@@ -556,10 +561,10 @@ class CResourceStreamVM: public CResourceStream
 public:
 	// Constructor, destructor
 	CResourceStreamVM( uint nReserveSize = 16 * 1024 * 1024 );
-	virtual ~CResourceStreamVM( ) override;
+	~CResourceStreamVM( );
 	void CloneStream( CResourceStreamVM& copyFromStream );
+	void Commit_Impl( uint nNewCommit );
 protected:
-	virtual void Commit( uint nNewCommit ) override;
 	void ReserveVirtualMemory( uint nAddressSize );
 	void ReleaseVirtualMemory( );
 	enum
@@ -581,10 +586,10 @@ private:
 public:
 	CResourceStreamFixed( uint nPreallocateDataSize );// NOTE: the preallocated data is Zeroed in this constructor
 	CResourceStreamFixed( void *pPreallocatedData, uint nPreallocatedDataSize ); // NOTE: the preallocated data is Zeroed in this constructor
-	virtual ~CResourceStreamFixed() override;
+	~CResourceStreamFixed();
 
 	int GetSlack(); // remaining bytes
-	virtual void Commit( uint nNewCommit );
+	void Commit_Impl( uint nNewCommit );
 };
 
 class CResourceStreamGrowable: public CResourceStream
@@ -593,7 +598,7 @@ public:
 	CResourceStreamGrowable( uint nReserveDataSize );
 	~CResourceStreamGrowable( );
 
-	virtual void Commit( uint nNewCommit );
+	void Commit_Impl( uint nNewCommit );
 	uint8 *Detach( )
 	{
 		uint8 *pData = m_pData;

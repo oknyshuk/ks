@@ -8,7 +8,6 @@ import ks.core.wchartypes;
 import ks.math.compressed_vector;
 import ks.math.vector;
 import ks.platform;
-import ks.simd;
 
 struct mnode_t;
 struct mleaf_t;
@@ -32,4 +31,3 @@ extern int			DecalListCreate( decallist_t *pList );
 
 extern int		r_visframecount;
 
-#include "modelloader.h"

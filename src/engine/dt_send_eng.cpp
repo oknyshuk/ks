@@ -9,7 +9,6 @@ import ks.core.tslist;
 import ks.core.types;
 import ks.core.vprof;
 import ks.platform;
-import ks.simd;
 import ks.tier1.bitbuf;
 import ks.tier1.checksum_crc;
 import ks.tier1.strtools;
@@ -867,7 +866,7 @@ SerializedEntityHandle_t SendTable_BuildDeltaProperties( edict_t *pEdict, int nO
 	bCanReuseOldData = false;
 
 	// Setup all the info we'll be walking the tree with.
-	CServerDatatableStack info( pTable->m_pPrecalc, (unsigned char*)pEdict->GetUnknown(), nObjectID );
+	CServerDatatableStack info( pTable->m_pPrecalc, (unsigned char*)pEdict->GetNetworkable()->GetDataTableBasePtr(), nObjectID );
 	info.m_Recipients = pRecipients;	// optional buffer to store the bits for which clients get what data.
 	info.Init( false, false );
 

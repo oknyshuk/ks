@@ -7,7 +7,6 @@ export module ks.math.vplane;
 import std;
 import ks.core.numeric;
 import ks.platform;
-import ks.simd;
 export import ks.math.vector;
 
 export extern "C++" {

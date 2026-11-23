@@ -3,7 +3,6 @@
 // Copyright (c) 1996-2005 Valve Corporation
 
 import ks.platform;
-import ks.simd;
 
 
 //-----------------------------------------------------------------------------
@@ -12,27 +11,29 @@ import ks.simd;
 class IRegistry
 {
 public:
-	// We have to have a virtual destructor since otherwise the derived class destructors
-	// will not be called.
-	virtual ~IRegistry() {}
+	IRegistry();
 
 	// Init/shutdown
-	virtual bool			Init( const char *platformName ) = 0;
-	virtual void			Shutdown( void ) = 0;
+	bool			Init( const char *platformName );
+	bool			DirectInit( const char *subDirectoryUnderValve );
+	void			Shutdown( void );
 
 	// Read/write integers
-	virtual int				ReadInt( const char *key, int defaultValue = 0 ) = 0;
-	virtual void			WriteInt( const char *key, int value ) = 0;
+	int				ReadInt( const char *key, int defaultValue = 0 );
+	void			WriteInt( const char *key, int value );
 
 	// Read/write strings
-	virtual const char		*ReadString( const char *key, const char *defaultValue = 0 ) = 0;
-	virtual void			WriteString( const char *key, const char *value ) = 0;
+	const char		*ReadString( const char *key, const char *defaultValue = 0 );
+	void			WriteString( const char *key, const char *value );
 
 	// Read/write helper methods
-	virtual int				ReadInt( const char *pKeyBase, const char *pKey, int defaultValue = 0 ) = 0;
-	virtual void			WriteInt( const char *pKeyBase, const char *key, int value ) = 0;
-	virtual const char		*ReadString( const char *pKeyBase, const char *key, const char *defaultValue ) = 0;
-	virtual void			WriteString( const char *pKeyBase, const char *key, const char *value ) = 0;
+	int				ReadInt( const char *pKeyBase, const char *pKey, int defaultValue = 0 );
+	void			WriteInt( const char *pKeyBase, const char *key, int value );
+	const char		*ReadString( const char *pKeyBase, const char *key, const char *defaultValue );
+	void			WriteString( const char *pKeyBase, const char *key, const char *value );
+
+private:
+	bool			m_bValid;
 };
 
 extern IRegistry *registry;

@@ -3,11 +3,11 @@
 // Copyright (c) 2026 oknyshuk
 
 import std;
+import std.compat;
 import ks.core.dbg;
 import ks.core.platform;
 import ks.core.stacktools;
 import ks.platform;
-import ks.simd;
 import ks.tier1.interfaces;
 import ks.tier1.strtools;
 #include "isys.h"
@@ -38,34 +38,8 @@ extern CTextConsoleUnix console;
 //-----------------------------------------------------------------------------
 // Purpose: Implements OS Specific layer ( loosely )
 //-----------------------------------------------------------------------------
-class CSys : public ISys
-{
-public:
-	virtual		~CSys();
-
-	virtual bool LoadModules( CDedicatedAppSystemGroup *pAppSystemGroup );
-
-	void		Sleep( int msec );
-	bool		GetExecutableName( char *out );
-	void		ErrorMessage( int level, const char *msg );
-
-	void		WriteStatusText( char *szText );
-	void		UpdateStatus( int force );
-
-	long		LoadLibrary( const char *lib );
-	void		FreeLibrary( long library );
-	void		*GetProcAddress( long library, const char *name );
-
-	bool		CreateConsoleWindow( void );
-	void		DestroyConsoleWindow( void );
-
-	void		ConsoleOutput ( char *string );
-	char		*ConsoleInput (void);
-	void		Printf(const char *fmt, ...);
-};
-
 static CSys g_Sys;
-ISys *sys = &g_Sys;
+CSys *sys = &g_Sys;
 
 //-----------------------------------------------------------------------------
 // Purpose: 
@@ -247,14 +221,9 @@ void CSys::DestroyConsoleWindow( void )
 GameInit
 ================
 */
-bool CSys::LoadModules( CDedicatedAppSystemGroup *pAppSystemGroup )
+bool CSys::LoadModules()
 {
-	
-	engine = (IDedicatedServerAPI *)pAppSystemGroup->FindSystem( VENGINE_HLDS_API_VERSION );
-															// obsolete i think SetCVarIF( (ICvar*)pAppSystemGroup->FindSystem( VENGINE_CVAR_INTERFACE_VERSION ) );
-
-	IMaterialSystem* pMaterialSystem = (IMaterialSystem*)pAppSystemGroup->FindSystem( MATERIAL_SYSTEM_INTERFACE_VERSION );
-	pMaterialSystem->SetShaderAPI( "shaderapiempty.so" );
+	g_pMaterialSystem->SetShaderAPI( "shaderapiempty.so" );
 
 
 	return true;

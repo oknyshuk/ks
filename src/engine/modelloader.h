@@ -8,6 +8,12 @@ class IFileList;
 
 
 #include "engine/ivmodelinfo.h"
+#include "gl_model_private.h"
+#include "filesystem.h"
+import ks.tier1.filename_table;
+import ks.tier1.memstack;
+import ks.tier1.fixed_pool;
+import std;
 import ks.core.basetypes;
 import ks.core.platform;
 import ks.core.types;
@@ -19,6 +25,10 @@ import ks.core.wchartypes;
 class IModelLoader
 {
 public:
+	IModelLoader() = default;
+	IModelLoader( const IModelLoader& ) = delete;
+	IModelLoader& operator=( const IModelLoader& ) = delete;
+
 	enum REFERENCETYPE
 	{
 		// The name is allocated, but nothing else is in memory or being referenced
@@ -159,6 +169,164 @@ public:
 	bool		IsModelInWeaponCache( const model_t *pModel );
 	void		EvictAllWeaponsFromModelCache( bool bLoadingComplete );
 	bool		IsViewWeaponModelResident( const model_t *pModel );
+
+	// Engine-internal (modelloader.cpp: the map loader's free functions and CMDLCacheNotify use these)
+	void			DumpVCollideStats();
+
+	// Returns the map model, otherwise NULL, no load or create
+	model_t			*FindModelNoCreate( const char *pModelName );
+
+	// Finds the model, builds a model entry if not present
+	model_t			*FindModel( const char *name );
+
+	modtype_t		GetTypeFromName( const char *pModelName );
+
+	void			UnloadModel( model_t *pModel );
+
+	void			DebugPrintDynamicModels();
+	void			DebugCombinerInfo( );
+
+	byte			*GetLightstyles( model_t *pModel );
+	void			AllocateLightstyles( model_t *pModel, byte *pStyles, int nStyleCount );
+
+	void			DumpWeaponModelCache( bool bViewModelsOnly );
+	bool			ProcessWeaponModelCacheOperations();
+
+	// TODO, flag these and allow for UnloadUnreferencedModels to check for allocation type
+	//  so we don't have to flush all of the studio models when we free the hunk
+	enum
+	{
+		FALLOC_USESHUNKALLOC = (1<<31),
+		FALLOC_USESCACHEALLOC = (1<<30),
+	};
+
+	// Set reference flags and load model if it's not present already
+	model_t		*LoadModel( model_t	*model, REFERENCETYPE *referencetype );
+	// Unload models ( won't unload referenced models if checkreferences is true )
+	void		UnloadAllModels( bool checkreference );
+	void		SetupSubModels( model_t	*model, std::vector< mmodel_t > &list );
+
+	// World/map
+	void		Map_LoadModel( model_t *mod );
+	void		Map_LoadModelGuts( model_t *mod );
+	void		Map_UnloadModel( model_t *mod );
+	void		Map_UnloadCubemapSamples( model_t *mod );
+	void		Map_UnloadSimpleWorldModel( model_t *mod );
+
+	// World loading helper
+	void		SetWorldModel( model_t *mod );
+	void		ClearWorldModel( void );
+	bool		IsWorldModelSet( void );
+	int			GetNumWorldSubmodels( void );
+
+	// Sprites
+	void		Sprite_LoadModel( model_t *mod );
+	void		Sprite_UnloadModel( model_t *mod );
+
+	// Studio models
+	void		Studio_LoadModel( model_t *mod, bool bTouchAllData );
+	void		Studio_UnloadModel( model_t *mod );
+
+	// Byteswap
+	int			UpdateOrCreate( const char *pSourceName, char *pTargetName, int maxLen, bool bForce );
+
+	// Dynamic model state
+	void		InternalUpdateDynamicModels( bool bForceFlushUnreferenced );
+
+	// Dynamic model support:
+	class CDynamicModelInfo
+	{
+	public:
+		enum 
+		{ 
+			QUEUED			= 0x01, 
+			LOADING			= 0x02, 
+			LOCKED			= 0x04, 
+			SERVERLOADING	= 0x08, 
+			READY			= 0x10, 
+			INVALIDFLAG		= 0x20,
+			COMBINED		= 0x40,
+		}; // flags
+		int16 m_iRefCount = 0;
+		int16 m_iClientRefCount = 0; // also doublecounted in m_iRefCount
+		uint32 m_nLoadFlags : 8 = INVALIDFLAG;
+		uint32 m_uLastTouchedMS_Div256 : 24 = 0;
+		std::vector< IModelLoadCallback * > m_Callbacks;
+	};
+
+	// Dynamic load queue
+	void		QueueDynamicModelLoad( CDynamicModelInfo *dyn, model_t *mod );
+	bool		CancelDynamicModelLoad( CDynamicModelInfo *dyn, model_t *mod );
+	void		UpdateDynamicModelLoadQueue();
+	void		FinishDynamicModelLoadIfReady( CDynamicModelInfo *dyn, model_t *mod );
+
+	struct ViewWeaponEntry_t
+	{
+		explicit ViewWeaponEntry_t( bool bIsViewModel ) : m_bViewModel( bIsViewModel ) {}
+
+		std::vector< std::string >	m_Materials;
+		unsigned int				m_nAgeTime = 0;
+		bool						m_bStudioHWDataResident = false;
+		bool						m_bViewModel;
+
+		FSAsyncControl_t			m_hAsyncVTXControl = nullptr;
+		FSAsyncControl_t			m_hAsyncVVDControl = nullptr;
+	};
+
+	typedef std::map< model_t *, std::unique_ptr< ViewWeaponEntry_t > > WeaponModelCache_t;
+	void		EvictWeaponModel( WeaponModelCache_t::iterator nCacheIndex, bool bForce );
+	void		RestoreWeaponModel( WeaponModelCache_t::iterator nCacheIndex );
+
+	enum 
+	{
+		MAX_KNOWN_MODELS = 1024,
+	};
+
+	struct ModelEntry_t
+	{
+		model_t *modelpointer;
+	};
+
+	std::map< FileNameHandle_t, ModelEntry_t >	m_Models;
+
+	ks::fixed_pool		m_ModelPool{ sizeof( model_t ), MAX_KNOWN_MODELS, ks::fixed_pool::grow::fast, "IModelLoader::m_ModelPool", alignof( model_t ) };
+
+	std::vector< model_t >	m_InlineModels;
+
+	model_t				*m_pWorldModel;
+
+	worldbrushdata_t	m_worldBrushData;
+
+	// local base name of current loading model
+	// generally used for debugging spew where only the name is desired, not the disk path
+	char				m_szBaseName[64];
+
+	bool				m_bMapRenderInfoLoaded;
+	bool				m_bMapHasHDRLighting;
+
+	std::unordered_map< model_t *, CDynamicModelInfo > m_DynamicModels;
+	std::unordered_map< IModelLoadCallback *, int > m_RegisteredDynamicCallbacks;
+
+	// Dynamic model load queue
+	std::vector< model_t* > m_DynamicModelLoadQueue;
+	bool m_bDynamicLoadQueueHeadActive;
+
+	std::vector< byte >	m_LightStyleList;
+
+	CMemoryStack		m_WorldLightingDataStack;
+
+	bool										m_bAllowWeaponModelCache;
+	bool										m_bAllowWeaponVertexEviction;
+	bool										m_bAllowWorldWeaponEviction;
+	WeaponModelCache_t							m_WeaponModelCache;
+	int											m_nNumWeaponsPartialResident;
+
+	struct compatibility_path_t
+	{
+		std::string mPath;
+		std::string mPathId;
+	};
+	std::vector< compatibility_path_t >	m_vecSzCompatibilityPaths;
 };
 
 extern IModelLoader *modelloader;

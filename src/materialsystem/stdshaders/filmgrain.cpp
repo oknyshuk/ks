@@ -7,6 +7,7 @@
 #include "filmgrain_ps20.inc"
 
 #include "../materialsystem_global.h"
+#include "shader_classes.h"
 
 BEGIN_VS_SHADER_FLAGS( FilmGrain, "Help for FilmGrain", SHADER_NOT_EDITABLE )
 	

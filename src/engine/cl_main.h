@@ -4,7 +4,6 @@
 
 import std;
 import ks.platform;
-import ks.simd;
 import ks.tier1.convar;
 import ks.tier1.icvar;
 #include "networkstringtable.h"
@@ -33,14 +32,10 @@ extern int g_nNumActiveELights;
 extern CFastPointLeafNum g_DLightLeafAccessors[MAX_DLIGHTS];
 extern CFastPointLeafNum g_ELightLeafAccessors[MAX_ELIGHTS];
 
-class CBaseClientState;
+class CClientState;
 class CEntityReadInfo;
 class CPureServerWhitelist;
 struct SoundInfo_t;
-
-inline constexpr auto DEFAULT_JPEG_QUALITY = 50;
-
-void CL_TakeJpeg( const char *name = nullptr, int quality = DEFAULT_JPEG_QUALITY );
 
 struct MovieInfo_t
 {
@@ -48,7 +43,6 @@ struct MovieInfo_t
 	{
 		FMOVIE_TGA	= ( 1 << 0 ),
 		FMOVIE_WAV	= ( 1 << 2 ),
-		FMOVIE_JPG = ( 1<< 4 )
 	};
 
 	MovieInfo_t()
@@ -56,7 +50,6 @@ struct MovieInfo_t
 		moviename[ 0 ] = 0;
 		movieframe = 0;
 		type = FMOVIE_TGA | FMOVIE_WAV;
-		jpeg_quality = DEFAULT_JPEG_QUALITY;
 	}
 
 	void Reset()
@@ -64,7 +57,6 @@ struct MovieInfo_t
 		moviename[ 0 ] = 0;
 		movieframe = 0;
 		type = FMOVIE_TGA | FMOVIE_WAV;
-		jpeg_quality = DEFAULT_JPEG_QUALITY;
 	}
 
 	bool	IsRecording() const
@@ -82,17 +74,11 @@ struct MovieInfo_t
 		return ( type & FMOVIE_TGA ) ? true : false;
 	}
 
-	bool    DoJpg() const
-	{
-		return ( type & FMOVIE_JPG ) ? true : false;
-	}
-
 
 	char	moviename[ 256 ];
 	int		movieframe;
 
 	int		type;
-	int		jpeg_quality;
 };
 
 extern MovieInfo_t cl_movieinfo;
@@ -102,7 +88,7 @@ extern MovieInfo_t cl_movieinfo;
 // cl_main.cpp
 //
 
-void CL_StartMovie( const char *filename, int flags, int nWidth, int nHeight, float flFrameRate, int jpeg_quality );
+void CL_StartMovie( const char *filename, int flags, int nWidth, int nHeight, float flFrameRate );
 bool CL_IsRecordingMovie();
 void CL_EndMovie();
 
@@ -119,6 +105,7 @@ void CL_Shutdown( void );
 void CL_FireEvents( void );
 void CL_NextDemo (void);
 void CL_TakeScreenshot(const char *name);
+void CL_TakeRemoteScreenshot();
 
 const struct CPrecacheUserData* CL_GetPrecacheUserData( INetworkStringTable *table, int index );
 

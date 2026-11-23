@@ -2,24 +2,25 @@
 // Copyright (c) 1996-2005 Valve Corporation
 
 module;
-#include <time.h>
 #include "declare_class.h"
 #include "edict.h"
 #include "iachievementmgr.h"
 #include "igameevents.h"
 #include "matchmaking/imatchframework.h"
-#include "../baseachievement.h"
 #include "client_class.h"
 #include "../predictable_entity.h"
 #include "../reflect_recvtable.h"
 module ks.client;
 
+
+import :entity_kinds;
 import std;
+import ks.tier1.closed_set;
+import std.compat;
 import ks.core.platform;
 import ks.game.cstrike15.cs_achievement_constants;
 import ks.game.cstrike15.cs_achievementdefs;
 import ks.platform;
-import ks.simd;
 import ks.tier1.convar;
 import ks.tier1.iconvar;
 import ks.tier1.createinterface;
@@ -28,21 +29,38 @@ import ks.tier1.keyvalues;
 import ks.tier1.reflect_wirevar;
 import ks.tier1.registry;
 import ks.tier1.strtools;
-import :particlemgr;
-import :props;
-import :baseanimatedtextureproxy;
-import :iinput;
-import :sharedvar;
-import :util;
-import :cstrike15.cs_player;
+import :animating;
+import :brush;
+import :clientmode;
+import :combat_character;
+import :core_types;
+import :cstrike15.gamerules;
+import :cstrike15.hud;
+import :cstrike15.player;
+import :cstrike15.stats;
+import :cstrike15.weapons;
+import :effects;
+import :entity;
+import :entity_core;
+import :entity_handle;
+import :entity_list;
+import :env_lighting;
+import :flex;
+import :game_system;
+import :gamerules;
+import :hud_core;
+import :particles;
+import :player;
+import :reflect_fields;
+import :render;
+import :shared_defs;
+import :vscript_glue;
+import :weapon_info;
 import :cstrike15.cs_team;
 import :precache;
 import :achievements_and_stats_interface;
-import :baseentity;
 import :cstrike15.cs_player_shared;
-import :cstrike15.cs_shareddefs;
 import ks.game.gamemovement;
-import :noopanimcontroller;
 import ks.core.color;
 import ks.math.compressed_vector;
 import ks.math.mathlib;
@@ -66,24 +84,20 @@ ConVar achievements_easymode( side_registry(), "achievement_easymode", "0", FCVA
 // global achievement mgr for CS
 CAchievementMgr g_AchievementMgrCS;		
 
-CAchievementMgrDelegateIAchievementMgr g_IAchievementMgrImpl( &g_AchievementMgrCS );
 CAchievementMgr * CAchievementMgr::GetInstance()
 {
 	return &g_AchievementMgrCS;
 }
-IAchievementMgr * CAchievementMgr::GetInstanceInterface()
-{
-	return &g_IAchievementMgrImpl;
-}
 
 CCSBaseAchievement::CCSBaseAchievement()
 {
+	m_kind = Kind::CSBase;
 }
 
 //-----------------------------------------------------------------------------
 // Purpose: Determines the timestamp when the achievement is awarded
 //-----------------------------------------------------------------------------
-void CCSBaseAchievement::OnAchieved()
+void CCSBaseAchievement::OnAchieved_Impl()
 {
 }
 
@@ -133,13 +147,13 @@ void CCSBaseAchievement::ApplySettings( /* const */ KeyValues* pNodeIn )
 /**
 * Meta Achievement base class methods
 */
-void CAchievement_Meta::Init()
+void CAchievement_Meta::Init_Impl()
 {
 	SetFlags( ACH_SAVE_GLOBAL );
 	SetGoal( 1 );
 }
 
-void CAchievement_Meta::OnAchievementAwarded()
+void CAchievement_Meta::OnAchievementAwarded_Impl()
 {
 	if ( IsAchieved() )
 		return;
@@ -148,7 +162,7 @@ void CAchievement_Meta::OnAchievementAwarded()
 
 	for ( int nRequirement : m_requirements )
 	{
-		IAchievement* pAchievement = (IAchievement*)m_pAchievementMgr->GetAchievementByID(nRequirement, m_nUserSlot);
+		CBaseAchievement* pAchievement = m_pAchievementMgr->GetAchievementByID(nRequirement, m_nUserSlot);
 		contract_assert( pAchievement );
 
 		if ( pAchievement->IsAchieved() )
@@ -163,7 +177,7 @@ void CAchievement_Meta::OnAchievementAwarded()
 	}
 }
 
-void CAchievement_StatGoal::OnPlayerStatsUpdate( int nUserSlot )
+void CAchievement_StatGoal::OnPlayerStatsUpdate_Impl( int nUserSlot )
 {
 	// when stats are updated by server, use most recent stat value
 	const StatsCollection_t& roundStats = g_CSClientGameStats.GetLifetimeStats( nUserSlot );
@@ -197,259 +211,311 @@ void CAchievement_Meta::AddRequirement( int nAchievementId )
 	m_requirements.push_back( nAchievementId );
 }
 
-#define DECLARE_ACHIEVEMENT_STATGOAL( achievementID, achievementName, iPointValue, iStatId, iGoal ) \
-	static CBaseAchievement *Create_##achievementID( void )			\
-{																		\
-	CAchievement_StatGoal *pAchievement = new CAchievement_StatGoal();	\
-	pAchievement->SetAchievementID( achievementID );					\
-	pAchievement->SetName( achievementName );							\
-	pAchievement->SetPointValue( iPointValue );							\
-	pAchievement->SetHideUntilAchieved( false );						\
-	pAchievement->SetStatId(iStatId);									\
-	pAchievement->SetGoal( iGoal );										\
-	return pAchievement;												\
-};																		\
-static CBaseAchievementHelper g_##achievementID##_Helper( Create_##achievementID );			
+// The kind of an achievement class in AchievementKinds (defined at the end of the file, after the classes).
+template < class T >
+std::uint16_t AchievementKind();
 
-DECLARE_ACHIEVEMENT_STATGOAL(CSEnemyKillsLow,		    "KILL_ENEMY_LOW",			10,	CSSTAT_KILLS,					25); //25
-DECLARE_ACHIEVEMENT_STATGOAL(CSEnemyKillsMed,		    "KILL_ENEMY_MED",			10,	CSSTAT_KILLS,					500); //500
-DECLARE_ACHIEVEMENT_STATGOAL(CSEnemyKillsHigh,		    "KILL_ENEMY_HIGH",			10,	CSSTAT_KILLS,					10000); //10000
+// Makes an achievement of class T with its kind, ID, name and points.
+template < class T >
+T *NewAchievement( int iAchievementID, const char *pszName, int iPointValue, bool bHidden = false )
+{
+	T *pAchievement = new T();
+	pAchievement->m_achievementKind = AchievementKind< T >();
+	pAchievement->SetAchievementID( iAchievementID );
+	pAchievement->SetName( pszName );
+	pAchievement->SetPointValue( iPointValue );
+	pAchievement->SetHideUntilAchieved( bHidden );
+	return pAchievement;
+}
 
-DECLARE_ACHIEVEMENT_STATGOAL(CSWinRoundsLow,			"WIN_ROUNDS_LOW",			10,	CSSTAT_ROUNDS_WON,				10); //10
-DECLARE_ACHIEVEMENT_STATGOAL(CSWinRoundsMed,            "WIN_ROUNDS_MED",			10,	CSSTAT_ROUNDS_WON,				200); //200
-DECLARE_ACHIEVEMENT_STATGOAL(CSWinRoundsHigh,		    "WIN_ROUNDS_HIGH",			10,	CSSTAT_ROUNDS_WON,				5000); //5000
+// Registers one achievement per row of a table: Create< Table, I >::Make makes the achievement of row I.
+template < const auto &Table, template < const auto &, std::size_t > class Create >
+auto RegisterAchievements()
+{
+	return [] < std::size_t... I > ( std::index_sequence< I... > )
+	{
+		return std::array< CBaseAchievementHelper, sizeof...( I ) >{ CBaseAchievementHelper( &Create< Table, I >::Make )... };
+	}( std::make_index_sequence< std::size( Table ) >{} );
+}
 
-DECLARE_ACHIEVEMENT_STATGOAL(CSGGWinRoundsLow,			"WIN_GUN_GAME_ROUNDS_LOW",	10,	CSSTAT_GUN_GAME_MATCHES_WON,				1); 
-DECLARE_ACHIEVEMENT_STATGOAL(CSGGWinRoundsMed,          "WIN_GUN_GAME_ROUNDS_MED",			10,	CSSTAT_GUN_GAME_MATCHES_WON,				25); 
-DECLARE_ACHIEVEMENT_STATGOAL(CSGGWinRoundsHigh,		    "WIN_GUN_GAME_ROUNDS_HIGH",		10,	CSSTAT_GUN_GAME_MATCHES_WON,				100); 
-DECLARE_ACHIEVEMENT_STATGOAL(CSGGWinRoundsExtreme,	    "WIN_GUN_GAME_ROUNDS_EXTREME",		10,	CSSTAT_GUN_GAME_MATCHES_WON,				500); 
-DECLARE_ACHIEVEMENT_STATGOAL(CSGGWinRoundsUltimate,	    "WIN_GUN_GAME_ROUNDS_ULTIMATE",	10,	CSSTAT_GUN_GAME_MATCHES_WON,			1000); 
+// A stat goal achievement: awarded when a stat reaches the goal.
+struct StatGoalDef
+{
+	int iAchievementID;
+	const char *pszName;
+	int iPointValue;
+	CSStatType_t iStatId;
+	int iGoal;
+};
 
-DECLARE_ACHIEVEMENT_STATGOAL(CSGGRoundsLow,				"GUN_GAME_ROUNDS_LOW",		10,	CSSTAT_GUN_GAME_MATCHES_PLAYED,			100); 
-DECLARE_ACHIEVEMENT_STATGOAL(CSGGRoundsMed,				"GUN_GAME_ROUNDS_MED",		10,	CSSTAT_GUN_GAME_MATCHES_PLAYED,			500); 
-DECLARE_ACHIEVEMENT_STATGOAL(CSGGRoundsHigh,			"GUN_GAME_ROUNDS_HIGH",		10,	CSSTAT_GUN_GAME_MATCHES_PLAYED,			5000); 
+template < const auto &Table, std::size_t I >
+struct CreateStatGoal
+{
+	static CBaseAchievement *Make()
+	{
+		const StatGoalDef &def = Table[I];
+		CAchievement_StatGoal *pAchievement = NewAchievement< CAchievement_StatGoal >( def.iAchievementID, def.pszName, def.iPointValue );
+		pAchievement->SetStatId( def.iStatId );
+		pAchievement->SetGoal( def.iGoal );
+		return pAchievement;
+	}
+};
+
+
+static constexpr StatGoalDef kStatGoals[] = {
+	{ CSEnemyKillsLow,		    "KILL_ENEMY_LOW",			10,	CSSTAT_KILLS,					25 }, //25
+	{ CSEnemyKillsMed,		    "KILL_ENEMY_MED",			10,	CSSTAT_KILLS,					500 }, //500
+	{ CSEnemyKillsHigh,		    "KILL_ENEMY_HIGH",			10,	CSSTAT_KILLS,					10000 }, //10000
+
+	{ CSWinRoundsLow,			"WIN_ROUNDS_LOW",			10,	CSSTAT_ROUNDS_WON,				10 }, //10
+	{ CSWinRoundsMed,            "WIN_ROUNDS_MED",			10,	CSSTAT_ROUNDS_WON,				200 }, //200
+	{ CSWinRoundsHigh,		    "WIN_ROUNDS_HIGH",			10,	CSSTAT_ROUNDS_WON,				5000 }, //5000
+
+	{ CSGGWinRoundsLow,			"WIN_GUN_GAME_ROUNDS_LOW",	10,	CSSTAT_GUN_GAME_MATCHES_WON,				1 },
+	{ CSGGWinRoundsMed,          "WIN_GUN_GAME_ROUNDS_MED",			10,	CSSTAT_GUN_GAME_MATCHES_WON,				25 },
+	{ CSGGWinRoundsHigh,		    "WIN_GUN_GAME_ROUNDS_HIGH",		10,	CSSTAT_GUN_GAME_MATCHES_WON,				100 },
+	{ CSGGWinRoundsExtreme,	    "WIN_GUN_GAME_ROUNDS_EXTREME",		10,	CSSTAT_GUN_GAME_MATCHES_WON,				500 },
+	{ CSGGWinRoundsUltimate,	    "WIN_GUN_GAME_ROUNDS_ULTIMATE",	10,	CSSTAT_GUN_GAME_MATCHES_WON,			1000 },
+
+	{ CSGGRoundsLow,				"GUN_GAME_ROUNDS_LOW",		10,	CSSTAT_GUN_GAME_MATCHES_PLAYED,			100 },
+	{ CSGGRoundsMed,				"GUN_GAME_ROUNDS_MED",		10,	CSSTAT_GUN_GAME_MATCHES_PLAYED,			500 },
+	{ CSGGRoundsHigh,			"GUN_GAME_ROUNDS_HIGH",		10,	CSSTAT_GUN_GAME_MATCHES_PLAYED,			5000 },
 	
-DECLARE_ACHIEVEMENT_STATGOAL(CSWinPistolRoundsLow,	    "WIN_PISTOLROUNDS_LOW",		10,	CSSTAT_PISTOLROUNDS_WON,		5); //5
-DECLARE_ACHIEVEMENT_STATGOAL(CSWinPistolRoundsMed,	    "WIN_PISTOLROUNDS_MED",		10,	CSSTAT_PISTOLROUNDS_WON,		25); //25
-DECLARE_ACHIEVEMENT_STATGOAL(CSWinPistolRoundsHigh,	    "WIN_PISTOLROUNDS_HIGH",	10,	CSSTAT_PISTOLROUNDS_WON,		250); //250
+	{ CSWinPistolRoundsLow,	    "WIN_PISTOLROUNDS_LOW",		10,	CSSTAT_PISTOLROUNDS_WON,		5 }, //5
+	{ CSWinPistolRoundsMed,	    "WIN_PISTOLROUNDS_MED",		10,	CSSTAT_PISTOLROUNDS_WON,		25 }, //25
+	{ CSWinPistolRoundsHigh,	    "WIN_PISTOLROUNDS_HIGH",	10,	CSSTAT_PISTOLROUNDS_WON,		250 }, //250
 
-DECLARE_ACHIEVEMENT_STATGOAL(CSMoneyEarnedLow,		    "EARN_MONEY_LOW",			10,	CSSTAT_MONEY_EARNED,			50000);    //125000
-DECLARE_ACHIEVEMENT_STATGOAL(CSMoneyEarnedMed,		    "EARN_MONEY_MED",			10,	CSSTAT_MONEY_EARNED,			2500000);   //2500000
-DECLARE_ACHIEVEMENT_STATGOAL(CSMoneyEarnedHigh,		    "EARN_MONEY_HIGH",			10,	CSSTAT_MONEY_EARNED,			50000000);  //50000000
+	{ CSMoneyEarnedLow,		    "EARN_MONEY_LOW",			10,	CSSTAT_MONEY_EARNED,			50000 }, //125000
+	{ CSMoneyEarnedMed,		    "EARN_MONEY_MED",			10,	CSSTAT_MONEY_EARNED,			2500000 }, //2500000
+	{ CSMoneyEarnedHigh,		    "EARN_MONEY_HIGH",			10,	CSSTAT_MONEY_EARNED,			50000000 }, //50000000
 
-DECLARE_ACHIEVEMENT_STATGOAL(CSGiveDamageLow,		    "GIVE_DAMAGE_LOW",			10,	CSSTAT_DAMAGE,					2500); //2500
-DECLARE_ACHIEVEMENT_STATGOAL(CSGiveDamageMed,		    "GIVE_DAMAGE_MED",			10,	CSSTAT_DAMAGE,					50000); //50000
-DECLARE_ACHIEVEMENT_STATGOAL(CSGiveDamageHigh,		    "GIVE_DAMAGE_HIGH",			10,	CSSTAT_DAMAGE,					1000000); //1000000
+	{ CSGiveDamageLow,		    "GIVE_DAMAGE_LOW",			10,	CSSTAT_DAMAGE,					2500 }, //2500
+	{ CSGiveDamageMed,		    "GIVE_DAMAGE_MED",			10,	CSSTAT_DAMAGE,					50000 }, //50000
+	{ CSGiveDamageHigh,		    "GIVE_DAMAGE_HIGH",			10,	CSSTAT_DAMAGE,					1000000 }, //1000000
 
-DECLARE_ACHIEVEMENT_STATGOAL(CSEnemyKillsDeagle,		"KILL_ENEMY_DEAGLE",		5,	CSSTAT_KILLS_DEAGLE,			200); //200
-//DECLARE_ACHIEVEMENT_STATGOAL(CSEnemyKillsUSP,		    "KILL_ENEMY_USP",			5,	CSSTAT_KILLS_USP,				200); //200
-DECLARE_ACHIEVEMENT_STATGOAL(CSEnemyKillsGlock,		    "KILL_ENEMY_GLOCK",			5,	CSSTAT_KILLS_GLOCK,				100); //200
-DECLARE_ACHIEVEMENT_STATGOAL(CSEnemyKillsHKP2000,	    "KILL_ENEMY_HKP2000",		5,	CSSTAT_KILLS_HKP2000,			100); 
-//DECLARE_ACHIEVEMENT_STATGOAL(CSEnemyKillsP228,		    "KILL_ENEMY_P228",			5,	CSSTAT_KILLS_P228,				200); //200
-DECLARE_ACHIEVEMENT_STATGOAL(CSEnemyKillsElite,		    "KILL_ENEMY_ELITE",			5,	CSSTAT_KILLS_ELITE,				25); //100
-DECLARE_ACHIEVEMENT_STATGOAL(CSEnemyKillsFiveSeven,	    "KILL_ENEMY_FIVESEVEN",		5,	CSSTAT_KILLS_FIVESEVEN,			25); //100
-DECLARE_ACHIEVEMENT_STATGOAL(CSEnemyKillsP250,		    "KILL_ENEMY_P250",			5,	CSSTAT_KILLS_P250,				25); 
+	{ CSEnemyKillsDeagle,		"KILL_ENEMY_DEAGLE",		5,	CSSTAT_KILLS_DEAGLE,			200 }, //200
+//	{ CSEnemyKillsUSP,		    "KILL_ENEMY_USP",			5,	CSSTAT_KILLS_USP,				200 }, //200
+	{ CSEnemyKillsGlock,		    "KILL_ENEMY_GLOCK",			5,	CSSTAT_KILLS_GLOCK,				100 }, //200
+	{ CSEnemyKillsHKP2000,	    "KILL_ENEMY_HKP2000",		5,	CSSTAT_KILLS_HKP2000,			100 },
+//	{ CSEnemyKillsP228,		    "KILL_ENEMY_P228",			5,	CSSTAT_KILLS_P228,				200 }, //200
+	{ CSEnemyKillsElite,		    "KILL_ENEMY_ELITE",			5,	CSSTAT_KILLS_ELITE,				25 }, //100
+	{ CSEnemyKillsFiveSeven,	    "KILL_ENEMY_FIVESEVEN",		5,	CSSTAT_KILLS_FIVESEVEN,			25 }, //100
+	{ CSEnemyKillsP250,		    "KILL_ENEMY_P250",			5,	CSSTAT_KILLS_P250,				25 },
 
-DECLARE_ACHIEVEMENT_STATGOAL(CSEnemyKillsTaser,			"KILL_ENEMY_TASER",			5,	CSSTAT_KILLS_TASER,				10); //100
+	{ CSEnemyKillsTaser,			"KILL_ENEMY_TASER",			5,	CSSTAT_KILLS_TASER,				10 }, //100
 
-DECLARE_ACHIEVEMENT_STATGOAL(CSEnemyKillsAWP,		    "KILL_ENEMY_AWP",			5,	CSSTAT_KILLS_AWP,				500); //1000
-DECLARE_ACHIEVEMENT_STATGOAL(CSEnemyKillsAK47,		    "KILL_ENEMY_AK47",			5,	CSSTAT_KILLS_AK47,				1000); //1000
-DECLARE_ACHIEVEMENT_STATGOAL(CSEnemyKillsM4A1,		    "KILL_ENEMY_M4A1",			5,	CSSTAT_KILLS_M4A1,				1000); //1000
-DECLARE_ACHIEVEMENT_STATGOAL(CSEnemyKillsAUG,		    "KILL_ENEMY_AUG",			5,	CSSTAT_KILLS_AUG,				250); //500
-//DECLARE_ACHIEVEMENT_STATGOAL(CSEnemyKillsSG552,		    "KILL_ENEMY_SG552",         5,	CSSTAT_KILLS_SG552,				500); //500
-//DECLARE_ACHIEVEMENT_STATGOAL(CSEnemyKillsSG550,		    "KILL_ENEMY_SG550",			5,	CSSTAT_KILLS_SG550,				500); //500
-//DECLARE_ACHIEVEMENT_STATGOAL(CSEnemyKillsGALIL,		    "KILL_ENEMY_GALIL",			5,	CSSTAT_KILLS_GALIL,				500); 
-DECLARE_ACHIEVEMENT_STATGOAL(CSEnemyKillsGALILAR,		"KILL_ENEMY_GALILAR",		5,	CSSTAT_KILLS_GALILAR,			250); 
-DECLARE_ACHIEVEMENT_STATGOAL(CSEnemyKillsFAMAS,		    "KILL_ENEMY_FAMAS",			5,	CSSTAT_KILLS_FAMAS,				100); //500
-//DECLARE_ACHIEVEMENT_STATGOAL(CSEnemyKillsScout,		    "KILL_ENEMY_SCOUT",			5,	CSSTAT_KILLS_SCOUT,				1000); //1000
-DECLARE_ACHIEVEMENT_STATGOAL(CSEnemyKillsG3SG1,		    "KILL_ENEMY_G3SG1",			5,	CSSTAT_KILLS_G3SG1,				100); //500
-//DECLARE_ACHIEVEMENT_STATGOAL(CSEnemyKillsSCAR17,	    "KILL_ENEMY_SCAR17",		5,	CSSTAT_KILLS_SCAR17,			1000); 
-DECLARE_ACHIEVEMENT_STATGOAL(CSEnemyKillsSCAR20,	    "KILL_ENEMY_SCAR20",		5,	CSSTAT_KILLS_SCAR20,			100); 
-DECLARE_ACHIEVEMENT_STATGOAL(CSEnemyKillsSG556,		    "KILL_ENEMY_SG556",			5,	CSSTAT_KILLS_SG556,				100); 
-DECLARE_ACHIEVEMENT_STATGOAL(CSEnemyKillsSSG08,		    "KILL_ENEMY_SSG08",			5,	CSSTAT_KILLS_SSG08,				100); 
+	{ CSEnemyKillsAWP,		    "KILL_ENEMY_AWP",			5,	CSSTAT_KILLS_AWP,				500 }, //1000
+	{ CSEnemyKillsAK47,		    "KILL_ENEMY_AK47",			5,	CSSTAT_KILLS_AK47,				1000 }, //1000
+	{ CSEnemyKillsM4A1,		    "KILL_ENEMY_M4A1",			5,	CSSTAT_KILLS_M4A1,				1000 }, //1000
+	{ CSEnemyKillsAUG,		    "KILL_ENEMY_AUG",			5,	CSSTAT_KILLS_AUG,				250 }, //500
+//	{ CSEnemyKillsSG552,		    "KILL_ENEMY_SG552",         5,	CSSTAT_KILLS_SG552,				500 }, //500
+//	{ CSEnemyKillsSG550,		    "KILL_ENEMY_SG550",			5,	CSSTAT_KILLS_SG550,				500 }, //500
+//	{ CSEnemyKillsGALIL,		    "KILL_ENEMY_GALIL",			5,	CSSTAT_KILLS_GALIL,				500 },
+	{ CSEnemyKillsGALILAR,		"KILL_ENEMY_GALILAR",		5,	CSSTAT_KILLS_GALILAR,			250 },
+	{ CSEnemyKillsFAMAS,		    "KILL_ENEMY_FAMAS",			5,	CSSTAT_KILLS_FAMAS,				100 }, //500
+//	{ CSEnemyKillsScout,		    "KILL_ENEMY_SCOUT",			5,	CSSTAT_KILLS_SCOUT,				1000 }, //1000
+	{ CSEnemyKillsG3SG1,		    "KILL_ENEMY_G3SG1",			5,	CSSTAT_KILLS_G3SG1,				100 }, //500
+//	{ CSEnemyKillsSCAR17,	    "KILL_ENEMY_SCAR17",		5,	CSSTAT_KILLS_SCAR17,			1000 },
+	{ CSEnemyKillsSCAR20,	    "KILL_ENEMY_SCAR20",		5,	CSSTAT_KILLS_SCAR20,			100 },
+	{ CSEnemyKillsSG556,		    "KILL_ENEMY_SG556",			5,	CSSTAT_KILLS_SG556,				100 },
+	{ CSEnemyKillsSSG08,		    "KILL_ENEMY_SSG08",			5,	CSSTAT_KILLS_SSG08,				100 },
 
-DECLARE_ACHIEVEMENT_STATGOAL(CSEnemyKillsP90,		    "KILL_ENEMY_P90",			5,	CSSTAT_KILLS_P90,				500); //1000
-DECLARE_ACHIEVEMENT_STATGOAL(CSEnemyKillsTec9,			"KILL_ENEMY_TEC9",			5,	CSSTAT_KILLS_TEC9,				100); //100
-DECLARE_ACHIEVEMENT_STATGOAL(CSEnemyKillsBizon,			"KILL_ENEMY_BIZON",			5,	CSSTAT_KILLS_BIZON,				250); 
-//DECLARE_ACHIEVEMENT_STATGOAL(CSEnemyKillsMP5NAVY,	    "KILL_ENEMY_MP5NAVY",		5,	CSSTAT_KILLS_MP5NAVY,			1000); //1000
-//DECLARE_ACHIEVEMENT_STATGOAL(CSEnemyKillsTMP,		    "KILL_ENEMY_TMP",			5,	CSSTAT_KILLS_TMP,				500); //500
-DECLARE_ACHIEVEMENT_STATGOAL(CSEnemyKillsMAC10,		    "KILL_ENEMY_MAC10",			5,	CSSTAT_KILLS_MAC10,				100); //500
-DECLARE_ACHIEVEMENT_STATGOAL(CSEnemyKillsUMP45,		    "KILL_ENEMY_UMP45",			5,	CSSTAT_KILLS_UMP45,				250); //1000
-DECLARE_ACHIEVEMENT_STATGOAL(CSEnemyKillsMP7,		    "KILL_ENEMY_MP7",			5,	CSSTAT_KILLS_MP7,				250);
-DECLARE_ACHIEVEMENT_STATGOAL(CSEnemyKillsMP9,		    "KILL_ENEMY_MP9",			5,	CSSTAT_KILLS_MP9,				100); 
+	{ CSEnemyKillsP90,		    "KILL_ENEMY_P90",			5,	CSSTAT_KILLS_P90,				500 }, //1000
+	{ CSEnemyKillsTec9,			"KILL_ENEMY_TEC9",			5,	CSSTAT_KILLS_TEC9,				100 }, //100
+	{ CSEnemyKillsBizon,			"KILL_ENEMY_BIZON",			5,	CSSTAT_KILLS_BIZON,				250 },
+//	{ CSEnemyKillsMP5NAVY,	    "KILL_ENEMY_MP5NAVY",		5,	CSSTAT_KILLS_MP5NAVY,			1000 }, //1000
+//	{ CSEnemyKillsTMP,		    "KILL_ENEMY_TMP",			5,	CSSTAT_KILLS_TMP,				500 }, //500
+	{ CSEnemyKillsMAC10,		    "KILL_ENEMY_MAC10",			5,	CSSTAT_KILLS_MAC10,				100 }, //500
+	{ CSEnemyKillsUMP45,		    "KILL_ENEMY_UMP45",			5,	CSSTAT_KILLS_UMP45,				250 }, //1000
+	{ CSEnemyKillsMP7,		    "KILL_ENEMY_MP7",			5,	CSSTAT_KILLS_MP7,				250 },
+	{ CSEnemyKillsMP9,		    "KILL_ENEMY_MP9",			5,	CSSTAT_KILLS_MP9,				100 },
 
-//DECLARE_ACHIEVEMENT_STATGOAL(CSEnemyKillsM3,			"KILL_ENEMY_M3",			5,	CSSTAT_KILLS_M3,				200); //200
-DECLARE_ACHIEVEMENT_STATGOAL(CSEnemyKillsXM1014,		"KILL_ENEMY_XM1014",		5,	CSSTAT_KILLS_XM1014,			200); //200
-DECLARE_ACHIEVEMENT_STATGOAL(CSEnemyKillsMag7,			"KILL_ENEMY_MAG7",			5,	CSSTAT_KILLS_MAG7,				50); 
-DECLARE_ACHIEVEMENT_STATGOAL(CSEnemyKillsSawedoff,		"KILL_ENEMY_SAWEDOFF",		5,	CSSTAT_KILLS_SAWEDOFF,			50);
-DECLARE_ACHIEVEMENT_STATGOAL(CSEnemyKillsNova,			"KILL_ENEMY_NOVA",			5,	CSSTAT_KILLS_NOVA,				100);
+//	{ CSEnemyKillsM3,			"KILL_ENEMY_M3",			5,	CSSTAT_KILLS_M3,				200 }, //200
+	{ CSEnemyKillsXM1014,		"KILL_ENEMY_XM1014",		5,	CSSTAT_KILLS_XM1014,			200 }, //200
+	{ CSEnemyKillsMag7,			"KILL_ENEMY_MAG7",			5,	CSSTAT_KILLS_MAG7,				50 },
+	{ CSEnemyKillsSawedoff,		"KILL_ENEMY_SAWEDOFF",		5,	CSSTAT_KILLS_SAWEDOFF,			50 },
+	{ CSEnemyKillsNova,			"KILL_ENEMY_NOVA",			5,	CSSTAT_KILLS_NOVA,				100 },
 
-DECLARE_ACHIEVEMENT_STATGOAL(CSEnemyKillsM249,		    "KILL_ENEMY_M249",			5,	CSSTAT_KILLS_M249,				100); //500
-DECLARE_ACHIEVEMENT_STATGOAL(CSEnemyKillsNegev,		    "KILL_ENEMY_NEGEV",			5,	CSSTAT_KILLS_NEGEV,				100); 
-DECLARE_ACHIEVEMENT_STATGOAL(CSEnemyKillsKnife,		    "KILL_ENEMY_KNIFE",			5,	CSSTAT_KILLS_KNIFE,				100); //100
-DECLARE_ACHIEVEMENT_STATGOAL(CSEnemyKillsHEGrenade,	    "KILL_ENEMY_HEGRENADE",		5,	CSSTAT_KILLS_HEGRENADE,			100); //500
-DECLARE_ACHIEVEMENT_STATGOAL(CSEnemyKillsMolotov,	    "KILL_ENEMY_MOLOTOV",		5,	CSSTAT_KILLS_MOLOTOV,			100);
+	{ CSEnemyKillsM249,		    "KILL_ENEMY_M249",			5,	CSSTAT_KILLS_M249,				100 }, //500
+	{ CSEnemyKillsNegev,		    "KILL_ENEMY_NEGEV",			5,	CSSTAT_KILLS_NEGEV,				100 },
+	{ CSEnemyKillsKnife,		    "KILL_ENEMY_KNIFE",			5,	CSSTAT_KILLS_KNIFE,				100 }, //100
+	{ CSEnemyKillsHEGrenade,	    "KILL_ENEMY_HEGRENADE",		5,	CSSTAT_KILLS_HEGRENADE,			100 }, //500
+	{ CSEnemyKillsMolotov,	    "KILL_ENEMY_MOLOTOV",		5,	CSSTAT_KILLS_MOLOTOV,			100 },
 
-DECLARE_ACHIEVEMENT_STATGOAL(CSHeadshots,				"HEADSHOTS",				5,	CSSTAT_KILLS_HEADSHOT,			250); //250
-DECLARE_ACHIEVEMENT_STATGOAL(CSKillsEnemyWeapon,		"KILLS_ENEMY_WEAPON",		5,	CSSTAT_KILLS_ENEMY_WEAPON,		100); //100
+	{ CSHeadshots,				"HEADSHOTS",				5,	CSSTAT_KILLS_HEADSHOT,			250 }, //250
+	{ CSKillsEnemyWeapon,		"KILLS_ENEMY_WEAPON",		5,	CSSTAT_KILLS_ENEMY_WEAPON,		100 }, //100
 
-DECLARE_ACHIEVEMENT_STATGOAL(CSKillEnemyBlinded,		"KILL_ENEMY_BLINDED",		5,	CSSTAT_KILLS_ENEMY_BLINDED,		25); //25
+	{ CSKillEnemyBlinded,		"KILL_ENEMY_BLINDED",		5,	CSSTAT_KILLS_ENEMY_BLINDED,		25 }, //25
 
-DECLARE_ACHIEVEMENT_STATGOAL(CSDefuseBombsLow,          "BOMB_DEFUSE_LOW",			5,	CSSTAT_NUM_BOMBS_DEFUSED,		100); //100
-DECLARE_ACHIEVEMENT_STATGOAL(CSPlantBombsLow,		    "BOMB_PLANT_LOW",			5,	CSSTAT_NUM_BOMBS_PLANTED,		100); //100
+	{ CSDefuseBombsLow,          "BOMB_DEFUSE_LOW",			5,	CSSTAT_NUM_BOMBS_DEFUSED,		100 }, //100
+	{ CSPlantBombsLow,		    "BOMB_PLANT_LOW",			5,	CSSTAT_NUM_BOMBS_PLANTED,		100 }, //100
 
-DECLARE_ACHIEVEMENT_STATGOAL(CSDefuseBombsTRLow,        "TR_BOMB_DEFUSE_LOW",		5,	CSSTAT_TR_NUM_BOMBS_DEFUSED,	5); 
-DECLARE_ACHIEVEMENT_STATGOAL(CSPlantBombsTRLow,		    "TR_BOMB_PLANT_LOW",		5,	CSSTAT_TR_NUM_BOMBS_PLANTED,	5); 
+	{ CSDefuseBombsTRLow,        "TR_BOMB_DEFUSE_LOW",		5,	CSSTAT_TR_NUM_BOMBS_DEFUSED,	5 },
+	{ CSPlantBombsTRLow,		    "TR_BOMB_PLANT_LOW",		5,	CSSTAT_TR_NUM_BOMBS_PLANTED,	5 },
 
-DECLARE_ACHIEVEMENT_STATGOAL(CSRescueHostagesLow,	    "RESCUE_HOSTAGES_LOW",		5,	CSSTAT_NUM_HOSTAGES_RESCUED,	100); //100
-DECLARE_ACHIEVEMENT_STATGOAL(CSRescueHostagesMid,	    "RESCUE_HOSTAGES_MED",		5,	CSSTAT_NUM_HOSTAGES_RESCUED,	500); //500
+	{ CSRescueHostagesLow,	    "RESCUE_HOSTAGES_LOW",		5,	CSSTAT_NUM_HOSTAGES_RESCUED,	100 }, //100
+	{ CSRescueHostagesMid,	    "RESCUE_HOSTAGES_MED",		5,	CSSTAT_NUM_HOSTAGES_RESCUED,	500 }, //500
 
-DECLARE_ACHIEVEMENT_STATGOAL(CSWinKnifeFightsLow,       "WIN_KNIFE_FIGHTS_LOW",		5,  CSSTAT_KILLS_KNIFE_FIGHT,       1); //1
-DECLARE_ACHIEVEMENT_STATGOAL(CSWinKnifeFightsHigh,      "WIN_KNIFE_FIGHTS_HIGH",	5,  CSSTAT_KILLS_KNIFE_FIGHT,       100); //100
+	{ CSWinKnifeFightsLow,       "WIN_KNIFE_FIGHTS_LOW",		5,  CSSTAT_KILLS_KNIFE_FIGHT,       1 }, //1
+	{ CSWinKnifeFightsHigh,      "WIN_KNIFE_FIGHTS_HIGH",	5,  CSSTAT_KILLS_KNIFE_FIGHT,       100 }, //100
 
-//DECLARE_ACHIEVEMENT_STATGOAL(CSDecalSprays,             "DECAL_SPRAYS",				5,	CSSTAT_DECAL_SPRAYS,            100); //100
+//	{ CSDecalSprays,             "DECAL_SPRAYS",				5,	CSSTAT_DECAL_SPRAYS,            100 }, //100
 
-DECLARE_ACHIEVEMENT_STATGOAL(CSKillSnipers,             "KILL_SNIPERS",				5,	CSSTAT_KILLS_AGAINST_ZOOMED_SNIPER, 100); //100
+	{ CSKillSnipers,             "KILL_SNIPERS",				5,	CSSTAT_KILLS_AGAINST_ZOOMED_SNIPER, 100 }, //100
 
-//DECLARE_ACHIEVEMENT_STATGOAL(CSWinMapCS_ASSAULT,        "WIN_MAP_CS_ASSAULT",       5,  CSSTAT_MAP_WINS_CS_ASSAULT,     100); //100
-DECLARE_ACHIEVEMENT_STATGOAL(CSWinMapCS_ITALY,          "WIN_MAP_CS_ITALY",         5,  CSSTAT_MAP_WINS_CS_ITALY,       100); //100
-DECLARE_ACHIEVEMENT_STATGOAL(CSWinMapCS_OFFICE,         "WIN_MAP_CS_OFFICE",        5,  CSSTAT_MAP_WINS_CS_OFFICE,      100); //100
-DECLARE_ACHIEVEMENT_STATGOAL(CSWinMapDE_AZTEC,          "WIN_MAP_DE_AZTEC",         5,  CSSTAT_MAP_WINS_DE_AZTEC,       100); //100
-//DECLARE_ACHIEVEMENT_STATGOAL(CSWinMapDE_CBBLE,          "WIN_MAP_DE_CBBLE",         5,  CSSTAT_MAP_WINS_DE_CBBLE,       100); //100
-DECLARE_ACHIEVEMENT_STATGOAL(CSWinMapDE_DUST2,          "WIN_MAP_DE_DUST2",         5,  CSSTAT_MAP_WINS_DE_DUST2,       100); //100
-DECLARE_ACHIEVEMENT_STATGOAL(CSWinMapDE_DUST,           "WIN_MAP_DE_DUST",          5,  CSSTAT_MAP_WINS_DE_DUST,        100); //100
-DECLARE_ACHIEVEMENT_STATGOAL(CSWinMapDE_INFERNO,        "WIN_MAP_DE_INFERNO",       5,  CSSTAT_MAP_WINS_DE_INFERNO,     100); //100
-DECLARE_ACHIEVEMENT_STATGOAL(CSWinMapDE_NUKE,           "WIN_MAP_DE_NUKE",          5,  CSSTAT_MAP_WINS_DE_NUKE,        100); //100
-//DECLARE_ACHIEVEMENT_STATGOAL(CSWinMapDE_PIRANESI,       "WIN_MAP_DE_PIRANESI",      5,  CSSTAT_MAP_WINS_DE_PIRANESI,    100); //100
-//DECLARE_ACHIEVEMENT_STATGOAL(CSWinMapDE_PRODIGY,        "WIN_MAP_DE_PRODIGY",       5,  CSSTAT_MAP_WINS_DE_PRODIGY,     100); //100
-DECLARE_ACHIEVEMENT_STATGOAL(CSWinMapDE_TRAIN,			"WIN_MAP_DE_TRAIN",			5,  CSSTAT_MAP_WINS_DE_TRAIN,		100); //100
+//	{ CSWinMapCS_ASSAULT,        "WIN_MAP_CS_ASSAULT",       5,  CSSTAT_MAP_WINS_CS_ASSAULT,     100 }, //100
+	{ CSWinMapCS_ITALY,          "WIN_MAP_CS_ITALY",         5,  CSSTAT_MAP_WINS_CS_ITALY,       100 }, //100
+	{ CSWinMapCS_OFFICE,         "WIN_MAP_CS_OFFICE",        5,  CSSTAT_MAP_WINS_CS_OFFICE,      100 }, //100
+	{ CSWinMapDE_AZTEC,          "WIN_MAP_DE_AZTEC",         5,  CSSTAT_MAP_WINS_DE_AZTEC,       100 }, //100
+//	{ CSWinMapDE_CBBLE,          "WIN_MAP_DE_CBBLE",         5,  CSSTAT_MAP_WINS_DE_CBBLE,       100 }, //100
+	{ CSWinMapDE_DUST2,          "WIN_MAP_DE_DUST2",         5,  CSSTAT_MAP_WINS_DE_DUST2,       100 }, //100
+	{ CSWinMapDE_DUST,           "WIN_MAP_DE_DUST",          5,  CSSTAT_MAP_WINS_DE_DUST,        100 }, //100
+	{ CSWinMapDE_INFERNO,        "WIN_MAP_DE_INFERNO",       5,  CSSTAT_MAP_WINS_DE_INFERNO,     100 }, //100
+	{ CSWinMapDE_NUKE,           "WIN_MAP_DE_NUKE",          5,  CSSTAT_MAP_WINS_DE_NUKE,        100 }, //100
+//	{ CSWinMapDE_PIRANESI,       "WIN_MAP_DE_PIRANESI",      5,  CSSTAT_MAP_WINS_DE_PIRANESI,    100 }, //100
+//	{ CSWinMapDE_PRODIGY,        "WIN_MAP_DE_PRODIGY",       5,  CSSTAT_MAP_WINS_DE_PRODIGY,     100 }, //100
+	{ CSWinMapDE_TRAIN,			"WIN_MAP_DE_TRAIN",			5,  CSSTAT_MAP_WINS_DE_TRAIN,		100 }, //100
 
 // anticipating medals for these.  Just uncomment and add strings to cstrike15_english to enable
-//DECLARE_ACHIEVEMENT_STATGOAL(CSWinMapDE_VERTIGO,        "WIN_MAP_DE_VERTIGO",       5,  CSSTAT_MAP_WINS_DE_VERTIGO,       100); //100
-//DECLARE_ACHIEVEMENT_STATGOAL(CSWinMapDE_BALKAN,         "WIN_MAP_DE_BALKAN",        5,  CSSTAT_MAP_WINS_DE_BALKAN,       100); //100
-//DECLARE_ACHIEVEMENT_STATGOAL(CSWinMapAR_MONASTERY,	  "WIN_MAP_AR_MONASTERY",     5,  CSSTAT_MAP_WINS_AR_MONASTERY,    5); //100
+//	{ CSWinMapDE_VERTIGO,        "WIN_MAP_DE_VERTIGO",       5,  CSSTAT_MAP_WINS_DE_VERTIGO,       100 }, //100
+//	{ CSWinMapDE_BALKAN,         "WIN_MAP_DE_BALKAN",        5,  CSSTAT_MAP_WINS_DE_BALKAN,       100 }, //100
+//	{ CSWinMapAR_MONASTERY,	  "WIN_MAP_AR_MONASTERY",     5,  CSSTAT_MAP_WINS_AR_MONASTERY,    5 }, //100
 
 // gungame maps
-//DECLARE_ACHIEVEMENT_STATGOAL(CSWinMatchDE_EMBASSY,       "WIN_MAP_DE_EMBASSY",      5,  CSSTAT_MAP_MATCHES_WON_EMBASSY,    5); //100
-//DECLARE_ACHIEVEMENT_STATGOAL(CSWinMatchDE_DEPOT,          "WIN_MAP_DE_DEPOT",         5,  CSSTAT_MAP_MATCHES_WON_DEPOT,       5); //100
-DECLARE_ACHIEVEMENT_STATGOAL(CSWinMatchDE_BANK,			"WIN_MAP_DE_BANK",			5,  CSSTAT_MAP_MATCHES_WON_BANK,        5); //100
-DECLARE_ACHIEVEMENT_STATGOAL(CSWinMatchAR_SHOOTS,		"WIN_MAP_AR_SHOOTS",		5,  CSSTAT_MAP_MATCHES_WON_SHOOTS,        5); //100
+//	{ CSWinMatchDE_EMBASSY,       "WIN_MAP_DE_EMBASSY",      5,  CSSTAT_MAP_MATCHES_WON_EMBASSY,    5 }, //100
+//	{ CSWinMatchDE_DEPOT,          "WIN_MAP_DE_DEPOT",         5,  CSSTAT_MAP_MATCHES_WON_DEPOT,       5 }, //100
+	{ CSWinMatchDE_BANK,			"WIN_MAP_DE_BANK",			5,  CSSTAT_MAP_MATCHES_WON_BANK,        5 }, //100
+	{ CSWinMatchAR_SHOOTS,		"WIN_MAP_AR_SHOOTS",		5,  CSSTAT_MAP_MATCHES_WON_SHOOTS,        5 }, //100
 
-DECLARE_ACHIEVEMENT_STATGOAL(CSWinMatchDE_STMARC,         "WIN_MAP_DE_STMARC",        5,  CSSTAT_MAP_MATCHES_WON_STMARC,      5); //100
-DECLARE_ACHIEVEMENT_STATGOAL(CSWinMatchDE_SUGARCANE,	"WIN_MAP_DE_SUGARCANE",		5,  CSSTAT_MAP_MATCHES_WON_SUGARCANE,     5); //100
-DECLARE_ACHIEVEMENT_STATGOAL(CSWinMatchDE_SAFEHOUSE,    "WIN_MAP_DE_SAFEHOUSE",     5,  CSSTAT_MAP_MATCHES_WON_SAFEHOUSE,       5); //100
-DECLARE_ACHIEVEMENT_STATGOAL(CSWinMatchDE_LAKE,			"WIN_MAP_DE_LAKE",			5,  CSSTAT_MAP_MATCHES_WON_LAKE,			5); //100
-DECLARE_ACHIEVEMENT_STATGOAL(CSWinMatchAR_BAGGAGE,		"WIN_MAP_AR_BAGGAGE",		5,  CSSTAT_MAP_MATCHES_WON_BAGGAGE,        5); //100
-DECLARE_ACHIEVEMENT_STATGOAL(CSWinMatchDE_SHORTTRAIN,	"WIN_MAP_DE_SHORTTRAIN",	5,  CSSTAT_MAP_MATCHES_WON_SHORTTRAIN,     5); //100
+	{ CSWinMatchDE_STMARC,         "WIN_MAP_DE_STMARC",        5,  CSSTAT_MAP_MATCHES_WON_STMARC,      5 }, //100
+	{ CSWinMatchDE_SUGARCANE,	"WIN_MAP_DE_SUGARCANE",		5,  CSSTAT_MAP_MATCHES_WON_SUGARCANE,     5 }, //100
+	{ CSWinMatchDE_SAFEHOUSE,    "WIN_MAP_DE_SAFEHOUSE",     5,  CSSTAT_MAP_MATCHES_WON_SAFEHOUSE,       5 }, //100
+	{ CSWinMatchDE_LAKE,			"WIN_MAP_DE_LAKE",			5,  CSSTAT_MAP_MATCHES_WON_LAKE,			5 }, //100
+	{ CSWinMatchAR_BAGGAGE,		"WIN_MAP_AR_BAGGAGE",		5,  CSSTAT_MAP_MATCHES_WON_BAGGAGE,        5 }, //100
+	{ CSWinMatchDE_SHORTTRAIN,	"WIN_MAP_DE_SHORTTRAIN",	5,  CSSTAT_MAP_MATCHES_WON_SHORTTRAIN,     5 }, //100
 
-DECLARE_ACHIEVEMENT_STATGOAL(CSDonateWeapons,           "DONATE_WEAPONS",           5,  CSSTAT_WEAPONS_DONATED,         100); //100
+	{ CSDonateWeapons,           "DONATE_WEAPONS",           5,  CSSTAT_WEAPONS_DONATED,         100 }, //100
 
-DECLARE_ACHIEVEMENT_STATGOAL(CSDominationsLow,          "DOMINATIONS_LOW",          5,  CSSTAT_DOMINATIONS,             1); //1
-DECLARE_ACHIEVEMENT_STATGOAL(CSDominationsHigh,         "DOMINATIONS_HIGH",         5,  CSSTAT_DOMINATIONS,             10); //10
-DECLARE_ACHIEVEMENT_STATGOAL(CSDominationOverkillsLow,  "DOMINATION_OVERKILLS_LOW", 5,  CSSTAT_DOMINATION_OVERKILLS,    1); //1
-DECLARE_ACHIEVEMENT_STATGOAL(CSDominationOverkillsHigh, "DOMINATION_OVERKILLS_HIGH",5,  CSSTAT_DOMINATION_OVERKILLS,    100); //100
-DECLARE_ACHIEVEMENT_STATGOAL(CSRevengesLow,             "REVENGES_LOW",             5,  CSSTAT_REVENGES,                1); //1
-DECLARE_ACHIEVEMENT_STATGOAL(CSRevengesHigh,            "REVENGES_HIGH",            5,  CSSTAT_REVENGES,                20); //20
+	{ CSDominationsLow,          "DOMINATIONS_LOW",          5,  CSSTAT_DOMINATIONS,             1 }, //1
+	{ CSDominationsHigh,         "DOMINATIONS_HIGH",         5,  CSSTAT_DOMINATIONS,             10 }, //10
+	{ CSDominationOverkillsLow,  "DOMINATION_OVERKILLS_LOW", 5,  CSSTAT_DOMINATION_OVERKILLS,    1 }, //1
+	{ CSDominationOverkillsHigh, "DOMINATION_OVERKILLS_HIGH",5,  CSSTAT_DOMINATION_OVERKILLS,    100 }, //100
+	{ CSRevengesLow,             "REVENGES_LOW",             5,  CSSTAT_REVENGES,                1 }, //1
+	{ CSRevengesHigh,            "REVENGES_HIGH",            5,  CSSTAT_REVENGES,                20 }, //20
+};
+static auto g_StatGoalHelpers = RegisterAchievements< kStatGoals, CreateStatGoal >();
 
 //-----------------------------------------------------------------------------
 // Purpose: Generic server awarded achievement
 //-----------------------------------------------------------------------------
 class CAchievementCS_ServerAwarded : public CCSBaseAchievement
 {
-	virtual void Init() 
+public:
+	void Init_Impl() 
 	{
 		SetGoal(1);
 		SetFlags( ACH_SAVE_GLOBAL );
 	}
+private:
 
 	// server fires an event for this achievement, no other code within achievement necessary
 };
-#define DECLARE_ACHIEVEMENT_SERVERAWARDED(achievementID, achievementName, iPointValue) \
-	static CBaseAchievement *Create_##achievementID( void )			\
-{																		\
-	CAchievementCS_ServerAwarded *pAchievement = new CAchievementCS_ServerAwarded( );					\
-	pAchievement->SetAchievementID( achievementID );					\
-	pAchievement->SetName( achievementName );							\
-	pAchievement->SetPointValue( iPointValue );							\
-	return pAchievement;												\
-};																		\
-static CBaseAchievementHelper g_##achievementID##_Helper( Create_##achievementID );
+
+struct ServerAwardedDef
+{
+	int iAchievementID;
+	const char *pszName;
+	int iPointValue;
+};
+
+template < const auto &Table, std::size_t I >
+struct CreateServerAwarded
+{
+	static CBaseAchievement *Make()
+	{
+		const ServerAwardedDef &def = Table[I];
+		return NewAchievement< CAchievementCS_ServerAwarded >( def.iAchievementID, def.pszName, def.iPointValue );
+	}
+};
 
 // server triggered achievements
-DECLARE_ACHIEVEMENT_SERVERAWARDED(CSBombDefuseCloseCall, "BOMB_DEFUSE_CLOSE_CALL", 5);
-//DECLARE_ACHIEVEMENT_SERVERAWARDED(CSDefuseAndNeededKit, "BOMB_DEFUSE_NEEDED_KIT", 5);
-DECLARE_ACHIEVEMENT_SERVERAWARDED(CSKilledDefuser, "KILL_BOMB_DEFUSER", 5);
-DECLARE_ACHIEVEMENT_SERVERAWARDED(CSWinBombPlant, "WIN_BOMB_PLANT", 5);
-DECLARE_ACHIEVEMENT_SERVERAWARDED(CSWinBombDefuse, "WIN_BOMB_DEFUSE", 5);
-DECLARE_ACHIEVEMENT_SERVERAWARDED(CSPlantBombWithin25Seconds, "BOMB_PLANT_IN_25_SECONDS", 5);
-DECLARE_ACHIEVEMENT_SERVERAWARDED(CSRescueAllHostagesInARound, "RESCUE_ALL_HOSTAGES", 5);
-DECLARE_ACHIEVEMENT_SERVERAWARDED(CSKillEnemyWithFormerGun, "KILL_WITH_OWN_GUN", 5);
-DECLARE_ACHIEVEMENT_SERVERAWARDED(CSKillingSpree, "KILLING_SPREE", 5);
-DECLARE_ACHIEVEMENT_SERVERAWARDED(CSKillTwoWithOneShot, "KILL_TWO_WITH_ONE_SHOT", 5);
-DECLARE_ACHIEVEMENT_SERVERAWARDED(CSKillEnemyReloading, "KILL_ENEMY_RELOADING", 5);
-DECLARE_ACHIEVEMENT_SERVERAWARDED(CSKillsWithMultipleGuns, "KILLS_WITH_MULTIPLE_GUNS", 5);
-DECLARE_ACHIEVEMENT_SERVERAWARDED(CSPosthumousGrenadeKill, "DEAD_GRENADE_KILL", 5);
-DECLARE_ACHIEVEMENT_SERVERAWARDED(CSKillEnemyTeam, "KILL_ENEMY_TEAM", 5);
-DECLARE_ACHIEVEMENT_SERVERAWARDED(CSLastPlayerAlive, "LAST_PLAYER_ALIVE", 5);
-DECLARE_ACHIEVEMENT_SERVERAWARDED(CSKillEnemyLastBullet, "KILL_ENEMY_LAST_BULLET", 5);
-DECLARE_ACHIEVEMENT_SERVERAWARDED(CSKillingSpreeEnder, "KILLING_SPREE_ENDER", 5);
-DECLARE_ACHIEVEMENT_SERVERAWARDED(CSKillEnemiesWhileBlind, "KILL_ENEMIES_WHILE_BLIND", 5);
-DECLARE_ACHIEVEMENT_SERVERAWARDED(CSKillEnemiesWhileBlindHard, "KILL_ENEMIES_WHILE_BLIND_HARD", 5);
-DECLARE_ACHIEVEMENT_SERVERAWARDED(CSDamageNoKill, "DAMAGE_NO_KILL", 5);
-DECLARE_ACHIEVEMENT_SERVERAWARDED(CSKillLowDamage, "KILL_LOW_DAMAGE", 5);
-DECLARE_ACHIEVEMENT_SERVERAWARDED(CSKilledRescuer, "KILL_HOSTAGE_RESCUER", 5);
-DECLARE_ACHIEVEMENT_SERVERAWARDED(CSSurviveGrenade, "SURVIVE_GRENADE", 5);
-DECLARE_ACHIEVEMENT_SERVERAWARDED(CSKilledDefuserWithGrenade, "KILLED_DEFUSER_WITH_GRENADE", 5);
-//DECLARE_ACHIEVEMENT_SERVERAWARDED(CSSurvivedHeadshotDueToHelmet, "SURVIVED_HEADSHOT_DUE_TO_HELMET", 5);
-DECLARE_ACHIEVEMENT_SERVERAWARDED(CSKillSniperWithSniper, "KILL_SNIPER_WITH_SNIPER", 5);
-DECLARE_ACHIEVEMENT_SERVERAWARDED(CSKillSniperWithKnife, "KILL_SNIPER_WITH_KNIFE", 5);
-DECLARE_ACHIEVEMENT_SERVERAWARDED(CSHipShot, "HIP_SHOT", 5);
-DECLARE_ACHIEVEMENT_SERVERAWARDED(CSKillWhenAtLowHealth, "KILL_WHEN_AT_LOW_HEALTH", 5);
-DECLARE_ACHIEVEMENT_SERVERAWARDED(CSGrenadeMultikill, "GRENADE_MULTIKILL", 5);
-DECLARE_ACHIEVEMENT_SERVERAWARDED(CSBombMultikill, "BOMB_MULTIKILL", 5);
-DECLARE_ACHIEVEMENT_SERVERAWARDED(CSPistolRoundKnifeKill, "PISTOL_ROUND_KNIFE_KILL", 5);
-DECLARE_ACHIEVEMENT_SERVERAWARDED(CSFastRoundWin, "FAST_ROUND_WIN", 5);
-DECLARE_ACHIEVEMENT_SERVERAWARDED(CSSurviveManyAttacks, "SURVIVE_MANY_ATTACKS", 5);
-DECLARE_ACHIEVEMENT_SERVERAWARDED(CSGooseChase, "GOOSE_CHASE", 5);
-DECLARE_ACHIEVEMENT_SERVERAWARDED(CSWinBombPlantAfterRecovery, "WIN_BOMB_PLANT_AFTER_RECOVERY", 5);
-DECLARE_ACHIEVEMENT_SERVERAWARDED(CSLosslessExtermination, "LOSSLESS_EXTERMINATION", 5);
-DECLARE_ACHIEVEMENT_SERVERAWARDED(CSFlawlessVictory, "FLAWLESS_VICTORY", 5);
-DECLARE_ACHIEVEMENT_SERVERAWARDED(CSWinDualDuel, "WIN_DUAL_DUEL", 5);
-DECLARE_ACHIEVEMENT_SERVERAWARDED(CSFastHostageRescue, "FAST_HOSTAGE_RESCUE", 5);
-DECLARE_ACHIEVEMENT_SERVERAWARDED(CSBreakWindows, "BREAK_WINDOWS", 5);
-//DECLARE_ACHIEVEMENT_SERVERAWARDED(CSBreakProps, "BREAK_PROPS", 5);
-DECLARE_ACHIEVEMENT_SERVERAWARDED(CSUnstoppableForce, "UNSTOPPABLE_FORCE", 5);
-DECLARE_ACHIEVEMENT_SERVERAWARDED(CSImmovableObject, "IMMOVABLE_OBJECT", 5);
-DECLARE_ACHIEVEMENT_SERVERAWARDED(CSHeadshotsInRound, "HEADSHOTS_IN_ROUND", 5);
-DECLARE_ACHIEVEMENT_SERVERAWARDED(CSKillWhileInAir, "KILL_WHILE_IN_AIR", 5);
-DECLARE_ACHIEVEMENT_SERVERAWARDED(CSKillEnemyInAir, "KILL_ENEMY_IN_AIR", 5);
-DECLARE_ACHIEVEMENT_SERVERAWARDED(CSKillerAndEnemyInAir, "KILLER_AND_ENEMY_IN_AIR", 5);
-DECLARE_ACHIEVEMENT_SERVERAWARDED(CSSilentWin, "SILENT_WIN", 5);
-DECLARE_ACHIEVEMENT_SERVERAWARDED(CSBloodlessVictory, "BLOODLESS_VICTORY", 5);
-DECLARE_ACHIEVEMENT_SERVERAWARDED(CSWinRoundsWithoutBuying, "WIN_ROUNDS_WITHOUT_BUYING", 5)
-DECLARE_ACHIEVEMENT_SERVERAWARDED(CSDefuseDefense, "DEFUSE_DEFENSE", 5)
-DECLARE_ACHIEVEMENT_SERVERAWARDED(CSKillBombPickup, "KILL_BOMB_PICKUP", 5)
+static constexpr ServerAwardedDef kServerAwarded[] = {
+	{ CSBombDefuseCloseCall, "BOMB_DEFUSE_CLOSE_CALL", 5 },
+//	{ CSDefuseAndNeededKit, "BOMB_DEFUSE_NEEDED_KIT", 5 },
+	{ CSKilledDefuser, "KILL_BOMB_DEFUSER", 5 },
+	{ CSWinBombPlant, "WIN_BOMB_PLANT", 5 },
+	{ CSWinBombDefuse, "WIN_BOMB_DEFUSE", 5 },
+	{ CSPlantBombWithin25Seconds, "BOMB_PLANT_IN_25_SECONDS", 5 },
+	{ CSRescueAllHostagesInARound, "RESCUE_ALL_HOSTAGES", 5 },
+	{ CSKillEnemyWithFormerGun, "KILL_WITH_OWN_GUN", 5 },
+	{ CSKillingSpree, "KILLING_SPREE", 5 },
+	{ CSKillTwoWithOneShot, "KILL_TWO_WITH_ONE_SHOT", 5 },
+	{ CSKillEnemyReloading, "KILL_ENEMY_RELOADING", 5 },
+	{ CSKillsWithMultipleGuns, "KILLS_WITH_MULTIPLE_GUNS", 5 },
+	{ CSPosthumousGrenadeKill, "DEAD_GRENADE_KILL", 5 },
+	{ CSKillEnemyTeam, "KILL_ENEMY_TEAM", 5 },
+	{ CSLastPlayerAlive, "LAST_PLAYER_ALIVE", 5 },
+	{ CSKillEnemyLastBullet, "KILL_ENEMY_LAST_BULLET", 5 },
+	{ CSKillingSpreeEnder, "KILLING_SPREE_ENDER", 5 },
+	{ CSKillEnemiesWhileBlind, "KILL_ENEMIES_WHILE_BLIND", 5 },
+	{ CSKillEnemiesWhileBlindHard, "KILL_ENEMIES_WHILE_BLIND_HARD", 5 },
+	{ CSDamageNoKill, "DAMAGE_NO_KILL", 5 },
+	{ CSKillLowDamage, "KILL_LOW_DAMAGE", 5 },
+	{ CSKilledRescuer, "KILL_HOSTAGE_RESCUER", 5 },
+	{ CSSurviveGrenade, "SURVIVE_GRENADE", 5 },
+	{ CSKilledDefuserWithGrenade, "KILLED_DEFUSER_WITH_GRENADE", 5 },
+//	{ CSSurvivedHeadshotDueToHelmet, "SURVIVED_HEADSHOT_DUE_TO_HELMET", 5 },
+	{ CSKillSniperWithSniper, "KILL_SNIPER_WITH_SNIPER", 5 },
+	{ CSKillSniperWithKnife, "KILL_SNIPER_WITH_KNIFE", 5 },
+	{ CSHipShot, "HIP_SHOT", 5 },
+	{ CSKillWhenAtLowHealth, "KILL_WHEN_AT_LOW_HEALTH", 5 },
+	{ CSGrenadeMultikill, "GRENADE_MULTIKILL", 5 },
+	{ CSBombMultikill, "BOMB_MULTIKILL", 5 },
+	{ CSPistolRoundKnifeKill, "PISTOL_ROUND_KNIFE_KILL", 5 },
+	{ CSFastRoundWin, "FAST_ROUND_WIN", 5 },
+	{ CSSurviveManyAttacks, "SURVIVE_MANY_ATTACKS", 5 },
+	{ CSGooseChase, "GOOSE_CHASE", 5 },
+	{ CSWinBombPlantAfterRecovery, "WIN_BOMB_PLANT_AFTER_RECOVERY", 5 },
+	{ CSLosslessExtermination, "LOSSLESS_EXTERMINATION", 5 },
+	{ CSFlawlessVictory, "FLAWLESS_VICTORY", 5 },
+	{ CSWinDualDuel, "WIN_DUAL_DUEL", 5 },
+	{ CSFastHostageRescue, "FAST_HOSTAGE_RESCUE", 5 },
+	{ CSBreakWindows, "BREAK_WINDOWS", 5 },
+//	{ CSBreakProps, "BREAK_PROPS", 5 },
+	{ CSUnstoppableForce, "UNSTOPPABLE_FORCE", 5 },
+	{ CSImmovableObject, "IMMOVABLE_OBJECT", 5 },
+	{ CSHeadshotsInRound, "HEADSHOTS_IN_ROUND", 5 },
+	{ CSKillWhileInAir, "KILL_WHILE_IN_AIR", 5 },
+	{ CSKillEnemyInAir, "KILL_ENEMY_IN_AIR", 5 },
+	{ CSKillerAndEnemyInAir, "KILLER_AND_ENEMY_IN_AIR", 5 },
+	{ CSSilentWin, "SILENT_WIN", 5 },
+	{ CSBloodlessVictory, "BLOODLESS_VICTORY", 5 },
+	{ CSWinRoundsWithoutBuying, "WIN_ROUNDS_WITHOUT_BUYING", 5 },
+	{ CSDefuseDefense, "DEFUSE_DEFENSE", 5 },
+	{ CSKillBombPickup, "KILL_BOMB_PICKUP", 5 },
 #if(ALL_WEARING_SAME_UNIFORM_ACHIEVEMENT)
-DECLARE_ACHIEVEMENT_SERVERAWARDED(CSSameUniform, "SAME_UNIFORM", 5)
+	{ CSSameUniform, "SAME_UNIFORM", 5 },
 #endif
-DECLARE_ACHIEVEMENT_SERVERAWARDED(CSConcurrentDominations, "CONCURRENT_DOMINATIONS", 5)
-DECLARE_ACHIEVEMENT_SERVERAWARDED(CSDominationOverkillsMatch, "DOMINATION_OVERKILLS_MATCH", 5)
-DECLARE_ACHIEVEMENT_SERVERAWARDED(CSExtendedDomination, "EXTENDED_DOMINATION", 5)
-DECLARE_ACHIEVEMENT_SERVERAWARDED(CSCauseFriendlyFireWithFlashbang, "CAUSE_FRIENDLY_FIRE_WITH_FLASHBANG", 5)
+	{ CSConcurrentDominations, "CONCURRENT_DOMINATIONS", 5 },
+	{ CSDominationOverkillsMatch, "DOMINATION_OVERKILLS_MATCH", 5 },
+	{ CSExtendedDomination, "EXTENDED_DOMINATION", 5 },
+	{ CSCauseFriendlyFireWithFlashbang, "CAUSE_FRIENDLY_FIRE_WITH_FLASHBANG", 5 },
 
-DECLARE_ACHIEVEMENT_SERVERAWARDED(CSGunGameKillKnifer, "GUN_GAME_KILL_KNIFER", 5);
-//DECLARE_ACHIEVEMENT_SERVERAWARDED(CSGunGameKnifeSuicide, "GUN_GAME_SELECT_SUICIDE_WITH_KNIFE", 5);
-DECLARE_ACHIEVEMENT_SERVERAWARDED(CSGunGameKnifeKillKnifer, "GUN_GAME_KNIFE_KILL_KNIFER", 5);
-DECLARE_ACHIEVEMENT_SERVERAWARDED(CSGunGameSMGKillKnifer, "GUN_GAME_SMG_KILL_KNIFER", 5);
-DECLARE_ACHIEVEMENT_SERVERAWARDED(CSGunGameProgressiveRampage, "GUN_GAME_RAMPAGE", 5);
-DECLARE_ACHIEVEMENT_SERVERAWARDED(CSGunGameFirstKill, "GUN_GAME_FIRST_KILL", 5);
-DECLARE_ACHIEVEMENT_SERVERAWARDED(CSKillEnemyTerrTeamBeforeBombPlant, "GUN_GAME_FIRST_THING_FIRST", 5);
-DECLARE_ACHIEVEMENT_SERVERAWARDED(CSKillEnemyCTTeamBeforeBombPlant, "GUN_GAME_TARGET_SECURED", 5);
-DECLARE_ACHIEVEMENT_SERVERAWARDED(CSFirstBulletKills, "ONE_SHOT_ONE_KILL", 5);
-DECLARE_ACHIEVEMENT_SERVERAWARDED(CSGunGameConservationist, "GUN_GAME_CONSERVATIONIST", 5);
-DECLARE_ACHIEVEMENT_SERVERAWARDED(CSSpawnCamper, "BASE_SCAMPER", 5);
-DECLARE_ACHIEVEMENT_SERVERAWARDED(CSBornReady, "BORN_READY", 5);
-DECLARE_ACHIEVEMENT_SERVERAWARDED(CSStillAlive, "STILL_ALIVE", 5);
+	{ CSGunGameKillKnifer, "GUN_GAME_KILL_KNIFER", 5 },
+//	{ CSGunGameKnifeSuicide, "GUN_GAME_SELECT_SUICIDE_WITH_KNIFE", 5 },
+	{ CSGunGameKnifeKillKnifer, "GUN_GAME_KNIFE_KILL_KNIFER", 5 },
+	{ CSGunGameSMGKillKnifer, "GUN_GAME_SMG_KILL_KNIFER", 5 },
+	{ CSGunGameProgressiveRampage, "GUN_GAME_RAMPAGE", 5 },
+	{ CSGunGameFirstKill, "GUN_GAME_FIRST_KILL", 5 },
+	{ CSKillEnemyTerrTeamBeforeBombPlant, "GUN_GAME_FIRST_THING_FIRST", 5 },
+	{ CSKillEnemyCTTeamBeforeBombPlant, "GUN_GAME_TARGET_SECURED", 5 },
+	{ CSFirstBulletKills, "ONE_SHOT_ONE_KILL", 5 },
+	{ CSGunGameConservationist, "GUN_GAME_CONSERVATIONIST", 5 },
+	{ CSSpawnCamper, "BASE_SCAMPER", 5 },
+	{ CSBornReady, "BORN_READY", 5 },
+	{ CSStillAlive, "STILL_ALIVE", 5 },
+};
+static auto g_ServerAwardedHelpers = RegisterAchievements< kServerAwarded, CreateServerAwarded >();
 
 //-----------------------------------------------------------------------------
 // Meta Achievements
@@ -461,9 +527,10 @@ DECLARE_ACHIEVEMENT_SERVERAWARDED(CSStillAlive, "STILL_ALIVE", 5);
 class CAchievementCS_PistolMaster : public CAchievement_Meta
 {
 	DECLARE_CLASS( CAchievementCS_PistolMaster, CAchievement_Meta );
-	virtual void Init() 
+public:
+	void Init_Impl() 
 	{
-		BaseClass::Init();
+		BaseClass::Init_Impl();
 		AddRequirement(CSEnemyKillsDeagle);
 		AddRequirement(CSEnemyKillsGlock);
 		AddRequirement(CSEnemyKillsElite);
@@ -472,8 +539,9 @@ class CAchievementCS_PistolMaster : public CAchievement_Meta
 		AddRequirement(CSEnemyKillsHKP2000);
 		AddRequirement(CSEnemyKillsP250);
 	}
+private:
 };
-DECLARE_ACHIEVEMENT(CAchievementCS_PistolMaster, CSMetaPistol, "META_PISTOL", 10);
+static CBaseAchievementHelper g_CAchievementCS_PistolMaster_Helper( []() -> CBaseAchievement * { return NewAchievement< CAchievementCS_PistolMaster >( CSMetaPistol, "META_PISTOL", 10 ); } );
 
 //-----------------------------------------------------------------------------
 // Purpose: Get all the rifle achievements
@@ -481,9 +549,10 @@ DECLARE_ACHIEVEMENT(CAchievementCS_PistolMaster, CSMetaPistol, "META_PISTOL", 10
 class CAchievementCS_RifleMaster : public CAchievement_Meta
 {
 	DECLARE_CLASS( CAchievementCS_RifleMaster, CAchievement_Meta );
-	virtual void Init() 
+public:
+	void Init_Impl() 
 	{
-		BaseClass::Init();
+		BaseClass::Init_Impl();
 		AddRequirement(CSEnemyKillsAWP);
 		AddRequirement(CSEnemyKillsAK47);
 		AddRequirement(CSEnemyKillsM4A1);
@@ -495,8 +564,9 @@ class CAchievementCS_RifleMaster : public CAchievement_Meta
 		AddRequirement(CSEnemyKillsSG556);
 		AddRequirement(CSEnemyKillsSSG08);
 	}
+private:
 };
-DECLARE_ACHIEVEMENT(CAchievementCS_RifleMaster, CSMetaRifle, "META_RIFLE", 10);
+static CBaseAchievementHelper g_CAchievementCS_RifleMaster_Helper( []() -> CBaseAchievement * { return NewAchievement< CAchievementCS_RifleMaster >( CSMetaRifle, "META_RIFLE", 10 ); } );
 
 //-----------------------------------------------------------------------------
 // Purpose: Get all the SMG achievements
@@ -504,9 +574,10 @@ DECLARE_ACHIEVEMENT(CAchievementCS_RifleMaster, CSMetaRifle, "META_RIFLE", 10);
 class CAchievementCS_SubMachineGunMaster : public CAchievement_Meta
 {
 	DECLARE_CLASS( CAchievementCS_SubMachineGunMaster, CAchievement_Meta );
-	virtual void Init() 
+public:
+	void Init_Impl() 
 	{
-		BaseClass::Init();
+		BaseClass::Init_Impl();
 		AddRequirement(CSEnemyKillsP90); 
 		AddRequirement(CSEnemyKillsMAC10); 
 		AddRequirement(CSEnemyKillsUMP45); 
@@ -514,8 +585,9 @@ class CAchievementCS_SubMachineGunMaster : public CAchievement_Meta
 		AddRequirement(CSEnemyKillsMP9); 
 		AddRequirement(CSEnemyKillsBizon);
 	}
+private:
 };
-DECLARE_ACHIEVEMENT(CAchievementCS_SubMachineGunMaster, CSMetaSMG, "META_SMG", 10);
+static CBaseAchievementHelper g_CAchievementCS_SubMachineGunMaster_Helper( []() -> CBaseAchievement * { return NewAchievement< CAchievementCS_SubMachineGunMaster >( CSMetaSMG, "META_SMG", 10 ); } );
 
 //-----------------------------------------------------------------------------
 // Purpose: Get all the Shotgun achievements
@@ -523,16 +595,18 @@ DECLARE_ACHIEVEMENT(CAchievementCS_SubMachineGunMaster, CSMetaSMG, "META_SMG", 1
 class CAchievementCS_ShotgunMaster : public CAchievement_Meta
 {
 	DECLARE_CLASS( CAchievementCS_ShotgunMaster, CAchievement_Meta );
-	virtual void Init() 
+public:
+	void Init_Impl() 
 	{
-		BaseClass::Init();
+		BaseClass::Init_Impl();
 		AddRequirement(CSEnemyKillsXM1014);
 		AddRequirement(CSEnemyKillsMag7);
 		AddRequirement(CSEnemyKillsSawedoff); 
 		AddRequirement(CSEnemyKillsNova);
 	}
+private:
 };
-DECLARE_ACHIEVEMENT(CAchievementCS_ShotgunMaster, CSMetaShotgun, "META_SHOTGUN", 10);
+static CBaseAchievementHelper g_CAchievementCS_ShotgunMaster_Helper( []() -> CBaseAchievement * { return NewAchievement< CAchievementCS_ShotgunMaster >( CSMetaShotgun, "META_SHOTGUN", 10 ); } );
 
 //-----------------------------------------------------------------------------
 // Purpose: Get every weapon achievement
@@ -540,9 +614,10 @@ DECLARE_ACHIEVEMENT(CAchievementCS_ShotgunMaster, CSMetaShotgun, "META_SHOTGUN",
 class CAchievementCS_WeaponMaster : public CAchievement_Meta
 {
 	DECLARE_CLASS( CAchievementCS_WeaponMaster, CAchievement_Meta );
-	virtual void Init() 
+public:
+	void Init_Impl() 
 	{
-		BaseClass::Init();
+		BaseClass::Init_Impl();
 		AddRequirement(CSMetaPistol);	
 		AddRequirement(CSMetaRifle);
 		AddRequirement(CSMetaSMG);
@@ -554,18 +629,22 @@ class CAchievementCS_WeaponMaster : public CAchievement_Meta
 		AddRequirement(CSEnemyKillsMolotov);
 		AddRequirement(CSEnemyKillsTaser);
 	}
+private:
 };
-DECLARE_ACHIEVEMENT(CAchievementCS_WeaponMaster, CSMetaWeaponMaster, "META_WEAPONMASTER", 50);
+static CBaseAchievementHelper g_CAchievementCS_WeaponMaster_Helper( []() -> CBaseAchievement * { return NewAchievement< CAchievementCS_WeaponMaster >( CSMetaWeaponMaster, "META_WEAPONMASTER", 50 ); } );
 
 class CAchievementCS_KillWithAllWeapons : public CCSBaseAchievement
 {
-	void Init() 
+public:
+	void Init_Impl() 
 	{
 		SetFlags( ACH_SAVE_GLOBAL );
 		SetGoal( 1 );
 	}
+private:
 
-	void OnPlayerStatsUpdate( int nUserSlot )
+public:
+	void OnPlayerStatsUpdate_Impl( int nUserSlot )
 	{
 		const StatsCollection_t& stats = g_CSClientGameStats.GetLifetimeStats( nUserSlot );
 
@@ -631,18 +710,22 @@ class CAchievementCS_KillWithAllWeapons : public CCSBaseAchievement
 		//If we haven't bailed yet, award the achievement.		
 		IncrementCount();
 	}
+private:
 };
-DECLARE_ACHIEVEMENT( CAchievementCS_KillWithAllWeapons, CSKillWithEveryWeapon, "KILL_WITH_EVERY_WEAPON", 5 );
+static CBaseAchievementHelper g_CAchievementCS_KillWithAllWeapons_Helper( []() -> CBaseAchievement * { return NewAchievement< CAchievementCS_KillWithAllWeapons >( CSKillWithEveryWeapon, "KILL_WITH_EVERY_WEAPON", 5 ); } );
 
 class CAchievementCS_WinEveryGGMap : public CCSBaseAchievement
 {
-	void Init() 
+public:
+	void Init_Impl() 
 	{
 		SetFlags( ACH_SAVE_GLOBAL );
 		SetGoal( 1 );
 	}
+private:
 
-	void OnPlayerStatsUpdate( int nUserSlot )
+public:
+	void OnPlayerStatsUpdate_Impl( int nUserSlot )
 	{
 		CSStatType_t mapStatsID[] = {
 									 CSSTAT_MAP_MATCHES_WON_BAGGAGE,
@@ -678,18 +761,22 @@ class CAchievementCS_WinEveryGGMap : public CCSBaseAchievement
 		//If we haven't bailed yet, award the achievement.  We've won a round in all these levels!
 		IncrementCount();
 	}
+private:
 };
-DECLARE_ACHIEVEMENT( CAchievementCS_WinEveryGGMap, CSWinEveryGGMap, "WIN_EVERY_GUNGAME_MAP", 5 );
+static CBaseAchievementHelper g_CAchievementCS_WinEveryGGMap_Helper( []() -> CBaseAchievement * { return NewAchievement< CAchievementCS_WinEveryGGMap >( CSWinEveryGGMap, "WIN_EVERY_GUNGAME_MAP", 5 ); } );
 
 class CAchievementCS_PlayEveryGGMap : public CCSBaseAchievement
 {
-	void Init() 
+public:
+	void Init_Impl() 
 	{
 		SetFlags( ACH_SAVE_GLOBAL );
 		SetGoal( 1 );
 	}
+private:
 
-	void OnPlayerStatsUpdate( int nUserSlot )
+public:
+	void OnPlayerStatsUpdate_Impl( int nUserSlot )
 	{
 		CSStatType_t mapStatsID[] = {CSSTAT_MAP_ROUNDS_AR_BAGGAGE,
 			CSSTAT_MAP_ROUNDS_DE_LAKE,
@@ -720,25 +807,31 @@ class CAchievementCS_PlayEveryGGMap : public CCSBaseAchievement
 		//If we haven't bailed yet, award the achievement.  We've won a round in all these levels!
 		IncrementCount();
 	}
+private:
 };
 
-DECLARE_ACHIEVEMENT( CAchievementCS_PlayEveryGGMap, CSPlayEveryGGMap, "PLAY_EVERY_GUNGAME_MAP", 5 );
+static CBaseAchievementHelper g_CAchievementCS_PlayEveryGGMap_Helper( []() -> CBaseAchievement * { return NewAchievement< CAchievementCS_PlayEveryGGMap >( CSPlayEveryGGMap, "PLAY_EVERY_GUNGAME_MAP", 5 ); } );
 
 #if(ALL_WEARING_SAME_UNIFORM_ACHIEVEMENT)
 class CAchievementCS_FriendsSameUniform : public CCSBaseAchievement
 {
-	void Init()
+public:
+	void Init_Impl()
 	{
 		SetFlags(ACH_SAVE_GLOBAL);
 		SetGoal(1);
 	}
+private:
 
-	virtual void ListenForEvents()
+public:
+	void ListenForEvents_Impl()
 	{
 		ListenForGameEvent( "round_start" );
 	}
+private:
 
-	void FireGameEvent_Internal( IGameEvent *event )
+public:
+	void FireGameEvent_Internal_Impl( IGameEvent *event )
 	{
 		if ( V_strcmp( event->GetName(), "round_start" ) == 0 )
 		{
@@ -783,24 +876,30 @@ class CAchievementCS_FriendsSameUniform : public CCSBaseAchievement
 			}
 		}
 	}
+private:
 };
-DECLARE_ACHIEVEMENT( CAchievementCS_FriendsSameUniform, CSFriendsSameUniform, "FRIENDS_SAME_UNIFORM", 5 );
+static CBaseAchievementHelper g_CAchievementCS_FriendsSameUniform_Helper( []() -> CBaseAchievement * { return NewAchievement< CAchievementCS_FriendsSameUniform >( CSFriendsSameUniform, "FRIENDS_SAME_UNIFORM", 5 ); } );
 #endif // #if(ALL_WEARING_SAME_UNIFORM_ACHIEVEMENT)
 
 class CAchievementCS_AvengeFriend : public CCSBaseAchievement
 {
-	void Init()
+public:
+	void Init_Impl()
 	{
 		SetFlags(ACH_SAVE_GLOBAL);
 		SetGoal(1);
 	}
+private:
 
-	void ListenForEvents()
+public:
+	void ListenForEvents_Impl()
 	{
 		ListenForGameEvent( "player_avenged_teammate" );
 	}
+private:
 
-	void FireGameEvent_Internal( IGameEvent *event )
+public:
+	void FireGameEvent_Internal_Impl( IGameEvent *event )
 	{
 		if ( V_strcmp( event->GetName(), "player_avenged_teammate" ) == 0 )
 		{
@@ -818,7 +917,7 @@ class CAchievementCS_AvengeFriend : public CCSBaseAchievement
 				if ( avengedPlayerIndex > 0 )
 				{
 					CCSPlayer* pAvengedPlayer = ToCSPlayer( UTIL_PlayerByIndex( avengedPlayerIndex ) );
-					CCS_PlayerResource *cs_PR = dynamic_cast<CCS_PlayerResource *>( g_PR );
+					CCS_PlayerResource *cs_PR = entity_cast<CCS_PlayerResource>( g_PR );
 					if ( cs_PR && pAvengedPlayer )
 					{
 						XUID nOtherXUID = cs_PR->GetXuid( pAvengedPlayer->entindex() );
@@ -831,23 +930,29 @@ class CAchievementCS_AvengeFriend : public CCSBaseAchievement
 			}
 		}
 	}
+private:
 };
-DECLARE_ACHIEVEMENT( CAchievementCS_AvengeFriend, CSAvengeFriend, "AVENGE_FRIEND", 5 );
+static CBaseAchievementHelper g_CAchievementCS_AvengeFriend_Helper( []() -> CBaseAchievement * { return NewAchievement< CAchievementCS_AvengeFriend >( CSAvengeFriend, "AVENGE_FRIEND", 5 ); } );
 
 class CAchievementCS_Medalist : public CCSBaseAchievement
 {
-	void Init()
+public:
+	void Init_Impl()
 	{
 		SetFlags(ACH_SAVE_GLOBAL);
 		SetGoal(1);
 	}
+private:
 
-	void ListenForEvents()
+public:
+	void ListenForEvents_Impl()
 	{
 		ListenForGameEvent( "achievement_earned_local" );
 	}
+private:
 
-	void FireGameEvent_Internal( IGameEvent *event )
+public:
+	void FireGameEvent_Internal_Impl( IGameEvent *event )
 	{
 		if ( V_strcmp( event->GetName(), "achievement_earned_local" ) == 0 )
 		{
@@ -868,11 +973,74 @@ class CAchievementCS_Medalist : public CCSBaseAchievement
 
 		}
 	}
+private:
 };
-DECLARE_ACHIEVEMENT( CAchievementCS_Medalist, CSMedalist, "MEDALIST", 5 );
+static CBaseAchievementHelper g_CAchievementCS_Medalist_Helper( []() -> CBaseAchievement * { return NewAchievement< CAchievementCS_Medalist >( CSMedalist, "MEDALIST", 5 ); } );
 
-#undef DECLARE_ACHIEVEMENT_STATGOAL
-#undef DECLARE_ACHIEVEMENT_SERVERAWARDED
+// The closed set of achievement classes: the classes the create functions above make. CBaseAchievement's
+// hooks dispatch over it.
+static constexpr std::meta::info kAchievements[] = {
+	^^CAchievement_StatGoal,
+	^^CAchievementCS_ServerAwarded,
+	^^CAchievementCS_PistolMaster,
+	^^CAchievementCS_RifleMaster,
+	^^CAchievementCS_SubMachineGunMaster,
+	^^CAchievementCS_ShotgunMaster,
+	^^CAchievementCS_WeaponMaster,
+	^^CAchievementCS_KillWithAllWeapons,
+	^^CAchievementCS_WinEveryGGMap,
+	^^CAchievementCS_PlayEveryGGMap,
+	^^CAchievementCS_AvengeFriend,
+	^^CAchievementCS_Medalist,
+};
+using AchievementKinds = ks::closed_set< ^^CBaseAchievement, kAchievements >;
+
+template < class T >
+std::uint16_t AchievementKind()
+{
+	return AchievementKinds::kind_of< T >;
+}
+
+void CBaseAchievement::Init()
+{
+	AchievementKinds::dispatch< ^^CBaseAchievement::Init_Impl >( this, m_achievementKind );
+}
+
+void CBaseAchievement::ListenForEvents()
+{
+	AchievementKinds::dispatch< ^^CBaseAchievement::ListenForEvents_Impl >( this, m_achievementKind );
+}
+
+void CBaseAchievement::OnPlayerStatsUpdate( int nUserSlot )
+{
+	AchievementKinds::dispatch< ^^CBaseAchievement::OnPlayerStatsUpdate_Impl >( this, m_achievementKind, nUserSlot );
+}
+
+void CBaseAchievement::OnAchieved()
+{
+	AchievementKinds::dispatch< ^^CBaseAchievement::OnAchieved_Impl >( this, m_achievementKind );
+}
+
+void CBaseAchievement::OnAchievementAwarded()
+{
+	AchievementKinds::dispatch< ^^CBaseAchievement::OnAchievementAwarded_Impl >( this, m_achievementKind );
+}
+
+void CBaseAchievement::FireGameEvent_Internal( IGameEvent *event )
+{
+	AchievementKinds::dispatch< ^^CBaseAchievement::FireGameEvent_Internal_Impl >( this, m_achievementKind, event );
+}
+
+void CBaseAchievement::Delete::operator()( CBaseAchievement *p ) const
+{
+	AchievementKinds::visit( p->m_achievementKind, [p]< class T >()
+	{
+		if constexpr ( std::is_same_v< T, CBaseAchievement > )
+			std::unreachable();
+		else
+			delete static_cast< T * >( p );
+	} );
+}
 
 class CBasePlayer;
 class CCSPlayer;
@@ -900,9 +1068,9 @@ IMPLEMENT_REFLECT_TABLE( CBaseCSGrenadeProjectile, DT_BaseCSGrenadeProjectile );
 		CreateGrenadeTrail();
 	}
 
-	void CBaseCSGrenadeProjectile::PostDataUpdate( DataUpdateType_t type )
+	void CBaseCSGrenadeProjectile::PostDataUpdate_Impl( DataUpdateType_t type )
 	{
-		BaseClass::PostDataUpdate( type );
+		BaseClass::PostDataUpdate_Impl( type );
 
 		//CCSPlayer *pLocalPlayer = CCSPlayer::GetLocalCSPlayer();
 		if ( type == DATA_UPDATE_CREATED )
@@ -927,7 +1095,7 @@ IMPLEMENT_REFLECT_TABLE( CBaseCSGrenadeProjectile, DT_BaseCSGrenadeProjectile );
 			interpolator.AddToHead( changeTime, &vCurOrigin, false );
 
 // 			IGameEvent * event = gameeventmanager->CreateEvent( "grenade_projectile_created" );
-// 			CCSPlayer *pPlayer = dynamic_cast<CCSPlayer*>( GetThrower() );
+// 			CCSPlayer *pPlayer = entity_cast<CCSPlayer>( GetThrower() );
 // 			if( event && pPlayer )
 // 			{
 // 				event->SetInt( "owneruserid", pPlayer ? pPlayer->GetUserID() : 0 );
@@ -944,9 +1112,9 @@ IMPLEMENT_REFLECT_TABLE( CBaseCSGrenadeProjectile, DT_BaseCSGrenadeProjectile );
 		}		
 	}
 
-	void CBaseCSGrenadeProjectile::ClientThink( void )
+	void CBaseCSGrenadeProjectile::ClientThink_Impl( void )
 	{
-		BaseClass::ClientThink();
+		BaseClass::ClientThink_Impl();
 
 		SetNextClientThink( gpGlobals->curtime );
 
@@ -1030,7 +1198,7 @@ IMPLEMENT_REFLECT_TABLE( CBaseCSGrenadeProjectile, DT_BaseCSGrenadeProjectile );
 		}
 	}
 
-	int CBaseCSGrenadeProjectile::DrawModel( int flags, const RenderableInstance_t &instance )
+	int CBaseCSGrenadeProjectile::DrawModel_Impl( int flags, const RenderableInstance_t &instance )
 	{
 		// During the first half-second of our life, don't draw ourselves if he's
 		// still playing his throw animation.
@@ -1039,7 +1207,7 @@ IMPLEMENT_REFLECT_TABLE( CBaseCSGrenadeProjectile, DT_BaseCSGrenadeProjectile );
 		{
 			if ( gpGlobals->curtime - m_flSpawnTime < 0.5 )
 			{
-				CCSPlayer *pPlayer = dynamic_cast<CCSPlayer*>( GetThrower() );
+				CCSPlayer *pPlayer = entity_cast<CCSPlayer>( GetThrower() );
 				if ( pPlayer && pPlayer->m_PlayerAnimState->IsThrowingGrenade() )
 				{
 					return 0;
@@ -1047,11 +1215,11 @@ IMPLEMENT_REFLECT_TABLE( CBaseCSGrenadeProjectile, DT_BaseCSGrenadeProjectile );
 			}
 		}
 
-		return BaseClass::DrawModel( flags, instance );
+		return BaseClass::DrawModel_Impl( flags, instance );
 	}
 
-	void CBaseCSGrenadeProjectile::Spawn()
+	void CBaseCSGrenadeProjectile::Spawn_Impl()
 	{
 		m_flSpawnTime = gpGlobals->curtime;
-		BaseClass::Spawn();
+		BaseClass::Spawn_Impl();
 	}

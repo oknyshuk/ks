@@ -1,3 +1,4 @@
+import std.compat;
 // SPDX-License-Identifier: LicenseRef-Valve-Source-1-SDK
 // Copyright (c) 1996-2006 Valve Corporation
 
@@ -13,7 +14,6 @@ import ks.math.mathlib;
 import ks.math.ssemath;
 import ks.math.vector;
 import ks.platform;
-import ks.simd;
 import ks.tier1.byte_reader;
 import ks.tier1.interfaces;
 import ks.tier1.keyvalues;

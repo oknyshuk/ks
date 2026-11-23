@@ -6,6 +6,7 @@
 
 #include "shadowmodel_ps20.inc"
 #include "shadowmodel_vs20.inc"
+#include "shader_classes.h"
 import ks.math.compressed_vector;
 import ks.math.vector2d;
 import ks.math.vector4d;

@@ -6,21 +6,21 @@ import ks.math.compressed_vector;
 import ks.math.vector;
 import ks.math.vector2d;
 import ks.platform;
-import ks.simd;
 import ks.tier1.convar;
 import std;
 #include "materialsystem/imesh.h"
 #include "bspfile.h"
 #include "filesystem.h"
 #include "decal_private.h"
+#include "disp_powerinfo.h"
 #include "decal_clip.h"
-#include "Overlay.h"
+#include "overlay_handles.h"
 #include "zone.h"
 
 extern ConVar				r_DrawDisp;
 
 
-class CDispInfo;
+class IDispInfo;
 class CDispGroup;
 
 
@@ -47,7 +47,7 @@ class CDispArray
 public:
 	unsigned short	m_CurTag;
 
-	CDispInfo		*m_pDispInfos;
+	IDispInfo		*m_pDispInfos;
 	int				m_nDispInfos;
 };
 
@@ -58,10 +58,10 @@ class CGroupMesh
 {
 public:
 	IMesh					*m_pMesh;
-	std::vector< CDispInfo* >	m_DispInfos;
+	std::vector< IDispInfo* >	m_DispInfos;
 
 	// This list is updated each frame to point at the visible LODs.
-	std::vector< CDispInfo* >	m_VisibleDisps;
+	std::vector< IDispInfo* >	m_VisibleDisps;
 	std::vector< CPrimList >	m_Visible;
 	int						m_nVisible;
 

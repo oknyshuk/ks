@@ -1,11 +1,6 @@
 // SPDX-License-Identifier: LicenseRef-Valve-Source-1-SDK
 // Copyright (c) 1996-2005 Valve Corporation
 
-#if defined(CLIENT_DLL)
-#endif
-#if defined(CLIENT_DLL)
-import std;
-#endif
 #include "sentence.h"
 #include "phonemeconverter.h"
 import ks.core.basetypes;
@@ -16,7 +11,6 @@ import ks.math.compressed_vector;
 import ks.math.mathlib;
 import ks.math.vector;
 import ks.platform;
-import ks.simd;
 import ks.tier1.byte_reader;
 import ks.tier1.byte_writer;
 import ks.tier1.checksum_crc;

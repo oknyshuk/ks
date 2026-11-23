@@ -4,11 +4,11 @@
 import ks.math.mathlib;
 import ks.math.vmatrix;
 import ks.platform;
-import ks.simd;
 #include "BaseVSShader.h"
 #include "portal_vs20.inc"
 #include "portal_ps20.inc"
 #include "portal_ps20b.inc"
+#include "shader_classes.h"
 import std;
 
 DEFINE_FALLBACK_SHADER( Portal, Portal_DX90 )

@@ -4,6 +4,7 @@
 
 #include "eiface.h"
 #include "engine/iserverplugin.h"
+#include "iserverplugin_abi.h"
 import std;
 import ks.core.basetypes;
 import ks.core.types;
@@ -44,7 +45,7 @@ private:
 //---------------------------------------------------------------------------------
 // Purpose: implenents passthroughs for plugins and their special helper functions
 //---------------------------------------------------------------------------------
-class CServerPlugin : public IServerPluginHelpers
+class CServerPlugin
 {
 public:
 	CServerPlugin();
@@ -65,29 +66,29 @@ public:
 	void PrintDetails();
 
 	// multiplex the passthroughs
-	virtual void			LevelInit( char const *pMapName, 
+	void			LevelInit( char const *pMapName, 
 									char const *pMapEntities, char const *pOldLevel, 
 									char const *pLandmarkName, bool loadGame, bool background );
-	virtual void			ServerActivate( edict_t *pEdictList, int edictCount, int clientMax );
-	virtual void			GameFrame( bool simulating );
-	virtual void			LevelShutdown( void );
+	void			ServerActivate( edict_t *pEdictList, int edictCount, int clientMax );
+	void			GameFrame( bool simulating );
+	void			LevelShutdown( void );
 
-	virtual void			ClientActive( edict_t *pEntity, bool bLoadGame );
-	virtual void			ClientFullyConnect( edict_t *pEntity );
-	virtual void			ClientDisconnect( edict_t *pEntity );
-	virtual void			ClientPutInServer( edict_t *pEntity, char const *playername );
-	virtual void			SetCommandClient( int index );
-	virtual void			ClientSettingsChanged( edict_t *pEdict );
-	virtual bool			ClientConnect( edict_t *pEntity, const char *pszName, const char *pszAddress, char *reject, int maxrejectlen );
-	virtual void			ClientCommand( edict_t *pEntity, const CCommand &args );
-	virtual void			NetworkIDValidated( const char *pszUserName, const char *pszNetworkID );
-	virtual void			OnQueryCvarValueFinished( QueryCvarCookie_t iCookie, edict_t *pPlayerEntity, EQueryCvarValueStatus eStatus, const char *pCvarName, const char *pCvarValue );
+	void			ClientActive( edict_t *pEntity, bool bLoadGame );
+	void			ClientFullyConnect( edict_t *pEntity );
+	void			ClientDisconnect( edict_t *pEntity );
+	void			ClientPutInServer( edict_t *pEntity, char const *playername );
+	void			SetCommandClient( int index );
+	void			ClientSettingsChanged( edict_t *pEdict );
+	bool			ClientConnect( edict_t *pEntity, const char *pszName, const char *pszAddress, char *reject, int maxrejectlen );
+	void			ClientCommand( edict_t *pEntity, const CCommand &args );
+	void			NetworkIDValidated( const char *pszUserName, const char *pszNetworkID );
+	void			OnQueryCvarValueFinished( QueryCvarCookie_t iCookie, edict_t *pPlayerEntity, EQueryCvarValueStatus eStatus, const char *pCvarName, const char *pCvarValue );
 
 
 	// implement helpers
-	virtual void CreateMessage( edict_t *pEntity, DIALOG_TYPE type, KeyValues *data, IServerPluginCallbacks *plugin );
-	virtual void ClientCommand( edict_t *pEntity, const char *cmd );
-	virtual QueryCvarCookie_t StartQueryCvarValue( edict_t *pEntity, const char *pName );
+	void CreateMessage( edict_t *pEntity, DIALOG_TYPE type, KeyValues *data, IServerPluginCallbacks *plugin );
+	void ClientCommand( edict_t *pEntity, const char *cmd );
+	QueryCvarCookie_t StartQueryCvarValue( edict_t *pEntity, const char *pName );
 
 private:
 	std::vector< std::unique_ptr< CPlugin > >	m_Plugins;
@@ -95,18 +96,12 @@ private:
 
 public:
 	//New plugin interface callbacks
-	virtual void			OnEdictAllocated( edict_t *edict );
-	virtual void			OnEdictFreed( const edict_t *edict  ); 
+	void			OnEdictAllocated( edict_t *edict );
+	void			OnEdictFreed( const edict_t *edict  ); 
 
-	// Allow plugins to validate and configure network encryption keys
-	virtual bool			BNetworkCryptKeyCheckRequired( uint32 unFromIP, uint16 usFromPort, uint32 unAccountIdProvidedByClient,
-		bool bClientWantsToUseCryptKey );
-	virtual bool			BNetworkCryptKeyValidate( uint32 unFromIP, uint16 usFromPort, uint32 unAccountIdProvidedByClient,
-		int nEncryptionKeyIndexFromClient, int numEncryptedBytesFromClient, byte *pbEncryptedBufferFromClient,
-		byte *pbPlainTextKeyForNetchan );
 };
 
 extern CServerPlugin *g_pServerPluginHandler;
 
-class IClient;
-QueryCvarCookie_t SendCvarValueQueryToClient( IClient *client, const char *pCvarName, bool bPluginQuery );
+class CBaseClient;
+QueryCvarCookie_t SendCvarValueQueryToClient( CBaseClient *client, const char *pCvarName, bool bPluginQuery );

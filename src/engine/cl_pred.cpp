@@ -5,7 +5,6 @@
 
 import std;
 import ks.platform;
-import ks.simd;
 
 #include "iprediction.h"
 
@@ -23,6 +22,7 @@ import ks.simd;
 #include "localize/ilocalize.h"
 #endif
 #include "demo.h"
+#include "cl_demo.h"
 
 //-----------------------------------------------------------------------------
 // Purpose: 

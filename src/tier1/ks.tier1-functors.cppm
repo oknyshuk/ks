@@ -7,7 +7,6 @@ export module ks.tier1.functors;
 import std;
 import ks.core.basetypes;
 import ks.platform;
-import ks.simd;
 export import ks.tier1.refcount;
 export import ks.tier1.strtools;
 export import ks.tier1.envelope;

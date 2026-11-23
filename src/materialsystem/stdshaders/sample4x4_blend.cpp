@@ -3,9 +3,9 @@
 
 import ks.core.scratcharena;
 import ks.platform;
-import ks.simd;
 import ks.tier1.strtools;
 #include "BaseVSShader.h"
+#include "shader_classes.h"
 
 BEGIN_VS_SHADER( Sample4x4_Blend, "Help for Sample4x4_Blend" )
 	

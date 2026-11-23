@@ -7,7 +7,6 @@ import ks.math.compressed_vector;
 import ks.math.mathlib;
 import ks.math.vector;
 import ks.platform;
-import ks.simd;
 #include "const.h"
 import std;
 class IHandleEntity;
@@ -18,58 +17,63 @@ typedef CGameTrace trace_t;
 class IClientUnknown;
 class IPhysicsObject;
 
+// Who owns the object behind an ICollideable. The methods are functions of the engine (engine/staticpropmgr.cpp):
+// the engine's own collideables (the static props) run them there, those of a side's entity through the hooks
+// that side installed at load (one global hook struct per side; a dedicated server has only the server's).
+enum class CollideableKind : unsigned char
+{
+	None = 0,
+	StaticProp,	// engine
+	Client,		// the client's CCollisionProperty
+	Server,		// the server's CCollisionProperty
+};
+
+// E( Id, Ret, Name, Const, Params, Args )
+#define KS_COLLIDEABLE_METHODS( E ) \
+	E( Collideable_GetEntityHandle, IHandleEntity *, GetEntityHandle, , (), () ) \
+	E( Collideable_OBBMins, const Vector &, OBBMins, const, (), () ) \
+	E( Collideable_OBBMaxs, const Vector &, OBBMaxs, const, (), () ) \
+	E( Collideable_WorldSpaceTriggerBounds, void, WorldSpaceTriggerBounds, const, ( Vector *pVecWorldMins, Vector *pVecWorldMaxs ), ( pVecWorldMins, pVecWorldMaxs ) ) \
+	E( Collideable_TestCollision, bool, TestCollision, , ( const Ray_t &ray, unsigned int fContentsMask, trace_t &tr ), ( ray, fContentsMask, tr ) ) \
+	E( Collideable_TestHitboxes, bool, TestHitboxes, , ( const Ray_t &ray, unsigned int fContentsMask, trace_t &tr ), ( ray, fContentsMask, tr ) ) \
+	E( Collideable_GetCollisionModelIndex, int, GetCollisionModelIndex, , (), () ) \
+	E( Collideable_GetCollisionModel, const model_t *, GetCollisionModel, , (), () ) \
+	E( Collideable_GetCollisionOrigin, const Vector &, GetCollisionOrigin, const, (), () ) \
+	E( Collideable_GetCollisionAngles, const QAngle &, GetCollisionAngles, const, (), () ) \
+	E( Collideable_CollisionToWorldTransform, const matrix3x4_t &, CollisionToWorldTransform, const, (), () ) \
+	E( Collideable_GetSolid, SolidType_t, GetSolid, const, (), () ) \
+	E( Collideable_GetSolidFlags, int, GetSolidFlags, const, (), () ) \
+	E( Collideable_GetIClientUnknown, IClientUnknown *, GetIClientUnknown, , (), () ) \
+	E( Collideable_GetCollisionGroup, int, GetCollisionGroup, const, (), () ) \
+	E( Collideable_WorldSpaceSurroundingBounds, void, WorldSpaceSurroundingBounds, , ( Vector *pVecMins, Vector *pVecMaxs ), ( pVecMins, pVecMaxs ) ) \
+	E( Collideable_GetRequiredTriggerFlags, uint, GetRequiredTriggerFlags, const, (), () ) \
+	E( Collideable_GetRootParentToWorldTransform, const matrix3x4_t *, GetRootParentToWorldTransform, const, (), () ) \
+	E( Collideable_GetVPhysicsObject, IPhysicsObject *, GetVPhysicsObject, const, (), () )
+
+// ", a, b" for the parameters ( a, b ), nothing for ( )
+#define KS_COLLIDEABLE_TAIL( ... ) __VA_OPT__( , ) __VA_ARGS__
+
+class ICollideable;
+
+#define KS_COLLIDEABLE_HOOK_MEMBER( Id, Ret, Name, Const, Params, Args ) \
+	Ret ( *Id )( Const ICollideable *pSelf KS_COLLIDEABLE_TAIL Params );
+
+struct CollideableHooks
+{
+	KS_COLLIDEABLE_METHODS( KS_COLLIDEABLE_HOOK_MEMBER )
+};
+
+// installed by each side when it is loaded; null for a side that is not in the image
+extern const CollideableHooks *g_pClientCollideableHooks;
+extern const CollideableHooks *g_pServerCollideableHooks;
+
+// Encapsulates collision representation for an entity
 class ICollideable
 {
 public:
-	// Gets at the entity handle associated with the collideable
-	virtual IHandleEntity	*GetEntityHandle() = 0;
+#define KS_COLLIDEABLE_DECLARE( Id, Ret, Name, Const, Params, Args ) Ret Name Params Const;
+	KS_COLLIDEABLE_METHODS( KS_COLLIDEABLE_DECLARE )
+#undef KS_COLLIDEABLE_DECLARE
 
-	// These methods return the bounds of an OBB measured in "collision" space
-	// which can be retreived through the CollisionToWorldTransform or
-	// GetCollisionOrigin/GetCollisionAngles methods
-	virtual const Vector&	OBBMins( ) const = 0;
-	virtual const Vector&	OBBMaxs( ) const = 0;
-
-	// Returns the bounds of a world-space box used when the collideable is being traced
-	// against as a trigger. It's only valid to call these methods if the solid flags
-	// have the FSOLID_USE_TRIGGER_BOUNDS flag set.
-	virtual void			WorldSpaceTriggerBounds( Vector *pVecWorldMins, Vector *pVecWorldMaxs ) const = 0;
-
-	// custom collision test
-	virtual bool			TestCollision( const Ray_t &ray, unsigned int fContentsMask, trace_t& tr ) = 0;
-
-	// Perform hitbox test, returns true *if hitboxes were tested at all*!!
-	virtual bool			TestHitboxes( const Ray_t &ray, unsigned int fContentsMask, trace_t& tr ) = 0;
-
-	// Returns the BRUSH model index if this is a brush model. Otherwise, returns -1.
-	virtual int				GetCollisionModelIndex() = 0;
-
-	// Return the model, if it's a studio model.
-	virtual const model_t*	GetCollisionModel() = 0;
-
-	// Get angles and origin.
-	virtual const Vector&	GetCollisionOrigin() const = 0;
-	virtual const QAngle&	GetCollisionAngles() const = 0;
-	virtual const matrix3x4_t&	CollisionToWorldTransform() const = 0;
-
-	// Return a SOLID_ define.
-	virtual SolidType_t		GetSolid() const = 0;
-	virtual int				GetSolidFlags() const = 0;
-
-	// Gets at the containing class...
-	virtual IClientUnknown*	GetIClientUnknown() = 0;
-	
-	// We can filter out collisions based on collision group
-	virtual int				GetCollisionGroup() const = 0;
-
-	// Returns a world-aligned box guaranteed to surround *everything* in the collision representation
-	// Note that this will surround hitboxes, trigger bounds, physics.
-	// It may or may not be a tight-fitting box and its volume may suddenly change
-	virtual void			WorldSpaceSurroundingBounds( Vector *pVecMins, Vector *pVecMaxs ) = 0;
-
-	virtual uint			GetRequiredTriggerFlags() const = 0;
-
-	// returns NULL unless this collideable has specified FSOLID_ROOT_PARENT_ALIGNED
-	virtual const matrix3x4_t	*GetRootParentToWorldTransform() const = 0;
-	virtual IPhysicsObject	*GetVPhysicsObject() const = 0;
+	CollideableKind m_collideableKind = CollideableKind::None;
 };

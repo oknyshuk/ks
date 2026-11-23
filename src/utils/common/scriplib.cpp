@@ -14,14 +14,14 @@ import ks.core.dbg;
 import ks.core.platform;
 import ks.core.types;
 import ks.platform;
-import ks.simd;
 import ks.tier1.interfaces;
 import ks.tier1.string_ops;
 import ks.tier1.strtools;
+// before anything imports ks.filesystem, whose global module fragment holds FIND_DATA
+#include "platform/linux/linux_support.h"
 #include "tier2/tier2.h"
 #include "cmdlib.h"
 #include "scriplib.h"
-#include "platform/linux/linux_support.h"
 /*
 =============================================================================
 
@@ -978,26 +978,9 @@ qboolean GetTokenizerStatus( char **pFilename, int *pLine )
 
 
 
-class CScriptLib : public IScriptLib
-{
-public:
-	virtual std::optional< std::vector< std::byte > > ReadFileToBuffer( const char *pSourceName, bool bNoOpenFailureWarning = false );
-	virtual bool WriteBufferToFile( const char *pTargetName, std::span< const std::byte > data, DiskWriteMode_t writeMode );
-	virtual int	FindFiles( char* pFileMask, bool bRecurse, std::vector< fileList_t > &fileList );
-	virtual char *MakeTemporaryFilename( char const *pchModPath, char *pPath, int pathSize );
-	virtual void DeleteTemporaryFiles( const char *pFileMask );
-	virtual int CompareFileTime( const char *pFilenameA, const char *pFilenameB );
-	virtual bool DoesFileExist( const char *pFilename );
-
-private:
-
-	int GetFileList( const char* pDirPath, const char* pPattern, std::vector< fileList_t > &fileList );
-	void RecurseFileTree_r( const char* pDirPath, int depth, std::vector< std::string > &dirList );
-};
-
 static CScriptLib g_ScriptLib;
-IScriptLib *scriptlib = &g_ScriptLib;
-IScriptLib *g_pScriptLib = &g_ScriptLib;
+CScriptLib *scriptlib = &g_ScriptLib;
+CScriptLib *g_pScriptLib = &g_ScriptLib;
 
 //-----------------------------------------------------------------------------
 // Existence check

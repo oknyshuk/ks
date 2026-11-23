@@ -2,8 +2,6 @@
 // Copyright (c) 1996-2005 Valve Corporation
 
 module;
-#include <math.h>
-#include <stdlib.h>
 #include "eiface.h"
 #include "engine/IEngineTrace.h"
 #include "gametypes.h"
@@ -22,10 +20,6 @@ module;
 #include "../ai_criteria.h"
 #include "../baseentity.h"
 #include "cs_gamerules.h"
-#include "../entity_dispatch.h"
-#include "../entity_dispatch_list.h"
-#include "../entity_kinds_dump.h"
-#include "../gamerules_register.h"
 #include "../predictable_entity.h"
 #include "../reflect_datamap.h"
 #include "../reflect_sendtable.h"
@@ -33,7 +27,10 @@ module;
 #include "../util.h"
 module ks.server;
 
+import ks.tier1.closed_set;
+
 import std;
+import std.compat;
 import ks.core.basetypes;
 import ks.core.cmdline;
 import ks.core.dbg;
@@ -51,7 +48,6 @@ import ks.math.ssemath;
 import ks.math.vector;
 import ks.math.vector2d;
 import ks.platform;
-import ks.simd;
 import ks.tier1.convar;
 import ks.tier1.exprevaluator;
 import ks.tier1.fmtstr;
@@ -68,28 +64,50 @@ import ks.tier1.strtools;
 import ks.tier1.vector_ops;
 import ks.vstdlib.jobthread;
 import ks.vstdlib.vstrtools;
-import :fish;
-import :vscript;
+import :shared_defs;
+import :game_system;
+import :entity_handle;
+import :entity_io;
+import :physics;
+import :animating;
+import :flex;
+import :combat_character;
+import :breakable;
+import :brush;
+import :env;
+import :effects;
+import :tempent;
+import :logic;
 import :player;
+import :gamerules;
+import :nav;
+import :vscript_glue;
+import :weapon_info;
+import :entity_list;
+import :props;
+import :triggers;
+import :entity;
+import :sound;
 import :sharedvar;
-import :baseentity;
+import :reflect_fields;
 import :cstrike15.Effects.chicken;
-import :cstrike15.cs_player;
+import :cstrike15.weapons;
+import :cstrike15.gamerules;
+import :cstrike15.nav;
+import :cstrike15.player;
+import :cstrike15.stats;
 import :cstrike15.bot.bot;
 import :cstrike15.bot.cs_bot;
-import :cstrike15.cs_playeranimstate;
-import :cstrike15.cs_team;
-import :cstrike15.cs_player_2;
 import :cstrike15.hostage.cs_simple_hostage;
-import :nav_4;
+import :phys_objects;
 import :econ.econ_item_schema_minimal;
-import :entity_dispatch;
-import :entity_kind;
-import :entityutil;
-import :entity_2;
+import :functors;
 import ks.game.shareddefs;
 import ks.game.gamemovement;
 import ks.game.mapentities_shared;
+import :cstrike15.cs_gamerules_ents;
+import :entity_kinds;
+import :gamesystem_kinds;
 
 class BotProfile;
 class CAmmoDef;
@@ -240,17 +258,50 @@ LINK_ENTITY_TO_CLASS_ALIAS( info_deathmatch_spawn, SpawnPoint );
 LINK_ENTITY_TO_CLASS_ALIAS( info_armsrace_counterterrorist, SpawnPoint );
 LINK_ENTITY_TO_CLASS_ALIAS( info_armsrace_terrorist, SpawnPoint );
 
+// The vote issues: a closed set over CBaseIssue (their former virtuals dispatch on m_kind). Every issue is
+// made by NewTeamIssue/NewGlobalIssue, which give it the kind of its class.
+static constexpr std::meta::info kVoteIssues[] = {
+	^^CChangeLevelIssue,
+	^^CKickIssue,
+	^^CLoadBackupIssue,
+	^^CNextLevelIssue,
+	^^CNotReadyForMatchIssue,
+	^^CPauseMatchIssue,
+	^^CReadyForMatchIssue,
+	^^CRestartGameIssue,
+	^^CScrambleTeams,
+	^^CStartTimeOutIssue,
+	^^CSurrender,
+	^^CSwapTeams,
+	^^CUnpauseMatchIssue,
+};
+using IssueKinds = ks::closed_set< ^^CBaseIssue, kVoteIssues >;
+
+template< typename TIssue >
+TIssue *NewIssue( CVoteController *pVoteController )
+{
+	TIssue *pIssue = new TIssue( pVoteController );
+	pIssue->m_kind = IssueKinds::kind_of< TIssue >;
+	return pIssue;
+}
+
+void CBaseIssue::Destroy( CBaseIssue *pIssue )
+{
+	if ( pIssue )
+		IssueKinds::destroy( pIssue, pIssue->m_kind );
+}
+
 template< typename TIssue >
 void NewTeamIssue()
 {
-	new TIssue( g_voteControllerT );
-	new TIssue( g_voteControllerCT );
+	NewIssue< TIssue >( g_voteControllerT );
+	NewIssue< TIssue >( g_voteControllerCT );
 }
 
 template< typename TIssue >
 void NewGlobalIssue()
 {
-	new TIssue( g_voteControllerGlobal );
+	NewIssue< TIssue >( g_voteControllerGlobal );
 }
 
 SpawnPoint::SpawnPoint() : m_bEnabled( true ), m_nType( 0 )
@@ -343,26 +394,6 @@ CNavArea * SpawnPointCoopEnemy::FindNearestArea( void )
 	return m_pMyArea;
 }
 
-class CPointGiveAmmo : public CPointEntity
-{
-	DECLARE_CLASS( CPointGiveAmmo, CPointEntity );
-
-	public:
-	void	Spawn_Impl( void );
-	void	Precache_Impl( void );
-
-	// Input handlers
-	[[= ks::reflect::Input{ .name = "GiveAmmo", .type = FIELD_VOID } ]] void InputGiveAmmo( inputdata_t &inputdata );
-
-	DECLARE_DATADESC();
-
-	// 		int			m_nDamage;
-	// 		int			m_bitsDamageType;
-	// 		float		m_flRadius;
-	// 		float		m_flDelay;
-	// 		string_t	m_strTarget;
-	EHANDLE		m_pActivator;
-};
 
 IMPLEMENT_REFLECT_DATAMAP( CPointGiveAmmo )
 
@@ -396,15 +427,15 @@ void CPointGiveAmmo::InputGiveAmmo( inputdata_t &data )
 {
 	m_pActivator = data.pActivator;
 
-	CBasePlayer *pPlayer = dynamic_cast< CBasePlayer* >( m_pActivator.Get() );
+	CBasePlayer *pPlayer = entity_cast<CBasePlayer>( m_pActivator.Get() );
 
 	if ( pPlayer )
 	{
 		for ( int i = 0; i < 2; ++i )
 		{
-			CWeaponCSBase *pWeapon = dynamic_cast< CWeaponCSBase* >( pPlayer->Weapon_GetSlot( WEAPON_SLOT_RIFLE ) );
+			CWeaponCSBase *pWeapon = entity_cast<CWeaponCSBase>( pPlayer->Weapon_GetSlot( WEAPON_SLOT_RIFLE ) );
 			if ( i == 1 )
-				pWeapon = dynamic_cast< CWeaponCSBase* >( pPlayer->Weapon_GetSlot( WEAPON_SLOT_PISTOL ) );
+				pWeapon = entity_cast<CWeaponCSBase>( pPlayer->Weapon_GetSlot( WEAPON_SLOT_PISTOL ) );
 
 			if ( pWeapon )
 			{
@@ -440,25 +471,13 @@ void CPointGiveAmmo::InputGiveAmmo( inputdata_t &data )
 }
 
 //-----------------------------------------------------------------------------
-class CCoopBonusCoin : public CDynamicProp
-{
-	public:
-	DECLARE_CLASS( CCoopBonusCoin, CDynamicProp );
-
-	void CoinTouch( CBaseEntity *pOther );
-	void CoinFadeOut( void );
-	//void CoinThink( void );
-	void Precache_Impl( void );
-	void Spawn_Impl( void ) ; 
-	void StartFadeOut( float delay );
-};
 
 LINK_ENTITY_TO_CLASS( item_coop_coin, CCoopBonusCoin );
-PRECACHE_REGISTER( item_coop_coin );
+PRECACHE_REGISTER( SERVERGLOBAL, item_coop_coin );
 
 void CCoopBonusCoin::CoinTouch( CBaseEntity *pOther )
 {
-	CCSPlayer *pPlayer = dynamic_cast< CCSPlayer* >( pOther );
+	CCSPlayer *pPlayer = entity_cast<CCSPlayer>( pOther );
 	if ( !pPlayer || !CSGameRules() )
 		return;
 
@@ -542,7 +561,7 @@ void CCoopBonusCoin::CoinFadeOut( void )
 	}
 }
 
-REGISTER_GAMERULES_CLASS( CCSGameRules );
+static CGameRulesRegister s_GameRulesRegister_CCSGameRules( "CCSGameRules", &CGameRulesRegister::Create< CCSGameRules > );
 
 IMPLEMENT_REFLECT_TABLE( CCSGameRules, DT_CSGameRules );
 
@@ -2346,10 +2365,8 @@ const char *sTeamNames[] =
     // Voice helper
     // --------------------------------------------------------------------------------------------------- //
 
-    class CVoiceGameMgrHelper : public IVoiceGameMgrHelper
+    bool IVoiceGameMgrHelper::CanPlayerHearPlayer( CBasePlayer *pListener, CBasePlayer *pTalker, bool &bProximity )
     {
-    public:
-        virtual bool		CanPlayerHearPlayer( CBasePlayer *pListener, CBasePlayer *pTalker, bool &bProximity )
         {
             if ( pListener == nullptr || pTalker == nullptr )
                 return false;
@@ -2359,8 +2376,8 @@ const char *sTeamNames[] =
 
             return CSGameRules()->CanPlayerHearTalker( pListener, pTalker, false );
         }
-    };
-    CVoiceGameMgrHelper g_VoiceGameMgrHelper;
+    }
+    IVoiceGameMgrHelper g_VoiceGameMgrHelper;
     IVoiceGameMgrHelper *g_pVoiceGameMgrHelper = &g_VoiceGameMgrHelper;
 
     // --------------------------------------------------------------------------------------------------- //
@@ -2921,7 +2938,7 @@ static void tweak_ammo_impulses( const CCommand &args )
     //			&outPos - Return point
     // Output : Returns true and fills in outPos if it found a spot.
     //-----------------------------------------------------------------------------
-    bool EntityPlacementTest( CBaseEntity *pMainEnt, const Vector &vOrigin, Vector &outPos, bool bDropToGround, unsigned int mask, ITraceFilter *pFilter )
+    bool EntityPlacementTest( CBaseEntity *pMainEnt, const Vector &vOrigin, Vector &outPos, bool bDropToGround, unsigned int mask, TraceFilterView pFilter )
     {
         // This function moves the box out in each dimension in each step trying to find empty space like this:
         //
@@ -3133,17 +3150,12 @@ static void tweak_ammo_impulses( const CCommand &args )
         }
     };
 
-    CCSMatch::CCSMatch()
-    {
-        Reset();
-    }
-
     void CCSMatch::Reset( void )
     {
         m_actualRoundsPlayed = 0;
-        CSGameRules()->SetTotalRoundsPlayed( 0 );
+        m_pRules->SetTotalRoundsPlayed( 0 );
 		m_nOvertimePlaying = 0;
-		CSGameRules()->SetOvertimePlaying( 0 );
+		m_pRules->SetOvertimePlaying( 0 );
 
         m_ctScoreFirstHalf = 0;
         m_ctScoreSecondHalf = 0;
@@ -3155,7 +3167,7 @@ static void tweak_ammo_impulses( const CCommand &args )
 		m_terroristScoreOvertime = 0;
         m_terroristScoreTotal = 0;
         
-        if ( CSGameRules()->HasHalfTime() )
+        if ( m_pRules->HasHalfTime() )
         {
             SetPhase( GAMEPHASE_PLAYING_FIRST_HALF );
         }
@@ -3168,7 +3180,7 @@ static void tweak_ammo_impulses( const CCommand &args )
 
     void CCSMatch::SetPhase( GamePhase phase )
     {
-		CCSGameRules *pRules = CSGameRules();
+		CCSGameRules *pRules = m_pRules;
 		if ( ( m_phase == GAMEPHASE_HALFTIME ) && mp_halftime_pausematch.GetInt() && pRules )
 		{	// when halftime is over, we pause the match if needed
 			if ( !pRules->IsMatchWaitingForResume() )
@@ -3184,29 +3196,29 @@ static void tweak_ammo_impulses( const CCommand &args )
 		if ( ( m_phase == GAMEPHASE_HALFTIME ) && m_nOvertimePlaying && mp_overtime_halftime_pausetimer.GetInt() )
 			mp_halftime_pausetimer.SetValue( mp_overtime_halftime_pausetimer.GetInt() );
 
-        EnableFullAlltalk( CSGameRules()->IsWarmupPeriod() || m_phase == GAMEPHASE_HALFTIME || m_phase == GAMEPHASE_MATCH_ENDED );
+        EnableFullAlltalk( m_pRules->IsWarmupPeriod() || m_phase == GAMEPHASE_HALFTIME || m_phase == GAMEPHASE_MATCH_ENDED );
 
-        CSGameRules()->SetGamePhase( phase );
+        m_pRules->SetGamePhase( phase );
     }
 
     void CCSMatch::AddTerroristWins( int numWins )
     {
         m_actualRoundsPlayed += numWins;
-        CSGameRules()->SetTotalRoundsPlayed( m_actualRoundsPlayed );
+        m_pRules->SetTotalRoundsPlayed( m_actualRoundsPlayed );
         AddTerroristScore( numWins );
     }
     
     void CCSMatch::AddCTWins( int numWins )
     {
         m_actualRoundsPlayed += numWins;
-        CSGameRules()->SetTotalRoundsPlayed( m_actualRoundsPlayed );
+        m_pRules->SetTotalRoundsPlayed( m_actualRoundsPlayed );
         AddCTScore( numWins );
     }
 
 	void CCSMatch::IncrementRound( int nNumRounds )
 	{
 		m_actualRoundsPlayed += nNumRounds;
-		CSGameRules()->SetTotalRoundsPlayed( m_actualRoundsPlayed );
+		m_pRules->SetTotalRoundsPlayed( m_actualRoundsPlayed );
 	}
 
     void CCSMatch::AddTerroristBonusPoints( int points )
@@ -3260,7 +3272,7 @@ static void tweak_ammo_impulses( const CCommand &args )
 	void CCSMatch::GoToOvertime( int numOvertimesToAdd )
 	{
 		m_nOvertimePlaying += numOvertimesToAdd;
-		CSGameRules()->SetOvertimePlaying( m_nOvertimePlaying );
+		m_pRules->SetOvertimePlaying( m_nOvertimePlaying );
 	}
 
     void CCSMatch::SwapTeamScores( void )
@@ -3364,6 +3376,11 @@ static void tweak_ammo_impulses( const CCommand &args )
 	// --------------------------------------------------------------------------------------------------- //
 	CCSGameRules::CCSGameRules()
 	{
+	m_kind = GameSystemKinds::kind_of< CCSGameRules >;
+		// Formerly run by CCSMatch's constructor through CSGameRules(); now that the rules are published
+		// only after construction it runs here, once every member exists, through m_match's owner pointer.
+		m_match.Reset();
+
 		m_flLastThinkTime = gpGlobals->curtime;
 
 		m_iRoundTime = 0;
@@ -3430,7 +3447,7 @@ static void tweak_ammo_impulses( const CCommand &args )
 		m_bTCantBuy = false;
 		m_bForceTeamChangeSilent = false;
 		m_bLoadingRoundBackupData = false;
-		m_pfnCalculateEndOfRoundMVPHook = nullptr;
+		m_pfnCalculateEndOfRoundMVPHook.reset();
 
 		m_bMapHasBombTarget = false;
 		m_bMapHasRescueZone = false;
@@ -3608,6 +3625,11 @@ static void tweak_ammo_impulses( const CCommand &args )
 
 		m_phaseChangeAnnouncementTime = 0.0f;
 		m_fNextUpdateTeamClanNamesTime = 0.0f;
+	}
+
+	void CCSGameRules::FinishConstruction()
+	{
+		contract_assert( g_pGameRules == this );
 
 		// Create the team managers
 		for ( int i = 0; i < std::size( sTeamNames ); i++ )
@@ -3725,7 +3747,7 @@ static void tweak_ammo_impulses( const CCommand &args )
 		ClearItemsDroppedDuringMatch();
     }
 
-    void CCSGameRules::RefreshSkillData( bool /* forceUpdate */ )
+    void CCSGameRules::RefreshSkillData_Impl( bool /* forceUpdate */ )
     {
         // NOTE[pmf]: The base class loads skill configuration files which we
         // do not want for CS:GO
@@ -3734,18 +3756,18 @@ static void tweak_ammo_impulses( const CCommand &args )
     //-----------------------------------------------------------------------------
     // Purpose: 
     //-----------------------------------------------------------------------------
-    void CCSGameRules::UpdateClientData( CBasePlayer *player )
+    void CCSGameRules::UpdateClientData_Impl( CBasePlayer *player )
     {
     }
 
-    int CCSGameRules::GetMaxHumanPlayers() const
+    int CCSGameRules::GetMaxHumanPlayers_Impl() const
     {
         int iGameType = g_pGameTypes->GetCurrentGameType();
         int iGameMode = g_pGameTypes->GetCurrentGameMode();
         return g_pGameTypes->GetMaxPlayersForTypeAndMode( iGameType, iGameMode );
     }
 
-    void CCSGameRules::ClientCommandKeyValues( edict_t *pEntity, KeyValues *pKeyValues )
+    void CCSGameRules::ClientCommandKeyValues_Impl( edict_t *pEntity, KeyValues *pKeyValues )
     {
         CCSPlayer *pPlayer = ToCSPlayer( GetContainingEntity( pEntity ) );
         if ( !pPlayer )
@@ -4454,7 +4476,7 @@ static bool Helper_CheckFieldAppliesToTeam( char const *szField, int nTeam )
 		return pRules->CoopCollectBonusCoin();
 	}
 
-    void CCSGameRules::RegisterScriptFunctions( void )
+    void CCSGameRules::RegisterScriptFunctions_Impl( void )
     {
         ScriptRegisterFunction( g_pScriptVM, ScriptSetPlayerCompletedTraining, "Sets whether the player has completed the initial portion of the training map." );
         ScriptRegisterFunction( g_pScriptVM, ScriptGetPlayerCompletedTraining, "Returns true if the player has completed the initial portion of the training map." );
@@ -4497,7 +4519,7 @@ static bool Helper_CheckFieldAppliesToTeam( char const *szField, int nTeam )
     // Output :
     //-----------------------------------------------------------------------------
 extern ConVar nextmap_print_enabled;
-    bool CCSGameRules::ClientCommand( CBaseEntity *pEdict, const CCommand &args )
+    bool CCSGameRules::ClientCommand_Impl( CBaseEntity *pEdict, const CCommand &args )
     {
         CCSPlayer *pPlayer = ToCSPlayer( pEdict );
 
@@ -4546,7 +4568,7 @@ extern ConVar nextmap_print_enabled;
         {
             return true;
         }
-        else if( BaseClass::ClientCommand( pEdict, args ) )
+        else if( BaseClass::ClientCommand_Impl( pEdict, args ) )
         {
             return true;
         }
@@ -4563,7 +4585,7 @@ extern ConVar nextmap_print_enabled;
     //-----------------------------------------------------------------------------
     // Purpose: Player has just spawned. Equip them.
     //-----------------------------------------------------------------------------
-    void CCSGameRules::PlayerSpawn( CBasePlayer *pBasePlayer )
+    void CCSGameRules::PlayerSpawn_Impl( CBasePlayer *pBasePlayer )
     {
         CCSPlayer *pPlayer = ToCSPlayer( pBasePlayer );
         if ( !pPlayer )
@@ -4586,7 +4608,7 @@ extern ConVar nextmap_print_enabled;
         CBaseEntity	*pWeaponEntity = nullptr;
         while ( ( pWeaponEntity = gEntList.FindEntityByClassname( pWeaponEntity, "game_player_equip" )) != nullptr )
         {
-			CGamePlayerEquip *pEquip = dynamic_cast<CGamePlayerEquip*>( pWeaponEntity );
+			CGamePlayerEquip *pEquip = entity_cast<CGamePlayerEquip>( pWeaponEntity );
 			if ( pEquip && !pEquip->UseOnly() )
 			{
 				if ( addDefault && pEquip->StripFirst() )
@@ -4770,7 +4792,7 @@ extern ConVar nextmap_print_enabled;
         return retval;
     }
 
-    void CCSGameRules::RadiusDamage( const CTakeDamageInfo &info, const Vector &vecSrcIn, float flRadius, int iClassIgnore, CBaseEntity * pEntityIgnore )
+    void CCSGameRules::RadiusDamage_Impl( const CTakeDamageInfo &info, const Vector &vecSrcIn, float flRadius, int iClassIgnore, CBaseEntity * pEntityIgnore )
     {
         RadiusDamage( info, vecSrcIn, flRadius, iClassIgnore, false );
     }
@@ -4793,7 +4815,7 @@ extern ConVar nextmap_print_enabled;
 
         // [tj] used to determine which achievement to award for sufficient kills
         CBaseEntity* pInflictor = info.GetInflictor();
-        bool isGrenade = dynamic_cast< CHEGrenadeProjectile* >( pInflictor ) != nullptr;
+        bool isGrenade = entity_cast<CHEGrenadeProjectile>( pInflictor ) != nullptr;
         bool isBomb = pInflictor && V_strcmp(pInflictor->GetClassname(), "planted_c4") == 0;
 
         vecEndPos.Init();
@@ -5139,7 +5161,7 @@ extern ConVar nextmap_print_enabled;
 		// If the weapon has a silencer but it isn't currently attached, add "_off" suffix to the weapon name so hud can find an alternate icon
 		if ( pInflictor && pScorer && (pInflictor == pScorer) )
 		{
-			CWeaponCSBase* pWeapon = dynamic_cast< CWeaponCSBase* >( pScorer->GetActiveWeapon() );
+			CWeaponCSBase* pWeapon = entity_cast<CWeaponCSBase>( pScorer->GetActiveWeapon() );
 			if ( pWeapon && pWeapon->HasSilencer() && !pWeapon->IsSilenced() )
 			{
 				if ( V_strEndsWith( killer_weapon_name, "silencer" ) )
@@ -5162,7 +5184,7 @@ extern ConVar nextmap_print_enabled;
     //			*pKiller - 
     //			*pInflictor - 
     //-----------------------------------------------------------------------------
-    void CCSGameRules::DeathNotice( CBasePlayer *pVictim, const CTakeDamageInfo &info )
+    void CCSGameRules::DeathNotice_Impl( CBasePlayer *pVictim, const CTakeDamageInfo &info )
     {
         // Find the killer & the scorer
         CBaseEntity *pInflictor = info.GetInflictor();
@@ -5180,7 +5202,7 @@ extern ConVar nextmap_print_enabled;
 
 			bool bHeadshot = ( pScorer ) && ( info.GetDamageType() & DMG_HEADSHOT );
 			int priority = bHeadshot ? 8 : 7;
-			CCSPlayer* player = ( dynamic_cast< CCSPlayer* >(pScorer) );
+			CCSPlayer* player = ( entity_cast<CCSPlayer>(pScorer) );
 
 			if ( player )
 			{
@@ -5272,7 +5294,7 @@ extern ConVar nextmap_print_enabled;
     //=========================================================
 
 extern ConVar ff_damage_reduction_bullets;
-	void CCSGameRules::PlayerKilled( CBasePlayer *pVictim, const CTakeDamageInfo &info )
+	void CCSGameRules::PlayerKilled_Impl( CBasePlayer *pVictim, const CTakeDamageInfo &info )
     {
         CBaseEntity *pInflictor = info.GetInflictor();
         CBaseEntity *pKiller = info.GetAttacker();
@@ -5282,7 +5304,7 @@ extern ConVar ff_damage_reduction_bullets;
 
 		// determine whether this is a positive or negative kill
 		int numPointsForPlayerKill = IPointsForKill( pScorer, pVictim );
-		CWeaponCSBase* pWeapon = dynamic_cast<CWeaponCSBase *>( info.GetWeapon() );
+		CWeaponCSBase* pWeapon = entity_cast<CWeaponCSBase>( info.GetWeapon() );
 
         // [tj] Flag the round as non-lossless for the appropriate team.
         // [menglish] Set the death flags depending on a nemesis system
@@ -5336,7 +5358,7 @@ extern ConVar ff_damage_reduction_bullets;
         }
         else
         {
-			if ( ( !pCSScorer && !dynamic_cast< CBaseGrenade * >( pInflictor ) && !dynamic_cast< CInferno * >( pInflictor ) ) ||	// special case for suicide tracking: exclude grenade exploding when thrower disconnected
+			if ( ( !pCSScorer && !entity_cast<CBaseGrenade>( pInflictor ) && !entity_cast<CInferno>( pInflictor ) ) ||	// special case for suicide tracking: exclude grenade exploding when thrower disconnected
 				( pCSVictim == pCSScorer ) )
 			{
 				if ( UseSuicidePenalty() && 
@@ -5389,7 +5411,7 @@ extern ConVar ff_damage_reduction_bullets;
 				}
 			}
 
-            BaseClass::PlayerKilled( pVictim, info );
+            BaseClass::PlayerKilled_Impl( pVictim, info );
         }
 
         // check for team-killing, and give monetary rewards/penalties
@@ -5490,7 +5512,7 @@ extern ConVar ff_damage_reduction_bullets;
 				}
 			}
 
-			CWeaponCSBase* pWeapon = dynamic_cast<CWeaponCSBase *>( info.GetWeapon() );
+			CWeaponCSBase* pWeapon = entity_cast<CWeaponCSBase>( info.GetWeapon() );
 			CEconItemView *pEconWeapon = pWeapon ? pWeapon->GetEconItemView() : nullptr ;
 
 			EconEntity_OnOwnerKillEaterEvent( pEconWeapon, pCSScorer, pCSVictim, kKillEaterEvent_PlayerKill );
@@ -5558,7 +5580,7 @@ extern ConVar ff_damage_reduction_bullets;
 		/** Removed for partner depot **/
 	}
 
-    void CCSGameRules::InitDefaultAIRelationships()
+    void CCSGameRules::InitDefaultAIRelationships_Impl()
     {
         //  Allocate memory for default relationships
         CBaseCombatCharacter::AllocateDefaultRelationships();
@@ -5581,7 +5603,7 @@ extern ConVar ff_damage_reduction_bullets;
     //------------------------------------------------------------------------------
     // Purpose : Return classify text for classify type
     //------------------------------------------------------------------------------
-    const char *CCSGameRules::AIClassText(int classType)
+    const char *CCSGameRules::AIClassText_Impl(int classType)
     {
         switch (classType)
         {
@@ -5598,7 +5620,7 @@ extern ConVar ff_damage_reduction_bullets;
     //			*pWeapon - 
     // Output : Returns true on success, false on failure.
     //-----------------------------------------------------------------------------
-    bool CCSGameRules::FShouldSwitchWeapon( CBasePlayer *pPlayer, CBaseCombatWeapon *pWeapon )
+    bool CCSGameRules::FShouldSwitchWeapon_Impl( CBasePlayer *pPlayer, CBaseCombatWeapon *pWeapon )
     {
         bool bIsBeingGivenItem = false;
         CCSPlayer *pCSPlayer = ToCSPlayer( pPlayer );
@@ -5625,7 +5647,7 @@ extern ConVar ff_damage_reduction_bullets;
             return false;
         }
 
-        return BaseClass::FShouldSwitchWeapon( pPlayer, pWeapon );
+        return BaseClass::FShouldSwitchWeapon_Impl( pPlayer, pWeapon );
     }
 
     //-----------------------------------------------------------------------------
@@ -5651,22 +5673,22 @@ extern ConVar ff_damage_reduction_bullets;
     // Input  : *pPlayer - 
     // Output : const char
     //-----------------------------------------------------------------------------
-    const char *CCSGameRules::SetDefaultPlayerTeam( CBasePlayer *pPlayer )
+    const char *CCSGameRules::SetDefaultPlayerTeam_Impl( CBasePlayer *pPlayer )
     {
         contract_assert( pPlayer );
-        return BaseClass::SetDefaultPlayerTeam( pPlayer );
+        return BaseClass::SetDefaultPlayerTeam_Impl( pPlayer );
     }
 
-    void CCSGameRules::LevelInitPreEntity()
+    void CCSGameRules::LevelInitPreEntity_Impl()
     {
-        BaseClass::LevelInitPreEntity();
+        BaseClass::LevelInitPreEntity_Impl();
 
         // TODO for CZ-style hostages: TheHostageChatter->Precache();
     }
 
-    void CCSGameRules::LevelInitPostEntity()
+    void CCSGameRules::LevelInitPostEntity_Impl()
     {
-        BaseClass::LevelInitPostEntity();
+        BaseClass::LevelInitPostEntity_Impl();
 
         m_bLevelInitialized = false; // re-count CT and T start spots now that they exist
 
@@ -5674,7 +5696,7 @@ extern ConVar ff_damage_reduction_bullets;
         CheckMapConditions();
     }
     
-    float CCSGameRules::FlPlayerFallDamage( CBasePlayer *pPlayer )
+    float CCSGameRules::FlPlayerFallDamage_Impl( CBasePlayer *pPlayer )
     {
         float fFallVelocity = pPlayer->m_Local.m_flFallVelocity - CS_PLAYER_MAX_SAFE_FALL_SPEED;
         float fallDamage = fFallVelocity * CS_DAMAGE_FOR_FALL_SPEED;
@@ -5696,15 +5718,15 @@ extern ConVar ff_damage_reduction_bullets;
         return fallDamage;
     } 
 
-	bool CCSGameRules::ClientConnected( edict_t *pEntity, const char *pszName, const char *pszAddress, char *reject, int maxrejectlen )
+	bool CCSGameRules::ClientConnected_Impl( edict_t *pEntity, const char *pszName, const char *pszAddress, char *reject, int maxrejectlen )
 	{
-		if ( !BaseClass::ClientConnected( pEntity, pszName, pszAddress, reject, maxrejectlen ) )
+		if ( !BaseClass::ClientConnected_Impl( pEntity, pszName, pszAddress, reject, maxrejectlen ) )
 			return false;
 
 		return true;
 	}
     
-    void CCSGameRules::ClientDisconnected( edict_t *pClient )
+    void CCSGameRules::ClientDisconnected_Impl( edict_t *pClient )
     {
 		// [vitaliy] Players who disconnect while alive and reconnect in competitive mode before the end of the round will not receive win money just like suicide
 		if ( CCSPlayer *pPlayer = ToCSPlayer( GetContainingEntity( pClient ) ) )
@@ -5715,7 +5737,7 @@ extern ConVar ff_damage_reduction_bullets;
 			}
 		}
 
-        BaseClass::ClientDisconnected( pClient );
+        BaseClass::ClientDisconnected_Impl( pClient );
 
         // [tj] Clear domination data when a player disconnects
         if ( CCSPlayer *pPlayer = ToCSPlayer( GetContainingEntity( pClient ) ) )
@@ -5731,9 +5753,9 @@ extern ConVar ff_damage_reduction_bullets;
     }
 
     // Called when game rules are destroyed by CWorld
-    void CCSGameRules::LevelShutdown()
+    void CCSGameRules::LevelShutdown_Impl()
     {
-        BaseClass::LevelShutdown();
+        BaseClass::LevelShutdown_Impl();
     }
 
     //---------------------------------------------------------------------------------------------------
@@ -5899,6 +5921,9 @@ extern ConVar ff_damage_reduction_bullets;
                 if ( !pPlayer )
                     continue;
 
+                if ( pPlayer->GetTeamNumber() != pTeam->GetTeamNumber() )
+                    Warning( "InitializePlayerCounts: %s is on team list %d but has team number %d (pending %d)\n",
+                        pPlayer->GetPlayerName(), pTeam->GetTeamNumber(), pPlayer->GetTeamNumber(), pPlayer->GetPendingTeamNumber() );
                 contract_assert( pPlayer->GetTeamNumber() == pTeam->GetTeamNumber() );
 
                 switch ( pTeam->GetTeamNumber() )
@@ -7906,7 +7931,7 @@ extern ConVar sv_guardian_heavy_count;
 
 		while ( ( pNextChicken = gEntList.FindEntityByClassname( pNextChicken, "chicken" ) ) != nullptr )
 		{
-			CChicken * pChicken = dynamic_cast< CChicken* >( pNextChicken );
+			CChicken * pChicken = entity_cast<CChicken>( pNextChicken );
 			if ( pChicken && pChicken->GetLeader( ) )
 			{
 				if ( TheNavMesh )
@@ -8393,11 +8418,11 @@ extern ConVar sv_guardian_heavy_count;
 extern void ServerThinkReplayUploader();
 extern ConVar mp_do_warmup_period;
 extern ConVar mp_warmup_pausetimer;
-    void CCSGameRules::Think()
+    void CCSGameRules::Think_Impl()
     {
         // NOTE: We are skipping calling CTeamplayRules::Think() and  CMultiplayRules::Think()
         // by calling CGameRules directly.   Be aware of this.
-        CGameRules::Think();
+        CGameRules::Think_Impl();
 // 		if ( m_DeferredCallQueue.Count() > 0 && gpGlobals->curtime > m_flDeferredCallDispatchTime )
 // 		{
 // 			m_DeferredCallQueue.CallQueued();
@@ -8443,7 +8468,7 @@ extern ConVar mp_warmup_pausetimer;
 			if ( m_bPlayerItemsHaveBeenDisplayed )
 				ClearItemsDroppedDuringMatch();
 
-			CCSPlayerResource *pResource = dynamic_cast< CCSPlayerResource * >( g_pPlayerResource );
+			CCSPlayerResource *pResource = entity_cast<CCSPlayerResource>( g_pPlayerResource );
 			if ( pResource )
 				pResource->ForcePlayersPickColors();
 		}
@@ -8812,7 +8837,7 @@ extern ConVar mp_warmup_pausetimer;
 						m_bGameRestart = true;
 						FreezePlayers();
 
-						CCSPlayerResource *pResource = dynamic_cast< CCSPlayerResource * >( g_pPlayerResource );
+						CCSPlayerResource *pResource = entity_cast<CCSPlayerResource>( g_pPlayerResource );
 						if ( pResource )
 							pResource->ForcePlayersPickColors();
 
@@ -8909,7 +8934,7 @@ extern ConVar mp_warmup_pausetimer;
                     if (!player->IsBot())
                         continue;
 
-                    CCSBot *bot = dynamic_cast< CCSBot * >(player);
+                    CCSBot *bot = entity_cast<CCSBot>(player);
                     if ( !bot )
                         continue;
 
@@ -9184,11 +9209,11 @@ extern ConVar mp_warmup_pausetimer;
 
     // The bots do their processing after physics simulation etc so their visibility checks don't recompute
     // bone positions multiple times a frame.
-    void CCSGameRules::EndGameFrame( void )
+    void CCSGameRules::EndGameFrame_Impl( void )
     {
         TheCSBots()->StartFrame();
 
-        BaseClass::EndGameFrame();
+        BaseClass::EndGameFrame_Impl();
     }
 
 void ServerThinkReplayUploader()
@@ -9283,7 +9308,7 @@ extern ConVar nextmap_print_enabled;
 				case k_EEndMatchMapVoteState_VoteInProgress:
 					{
 						// waiting for the vote outcome
-						CCSPlayerResource *pResource = dynamic_cast< CCSPlayerResource * >( g_pPlayerResource );
+						CCSPlayerResource *pResource = entity_cast<CCSPlayerResource>( g_pPlayerResource );
 						if ( pResource && pResource->EndMatchNextMapAllVoted() )
 						{
 							m_eEndMatchMapVoteState = k_EEndMatchMapVoteState_AllPlayersVoted;
@@ -11240,7 +11265,7 @@ static void mp_dump_timers( const CCommand &args )
     {
         if ( UTIL_IsCommandIssuedByServerAdmin() )
         {
-            CCSGameRules *pRules = dynamic_cast<CCSGameRules*>( GameRules() );
+            CCSGameRules *pRules = CSGameRules();
 
             if ( pRules )
             {
@@ -11256,7 +11281,7 @@ static void mp_dump_timers( const CCommand &args )
     {
         if ( UTIL_IsCommandIssuedByServerAdmin() )
         {
-            CCSGameRules *pRules = dynamic_cast<CCSGameRules*>( GameRules() );
+            CCSGameRules *pRules = CSGameRules();
 
             if ( pRules )
             {
@@ -11271,7 +11296,7 @@ static void mp_dump_timers( const CCommand &args )
     // sort function for the list of players that we're going to use to scramble the teams
     int ScramblePlayersSort( CCSPlayer* const *p1, CCSPlayer* const *p2 )
     {
-        CCSPlayerResource *pResource = dynamic_cast< CCSPlayerResource * >( g_pPlayerResource );
+        CCSPlayerResource *pResource = entity_cast<CCSPlayerResource>( g_pPlayerResource );
 
         if ( pResource )
         {
@@ -11290,7 +11315,7 @@ static void mp_dump_timers( const CCommand &args )
 	{
 		if ( UTIL_IsCommandIssuedByServerAdmin() )
 		{
-			CCSGameRules *pRules = dynamic_cast<CCSGameRules*>( GameRules() );
+			CCSGameRules *pRules = CSGameRules();
 
 			if ( pRules )
 			{
@@ -11310,7 +11335,7 @@ static void mp_dump_timers( const CCommand &args )
 	{
 		if ( UTIL_IsCommandIssuedByServerAdmin() )
 		{
-			CCSGameRules *pRules = dynamic_cast<CCSGameRules*>( GameRules() );
+			CCSGameRules *pRules = CSGameRules();
 
 			if ( pRules && pRules->IsMatchWaitingForResume() )
 			{
@@ -11580,7 +11605,7 @@ static void mp_dump_timers( const CCommand &args )
                 if ( !pPlayer )
                     continue;
 
-                CCSBot *bot = dynamic_cast< CCSBot * >(pPlayer);
+                CCSBot *bot = entity_cast<CCSBot>(pPlayer);
                 if ( bot )
                     continue; // don't swap bots - the bot system will handle that
 
@@ -11610,7 +11635,7 @@ static void mp_dump_timers( const CCommand &args )
         }
     }
 
-    void CCSGameRules::HandleScrambleTeams( void )
+    void CCSGameRules::HandleScrambleTeams_Impl( void )
     {
         CCSPlayer *pCSPlayer = nullptr;
         std::vector< CCSPlayer * > pListPlayers;
@@ -11980,7 +12005,7 @@ static void mp_dump_timers( const CCommand &args )
 
     //=========================================================
     //=========================================================
-    bool CCSGameRules::FPlayerCanRespawn( CBasePlayer *pBasePlayer )
+    bool CCSGameRules::FPlayerCanRespawn_Impl( CBasePlayer *pBasePlayer )
     {
         CCSPlayer *pPlayer = ToCSPlayer( pBasePlayer );
         if ( !pPlayer )
@@ -12614,7 +12639,7 @@ static void mp_dump_timers( const CCommand &args )
 			// officially ends and the game goes on to save round stats or goes to
 			// intermission and submits match outcome
 			if ( m_pfnCalculateEndOfRoundMVPHook )
-				m_pfnCalculateEndOfRoundMVPHook->CalculateEndOfRoundMVP();
+				( *m_pfnCalculateEndOfRoundMVPHook )();
 			else	// run default MVP rules without any special hooks
 				CalculateEndOfRoundMVP();
 		}
@@ -13005,7 +13030,7 @@ static void mp_dump_timers( const CCommand &args )
 
                 if ( pPlayer->IsBot() )
                 {
-                    CCSBot* pBot = dynamic_cast< CCSBot* >( pPlayer );
+                    CCSBot* pBot = entity_cast<CCSBot>( pPlayer );
 
                     if ( pBot )
                     {
@@ -13090,7 +13115,7 @@ static void mp_dump_timers( const CCommand &args )
 
                     if ( pPlayer && pPlayer->IsBot() )
                     {
-                        CCSBot* pBot = dynamic_cast< CCSBot* >( pPlayer );
+                        CCSBot* pBot = entity_cast<CCSBot>( pPlayer );
 
                         if ( pBot )
                         {
@@ -13145,7 +13170,7 @@ static void mp_dump_timers( const CCommand &args )
 
                     if ( pPlayer && pPlayer->IsBot() )
                     {
-                        CCSBot* pBot = dynamic_cast< CCSBot* >( pPlayer );
+                        CCSBot* pBot = entity_cast<CCSBot>( pPlayer );
 
                         if ( pBot )
                         {
@@ -13515,9 +13540,9 @@ static void mp_dump_timers( const CCommand &args )
         CBaseEntity *pCur = gEntList.FirstEnt();
         while ( pCur )
         {
-            CWeaponCSBase *pWeapon = dynamic_cast< CWeaponCSBase* >( pCur );
-            CBombTarget *pBombTarg = dynamic_cast< CBombTarget* >( pCur );
-            CHostageRescueZone *pRescueZone = dynamic_cast< CHostageRescueZone* >( pCur );
+            CWeaponCSBase *pWeapon = entity_cast<CWeaponCSBase>( pCur );
+            CBombTarget *pBombTarg = entity_cast<CBombTarget>( pCur );
+            CHostageRescueZone *pRescueZone = entity_cast<CHostageRescueZone>( pCur );
 
             // Weapons with owners don't want to be removed..
             if ( pWeapon )
@@ -13556,10 +13581,10 @@ static void mp_dump_timers( const CCommand &args )
         g_EventQueue.Clear();
 
         // Now reload the map entities.
-        class CCSMapEntityFilter : public IMapEntityFilter
+        class CCSMapEntityFilter
         {
         public:
-            virtual bool ShouldCreateEntity( const char *pClassname )
+            bool ShouldCreateEntity( const char *pClassname )
             {
                 // Don't recreate the preserved entities.
                 if ( !CS_FindInList( s_PreserveEnts, pClassname ) )
@@ -13576,7 +13601,7 @@ static void mp_dump_timers( const CCommand &args )
                 }
             }
 
-            virtual CBaseEntity* CreateNextEntity( const char *pClassname )
+            CBaseEntity* CreateNextEntity( const char *pClassname )
             {
                 if ( m_iIterator >= std::ssize( g_MapEntityRefs ) )
                 {
@@ -13648,7 +13673,7 @@ static void mp_dump_timers( const CCommand &args )
         CSGameRules()->TerminateRound( 0.0f, Round_Draw );
     }
 
-    CBaseEntity *CCSGameRules::GetPlayerSpawnSpot( CBasePlayer *pPlayer )
+    CBaseEntity *CCSGameRules::GetPlayerSpawnSpot_Impl( CBasePlayer *pPlayer )
     {
 		// we don't want to get a spawn if we are already in the process of spawning with one because
 		// it increments the spawn number without actually spawning and messes up the spawn priority
@@ -13664,7 +13689,7 @@ static void mp_dump_timers( const CCommand &args )
 		if ( pPlayer->IsBot() && pPlayer->GetTeamNumber() == TEAM_TERRORIST )
 		{
 // 			// disable the spawn after someone spawn here in coop
-			SpawnPointCoopEnemy *pEnemySpawnSpot = dynamic_cast< SpawnPointCoopEnemy* >( pSpawnSpot );
+			SpawnPointCoopEnemy *pEnemySpawnSpot = entity_cast<SpawnPointCoopEnemy>( pSpawnSpot );
 			if ( pEnemySpawnSpot )
 			{
 				 if ( IsPlayingCoopMission() )
@@ -13688,7 +13713,7 @@ static void mp_dump_timers( const CCommand &args )
     }
     
     // checks if the spot is clear of players
-    bool CCSGameRules::IsSpawnPointValid( CBaseEntity *pSpot, CBasePlayer *pPlayer )
+    bool CCSGameRules::IsSpawnPointValid_Impl( CBaseEntity *pSpot, CBasePlayer *pPlayer )
     {
 		if ( !pSpot )
 			return false;
@@ -13773,7 +13798,7 @@ static void mp_dump_timers( const CCommand &args )
 			CTsReachedHostageRoundEndCheck();
     }
 
-    void CCSGameRules::CreateStandardEntities()
+    void CCSGameRules::CreateStandardEntities_Impl()
     {
         // Create the player resource
         g_pPlayerResource = (CPlayerResource*)CBaseEntity::Create( "cs_player_manager", vec3_origin, vec3_angle );
@@ -14113,7 +14138,7 @@ int CCSGameRules::GetGunGameNumKillsRequiredForWeapon( int nCurrentWeaponIndex, 
     return GetProgressiveGunGameWeaponKillRequirement( nCurrentWeaponIndex, nTeamID );
 }
 
-CBaseCombatWeapon *CCSGameRules::GetNextBestWeapon( CBaseCombatCharacter *pPlayer, CBaseCombatWeapon *pCurrentWeapon )
+CBaseCombatWeapon *CCSGameRules::GetNextBestWeapon_Impl( CBaseCombatCharacter *pPlayer, CBaseCombatWeapon *pCurrentWeapon )
 {
     CBaseCombatWeapon *bestWeapon = nullptr;
 
@@ -14216,7 +14241,7 @@ float CCSGameRules::GetRoundElapsedTime()
         return 0.0f;
 }
 
-bool CCSGameRules::ShouldCollide( int collisionGroup0, int collisionGroup1 )
+bool CCSGameRules::ShouldCollide_Impl( int collisionGroup0, int collisionGroup1 )
 {
     if ( collisionGroup0 > collisionGroup1 )
     {
@@ -14245,7 +14270,7 @@ bool CCSGameRules::ShouldCollide( int collisionGroup0, int collisionGroup1 )
         return true;
     }
 
-    return BaseClass::ShouldCollide( collisionGroup0, collisionGroup1 ); 
+    return BaseClass::ShouldCollide_Impl( collisionGroup0, collisionGroup1 ); 
 }
 
 bool CCSGameRules::IsFreezePeriod()
@@ -14280,7 +14305,7 @@ bool CCSGameRules::IsWarmupPeriodPaused()
 	return mp_warmup_pausetimer.GetBool();
 }
 
-bool CCSGameRules::IsConnectedUserInfoChangeAllowed( CBasePlayer *pPlayer )
+bool CCSGameRules::IsConnectedUserInfoChangeAllowed_Impl( CBasePlayer *pPlayer )
 {
 	if ( pPlayer )
 	{
@@ -14315,7 +14340,7 @@ void CCSGameRules::EndWarmup( void )
 	m_bCompleteReset = true;
 	m_fWarmupPeriodStart = -1;
 
-	CCSPlayerResource *pResource = dynamic_cast< CCSPlayerResource * >( g_pPlayerResource );
+	CCSPlayerResource *pResource = entity_cast<CCSPlayerResource>( g_pPlayerResource );
 	if ( pResource )
 		pResource->ForcePlayersPickColors();
 		
@@ -14555,19 +14580,19 @@ bool CCSGameRules::IsMatchWaitingForResume()
 	return false;
 }
 
-int CCSGameRules::DefaultFOV()
+int CCSGameRules::DefaultFOV_Impl()
 {
     return 90;
 }
 
-const CViewVectors* CCSGameRules::GetViewVectors() const
+const CViewVectors* CCSGameRules::GetViewVectors_Impl() const
 {
     return &g_CSViewVectors;
 }
 
 //=========================================================
 //=========================================================
-bool CCSGameRules::FPlayerCanTakeDamage( CBasePlayer *pPlayer, CBaseEntity *pAttacker )
+bool CCSGameRules::FPlayerCanTakeDamage_Impl( CBasePlayer *pPlayer, CBaseEntity *pAttacker )
 {
 	CCSPlayer *pCSAttacker = ToCSPlayer( pAttacker );
 	if ( pCSAttacker && PlayerRelationship( pPlayer, pCSAttacker ) == GR_TEAMMATE && !pCSAttacker->IsOtherEnemy( pPlayer->entindex() ) )
@@ -14580,12 +14605,12 @@ bool CCSGameRules::FPlayerCanTakeDamage( CBasePlayer *pPlayer, CBaseEntity *pAtt
 		}
 	}
 
-	return BaseClass::FPlayerCanTakeDamage( pPlayer, pCSAttacker );
+	return BaseClass::FPlayerCanTakeDamage_Impl( pPlayer, pCSAttacker );
 }
 
 //=========================================================
 //=========================================================
-int CCSGameRules::IPointsForKill( CBasePlayer *pAttacker, CBasePlayer *pKilled )
+int CCSGameRules::IPointsForKill_Impl( CBasePlayer *pAttacker, CBasePlayer *pKilled )
 {
 	CCSPlayer *pCSAttacker = ToCSPlayer( pAttacker );
 
@@ -14684,12 +14709,12 @@ bool CCSGameRules::CanPlayerHearTalker( CBasePlayer* pListener, CBasePlayer *pSp
 }
 
 extern ConVar sv_allchat;
-bool CCSGameRules::PlayerCanHearChat( CBasePlayer *pListener, CBasePlayer *pSpeaker, bool bTeamOnly  )
+bool CCSGameRules::PlayerCanHearChat_Impl( CBasePlayer *pListener, CBasePlayer *pSpeaker, bool bTeamOnly  )
 {
 	return CanPlayerHear( pListener, pSpeaker, bTeamOnly, sv_allchat.GetBool() );
 }
 
-int CCSGameRules::PlayerRelationship( CBaseEntity *pPlayer, CBaseEntity *pTarget )
+int CCSGameRules::PlayerRelationship_Impl( CBaseEntity *pPlayer, CBaseEntity *pTarget )
 {
 
 	// half life multiplay has a simple concept of Player Relationships.
@@ -14811,7 +14836,7 @@ void CCSGameRules::CheckRespawnWaves( void )
 					GuardianUpdateBotAccountAndWeapons( pPlayer );
 
 					// set the bot's name
-					CCSBot *bot = dynamic_cast< CCSBot * >( pPlayer );
+					CCSBot *bot = entity_cast<CCSBot>( pPlayer );
 					if ( bot )
 					{
 						char botName[MAX_PLAYER_NAME_LENGTH];
@@ -14819,7 +14844,7 @@ void CCSGameRules::CheckRespawnWaves( void )
 
 						engine->SetFakeClientConVarValue( bot->edict(), "name", botName );
 					}
-					m_nGuardianGrenadesToGiveBots = RandomInt( 2, std::min<std::common_type_t<int, CNetworkVarBase<int, CCSGameRules::NetworkVar_m_nGuardianModeWaveNumber>>>( 5, m_nGuardianModeWaveNumber ) );
+					m_nGuardianGrenadesToGiveBots = RandomInt( 2, std::min( 5, m_nGuardianModeWaveNumber.Get() ) );
 
 					// respawn
 					pPlayer->State_Transition( STATE_GUNGAME_RESPAWN );
@@ -15109,7 +15134,7 @@ void CCSGameRules::RecordPlayerItemDrop( const ks::net::CEconItemPreviewDataBloc
 	m_ItemsPtrDroppedDuringMatch.push_back( std::make_unique< ks::net::CEconItemPreviewDataBlock >( iteminfo ) );
 }
 
-const char *CCSGameRules::GetChatPrefix( bool bTeamOnly, CBasePlayer *pPlayer )
+const char *CCSGameRules::GetChatPrefix_Impl( bool bTeamOnly, CBasePlayer *pPlayer )
 {
     const char *pszPrefix = nullptr;
 
@@ -15173,7 +15198,7 @@ const char *CCSGameRules::GetChatPrefix( bool bTeamOnly, CBasePlayer *pPlayer )
     return pszPrefix;
 }
 
-const char *CCSGameRules::GetChatLocation( bool bTeamOnly, CBasePlayer *pPlayer )
+const char *CCSGameRules::GetChatLocation_Impl( bool bTeamOnly, CBasePlayer *pPlayer )
 {
     if ( !pPlayer )  // dedicated server output
     {
@@ -15194,7 +15219,7 @@ const char *CCSGameRules::GetChatLocation( bool bTeamOnly, CBasePlayer *pPlayer 
     return pPlayer->GetLastKnownPlaceName();
 }
 
-const char *CCSGameRules::GetChatFormat( bool bTeamOnly, CBasePlayer *pPlayer )
+const char *CCSGameRules::GetChatFormat_Impl( bool bTeamOnly, CBasePlayer *pPlayer )
 {
     if ( !pPlayer )  // dedicated server output
     {
@@ -15272,9 +15297,9 @@ const char *CCSGameRules::GetChatFormat( bool bTeamOnly, CBasePlayer *pPlayer )
     return pszFormat;
 }
 
-void CCSGameRules::ClientSettingsChanged( CBasePlayer *pPlayer )
+void CCSGameRules::ClientSettingsChanged_Impl( CBasePlayer *pPlayer )
 {
-    CCSPlayer *pCSPlayer = dynamic_cast<CCSPlayer*>( pPlayer );
+    CCSPlayer *pCSPlayer = entity_cast<CCSPlayer>( pPlayer );
     if ( pCSPlayer )
     {
         // NOTE[pmf]: Before testing if the name has changed, we first copy it into a buffer of MAX_PLAYER_NAME_LENGTH length,
@@ -15320,12 +15345,12 @@ void CCSGameRules::ClientSettingsChanged( CBasePlayer *pPlayer )
 	}
 }
 
-bool CCSGameRules::CanClientCustomizeOwnIdentity()
+bool CCSGameRules::CanClientCustomizeOwnIdentity_Impl()
 {
 	return !CCSGameRules::sm_QueuedServerReservation.tournament_teams.size();
 }
 
-bool CCSGameRules::FAllowNPCs( void )
+bool CCSGameRules::FAllowNPCs_Impl( void )
 {
     if ( IsPlayingTraining() )
         return true;
@@ -15910,7 +15935,7 @@ int	CCSGameRules::GetCustomBotDifficulty( void ) const
     return ( g_pGameTypes->GetCustomBotDifficulty() );
 }
 
-bool CCSGameRules::ForceSplitScreenPlayersOnToSameTeam( void )
+bool CCSGameRules::ForceSplitScreenPlayersOnToSameTeam_Impl( void )
 {
     return game_online.GetBool();
 }
@@ -16397,19 +16422,19 @@ void CCSGameRules::InitializeGameTypeAndMode( void )
 		// Add the gun game weapons.
         else if ( IsPlayingGunGameTRBomb() || IsPlayingGunGameProgressive() )
         {
-            const std::vector< IGameTypes::WeaponProgression > *pWeaponProgressionCT = g_pGameTypes->GetWeaponProgressionForCurrentModeCT();
+            const std::vector< GameTypes::WeaponProgression > *pWeaponProgressionCT = g_pGameTypes->GetWeaponProgressionForCurrentModeCT();
             if ( pWeaponProgressionCT )
             {
-                for ( const IGameTypes::WeaponProgression &wp : *pWeaponProgressionCT )
+                for ( const GameTypes::WeaponProgression &wp : *pWeaponProgressionCT )
                 {
                     AddGunGameWeapon( wp.m_Name.c_str(), wp.m_Kills, TEAM_CT );
                 }
             }
 
-            const std::vector< IGameTypes::WeaponProgression > *pWeaponProgressionT = g_pGameTypes->GetWeaponProgressionForCurrentModeT();
+            const std::vector< GameTypes::WeaponProgression > *pWeaponProgressionT = g_pGameTypes->GetWeaponProgressionForCurrentModeT();
             if ( pWeaponProgressionT )
             {
-                for ( const IGameTypes::WeaponProgression &wp : *pWeaponProgressionT )
+                for ( const GameTypes::WeaponProgression &wp : *pWeaponProgressionT )
                 {
                     AddGunGameWeapon( wp.m_Name.c_str(), wp.m_Kills, TEAM_TERRORIST );
                 }
@@ -16702,7 +16727,7 @@ float CCSGameRules::CheckTotalSmokedLength( float flSmokeRadiusSq, Vector vecGre
             if ( !pBasePlayer )
                 continue;
 
-            CCSPlayer *pPlayer = dynamic_cast< CCSPlayer* >( pBasePlayer );
+            CCSPlayer *pPlayer = entity_cast<CCSPlayer>( pBasePlayer );
             if ( !pPlayer || pPlayer->IsBot() || !pPlayer->IsConnected() )
                 continue;
 
@@ -16715,7 +16740,7 @@ float CCSGameRules::CheckTotalSmokedLength( float flSmokeRadiusSq, Vector vecGre
         return nullptr;
     }
 
-bool CCSGameRules::OnReplayPrompt( CBasePlayer *pVictim, CBasePlayer *pScorer )
+bool CCSGameRules::OnReplayPrompt_Impl( CBasePlayer *pVictim, CBasePlayer *pScorer )
 {
 	if ( m_iRoundWinStatus != WINNER_NONE )
 	{
@@ -16723,5 +16748,384 @@ bool CCSGameRules::OnReplayPrompt( CBasePlayer *pVictim, CBasePlayer *pScorer )
 		return false;
 	}
 
-	return CTeamplayRules::OnReplayPrompt( pVictim, pScorer ); // delegate to the base class
+	return CTeamplayRules::OnReplayPrompt_Impl( pVictim, pScorer ); // delegate to the base class
+}
+
+void DestroyGameRules()
+{
+	if ( CGameRules *pRules = std::exchange( g_pGameRules, nullptr ) )
+		GameSystemKinds::destroy( pRules, pRules->m_kind );
+}
+
+// ---- the dispatchers of CGameRules (GameSystemKinds) ----
+auto CGameRules::Damage_IsTimeBased(int iDmgType) -> bool { return GameSystemKinds::dispatch< ^^CGameRules::Damage_IsTimeBased_Impl >( this, m_kind, iDmgType ); }
+
+auto CGameRules::Damage_ShouldGibCorpse(int iDmgType) -> bool { return GameSystemKinds::dispatch< ^^CGameRules::Damage_ShouldGibCorpse_Impl >( this, m_kind, iDmgType ); }
+
+auto CGameRules::Damage_ShowOnHUD(int iDmgType) -> bool { return GameSystemKinds::dispatch< ^^CGameRules::Damage_ShowOnHUD_Impl >( this, m_kind, iDmgType ); }
+
+auto CGameRules::Damage_NoPhysicsForce(int iDmgType) -> bool { return GameSystemKinds::dispatch< ^^CGameRules::Damage_NoPhysicsForce_Impl >( this, m_kind, iDmgType ); }
+
+auto CGameRules::Damage_ShouldNotBleed(int iDmgType) -> bool { return GameSystemKinds::dispatch< ^^CGameRules::Damage_ShouldNotBleed_Impl >( this, m_kind, iDmgType ); }
+
+auto CGameRules::Damage_GetTimeBased() -> int { return GameSystemKinds::dispatch< ^^CGameRules::Damage_GetTimeBased_Impl >( this, m_kind ); }
+
+auto CGameRules::Damage_GetShouldGibCorpse() -> int { return GameSystemKinds::dispatch< ^^CGameRules::Damage_GetShouldGibCorpse_Impl >( this, m_kind ); }
+
+auto CGameRules::Damage_GetShowOnHud() -> int { return GameSystemKinds::dispatch< ^^CGameRules::Damage_GetShowOnHud_Impl >( this, m_kind ); }
+
+auto CGameRules::Damage_GetNoPhysicsForce() -> int { return GameSystemKinds::dispatch< ^^CGameRules::Damage_GetNoPhysicsForce_Impl >( this, m_kind ); }
+
+auto CGameRules::Damage_GetShouldNotBleed() -> int { return GameSystemKinds::dispatch< ^^CGameRules::Damage_GetShouldNotBleed_Impl >( this, m_kind ); }
+
+auto CGameRules::SwitchToNextBestWeapon(CBaseCombatCharacter *pPlayer, CBaseCombatWeapon *pCurrentWeapon) -> bool { return GameSystemKinds::dispatch< ^^CGameRules::SwitchToNextBestWeapon_Impl >( this, m_kind, pPlayer, pCurrentWeapon ); }
+
+auto CGameRules::GetNextBestWeapon(CBaseCombatCharacter *pPlayer, CBaseCombatWeapon *pCurrentWeapon) -> CBaseCombatWeapon * { return GameSystemKinds::dispatch< ^^CGameRules::GetNextBestWeapon_Impl >( this, m_kind, pPlayer, pCurrentWeapon ); }
+
+auto CGameRules::ShouldCollide(int collisionGroup0, int collisionGroup1) -> bool { return GameSystemKinds::dispatch< ^^CGameRules::ShouldCollide_Impl >( this, m_kind, collisionGroup0, collisionGroup1 ); }
+
+auto CGameRules::DefaultFOV() -> int { return GameSystemKinds::dispatch< ^^CGameRules::DefaultFOV_Impl >( this, m_kind ); }
+
+auto CGameRules::GetViewVectors() const -> const CViewVectors* { return GameSystemKinds::dispatch< ^^CGameRules::GetViewVectors_Impl >( this, m_kind ); }
+
+
+
+auto CGameRules::IsMultiplayer() -> bool { return GameSystemKinds::dispatch< ^^CGameRules::IsMultiplayer_Impl >( this, m_kind ); }
+
+auto CGameRules::GetEncryptionKey() -> const unsigned char * { return GameSystemKinds::dispatch< ^^CGameRules::GetEncryptionKey_Impl >( this, m_kind ); }
+
+
+
+auto CGameRules::RegisterScriptFunctions() -> void { return GameSystemKinds::dispatch< ^^CGameRules::RegisterScriptFunctions_Impl >( this, m_kind ); }
+
+auto CGameRules::ClientCommandKeyValues(edict_t *pEntity, KeyValues *pKeyValues) -> void { return GameSystemKinds::dispatch< ^^CGameRules::ClientCommandKeyValues_Impl >( this, m_kind, pEntity, pKeyValues ); }
+
+auto CGameRules::IsConnectedUserInfoChangeAllowed(CBasePlayer *pPlayer) -> bool { return GameSystemKinds::dispatch< ^^CGameRules::IsConnectedUserInfoChangeAllowed_Impl >( this, m_kind, pPlayer ); }
+
+auto CGameRules::GetTaggedConVarList(KeyValues *pCvarTagList) -> void { return GameSystemKinds::dispatch< ^^CGameRules::GetTaggedConVarList_Impl >( this, m_kind, pCvarTagList ); }
+
+
+auto CGameRules::Precache() -> void { return GameSystemKinds::dispatch< ^^CGameRules::Precache_Impl >( this, m_kind ); }
+
+auto CGameRules::RefreshSkillData(bool forceUpdate) -> void { return GameSystemKinds::dispatch< ^^CGameRules::RefreshSkillData_Impl >( this, m_kind, forceUpdate ); }
+
+auto CGameRules::Think() -> void { return GameSystemKinds::dispatch< ^^CGameRules::Think_Impl >( this, m_kind ); }
+
+auto CGameRules::LevelShutdown() -> void { return GameSystemKinds::dispatch< ^^CGameRules::LevelShutdown_Impl >( this, m_kind ); }
+
+auto CGameRules::IsAllowedToSpawn(CBaseEntity *pEntity) -> bool { return GameSystemKinds::dispatch< ^^CGameRules::IsAllowedToSpawn_Impl >( this, m_kind, pEntity ); }
+
+auto CGameRules::EndGameFrame() -> void { return GameSystemKinds::dispatch< ^^CGameRules::EndGameFrame_Impl >( this, m_kind ); }
+
+
+
+
+
+auto CGameRules::FAllowFlashlight() -> bool { return GameSystemKinds::dispatch< ^^CGameRules::FAllowFlashlight_Impl >( this, m_kind ); }
+
+auto CGameRules::FShouldSwitchWeapon(CBasePlayer *pPlayer, CBaseCombatWeapon *pWeapon) -> bool { return GameSystemKinds::dispatch< ^^CGameRules::FShouldSwitchWeapon_Impl >( this, m_kind, pPlayer, pWeapon ); }
+
+auto CGameRules::IsDeathmatch() -> bool { return GameSystemKinds::dispatch< ^^CGameRules::IsDeathmatch_Impl >( this, m_kind ); }
+
+auto CGameRules::IsTeamplay() -> bool { return GameSystemKinds::dispatch< ^^CGameRules::IsTeamplay_Impl >( this, m_kind ); }
+
+auto CGameRules::IsCoOp() -> bool { return GameSystemKinds::dispatch< ^^CGameRules::IsCoOp_Impl >( this, m_kind ); }
+
+auto CGameRules::GetGameDescription() -> const char * { return GameSystemKinds::dispatch< ^^CGameRules::GetGameDescription_Impl >( this, m_kind ); }
+
+auto CGameRules::ClientConnected(edict_t *pEntity, const char *pszName, const char *pszAddress, char *reject, int maxrejectlen) -> bool { return GameSystemKinds::dispatch< ^^CGameRules::ClientConnected_Impl >( this, m_kind, pEntity, pszName, pszAddress, reject, maxrejectlen ); }
+
+auto CGameRules::InitHUD(CBasePlayer *pl) -> void { return GameSystemKinds::dispatch< ^^CGameRules::InitHUD_Impl >( this, m_kind, pl ); }
+
+auto CGameRules::ClientDisconnected(edict_t *pClient) -> void { return GameSystemKinds::dispatch< ^^CGameRules::ClientDisconnected_Impl >( this, m_kind, pClient ); }
+
+
+auto CGameRules::FlPlayerFallDamage(CBasePlayer *pPlayer) -> float { return GameSystemKinds::dispatch< ^^CGameRules::FlPlayerFallDamage_Impl >( this, m_kind, pPlayer ); }
+
+auto CGameRules::FPlayerCanTakeDamage(CBasePlayer *pPlayer, CBaseEntity *pAttacker) -> bool { return GameSystemKinds::dispatch< ^^CGameRules::FPlayerCanTakeDamage_Impl >( this, m_kind, pPlayer, pAttacker ); }
+
+auto CGameRules::ShouldAutoAim(CBasePlayer *pPlayer, edict_t *target) -> bool { return GameSystemKinds::dispatch< ^^CGameRules::ShouldAutoAim_Impl >( this, m_kind, pPlayer, target ); }
+
+
+
+
+auto CGameRules::RadiusDamage(const CTakeDamageInfo &info, const Vector &vecSrc, float flRadius, int iClassIgnore, CBaseEntity *pEntityIgnore) -> void { return GameSystemKinds::dispatch< ^^CGameRules::RadiusDamage_Impl >( this, m_kind, info, vecSrc, flRadius, iClassIgnore, pEntityIgnore ); }
+
+auto CGameRules::FlPlayerFallDeathDoesScreenFade(CBasePlayer *pl) -> bool { return GameSystemKinds::dispatch< ^^CGameRules::FlPlayerFallDeathDoesScreenFade_Impl >( this, m_kind, pl ); }
+
+auto CGameRules::AllowDamage(CBaseEntity *pVictim, const CTakeDamageInfo &info) -> bool { return GameSystemKinds::dispatch< ^^CGameRules::AllowDamage_Impl >( this, m_kind, pVictim, info ); }
+
+auto CGameRules::PlayerSpawn(CBasePlayer *pPlayer) -> void { return GameSystemKinds::dispatch< ^^CGameRules::PlayerSpawn_Impl >( this, m_kind, pPlayer ); }
+
+auto CGameRules::PlayerThink(CBasePlayer *pPlayer) -> void { return GameSystemKinds::dispatch< ^^CGameRules::PlayerThink_Impl >( this, m_kind, pPlayer ); }
+
+auto CGameRules::FPlayerCanRespawn(CBasePlayer *pPlayer) -> bool { return GameSystemKinds::dispatch< ^^CGameRules::FPlayerCanRespawn_Impl >( this, m_kind, pPlayer ); }
+
+auto CGameRules::FlPlayerSpawnTime(CBasePlayer *pPlayer) -> float { return GameSystemKinds::dispatch< ^^CGameRules::FlPlayerSpawnTime_Impl >( this, m_kind, pPlayer ); }
+
+auto CGameRules::GetPlayerSpawnSpot(CBasePlayer *pPlayer) -> CBaseEntity * { return GameSystemKinds::dispatch< ^^CGameRules::GetPlayerSpawnSpot_Impl >( this, m_kind, pPlayer ); }
+
+auto CGameRules::IsSpawnPointValid(CBaseEntity *pSpot, CBasePlayer *pPlayer) -> bool { return GameSystemKinds::dispatch< ^^CGameRules::IsSpawnPointValid_Impl >( this, m_kind, pSpot, pPlayer ); }
+
+auto CGameRules::AllowAutoTargetCrosshair() -> bool { return GameSystemKinds::dispatch< ^^CGameRules::AllowAutoTargetCrosshair_Impl >( this, m_kind ); }
+
+auto CGameRules::ClientCommand(CBaseEntity *pEdict, const CCommand &args) -> bool { return GameSystemKinds::dispatch< ^^CGameRules::ClientCommand_Impl >( this, m_kind, pEdict, args ); }
+
+auto CGameRules::ClientSettingsChanged(CBasePlayer *pPlayer) -> void { return GameSystemKinds::dispatch< ^^CGameRules::ClientSettingsChanged_Impl >( this, m_kind, pPlayer ); }
+
+auto CGameRules::CanClientCustomizeOwnIdentity() -> bool { return GameSystemKinds::dispatch< ^^CGameRules::CanClientCustomizeOwnIdentity_Impl >( this, m_kind ); }
+
+auto CGameRules::IPointsForKill(CBasePlayer *pAttacker, CBasePlayer *pKilled) -> int { return GameSystemKinds::dispatch< ^^CGameRules::IPointsForKill_Impl >( this, m_kind, pAttacker, pKilled ); }
+
+auto CGameRules::PlayerKilled(CBasePlayer *pVictim, const CTakeDamageInfo &info) -> void { return GameSystemKinds::dispatch< ^^CGameRules::PlayerKilled_Impl >( this, m_kind, pVictim, info ); }
+
+auto CGameRules::DeathNotice(CBasePlayer *pVictim, const CTakeDamageInfo &info) -> void { return GameSystemKinds::dispatch< ^^CGameRules::DeathNotice_Impl >( this, m_kind, pVictim, info ); }
+
+
+auto CGameRules::IgnorePlayerKillCommand() const -> bool { return GameSystemKinds::dispatch< ^^CGameRules::IgnorePlayerKillCommand_Impl >( this, m_kind ); }
+
+
+
+auto CGameRules::CanHavePlayerItem(CBasePlayer *pPlayer, CBaseCombatWeapon *pWeapon) -> bool { return GameSystemKinds::dispatch< ^^CGameRules::CanHavePlayerItem_Impl >( this, m_kind, pPlayer, pWeapon ); }
+
+auto CGameRules::WeaponShouldRespawn(CBaseCombatWeapon *pWeapon) -> int { return GameSystemKinds::dispatch< ^^CGameRules::WeaponShouldRespawn_Impl >( this, m_kind, pWeapon ); }
+
+auto CGameRules::FlWeaponRespawnTime(CBaseCombatWeapon *pWeapon) -> float { return GameSystemKinds::dispatch< ^^CGameRules::FlWeaponRespawnTime_Impl >( this, m_kind, pWeapon ); }
+
+auto CGameRules::FlWeaponTryRespawn(CBaseCombatWeapon *pWeapon) -> float { return GameSystemKinds::dispatch< ^^CGameRules::FlWeaponTryRespawn_Impl >( this, m_kind, pWeapon ); }
+
+auto CGameRules::VecWeaponRespawnSpot(CBaseCombatWeapon *pWeapon) -> Vector { return GameSystemKinds::dispatch< ^^CGameRules::VecWeaponRespawnSpot_Impl >( this, m_kind, pWeapon ); }
+
+auto CGameRules::CanHaveItem(CBasePlayer *pPlayer, CItem *pItem) -> bool { return GameSystemKinds::dispatch< ^^CGameRules::CanHaveItem_Impl >( this, m_kind, pPlayer, pItem ); }
+
+auto CGameRules::PlayerGotItem(CBasePlayer *pPlayer, CItem *pItem) -> void { return GameSystemKinds::dispatch< ^^CGameRules::PlayerGotItem_Impl >( this, m_kind, pPlayer, pItem ); }
+
+auto CGameRules::ItemShouldRespawn(CItem *pItem) -> int { return GameSystemKinds::dispatch< ^^CGameRules::ItemShouldRespawn_Impl >( this, m_kind, pItem ); }
+
+auto CGameRules::FlItemRespawnTime(CItem *pItem) -> float { return GameSystemKinds::dispatch< ^^CGameRules::FlItemRespawnTime_Impl >( this, m_kind, pItem ); }
+
+auto CGameRules::VecItemRespawnSpot(CItem *pItem) -> Vector { return GameSystemKinds::dispatch< ^^CGameRules::VecItemRespawnSpot_Impl >( this, m_kind, pItem ); }
+
+auto CGameRules::VecItemRespawnAngles(CItem *pItem) -> QAngle { return GameSystemKinds::dispatch< ^^CGameRules::VecItemRespawnAngles_Impl >( this, m_kind, pItem ); }
+
+auto CGameRules::PlayerGotAmmo(CBaseCombatCharacter *pPlayer, char *szName, int iCount) -> void { return GameSystemKinds::dispatch< ^^CGameRules::PlayerGotAmmo_Impl >( this, m_kind, pPlayer, szName, iCount ); }
+
+
+auto CGameRules::InitDefaultAIRelationships() -> void { return GameSystemKinds::dispatch< ^^CGameRules::InitDefaultAIRelationships_Impl >( this, m_kind ); }
+
+auto CGameRules::AIClassText(int classType) -> const char* { return GameSystemKinds::dispatch< ^^CGameRules::AIClassText_Impl >( this, m_kind, classType ); }
+
+
+
+auto CGameRules::FlHealthChargerRechargeTime() -> float { return GameSystemKinds::dispatch< ^^CGameRules::FlHealthChargerRechargeTime_Impl >( this, m_kind ); }
+
+auto CGameRules::FlHEVChargerRechargeTime() -> float { return GameSystemKinds::dispatch< ^^CGameRules::FlHEVChargerRechargeTime_Impl >( this, m_kind ); }
+
+auto CGameRules::DeadPlayerWeapons(CBasePlayer *pPlayer) -> int { return GameSystemKinds::dispatch< ^^CGameRules::DeadPlayerWeapons_Impl >( this, m_kind, pPlayer ); }
+
+auto CGameRules::DeadPlayerAmmo(CBasePlayer *pPlayer) -> int { return GameSystemKinds::dispatch< ^^CGameRules::DeadPlayerAmmo_Impl >( this, m_kind, pPlayer ); }
+
+auto CGameRules::PlayerRelationship(CBaseEntity *pPlayer, CBaseEntity *pTarget) -> int { return GameSystemKinds::dispatch< ^^CGameRules::PlayerRelationship_Impl >( this, m_kind, pPlayer, pTarget ); }
+
+auto CGameRules::PlayerCanHearChat(CBasePlayer *pListener, CBasePlayer *pSpeaker, bool bTeamOnly) -> bool { return GameSystemKinds::dispatch< ^^CGameRules::PlayerCanHearChat_Impl >( this, m_kind, pListener, pSpeaker, bTeamOnly ); }
+
+auto CGameRules::GetTeamIndex(const char *pTeamName) -> int { return GameSystemKinds::dispatch< ^^CGameRules::GetTeamIndex_Impl >( this, m_kind, pTeamName ); }
+
+auto CGameRules::GetIndexedTeamName(int teamIndex) -> const char * { return GameSystemKinds::dispatch< ^^CGameRules::GetIndexedTeamName_Impl >( this, m_kind, teamIndex ); }
+
+auto CGameRules::IsValidTeam(const char *pTeamName) -> bool { return GameSystemKinds::dispatch< ^^CGameRules::IsValidTeam_Impl >( this, m_kind, pTeamName ); }
+
+auto CGameRules::ChangePlayerTeam(CBasePlayer *pPlayer, const char *pTeamName, bool bKill, bool bGib) -> void { return GameSystemKinds::dispatch< ^^CGameRules::ChangePlayerTeam_Impl >( this, m_kind, pPlayer, pTeamName, bKill, bGib ); }
+
+auto CGameRules::SetDefaultPlayerTeam(CBasePlayer *pPlayer) -> const char * { return GameSystemKinds::dispatch< ^^CGameRules::SetDefaultPlayerTeam_Impl >( this, m_kind, pPlayer ); }
+
+auto CGameRules::UpdateClientData(CBasePlayer *pPlayer) -> void { return GameSystemKinds::dispatch< ^^CGameRules::UpdateClientData_Impl >( this, m_kind, pPlayer ); }
+
+auto CGameRules::IsTeamChangeSilent(CBasePlayer *pPlayer, int iTeamNum, bool bAutoTeam, bool bSilent) -> bool { return GameSystemKinds::dispatch< ^^CGameRules::IsTeamChangeSilent_Impl >( this, m_kind, pPlayer, iTeamNum, bAutoTeam, bSilent ); }
+
+auto CGameRules::PlayTextureSounds() -> bool { return GameSystemKinds::dispatch< ^^CGameRules::PlayTextureSounds_Impl >( this, m_kind ); }
+
+auto CGameRules::PlayFootstepSounds(CBasePlayer *pl) -> bool { return GameSystemKinds::dispatch< ^^CGameRules::PlayFootstepSounds_Impl >( this, m_kind, pl ); }
+
+
+auto CGameRules::FAllowNPCs() -> bool { return GameSystemKinds::dispatch< ^^CGameRules::FAllowNPCs_Impl >( this, m_kind ); }
+
+auto CGameRules::EndMultiplayerGame() -> void { return GameSystemKinds::dispatch< ^^CGameRules::EndMultiplayerGame_Impl >( this, m_kind ); }
+
+
+auto CGameRules::CreateStandardEntities() -> void { return GameSystemKinds::dispatch< ^^CGameRules::CreateStandardEntities_Impl >( this, m_kind ); }
+
+auto CGameRules::GetChatPrefix(bool bTeamOnly, CBasePlayer *pPlayer) -> const char * { return GameSystemKinds::dispatch< ^^CGameRules::GetChatPrefix_Impl >( this, m_kind, bTeamOnly, pPlayer ); }
+
+auto CGameRules::GetChatLocation(bool bTeamOnly, CBasePlayer *pPlayer) -> const char * { return GameSystemKinds::dispatch< ^^CGameRules::GetChatLocation_Impl >( this, m_kind, bTeamOnly, pPlayer ); }
+
+auto CGameRules::GetChatFormat(bool bTeamOnly, CBasePlayer *pPlayer) -> const char * { return GameSystemKinds::dispatch< ^^CGameRules::GetChatFormat_Impl >( this, m_kind, bTeamOnly, pPlayer ); }
+
+
+
+
+
+auto CGameRules::ResetMapCycleTimeStamp() -> void { return GameSystemKinds::dispatch< ^^CGameRules::ResetMapCycleTimeStamp_Impl >( this, m_kind ); }
+
+
+
+
+
+auto CGameRules::ForceSplitScreenPlayersOnToSameTeam() -> bool { return GameSystemKinds::dispatch< ^^CGameRules::ForceSplitScreenPlayersOnToSameTeam_Impl >( this, m_kind ); }
+
+
+
+auto CGameRules::GetMaxHumanPlayers() const -> int { return GameSystemKinds::dispatch< ^^CGameRules::GetMaxHumanPlayers_Impl >( this, m_kind ); }
+
+// ---- the dispatchers of CMultiplayRules (GameSystemKinds) ----
+
+
+
+auto CMultiplayRules::OnReplayPrompt(CBasePlayer *pVictim, CBasePlayer *pScorer) -> bool { return GameSystemKinds::dispatch< ^^CMultiplayRules::OnReplayPrompt_Impl >( this, m_kind, pVictim, pScorer ); }
+
+
+
+
+
+// ---- the dispatchers of CTeamplayRules (GameSystemKinds) ----
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+auto CTeamplayRules::HandleScrambleTeams() -> void { return GameSystemKinds::dispatch< ^^CTeamplayRules::HandleScrambleTeams_Impl >( this, m_kind ); }
+
+
+
+CPointGiveAmmo::~CPointGiveAmmo() = default;
+CCoopBonusCoin::~CCoopBonusCoin() = default;
+
+// the former virtuals of CBaseIssue, dispatched over the entity kinds (entity_kinds.cppm)
+auto CBaseIssue::CanCallVote( int iEntIndex, const char *pszCommand, const char *pszDetails, vote_create_failed_t &nFailCode, int &nTime ) -> bool
+{
+	return IssueKinds::dispatch< ^^CBaseIssue::CanCallVote_Impl >( this, m_kind, iEntIndex, pszCommand, pszDetails, nFailCode, nTime );
+}
+
+auto CBaseIssue::CanTeamCallVote( int iTeam ) const -> bool
+{
+	return IssueKinds::dispatch< ^^CBaseIssue::CanTeamCallVote_Impl >( this, m_kind, iTeam );
+}
+
+auto CBaseIssue::ExecuteCommand(  ) -> void
+{
+	return IssueKinds::dispatch< ^^CBaseIssue::ExecuteCommand_Impl >( this, m_kind );
+}
+
+auto CBaseIssue::GetCommandDelay(  ) -> float
+{
+	return IssueKinds::dispatch< ^^CBaseIssue::GetCommandDelay_Impl >( this, m_kind );
+}
+
+auto CBaseIssue::GetDetailsString(  ) -> const char *
+{
+	return IssueKinds::dispatch< ^^CBaseIssue::GetDetailsString_Impl >( this, m_kind );
+}
+
+auto CBaseIssue::GetDisplayString(  ) -> const char *
+{
+	return IssueKinds::dispatch< ^^CBaseIssue::GetDisplayString_Impl >( this, m_kind );
+}
+
+auto CBaseIssue::GetFailedVoteLockOutTime(  ) -> float
+{
+	return IssueKinds::dispatch< ^^CBaseIssue::GetFailedVoteLockOutTime_Impl >( this, m_kind );
+}
+
+auto CBaseIssue::GetNumberVoteOptions(  ) -> int
+{
+	return IssueKinds::dispatch< ^^CBaseIssue::GetNumberVoteOptions_Impl >( this, m_kind );
+}
+
+auto CBaseIssue::GetOtherTeamDisplayString(  ) -> const char *
+{
+	return IssueKinds::dispatch< ^^CBaseIssue::GetOtherTeamDisplayString_Impl >( this, m_kind );
+}
+
+auto CBaseIssue::GetVoteIssue(  ) -> int
+{
+	return IssueKinds::dispatch< ^^CBaseIssue::GetVoteIssue_Impl >( this, m_kind );
+}
+
+auto CBaseIssue::GetVotePassedString(  ) -> const char *
+{
+	return IssueKinds::dispatch< ^^CBaseIssue::GetVotePassedString_Impl >( this, m_kind );
+}
+
+auto CBaseIssue::GetVotesRequiredToPass(  ) -> int
+{
+	return IssueKinds::dispatch< ^^CBaseIssue::GetVotesRequiredToPass_Impl >( this, m_kind );
+}
+
+auto CBaseIssue::IsAllyRestrictedVote(  ) -> bool
+{
+	return IssueKinds::dispatch< ^^CBaseIssue::IsAllyRestrictedVote_Impl >( this, m_kind );
+}
+
+auto CBaseIssue::IsEnabled(  ) -> bool
+{
+	return IssueKinds::dispatch< ^^CBaseIssue::IsEnabled_Impl >( this, m_kind );
+}
+
+auto CBaseIssue::IsEnabledDuringWarmup(  ) -> bool
+{
+	return IssueKinds::dispatch< ^^CBaseIssue::IsEnabledDuringWarmup_Impl >( this, m_kind );
+}
+
+auto CBaseIssue::IsEnabledInQueuedMatchmaking(  ) -> bool
+{
+	return IssueKinds::dispatch< ^^CBaseIssue::IsEnabledInQueuedMatchmaking_Impl >( this, m_kind );
+}
+
+auto CBaseIssue::IsUnanimousVoteToPass(  ) -> bool
+{
+	return IssueKinds::dispatch< ^^CBaseIssue::IsUnanimousVoteToPass_Impl >( this, m_kind );
+}
+
+auto CBaseIssue::IsVoteCallExclusiveToSpectators(  ) -> bool
+{
+	return IssueKinds::dispatch< ^^CBaseIssue::IsVoteCallExclusiveToSpectators_Impl >( this, m_kind );
+}
+
+auto CBaseIssue::IsYesNoVote(  ) -> bool
+{
+	return IssueKinds::dispatch< ^^CBaseIssue::IsYesNoVote_Impl >( this, m_kind );
+}
+
+auto CBaseIssue::ListIssueDetails( CBasePlayer *pForWhom ) -> void
+{
+	return IssueKinds::dispatch< ^^CBaseIssue::ListIssueDetails_Impl >( this, m_kind, pForWhom );
+}
+
+auto CBaseIssue::MakeVoteFailErrorCodeForClients( vote_create_failed_t eDefaultFailCode ) -> vote_create_failed_t
+{
+	return IssueKinds::dispatch< ^^CBaseIssue::MakeVoteFailErrorCodeForClients_Impl >( this, m_kind, eDefaultFailCode );
+}
+
+auto CBaseIssue::OnVoteFailed(  ) -> void
+{
+	return IssueKinds::dispatch< ^^CBaseIssue::OnVoteFailed_Impl >( this, m_kind );
+}
+
+auto CBaseIssue::OnVoteStarted(  ) -> void
+{
+	return IssueKinds::dispatch< ^^CBaseIssue::OnVoteStarted_Impl >( this, m_kind );
+}
+
+auto CBaseIssue::ShouldIgnoreCreationTimer(  ) -> bool
+{
+	return IssueKinds::dispatch< ^^CBaseIssue::ShouldIgnoreCreationTimer_Impl >( this, m_kind );
 }

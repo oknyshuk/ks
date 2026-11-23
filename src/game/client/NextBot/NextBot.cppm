@@ -5,16 +5,44 @@ module;
 #include "declare_class.h"
 #include "edict.h"
 #include "reflect_annotations.h"
+// headers the original (pre-split) context of these declarations included
+#include "activitylist.h"
+#include "animation.h"
+#include "SoundEmitterSystem/isoundemittersystembase.h"
+#include "bittools.h"
+#include "worldsize.h"
+#include "shareddefs.h"
+#include "engine/IEngineSound.h"
+#include "engine/IEngineTrace.h"
+#include "iclientalphaproperty.h"
+#include "icliententity.h"
+#include "irecipientfilter.h"
+#include "mouthinfo.h"
+#include "networkvar.h"
+#include "soundinfo.h"
+#include "toolframework/itoolentity.h"
+#include "utils/common/scriplib.h"
+#include "vcollide_parse.h"
+#include "vscript/ivscript.h"
+#include "baseentity.h"
+#include "cdll_client_int.h"
+#include "predictable_entity.h"
+#include "vscript_game.h"
+#include "view_shared.h"
+#include "engine/ivmodelinfo.h"
+#include "materialsystem/MaterialSystemUtil.h"
+#include "entity_mixins.h"
+
 module ks.client:NextBot.NextBot;
 
 import std;
+import ks.tier1.closed_set;
 import ks.platform;
-import ks.simd;
 import ks.tier1.reflect_wirevar;
-import :baseanimatedtextureproxy;
-import :util;
+import :core_types;
+import :entity_core;
+import :entity_list;
 
-class CBaseCombatCharacter;
 
 using namespace ::ks::reflect;
 
@@ -45,6 +73,7 @@ public:
  */
 class CNextBotCombatCharacter : public CBaseCombatCharacter
 {
+	[[no_unique_address]] ks::kind_stamp< CNextBotCombatCharacter > m_kindStamp{ this };
 	[[= ks::reflect::NetTable{ .name = "DT_NextBot" } ]]
 	static constexpr bool ks_class = true;
 
@@ -53,13 +82,13 @@ public:
 	DECLARE_CLIENTCLASS();
 
 	CNextBotCombatCharacter();
-	virtual ~CNextBotCombatCharacter();
+	~CNextBotCombatCharacter() noexcept;
 
 public:	
-	virtual void Spawn( void );
-	virtual void UpdateClientSideAnimation( void );
-	virtual ShadowType_t ShadowCastType( void );
-	virtual bool IsNextBot() { return true; }
+	void Spawn_Impl( void );
+	void UpdateClientSideAnimation_Impl( void );
+	ShadowType_t ShadowCastType_Impl( void );
+	bool IsNextBot() { return true; }
 	void ForceShadowCastType( bool bForce, ShadowType_t forcedShadowType = SHADOWS_NONE ) { m_bForceShadowType = bForce; m_forcedShadowType = forcedShadowType; }
 	bool GetForcedShadowCastType( ShadowType_t* pForcedShadowType ) const;
 
@@ -95,7 +124,7 @@ class CNextBotManager
 {
 public:
 	CNextBotManager( void );
-	~CNextBotManager();
+	~CNextBotManager() noexcept;
 
 	/**
 	 * Execute functor for each NextBot in the system.

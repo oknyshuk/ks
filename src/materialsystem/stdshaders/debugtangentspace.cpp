@@ -6,6 +6,7 @@
 #include "debugtangentspace_vs20.inc"
 #include "unlitgeneric_notexture_ps20.inc"
 #include "unlitgeneric_notexture_ps20b.inc"
+#include "shader_classes.h"
 
 BEGIN_SHADER( DebugTangentSpace, "Help for DebugTangentSpace" )
 	

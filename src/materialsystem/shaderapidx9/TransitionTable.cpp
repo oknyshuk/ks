@@ -5,7 +5,6 @@
 import ks.core.platform;
 import ks.core.vprof;
 import ks.platform;
-import ks.simd;
 import ks.tier1.checksum_crc;
 #include "togl/rendermechanism.h"
 #include "TransitionTable.h"

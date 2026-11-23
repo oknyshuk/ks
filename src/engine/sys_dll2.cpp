@@ -4,6 +4,7 @@
 
 
 import std;
+import std.compat;
 import ks.core.cmdline;
 import ks.core.dbg;
 import ks.core.memalloc;
@@ -12,7 +13,6 @@ import ks.core.platform;
 import ks.core.scratcharena;
 import ks.core.types;
 import ks.platform;
-import ks.simd;
 import ks.tier1.convar;
 import ks.tier1.cvar;
 import ks.tier1.iappsystem;
@@ -27,6 +27,7 @@ import ks.tier1.strtools;
 	#include "appframework/ilaunchermgr.h"
 
 #include "quakedef.h"
+#include "modelloader.h"
 #include "idedicatedexports.h"
 #include "engine_launcher_api.h"
 #include "ivideomode.h"
@@ -52,7 +53,6 @@ import ks.tier1.strtools;
 #include "datacache/idatacache.h"
 #include "vphysics_interface.h"
 #include "inputsystem/iinputsystem.h"
-#include "appframework/IAppSystemGroup.h"
 
 // This is here just for legacy support of older .dlls!!!
 #include "SoundEmitterSystem/isoundemittersystembase.h"
@@ -69,6 +69,8 @@ import ks.tier1.strtools;
 #endif // DEDICATED
 
 #include "rocketui/rocketui.h"
+#include "scenefilecache/ISceneFileCache.h"
+#include "appframework/AppFramework.h"
 
 
 
@@ -79,19 +81,15 @@ import ks.tier1.strtools;
 //-----------------------------------------------------------------------------
 // Globals
 //-----------------------------------------------------------------------------
-IDedicatedExports *dedicated = nullptr;
+bool g_bDedicatedExports = false;
 extern CreateInterfaceFn g_AppSystemFactory;
 IPhysics *g_pPhysics = nullptr;
 
 #ifndef DEDICATED
-extern CreateInterfaceFn g_ClientFactory;
 #endif
 
 bool g_bRunningFromPerforce;
 
-CreateInterfaceFn g_pfnMatchmakingFactory = nullptr;
-
-IMatchFramework *g_pIfaceMatchFramework = nullptr;
 bool s_bIsDedicatedServer = false;
 
 // For the libraries that behave differently without a client (particles).
@@ -126,10 +124,9 @@ static ConCommand editor_toggle( "editor_toggle", EditorToggle_f, "Disables the 
 // Purpose: exports an interface that can be used by the launcher to run the engine
 //			this is the exported function when compiled as a blob
 //-----------------------------------------------------------------------------
-void F( IEngineAPI **api )
+void F( CEngineAPI **api )
 {
-	CreateInterfaceFn factory = Sys_GetFactoryThis();	// This silly construction is necessary to prevent the LTCG compiler from crashing.
-	*api = ( IEngineAPI * )(factory(VENGINE_LAUNCHER_API_VERSION, nullptr));
+	*api = &g_EngineAPI;
 }
 #endif // DEDICATED
 
@@ -277,43 +274,9 @@ const char *GetModDirFromPath( const char *pszPath )
 #include "gl_matsysiface.h"
 #endif
 
-//-----------------------------------------------------------------------------
-// Inner loop: initialize, shutdown main systems
-//-----------------------------------------------------------------------------
-class CModAppSystemGroup : public CAppSystemGroup
-{
-	typedef CAppSystemGroup BaseClass;
-public:
-	// constructor
-	CModAppSystemGroup( bool bServerOnly, CAppSystemGroup *pParentAppSystem = nullptr )
-		: BaseClass( pParentAppSystem ),
-		m_bServerOnly( bServerOnly )
-	{
-	}
-
-	CreateInterfaceFn GetFactory()
-	{
-		return CAppSystemGroup::GetFactory();
-	}
-
-	// Methods of IApplication
-	bool Create();
-	bool PreInit();
-	int Main();
-	void PostShutdown();
-	void Destroy();
-
-private:
-
-	bool IsServerOnly() const
-	{
-		return m_bServerOnly;
-	}
-	bool ModuleAlreadyInList( std::vector< AppSystemInfo_t >& list, const char *moduleName, const char *interfaceName );
-
-	bool AddLegacySystems();
-	bool	m_bServerOnly;
-};
+// The systems of one mod run (sys_dll2.cpp). Runs the startup sequence, the main loop and
+// the shutdown sequence; returns the run result.
+static int RunModSystems( bool bServerOnly );
 
 #ifndef DEDICATED
 //-----------------------------------------------------------------------------
@@ -321,94 +284,19 @@ private:
 // Main engine interface exposed to launcher
 //
 //-----------------------------------------------------------------------------
-class CEngineAPI : public CTier3AppSystem< IEngineAPI >
-{
-	typedef CTier3AppSystem< IEngineAPI > BaseClass;
-
-public:
-	virtual bool Connect( CreateInterfaceFn factory );
-	virtual void Disconnect();
-	virtual void *QueryInterface( const char *pInterfaceName );
-	virtual InitReturnVal_t Init();
-	virtual void Shutdown();
-
-	// This function must be called before init
-	virtual bool SetStartupInfo( StartupInfo_t &info );
-
-	virtual int Run( );
-
-	// Sets the engine to run in a particular editor window
-	virtual void SetEngineWindow( void *hWnd );
-
-	// Posts a console command
-	virtual void PostConsoleCommand( const char *pConsoleCommand );
-
-	// Are we running the simulation?
-	virtual bool IsRunningSimulation( ) const;
-
-	// Start/stop running the simulation
-	virtual void ActivateSimulation( bool bActive );
-
-	// Reset the map we're on
-	virtual void SetMap( const char *pMapName );
-
-	bool MainLoop();
-
-private:
-	int RunListenServer();
-
-	// Hooks a particular mod up to the registry
-	void SetRegistryMod( const char *pModName );
-
-	// One-time setup, based on the initially selected mod
-	// FIXME: This should move into the launcher!
-	bool OnStartup( void *pInstance, const char *pStartupModName );
-	void OnShutdown();
-
-	// Initialization, shutdown of a mod.
-	bool ModInit( const char *pModName, const char *pGameDir );
-	void ModShutdown();
-
-	// Initializes, shuts down the registry
-	bool InitRegistry( const char *pModName );
-	void ShutdownRegistry();
-
-	// Handles there being an error setting up the video mode
-	InitReturnVal_t HandleSetModeError();
-
-	// Purpose: Message pump when running stand-alone
-	void PumpMessages();
-
-	// Purpose: Message pump when running with the editor
-	void PumpMessagesEditMode( bool &bIdle, long &lIdleCount );
-
-	// Activate/deactivates edit mode shaders
-	void ActivateEditModeShaders( bool bActive );
-
-private:
-	void *m_hEditorHWnd;
-	bool m_bRunningSimulation;
-	StartupInfo_t m_StartupInfo;
-};
-
-
 //-----------------------------------------------------------------------------
 // Singleton interface
 //-----------------------------------------------------------------------------
-static CEngineAPI s_EngineAPI;
-static InterfaceReg s_Reg_CEngineAPI_IEngineAPI( []() -> void * { return static_cast<IEngineAPI *>( &s_EngineAPI ); }, VENGINE_LAUNCHER_API_VERSION );;
+CEngineAPI g_EngineAPI;
 
 
 //-----------------------------------------------------------------------------
 // Connect, disconnect
 //-----------------------------------------------------------------------------
-bool CEngineAPI::Connect( CreateInterfaceFn factory ) 
+bool CEngineAPI::Connect() 
 { 
-	// Store off the app system factory...
-	g_AppSystemFactory = factory;
-
-	if ( !BaseClass::Connect( factory ) )
-		return false;
+	// The factory that the game sides and the server plugins get (it finds the interfaces still registered by name)
+	g_AppSystemFactory = Sys_GetFactoryThis();
 
 	g_pFileSystem = g_pFullFileSystem;
 	if ( !g_pFileSystem )
@@ -419,12 +307,7 @@ bool CEngineAPI::Connect( CreateInterfaceFn factory )
 	if ( !Shader_Connect( true ) )
 		return false;
 
-	g_pPhysics = (IPhysics*)factory( VPHYSICS_INTERFACE_VERSION, nullptr );
-
-	g_pSoundEmitterSystem = (ISoundEmitterSystemBase *)factory(SOUNDEMITTERSYSTEM_INTERFACE_VERSION, nullptr);
-	
-	g_pRocketUI = ( IRocketUI* ) factory( ROCKETUI_INTERFACE_VERSION, nullptr );
-
+	g_pPhysics = &IPhysics::GetInstance();
 
 	if ( !g_pStudioRender || !g_pDataCache || !g_pPhysics || !g_pMDLCache || !g_pInputSystem || !g_pSoundEmitterSystem)
 	{
@@ -432,14 +315,6 @@ bool CEngineAPI::Connect( CreateInterfaceFn factory )
 		return false;
 	}
 
-	if (!g_pStudioRender)
-	{
-		Sys_Error( "Unable to init studio render system version %s\n", STUDIO_RENDER_INTERFACE_VERSION );
-		return false;
-	}
-
-	g_pLauncherMgr = (ILauncherMgr *)factory( SDLMGR_INTERFACE_VERSION, nullptr );
-	
 	ConnectMDLCacheNotify();
 
 	return true; 
@@ -450,26 +325,12 @@ void CEngineAPI::Disconnect()
 	DisconnectMDLCacheNotify();
 
 	g_pPhysics = nullptr;
-	g_pSoundEmitterSystem = nullptr;
 
 	Shader_Disconnect();
 
 	g_pFileSystem = nullptr;
 
-	BaseClass::Disconnect();
-
 	g_AppSystemFactory = nullptr;
-}
-
-
-//-----------------------------------------------------------------------------
-// Query interface
-//-----------------------------------------------------------------------------
-void *CEngineAPI::QueryInterface( const char *pInterfaceName )
-{
-	// Loading the engine DLL mounts *all* engine interfaces
-	CreateInterfaceFn factory = Sys_GetFactoryThis();	// This silly construction is necessary
-	return factory( pInterfaceName, nullptr );				// to prevent the LTCG compiler from crashing.
 }
 
 
@@ -554,9 +415,7 @@ InitReturnVal_t CEngineAPI::Init()
 		Plat_SetBenchmarkMode( true );
 	}
 
-	InitReturnVal_t nRetVal = BaseClass::Init();
-	if ( nRetVal != INIT_OK )
-		return nRetVal;
+	ConVar_Register();
 
 	m_bRunningSimulation = false;
 
@@ -584,7 +443,7 @@ InitReturnVal_t CEngineAPI::Init()
 void CEngineAPI::Shutdown() 
 {
 	VideoMode_Destroy();
-	BaseClass::Shutdown();
+	ConVar_Unregister();
 }
 
 
@@ -941,14 +800,7 @@ int CEngineAPI::RunListenServer()
 	// Happens every time we start up and shut down a mod
 	if ( ModInit( m_StartupInfo.m_pInitialMod, m_StartupInfo.m_pInitialGame ) )
 	{
-		CModAppSystemGroup modAppSystemGroup( false, m_StartupInfo.m_pParentAppSystemGroup );
-
-		// Store off the app system factory...
-		g_AppSystemFactory = modAppSystemGroup.GetFactory();
-
-		nRunResult = modAppSystemGroup.Run();
-
-		g_AppSystemFactory = nullptr;
+		nRunResult = RunModSystems( false );
 
 		// Shuts down the mod
 		ModShutdown();
@@ -1175,25 +1027,6 @@ int CEngineAPI::Run()
 	return RunListenServer();
 }
 #endif // DEDICATED
-
-bool g_bUsingLegacyAppSystems = false;
-
-bool CModAppSystemGroup::AddLegacySystems()
-{
-	g_bUsingLegacyAppSystems = true;
-
-	AppSystemInfo_t appSystems[] = 
-	{
-		{ "engine.so", SOUNDEMITTERSYSTEM_INTERFACE_VERSION },
-		{ "", "" }					// Required to terminate the list
-	};
-
-	if ( !AddSystems( appSystems ) ) 
-		return false;
-
-
-	return true;
-}
 
 //-----------------------------------------------------------------------------
 static int VerToInt( const char *pszVersion )
@@ -1445,159 +1278,47 @@ void Sys_Version( bool bDedicated )
 
 
 //-----------------------------------------------------------------------------
-// Instantiate all main libraries
+// The systems of one mod run
 //-----------------------------------------------------------------------------
-bool CModAppSystemGroup::Create()
-{
-	COM_TimestampedLog( "CModAppSystemGroup::Create() - Start" );
-
-	//////////////////////////////////////////////////////////////////////////
-	//
-	// Matchmaking
-	//
-
-	g_pfnMatchmakingFactory = Sys_GetFactoryThis();
-	g_pIfaceMatchFramework = ( IMatchFramework * ) g_pfnMatchmakingFactory( IMATCHFRAMEWORK_VERSION_STRING, nullptr );
-	if ( !g_pIfaceMatchFramework )
-	{
-		Sys_Error( "Could not create the match framework" );
-	}
-
-	g_pMatchFramework = g_pIfaceMatchFramework;
-
-	AddSystem( g_pIfaceMatchFramework, IMATCHFRAMEWORK_VERSION_STRING );
-	
-	Host_SubscribeForProfileEvents( true );
-
-	//////////////////////////////////////////////////////////////////////////
-	//
-	// Client/server
-	//
-
-#ifndef DEDICATED
-	if ( !IsServerOnly() )
-	{
-		if ( !ClientDLL_Load() )
-			return false;
-		ClientDLL_Connect();
-	}
-#endif
-
-	if ( !ServerDLL_Load( IsServerOnly() ) )
-	{
-#ifndef DEDICATED
-		if ( !IsServerOnly() )
-		{
-			ClientDLL_Disconnect();
-		}
-#endif
-	
-		return false;
-	}
-
-	IClientDLLSharedAppSystems *clientSharedSystems = 0;
-
-#ifndef DEDICATED
-	if ( !IsServerOnly() )
-	{
-		clientSharedSystems = ( IClientDLLSharedAppSystems * )g_ClientFactory( CLIENT_DLL_SHARED_APPSYSTEMS, nullptr );
-		if ( !clientSharedSystems )
-			return AddLegacySystems();
-	}
-#endif
-
-	IServerDLLSharedAppSystems *serverSharedSystems = ( IServerDLLSharedAppSystems * )g_ServerFactory( SERVER_DLL_SHARED_APPSYSTEMS, nullptr );
-	if ( !serverSharedSystems )
-	{
-		contract_assert( !"Expected both game and client .dlls to have or not have shared app systems interfaces!!!" );
-		return AddLegacySystems();
-	}
-
-	// Load game and client .dlls and build list then
-	std::vector< AppSystemInfo_t >	systems;
-
-	int i;
-	int serverCount = serverSharedSystems->Count();
-	for ( i = 0 ; i < serverCount; ++i )
-	{
-		const char *dllName = serverSharedSystems->GetDllName( i );
-		const char *interfaceName = serverSharedSystems->GetInterfaceName( i );
-
-		AppSystemInfo_t info;
-		info.m_pModuleName = dllName;
-		info.m_pInterfaceName = interfaceName;
-
-		systems.push_back( info );
-	}
-
-	if ( !IsServerOnly() )
-	{
-		int clientCount = clientSharedSystems->Count();
-		for ( i = 0 ; i < clientCount; ++i )
-		{
-			const char *dllName = clientSharedSystems->GetDllName( i );
-			const char *interfaceName = clientSharedSystems->GetInterfaceName( i );
-
-			if ( ModuleAlreadyInList( systems, dllName, interfaceName ) )
-				continue;
-
-			AppSystemInfo_t info;
-			info.m_pModuleName = dllName;
-			info.m_pInterfaceName = interfaceName;
-
-			systems.push_back( info );
-		}
-	}
-
-	AppSystemInfo_t info;
-	info.m_pModuleName = "";
-	info.m_pInterfaceName = "";
-	systems.push_back( info );
-
-	if ( !AddSystems( systems.data() ) ) 
-		return false;
-
-
-	COM_TimestampedLog( "CModAppSystemGroup::Create() - Finish" );
-
-	return true;
-}
-
-//-----------------------------------------------------------------------------
-// Purpose: Fixme, we might need to verify if the interface names differ for the client versus the server
-// Input  : list - 
-//			*moduleName - 
-// Output : Returns true on success, false on failure.
-//-----------------------------------------------------------------------------
-bool CModAppSystemGroup::ModuleAlreadyInList( std::vector< AppSystemInfo_t >& list, const char *moduleName, const char *interfaceName )
-{
-	for ( int i = 0; i < std::ssize( list ); ++i )
-	{
-		if ( !V_stricmp( list[ i ].m_pModuleName, moduleName ) &&
-			 !V_stricmp( list[ i ].m_pInterfaceName, interfaceName ) )
-			return true;
-	}
-
-	return false;
-}
-
-bool CModAppSystemGroup::PreInit()
-{
-	return true;
-}
-
 void SV_ShutdownGameDLL();
-int CModAppSystemGroup::Main()
+
+static void ResetModLoggingState()
+{
+	LoggingSystem_ResetCurrentLoggingState();
+	contract_assert( g_pDefaultLoggingListener != nullptr );
+	LoggingSystem_RegisterLoggingListener( g_pDefaultLoggingListener );
+}
+
+// Unloads the game sides and the match framework (also after a failed load)
+static void UnloadModSystems( bool bServerOnly )
+{
+	// unload game and client .dlls
+	ServerDLL_Unload();
+#ifndef DEDICATED
+	if ( !bServerOnly )
+	{
+		ClientDLL_Unload();
+	}
+#endif
+
+	/// Matchmaking
+
+	Host_SubscribeForProfileEvents( false );
+
+	// Host_Shutdown() shuts down the match framework
+}
+
+static int RunModMain( bool bServerOnly )
 {
 	int nRunResult = RUN_OK;
 
-	if ( IsServerOnly() )
+	if ( bServerOnly )
 	{
 		// Start up the game engine
 		if ( eng->Load( true, host_parms.basedir ) )
 		{
 			// Dedicated server drives frame loop manually
-			dedicated->RunServer();
+			DedicatedExports_RunServer();
 
 			SV_ShutdownGameDLL();
 		}
@@ -1612,7 +1333,7 @@ int CModAppSystemGroup::Main()
 		if ( eng->Load( false, host_parms.basedir ) )					
 		{
 #if !defined(DEDICATED)
-			if ( s_EngineAPI.MainLoop() )
+			if ( g_EngineAPI.MainLoop() )
 			{
 				nRunResult = RUN_RESTART;
 			}
@@ -1627,37 +1348,91 @@ int CModAppSystemGroup::Main()
 	return nRunResult;
 }
 
-void CModAppSystemGroup::PostShutdown()
+// Startup order: match framework, then the game sides, then the systems the game sides
+// use (sound emitter, scene file cache). Connect and Init go in that order; Shutdown and
+// Disconnect go in reverse order.
+static int RunModSystems( bool bServerOnly )
 {
-}
+	COM_TimestampedLog( "RunModSystems() - Start" );
 
-void CModAppSystemGroup::Destroy()
-{
-	// unload game and client .dlls
-	ServerDLL_Unload();
+	//
+	// Matchmaking
+	//
+	Host_SubscribeForProfileEvents( true );
+
+	//
+	// Client/server
+	//
 #ifndef DEDICATED
-	if ( !IsServerOnly() )
+	if ( !bServerOnly )
 	{
-		ClientDLL_Unload();
+		if ( !ClientDLL_Load() )
+		{
+			ResetModLoggingState();
+			UnloadModSystems( bServerOnly );
+			return -1;
+		}
+		ClientDLL_Connect();
 	}
 #endif
-	
-	/// Matchmaking
 
-	Host_SubscribeForProfileEvents( false );
-
-	// Host_Shutdown() runs after Destroy() on a dedicated server
-	if ( g_pMatchFramework )
+	if ( !ServerDLL_Load( bServerOnly ) )
 	{
-		g_pMatchFramework->Shutdown();
-		g_pMatchFramework = nullptr;
+#ifndef DEDICATED
+		if ( !bServerOnly )
+		{
+			ClientDLL_Disconnect();
+		}
+#endif
+		ResetModLoggingState();
+		UnloadModSystems( bServerOnly );
+		return -1;
 	}
 
-	g_pIfaceMatchFramework = nullptr;
-	g_pfnMatchmakingFactory = nullptr;
+	COM_TimestampedLog( "RunModSystems() - Loaded" );
 
-	/// vjobs
+	int nRunResult = -1;
+	if ( !g_pMatchFramework->Connect() )
+		Warning( "System (match framework) failed during stage CONNECTION\n" );
+	else if ( !g_pSoundEmitterSystem->Connect() )
+		Warning( "System (sound emitter) failed during stage CONNECTION\n" );
+	else if ( !g_SceneFileCache.Connect() )
+		Warning( "System (scene file cache) failed during stage CONNECTION\n" );
+	else
+	{
+		if ( g_pMatchFramework->Init() != INIT_OK )
+		{
+			Warning( "System (match framework) failed during stage INITIALIZATION\n" );
+		}
+		else if ( g_pSoundEmitterSystem->Init() != INIT_OK )
+		{
+			g_pMatchFramework->Shutdown();
+			Warning( "System (sound emitter) failed during stage INITIALIZATION\n" );
+		}
+		else if ( g_SceneFileCache.Init() != INIT_OK )
+		{
+			g_pSoundEmitterSystem->Shutdown();
+			g_pMatchFramework->Shutdown();
+			Warning( "System (scene file cache) failed during stage INITIALIZATION\n" );
+		}
+		else
+		{
+			nRunResult = RunModMain( bServerOnly );
 
+			g_SceneFileCache.Shutdown();
+			g_pSoundEmitterSystem->Shutdown();
+			g_pMatchFramework->Shutdown();
+		}
+
+		g_SceneFileCache.Disconnect();
+		g_pSoundEmitterSystem->Disconnect();
+		g_pMatchFramework->Disconnect();
+	}
+
+	ResetModLoggingState();
+	UnloadModSystems( bServerOnly );
+
+	return nRunResult;
 }
 
 //-----------------------------------------------------------------------------
@@ -1668,7 +1443,7 @@ void EditorToggle_f()
 {
 	// Will switch back to the editor
 	bool bActive = (eng->GetState() != IEngine::DLL_PAUSED);
-	s_EngineAPI.ActivateSimulation( !bActive );
+	g_EngineAPI.ActivateSimulation( !bActive );
 }
 #endif // DEDICATED
 
@@ -1679,38 +1454,16 @@ void EditorToggle_f()
 // Purpose: Expose engine interface to launcher	for dedicated servers
 //
 //-----------------------------------------------------------------------------
-class CDedicatedServerAPI : public CTier3AppSystem< IDedicatedServerAPI >
+InitReturnVal_t CDedicatedServerAPI::Init()
 {
-	typedef CTier3AppSystem< IDedicatedServerAPI > BaseClass;
+	ConVar_Register();
+	return INIT_OK;
+}
 
-public:
-	CDedicatedServerAPI() :
-	  m_pDedicatedServer( 0 )
-	{
-	}
-	virtual bool Connect( CreateInterfaceFn factory );
-	virtual void Disconnect();
-	virtual void *QueryInterface( const char *pInterfaceName );
-
-	virtual bool ModInit( ModInfo_t &info );
-	virtual void ModShutdown( void );
-
-	virtual bool RunFrame( void );
-
-	virtual void AddConsoleText( char *text );
-	virtual void UpdateStatus(float *fps, int *nActive, int *nMaxPlayers, char *pszMap, int maxlen );
-	virtual void UpdateHostname(char *pszHostname, int maxlen);
-
-	virtual void SetSubProcessID( int nID, ks::platform::socket *pSocketToParent ) override;
-
-	static void PreMinidumpCallback( void *pvContext );
-	void PreMinidumpCallbackImpl();
-
-private:
-	int BuildMapCycleListHints( char **hints );
-
-	CModAppSystemGroup *m_pDedicatedServer;
-};
+void CDedicatedServerAPI::Shutdown()
+{
+	ConVar_Unregister();
+}
 
 void CDedicatedServerAPI::SetSubProcessID( int nId, ks::platform::socket *pSocketToParent )
 {
@@ -1745,29 +1498,23 @@ void CDedicatedServerAPI::PreMinidumpCallbackImpl()
 //-----------------------------------------------------------------------------
 // Singleton
 //-----------------------------------------------------------------------------
-static CDedicatedServerAPI s_Singleton_CDedicatedServerAPI;
-static InterfaceReg s_Reg_CDedicatedServerAPI_IDedicatedServerAPI( []() -> void * { return static_cast<IDedicatedServerAPI *>( &s_Singleton_CDedicatedServerAPI ); }, VENGINE_HLDS_API_VERSION );;
+CDedicatedServerAPI g_DedicatedServerAPI;
 
 bool g_bIsVGuiBasedDedicatedServer = false; // Assume use convar
 //-----------------------------------------------------------------------------
 // Connect, disconnect
 //-----------------------------------------------------------------------------
-bool CDedicatedServerAPI::Connect( CreateInterfaceFn factory ) 
+bool CDedicatedServerAPI::Connect() 
 { 
 	if ( CommandLine()->FindParm( "-sv_benchmark" ) != 0 )
 	{
 		Plat_SetBenchmarkMode( true );
 	}
 
-	// Store off the app system factory...
-	g_AppSystemFactory = factory;
+	// The factory that the game sides and the server plugins get (it finds the interfaces still registered by name)
+	g_AppSystemFactory = Sys_GetFactoryThis();
 
-	if ( !BaseClass::Connect( factory ) )
-		return false;
-
-	dedicated = ( IDedicatedExports * )factory( VENGINE_DEDICATEDEXPORTS_API_VERSION, nullptr );
-	if ( !dedicated )
-		return false;
+	g_bDedicatedExports = true;
 
 	g_pFileSystem = g_pFullFileSystem;
 
@@ -1776,15 +1523,7 @@ bool CDedicatedServerAPI::Connect( CreateInterfaceFn factory )
 	if ( !Shader_Connect( false ) )
 		return false;
 
-	if ( !g_pStudioRender )
-	{
-		Sys_Error( "Unable to init studio render system version %s\n", STUDIO_RENDER_INTERFACE_VERSION );
-		return false;
-	}
-
-	g_pPhysics = (IPhysics*)factory( VPHYSICS_INTERFACE_VERSION, nullptr );
-
-	g_pSoundEmitterSystem = (ISoundEmitterSystemBase*)factory( SOUNDEMITTERSYSTEM_INTERFACE_VERSION, nullptr);
+	g_pPhysics = &IPhysics::GetInstance();
 
 #if defined( DEDICATED )
 	if ( !g_pDataCache || !g_pPhysics || !g_pMDLCache ) 
@@ -1814,7 +1553,6 @@ void CDedicatedServerAPI::Disconnect()
 	DisconnectMDLCacheNotify();
 
 	g_pPhysics = nullptr;
-	g_pSoundEmitterSystem = nullptr;
 
 	Shader_Disconnect();
 
@@ -1822,21 +1560,9 @@ void CDedicatedServerAPI::Disconnect()
 
 	ConVar_Unregister();
 
-	dedicated = nullptr;
-
-	BaseClass::Disconnect();
+	g_bDedicatedExports = false;
 
 	g_AppSystemFactory = nullptr;
-}
-
-//-----------------------------------------------------------------------------
-// Query interface
-//-----------------------------------------------------------------------------
-void *CDedicatedServerAPI::QueryInterface( const char *pInterfaceName )
-{
-	// Loading the engine DLL mounts *all* engine interfaces
-	CreateInterfaceFn factory = Sys_GetFactoryThis();	// This silly construction is necessary
-	return factory( pInterfaceName, nullptr );				// to prevent the LTCG compiler from crashing.
 }
 
 //-----------------------------------------------------------------------------
@@ -1938,7 +1664,7 @@ int CDedicatedServerAPI::BuildMapCycleListHints(char **hints)
 //-----------------------------------------------------------------------------
 bool CDedicatedServerAPI::ModInit( ModInfo_t &info )
 {
-	g_bIsVGuiBasedDedicatedServer = dedicated->IsGuiDedicatedServer();
+	g_bIsVGuiBasedDedicatedServer = DedicatedExports_IsGuiDedicatedServer();
 	s_bIsDedicatedServer = true;
 
 	//
@@ -1999,12 +1725,7 @@ bool CDedicatedServerAPI::ModInit( ModInfo_t &info )
 	// Initialize general game stuff and create the main window
 	if ( game->Init( nullptr ) )
 	{
-		m_pDedicatedServer = new CModAppSystemGroup( true, info.m_pParentAppSystemGroup );
-
-		// Store off the app system factory...
-		g_AppSystemFactory = m_pDedicatedServer->GetFactory();
-
-		m_pDedicatedServer->Run();
+		RunModSystems( true );
 		return true;
 	}
 
@@ -2013,14 +1734,6 @@ bool CDedicatedServerAPI::ModInit( ModInfo_t &info )
 
 void CDedicatedServerAPI::ModShutdown( void )
 {
-	if ( m_pDedicatedServer )
-	{
-		delete m_pDedicatedServer;
-		m_pDedicatedServer = nullptr;
-	}
-
-	g_AppSystemFactory = nullptr;
-
 	// Unload GL, Sound, etc.
 	eng->Unload();
 
@@ -2064,61 +1777,58 @@ void CDedicatedServerAPI::UpdateHostname(char *pszHostname, int maxlen)
 
 #ifndef DEDICATED
 
-class CGameUIFuncs : public IGameUIFuncs
+bool IGameUIFuncs::IsKeyDown( const char *keyname, bool& isdown )
 {
-public:
-	bool IsKeyDown( const char *keyname, bool& isdown )
+	isdown = false;
+	if ( !g_ClientDLL )
+		return false;
+
+	return g_ClientDLL->IN_IsKeyDown( keyname, isdown );
+}
+
+const char *IGameUIFuncs::GetBindingForButtonCode( ButtonCode_t code )
+{
+	return ::Key_BindingForKey( code );
+}
+
+ButtonCode_t IGameUIFuncs::GetButtonCodeForBind( const char *bind, int userId )
+{
+	const char *pKeyName = Key_NameForBinding( bind , userId );
+	if ( !pKeyName )
+		return KEY_NONE;
+	return g_pInputSystem->StringToButtonCode( pKeyName ) ;
+}
+
+void IGameUIFuncs::GetVideoModes( struct vmode_s **ppListStart, int *pCount )
+{
+	if ( videomode )
 	{
-		isdown = false;
-		if ( !g_ClientDLL )
-			return false;
-
-		return g_ClientDLL->IN_IsKeyDown( keyname, isdown );
+		*pCount = videomode->GetModeCount();
+		*ppListStart = videomode->GetMode( 0 );
 	}
-
-	const char	*GetBindingForButtonCode( ButtonCode_t code )
+	else
 	{
-		return ::Key_BindingForKey( code );
+		*pCount = 0;
+		*ppListStart = nullptr;
 	}
+}
 
-	ButtonCode_t GetButtonCodeForBind( const char *bind, int userId )
-	{
-		const char *pKeyName = Key_NameForBinding( bind , userId );
-		if ( !pKeyName )
-			return KEY_NONE;
-		return g_pInputSystem->StringToButtonCode( pKeyName ) ;
-	}
+void IGameUIFuncs::GetDesktopResolution( int &width, int &height )
+{
+	int refreshrate;
+	game->GetDesktopInfo( width, height, refreshrate );
+}
 
-	void GetVideoModes( struct vmode_s **ppListStart, int *pCount )
-	{
-		if ( videomode )
-		{
-			*pCount = videomode->GetModeCount();
-			*ppListStart = videomode->GetMode( 0 );
-		}
-		else
-		{
-			*pCount = 0;
-			*ppListStart = nullptr;
-		}
-	}
-
-	void GetDesktopResolution( int &width, int &height )
-	{
-		int refreshrate;
-		game->GetDesktopInfo( width, height, refreshrate );
-	}
-
-	void SetFriendsID( uint friendsID, const char *friendsName )
-	{
-		GetLocalClient().SetFriendsID( friendsID, friendsName );
-	}
-};
-
-#include "facade/igameuifuncs.inl"
+void IGameUIFuncs::SetFriendsID( uint friendsID, const char *friendsName )
+{
+	GetLocalClient().SetFriendsID( friendsID, friendsName );
+}
 
 
-static CGameUIFuncs s_Singleton_CGameUIFuncs;
-static InterfaceReg s_Reg_CGameUIFuncs_IGameUIFuncs( []() -> void * { return static_cast<IGameUIFuncs *>( &s_Singleton_CGameUIFuncs ); }, VENGINE_GAMEUIFUNCS_VERSION );;
+
+
+static IGameUIFuncs s_Singleton_CGameUIFuncs;
+#include "engine_entry.h"
+IGameUIFuncs &ks::eng::game_ui_funcs() { return s_Singleton_CGameUIFuncs; }
 
 #endif

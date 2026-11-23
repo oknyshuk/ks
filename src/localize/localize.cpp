@@ -13,7 +13,6 @@ import ks.core.scratcharena;
 import ks.core.types;
 import ks.core.wchartypes;
 import ks.platform;
-import ks.simd;
 import ks.tier1.exprevaluator;
 import ks.tier1.iappsystem;
 import ks.tier1.createinterface;
@@ -28,7 +27,7 @@ import ks.vstdlib.vstrtools;
 #include "filesystem.h"
 
 #include "localize/ilocalize.h"
-#include "appframework/apptiers.h"
+import ks.tier1.convar;
 #include "UnicodeFileHelpers.h"
 
 
@@ -41,138 +40,20 @@ constexpr auto MAX_LOCALIZED_CHARS = 4096;
 //
 //-----------------------------------------------------------------------------
 
-//-----------------------------------------------------------------------------
-// Purpose: Maps token names to localized unicode strings
-//-----------------------------------------------------------------------------
-class CLocalize : public ILocalize
-{
-	// App system protocol (a tier 2 system)
-public:
-	bool Connect( CreateInterfaceFn factory ) { return AppSystemTier2Connect( factory ); }
-	void Disconnect() { AppSystemTier2Disconnect(); }
-	void *QueryInterface( const char *pInterfaceName ) { return nullptr; }
-	InitReturnVal_t Init();
-	void Shutdown() { AppSystemTier1Shutdown(); }
-
-	// ILocalize overrides
-public:
-	bool AddFile( const char *fileName, const char *pPathID, bool bIncludeFallbackSearchPaths );
-	void RemoveAll();
-	wchar_t *Find(const char *pName);
-	const wchar_t *FindSafe(const char *tokenName);
-	int ConvertANSIToUnicode(const char *ansi, wchar_t *unicode, int unicodeBufferSizeInBytes);
-	int ConvertUnicodeToANSI(const wchar_t *unicode, char *ansi, int ansiBufferSize);
-	LocalizeStringIndex_t FindIndex(const char *pName);
-	const char *GetNameByIndex(LocalizeStringIndex_t index);
-	wchar_t *GetValueByIndex(LocalizeStringIndex_t index);
-	LocalizeStringIndex_t GetFirstStringIndex();
-	LocalizeStringIndex_t GetNextStringIndex(LocalizeStringIndex_t index);
-	void AddString(const char *tokenName, wchar_t *unicodeString, const char *fileName);
-	void SetValueByIndex(LocalizeStringIndex_t index, wchar_t *newValue);
-	bool SaveToFile( const char *fileName );
-	int GetLocalizationFileCount();
-	const char *GetLocalizationFileName(int index);
-	const char *GetFileNameByIndex(LocalizeStringIndex_t index);
-	void ReloadLocalizationFiles( );
-	void ConstructString(wchar_t *unicodeOutput, int unicodeBufferSizeInBytes, const char *tokenName, KeyValues *dialogVariables);
-	void ConstructString(wchar_t *unicodeOutput, int unicodeBufferSizeInBytes, LocalizeStringIndex_t unlocalizedTextSymbol, KeyValues *dialogVariables);
-	const char *FindAsUTF8( const char *pchTokenName );
-	wchar_t* GetAsianFrequencySequence( const char * pLanguage );
-
-public:
-	// internal "interface" (reached through the ILocalize templates)
-	void ConstructStringVArgsInternal(char *unicodeOutput, int unicodeBufferSizeInBytes, const char *formatString, int numFormatParameters, std::va_list argList);
-	void ConstructStringVArgsInternal(wchar_t *unicodeOutput, int unicodeBufferSizeInBytes, const wchar_t *formatString, int numFormatParameters, std::va_list argList);
-
-	void ConstructStringKeyValuesInternal(char *unicodeOutput, int unicodeBufferSizeInBytes, const char *formatString, KeyValues *localizationVariables);
-	void ConstructStringKeyValuesInternal(wchar_t *unicodeOutput, int unicodeBufferSizeInBytes, const wchar_t *formatString, KeyValues *localizationVariables);
-
-	// Other public methods
-public:
-	CLocalize();
-	~CLocalize();
-
-	// returns whether a file has already been loaded
-	bool LocalizationFileIsLoaded( const char *name );
-
-private:
-	struct localizedstring_t
-	{
-		LocalizeStringIndex_t nameIndex;
-		LocalizeStringIndex_t valueIndex;
-		const char *filename;	// in ks::global_symbols(), so equal names share a pointer; null if none
-	};
-
-	struct LocalizationFileInfo_t
-	{
-		std::string	symName;
-		std::string	symPathID;
-		bool		bIncludeFallbacks;
-
-		static bool LessFunc( const LocalizationFileInfo_t& lhs, const LocalizationFileInfo_t& rhs )
-		{
-			int iresult = V_stricmp( lhs.symPathID.c_str(), rhs.symPathID.c_str() );
-			if ( iresult != 0 )
-			{
-				return iresult == -1;
-			}
-
-			return V_stricmp( lhs.symName.c_str(), rhs.symName.c_str() ) < 0;
-		}
-	};
-
-	// Orders value indices by their text in m_Values.
-	struct FastValueLess
-	{
-		using is_transparent = void;
-		const std::vector< wchar_t > *m_pValues;
-		const wchar_t *Str( int i ) const { return &( *m_pValues )[ i ]; }
-		bool operator()( int a, int b ) const { return std::wcscmp( Str( a ), Str( b ) ) < 0; }
-		bool operator()( int a, const wchar_t *b ) const { return std::wcscmp( Str( a ), b ) < 0; }
-		bool operator()( const wchar_t *a, int b ) const { return std::wcscmp( a, Str( b ) ) < 0; }
-	};
-
-private:
-	bool AddAllLanguageFiles( const char *baseFileName );
-	void BuildFastValueLookup();
-	void DiscardFastValueLookup();
-	int FindExistingValueIndex( const wchar_t *value );
-	bool ReadLocalizationFile( const char *pRelativePath, const char *pPathID );
-	int ConvertANSIToUCS2(const char *ansi, ucs2 *unicode, int unicodeBufferSizeInBytes);
-	int ConvertUCS2ToANSI(const ucs2 *unicode, char *ansi, int ansiBufferSize);
-	void AddString(const char *tokenName, ucs2 *unicodeString, const char *fileName);
-	char m_szLanguage[64];
-	bool m_bUseOnlyLongestLanguageString;
-
-	// Stores the symbol lookup. String indices are handles given out through ILocalize: stable
-	// until RemoveAll, so they index this vector; m_LookupByName orders them by name. A multimap:
-	// FindIndex strips '#' but AddString doesn't, so a '#' token can be added twice.
-	std::vector< localizedstring_t > m_Lookup;
-	std::multimap< std::string, LocalizeStringIndex_t, ks::iless > m_LookupByName;
-	
-	// stores the string data
-	std::vector< char > m_Names;
-	std::vector< wchar_t > m_Values;
-	const char *m_CurrentFile = nullptr;	// in ks::global_symbols()
-	std::vector< LocalizationFileInfo_t > m_LocalizationFiles;
-	std::multiset< int, FastValueLess >	m_FastValueLookup{ FastValueLess{ &m_Values } };
-	static CLocalize *s_pTable;
-
-	std::vector< std::byte > m_AsianFrequencySequence;
-	bool m_bAsianFrequencySequenceLoaded;
-};
+// Lifetime
+bool ILocalize::Connect() { return true; }
+void ILocalize::Disconnect() {}
+void ILocalize::Shutdown() { ConVar_Unregister(); }
 
 // global instance of table
-static CLocalize s_Localize;
-
-// expose the interface
-static InterfaceReg s_Reg_CLocalize_ILocalize( []() -> void * { return static_cast<ILocalize *>( &s_Localize ); }, LOCALIZE_INTERFACE_VERSION );;
+static ILocalize s_Localize;
+ILocalize *g_pLocalize = &s_Localize;
 
 
 //-----------------------------------------------------------------------------
 // Purpose: Constructor
 //-----------------------------------------------------------------------------
-CLocalize::CLocalize()
+ILocalize::ILocalize()
 {
 	m_bUseOnlyLongestLanguageString = false;
 	m_bAsianFrequencySequenceLoaded = false;
@@ -181,7 +62,7 @@ CLocalize::CLocalize()
 //-----------------------------------------------------------------------------
 // Purpose: Destructor
 //-----------------------------------------------------------------------------
-CLocalize::~CLocalize()
+ILocalize::~ILocalize()
 {
 	m_Names.clear(); m_Names.shrink_to_fit();
 	m_Values.clear(); m_Values.shrink_to_fit();
@@ -192,11 +73,9 @@ CLocalize::~CLocalize()
 //-----------------------------------------------------------------------------
 // Init
 //-----------------------------------------------------------------------------
-InitReturnVal_t CLocalize::Init()
+InitReturnVal_t ILocalize::Init()
 {
-	InitReturnVal_t nRetVal = AppSystemTier1Init();
-	if ( nRetVal != INIT_OK )
-		return nRetVal;
+	ConVar_Register();
 
 	m_bUseOnlyLongestLanguageString = ( CommandLine()->FindParm("-all_languages") > 0 );
 	return INIT_OK;
@@ -206,7 +85,7 @@ InitReturnVal_t CLocalize::Init()
 //-----------------------------------------------------------------------------
 // Purpose: Finds a string in the table
 //-----------------------------------------------------------------------------
-const char *CLocalize::FindAsUTF8( const char *pchTokenName )
+const char *ILocalize::FindAsUTF8( const char *pchTokenName )
 {
 	wchar_t *pwch = Find( pchTokenName );
 	if ( !pwch )
@@ -250,7 +129,7 @@ int DistanceToEndOfLine( ucs2 *start )
 //-----------------------------------------------------------------------------
 // Purpose:Reads the contents of a file
 //-----------------------------------------------------------------------------
-bool CLocalize::ReadLocalizationFile( const char *pRelativePath, const char *pPathID )
+bool ILocalize::ReadLocalizationFile( const char *pRelativePath, const char *pPathID )
 {
 	FileHandle_t file = g_pFullFileSystem->Open( pRelativePath, "rb", pPathID );
 	if ( FILESYSTEM_INVALID_HANDLE == file )
@@ -415,7 +294,7 @@ bool CLocalize::ReadLocalizationFile( const char *pRelativePath, const char *pPa
 //-----------------------------------------------------------------------------
 // Purpose: Adds the contents of a file 
 //-----------------------------------------------------------------------------
-bool CLocalize::AddFile( const char *szFileName, const char *pPathID, bool bIncludeFallbackSearchPaths )
+bool ILocalize::AddFile( const char *szFileName, const char *pPathID, bool bIncludeFallbackSearchPaths )
 {
 	// use the correct file based on the chosen language
 	static const char *const LANGUAGE_STRING = "%language%";
@@ -528,7 +407,7 @@ bool CLocalize::AddFile( const char *szFileName, const char *pPathID, bool bIncl
 //-----------------------------------------------------------------------------
 // Purpose: Load all the localized language strings, and uses the longest string from each language
 //-----------------------------------------------------------------------------
-bool CLocalize::AddAllLanguageFiles( const char *baseFileName )
+bool ILocalize::AddAllLanguageFiles( const char *baseFileName )
 {
 	bool bSuccess = true;
 
@@ -578,7 +457,7 @@ bool CLocalize::AddAllLanguageFiles( const char *baseFileName )
 //-----------------------------------------------------------------------------
 // Purpose: saves the entire contents of the token tree to the file
 //-----------------------------------------------------------------------------
-bool CLocalize::SaveToFile( const char *szFileName )
+bool ILocalize::SaveToFile( const char *szFileName )
 {
 	// parse out the file
 	FileHandle_t file = g_pFullFileSystem->Open(szFileName, "wb");
@@ -655,7 +534,7 @@ bool CLocalize::SaveToFile( const char *szFileName )
 //-----------------------------------------------------------------------------
 // Purpose: for development, reloads localization files
 //-----------------------------------------------------------------------------
-void CLocalize::ReloadLocalizationFiles( )
+void ILocalize::ReloadLocalizationFiles( )
 {
 	// re-add all the localization files
 	for (int i = 0; i < std::ssize( m_LocalizationFiles ); i++)
@@ -673,7 +552,7 @@ void CLocalize::ReloadLocalizationFiles( )
 //-----------------------------------------------------------------------------
 // Purpose: Finds a string in the table
 //-----------------------------------------------------------------------------
-wchar_t *CLocalize::Find(const char *pName)
+wchar_t *ILocalize::Find(const char *pName)
 {	
 	LocalizeStringIndex_t idx = FindIndex(pName);
 	if (idx == LOCALIZE_INVALID_STRING_INDEX)
@@ -684,7 +563,7 @@ wchar_t *CLocalize::Find(const char *pName)
 
 
 // Like Find(), but as a failsafe, returns an error message instead of NULL if the string isn't found.  
-const wchar_t *CLocalize::FindSafe(const char *pName)
+const wchar_t *ILocalize::FindSafe(const char *pName)
 {
 	const wchar_t *failsafe = L"#FIXME_LOCALIZATION_FAIL_MISSING_STRING";
 
@@ -692,7 +571,7 @@ const wchar_t *CLocalize::FindSafe(const char *pName)
 
 	if ( !locstr )
 	{
-		DevMsg( "CLocalize::FindSafe failed to localize: %s\n", pName );
+		DevMsg( "ILocalize::FindSafe failed to localize: %s\n", pName );
 		return failsafe;
 	}
 	else
@@ -704,7 +583,7 @@ const wchar_t *CLocalize::FindSafe(const char *pName)
 //-----------------------------------------------------------------------------
 // Purpose: finds the index of a token by token name
 //-----------------------------------------------------------------------------
-LocalizeStringIndex_t CLocalize::FindIndex(const char *pName)
+LocalizeStringIndex_t ILocalize::FindIndex(const char *pName)
 {
 	if (!pName)
 		return LOCALIZE_INVALID_STRING_INDEX;
@@ -719,7 +598,7 @@ LocalizeStringIndex_t CLocalize::FindIndex(const char *pName)
 	return pIndex ? *pIndex : LOCALIZE_INVALID_STRING_INDEX;
 }
 
-void CLocalize::AddString(const char *pString, ucs2 *pUCS2Value, const char *fileName)
+void ILocalize::AddString(const char *pString, ucs2 *pUCS2Value, const char *fileName)
 {
 	if (!pString || !pUCS2Value ) 
 		return;
@@ -732,7 +611,7 @@ void CLocalize::AddString(const char *pString, ucs2 *pUCS2Value, const char *fil
 //-----------------------------------------------------------------------------
 // Finds and/or creates a symbol based on the string
 //-----------------------------------------------------------------------------
-void CLocalize::AddString(const char *pString, wchar_t *pValue, const char *fileName)
+void ILocalize::AddString(const char *pString, wchar_t *pValue, const char *fileName)
 {
 	if (!pString) 
 		return;
@@ -780,7 +659,7 @@ void CLocalize::AddString(const char *pString, wchar_t *pValue, const char *file
 //-----------------------------------------------------------------------------
 // Remove all symbols in the table.
 //-----------------------------------------------------------------------------
-void CLocalize::RemoveAll()
+void ILocalize::RemoveAll()
 {
 	m_Lookup.clear();
 	m_LookupByName.clear();
@@ -792,7 +671,7 @@ void CLocalize::RemoveAll()
 //-----------------------------------------------------------------------------
 // Purpose: iteration functions
 //-----------------------------------------------------------------------------
-LocalizeStringIndex_t CLocalize::GetFirstStringIndex()
+LocalizeStringIndex_t ILocalize::GetFirstStringIndex()
 {
 	return m_LookupByName.empty() ? LOCALIZE_INVALID_STRING_INDEX : m_LookupByName.begin()->second;
 }
@@ -800,7 +679,7 @@ LocalizeStringIndex_t CLocalize::GetFirstStringIndex()
 //-----------------------------------------------------------------------------
 // Purpose: returns the next index, or INVALID_STRING_INDEX if no more strings available
 //-----------------------------------------------------------------------------
-LocalizeStringIndex_t CLocalize::GetNextStringIndex(LocalizeStringIndex_t index)
+LocalizeStringIndex_t ILocalize::GetNextStringIndex(LocalizeStringIndex_t index)
 {
 	auto [it, itEnd] = m_LookupByName.equal_range( GetNameByIndex( index ) );
 	while ( it != itEnd && it->second != index )
@@ -813,7 +692,7 @@ LocalizeStringIndex_t CLocalize::GetNextStringIndex(LocalizeStringIndex_t index)
 //-----------------------------------------------------------------------------
 // Purpose: gets the name of the localization string by index
 //-----------------------------------------------------------------------------
-const char *CLocalize::GetNameByIndex(LocalizeStringIndex_t index)
+const char *ILocalize::GetNameByIndex(LocalizeStringIndex_t index)
 {
 	localizedstring_t &lstr = m_Lookup[index];
 	return &m_Names[lstr.nameIndex];
@@ -822,7 +701,7 @@ const char *CLocalize::GetNameByIndex(LocalizeStringIndex_t index)
 //-----------------------------------------------------------------------------
 // Purpose: gets the localized string value by index
 //-----------------------------------------------------------------------------
-wchar_t *CLocalize::GetValueByIndex(LocalizeStringIndex_t index)
+wchar_t *ILocalize::GetValueByIndex(LocalizeStringIndex_t index)
 {
 	if (index == LOCALIZE_INVALID_STRING_INDEX)
 		return nullptr;
@@ -832,9 +711,9 @@ wchar_t *CLocalize::GetValueByIndex(LocalizeStringIndex_t index)
 }
 
 
-CLocalize *CLocalize::s_pTable = nullptr;
+ILocalize *ILocalize::s_pTable = nullptr;
 
-void CLocalize::BuildFastValueLookup()
+void ILocalize::BuildFastValueLookup()
 {
 	m_FastValueLookup.clear();
 	s_pTable = this;
@@ -846,7 +725,7 @@ void CLocalize::BuildFastValueLookup()
 	}
 }
 
-void CLocalize::DiscardFastValueLookup()
+void ILocalize::DiscardFastValueLookup()
 {
 	m_FastValueLookup.clear();
 	s_pTable = nullptr;
@@ -855,7 +734,7 @@ void CLocalize::DiscardFastValueLookup()
 //-----------------------------------------------------------------------------
 // Purpose: 
 //-----------------------------------------------------------------------------
-int CLocalize::FindExistingValueIndex( const wchar_t *value )
+int ILocalize::FindExistingValueIndex( const wchar_t *value )
 {
 	if ( !s_pTable )
 		return (int)LOCALIZE_INVALID_STRING_INDEX;
@@ -871,7 +750,7 @@ int CLocalize::FindExistingValueIndex( const wchar_t *value )
 //-----------------------------------------------------------------------------
 // Purpose: returns which file a string was loaded from
 //-----------------------------------------------------------------------------
-const char *CLocalize::GetFileNameByIndex(LocalizeStringIndex_t index)
+const char *ILocalize::GetFileNameByIndex(LocalizeStringIndex_t index)
 {
 	localizedstring_t &lstr = m_Lookup[index];
 	return ks::nz( lstr.filename );
@@ -880,7 +759,7 @@ const char *CLocalize::GetFileNameByIndex(LocalizeStringIndex_t index)
 //-----------------------------------------------------------------------------
 // Purpose: sets the value in the index
 //-----------------------------------------------------------------------------
-void CLocalize::SetValueByIndex(LocalizeStringIndex_t index, wchar_t *newValue)
+void ILocalize::SetValueByIndex(LocalizeStringIndex_t index, wchar_t *newValue)
 {
 	// get the existing string
 	localizedstring_t &lstr = m_Lookup[index];
@@ -906,7 +785,7 @@ void CLocalize::SetValueByIndex(LocalizeStringIndex_t index, wchar_t *newValue)
 //-----------------------------------------------------------------------------
 // Purpose: returns number of localization files currently loaded
 //-----------------------------------------------------------------------------
-int CLocalize::GetLocalizationFileCount()
+int ILocalize::GetLocalizationFileCount()
 {
 	return std::ssize( m_LocalizationFiles );
 }
@@ -914,7 +793,7 @@ int CLocalize::GetLocalizationFileCount()
 //-----------------------------------------------------------------------------
 // Purpose: returns localization filename by index
 //-----------------------------------------------------------------------------
-const char *CLocalize::GetLocalizationFileName(int index)
+const char *ILocalize::GetLocalizationFileName(int index)
 {
 	return m_LocalizationFiles[index].symName.c_str();
 }
@@ -922,7 +801,7 @@ const char *CLocalize::GetLocalizationFileName(int index)
 //-----------------------------------------------------------------------------
 // Purpose: returns whether a localization file has been loaded already
 //-----------------------------------------------------------------------------
-bool CLocalize::LocalizationFileIsLoaded(const char *name)
+bool ILocalize::LocalizationFileIsLoaded(const char *name)
 {
 	int c = std::ssize( m_LocalizationFiles );
 	for ( int i = 0; i < c; ++i )
@@ -937,7 +816,7 @@ bool CLocalize::LocalizationFileIsLoaded(const char *name)
 //-----------------------------------------------------------------------------
 // Purpose: converts an english string to unicode
 //-----------------------------------------------------------------------------
-int CLocalize::ConvertANSIToUnicode(const char *ansi, wchar_t *unicode, int unicodeBufferSizeInBytes)
+int ILocalize::ConvertANSIToUnicode(const char *ansi, wchar_t *unicode, int unicodeBufferSizeInBytes)
 {
 	return V_UTF8ToUnicode(ansi, unicode, unicodeBufferSizeInBytes);
 }
@@ -945,7 +824,7 @@ int CLocalize::ConvertANSIToUnicode(const char *ansi, wchar_t *unicode, int unic
 //-----------------------------------------------------------------------------
 // Purpose: converts an unicode string to an english string
 //-----------------------------------------------------------------------------
-int CLocalize::ConvertUnicodeToANSI(const wchar_t *unicode, char *ansi, int ansiBufferSize)
+int ILocalize::ConvertUnicodeToANSI(const wchar_t *unicode, char *ansi, int ansiBufferSize)
 {
 	return V_UnicodeToUTF8(unicode, ansi, ansiBufferSize);
 }
@@ -953,7 +832,7 @@ int CLocalize::ConvertUnicodeToANSI(const wchar_t *unicode, char *ansi, int ansi
 //-----------------------------------------------------------------------------
 // Purpose: converts an english string to unicode
 //-----------------------------------------------------------------------------
-int CLocalize::ConvertANSIToUCS2(const char *ansi, ucs2 *unicode, int unicodeBufferSizeInBytes)
+int ILocalize::ConvertANSIToUCS2(const char *ansi, ucs2 *unicode, int unicodeBufferSizeInBytes)
 {
 	return V_UTF8ToUCS2(ansi, std::strlen(ansi)*sizeof(char), unicode, unicodeBufferSizeInBytes);
 }
@@ -961,7 +840,7 @@ int CLocalize::ConvertANSIToUCS2(const char *ansi, ucs2 *unicode, int unicodeBuf
 //-----------------------------------------------------------------------------
 // Purpose: converts an unicode string to an english string
 //-----------------------------------------------------------------------------
-int CLocalize::ConvertUCS2ToANSI(const ucs2 *unicode, char *ansi, int ansiBufferSize)
+int ILocalize::ConvertUCS2ToANSI(const ucs2 *unicode, char *ansi, int ansiBufferSize)
 {
 	return V_UCS2ToUTF8(unicode, ansi, ansiBufferSize);
 }
@@ -971,7 +850,7 @@ int CLocalize::ConvertUCS2ToANSI(const ucs2 *unicode, char *ansi, int ansiBuffer
 //-----------------------------------------------------------------------------
 // Purpose: Constructs a string, inserting variables where necessary
 //-----------------------------------------------------------------------------
-void CLocalize::ConstructString(wchar_t *unicodeOutput, int unicodeBufferSizeInBytes, const char *tokenName, KeyValues *localizationVariables)
+void ILocalize::ConstructString(wchar_t *unicodeOutput, int unicodeBufferSizeInBytes, const char *tokenName, KeyValues *localizationVariables)
 {
 	LocalizeStringIndex_t index = FindIndex(tokenName);
 
@@ -989,7 +868,7 @@ void CLocalize::ConstructString(wchar_t *unicodeOutput, int unicodeBufferSizeInB
 //-----------------------------------------------------------------------------
 // Purpose: Constructs a string, inserting variables where necessary
 //-----------------------------------------------------------------------------
-void CLocalize::ConstructString(wchar_t *unicodeOutput, int unicodeBufferSizeInBytes, LocalizeStringIndex_t unlocalizedTextSymbol, KeyValues *localizationVariables)
+void ILocalize::ConstructString(wchar_t *unicodeOutput, int unicodeBufferSizeInBytes, LocalizeStringIndex_t unlocalizedTextSymbol, KeyValues *localizationVariables)
 {
 	if (unicodeBufferSizeInBytes < 1)
 		return;
@@ -1104,7 +983,7 @@ void CLocalize::ConstructString(wchar_t *unicodeOutput, int unicodeBufferSizeInB
 }
 
 
-wchar_t* CLocalize::GetAsianFrequencySequence( const char * pLanguage )
+wchar_t* ILocalize::GetAsianFrequencySequence( const char * pLanguage )
 {
 	if( !m_bAsianFrequencySequenceLoaded )
 	{
@@ -1257,12 +1136,12 @@ void ConstructStringVArgsInternal_Impl(T *unicodeOutput, int unicodeBufferSizeIn
 	*outputPos = L'\0';
 }
 
-void CLocalize::ConstructStringVArgsInternal(char *unicodeOutput, int unicodeBufferSizeInBytes, const char *formatString, int numFormatParameters, std::va_list argList)
+void ILocalize::ConstructStringVArgsInternal(char *unicodeOutput, int unicodeBufferSizeInBytes, const char *formatString, int numFormatParameters, std::va_list argList)
 {
 	ConstructStringVArgsInternal_Impl<char>( unicodeOutput, unicodeBufferSizeInBytes, formatString, numFormatParameters, argList );
 }
 
-void CLocalize::ConstructStringVArgsInternal(wchar_t *unicodeOutput, int unicodeBufferSizeInBytes, const wchar_t *formatString, int numFormatParameters, std::va_list argList)
+void ILocalize::ConstructStringVArgsInternal(wchar_t *unicodeOutput, int unicodeBufferSizeInBytes, const wchar_t *formatString, int numFormatParameters, std::va_list argList)
 {
 	ConstructStringVArgsInternal_Impl<wchar_t>( unicodeOutput, unicodeBufferSizeInBytes, formatString, numFormatParameters, argList );
 }
@@ -1363,18 +1242,15 @@ void ConstructStringKeyValuesInternal_Impl( T *unicodeOutput, int unicodeBufferS
 	*outputPos = '\0';
 }
 
-void CLocalize::ConstructStringKeyValuesInternal(char *unicodeOutput, int unicodeBufferSizeInBytes, const char *formatString, KeyValues *localizationVariables)
+void ILocalize::ConstructStringKeyValuesInternal(char *unicodeOutput, int unicodeBufferSizeInBytes, const char *formatString, KeyValues *localizationVariables)
 {
 	ConstructStringKeyValuesInternal_Impl<char>( unicodeOutput, unicodeBufferSizeInBytes, formatString, localizationVariables );
 }
 
-void CLocalize::ConstructStringKeyValuesInternal(wchar_t *unicodeOutput, int unicodeBufferSizeInBytes, const wchar_t *formatString, KeyValues *localizationVariables)
+void ILocalize::ConstructStringKeyValuesInternal(wchar_t *unicodeOutput, int unicodeBufferSizeInBytes, const wchar_t *formatString, KeyValues *localizationVariables)
 {
 	ConstructStringKeyValuesInternal_Impl<wchar_t>( unicodeOutput, unicodeBufferSizeInBytes, formatString, localizationVariables );
 }
 
 
 //-----------------------------------------------------------------------------
-// The ILocalize members forward to CLocalize
-//-----------------------------------------------------------------------------
-#include "facade/ilocalize.inl"

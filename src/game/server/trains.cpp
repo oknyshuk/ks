@@ -2,9 +2,6 @@
 // Copyright (c) 1996-2005 Valve Corporation
 
 module;
-#include <math.h>
-#include <stdlib.h>
-#include <time.h>
 #include "declare_class.h"
 #include "eiface.h"
 #include "networkvar.h"
@@ -16,18 +13,15 @@ module;
 #include "vphysics_interface.h"
 #include "vscript/ivscript.h"
 #include "baseentity.h"
-#include "entity_dispatch.h"
-#include "entity_dispatch_list.h"
-#include "entity_kinds_dump.h"
 #include "reflect_datamap.h"
 #include "reflect_sendtable.h"
 #include "shareddefs.h"
 #include "util.h"
 #include "vscript_game.h"
-#include "vscript_shared.h"
 module ks.server;
 
 import std;
+import std.compat;
 import ks.core.basetypes;
 import ks.core.dbg;
 import ks.core.tslist;
@@ -38,26 +32,45 @@ import ks.math.ssemath;
 import ks.math.vector;
 import ks.math.vmatrix;
 import ks.platform;
-import ks.simd;
 import ks.tier1.convar;
 import ks.tier1.exprevaluator;
 import ks.tier1.interfaces;
 import ks.tier1.reflect_wirevar;
 import ks.tier1.strtools;
-import :fish;
-import :vscript;
-import :sharedvar;
-import :baseentity;
+import :shared_defs;
+import :game_system;
+import :entity_handle;
+import :entity_io;
+import :physics;
+import :animating;
+import :flex;
+import :combat_character;
+import :breakable;
+import :brush;
+import :env;
+import :effects;
+import :tempent;
+import :logic;
 import :player;
-import :nav_4;
-import :entity_dispatch;
-import :entity_kind;
-import :entity_2;
+import :gamerules;
+import :nav;
+import :vscript_glue;
+import :weapon_info;
+import :entity_list;
+import :props;
+import :triggers;
+import :entity;
+import :sharedvar;
+import :sound;
+import :reflect_fields;
+import :phys_objects;
 import ks.game.shareddefs;
 import :cstrike15.bot.bot;
-import :entityutil;
+import :functors;
 import ks.game.gamemovement;
 import ks.game.mapentities_shared;
+import :trains_ents;
+import :entity_kinds;
 
 class CBaseEntity;
 class CTakeDamageInfo;
@@ -69,40 +82,7 @@ using namespace ::ks::reflect;
 
 static void PlatSpawnInsideTrigger(edict_t *pevPlatform);
 
-static constexpr auto SF_PLAT_TOGGLE = 0x0001;
 
-class CBasePlatTrain : public CBaseToggle
-{
-	[[= ks::reflect::KeyFrom<"m_flLip", ks::reflect::Key{ .name = "lip" } >{} ]]
-	[[= ks::reflect::KeyFrom<"m_flWait", ks::reflect::Key{ .name = "wait" } >{} ]]
-	[[= ks::reflect::KeyFrom<"m_flHeight", ks::reflect::Key{ .name = "height" } >{} ]]
-	static constexpr bool ks_class = true;
-
-	DECLARE_CLASS( CBasePlatTrain, CBaseToggle );
-
-public:
-	~CBasePlatTrain();
-	using BaseClass::KeyValue_Impl;
-	bool KeyValue_Impl( const char *szKeyName, const char *szValue );
-	void Precache_Impl( void );
-
-	// This is done to fix spawn flag collisions between this class and a derived class
-	virtual bool IsTogglePlat( void ) { return (m_spawnflags & SF_PLAT_TOGGLE) ? true : false; }
-
-	DECLARE_DATADESC();
-
-	void	PlayMovingSound();
-	void	StopMovingSound();
-
-	[[= ks::reflect::As{ FIELD_SOUNDNAME } ]] [[= ks::reflect::Key{ .name = "noise1" } ]] string_t	m_NoiseMoving;	// sound a plat makes while moving
-	[[= ks::reflect::As{ FIELD_SOUNDNAME } ]] [[= ks::reflect::Key{ .name = "noise2" } ]] string_t	m_NoiseArrived;
-
-	CSoundPatch *m_pMovementSound;
-
-	[[= ks::reflect::Key{ .name = "volume" } ]] float	m_volume;			// Sound volume
-	float	m_flTWidth;
-	float	m_flTLength;
-};
 
 IMPLEMENT_REFLECT_DATAMAP( CBasePlatTrain )
 
@@ -164,37 +144,6 @@ void CBasePlatTrain::Precache_Impl( void )
 
 }
 
-class CFuncPlat : public CBasePlatTrain
-{
-	DECLARE_CLASS( CFuncPlat, CBasePlatTrain );
-public:
-	void Spawn_Impl( void );
-	void Precache_Impl( void );
-	bool CreateVPhysics_Impl();
-	void Setup( void );
-
-	void Blocked_Impl( CBaseEntity *pOther );
-	void PlatUse( CBaseEntity *pActivator, CBaseEntity *pCaller, USE_TYPE useType, float value );
-
-	void	CallGoDown( void ) { GoDown(); }
-	void	CallHitTop( void  ) { HitTop(); }
-	void	CallHitBottom( void ) { HitBottom(); }
-
-	virtual void GoUp( void );
-	virtual void GoDown( void );
-	virtual void HitTop( void );
-	virtual void HitBottom( void );
-
-	[[= ks::reflect::Input{ .name = "Toggle", .type = FIELD_VOID } ]] void InputToggle(inputdata_t &data);
-	[[= ks::reflect::Input{ .name = "GoUp", .type = FIELD_VOID } ]] void InputGoUp(inputdata_t &data);
-	[[= ks::reflect::Input{ .name = "GoDown", .type = FIELD_VOID } ]] void InputGoDown(inputdata_t &data);
-
-	DECLARE_DATADESC();
-
-private:
-
-	string_t m_sNoise;
-};
 
 IMPLEMENT_REFLECT_DATAMAP( CFuncPlat )
 
@@ -203,16 +152,6 @@ LINK_ENTITY_TO_CLASS( func_plat, CFuncPlat );
 //==================================================
 // CPlatTrigger 
 //==================================================
-class CPlatTrigger : public CBaseEntity
-{
-	DECLARE_CLASS( CPlatTrigger, CBaseEntity );
-public:
-	int	ObjectCaps_Impl( void ) { return BaseClass::ObjectCaps_Impl() | FCAP_DONT_SAVE; }
-	void SpawnInsideTrigger( CFuncPlat *pPlatform );
-	void Touch_Impl( CBaseEntity *pOther );
-	CFuncPlat *m_pPlatform;
-};
-KS_ENTITY_UNSAVED_CLASS( CPlatTrigger )
 
 void CFuncPlat::Setup( void )
 {
@@ -425,7 +364,7 @@ void CFuncPlat::PlatUse( CBaseEntity *pActivator, CBaseEntity *pCaller, USE_TYPE
 //
 // Platform is at top, now starts moving down.
 //
-void CFuncPlat::GoDown( void )
+void CFuncPlat::GoDown_Impl( void )
 {
 	PlayMovingSound();
 
@@ -438,7 +377,7 @@ void CFuncPlat::GoDown( void )
 //
 // Platform has hit bottom.  Stops and waits forever.
 //
-void CFuncPlat::HitBottom( void )
+void CFuncPlat::HitBottom_Impl( void )
 {
 	StopMovingSound();
 
@@ -462,7 +401,7 @@ void CFuncPlat::HitBottom( void )
 //
 // Platform is at bottom, now starts moving up
 //
-void CFuncPlat::GoUp( void )
+void CFuncPlat::GoUp_Impl( void )
 {
 	PlayMovingSound();
 	
@@ -475,7 +414,7 @@ void CFuncPlat::GoUp( void )
 //
 // Platform has hit top.  Pauses, then starts back down again.
 //
-void CFuncPlat::HitTop( void )
+void CFuncPlat::HitTop_Impl( void )
 {
 	StopMovingSound();
 
@@ -530,23 +469,6 @@ void CFuncPlat::Blocked_Impl( CBaseEntity *pOther )
 	}
 }
 
-class CFuncPlatRot : public CFuncPlat
-{
-	DECLARE_CLASS( CFuncPlatRot, CFuncPlat );
-public:
-	void Spawn_Impl( void );
-	void SetupRotation( void );
-
-	virtual void	GoUp( void );
-	virtual void	GoDown( void );
-	virtual void	HitTop( void );
-	virtual void	HitBottom( void );
-	
-	void			RotMove( QAngle &destAngle, float time );
-	DECLARE_DATADESC();
-
-	QAngle	m_end, m_start;
-};
 
 LINK_ENTITY_TO_CLASS( func_platrot, CFuncPlatRot );
 
@@ -577,18 +499,18 @@ void CFuncPlatRot::Spawn_Impl( void )
 	SetupRotation();
 }
 
-void CFuncPlatRot::GoDown( void )
+void CFuncPlatRot::GoDown_Impl( void )
 {
-	BaseClass::GoDown();
+	BaseClass::GoDown_Impl();
 	RotMove( m_start, GetMoveDoneTime() );
 }
 
 //
 // Platform has hit bottom.  Stops and waits forever.
 //
-void CFuncPlatRot::HitBottom( void )
+void CFuncPlatRot::HitBottom_Impl( void )
 {
-	BaseClass::HitBottom();
+	BaseClass::HitBottom_Impl();
 	SetLocalAngularVelocity( vec3_angle );
 	SetLocalAngles( m_start );
 }
@@ -596,18 +518,18 @@ void CFuncPlatRot::HitBottom( void )
 //
 // Platform is at bottom, now starts moving up
 //
-void CFuncPlatRot::GoUp( void )
+void CFuncPlatRot::GoUp_Impl( void )
 {
-	BaseClass::GoUp();
+	BaseClass::GoUp_Impl();
 	RotMove( m_end, GetMoveDoneTime() );
 }
 
 //
 // Platform has hit top.  Pauses, then starts back down again.
 //
-void CFuncPlatRot::HitTop( void )
+void CFuncPlatRot::HitTop_Impl( void )
 {
-	BaseClass::HitTop();
+	BaseClass::HitTop_Impl();
 	SetLocalAngularVelocity( vec3_angle );
 	SetLocalAngles( m_end );
 }
@@ -627,42 +549,6 @@ void CFuncPlatRot::RotMove( QAngle &destAngle, float time )
 	}
 }
 
-class CFuncTrain : public CBasePlatTrain
-{
-	DECLARE_CLASS( CFuncTrain, CBasePlatTrain );
-public:
-	void Spawn_Impl( void );
-	void Precache_Impl( void );
-	void Activate_Impl( void );
-	void OnRestore_Impl( void );
-
-	void SetupTarget( void );
-	void Blocked_Impl( CBaseEntity *pOther );
-	void Use_Impl( CBaseEntity *pActivator, CBaseEntity *pCaller, USE_TYPE useType, float value );
-
-	void Wait( void );
-	void Next( void );
-
-	//Inputs
-	[[= ks::reflect::Input{ .name = "Toggle", .type = FIELD_VOID } ]] void InputToggle(inputdata_t &data);
-	[[= ks::reflect::Input{ .name = "Start", .type = FIELD_VOID } ]] void InputStart(inputdata_t &data);
-	[[= ks::reflect::Input{ .name = "Stop", .type = FIELD_VOID } ]] void InputStop(inputdata_t &data);
-
-	void Start( void );
-	void Stop( void );
-
-	DECLARE_DATADESC();
-
-public:
-	EHANDLE		m_hCurrentTarget;
-	
-	bool		m_activated;
-	EHANDLE		m_hEnemy;
-	[[= ks::reflect::Key{ .name = "dmg" } ]] float		m_flBlockDamage;		// Damage to inflict when blocked.
-	float		m_flNextBlockTime;
-	string_t m_iszLastTarget;
-
-};
 
 LINK_ENTITY_TO_CLASS( func_train, CFuncTrain );
 
@@ -1043,9 +929,11 @@ void CFuncTrain::Stop( void )
 
 IMPLEMENT_REFLECT_DATAMAP( CFuncTrackTrain )
 
-BEGIN_ENT_SCRIPTDESC( CFuncTrackTrain, CBaseEntity, "func_train" )
+BEGIN_SCRIPTDESC( CFuncTrackTrain, CBaseEntity, "func_train" )
 DEFINE_SCRIPTFUNC_NAMED( ScriptGetFuturePosition, "GetFuturePosition", "Get a position on the track x seconds in the future" )
 END_SCRIPTDESC()
+
+ScriptClassDesc_t *CFuncTrackTrain::GetScriptDesc_Impl() { return ::GetScriptDesc( this ); }
 
 LINK_ENTITY_TO_CLASS( func_tracktrain, CFuncTrackTrain );
 
@@ -2677,14 +2565,6 @@ void CFuncTrackTrain::MoveDone_Impl()
 // Purpose: Defines the volume of space that the player must stand in to
 //			control the train
 //-----------------------------------------------------------------------------
-class CFuncTrainControls : public CBaseEntity
-{
-	DECLARE_CLASS( CFuncTrainControls, CBaseEntity );
-public:
-	void Spawn_Impl( void );
-	void Find( void );
-
-};
 
 LINK_ENTITY_TO_CLASS( func_traincontrols, CFuncTrainControls );
 
@@ -2726,52 +2606,12 @@ static constexpr auto SF_TRACK_ROTMOVE = 0x00000004;
 static constexpr auto SF_TRACK_STARTBOTTOM = 0x00000008;
 static constexpr auto SF_TRACK_DONT_MOVE = 0x00000010;
 
-typedef enum { TRAIN_SAFE, TRAIN_BLOCKING, TRAIN_FOLLOWING } TRAIN_CODE;
 
 //-----------------------------------------------------------------------------
 // This entity is a rotating/moving platform that will carry a train to a new track.
 // It must be larger in X-Y planar area than the train, since it must contain the
 // train within these dimensions in order to operate when the train is near it.
 //-----------------------------------------------------------------------------
-class CFuncTrackChange : public CFuncPlatRot
-{
-	DECLARE_CLASS( CFuncTrackChange, CFuncPlatRot );
-public:
-	void Spawn_Impl( void );
-	void Precache_Impl( void );
-
-//	virtual void	Blocked( void );
-	virtual void	GoUp( void );
-	virtual void	GoDown( void );
-
-	void			Use_Impl( CBaseEntity *pActivator, CBaseEntity *pCaller, USE_TYPE useType, float value );
-	void			Find( void );
-	TRAIN_CODE		EvaluateTrain( CPathTrack *pcurrent );
-	void			UpdateTrain( QAngle &dest );
-	virtual void	HitBottom( void );
-	virtual void	HitTop( void );
-	void			Touch_Impl( CBaseEntity *pOther );
-	virtual void	UpdateAutoTargets( int toggleState );
-	virtual	bool	IsTogglePlat( void ) { return true; }
-
-	void			DisableUse( void ) { m_use = 0; }
-	void			EnableUse( void ) { m_use = 1; }
-	int				UseEnabled( void ) { return m_use; }
-
-	DECLARE_DATADESC();
-
-	CPathTrack		*m_trackTop;
-	CPathTrack		*m_trackBottom;
-
-	CFuncTrackTrain	*m_train;
-
-	[[= ks::reflect::Key{ .name = "toptrack", .global = true } ]] string_t		m_trackTopName;
-	[[= ks::reflect::Key{ .name = "bottomtrack", .global = true } ]] string_t		m_trackBottomName;
-	[[= ks::reflect::Key{ .name = "train", .global = true } ]] string_t		m_trainName;
-	TRAIN_CODE		m_code;
-	int				m_targetState;
-	int				m_use;
-};
 
 LINK_ENTITY_TO_CLASS( func_trackchange, CFuncTrackChange );
 
@@ -2919,7 +2759,7 @@ void CFuncTrackChange::UpdateTrain( QAngle &dest )
 	m_train->SetAbsVelocity( GetAbsVelocity() + (local * (1.0/time)) );
 }
 
-void CFuncTrackChange::GoDown( void )
+void CFuncTrackChange::GoDown_Impl( void )
 {
 	if ( m_code == TRAIN_BLOCKING )
 		return;
@@ -2937,7 +2777,7 @@ void CFuncTrackChange::GoDown( void )
 	}
 	else
 	{
-		BaseClass::GoDown();
+		BaseClass::GoDown_Impl();
 		SetMoveDone( &CFuncTrackChange::CallHitBottom );
 		RotMove( m_start, GetMoveDoneTime() );
 	}
@@ -2954,7 +2794,7 @@ void CFuncTrackChange::GoDown( void )
 //
 // Platform is at bottom, now starts moving up
 //
-void CFuncTrackChange::GoUp( void )
+void CFuncTrackChange::GoUp_Impl( void )
 {
 	if ( m_code == TRAIN_BLOCKING )
 		return;
@@ -2972,7 +2812,7 @@ void CFuncTrackChange::GoUp( void )
 	else
 	{
 		// If ROTMOVE, move & rotate
-		BaseClass::GoUp();
+		BaseClass::GoUp_Impl();
 		SetMoveDone( &CFuncTrackChange::CallHitTop );
 		RotMove( m_end, GetMoveDoneTime() );
 	}
@@ -2991,7 +2831,7 @@ void CFuncTrackChange::GoUp( void )
 // Purpose: Normal track change
 // Input  : toggleState - 
 //-----------------------------------------------------------------------------
-void CFuncTrackChange::UpdateAutoTargets( int toggleState )
+void CFuncTrackChange::UpdateAutoTargets_Impl( int toggleState )
 {
 	if ( !m_trackTop || !m_trackBottom )
 		return;
@@ -3048,9 +2888,9 @@ void CFuncTrackChange::Use_Impl( CBaseEntity *pActivator, CBaseEntity *pCaller, 
 //
 // Platform has hit bottom.  Stops and waits forever.
 //
-void CFuncTrackChange::HitBottom( void )
+void CFuncTrackChange::HitBottom_Impl( void )
 {
-	BaseClass::HitBottom();
+	BaseClass::HitBottom_Impl();
 	if ( m_code == TRAIN_FOLLOWING )
 	{
 //		UpdateTrain();
@@ -3067,9 +2907,9 @@ void CFuncTrackChange::HitBottom( void )
 //
 // Platform has hit bottom.  Stops and waits forever.
 //
-void CFuncTrackChange::HitTop( void )
+void CFuncTrackChange::HitTop_Impl( void )
 {
-	BaseClass::HitTop();
+	BaseClass::HitTop_Impl();
 	if ( m_code == TRAIN_FOLLOWING )
 	{
 //		UpdateTrain();
@@ -3083,23 +2923,13 @@ void CFuncTrackChange::HitTop( void )
 	EnableUse();
 }
 
-class CFuncTrackAuto : public CFuncTrackChange
-{
-	DECLARE_CLASS( CFuncTrackAuto, CFuncTrackChange );
-public:
-	void			Use_Impl( CBaseEntity *pActivator, CBaseEntity *pCaller, USE_TYPE useType, float value );
-	virtual void	UpdateAutoTargets( int toggleState );
-	[[= ks::reflect::Input{ .name = "Trigger", .type = FIELD_VOID } ]] void			TriggerTrackChange( inputdata_t &inputdata );
-
-	DECLARE_DATADESC();
-};
 
 IMPLEMENT_REFLECT_DATAMAP( CFuncTrackAuto )
 
 LINK_ENTITY_TO_CLASS( func_trackautochange, CFuncTrackAuto );
 
 // Auto track change
-void CFuncTrackAuto::UpdateAutoTargets( int toggleState )
+void CFuncTrackAuto::UpdateAutoTargets_Impl( int toggleState )
 {
 	CPathTrack *pTarget, *pNextTarget;
 
@@ -3218,4 +3048,50 @@ void CFuncTrackAuto::Use_Impl( CBaseEntity *pActivator, CBaseEntity *pCaller, US
 	}
 }
 
-KS_ENTITY_ABSTRACT_KIND( CBasePlatTrain )
+
+CFuncPlat::~CFuncPlat() = default;
+CPlatTrigger::~CPlatTrigger() = default;
+CFuncPlatRot::~CFuncPlatRot() = default;
+CFuncTrain::~CFuncTrain() = default;
+CFuncTrainControls::~CFuncTrainControls() = default;
+CFuncTrackChange::~CFuncTrackChange() = default;
+CFuncTrackAuto::~CFuncTrackAuto() = default;
+
+// the former virtuals of CBasePlatTrain, dispatched over the entity kinds (entity_kinds.cppm)
+auto CBasePlatTrain::IsTogglePlat(  ) -> bool
+{
+	return EntityKinds::dispatch< ^^CBasePlatTrain::IsTogglePlat_Impl >( this, m_kind );
+}
+
+// the former virtuals of CFuncPlat, dispatched over the entity kinds (entity_kinds.cppm)
+auto CFuncPlat::GoDown(  ) -> void
+{
+	return EntityKinds::dispatch< ^^CFuncPlat::GoDown_Impl >( this, m_kind );
+}
+
+auto CFuncPlat::GoUp(  ) -> void
+{
+	return EntityKinds::dispatch< ^^CFuncPlat::GoUp_Impl >( this, m_kind );
+}
+
+auto CFuncPlat::HitBottom(  ) -> void
+{
+	return EntityKinds::dispatch< ^^CFuncPlat::HitBottom_Impl >( this, m_kind );
+}
+
+auto CFuncPlat::HitTop(  ) -> void
+{
+	return EntityKinds::dispatch< ^^CFuncPlat::HitTop_Impl >( this, m_kind );
+}
+
+// the former virtuals of CFuncTrackChange, dispatched over the entity kinds (entity_kinds.cppm)
+auto CFuncTrackChange::UpdateAutoTargets( int toggleState ) -> void
+{
+	return EntityKinds::dispatch< ^^CFuncTrackChange::UpdateAutoTargets_Impl >( this, m_kind, toggleState );
+}
+
+// the former virtuals of CItemAmmo, dispatched over the entity kinds (entity_kinds.cppm)
+auto CItemAmmo::GetAmmoName(  ) const -> const char *
+{
+	return EntityKinds::dispatch< ^^CItemAmmo::GetAmmoName_Impl >( this, m_kind );
+}

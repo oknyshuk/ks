@@ -3,7 +3,6 @@
 
 import ks.core.minidump;
 import ks.platform;
-import ks.simd;
 
 // First include standard libraries
 import std;

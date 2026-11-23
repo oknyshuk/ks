@@ -3,26 +3,26 @@
 
 #include "mm_events.h"
 
-CMatchEventsSubscription::CMatchEventsSubscription() :
+IMatchEventsSubscription::IMatchEventsSubscription() :
 	m_bAllowNestedBroadcasts( false ),
 	m_bBroadcasting( false )
 {
 	;
 }
 
-CMatchEventsSubscription::~CMatchEventsSubscription()
+IMatchEventsSubscription::~IMatchEventsSubscription()
 {
 	;
 }
 
-static CMatchEventsSubscription g_MatchEventsSubscription;
-CMatchEventsSubscription *g_pMatchEventsSubscription = &g_MatchEventsSubscription;
+static IMatchEventsSubscription g_MatchEventsSubscription;
+IMatchEventsSubscription *g_pMatchEventsSubscription = &g_MatchEventsSubscription;
 
 //
 // Implementation
 //
 
-int CMatchEventsSubscription::FindSink( const void *pOwner ) const
+int IMatchEventsSubscription::FindSink( const void *pOwner ) const
 {
 	for ( int i = 0; i < std::ssize( m_arrSinks ); ++ i )
 	{
@@ -32,7 +32,7 @@ int CMatchEventsSubscription::FindSink( const void *pOwner ) const
 	return -1;
 }
 
-void CMatchEventsSubscription::Subscribe( const void *pOwner, MatchEventHandler_t handler )
+void IMatchEventsSubscription::Subscribe( const void *pOwner, MatchEventHandler_t handler )
 {
 	if ( !pOwner )
 		return;
@@ -54,7 +54,7 @@ void CMatchEventsSubscription::Subscribe( const void *pOwner, MatchEventHandler_
 	}
 }
 
-void CMatchEventsSubscription::Unsubscribe( const void *pOwner )
+void IMatchEventsSubscription::Unsubscribe( const void *pOwner )
 {
 	if ( !pOwner )
 		return;
@@ -84,12 +84,12 @@ void CMatchEventsSubscription::Unsubscribe( const void *pOwner )
 	}
 }
 
-void CMatchEventsSubscription::Shutdown()
+void IMatchEventsSubscription::Shutdown()
 {
 	m_bBroadcasting = true;	// Blocks all BroadcastEvent calls from being dispatched!
 }
 
-void CMatchEventsSubscription::BroadcastEvent( KeyValues *pEvent )
+void IMatchEventsSubscription::BroadcastEvent( KeyValues *pEvent )
 {
 	//
 	// Network raw packet decryption
@@ -174,7 +174,7 @@ void CMatchEventsSubscription::BroadcastEvent( KeyValues *pEvent )
 	m_arrSentEvents.clear(); m_arrSentEvents.shrink_to_fit();
 }
 
-void CMatchEventsSubscription::RegisterEventData( KeyValues *pEventData )
+void IMatchEventsSubscription::RegisterEventData( KeyValues *pEventData )
 {
 	contract_assert( pEventData );
 	if ( !pEventData )
@@ -201,7 +201,7 @@ void CMatchEventsSubscription::RegisterEventData( KeyValues *pEventData )
 	m_arrEventData.push_back( pEventData );
 }
 
-KeyValues * CMatchEventsSubscription::GetEventData( char const *szEventDataKey )
+KeyValues * IMatchEventsSubscription::GetEventData( char const *szEventDataKey )
 {
 	contract_assert( m_bBroadcasting );
 
@@ -223,7 +223,6 @@ KeyValues * CMatchEventsSubscription::GetEventData( char const *szEventDataKey )
 }
 
 //-----------------------------------------------------------------------------
-#include "facade/imatcheventssubscription.inl"
 import ks.core.threadtools;
 import ks.tier1.keyvalues;
 import ks.tier1.strtools;

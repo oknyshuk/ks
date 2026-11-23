@@ -3,14 +3,6 @@
 
 
 
-#if defined(CLIENT_DLL)
-#include "rocketui/rmlui.h"
-#endif
-#if defined(CLIENT_DLL)
-import std;
-#include "const.h"
-#include "string_t.h"
-#endif
 #define INVALID_HANDLE_VALUE (void *)0
 #define FILE_BEGIN k_nSeekSet
 #define FILE_END k_nSeekEnd
@@ -26,7 +18,6 @@ import ks.core.vprof;
 import ks.core.wchartypes;
 import ks.math.mathlib;
 import ks.platform;
-import ks.simd;
 import ks.tier1.appinstance;
 import ks.tier1.byte_reader;
 import ks.tier1.byte_writer;
@@ -109,65 +100,39 @@ public:
 // Purpose: Interface to allow abstraction of zip file output methods, and
 // avoid duplication of code. Files may be written to a byte_writer or a filestream
 //-----------------------------------------------------------------------------
-class IWriteStream
+// Purpose: Zip file output sink. Files may be written to a byte_writer or a filestream
+//-----------------------------------------------------------------------------
+class CZipWriteStream
 {
 public:
-	virtual void Put( const void* pMem, int size ) = 0;
-	virtual unsigned int Tell( void ) = 0;
-};
+	CZipWriteStream( ks::byte_writer &buff ) : m_buff( &buff ), m_file( nullptr ) {}
+	CZipWriteStream( std::FILE *fout ) : m_buff( nullptr ), m_file( fout ) {}
+	CZipWriteStream( HANDLE ) : m_buff( nullptr ), m_file( nullptr ) {}
 
-//-----------------------------------------------------------------------------
-// Purpose: Wrapper for byte_writer methods
-//-----------------------------------------------------------------------------
-class CBufferStream : public IWriteStream
-{
-public:
-	CBufferStream( ks::byte_writer &buff ) : IWriteStream(), m_buff( &buff ) {}
+	void Put( const void* pMem, int size )
+	{
+		if ( m_buff )
+		{
+			m_buff->write_bytes( pMem, size );
+		}
+		else if ( m_file )
+		{
+			std::fwrite( pMem, size, 1, m_file );
+		}
+	}
 
-	// Implementing IWriteStream method
-	virtual void Put( const void* pMem, int size ) { m_buff->write_bytes( pMem, size ); }
-
-	// Implementing IWriteStream method
-	virtual unsigned int Tell( void ) { return m_buff->tell(); }
+	unsigned int Tell( void )
+	{
+		if ( m_buff )
+		{
+			return m_buff->tell();
+		}
+		return m_file ? std::ftell( m_file ) : 0;
+	}
 
 private:
 	ks::byte_writer *m_buff;
-};
-
-//-----------------------------------------------------------------------------
-// Purpose: Wrapper for file I/O methods
-//-----------------------------------------------------------------------------
-class CFileStream : public IWriteStream
-{
-public:
-	CFileStream( std::FILE *fout ) : IWriteStream(), m_file( fout ), m_hFile( INVALID_HANDLE_VALUE ) {}
-	CFileStream( HANDLE hOutFile ) : IWriteStream(), m_file( nullptr ), m_hFile( hOutFile ) {}
-
-	// Implementing IWriteStream method
-	virtual void Put( const void* pMem, int size ) 
-	{ 
-		if ( m_file )
-		{
-			std::fwrite( pMem, size, 1, m_file ); 
-		}
-	}
-
-	// Implementing IWriteStream method
-	virtual unsigned int Tell( void ) 
-	{ 
-		if ( m_file )
-		{
-			return std::ftell( m_file );
-		}
-		else
-		{
-			return 0;
-		} 
-	}
-
-private:
-	std::FILE	*m_file;
-	HANDLE	m_hFile;
+	std::FILE *m_file;
 };
 
 //-----------------------------------------------------------------------------
@@ -253,7 +218,7 @@ private:
 	bool			m_bCompatibleFormat;
 
 	unsigned short	CalculatePadding( unsigned int filenameLen, unsigned int pos );
-	void			SaveDirectory( IWriteStream& stream );
+	void			SaveDirectory( CZipWriteStream& stream );
 	int				MakeXZipCommentString( char *pComment );
 	void			ParseXZipCommentString( const char *pComment );
 	
@@ -1165,13 +1130,13 @@ int CZipFile::GetNextFilename( int id, char *pBuffer, int bufferSize, int &fileS
 //-----------------------------------------------------------------------------
 void CZipFile::SaveToDisk( std::FILE *fout )
 {
-	CFileStream stream( fout );
+	CZipWriteStream stream( fout );
 	SaveDirectory( stream );
 }
 
 void CZipFile::SaveToDisk( HANDLE hOutFile )
 {
-	CFileStream stream( hOutFile );
+	CZipWriteStream stream( hOutFile );
 	SaveDirectory( stream );
 }
 
@@ -1180,14 +1145,14 @@ void CZipFile::SaveToDisk( HANDLE hOutFile )
 //-----------------------------------------------------------------------------
 void CZipFile::SaveToBuffer( ks::byte_writer &buf )
 {
-	CBufferStream stream( buf );
+	CZipWriteStream stream( buf );
 	SaveDirectory( stream );
 }
 
 //-----------------------------------------------------------------------------
 // Purpose: Store data back out to a stream (could be byte_writer or filestream)
 //-----------------------------------------------------------------------------
-void CZipFile::SaveDirectory( IWriteStream& stream )
+void CZipFile::SaveDirectory( CZipWriteStream& stream )
 {
 	void *pPaddingBuffer = nullptr;
 	if ( m_AlignmentSize )
@@ -1370,68 +1335,11 @@ void CZipFile::SaveDirectory( IWriteStream& stream )
 	}
 }
 
-class CZip : public IZip
-{
-public:
-	CZip( const char *pDiskCacheWritePath, bool bSortByName );
-	virtual ~CZip();
-
-	virtual void			Reset();
-
-	// Add a single file to a zip - maintains the zip's previous alignment state
-	virtual void			AddFileToZip( const char *relativename, const char *fullpath );
-
-	// Whether a file is contained in a zip - maintains alignment
-	virtual bool			FileExistsInZip( const char *pRelativeName );
-
-	// Reads a file from the zip - maintains alignement
-	virtual std::optional< std::vector< std::byte > >	ReadFileFromZip( const char *pRelativeName, bool bTextMode );
-	virtual std::optional< std::vector< std::byte > >	ReadFileFromZip( HANDLE hZipFile, const char *relativename, bool bTextMode );
-
-	// Removes a single file from the zip - maintains alignment
-	virtual void			RemoveFileFromZip( const char *relativename );
-
-	// Gets next filename in zip, for walking the directory - maintains alignment
-	virtual int				GetNextFilename( int id, char *pBuffer, int bufferSize, int &fileSize );
-
-	// Prints the zip's contents - maintains alignment
-	virtual void			PrintDirectory( void );
-
-	// Estimate the size of the Zip (including header, padding, etc.)
-	virtual unsigned int	EstimateSize( void );
-
-	// Add buffer to zip as a file with given name - uses current alignment size, default 0 (no alignment)
-	virtual void			AddBufferToZip( const char *relativename, void *data, int length, bool bTextMode );
-
-	// Writes out zip file to a buffer - uses current alignment size 
-	// (set by file's previous alignment, or a call to ForceAlignment)
-	virtual void			SaveToBuffer( ks::byte_writer &outbuf );
-
-	// Writes out zip file to a filestream - uses current alignment size 
-	// (set by file's previous alignment, or a call to ForceAlignment)
-	virtual void			SaveToDisk( std::FILE *fout );
-	virtual void			SaveToDisk( HANDLE hOutFile );
-
-	// Reads a zip file from a buffer into memory - sets current alignment size to 
-	// the file's alignment size, unless overridden by a ForceAlignment call)
-	virtual void			ParseFromBuffer( void *buffer, int bufferlength );
-	virtual HANDLE			ParseFromDisk( const char *pFilename );
-
-	// Forces a specific alignment size for all subsequent file operations, overriding files' previous alignment size.
-	// Return to using files' individual alignment sizes by passing false.
-	virtual void			ForceAlignment( bool aligned, bool bCompatibleFormat, unsigned int alignmentSize );
-
-	virtual unsigned int	GetAlignment();
-
-private:
-	CZipFile				m_ZipFile;
-};
-
-static std::vector< CZip* > g_ZipUtils;
+static std::vector< IZip* > g_ZipUtils;
 
 IZip *IZip::CreateZip( const char *pDiskCacheWritePath, bool bSortByName )
 { 
-	CZip *pZip = new CZip( pDiskCacheWritePath, bSortByName );
+	IZip *pZip = new IZip( pDiskCacheWritePath, bSortByName );
 	g_ZipUtils.push_back( pZip );
 
 	return pZip; 
@@ -1439,104 +1347,88 @@ IZip *IZip::CreateZip( const char *pDiskCacheWritePath, bool bSortByName )
 
 void IZip::ReleaseZip( IZip *pZip )
 {
-	ks::swap_erase_first( g_ZipUtils, (CZip *)pZip );
+	ks::swap_erase_first( g_ZipUtils, pZip );
 
-	delete ((CZip *)pZip);
+	delete pZip;
 }
 
-CZip::CZip( const char *pDiskCacheWritePath, bool bSortByName ) : m_ZipFile( pDiskCacheWritePath, bSortByName )
+IZip::IZip( const char *pDiskCacheWritePath, bool bSortByName ) : m_pZipFile( std::make_unique<CZipFile>( pDiskCacheWritePath, bSortByName ) )
 {
-	m_ZipFile.Reset();
+	m_pZipFile->Reset();
 }
 
-CZip::~CZip()
+IZip::~IZip()
 {
 }
 
-void CZip::AddFileToZip( const char *relativename, const char *fullpath )
+void IZip::AddFileToZip( const char *relativename, const char *fullpath )
 {
-	m_ZipFile.AddFileToZip( relativename, fullpath );
+	m_pZipFile->AddFileToZip( relativename, fullpath );
 }
 
-bool CZip::FileExistsInZip( const char *pRelativeName )
+bool IZip::FileExistsInZip( const char *pRelativeName )
 {
-	return m_ZipFile.FileExistsInZip( pRelativeName );
+	return m_pZipFile->FileExistsInZip( pRelativeName );
 }
 
-std::optional< std::vector< std::byte > > CZip::ReadFileFromZip( const char *pRelativeName, bool bTextMode )
+std::optional< std::vector< std::byte > > IZip::ReadFileFromZip( const char *pRelativeName, bool bTextMode )
 {
-	return m_ZipFile.ReadFileFromZip( pRelativeName, bTextMode );
+	return m_pZipFile->ReadFileFromZip( pRelativeName, bTextMode );
 }
 
-std::optional< std::vector< std::byte > > CZip::ReadFileFromZip( HANDLE hZipFile, const char *pRelativeName, bool bTextMode )
+void IZip::RemoveFileFromZip( const char *relativename )
 {
-	return m_ZipFile.ReadFileFromZip( hZipFile, pRelativeName, bTextMode );
+	m_pZipFile->RemoveFileFromZip( relativename );
 }
 
-void CZip::RemoveFileFromZip( const char *relativename )
+int	IZip::GetNextFilename( int id, char *pBuffer, int bufferSize, int &fileSize )
 {
-	m_ZipFile.RemoveFileFromZip( relativename );
+	return m_pZipFile->GetNextFilename( id, pBuffer, bufferSize, fileSize );
 }
 
-int	CZip::GetNextFilename( int id, char *pBuffer, int bufferSize, int &fileSize )
+void IZip::PrintDirectory( void )
 {
-	return m_ZipFile.GetNextFilename( id, pBuffer, bufferSize, fileSize );
+	m_pZipFile->PrintDirectory();
 }
 
-void CZip::PrintDirectory( void )
+void IZip::Reset()
 {
-	m_ZipFile.PrintDirectory();
+	m_pZipFile->Reset();
 }
 
-void CZip::Reset()
+unsigned int IZip::EstimateSize( void )
 {
-	m_ZipFile.Reset();
-}
-
-unsigned int CZip::EstimateSize( void )
-{
-	return m_ZipFile.CalculateSize();
+	return m_pZipFile->CalculateSize();
 }
 
 // Add buffer to zip as a file with given name
-void CZip::AddBufferToZip( const char *relativename, void *data, int length, bool bTextMode )
+void IZip::AddBufferToZip( const char *relativename, void *data, int length, bool bTextMode )
 {
-	m_ZipFile.AddBufferToZip( relativename, data, length, bTextMode );
+	m_pZipFile->AddBufferToZip( relativename, data, length, bTextMode );
 }
 
-void CZip::SaveToBuffer( ks::byte_writer &outbuf )
+void IZip::SaveToBuffer( ks::byte_writer &outbuf )
 {
-	m_ZipFile.SaveToBuffer( outbuf );
+	m_pZipFile->SaveToBuffer( outbuf );
 }
 
-void CZip::SaveToDisk( std::FILE *fout )
+void IZip::SaveToDisk( std::FILE *fout )
 {
-	m_ZipFile.SaveToDisk( fout );
+	m_pZipFile->SaveToDisk( fout );
 }
 
-void CZip::SaveToDisk( HANDLE hOutFile )
+void IZip::ParseFromBuffer( void *buffer, int bufferlength )
 {
-	m_ZipFile.SaveToDisk( hOutFile );
+	m_pZipFile->Reset();
+	m_pZipFile->ParseFromBuffer( buffer, bufferlength );
 }
 
-void CZip::ParseFromBuffer( void *buffer, int bufferlength )
+void IZip::ForceAlignment( bool aligned, bool bCompatibleFormat, unsigned int alignmentSize )
 {
-	m_ZipFile.Reset();
-	m_ZipFile.ParseFromBuffer( buffer, bufferlength );
+	m_pZipFile->ForceAlignment( aligned, bCompatibleFormat, alignmentSize );
 }
 
-HANDLE CZip::ParseFromDisk( const char *pFilename )
+unsigned int IZip::GetAlignment()
 {
-	m_ZipFile.Reset();
-	return m_ZipFile.ParseFromDisk( pFilename );
-}
-
-void CZip::ForceAlignment( bool aligned, bool bCompatibleFormat, unsigned int alignmentSize )
-{
-	m_ZipFile.ForceAlignment( aligned, bCompatibleFormat, alignmentSize );
-}
-
-unsigned int CZip::GetAlignment()
-{
-	return m_ZipFile.GetAlignment();
+	return m_pZipFile->GetAlignment();
 }

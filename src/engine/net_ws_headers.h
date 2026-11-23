@@ -3,7 +3,6 @@
 // Copyright (c) 1996-2005 Valve Corporation
 
 import ks.platform;
-import ks.simd;
 #include "filesystem_engine.h"
 #include "proto_oob.h"
 #include "net_chan.h"

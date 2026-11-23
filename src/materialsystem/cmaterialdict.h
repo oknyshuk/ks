@@ -3,7 +3,6 @@
 // Copyright (c) 2005 Valve Corporation
 
 import ks.platform;
-import ks.simd;
 import ks.tier1.keyvalues;
 import std;
 
@@ -12,7 +11,7 @@ import std;
 //-----------------------------------------------------------------------------
 
 class IMaterial;
-class IMaterialInternal;
+class IMaterial;
 typedef unsigned short MaterialHandle_t;
 
 //-----------------------------------------------------------------------------
@@ -31,23 +30,23 @@ public:
 	int					GetNumMaterials( void ) const;
 
 	IMaterial*			GetMaterial( MaterialHandle_t h ) const;
-	IMaterialInternal * GetMaterialInternal( MaterialHandle_t idx ) const;
+	IMaterial * GetMaterialInternal( MaterialHandle_t idx ) const;
 
 	MaterialHandle_t	FirstMaterial() const;
 	MaterialHandle_t	NextMaterial( MaterialHandle_t h ) const;
 	MaterialHandle_t	InvalidMaterial() const;
 
-	IMaterialInternal *	FindMaterial( const char *pszName, bool bManuallyCreated ) const;
+	IMaterial *	FindMaterial( const char *pszName, bool bManuallyCreated ) const;
 
-	void				AddMaterialToMaterialList( IMaterialInternal *pMaterial );
-	void				RemoveMaterialFromMaterialList( IMaterialInternal *pMaterial );
+	void				AddMaterialToMaterialList( IMaterial *pMaterial );
+	void				RemoveMaterialFromMaterialList( IMaterial *pMaterial );
 
-	void				RemoveMaterial( IMaterialInternal *pMaterial );
-	void				RemoveMaterialSubRect( IMaterialInternal *pMaterial );
+	void				RemoveMaterial( IMaterial *pMaterial );
+	void				RemoveMaterialSubRect( IMaterial *pMaterial );
 
-	IMaterialInternal*	AddMaterial( const char* pName, const char *pTextureGroupName );
+	IMaterial*	AddMaterial( const char* pName, const char *pTextureGroupName );
 	// pKeyValues and pPatchKeyValues should come from LoadVMTFile()
-	IMaterialInternal*  AddMaterialSubRect( const char* pName, const char *pTextureGroupName, KeyValues *pKeyValues, KeyValues *pPatchKeyValues ); 
+	IMaterial*  AddMaterialSubRect( const char* pName, const char *pTextureGroupName, KeyValues *pKeyValues, KeyValues *pPatchKeyValues ); 
 
 	bool				NoteMissing( const char *pszName );
 	bool				IsMissing( const char *pszName );
@@ -85,7 +84,7 @@ protected: /*private:*/
 	// A MaterialHandle_t indexes m_MaterialSlots and stays valid until its material is removed.
 	struct MaterialSlot_t
 	{
-		IMaterialInternal* m_pMaterial;
+		IMaterial* m_pMaterial;
 		MaterialDict_t::iterator m_It;
 	};
 
@@ -136,13 +135,12 @@ inline IMaterial* CMaterialDict::GetMaterial( MaterialHandle_t idx ) const
 	return m_MaterialSlots[idx].m_pMaterial;
 }
 
-inline IMaterialInternal* CMaterialDict::GetMaterialInternal( MaterialHandle_t idx ) const
+inline IMaterial* CMaterialDict::GetMaterialInternal( MaterialHandle_t idx ) const
 {
-	contract_assert( (m_MaterialSlots[idx].m_pMaterial == nullptr) || m_MaterialSlots[idx].m_pMaterial->IsRealTimeVersion() );	
 	return m_MaterialSlots[idx].m_pMaterial;
 }
 
-inline IMaterialInternal* CMaterialDict::FindMaterial( const char *pszName, bool bManuallyCreated ) const
+inline IMaterial* CMaterialDict::FindMaterial( const char *pszName, bool bManuallyCreated ) const
 {
 	MaterialKey_t lookup;
 	lookup.m_Name = pszName;

@@ -7,7 +7,6 @@ import std;
 import ks.core.types;
 import ks.core.vprof;
 import ks.platform;
-import ks.simd;
 
 inline constexpr auto INVALID_TIME = (std::numeric_limits<float>::max() * -1.0); // Special value not rebased on save/load
 
@@ -123,7 +122,7 @@ DECLARE_FIELD_SIZE( FIELD_MATERIALINDEX,	sizeof(int) )
 // OUTPUTS
 // the variable 'name' MUST BE derived from CBaseOutput
 // we know the output type from the variable itself, so it doesn't need to be specified here
-class ISaveRestoreOps;
+struct ISaveRestoreOps;
 
 
 inline constexpr auto FTYPEDESC_GLOBAL = 0x0001; // This field is masked for global entity save/restore
@@ -155,7 +154,7 @@ inline constexpr auto TD_MSECTOLERANCE = 0.001f; // This is a FIELD_FLOAT and sh
 struct typedescription_t;
 
 
-class ISaveRestoreOps;
+struct ISaveRestoreOps;
 
 // Storage for an entity input handler. The game owns the handler type (a pointer to member
 // of its entity class), this header only reserves room for it.
@@ -242,23 +241,21 @@ struct datamap_t
 //
 // Macros used to implement datadescs
 //
-// What remains of the legacy layer is the declaration of m_DataMap. The emitters in
-// reflect_datamap.h define it out of line, and reach the base map and the member itself through
-// reflection, so no friend accessor and no GetBaseMap()/DataMapInit machinery is needed.
+// Declares m_DataMap. The emitters in reflect_datamap.h define it out of line and reach the base
+// map and the member through reflection, so no friend accessor is needed.
 #define DECLARE_SIMPLE_DATADESC() \
 	static datamap_t m_DataMap;
 
 
-// Historically distinct from DECLARE_SIMPLE_DATADESC because it friended a namespace-qualified
-// DataMapAccess. That accessor is gone, so it declares exactly the same thing; kept as a name
-// because it documents that the class lives in a namespace.
+// Same as DECLARE_SIMPLE_DATADESC; kept as a name to show that the class lives in a namespace.
 #define DECLARE_SIMPLE_DATADESC_INSIDE_NAMESPACE() \
 	DECLARE_SIMPLE_DATADESC()
 
 
 #define	DECLARE_DATADESC() \
 	DECLARE_SIMPLE_DATADESC() \
-	virtual datamap_t *GetDataDescMap( void );
+	public: /* the dispatch thunks are not members */ \
+	datamap_t *GetDataDescMap_Impl( void );
 
 
 

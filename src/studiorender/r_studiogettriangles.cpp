@@ -6,12 +6,11 @@ import ks.core.numeric;
 import ks.core.vprof;
 import ks.math.mathlib;
 import ks.platform;
-import ks.simd;
 #include "studiorendercontext.h"
 #include "optimize.h"
 import std;
 
-void CStudioRenderContext::GetTriangles( const DrawModelInfo_t& info, matrix3x4_t *pBoneToWorld, GetTriangles_Output_t &out )
+void IStudioRender::GetTriangles( const DrawModelInfo_t& info, matrix3x4_t *pBoneToWorld, GetTriangles_Output_t &out )
 {
 	CVProfScope _( "CStudioRender::GetTriangles", 1, VPROF_BUDGETGROUP_OTHER_UNACCOUNTED, false, 0 );
 

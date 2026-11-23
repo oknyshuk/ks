@@ -5,7 +5,6 @@
 import std;
 import ks.core.types;
 import ks.platform;
-import ks.simd;
 
 class ISPSharedMemory
 {
@@ -16,4 +15,15 @@ public:
 	
 	void	AddRef( void );
 	void	Release( void );
+
+public:
+	ISPSharedMemory( const ISPSharedMemory & ) = delete;
+	ISPSharedMemory &operator=( const ISPSharedMemory & ) = delete;
+	ISPSharedMemory( void );
+	~ISPSharedMemory( void );
+	std::string m_Name;
+	int m_iEntNum;
+	uint8 *m_pMemory;
+	std::size_t m_Size;
+	unsigned int m_iRefCount;
 };

@@ -4,7 +4,6 @@
 import ks.core.dbg;
 import ks.core.platform;
 import ks.platform;
-import ks.simd;
 import ks.tier1.convar;
 import ks.tier1.fmtstr;
 import ks.tier1.iconvar;
@@ -28,66 +27,30 @@ static const char* gTypeMap[] =
 	nullptr
 };
 
-struct CBlackBoxRecord
+CBlackBoxRecord::CBlackBoxRecord( const char *new_message ) : m_time( Plat_FloatTime() ), m_message( new_message ) {}
+
+CBlackBoxRecord::operator const char *() const
 {
-	CBlackBoxRecord( const char *new_message ) : m_time( Plat_FloatTime() ), m_message( new_message ) {}
+	static CFmtStrN<MAX_MESSAGE_SIZE+16> buf;
 
-	operator const char *() const	
-	{
-		static CFmtStrN<MAX_MESSAGE_SIZE+16> buf;
+	double temp = m_time;
+	int hh = int(temp/(60*60));
+	int mm = int(temp/60) % 60;
+	float ss = temp - ((mm + (hh * 60)) * 60);
 
-		double temp = m_time;
-		int hh = int(temp/(60*60));
-		int mm = int(temp/60) % 60;
-		float ss = temp - ((mm + (hh * 60)) * 60);
+	buf.sprintf( "[%02d:%02d:%02.3f]: %s", hh, mm, ss, m_message.c_str() );
 
-		buf.sprintf( "[%02d:%02d:%02.3f]: %s", hh, mm, ss, m_message.c_str() );
-
-		return buf;
-	}
-
-	double m_time;
-	std::string m_message;
-};
-
-class CBlackBox: public IBlackBox
-{
-public:
-	CBlackBox();
-	~CBlackBox();
-
-	void Record(int type, const char *msg);
-	void SetLimit(int type, unsigned int count);
-	const char *Get(int type, unsigned int index);
-	int Count(int type);
-	void Flush(int type);
-
-	const char *GetTypeName(int type);
-	int GetTypeCount();
-
-	enum Types {
-		VCD,
-		WAV,
-		BOT,
-		TYPE_COUNT
-	};
-
-public:
-	bool ValidType(int type) { return (type >= 0 && type < TYPE_COUNT); };
-
-	std::deque< CBlackBoxRecord > m_records[TYPE_COUNT];	// oldest first
-	uint m_record_limits[TYPE_COUNT];
-};
-
-#include "facade/iblackbox.inl"
+	return buf;
+}
 
 
-CBlackBox gCBlackBox;
+IBlackBox gCBlackBox;
 IBlackBox *gBlackBox = &gCBlackBox;
 
-static InterfaceReg s_Reg_CBlackBox_IBlackBox( []() -> void * { return static_cast<IBlackBox *>( &gCBlackBox ); }, BLACKBOX_INTERFACE_VERSION );;
+#include "engine_entry.h"
+IBlackBox &ks::eng::black_box() { return gCBlackBox; }
 
-CBlackBox::CBlackBox()
+IBlackBox::IBlackBox()
 {
 	for ( int i = 0; i < TYPE_COUNT; i++ )
 	{
@@ -95,7 +58,7 @@ CBlackBox::CBlackBox()
 	}
 }
 
-CBlackBox::~CBlackBox()
+IBlackBox::~IBlackBox()
 {
 	for (int i = 0; i < TYPE_COUNT; i++)
 	{
@@ -103,7 +66,7 @@ CBlackBox::~CBlackBox()
 	}
 }
 
-void CBlackBox::Record( int type, const char *msg )
+void IBlackBox::Record( int type, const char *msg )
 {
 	if ( !blackbox.GetBool() )
 		return;
@@ -116,7 +79,7 @@ void CBlackBox::Record( int type, const char *msg )
 		m_records[type].pop_front();
 }
 
-void CBlackBox::SetLimit(int type, unsigned int count)
+void IBlackBox::SetLimit(int type, unsigned int count)
 {
 	if ( !ValidType( type ))
 		return;
@@ -124,7 +87,7 @@ void CBlackBox::SetLimit(int type, unsigned int count)
 	m_record_limits[type] = count;
 }
 
-const char *CBlackBox::Get( int type, unsigned int index )
+const char *IBlackBox::Get( int type, unsigned int index )
 {
 	if ( !ValidType( type ))
 		return nullptr;
@@ -132,7 +95,7 @@ const char *CBlackBox::Get( int type, unsigned int index )
 	return m_records[type][index];
 }
 
-const char *CBlackBox::GetTypeName( int type )
+const char *IBlackBox::GetTypeName( int type )
 {
 	if ( !ValidType( type ))
 		return nullptr;
@@ -140,12 +103,12 @@ const char *CBlackBox::GetTypeName( int type )
 	return gTypeMap[type];
 }
 
-int CBlackBox::GetTypeCount()
+int IBlackBox::GetTypeCount()
 {
 	return TYPE_COUNT;
 }
 
-int CBlackBox::Count( int type )
+int IBlackBox::Count( int type )
 {
 	if ( !ValidType( type ))
 		return -1;
@@ -153,7 +116,7 @@ int CBlackBox::Count( int type )
 	return std::ssize( m_records[type] );
 }
 
-void CBlackBox::Flush( int type )
+void IBlackBox::Flush( int type )
 {
 	if ( !ValidType( type ))
 		return;

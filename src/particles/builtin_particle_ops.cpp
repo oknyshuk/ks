@@ -3,6 +3,7 @@
 
 // Purpose: particle system code
 
+import std.compat;
 import ks.core.basetypes;
 import ks.core.color;
 import ks.core.numeric;
@@ -22,6 +23,7 @@ import ks.simd;
 #include "tier2/renderutils.h"
 #include "studio.h"
 #include "bspflags.h"
+#include "particle_operator_kinds.h"
 
 #define START_OP
 #define END_OP
@@ -29,26 +31,16 @@ import ks.simd;
 //-----------------------------------------------------------------------------
 // Standard movement operator
 //-----------------------------------------------------------------------------
-class C_OP_BasicMovement : public CParticleOperatorInstance
+uint32 C_OP_BasicMovement::GetWrittenAttributes_Impl( void ) const
 {
-	DECLARE_PARTICLE_OPERATOR( C_OP_BasicMovement );
+	return PARTICLE_ATTRIBUTE_PREV_XYZ_MASK | PARTICLE_ATTRIBUTE_XYZ_MASK;
+}
 
-	uint32 GetWrittenAttributes( void ) const
-	{
-		return PARTICLE_ATTRIBUTE_PREV_XYZ_MASK | PARTICLE_ATTRIBUTE_XYZ_MASK;
-	}
+uint32 C_OP_BasicMovement::GetReadAttributes_Impl( void ) const
+{
+	return 0;
+}
 
-	uint32 GetReadAttributes( void ) const
-	{
-		return 0;
-	}
-
-	void Operate( CParticleCollection *pParticles, float flStrength,  void *pContext ) const;
-
-	Vector m_Gravity;
-	float m_fDrag;
-	int m_nMaxConstraintPasses;
-};
 
 DEFINE_PARTICLE_OPERATOR( C_OP_BasicMovement, "Movement Basic", OPERATOR_GENERIC );
 
@@ -64,7 +56,7 @@ constexpr auto MAXIMUM_NUMBER_OF_CONSTRAINTS = 100;
 
 #define CHECKSYSTEM( p ) 0
 
-void C_OP_BasicMovement::Operate( CParticleCollection *pParticles, float flStrength, void *pContext ) const
+void C_OP_BasicMovement::Operate_Impl( CParticleCollection *pParticles, float flStrength, void *pContext ) const
 {
 	C4VAttributeWriteIterator prev_xyz( PARTICLE_ATTRIBUTE_PREV_XYZ, pParticles );
 	C4VAttributeWriteIterator xyz( PARTICLE_ATTRIBUTE_XYZ, pParticles );
@@ -227,40 +219,26 @@ void C_OP_BasicMovement::Operate( CParticleCollection *pParticles, float flStren
 //-----------------------------------------------------------------------------
 // Fade and kill operator
 //-----------------------------------------------------------------------------
-class C_OP_FadeAndKill : public CParticleOperatorInstance
+uint32 C_OP_FadeAndKill::GetWrittenAttributes_Impl( void ) const
 {
-	DECLARE_PARTICLE_OPERATOR( C_OP_FadeAndKill );
+	return PARTICLE_ATTRIBUTE_ALPHA_MASK;
+}
 
-	uint32 GetWrittenAttributes( void ) const
-	{
-		return PARTICLE_ATTRIBUTE_ALPHA_MASK;
-	}
+uint32 C_OP_FadeAndKill::GetReadAttributes_Impl( void ) const
+{
+	return PARTICLE_ATTRIBUTE_CREATION_TIME_MASK | PARTICLE_ATTRIBUTE_LIFE_DURATION_MASK;
+}
 
-	uint32 GetReadAttributes( void ) const
-	{
-		return PARTICLE_ATTRIBUTE_CREATION_TIME_MASK | PARTICLE_ATTRIBUTE_LIFE_DURATION_MASK;
-	}
+uint32 C_OP_FadeAndKill::GetReadInitialAttributes_Impl( void ) const
+{
+	return PARTICLE_ATTRIBUTE_ALPHA_MASK;
+}
 
-	uint32 GetReadInitialAttributes( void ) const
-	{
-		return PARTICLE_ATTRIBUTE_ALPHA_MASK;
-	}
+uint32 C_OP_FadeAndKill::GetFilter_Impl( void ) const
+{
+	return FILTER_LIFE_DURATION_MASK | FILTER_COLOR_AND_OPACITY_MASK;
+}
 
-	uint32 GetFilter( void ) const
-	{
-		return FILTER_LIFE_DURATION_MASK | FILTER_COLOR_AND_OPACITY_MASK;
-	}
-
-	void InitParams( CParticleSystemDefinition *pDef );
-	void Operate( CParticleCollection *pParticles, float flStrength,  void *pContext ) const;
-
-	float	m_flStartFadeInTime;
-	float	m_flEndFadeInTime;
-	float	m_flStartFadeOutTime;
-	float	m_flEndFadeOutTime;
-	float	m_flStartAlpha;
-	float	m_flEndAlpha;
-};
 
 DEFINE_PARTICLE_OPERATOR( C_OP_FadeAndKill, "Alpha Fade and Decay", OPERATOR_GENERIC );
 
@@ -273,7 +251,7 @@ BEGIN_PARTICLE_OPERATOR_UNPACK( C_OP_FadeAndKill )
 	DMXELEMENT_UNPACK_FIELD( "end_fade_out_time","1", float, m_flEndFadeOutTime )
 END_PARTICLE_OPERATOR_UNPACK( C_OP_FadeAndKill )
 
-void C_OP_FadeAndKill::InitParams( CParticleSystemDefinition *pDef )
+void C_OP_FadeAndKill::InitParams_Impl( CParticleSystemDefinition *pDef )
 {
 	// Cache off and validate values
 	if ( m_flEndFadeInTime < m_flStartFadeInTime )
@@ -296,7 +274,7 @@ void C_OP_FadeAndKill::InitParams( CParticleSystemDefinition *pDef )
 	}
 }
 
-void C_OP_FadeAndKill::Operate( CParticleCollection *pParticles, float flStrength,  void *pContext ) const
+void C_OP_FadeAndKill::Operate_Impl( CParticleCollection *pParticles, float flStrength,  void *pContext ) const
 {
 	CM128AttributeIterator pCreationTime( PARTICLE_ATTRIBUTE_CREATION_TIME, pParticles );
 	CM128AttributeIterator pLifeDuration( PARTICLE_ATTRIBUTE_LIFE_DURATION, pParticles );
@@ -372,40 +350,26 @@ void C_OP_FadeAndKill::Operate( CParticleCollection *pParticles, float flStrengt
 // frame's data so that the particle reaches its end point before
 // disappearing.
 //-----------------------------------------------------------------------------
-class C_OP_FadeAndKillForTracers : public CParticleOperatorInstance
+uint32 C_OP_FadeAndKillForTracers::GetWrittenAttributes_Impl( void ) const
 {
-	DECLARE_PARTICLE_OPERATOR( C_OP_FadeAndKillForTracers );
+	return PARTICLE_ATTRIBUTE_ALPHA_MASK | PARTICLE_ATTRIBUTE_XYZ_MASK | PARTICLE_ATTRIBUTE_TRAIL_LENGTH_MASK;
+}
 
-	uint32 GetWrittenAttributes( void ) const
-	{
-		return PARTICLE_ATTRIBUTE_ALPHA_MASK | PARTICLE_ATTRIBUTE_XYZ_MASK | PARTICLE_ATTRIBUTE_TRAIL_LENGTH_MASK;
-	}
+uint32 C_OP_FadeAndKillForTracers::GetReadAttributes_Impl( void ) const
+{
+	return PARTICLE_ATTRIBUTE_CREATION_TIME_MASK | PARTICLE_ATTRIBUTE_LIFE_DURATION_MASK | PARTICLE_ATTRIBUTE_XYZ_MASK | PARTICLE_ATTRIBUTE_PREV_XYZ_MASK | PARTICLE_ATTRIBUTE_TRAIL_LENGTH_MASK;
+}
 
-	uint32 GetReadAttributes( void ) const
-	{
-		return PARTICLE_ATTRIBUTE_CREATION_TIME_MASK | PARTICLE_ATTRIBUTE_LIFE_DURATION_MASK | PARTICLE_ATTRIBUTE_XYZ_MASK | PARTICLE_ATTRIBUTE_PREV_XYZ_MASK | PARTICLE_ATTRIBUTE_TRAIL_LENGTH_MASK;
-	}
+uint32 C_OP_FadeAndKillForTracers::GetReadInitialAttributes_Impl( void ) const
+{
+	return PARTICLE_ATTRIBUTE_ALPHA_MASK;
+}
 
-	uint32 GetReadInitialAttributes( void ) const
-	{
-		return PARTICLE_ATTRIBUTE_ALPHA_MASK;
-	}
+uint32 C_OP_FadeAndKillForTracers::GetFilter_Impl( void ) const
+{
+	return FILTER_LIFE_DURATION_MASK | FILTER_COLOR_AND_OPACITY_MASK;
+}
 
-	uint32 GetFilter( void ) const
-	{
-		return FILTER_LIFE_DURATION_MASK | FILTER_COLOR_AND_OPACITY_MASK;
-	}
-
-	void InitParams( CParticleSystemDefinition *pDef );
-	void Operate( CParticleCollection *pParticles, float flStrength,  void *pContext ) const;
-
-	float	m_flStartFadeInTime;
-	float	m_flEndFadeInTime;
-	float	m_flStartFadeOutTime;
-	float	m_flEndFadeOutTime;
-	float	m_flStartAlpha;
-	float	m_flEndAlpha;
-};
 
 DEFINE_PARTICLE_OPERATOR( C_OP_FadeAndKillForTracers, "Alpha Fade and Decay for Tracers", OPERATOR_GENERIC );
 
@@ -418,7 +382,7 @@ DMXELEMENT_UNPACK_FIELD( "start_fade_out_time","0.5", float, m_flStartFadeOutTim
 DMXELEMENT_UNPACK_FIELD( "end_fade_out_time","1", float, m_flEndFadeOutTime )
 END_PARTICLE_OPERATOR_UNPACK( C_OP_FadeAndKillForTracers )
 
-void C_OP_FadeAndKillForTracers::InitParams( CParticleSystemDefinition *pDef )
+void C_OP_FadeAndKillForTracers::InitParams_Impl( CParticleSystemDefinition *pDef )
 {
 	// Cache off and validate values
 	if ( m_flEndFadeInTime < m_flStartFadeInTime )
@@ -441,7 +405,7 @@ void C_OP_FadeAndKillForTracers::InitParams( CParticleSystemDefinition *pDef )
 	}
 }
 
-void C_OP_FadeAndKillForTracers::Operate( CParticleCollection *pParticles, float flStrength,  void *pContext ) const
+void C_OP_FadeAndKillForTracers::Operate_Impl( CParticleCollection *pParticles, float flStrength,  void *pContext ) const
 {
 	CM128AttributeIterator pCreationTime( PARTICLE_ATTRIBUTE_CREATION_TIME, pParticles );
 	CM128AttributeIterator pLifeDuration( PARTICLE_ATTRIBUTE_LIFE_DURATION, pParticles );
@@ -543,34 +507,21 @@ void C_OP_FadeAndKillForTracers::Operate( CParticleCollection *pParticles, float
 //-----------------------------------------------------------------------------
 // Fade In Operator
 //-----------------------------------------------------------------------------
-class C_OP_FadeIn : public CParticleOperatorInstance
+uint32 C_OP_FadeIn::GetWrittenAttributes_Impl( void ) const
 {
-	DECLARE_PARTICLE_OPERATOR( C_OP_FadeIn );
+	return PARTICLE_ATTRIBUTE_ALPHA_MASK;
+}
 
-	uint32 GetWrittenAttributes( void ) const
-	{
-		return PARTICLE_ATTRIBUTE_ALPHA_MASK;
-	}
+uint32 C_OP_FadeIn::GetReadAttributes_Impl( void ) const
+{
+	return PARTICLE_ATTRIBUTE_CREATION_TIME_MASK | PARTICLE_ATTRIBUTE_LIFE_DURATION_MASK | PARTICLE_ATTRIBUTE_PARTICLE_ID_MASK;
+}
 
-	uint32 GetReadAttributes( void ) const
-	{
-		return PARTICLE_ATTRIBUTE_CREATION_TIME_MASK | PARTICLE_ATTRIBUTE_LIFE_DURATION_MASK | PARTICLE_ATTRIBUTE_PARTICLE_ID_MASK;
-	}
+uint32 C_OP_FadeIn::GetReadInitialAttributes_Impl( void ) const
+{
+	return PARTICLE_ATTRIBUTE_ALPHA_MASK;
+}
 
-	uint32 GetReadInitialAttributes( void ) const
-	{
-		return PARTICLE_ATTRIBUTE_ALPHA_MASK;
-	}
-
-	template<bool bRandom> [[gnu::always_inline]] inline void OperateInternal( CParticleCollection *pParticles, float flStrength,  void *pContext ) const;
-	template<bool bRandom, bool bProportional> [[gnu::always_inline]] inline void OperateInternal( CParticleCollection *pParticles, float flStrength,  void *pContext ) const;
-	void Operate( CParticleCollection *pParticles, float flStrength,  void *pContext ) const;
-
-	float	m_flFadeInTimeMin;
-	float	m_flFadeInTimeMax;
-	float	m_flFadeInTimeExp;
-	bool    m_bProportional;
-};
 
 DEFINE_PARTICLE_OPERATOR( C_OP_FadeIn, "Alpha Fade In Random", OPERATOR_GENERIC );
 
@@ -670,7 +621,7 @@ template<bool bRandom> [[gnu::always_inline]] inline void C_OP_FadeIn::OperateIn
 	}
 }
 
-void C_OP_FadeIn::Operate( CParticleCollection *pParticles, float flStrength,  void *pContext ) const
+void C_OP_FadeIn::Operate_Impl( CParticleCollection *pParticles, float flStrength,  void *pContext ) const
 {
 	if (  m_flFadeInTimeMin != m_flFadeInTimeMax )
 	{
@@ -686,49 +637,21 @@ void C_OP_FadeIn::Operate( CParticleCollection *pParticles, float flStrength,  v
 //-----------------------------------------------------------------------------
 // Fade Out Operator
 //-----------------------------------------------------------------------------
-class C_OP_FadeOut : public CParticleOperatorInstance
+uint32 C_OP_FadeOut::GetWrittenAttributes_Impl( void ) const
 {
-	DECLARE_PARTICLE_OPERATOR( C_OP_FadeOut );
+	return PARTICLE_ATTRIBUTE_ALPHA_MASK;
+}
 
-	uint32 GetWrittenAttributes( void ) const
-	{
-		return PARTICLE_ATTRIBUTE_ALPHA_MASK;
-	}
+uint32 C_OP_FadeOut::GetReadAttributes_Impl( void ) const
+{
+	return PARTICLE_ATTRIBUTE_CREATION_TIME_MASK | PARTICLE_ATTRIBUTE_LIFE_DURATION_MASK | PARTICLE_ATTRIBUTE_PARTICLE_ID_MASK;
+}
 
-	uint32 GetReadAttributes( void ) const
-	{
-		return PARTICLE_ATTRIBUTE_CREATION_TIME_MASK | PARTICLE_ATTRIBUTE_LIFE_DURATION_MASK | PARTICLE_ATTRIBUTE_PARTICLE_ID_MASK;
-	}
+uint32 C_OP_FadeOut::GetReadInitialAttributes_Impl( void ) const
+{
+	return PARTICLE_ATTRIBUTE_ALPHA_MASK;
+}
 
-	uint32 GetReadInitialAttributes( void ) const
-	{
-		return PARTICLE_ATTRIBUTE_ALPHA_MASK;
-	}
-
-	void Operate( CParticleCollection *pParticles, float flStrength,  void *pContext ) const;
-
-	template<bool bRandomize, bool bProportional, bool bApplyBias> void OperateInternal( CParticleCollection *pParticles, float flStrength,  void *pContext ) const;
-	template<bool bRandomize> void OperateInternal( CParticleCollection *pParticles, float flStrength,  void *pContext ) const;
-	template<bool bRandomize, bool bProportional> void OperateInternal( CParticleCollection *pParticles, float flStrength,  void *pContext ) const;
-
-	void InitParams( CParticleSystemDefinition *pDef );
-
-	float	m_flFadeOutTimeMin;
-	float	m_flFadeOutTimeMax;
-	float	m_flFadeOutTimeExp;
-	float	m_flFadeBias;
-	fltx4	m_fl4BiasParam;
-	bool    m_bProportional;
-	bool	m_bEaseInAndOut;
-	bool    m_bRandomize;
-
-	typedef void ( C_OP_FadeOut::*OPERATE_FUNCTION )( CParticleCollection *pParticles, float flStrength,  void *pContext ) const;
-
-	OPERATE_FUNCTION m_pOpFunction;
-
-
-	
-};
 
 DEFINE_PARTICLE_OPERATOR( C_OP_FadeOut, "Alpha Fade Out Random", OPERATOR_GENERIC );
 
@@ -877,12 +800,12 @@ template<bool bRandomize> void C_OP_FadeOut::OperateInternal( CParticleCollectio
 
 }
 
-void C_OP_FadeOut::Operate( CParticleCollection *pParticles, float flStrength,  void *pContext ) const
+void C_OP_FadeOut::Operate_Impl( CParticleCollection *pParticles, float flStrength,  void *pContext ) const
 {
 	( this->*m_pOpFunction )( pParticles, flStrength, pContext );
 }
 
-void C_OP_FadeOut::InitParams( CParticleSystemDefinition *pDef )
+void C_OP_FadeOut::InitParams_Impl( CParticleSystemDefinition *pDef )
 {
 	float flBias = ( m_flFadeBias != 0.0f ) ? m_flFadeBias : 0.5f;
 	m_fl4BiasParam = PreCalcBiasParameter( ReplicateX4( flBias ) );
@@ -912,29 +835,21 @@ void C_OP_FadeOut::InitParams( CParticleSystemDefinition *pDef )
 //-----------------------------------------------------------------------------
 // Fade In Operator - fast version
 //-----------------------------------------------------------------------------
-class C_OP_FadeInSimple : public CParticleOperatorInstance
+uint32 C_OP_FadeInSimple::GetWrittenAttributes_Impl( void ) const
 {
-	DECLARE_PARTICLE_OPERATOR( C_OP_FadeInSimple );
+	return PARTICLE_ATTRIBUTE_ALPHA_MASK;
+}
 
-	uint32 GetWrittenAttributes( void ) const
-	{
-		return PARTICLE_ATTRIBUTE_ALPHA_MASK;
-	}
+uint32 C_OP_FadeInSimple::GetReadAttributes_Impl( void ) const
+{
+	return PARTICLE_ATTRIBUTE_CREATION_TIME_MASK | PARTICLE_ATTRIBUTE_LIFE_DURATION_MASK ;
+}
 
-	uint32 GetReadAttributes( void ) const
-	{
-		return PARTICLE_ATTRIBUTE_CREATION_TIME_MASK | PARTICLE_ATTRIBUTE_LIFE_DURATION_MASK ;
-	}
+uint32 C_OP_FadeInSimple::GetReadInitialAttributes_Impl( void ) const
+{
+	return PARTICLE_ATTRIBUTE_ALPHA_MASK;
+}
 
-	uint32 GetReadInitialAttributes( void ) const
-	{
-		return PARTICLE_ATTRIBUTE_ALPHA_MASK;
-	}
-
-	void Operate( CParticleCollection *pParticles, float flStrength,  void *pContext ) const;
-
-	float	m_flFadeInTime;
-};
 
 DEFINE_PARTICLE_OPERATOR( C_OP_FadeInSimple, "Alpha Fade In Simple", OPERATOR_GENERIC );
 
@@ -943,7 +858,7 @@ DMXELEMENT_UNPACK_FIELD( "proportional fade in time",".25", float, m_flFadeInTim
 END_PARTICLE_OPERATOR_UNPACK( C_OP_FadeInSimple )
 
 
-void C_OP_FadeInSimple::Operate( CParticleCollection *pParticles, float flStrength,  void *pContext ) const
+void C_OP_FadeInSimple::Operate_Impl( CParticleCollection *pParticles, float flStrength,  void *pContext ) const
 {
 	CM128AttributeIterator pCreationTime( PARTICLE_ATTRIBUTE_CREATION_TIME, pParticles );
 	CM128AttributeIterator pLifeDuration( PARTICLE_ATTRIBUTE_LIFE_DURATION, pParticles );
@@ -987,29 +902,21 @@ void C_OP_FadeInSimple::Operate( CParticleCollection *pParticles, float flStreng
 //-----------------------------------------------------------------------------
 // Fade Out Operator - fast version
 //-----------------------------------------------------------------------------
-class C_OP_FadeOutSimple : public CParticleOperatorInstance
+uint32 C_OP_FadeOutSimple::GetWrittenAttributes_Impl( void ) const
 {
-	DECLARE_PARTICLE_OPERATOR( C_OP_FadeOut );
+	return PARTICLE_ATTRIBUTE_ALPHA_MASK;
+}
 
-	uint32 GetWrittenAttributes( void ) const
-	{
-		return PARTICLE_ATTRIBUTE_ALPHA_MASK;
-	}
+uint32 C_OP_FadeOutSimple::GetReadAttributes_Impl( void ) const
+{
+	return PARTICLE_ATTRIBUTE_CREATION_TIME_MASK | PARTICLE_ATTRIBUTE_LIFE_DURATION_MASK ;
+}
 
-	uint32 GetReadAttributes( void ) const
-	{
-		return PARTICLE_ATTRIBUTE_CREATION_TIME_MASK | PARTICLE_ATTRIBUTE_LIFE_DURATION_MASK ;
-	}
+uint32 C_OP_FadeOutSimple::GetReadInitialAttributes_Impl( void ) const
+{
+	return PARTICLE_ATTRIBUTE_ALPHA_MASK;
+}
 
-	uint32 GetReadInitialAttributes( void ) const
-	{
-		return PARTICLE_ATTRIBUTE_ALPHA_MASK;
-	}
-
-	void Operate( CParticleCollection *pParticles, float flStrength,  void *pContext ) const;
-
-	float	m_flFadeOutTime;
-};
 
 DEFINE_PARTICLE_OPERATOR( C_OP_FadeOutSimple, "Alpha Fade Out Simple", OPERATOR_GENERIC );
 
@@ -1018,7 +925,7 @@ DMXELEMENT_UNPACK_FIELD( "proportional fade out time",".25", float, m_flFadeOutT
 END_PARTICLE_OPERATOR_UNPACK( C_OP_FadeOutSimple )
 
 
-void C_OP_FadeOutSimple::Operate( CParticleCollection *pParticles, float flStrength,  void *pContext ) const
+void C_OP_FadeOutSimple::Operate_Impl( CParticleCollection *pParticles, float flStrength,  void *pContext ) const
 {
 	CM128AttributeIterator pCreationTime( PARTICLE_ATTRIBUTE_CREATION_TIME, pParticles );
 	CM128AttributeIterator pLifeDuration( PARTICLE_ATTRIBUTE_LIFE_DURATION, pParticles );
@@ -1066,31 +973,21 @@ void C_OP_FadeOutSimple::Operate( CParticleCollection *pParticles, float flStren
 //-----------------------------------------------------------------------------
 // Clamp Scalar Operator
 //-----------------------------------------------------------------------------
-class C_OP_ClampScalar : public CParticleOperatorInstance
+uint32 C_OP_ClampScalar::GetWrittenAttributes_Impl( void ) const
 {
-	DECLARE_PARTICLE_OPERATOR( C_OP_ClampScalar );
+	return 1 << m_nFieldOutput;
+}
 
-	uint32 GetWrittenAttributes( void ) const
-	{
-		return 1 << m_nFieldOutput;
-	}
+uint32 C_OP_ClampScalar::GetReadAttributes_Impl( void ) const
+{
+	return 0;
+}
 
-	uint32 GetReadAttributes( void ) const
-	{
-		return 0;
-	}
+uint32 C_OP_ClampScalar::GetFilter_Impl( void ) const
+{
+	return FILTER_PARAMETER_REMAPPING_MASK;
+}
 
-	uint32 GetFilter( void ) const
-	{
-		return FILTER_PARAMETER_REMAPPING_MASK;
-	}
-
-	void Operate( CParticleCollection *pParticles, float flStrength,  void *pContext ) const;
-
-	int		m_nFieldOutput;
-	float	m_flOutputMin;
-	float	m_flOutputMax;
-};
 
 DEFINE_PARTICLE_OPERATOR( C_OP_ClampScalar, "Clamp Scalar", OPERATOR_GENERIC );
 
@@ -1100,7 +997,7 @@ DMXELEMENT_UNPACK_FIELD( "output minimum","0", float, m_flOutputMin )
 DMXELEMENT_UNPACK_FIELD( "output maximum","1", float, m_flOutputMax )
 END_PARTICLE_OPERATOR_UNPACK( C_OP_ClampScalar )
 
-void C_OP_ClampScalar::Operate( CParticleCollection *pParticles, float flStrength,  void *pContext ) const
+void C_OP_ClampScalar::Operate_Impl( CParticleCollection *pParticles, float flStrength,  void *pContext ) const
 {
 	for ( int i = 0; i < pParticles->m_nActiveParticles; ++i )
 	{
@@ -1115,31 +1012,21 @@ void C_OP_ClampScalar::Operate( CParticleCollection *pParticles, float flStrengt
 //-----------------------------------------------------------------------------
 // Clamp Vector Operator
 //-----------------------------------------------------------------------------
-class C_OP_ClampVector : public CParticleOperatorInstance
+uint32 C_OP_ClampVector::GetWrittenAttributes_Impl( void ) const
 {
-	DECLARE_PARTICLE_OPERATOR( C_OP_ClampVector );
+	return 1 << m_nFieldOutput;
+}
 
-	uint32 GetWrittenAttributes( void ) const
-	{
-		return 1 << m_nFieldOutput;
-	}
+uint32 C_OP_ClampVector::GetReadAttributes_Impl( void ) const
+{
+	return 0;
+}
 
-	uint32 GetReadAttributes( void ) const
-	{
-		return 0;
-	}
+uint32 C_OP_ClampVector::GetFilter_Impl( void ) const
+{
+	return FILTER_PARAMETER_REMAPPING_MASK;
+}
 
-	uint32 GetFilter( void ) const
-	{
-		return FILTER_PARAMETER_REMAPPING_MASK;
-	}
-
-	void Operate( CParticleCollection *pParticles, float flStrength,  void *pContext ) const;
-
-	int		m_nFieldOutput;
-	Vector	m_vecOutputMin;
-	Vector	m_vecOutputMax;
-};
 
 DEFINE_PARTICLE_OPERATOR( C_OP_ClampVector, "Clamp Vector", OPERATOR_GENERIC );
 
@@ -1149,7 +1036,7 @@ DMXELEMENT_UNPACK_FIELD( "output minimum","0 0 0", Vector, m_vecOutputMin )
 DMXELEMENT_UNPACK_FIELD( "output maximum","1 1 1", Vector, m_vecOutputMax )
 END_PARTICLE_OPERATOR_UNPACK( C_OP_ClampVector )
 
-void C_OP_ClampVector::Operate( CParticleCollection *pParticles, float flStrength,  void *pContext ) const
+void C_OP_ClampVector::Operate_Impl( CParticleCollection *pParticles, float flStrength,  void *pContext ) const
 {
 	for ( int i = 0; i < pParticles->m_nActiveParticles; ++i )
 	{
@@ -1169,41 +1056,22 @@ void C_OP_ClampVector::Operate( CParticleCollection *pParticles, float flStrengt
 // Oscillating Scalar operator
 // performs an oscillation operation on any scalar (fade, radius, etc.)
 //-----------------------------------------------------------------------------
-class C_OP_OscillateScalar : public CParticleOperatorInstance
+uint32 C_OP_OscillateScalar::GetWrittenAttributes_Impl( void ) const
 {
-	DECLARE_PARTICLE_OPERATOR( C_OP_OscillateScalar );
+	return 1 << m_nField;
+}
 
-	uint32 GetWrittenAttributes( void ) const
-	{
-		return 1 << m_nField;
-	}
+uint32 C_OP_OscillateScalar::GetReadAttributes_Impl( void ) const
+{
+	return PARTICLE_ATTRIBUTE_CREATION_TIME_MASK | PARTICLE_ATTRIBUTE_LIFE_DURATION_MASK |
+		PARTICLE_ATTRIBUTE_PARTICLE_ID_MASK;
+}
 
-	uint32 GetReadAttributes( void ) const
-	{
-		return PARTICLE_ATTRIBUTE_CREATION_TIME_MASK | PARTICLE_ATTRIBUTE_LIFE_DURATION_MASK |
-			PARTICLE_ATTRIBUTE_PARTICLE_ID_MASK;
-	}
+uint32 C_OP_OscillateScalar::GetFilter_Impl( void ) const
+{
+	return FILTER_PARAMETER_REMAPPING_MASK;
+}
 
-	uint32 GetFilter( void ) const
-	{
-		return FILTER_PARAMETER_REMAPPING_MASK;
-	}
-
-	void Operate( CParticleCollection *pParticles, float flStrength,  void *pContext ) const;
-
-	float	m_RateMin;
-	float	m_RateMax;
-	float	m_FrequencyMin;
-	float	m_FrequencyMax;
-	int		m_nField;
-	bool    m_bProportional, m_bProportionalOp;
-	float	m_flStartTime_min;
-	float	m_flStartTime_max;
-	float	m_flEndTime_min;
-	float	m_flEndTime_max;
-	float	m_flOscMult;
-	float	m_flOscAdd;
-};
 
 DEFINE_PARTICLE_OPERATOR( C_OP_OscillateScalar, "Oscillate Scalar", OPERATOR_GENERIC );
 
@@ -1223,7 +1091,7 @@ BEGIN_PARTICLE_OPERATOR_UNPACK( C_OP_OscillateScalar )
 	DMXELEMENT_UNPACK_FIELD( "oscillation start phase", ".5", float, m_flOscAdd )
 END_PARTICLE_OPERATOR_UNPACK( C_OP_OscillateScalar )
 																    
-void C_OP_OscillateScalar::Operate( CParticleCollection *pParticles, float flStrength,  void *pContext ) const
+void C_OP_OscillateScalar::Operate_Impl( CParticleCollection *pParticles, float flStrength,  void *pContext ) const
 {
 	CM128AttributeIterator pCreationTime( PARTICLE_ATTRIBUTE_CREATION_TIME, pParticles );
 	CM128AttributeIterator pLifeDuration( PARTICLE_ATTRIBUTE_LIFE_DURATION, pParticles );
@@ -1321,56 +1189,41 @@ void C_OP_OscillateScalar::Operate( CParticleCollection *pParticles, float flStr
 // performs an oscillation operation on any scalar (fade, radius, etc.)
 // Simple version is fast but has few options
 //-----------------------------------------------------------------------------
-class C_OP_OscillateScalarSimple : public CParticleOperatorInstance
+uint32 C_OP_OscillateScalarSimple::GetWrittenAttributes_Impl( void ) const
 {
-	DECLARE_PARTICLE_OPERATOR( C_OP_OscillateScalarSimple );
+	return 1 << m_nField;
+}
 
-	float	m_Rate;
-	float	m_Frequency;
-	int		m_nField;
-	float	m_flOscMult;
-	float	m_flOscAdd;
-	fltx4	m_fl4MinCmp, m_fl4MaxCmp;
+uint32 C_OP_OscillateScalarSimple::GetReadAttributes_Impl( void ) const
+{
+	return 0;
+}
 
-	uint32 GetWrittenAttributes( void ) const
+uint32 C_OP_OscillateScalarSimple::GetFilter_Impl( void ) const
+{
+	return FILTER_PARAMETER_REMAPPING_MASK;
+}
+
+void C_OP_OscillateScalarSimple::InitParams_Impl(CParticleSystemDefinition *pDef )
+{
+	// Set values to clamp against at init rather than branching inside the per-particle loop
+	if ( ATTRIBUTES_WHICH_ARE_0_TO_1 & ( 1 << m_nField ) )
 	{
-		return 1 << m_nField;
+		m_fl4MinCmp = Four_Zeros;
+		m_fl4MaxCmp = Four_Ones;
 	}
-
-	uint32 GetReadAttributes( void ) const
+	else if ( ATTRIBUTES_WHICH_ARE_SIZE & ( 1 << m_nField ) )
 	{
-		return 0;
+		m_fl4MinCmp = Four_Zeros;
+		m_fl4MaxCmp = Four_FLT_MAX;
 	}
-
-	uint32 GetFilter( void ) const
+	else
 	{
-		return FILTER_PARAMETER_REMAPPING_MASK;
+		m_fl4MinCmp = Four_Negative_FLT_MAX;
+		m_fl4MaxCmp = Four_FLT_MAX;
 	}
+}
 
-	void InitParams(CParticleSystemDefinition *pDef )
-	{
-		// Set values to clamp against at init rather than branching inside the per-particle loop
-		if ( ATTRIBUTES_WHICH_ARE_0_TO_1 & ( 1 << m_nField ) )
-		{
-			m_fl4MinCmp = Four_Zeros;
-			m_fl4MaxCmp = Four_Ones;
-		}
-		else if ( ATTRIBUTES_WHICH_ARE_SIZE & ( 1 << m_nField ) )
-		{
-			m_fl4MinCmp = Four_Zeros;
-			m_fl4MaxCmp = Four_FLT_MAX;
-		}
-		else
-		{
-			m_fl4MinCmp = Four_Negative_FLT_MAX;
-			m_fl4MaxCmp = Four_FLT_MAX;
-		}
-	}
-
-	void Operate( CParticleCollection *pParticles, float flStrength,  void *pContext ) const;
-
-
-};
 
 DEFINE_PARTICLE_OPERATOR( C_OP_OscillateScalarSimple, "Oscillate Scalar Simple", OPERATOR_GENERIC );
 
@@ -1382,7 +1235,7 @@ BEGIN_PARTICLE_OPERATOR_UNPACK( C_OP_OscillateScalarSimple )
 	DMXELEMENT_UNPACK_FIELD( "oscillation start phase", ".5", float, m_flOscAdd )
 END_PARTICLE_OPERATOR_UNPACK( C_OP_OscillateScalarSimple )
 
-	void C_OP_OscillateScalarSimple::Operate( CParticleCollection *pParticles, float flStrength,  void *pContext ) const
+	void C_OP_OscillateScalarSimple::Operate_Impl( CParticleCollection *pParticles, float flStrength,  void *pContext ) const
 {
 	CM128AttributeWriteIterator pOscField ( m_nField, pParticles) ;
 
@@ -1416,42 +1269,22 @@ END_PARTICLE_OPERATOR_UNPACK( C_OP_OscillateScalarSimple )
 // Oscillating Vector operator
 // performs an oscillation operation on any vector (location, tint)
 //-----------------------------------------------------------------------------
-class C_OP_OscillateVector : public CParticleOperatorInstance
+uint32 C_OP_OscillateVector::GetWrittenAttributes_Impl( void ) const
 {
-	DECLARE_PARTICLE_OPERATOR( C_OP_OscillateVector );
+	return 1 << m_nField;
+}
 
-	uint32 GetWrittenAttributes( void ) const
-	{
-		return 1 << m_nField;
-	}
+uint32 C_OP_OscillateVector::GetReadAttributes_Impl( void ) const
+{
+	return PARTICLE_ATTRIBUTE_CREATION_TIME_MASK | PARTICLE_ATTRIBUTE_LIFE_DURATION_MASK |
+		PARTICLE_ATTRIBUTE_PARTICLE_ID_MASK;
+}
 
-	uint32 GetReadAttributes( void ) const
-	{
-		return PARTICLE_ATTRIBUTE_CREATION_TIME_MASK | PARTICLE_ATTRIBUTE_LIFE_DURATION_MASK |
-			PARTICLE_ATTRIBUTE_PARTICLE_ID_MASK;
-	}
+uint32 C_OP_OscillateVector::GetFilter_Impl( void ) const
+{
+	return FILTER_PARAMETER_REMAPPING_MASK;
+}
 
-	uint32 GetFilter( void ) const
-	{
-		return FILTER_PARAMETER_REMAPPING_MASK;
-	}
-
-	void Operate( CParticleCollection *pParticles, float flStrength,  void *pContext ) const;
-	
-	Vector	m_RateMin;
-	Vector	m_RateMax;
-	Vector	m_FrequencyMin;
-	Vector	m_FrequencyMax;
-	int		m_nField;
-	bool    m_bProportional, m_bProportionalOp;
-	bool	m_bAccelerator;
-	float	m_flStartTime_min;
-	float	m_flStartTime_max;
-	float	m_flEndTime_min;
-	float	m_flEndTime_max;
-	float	m_flOscMult;
-	float	m_flOscAdd;
-};
 
 DEFINE_PARTICLE_OPERATOR( C_OP_OscillateVector, "Oscillate Vector", OPERATOR_GENERIC );
 
@@ -1472,7 +1305,7 @@ BEGIN_PARTICLE_OPERATOR_UNPACK( C_OP_OscillateVector )
 END_PARTICLE_OPERATOR_UNPACK( C_OP_OscillateVector )
 
 														    
-void C_OP_OscillateVector::Operate( CParticleCollection *pParticles, float flStrength,  void *pContext ) const
+void C_OP_OscillateVector::Operate_Impl( CParticleCollection *pParticles, float flStrength,  void *pContext ) const
 {
 	CM128AttributeIterator pCreationTime( PARTICLE_ATTRIBUTE_CREATION_TIME, pParticles );
 	CM128AttributeIterator pLifeDuration( PARTICLE_ATTRIBUTE_LIFE_DURATION, pParticles );
@@ -1606,33 +1439,21 @@ void C_OP_OscillateVector::Operate( CParticleCollection *pParticles, float flStr
 // performs an oscillation operation on any vector (location, tint)
 // Simple version eliminates a bunch of options for speed
 //-----------------------------------------------------------------------------
-class C_OP_OscillateVectorSimple : public CParticleOperatorInstance
+uint32 C_OP_OscillateVectorSimple::GetWrittenAttributes_Impl( void ) const
 {
-	DECLARE_PARTICLE_OPERATOR( C_OP_OscillateVectorSimple );
+	return 1 << m_nField;
+}
 
-	uint32 GetWrittenAttributes( void ) const
-	{
-		return 1 << m_nField;
-	}
+uint32 C_OP_OscillateVectorSimple::GetReadAttributes_Impl( void ) const
+{
+	return 0;
+}
 
-	uint32 GetReadAttributes( void ) const
-	{
-		return 0;
-	}
+uint32 C_OP_OscillateVectorSimple::GetFilter_Impl( void ) const
+{
+	return FILTER_NOT_SPECIAL_MASK;
+}
 
-	uint32 GetFilter( void ) const
-	{
-		return FILTER_NOT_SPECIAL_MASK;
-	}
-
-	void Operate( CParticleCollection *pParticles, float flStrength,  void *pContext ) const;
-
-	Vector	m_Rate;
-	Vector	m_Frequency;
-	int		m_nField;
-	float	m_flOscMult;
-	float	m_flOscAdd;
-};
 
 DEFINE_PARTICLE_OPERATOR( C_OP_OscillateVectorSimple, "Oscillate Vector Simple", OPERATOR_GENERIC );
 
@@ -1645,7 +1466,7 @@ BEGIN_PARTICLE_OPERATOR_UNPACK( C_OP_OscillateVectorSimple )
 END_PARTICLE_OPERATOR_UNPACK( C_OP_OscillateVectorSimple )
 
 
-void C_OP_OscillateVectorSimple::Operate( CParticleCollection *pParticles, float flStrength,  void *pContext ) const
+void C_OP_OscillateVectorSimple::Operate_Impl( CParticleCollection *pParticles, float flStrength,  void *pContext ) const
 {
 	C4VAttributeWriteIterator pOscField ( m_nField, pParticles) ;
 
@@ -1713,37 +1534,21 @@ void C_OP_OscillateVectorSimple::Operate( CParticleCollection *pParticles, float
 //-----------------------------------------------------------------------------
 // Difference Between Previous Particle Operator
 //-----------------------------------------------------------------------------
-class C_OP_DifferencePreviousParticle : public CParticleOperatorInstance
+uint32 C_OP_DifferencePreviousParticle::GetWrittenAttributes_Impl( void ) const
 {
-	DECLARE_PARTICLE_OPERATOR( C_OP_DifferencePreviousParticle );
+	return 1 << m_nFieldOutput;
+}
 
-	uint32 GetWrittenAttributes( void ) const
-	{
-		return 1 << m_nFieldOutput;
-	}
+uint32 C_OP_DifferencePreviousParticle::GetReadAttributes_Impl( void ) const
+{
+	return 1 << m_nFieldInput;
+}
 
-	uint32 GetReadAttributes( void ) const
-	{
-		return 1 << m_nFieldInput;
-	}
+uint32 C_OP_DifferencePreviousParticle::GetFilter_Impl( void ) const
+{
+	return FILTER_PARAMETER_REMAPPING_MASK;
+}
 
-	uint32 GetFilter( void ) const
-	{
-		return FILTER_PARAMETER_REMAPPING_MASK;
-	}
-
-	void Operate( CParticleCollection *pParticles, float flStrength,  void *pContext ) const;
-
-	int		m_nFieldInput;
-	int		m_nFieldOutput;
-	float	m_flInputMin;
-	float	m_flInputMax;
-	float	m_flOutputMin;
-	float	m_flOutputMax;
-	bool	m_bScaleInitialRange;
-	bool	m_bActiveRange;
-	bool	m_bSetPreviousParticle;
-};
 
 DEFINE_PARTICLE_OPERATOR( C_OP_DifferencePreviousParticle, "Remap Difference of Sequential Particle Vector to Scalar", OPERATOR_GENERIC );
 
@@ -1759,7 +1564,7 @@ DMXELEMENT_UNPACK_FIELD( "only active within specified difference","0", bool, m_
 DMXELEMENT_UNPACK_FIELD( "also set ouput to previous particle","0", bool, m_bSetPreviousParticle )
 END_PARTICLE_OPERATOR_UNPACK( C_OP_DifferencePreviousParticle )
 
-void C_OP_DifferencePreviousParticle::Operate( CParticleCollection *pParticles, float flStrength,  void *pContext ) const
+void C_OP_DifferencePreviousParticle::Operate_Impl( CParticleCollection *pParticles, float flStrength,  void *pContext ) const
 {
 	// clamp the result to 0 and 1 if it's alpha
 	float flMin=m_flOutputMin;
@@ -1810,34 +1615,21 @@ void C_OP_DifferencePreviousParticle::Operate( CParticleCollection *pParticles, 
 //-----------------------------------------------------------------------------
 // Remap Scalar Operator
 //-----------------------------------------------------------------------------
-class C_OP_RemapScalar : public CParticleOperatorInstance
+uint32 C_OP_RemapScalar::GetWrittenAttributes_Impl( void ) const
 {
-	DECLARE_PARTICLE_OPERATOR( C_OP_RemapScalar );
+	return 1 << m_nFieldOutput;
+}
 
-	uint32 GetWrittenAttributes( void ) const
-	{
-		return 1 << m_nFieldOutput;
-	}
+uint32 C_OP_RemapScalar::GetReadAttributes_Impl( void ) const
+{
+	return 1 << m_nFieldInput;
+}
 
-	uint32 GetReadAttributes( void ) const
-	{
-		return 1 << m_nFieldInput;
-	}
+uint32 C_OP_RemapScalar::GetFilter_Impl( void ) const
+{
+	return FILTER_PARAMETER_REMAPPING_MASK;
+}
 
-	uint32 GetFilter( void ) const
-	{
-		return FILTER_PARAMETER_REMAPPING_MASK;
-	}
-
-	void Operate( CParticleCollection *pParticles, float flStrength,  void *pContext ) const;
-
-	int		m_nFieldInput;
-	int		m_nFieldOutput;
-	float	m_flInputMin;
-	float	m_flInputMax;
-	float	m_flOutputMin;
-	float	m_flOutputMax;
-};
 
 DEFINE_PARTICLE_OPERATOR( C_OP_RemapScalar, "Remap Scalar", OPERATOR_GENERIC );
 
@@ -1850,7 +1642,7 @@ BEGIN_PARTICLE_OPERATOR_UNPACK( C_OP_RemapScalar )
 	DMXELEMENT_UNPACK_FIELD( "output maximum","1", float, m_flOutputMax )
 END_PARTICLE_OPERATOR_UNPACK( C_OP_RemapScalar )
 
-void C_OP_RemapScalar::Operate( CParticleCollection *pParticles, float flStrength,  void *pContext ) const
+void C_OP_RemapScalar::Operate_Impl( CParticleCollection *pParticles, float flStrength,  void *pContext ) const
 {
 	// clamp the result to 0 and 1 if it's alpha
 	float flMin=m_flOutputMin;
@@ -1876,37 +1668,26 @@ void C_OP_RemapScalar::Operate( CParticleCollection *pParticles, float flStrengt
 //-----------------------------------------------------------------------------
 // Lerp Scalar Operator
 //-----------------------------------------------------------------------------
-class C_OP_LerpScalar : public CParticleOperatorInstance
+uint32 C_OP_LerpScalar::GetWrittenAttributes_Impl( void ) const
 {
-	DECLARE_PARTICLE_OPERATOR( C_OP_LerpScalar );
+	return 1 << m_nFieldOutput;
+}
 
-	uint32 GetWrittenAttributes( void ) const
-	{
-		return 1 << m_nFieldOutput;
-	}
+uint32 C_OP_LerpScalar::GetReadAttributes_Impl( void ) const
+{
+	return PARTICLE_ATTRIBUTE_CREATION_TIME_MASK | PARTICLE_ATTRIBUTE_LIFE_DURATION_MASK;
+}
 
-	uint32 GetReadAttributes( void ) const
-	{
-		return PARTICLE_ATTRIBUTE_CREATION_TIME_MASK | PARTICLE_ATTRIBUTE_LIFE_DURATION_MASK;
-	}
+uint32 C_OP_LerpScalar::GetReadInitialAttributes_Impl( void ) const
+{
+	return 1 << m_nFieldOutput;
+}
 
-	uint32 GetReadInitialAttributes( void ) const
-	{
-		return 1 << m_nFieldOutput;
-	}
+uint32 C_OP_LerpScalar::GetFilter_Impl( void ) const
+{
+	return FILTER_PARAMETER_REMAPPING_MASK;
+}
 
-	uint32 GetFilter( void ) const
-	{
-		return FILTER_PARAMETER_REMAPPING_MASK;
-	}
-
-	void Operate( CParticleCollection *pParticles, float flStrength,  void *pContext ) const;
-
-	int		m_nFieldOutput;
-	float	m_flOutput;
-	float	m_flStartTime;
-	float	m_flEndTime;
-};
 
 DEFINE_PARTICLE_OPERATOR( C_OP_LerpScalar, "Lerp Initial Scalar", OPERATOR_GENERIC );
 
@@ -1917,7 +1698,7 @@ DMXELEMENT_UNPACK_FIELD_USERDATA( "output field", "3", int, m_nFieldOutput, "int
 DMXELEMENT_UNPACK_FIELD( "value to lerp to","1", float, m_flOutput )
 END_PARTICLE_OPERATOR_UNPACK( C_OP_LerpScalar )
 
-void C_OP_LerpScalar::Operate( CParticleCollection *pParticles, float flStrength,  void *pContext ) const
+void C_OP_LerpScalar::Operate_Impl( CParticleCollection *pParticles, float flStrength,  void *pContext ) const
 {
 	for ( int i = 0; i < pParticles->m_nActiveParticles; ++i )
 	{
@@ -1944,47 +1725,37 @@ struct LerpEndcapContext_t
 //-----------------------------------------------------------------------------
 // Lerp EndCap Scalar Operator
 //-----------------------------------------------------------------------------
-class C_OP_LerpEndCapScalar : public CParticleOperatorInstance
+uint32 C_OP_LerpEndCapScalar::GetWrittenAttributes_Impl( void ) const
 {
-	DECLARE_PARTICLE_OPERATOR( C_OP_LerpEndCapScalar );
+	return 1 << m_nFieldOutput;
+}
 
-	uint32 GetWrittenAttributes( void ) const
-	{
-		return 1 << m_nFieldOutput;
-	}
+uint32 C_OP_LerpEndCapScalar::GetReadAttributes_Impl( void ) const
+{
+	return 0;
+}
 
-	uint32 GetReadAttributes( void ) const
-	{
-		return 0;
-	}
+uint32 C_OP_LerpEndCapScalar::GetReadInitialAttributes_Impl( void ) const
+{
+	return 1 << m_nFieldOutput;
+}
 
-	uint32 GetReadInitialAttributes( void ) const
-	{
-		return 1 << m_nFieldOutput;
-	}
+uint32 C_OP_LerpEndCapScalar::GetFilter_Impl( void ) const
+{
+	return FILTER_PARAMETER_REMAPPING_MASK;
+}
 
-	uint32 GetFilter( void ) const
-	{
-		return FILTER_PARAMETER_REMAPPING_MASK;
-	}
+void C_OP_LerpEndCapScalar::InitializeContextData_Impl( CParticleCollection *pParticles, void *pContext ) const
+{
+	LerpEndcapContext_t *pCtx=reinterpret_cast<LerpEndcapContext_t *>( pContext );
+	pCtx->m_flEndCapStartTime = -std::numeric_limits<float>::max();
+}
 
-	void InitializeContextData( CParticleCollection *pParticles, void *pContext ) const
-	{
-		LerpEndcapContext_t *pCtx=reinterpret_cast<LerpEndcapContext_t *>( pContext );
-		pCtx->m_flEndCapStartTime = -std::numeric_limits<float>::max();
-	}
+std::size_t C_OP_LerpEndCapScalar::GetRequiredContextBytes_Impl( void ) const
+{
+	return sizeof( LerpEndcapContext_t );
+}
 
-	std::size_t GetRequiredContextBytes( void ) const
-	{
-		return sizeof( LerpEndcapContext_t );
-	}
-
-	void Operate( CParticleCollection *pParticles, float flStrength,  void *pContext ) const;
-
-	int		m_nFieldOutput;
-	float	m_flOutput;
-	float	m_flLerpTime;
-};
 
 DEFINE_PARTICLE_OPERATOR( C_OP_LerpEndCapScalar, "Lerp EndCap Scalar", OPERATOR_GENERIC );
 
@@ -1994,7 +1765,7 @@ DMXELEMENT_UNPACK_FIELD_USERDATA( "output field", "3", int, m_nFieldOutput, "int
 DMXELEMENT_UNPACK_FIELD( "value to lerp to","1", float, m_flOutput )
 END_PARTICLE_OPERATOR_UNPACK( C_OP_LerpEndCapScalar )
 
-void C_OP_LerpEndCapScalar::Operate( CParticleCollection *pParticles, float flStrength,  void *pContext ) const
+void C_OP_LerpEndCapScalar::Operate_Impl( CParticleCollection *pParticles, float flStrength,  void *pContext ) const
 {
 	LerpEndcapContext_t *pCtx=reinterpret_cast<LerpEndcapContext_t *>( pContext );
 	if ( pParticles->m_bInEndCap)
@@ -2029,47 +1800,37 @@ void C_OP_LerpEndCapScalar::Operate( CParticleCollection *pParticles, float flSt
 //-----------------------------------------------------------------------------
 // Lerp EndCap Vector Operator
 //-----------------------------------------------------------------------------
-class C_OP_LerpEndCapVector : public CParticleOperatorInstance
+uint32 C_OP_LerpEndCapVector::GetWrittenAttributes_Impl( void ) const
 {
-	DECLARE_PARTICLE_OPERATOR( C_OP_LerpEndCapVector );
+	return 1 << m_nFieldOutput;
+}
 
-	uint32 GetWrittenAttributes( void ) const
-	{
-		return 1 << m_nFieldOutput;
-	}
+uint32 C_OP_LerpEndCapVector::GetReadAttributes_Impl( void ) const
+{
+	return 0;
+}
 
-	uint32 GetReadAttributes( void ) const
-	{
-		return 0;
-	}
+uint32 C_OP_LerpEndCapVector::GetReadInitialAttributes_Impl( void ) const
+{
+	return 1 << m_nFieldOutput;
+}
 
-	uint32 GetReadInitialAttributes( void ) const
-	{
-		return 1 << m_nFieldOutput;
-	}
+uint32 C_OP_LerpEndCapVector::GetFilter_Impl( void ) const
+{
+	return FILTER_PARAMETER_REMAPPING_MASK;
+}
 
-	uint32 GetFilter( void ) const
-	{
-		return FILTER_PARAMETER_REMAPPING_MASK;
-	}
+void C_OP_LerpEndCapVector::InitializeContextData_Impl( CParticleCollection *pParticles, void *pContext ) const
+{
+	LerpEndcapContext_t *pCtx=reinterpret_cast<LerpEndcapContext_t *>( pContext );
+	pCtx->m_flEndCapStartTime = -std::numeric_limits<float>::max();
+}
 
-	void InitializeContextData( CParticleCollection *pParticles, void *pContext ) const
-	{
-		LerpEndcapContext_t *pCtx=reinterpret_cast<LerpEndcapContext_t *>( pContext );
-		pCtx->m_flEndCapStartTime = -std::numeric_limits<float>::max();
-	}
+std::size_t C_OP_LerpEndCapVector::GetRequiredContextBytes_Impl( void ) const
+{
+	return sizeof( LerpEndcapContext_t );
+}
 
-	std::size_t GetRequiredContextBytes( void ) const
-	{
-		return sizeof( LerpEndcapContext_t );
-	}
-
-	void Operate( CParticleCollection *pParticles, float flStrength,  void *pContext ) const;
-
-	int		m_nFieldOutput;
-	Vector	m_vecOutput;
-	float	m_flLerpTime;
-};
 
 DEFINE_PARTICLE_OPERATOR( C_OP_LerpEndCapVector, "Lerp EndCap Vector", OPERATOR_GENERIC );
 
@@ -2079,7 +1840,7 @@ DMXELEMENT_UNPACK_FIELD_USERDATA( "output field", "0", int, m_nFieldOutput, "int
 DMXELEMENT_UNPACK_FIELD( "value to lerp to","0 0 0", Vector, m_vecOutput )
 END_PARTICLE_OPERATOR_UNPACK( C_OP_LerpEndCapVector )
 
-void C_OP_LerpEndCapVector::Operate( CParticleCollection *pParticles, float flStrength,  void *pContext ) const
+void C_OP_LerpEndCapVector::Operate_Impl( CParticleCollection *pParticles, float flStrength,  void *pContext ) const
 {
 	LerpEndcapContext_t *pCtx=reinterpret_cast<LerpEndcapContext_t *>( pContext );
 	if ( pParticles->m_bInEndCap)
@@ -2116,37 +1877,26 @@ void C_OP_LerpEndCapVector::Operate( CParticleCollection *pParticles, float flSt
 //-----------------------------------------------------------------------------
 // Lerp Vector Operator
 //-----------------------------------------------------------------------------
-class C_OP_LerpVector : public CParticleOperatorInstance
+uint32 C_OP_LerpVector::GetWrittenAttributes_Impl( void ) const
 {
-	DECLARE_PARTICLE_OPERATOR( C_OP_LerpVector );
+	return 1 << m_nFieldOutput;
+}
 
-	uint32 GetWrittenAttributes( void ) const
-	{
+uint32 C_OP_LerpVector::GetReadAttributes_Impl( void ) const
+{
+	return PARTICLE_ATTRIBUTE_CREATION_TIME_MASK | PARTICLE_ATTRIBUTE_LIFE_DURATION_MASK;
+}
+
+uint32 C_OP_LerpVector::GetReadInitialAttributes_Impl( void ) const
+{
 		return 1 << m_nFieldOutput;
-	}
+}
 
-	uint32 GetReadAttributes( void ) const
-	{
-		return PARTICLE_ATTRIBUTE_CREATION_TIME_MASK | PARTICLE_ATTRIBUTE_LIFE_DURATION_MASK;
-	}
+uint32 C_OP_LerpVector::GetFilter_Impl( void ) const
+{
+	return FILTER_PARAMETER_REMAPPING_MASK;
+}
 
-	uint32 GetReadInitialAttributes( void ) const
-	{
-			return 1 << m_nFieldOutput;
-	}
-
-	uint32 GetFilter( void ) const
-	{
-		return FILTER_PARAMETER_REMAPPING_MASK;
-	}
-
-	void Operate( CParticleCollection *pParticles, float flStrength,  void *pContext ) const;
-
-	int		m_nFieldOutput;
-	Vector	m_vecOutput;
-	float	m_flStartTime;
-	float	m_flEndTime;
-};
 
 DEFINE_PARTICLE_OPERATOR( C_OP_LerpVector, "Lerp Initial Vector", OPERATOR_GENERIC );
 BEGIN_PARTICLE_OPERATOR_UNPACK( C_OP_LerpVector )
@@ -2156,7 +1906,7 @@ DMXELEMENT_UNPACK_FIELD_USERDATA( "output field", "0", int, m_nFieldOutput, "int
 DMXELEMENT_UNPACK_FIELD( "value to lerp to","0 0 0", Vector, m_vecOutput )
 END_PARTICLE_OPERATOR_UNPACK( C_OP_LerpVector )
 
-void C_OP_LerpVector::Operate( CParticleCollection *pParticles, float flStrength,  void *pContext ) const
+void C_OP_LerpVector::Operate_Impl( CParticleCollection *pParticles, float flStrength,  void *pContext ) const
 {
 	// FIXME: SSE-ize
 	for ( int i = 0; i < pParticles->m_nActiveParticles; ++i )
@@ -2181,46 +1931,32 @@ void C_OP_LerpVector::Operate( CParticleCollection *pParticles, float flStrength
 //-----------------------------------------------------------------------------
 // Remap Speed Operator
 //-----------------------------------------------------------------------------
-class C_OP_RemapSpeed : public CParticleOperatorInstance
+uint32 C_OP_RemapSpeed::GetWrittenAttributes_Impl( void ) const
 {
-	DECLARE_PARTICLE_OPERATOR( C_OP_RemapSpeed );
+	return 1 << m_nFieldOutput;
+}
 
-	uint32 GetWrittenAttributes( void ) const
-	{
-		return 1 << m_nFieldOutput;
-	}
+uint32 C_OP_RemapSpeed::GetReadAttributes_Impl( void ) const
+{
+	return PARTICLE_ATTRIBUTE_XYZ_MASK | PARTICLE_ATTRIBUTE_PREV_XYZ_MASK;
+}
 
-	uint32 GetReadAttributes( void ) const
-	{
-		return PARTICLE_ATTRIBUTE_XYZ_MASK | PARTICLE_ATTRIBUTE_PREV_XYZ_MASK;
-	}
+uint32 C_OP_RemapSpeed::GetReadInitialAttributes_Impl( void ) const
+{
+	return 1 << m_nFieldOutput;
+}
 
-	uint32 GetReadInitialAttributes( void ) const
-	{
-		return 1 << m_nFieldOutput;
-	}
+uint32 C_OP_RemapSpeed::GetFilter_Impl( void ) const
+{
+	return FILTER_PARAMETER_REMAPPING_MASK;
+}
 
-	uint32 GetFilter( void ) const
-	{
-		return FILTER_PARAMETER_REMAPPING_MASK;
-	}
+void C_OP_RemapSpeed::InitParams_Impl(CParticleSystemDefinition *pDef )
+{
+	m_flInputMin = std::max<std::common_type_t<double, float>>(MIN_PARTICLE_SPEED, m_flInputMin);
+	m_flInputMax = std::max<std::common_type_t<double, float>>(MIN_PARTICLE_SPEED, m_flInputMax);
+}
 
-	void InitParams(CParticleSystemDefinition *pDef )
-	{
-		m_flInputMin = std::max<std::common_type_t<double, float>>(MIN_PARTICLE_SPEED, m_flInputMin);
-		m_flInputMax = std::max<std::common_type_t<double, float>>(MIN_PARTICLE_SPEED, m_flInputMax);
-	}
-
-	void Operate( CParticleCollection *pParticles, float flStrength,  void *pContext ) const;
-
-	int		m_nFieldOutput;
-	float	m_flInputMin;
-	float	m_flInputMax;
-	float	m_flOutputMin;
-	float	m_flOutputMax;
-	bool	m_bScaleInitialRange;
-	bool	m_bScaleCurrent;
-};
 
 DEFINE_PARTICLE_OPERATOR( C_OP_RemapSpeed, "Remap Speed to Scalar", OPERATOR_GENERIC );
 BEGIN_PARTICLE_OPERATOR_UNPACK( C_OP_RemapSpeed )
@@ -2233,7 +1969,7 @@ DMXELEMENT_UNPACK_FIELD( "output is scalar of initial random range","0", bool, m
 DMXELEMENT_UNPACK_FIELD( "output is scalar of current value","0", bool, m_bScaleCurrent )
 END_PARTICLE_OPERATOR_UNPACK( C_OP_RemapSpeed );
 
-void C_OP_RemapSpeed::Operate( CParticleCollection *pParticles, float flStrength,  void *pContext ) const
+void C_OP_RemapSpeed::Operate_Impl( CParticleCollection *pParticles, float flStrength,  void *pContext ) const
 {
 	// clamp the result to 0 and 1 if it's alpha
 	fltx4 flMin = ReplicateX4( m_flOutputMin );
@@ -2280,51 +2016,38 @@ void C_OP_RemapSpeed::Operate( CParticleCollection *pParticles, float flStrength
 //-----------------------------------------------------------------------------
 // Remap Speed to CP Operator  
 //-----------------------------------------------------------------------------
-class C_OP_RemapSpeedtoCP : public CParticleOperatorInstance
+uint32 C_OP_RemapSpeedtoCP::GetWrittenAttributes_Impl( void ) const
 {
-	DECLARE_PARTICLE_OPERATOR( C_OP_RemapSpeedtoCP );
+	return 0;
+}
 
-	uint32 GetWrittenAttributes( void ) const
-	{
-		return 0;
-	}
+uint32 C_OP_RemapSpeedtoCP::GetReadAttributes_Impl( void ) const
+{
+	return 0;
+}
 
-	uint32 GetReadAttributes( void ) const
-	{
-		return 0;
-	}
+uint32 C_OP_RemapSpeedtoCP::GetFilter_Impl( void ) const
+{
+	return FILTER_CONTROL_POINTS_MASK;
+}
 
-	uint32 GetFilter( void ) const
-	{
-		return FILTER_CONTROL_POINTS_MASK;
-	}
+uint64 C_OP_RemapSpeedtoCP::GetReadControlPointMask_Impl() const
+{
+	return ( 1ULL << m_nInControlPointNumber ) | ( 1ULL << m_nOutControlPointNumber );
+}
 
-	uint64 GetReadControlPointMask() const
-	{
-		return ( 1ULL << m_nInControlPointNumber ) | ( 1ULL << m_nOutControlPointNumber );
-	}
+bool C_OP_RemapSpeedtoCP::ShouldRunBeforeEmitters_Impl( void ) const
+{
+	return true;
+}
 
-	bool ShouldRunBeforeEmitters( void ) const
-	{
-		return true;
-	}
-	void InitParams(CParticleSystemDefinition *pDef )
-	{
-		// Safety for bogus input->output feedback loop
-		if ( m_nInControlPointNumber == m_nOutControlPointNumber )
-			m_nOutControlPointNumber = -1;
-	}
+void C_OP_RemapSpeedtoCP::InitParams_Impl(CParticleSystemDefinition *pDef )
+{
+	// Safety for bogus input->output feedback loop
+	if ( m_nInControlPointNumber == m_nOutControlPointNumber )
+		m_nOutControlPointNumber = -1;
+}
 
-	void Operate( CParticleCollection *pParticles, float flStrength,  void *pContext ) const;
-
-	int		m_nInControlPointNumber;
-	int		m_nOutControlPointNumber;
-	int		m_nField;
-	float	m_flInputMin;
-	float	m_flInputMax;
-	float	m_flOutputMin;
-	float	m_flOutputMax;
-};
 
 DEFINE_PARTICLE_OPERATOR( C_OP_RemapSpeedtoCP, "Remap CP Speed to CP", OPERATOR_GENERIC );
 BEGIN_PARTICLE_OPERATOR_UNPACK( C_OP_RemapSpeedtoCP )
@@ -2337,7 +2060,7 @@ DMXELEMENT_UNPACK_FIELD( "output minimum","0", float, m_flOutputMin )
 DMXELEMENT_UNPACK_FIELD( "output maximum","1", float, m_flOutputMax )
 END_PARTICLE_OPERATOR_UNPACK( C_OP_RemapSpeedtoCP );
 
-void C_OP_RemapSpeedtoCP::Operate( CParticleCollection *pParticles, float flStrength,  void *pContext ) const
+void C_OP_RemapSpeedtoCP::Operate_Impl( CParticleCollection *pParticles, float flStrength,  void *pContext ) const
 {
 	if ( m_nOutControlPointNumber >= 0 )
 	{
@@ -2358,50 +2081,38 @@ void C_OP_RemapSpeedtoCP::Operate( CParticleCollection *pParticles, float flStre
 //-----------------------------------------------------------------------------
 // Remap Speed to CP Operator  
 //-----------------------------------------------------------------------------
-class C_OP_RemapModelVolumetoCP : public CParticleOperatorInstance
+uint32 C_OP_RemapModelVolumetoCP::GetWrittenAttributes_Impl( void ) const
 {
-	DECLARE_PARTICLE_OPERATOR( C_OP_RemapModelVolumetoCP );
+	return 0;
+}
 
-	uint32 GetWrittenAttributes( void ) const
-	{
-		return 0;
-	}
+uint32 C_OP_RemapModelVolumetoCP::GetReadAttributes_Impl( void ) const
+{
+	return 0;
+}
 
-	uint32 GetReadAttributes( void ) const
-	{
-		return 0;
-	}
+uint32 C_OP_RemapModelVolumetoCP::GetFilter_Impl( void ) const
+{
+	return FILTER_CONTROL_POINTS_MASK;
+}
 
-	uint32 GetFilter( void ) const
-	{
-		return FILTER_CONTROL_POINTS_MASK;
-	}
+uint64 C_OP_RemapModelVolumetoCP::GetReadControlPointMask_Impl() const
+{
+	return ( 1ULL << m_nInControlPointNumber ) | ( 1ULL << m_nOutControlPointNumber );
+}
 
-	uint64 GetReadControlPointMask() const
-	{
-		return ( 1ULL << m_nInControlPointNumber ) | ( 1ULL << m_nOutControlPointNumber );
-	}
+bool C_OP_RemapModelVolumetoCP::ShouldRunBeforeEmitters_Impl( void ) const
+{
+	return true;
+}
 
-	bool ShouldRunBeforeEmitters( void ) const
-	{
-		return true;
-	}
-	void InitParams(CParticleSystemDefinition *pDef )
-	{
-		// Safety for bogus input->output feedback loop
-		if ( m_nInControlPointNumber == m_nOutControlPointNumber )
-			m_nOutControlPointNumber = -1;
-	}
+void C_OP_RemapModelVolumetoCP::InitParams_Impl(CParticleSystemDefinition *pDef )
+{
+	// Safety for bogus input->output feedback loop
+	if ( m_nInControlPointNumber == m_nOutControlPointNumber )
+		m_nOutControlPointNumber = -1;
+}
 
-	void Operate( CParticleCollection *pParticles, float flStrength,  void *pContext ) const;
-
-	int		m_nInControlPointNumber;
-	int		m_nOutControlPointNumber;
-	float	m_flInputMin;
-	float	m_flInputMax;
-	float	m_flOutputMin;
-	float	m_flOutputMax;
-};
 
 DEFINE_PARTICLE_OPERATOR( C_OP_RemapModelVolumetoCP, "Remap Model Volume to CP", OPERATOR_GENERIC );
 BEGIN_PARTICLE_OPERATOR_UNPACK( C_OP_RemapModelVolumetoCP )
@@ -2413,7 +2124,7 @@ DMXELEMENT_UNPACK_FIELD( "output minimum","0", float, m_flOutputMin )
 DMXELEMENT_UNPACK_FIELD( "output maximum","1", float, m_flOutputMax )
 END_PARTICLE_OPERATOR_UNPACK( C_OP_RemapModelVolumetoCP );
 
-void C_OP_RemapModelVolumetoCP::Operate( CParticleCollection *pParticles, float flStrength,  void *pContext ) const
+void C_OP_RemapModelVolumetoCP::Operate_Impl( CParticleCollection *pParticles, float flStrength,  void *pContext ) const
 {
 	if ( m_nOutControlPointNumber >= 0 )
 	{
@@ -2431,43 +2142,31 @@ void C_OP_RemapModelVolumetoCP::Operate( CParticleCollection *pParticles, float 
 //-----------------------------------------------------------------------------
 // Remap Speed to CP Operator  
 //-----------------------------------------------------------------------------
-class C_OP_RemapBoundingVolumetoCP : public CParticleOperatorInstance
+uint32 C_OP_RemapBoundingVolumetoCP::GetWrittenAttributes_Impl( void ) const
 {
-	DECLARE_PARTICLE_OPERATOR( C_OP_RemapBoundingVolumetoCP );
+	return 0;
+}
 
-	uint32 GetWrittenAttributes( void ) const
-	{
-		return 0;
-	}
+uint32 C_OP_RemapBoundingVolumetoCP::GetReadAttributes_Impl( void ) const
+{
+	return 0;
+}
 
-	uint32 GetReadAttributes( void ) const
-	{
-		return 0;
-	}
+uint32 C_OP_RemapBoundingVolumetoCP::GetFilter_Impl( void ) const
+{
+	return FILTER_CONTROL_POINTS_MASK;
+}
 
-	uint32 GetFilter( void ) const
-	{
-		return FILTER_CONTROL_POINTS_MASK;
-	}
+uint64 C_OP_RemapBoundingVolumetoCP::GetReadControlPointMask_Impl() const
+{
+	return 1ULL << m_nOutControlPointNumber;
+}
 
-	uint64 GetReadControlPointMask() const
-	{
-		return 1ULL << m_nOutControlPointNumber;
-	}
+bool C_OP_RemapBoundingVolumetoCP::ShouldRunBeforeEmitters_Impl( void ) const
+{
+	return true;
+}
 
-	bool ShouldRunBeforeEmitters( void ) const
-	{
-		return true;
-	}
-
-	void Operate( CParticleCollection *pParticles, float flStrength,  void *pContext ) const;
-
-	int		m_nOutControlPointNumber;
-	float	m_flInputMin;
-	float	m_flInputMax;
-	float	m_flOutputMin;
-	float	m_flOutputMax;
-};
 
 DEFINE_PARTICLE_OPERATOR( C_OP_RemapBoundingVolumetoCP, "Remap Particle BBox Volume to CP", OPERATOR_GENERIC );
 BEGIN_PARTICLE_OPERATOR_UNPACK( C_OP_RemapBoundingVolumetoCP )
@@ -2478,7 +2177,7 @@ DMXELEMENT_UNPACK_FIELD( "output minimum","0", float, m_flOutputMin )
 DMXELEMENT_UNPACK_FIELD( "output maximum","1", float, m_flOutputMax )
 END_PARTICLE_OPERATOR_UNPACK( C_OP_RemapBoundingVolumetoCP );
 
-void C_OP_RemapBoundingVolumetoCP::Operate( CParticleCollection *pParticles, float flStrength,  void *pContext ) const
+void C_OP_RemapBoundingVolumetoCP::Operate_Impl( CParticleCollection *pParticles, float flStrength,  void *pContext ) const
 {
 	if ( m_nOutControlPointNumber >= 0 )
 	{
@@ -2497,44 +2196,31 @@ void C_OP_RemapBoundingVolumetoCP::Operate( CParticleCollection *pParticles, flo
 //-----------------------------------------------------------------------------
 // Remap Field Average to CP Operator  
 //-----------------------------------------------------------------------------
-class C_OP_RemapAverageScalarValuetoCP : public CParticleOperatorInstance
+uint32 C_OP_RemapAverageScalarValuetoCP::GetWrittenAttributes_Impl( void ) const
 {
-	DECLARE_PARTICLE_OPERATOR( C_OP_RemapAverageScalarValuetoCP );
+	return 0;
+}
 
-	uint32 GetWrittenAttributes( void ) const
-	{
-		return 0;
-	}
+uint32 C_OP_RemapAverageScalarValuetoCP::GetReadAttributes_Impl( void ) const
+{
+	return 1 << m_nField;
+}
 
-	uint32 GetReadAttributes( void ) const
-	{
-		return 1 << m_nField;
-	}
+uint32 C_OP_RemapAverageScalarValuetoCP::GetFilter_Impl( void ) const
+{
+	return FILTER_CONTROL_POINTS_MASK;
+}
 
-	uint32 GetFilter( void ) const
-	{
-		return FILTER_CONTROL_POINTS_MASK;
-	}
+uint64 C_OP_RemapAverageScalarValuetoCP::GetReadControlPointMask_Impl() const
+{
+	return 1ULL << m_nOutControlPointNumber;
+}
 
-	uint64 GetReadControlPointMask() const
-	{
-		return 1ULL << m_nOutControlPointNumber;
-	}
+bool C_OP_RemapAverageScalarValuetoCP::ShouldRunBeforeEmitters_Impl( void ) const
+{
+	return true;
+}
 
-	bool ShouldRunBeforeEmitters( void ) const
-	{
-		return true;
-	}
-
-	void Operate( CParticleCollection *pParticles, float flStrength,  void *pContext ) const;
-
-	int		m_nOutControlPointNumber;
-	int		m_nField;
-	float	m_flInputMin;
-	float	m_flInputMax;
-	float	m_flOutputMin;
-	float	m_flOutputMax;
-};
 
 DEFINE_PARTICLE_OPERATOR( C_OP_RemapAverageScalarValuetoCP, "Remap Average Scalar Value to CP", OPERATOR_GENERIC );
 BEGIN_PARTICLE_OPERATOR_UNPACK( C_OP_RemapAverageScalarValuetoCP )
@@ -2546,7 +2232,7 @@ DMXELEMENT_UNPACK_FIELD( "output minimum","0", float, m_flOutputMin )
 DMXELEMENT_UNPACK_FIELD( "output maximum","1", float, m_flOutputMax )
 END_PARTICLE_OPERATOR_UNPACK( C_OP_RemapAverageScalarValuetoCP );
 
-void C_OP_RemapAverageScalarValuetoCP::Operate( CParticleCollection *pParticles, float flStrength,  void *pContext ) const
+void C_OP_RemapAverageScalarValuetoCP::Operate_Impl( CParticleCollection *pParticles, float flStrength,  void *pContext ) const
 {
 	float flAvgValue = 0.0f;
 
@@ -2565,62 +2251,43 @@ void C_OP_RemapAverageScalarValuetoCP::Operate( CParticleCollection *pParticles,
 //-----------------------------------------------------------------------------
 // Ramp Scalar Linear - changes a scalar value at a set rate
 //-----------------------------------------------------------------------------
-class C_OP_RampScalarLinear : public CParticleOperatorInstance
+uint32 C_OP_RampScalarLinear::GetWrittenAttributes_Impl( void ) const
 {
-	DECLARE_PARTICLE_OPERATOR( C_OP_RampScalarLinear );
+	return 1 << m_nField;
+}
 
-	uint32 GetWrittenAttributes( void ) const
+uint32 C_OP_RampScalarLinear::GetReadAttributes_Impl( void ) const
+{
+	return PARTICLE_ATTRIBUTE_CREATION_TIME_MASK | PARTICLE_ATTRIBUTE_LIFE_DURATION_MASK
+		| PARTICLE_ATTRIBUTE_PARTICLE_ID_MASK;
+}
+
+uint32 C_OP_RampScalarLinear::GetFilter_Impl( void ) const
+{
+	return FILTER_PARAMETER_REMAPPING_MASK;
+}
+
+void C_OP_RampScalarLinear::InitParams_Impl(CParticleSystemDefinition *pDef )
+{
+	m_bUsesStartEnd = !( m_flStartTime_min == 0 && m_flStartTime_max == 0 && m_flEndTime_min == 1 && m_flEndTime_max == 1 && m_bProportionalOp );
+	// Set values to clamp against at init rather than branching inside the per-particle loop
+	if ( ATTRIBUTES_WHICH_ARE_0_TO_1 & ( 1 << m_nField ) )
 	{
-		return 1 << m_nField;
+		m_fl4MinCmp = Four_Zeros;
+		m_fl4MaxCmp = Four_Ones;
 	}
-
-	uint32 GetReadAttributes( void ) const
+	else if ( ATTRIBUTES_WHICH_ARE_SIZE & ( 1 << m_nField ) )
 	{
-		return PARTICLE_ATTRIBUTE_CREATION_TIME_MASK | PARTICLE_ATTRIBUTE_LIFE_DURATION_MASK
-			| PARTICLE_ATTRIBUTE_PARTICLE_ID_MASK;
+		m_fl4MinCmp = Four_Zeros;
+		m_fl4MaxCmp = Four_FLT_MAX;
 	}
-
-	uint32 GetFilter( void ) const
+	else
 	{
-		return FILTER_PARAMETER_REMAPPING_MASK;
+		m_fl4MinCmp = Four_Negative_FLT_MAX;
+		m_fl4MaxCmp = Four_FLT_MAX;
 	}
+}
 
-	void InitParams(CParticleSystemDefinition *pDef )
-	{
-		m_bUsesStartEnd = !( m_flStartTime_min == 0 && m_flStartTime_max == 0 && m_flEndTime_min == 1 && m_flEndTime_max == 1 && m_bProportionalOp );
-		// Set values to clamp against at init rather than branching inside the per-particle loop
-		if ( ATTRIBUTES_WHICH_ARE_0_TO_1 & ( 1 << m_nField ) )
-		{
-			m_fl4MinCmp = Four_Zeros;
-			m_fl4MaxCmp = Four_Ones;
-		}
-		else if ( ATTRIBUTES_WHICH_ARE_SIZE & ( 1 << m_nField ) )
-		{
-			m_fl4MinCmp = Four_Zeros;
-			m_fl4MaxCmp = Four_FLT_MAX;
-		}
-		else
-		{
-			m_fl4MinCmp = Four_Negative_FLT_MAX;
-			m_fl4MaxCmp = Four_FLT_MAX;
-		}
-	}
-
-
-	void Operate( CParticleCollection *pParticles, float flStrength,  void *pContext ) const;
-
-	float	m_RateMin;
-	float	m_RateMax;
-	float	m_flStartTime_min;
-	float	m_flStartTime_max;
-	float	m_flEndTime_min;
-	float	m_flEndTime_max;
-	fltx4	m_fl4MinCmp;
-	fltx4	m_fl4MaxCmp;
-	int		m_nField;
-	bool    m_bProportionalOp;
-	bool	m_bUsesStartEnd;
-};
 
 DEFINE_PARTICLE_OPERATOR( C_OP_RampScalarLinear, "Ramp Scalar Linear Random", OPERATOR_GENERIC );
 
@@ -2635,7 +2302,7 @@ DMXELEMENT_UNPACK_FIELD( "end time max", "1", float, m_flEndTime_max )
 DMXELEMENT_UNPACK_FIELD( "start/end proportional", "1", bool, m_bProportionalOp )
 END_PARTICLE_OPERATOR_UNPACK( C_OP_RampScalarLinear )
 
-void C_OP_RampScalarLinear::Operate( CParticleCollection *pParticles, float flStrength,  void *pContext ) const
+void C_OP_RampScalarLinear::Operate_Impl( CParticleCollection *pParticles, float flStrength,  void *pContext ) const
 {
 	CM128AttributeIterator pCreationTime( PARTICLE_ATTRIBUTE_CREATION_TIME, pParticles );
 	CM128AttributeIterator pLifeDuration( PARTICLE_ATTRIBUTE_LIFE_DURATION, pParticles );
@@ -2704,61 +2371,42 @@ void C_OP_RampScalarLinear::Operate( CParticleCollection *pParticles, float flSt
 //-----------------------------------------------------------------------------
 // Ramp Scalar Spline - ease in/out a scalar value over a curve with definable bias
 //-----------------------------------------------------------------------------
-class C_OP_RampScalarSpline : public CParticleOperatorInstance
+uint32 C_OP_RampScalarSpline::GetWrittenAttributes_Impl( void ) const
 {
-	DECLARE_PARTICLE_OPERATOR( C_OP_RampScalarSpline );
+	return 1 << m_nField;
+}
 
-	uint32 GetWrittenAttributes( void ) const
+uint32 C_OP_RampScalarSpline::GetReadAttributes_Impl( void ) const
+{
+	return PARTICLE_ATTRIBUTE_CREATION_TIME_MASK | PARTICLE_ATTRIBUTE_LIFE_DURATION_MASK
+		| PARTICLE_ATTRIBUTE_PARTICLE_ID_MASK;
+}
+
+uint32 C_OP_RampScalarSpline::GetFilter_Impl( void ) const
+{
+	return FILTER_PARAMETER_REMAPPING_MASK;
+}
+
+void C_OP_RampScalarSpline::InitParams_Impl(CParticleSystemDefinition *pDef )
+{
+	// Set values to clamp against at init rather than branching inside the per-particle loop
+	if ( ATTRIBUTES_WHICH_ARE_0_TO_1 & ( 1 << m_nField ) )
 	{
-		return 1 << m_nField;
+		m_fl4MinCmp = Four_Zeros;
+		m_fl4MaxCmp = Four_Ones;
 	}
-
-	uint32 GetReadAttributes( void ) const
+	else if ( ATTRIBUTES_WHICH_ARE_SIZE & ( 1 << m_nField ) )
 	{
-		return PARTICLE_ATTRIBUTE_CREATION_TIME_MASK | PARTICLE_ATTRIBUTE_LIFE_DURATION_MASK
-			| PARTICLE_ATTRIBUTE_PARTICLE_ID_MASK;
+		m_fl4MinCmp = Four_Zeros;
+		m_fl4MaxCmp = Four_FLT_MAX;
 	}
-
-	uint32 GetFilter( void ) const
+	else
 	{
-		return FILTER_PARAMETER_REMAPPING_MASK;
+		m_fl4MinCmp = Four_Negative_FLT_MAX;
+		m_fl4MaxCmp = Four_FLT_MAX;
 	}
+}
 
-	void InitParams(CParticleSystemDefinition *pDef )
-	{
-		// Set values to clamp against at init rather than branching inside the per-particle loop
-		if ( ATTRIBUTES_WHICH_ARE_0_TO_1 & ( 1 << m_nField ) )
-		{
-			m_fl4MinCmp = Four_Zeros;
-			m_fl4MaxCmp = Four_Ones;
-		}
-		else if ( ATTRIBUTES_WHICH_ARE_SIZE & ( 1 << m_nField ) )
-		{
-			m_fl4MinCmp = Four_Zeros;
-			m_fl4MaxCmp = Four_FLT_MAX;
-		}
-		else
-		{
-			m_fl4MinCmp = Four_Negative_FLT_MAX;
-			m_fl4MaxCmp = Four_FLT_MAX;
-		}
-	}
-
-	void Operate( CParticleCollection *pParticles, float flStrength,  void *pContext ) const;
-
-	float	m_RateMin;
-	float	m_RateMax;
-	float	m_flStartTime_min;
-	float	m_flStartTime_max;
-	float	m_flEndTime_min;
-	float	m_flEndTime_max;
-	float	m_flBias;
-	fltx4	m_fl4MinCmp;
-	fltx4	m_fl4MaxCmp;
-	int		m_nField;
-	bool    m_bProportionalOp;
-	bool	m_bEaseOut;
-};
 
 DEFINE_PARTICLE_OPERATOR( C_OP_RampScalarSpline, "Ramp Scalar Spline Random", OPERATOR_GENERIC );
 
@@ -2775,7 +2423,7 @@ DMXELEMENT_UNPACK_FIELD( "ease out", "0", bool, m_bEaseOut )
 DMXELEMENT_UNPACK_FIELD( "bias", ".5", float, m_flBias )
 END_PARTICLE_OPERATOR_UNPACK( C_OP_RampScalarSpline )
 
-void C_OP_RampScalarSpline::Operate( CParticleCollection *pParticles, float flStrength,  void *pContext ) const
+void C_OP_RampScalarSpline::Operate_Impl( CParticleCollection *pParticles, float flStrength,  void *pContext ) const
 {
 	CM128AttributeIterator pCreationTime( PARTICLE_ATTRIBUTE_CREATION_TIME, pParticles );
 	CM128AttributeIterator pLifeDuration( PARTICLE_ATTRIBUTE_LIFE_DURATION, pParticles );
@@ -2862,54 +2510,41 @@ void C_OP_RampScalarSpline::Operate( CParticleCollection *pParticles, float flSt
 //-----------------------------------------------------------------------------
 // Ramp Scalar Linear Simple - linear ramp of scalar value - fast version
 //-----------------------------------------------------------------------------
-class C_OP_RampScalarLinearSimple : public CParticleOperatorInstance
+uint32 C_OP_RampScalarLinearSimple::GetWrittenAttributes_Impl( void ) const
 {
-	DECLARE_PARTICLE_OPERATOR( C_OP_RampScalarLinearSimple );
+	return 1 << m_nField;
+}
 
-	uint32 GetWrittenAttributes( void ) const
+uint32 C_OP_RampScalarLinearSimple::GetReadAttributes_Impl( void ) const
+{
+	return PARTICLE_ATTRIBUTE_CREATION_TIME_MASK | PARTICLE_ATTRIBUTE_LIFE_DURATION_MASK;
+}
+
+uint32 C_OP_RampScalarLinearSimple::GetFilter_Impl( void ) const
+{
+	return FILTER_PARAMETER_REMAPPING_MASK;
+}
+
+void C_OP_RampScalarLinearSimple::InitParams_Impl(CParticleSystemDefinition *pDef )
+{
+	// Set values to clamp against at init rather than branching inside the per-particle loop
+	if ( ATTRIBUTES_WHICH_ARE_0_TO_1 & ( 1 << m_nField ) )
 	{
-		return 1 << m_nField;
+		m_fl4MinCmp = Four_Zeros;
+		m_fl4MaxCmp = Four_Ones;
 	}
-
-	uint32 GetReadAttributes( void ) const
+	else if ( ATTRIBUTES_WHICH_ARE_SIZE & ( 1 << m_nField ) )
 	{
-		return PARTICLE_ATTRIBUTE_CREATION_TIME_MASK | PARTICLE_ATTRIBUTE_LIFE_DURATION_MASK;
+		m_fl4MinCmp = Four_Zeros;
+		m_fl4MaxCmp = Four_FLT_MAX;
 	}
-
-	uint32 GetFilter( void ) const
+	else
 	{
-		return FILTER_PARAMETER_REMAPPING_MASK;
+		m_fl4MinCmp = Four_Negative_FLT_MAX;
+		m_fl4MaxCmp = Four_FLT_MAX;
 	}
+}
 
-	void InitParams(CParticleSystemDefinition *pDef )
-	{
-		// Set values to clamp against at init rather than branching inside the per-particle loop
-		if ( ATTRIBUTES_WHICH_ARE_0_TO_1 & ( 1 << m_nField ) )
-		{
-			m_fl4MinCmp = Four_Zeros;
-			m_fl4MaxCmp = Four_Ones;
-		}
-		else if ( ATTRIBUTES_WHICH_ARE_SIZE & ( 1 << m_nField ) )
-		{
-			m_fl4MinCmp = Four_Zeros;
-			m_fl4MaxCmp = Four_FLT_MAX;
-		}
-		else
-		{
-			m_fl4MinCmp = Four_Negative_FLT_MAX;
-			m_fl4MaxCmp = Four_FLT_MAX;
-		}
-	}
-
-	void Operate( CParticleCollection *pParticles, float flStrength,  void *pContext ) const;
-
-	float	m_Rate;
-	float	m_flStartTime;
-	float	m_flEndTime;
-	fltx4	m_fl4MinCmp;
-	fltx4	m_fl4MaxCmp;
-	int		m_nField;
-};
 
 DEFINE_PARTICLE_OPERATOR( C_OP_RampScalarLinearSimple, "Ramp Scalar Linear Simple", OPERATOR_GENERIC );
 
@@ -2920,7 +2555,7 @@ DMXELEMENT_UNPACK_FIELD( "start time", "0", float, m_flStartTime )
 DMXELEMENT_UNPACK_FIELD( "end time", "1", float, m_flEndTime )
 END_PARTICLE_OPERATOR_UNPACK( C_OP_RampScalarLinearSimple )
 
-void C_OP_RampScalarLinearSimple::Operate( CParticleCollection *pParticles, float flStrength,  void *pContext ) const
+void C_OP_RampScalarLinearSimple::Operate_Impl( CParticleCollection *pParticles, float flStrength,  void *pContext ) const
 {
 	CM128AttributeIterator pCreationTime( PARTICLE_ATTRIBUTE_CREATION_TIME, pParticles );
 	CM128AttributeIterator pLifeDuration( PARTICLE_ATTRIBUTE_LIFE_DURATION, pParticles );
@@ -2963,55 +2598,41 @@ void C_OP_RampScalarLinearSimple::Operate( CParticleCollection *pParticles, floa
 //-----------------------------------------------------------------------------
 // Ramp Scalar Spline Simple - ease in/out a scalar value - fast version
 //-----------------------------------------------------------------------------
-class C_OP_RampScalarSplineSimple : public CParticleOperatorInstance
+uint32 C_OP_RampScalarSplineSimple::GetWrittenAttributes_Impl( void ) const
 {
-	DECLARE_PARTICLE_OPERATOR( C_OP_RampScalarSplineSimple );
+	return 1 << m_nField;
+}
 
-	uint32 GetWrittenAttributes( void ) const
+uint32 C_OP_RampScalarSplineSimple::GetReadAttributes_Impl( void ) const
+{
+	return PARTICLE_ATTRIBUTE_CREATION_TIME_MASK | PARTICLE_ATTRIBUTE_LIFE_DURATION_MASK;
+}
+
+uint32 C_OP_RampScalarSplineSimple::GetFilter_Impl( void ) const
+{
+	return FILTER_PARAMETER_REMAPPING_MASK;
+}
+
+void C_OP_RampScalarSplineSimple::InitParams_Impl(CParticleSystemDefinition *pDef )
+{
+	// Set values to clamp against at init rather than branching inside the per-particle loop
+	if ( ATTRIBUTES_WHICH_ARE_0_TO_1 & ( 1 << m_nField ) )
 	{
-		return 1 << m_nField;
+		m_fl4MinCmp = Four_Zeros;
+		m_fl4MaxCmp = Four_Ones;
 	}
-
-	uint32 GetReadAttributes( void ) const
+	else if ( ATTRIBUTES_WHICH_ARE_SIZE & ( 1 << m_nField ) )
 	{
-		return PARTICLE_ATTRIBUTE_CREATION_TIME_MASK | PARTICLE_ATTRIBUTE_LIFE_DURATION_MASK;
+		m_fl4MinCmp = Four_Zeros;
+		m_fl4MaxCmp = Four_FLT_MAX;
 	}
-
-	uint32 GetFilter( void ) const
+	else
 	{
-		return FILTER_PARAMETER_REMAPPING_MASK;
+		m_fl4MinCmp = Four_Negative_FLT_MAX;
+		m_fl4MaxCmp = Four_FLT_MAX;
 	}
+}
 
-	void InitParams(CParticleSystemDefinition *pDef )
-	{
-		// Set values to clamp against at init rather than branching inside the per-particle loop
-		if ( ATTRIBUTES_WHICH_ARE_0_TO_1 & ( 1 << m_nField ) )
-		{
-			m_fl4MinCmp = Four_Zeros;
-			m_fl4MaxCmp = Four_Ones;
-		}
-		else if ( ATTRIBUTES_WHICH_ARE_SIZE & ( 1 << m_nField ) )
-		{
-			m_fl4MinCmp = Four_Zeros;
-			m_fl4MaxCmp = Four_FLT_MAX;
-		}
-		else
-		{
-			m_fl4MinCmp = Four_Negative_FLT_MAX;
-			m_fl4MaxCmp = Four_FLT_MAX;
-		}
-	}
-
-	void Operate( CParticleCollection *pParticles, float flStrength,  void *pContext ) const;
-
-	float	m_Rate;
-	float	m_flStartTime;
-	float	m_flEndTime;
-	fltx4	m_fl4MinCmp;
-	fltx4	m_fl4MaxCmp;
-	int		m_nField;
-	bool	m_bEaseOut;
-};
 
 DEFINE_PARTICLE_OPERATOR( C_OP_RampScalarSplineSimple, "Ramp Scalar Spline Simple", OPERATOR_GENERIC );
 
@@ -3023,7 +2644,7 @@ DMXELEMENT_UNPACK_FIELD( "end time", "1", float, m_flEndTime )
 DMXELEMENT_UNPACK_FIELD( "ease out", "0", bool, m_bEaseOut )
 END_PARTICLE_OPERATOR_UNPACK( C_OP_RampScalarSplineSimple )
 
-void C_OP_RampScalarSplineSimple::Operate( CParticleCollection *pParticles, float flStrength,  void *pContext ) const
+void C_OP_RampScalarSplineSimple::Operate_Impl( CParticleCollection *pParticles, float flStrength,  void *pContext ) const
 {
 	CM128AttributeIterator pCreationTime( PARTICLE_ATTRIBUTE_CREATION_TIME, pParticles );
 	CM128AttributeIterator pLifeDuration( PARTICLE_ATTRIBUTE_LIFE_DURATION, pParticles );
@@ -3081,33 +2702,21 @@ void C_OP_RampScalarSplineSimple::Operate( CParticleCollection *pParticles, floa
 //-----------------------------------------------------------------------------
 // noise Operator
 //-----------------------------------------------------------------------------
-class C_OP_Noise : public CParticleOperatorInstance
+uint32 C_OP_Noise::GetWrittenAttributes_Impl( void ) const
 {
-	DECLARE_PARTICLE_OPERATOR( C_OP_Noise );
+	return 1 << m_nFieldOutput;
+}
 
-	uint32 GetWrittenAttributes( void ) const
-	{
-		return 1 << m_nFieldOutput;
-	}
+uint32 C_OP_Noise::GetReadAttributes_Impl( void ) const
+{
+	return PARTICLE_ATTRIBUTE_XYZ_MASK;
+}
 
-	uint32 GetReadAttributes( void ) const
-	{
-		return PARTICLE_ATTRIBUTE_XYZ_MASK;
-	}
+uint32 C_OP_Noise::GetFilter_Impl( void ) const
+{
+	return FILTER_PARAMETER_REMAPPING_MASK;
+}
 
-	uint32 GetFilter( void ) const
-	{
-		return FILTER_PARAMETER_REMAPPING_MASK;
-	}
-
-	void Operate( CParticleCollection *pParticles, float flStrength,  void *pContext ) const;
-
-	int m_nFieldOutput;
-	float	m_flOutputMin;
-	float	m_flOutputMax;
-	fltx4 m_fl4NoiseScale;
-	bool m_bAdditive;
-};
 
 DEFINE_PARTICLE_OPERATOR( C_OP_Noise, "Noise Scalar", OPERATOR_GENERIC );
 
@@ -3119,7 +2728,7 @@ BEGIN_PARTICLE_OPERATOR_UNPACK( C_OP_Noise )
 	DMXELEMENT_UNPACK_FIELD( "additive","0", bool, m_bAdditive )
 END_PARTICLE_OPERATOR_UNPACK( C_OP_Noise );
 
-void C_OP_Noise::Operate( CParticleCollection *pParticles, float flStrength, void *pContext ) const
+void C_OP_Noise::Operate_Impl( CParticleCollection *pParticles, float flStrength, void *pContext ) const
 {
 	CM128AttributeWriteIterator pAttr( m_nFieldOutput, pParticles );
 		
@@ -3169,33 +2778,21 @@ void C_OP_Noise::Operate( CParticleCollection *pParticles, float flStrength, voi
 //-----------------------------------------------------------------------------
 // vector noise Operator
 //-----------------------------------------------------------------------------
-class C_OP_VectorNoise : public CParticleOperatorInstance
+uint32 C_OP_VectorNoise::GetWrittenAttributes_Impl( void ) const
 {
-	DECLARE_PARTICLE_OPERATOR( C_OP_VectorNoise );
+	return 1 << m_nFieldOutput;
+}
 
-	uint32 GetWrittenAttributes( void ) const
-	{
-		return 1 << m_nFieldOutput;
-	}
+uint32 C_OP_VectorNoise::GetReadAttributes_Impl( void ) const
+{
+	return PARTICLE_ATTRIBUTE_XYZ_MASK;
+}
 
-	uint32 GetReadAttributes( void ) const
-	{
-		return PARTICLE_ATTRIBUTE_XYZ_MASK;
-	}
+uint32 C_OP_VectorNoise::GetFilter_Impl( void ) const
+{
+	return FILTER_PARAMETER_REMAPPING_MASK;
+}
 
-	uint32 GetFilter( void ) const
-	{
-		return FILTER_PARAMETER_REMAPPING_MASK;
-	}
-
-	void Operate( CParticleCollection *pParticles, float flStrength,  void *pContext ) const;
-
-	int m_nFieldOutput;
-	Vector	m_vecOutputMin;
-	Vector	m_vecOutputMax;
-	fltx4 m_fl4NoiseScale;
-	bool m_bAdditive;
-};
 
 DEFINE_PARTICLE_OPERATOR( C_OP_VectorNoise, "Noise Vector", OPERATOR_GENERIC );
 
@@ -3207,7 +2804,7 @@ BEGIN_PARTICLE_OPERATOR_UNPACK( C_OP_VectorNoise )
 	DMXELEMENT_UNPACK_FIELD( "additive", "0", bool, m_bAdditive)
 END_PARTICLE_OPERATOR_UNPACK( C_OP_VectorNoise );
 
-void C_OP_VectorNoise::Operate( CParticleCollection *pParticles, float flStrength, void *pContext ) const
+void C_OP_VectorNoise::Operate_Impl( CParticleCollection *pParticles, float flStrength, void *pContext ) const
 {
 	C4VAttributeWriteIterator pAttr( m_nFieldOutput, pParticles );
 		
@@ -3269,28 +2866,21 @@ void C_OP_VectorNoise::Operate( CParticleCollection *pParticles, float flStrengt
 //-----------------------------------------------------------------------------
 // Decay Operator (Lifespan limiter - kills dead particles)
 //-----------------------------------------------------------------------------
-class C_OP_Decay : public CParticleOperatorInstance
+uint32 C_OP_Decay::GetWrittenAttributes_Impl( void ) const
 {
-	DECLARE_PARTICLE_OPERATOR( C_OP_Decay );
+	return 0;
+}
 
-	uint32 GetWrittenAttributes( void ) const
-	{
-		return 0;
-	}
+uint32 C_OP_Decay::GetReadAttributes_Impl( void ) const
+{
+	return PARTICLE_ATTRIBUTE_CREATION_TIME_MASK | PARTICLE_ATTRIBUTE_LIFE_DURATION_MASK;
+}
 
-	uint32 GetReadAttributes( void ) const
-	{
-		return PARTICLE_ATTRIBUTE_CREATION_TIME_MASK | PARTICLE_ATTRIBUTE_LIFE_DURATION_MASK;
-	}
+uint32 C_OP_Decay::GetFilter_Impl( void ) const
+{
+	return FILTER_LIFE_DURATION_MASK;
+}
 
-	uint32 GetFilter( void ) const
-	{
-		return FILTER_LIFE_DURATION_MASK;
-	}
-
-	void Operate( CParticleCollection *pParticles, float flStrength,  void *pContext ) const;
-
-};
 
 DEFINE_PARTICLE_OPERATOR( C_OP_Decay, "Lifespan Decay", OPERATOR_GENERIC );
 
@@ -3298,7 +2888,7 @@ BEGIN_PARTICLE_OPERATOR_UNPACK( C_OP_Decay )
 END_PARTICLE_OPERATOR_UNPACK( C_OP_Decay )
 
 
-void C_OP_Decay::Operate( CParticleCollection *pParticles, float flStrength,  void *pContext ) const
+void C_OP_Decay::Operate_Impl( CParticleCollection *pParticles, float flStrength,  void *pContext ) const
 {
 	fltx4 fl4CurTime = pParticles->m_fl4CurTime;
 
@@ -3345,35 +2935,26 @@ void C_OP_Decay::Operate( CParticleCollection *pParticles, float flStrength,  vo
 //-----------------------------------------------------------------------------
 // Lifespan Minimum Velocity Decay Operator (kills particles if they cease moving)
 //-----------------------------------------------------------------------------
-class C_OP_VelocityDecay : public CParticleOperatorInstance
+uint32 C_OP_VelocityDecay::GetWrittenAttributes_Impl( void ) const
 {
-	DECLARE_PARTICLE_OPERATOR( C_OP_VelocityDecay );
-	
-	float m_flMinVelocity;
+	return 0;
+}
 
-	uint32 GetWrittenAttributes( void ) const
-	{
-		return 0;
-	}
+uint32 C_OP_VelocityDecay::GetReadAttributes_Impl( void ) const
+{
+	return PARTICLE_ATTRIBUTE_XYZ_MASK | PARTICLE_ATTRIBUTE_PREV_XYZ_MASK;
+}
 
-	uint32 GetReadAttributes( void ) const
-	{
-		return PARTICLE_ATTRIBUTE_XYZ_MASK | PARTICLE_ATTRIBUTE_PREV_XYZ_MASK;
-	}
+uint32 C_OP_VelocityDecay::GetFilter_Impl( void ) const
+{
+	return FILTER_LIFE_DURATION_MASK;
+}
 
-	uint32 GetFilter( void ) const
-	{
-		return FILTER_LIFE_DURATION_MASK;
-	}
+void C_OP_VelocityDecay::InitParams_Impl(CParticleSystemDefinition *pDef )
+{
+	m_flMinVelocity = std::max<std::common_type_t<double, float>>( MIN_PARTICLE_SPEED, m_flMinVelocity );
+}
 
-	void InitParams(CParticleSystemDefinition *pDef )
-	{
-		m_flMinVelocity = std::max<std::common_type_t<double, float>>( MIN_PARTICLE_SPEED, m_flMinVelocity );
-	}
-
-	void Operate( CParticleCollection *pParticles, float flStrength,  void *pContext ) const;
-
-};
 
 DEFINE_PARTICLE_OPERATOR( C_OP_VelocityDecay, "Lifespan Minimum Velocity Decay", OPERATOR_GENERIC );
 
@@ -3382,7 +2963,7 @@ BEGIN_PARTICLE_OPERATOR_UNPACK( C_OP_VelocityDecay )
 END_PARTICLE_OPERATOR_UNPACK( C_OP_VelocityDecay )
 
 
-void C_OP_VelocityDecay::Operate( CParticleCollection *pParticles, float flStrength,  void *pContext ) const
+void C_OP_VelocityDecay::Operate_Impl( CParticleCollection *pParticles, float flStrength,  void *pContext ) const
 {
 	fltx4 fl4MinVelocity = ReplicateX4( m_flMinVelocity );
 	fltx4 fl4Dt = ReplicateX4( pParticles->m_flDt );
@@ -3422,35 +3003,26 @@ void C_OP_VelocityDecay::Operate( CParticleCollection *pParticles, float flStren
 //-----------------------------------------------------------------------------
 // Lifespan Minimum Alpha Decay Operator (kills particles if they cross alpha boundary)
 //-----------------------------------------------------------------------------
-class C_OP_AlphaDecay : public CParticleOperatorInstance
+uint32 C_OP_AlphaDecay::GetWrittenAttributes_Impl( void ) const
 {
-	DECLARE_PARTICLE_OPERATOR( C_OP_AlphaDecay );
+	return 0;
+}
 
-	float m_flMinAlpha;
+uint32 C_OP_AlphaDecay::GetReadAttributes_Impl( void ) const
+{
+	return PARTICLE_ATTRIBUTE_ALPHA_MASK | PARTICLE_ATTRIBUTE_ALPHA2_MASK;
+}
 
-	uint32 GetWrittenAttributes( void ) const
-	{
-		return 0;
-	}
+uint32 C_OP_AlphaDecay::GetFilter_Impl( void ) const
+{
+	return FILTER_LIFE_DURATION_MASK;
+}
 
-	uint32 GetReadAttributes( void ) const
-	{
-		return PARTICLE_ATTRIBUTE_ALPHA_MASK | PARTICLE_ATTRIBUTE_ALPHA2_MASK;
-	}
+void C_OP_AlphaDecay::InitParams_Impl(CParticleSystemDefinition *pDef )
+{
+	m_flMinAlpha = std::max<std::common_type_t<int, float>>( 0, m_flMinAlpha );
+}
 
-	uint32 GetFilter( void ) const
-	{
-		return FILTER_LIFE_DURATION_MASK;
-	}
-
-	void InitParams(CParticleSystemDefinition *pDef )
-	{
-		m_flMinAlpha = std::max<std::common_type_t<int, float>>( 0, m_flMinAlpha );
-	}
-
-	void Operate( CParticleCollection *pParticles, float flStrength,  void *pContext ) const;
-
-};
 
 DEFINE_PARTICLE_OPERATOR( C_OP_AlphaDecay, "Lifespan Minimum Alpha Decay", OPERATOR_GENERIC );
 
@@ -3459,7 +3031,7 @@ DMXELEMENT_UNPACK_FIELD( "minimum alpha","0", float, m_flMinAlpha )
 END_PARTICLE_OPERATOR_UNPACK( C_OP_AlphaDecay )
 
 
-void C_OP_AlphaDecay::Operate( CParticleCollection *pParticles, float flStrength,  void *pContext ) const
+void C_OP_AlphaDecay::Operate_Impl( CParticleCollection *pParticles, float flStrength,  void *pContext ) const
 {
 	fltx4 fl4MinAlpha = ReplicateX4( m_flMinAlpha + std::numeric_limits<float>::epsilon() );
 
@@ -3496,30 +3068,21 @@ void C_OP_AlphaDecay::Operate( CParticleCollection *pParticles, float flStrength
 //-----------------------------------------------------------------------------
 // Lifespan Minimum Radius Decay Operator (kills particles if they cross radius boundary)
 //-----------------------------------------------------------------------------
-class C_OP_RadiusDecay : public CParticleOperatorInstance
+uint32 C_OP_RadiusDecay::GetWrittenAttributes_Impl( void ) const
 {
-	DECLARE_PARTICLE_OPERATOR( C_OP_RadiusDecay );
+	return 0;
+}
 
-	float m_flMinRadius;
+uint32 C_OP_RadiusDecay::GetReadAttributes_Impl( void ) const
+{
+	return PARTICLE_ATTRIBUTE_RADIUS_MASK;
+}
 
-	uint32 GetWrittenAttributes( void ) const
-	{
-		return 0;
-	}
+uint32 C_OP_RadiusDecay::GetFilter_Impl( void ) const
+{
+	return FILTER_LIFE_DURATION_MASK;
+}
 
-	uint32 GetReadAttributes( void ) const
-	{
-		return PARTICLE_ATTRIBUTE_RADIUS_MASK;
-	}
-
-	uint32 GetFilter( void ) const
-	{
-		return FILTER_LIFE_DURATION_MASK;
-	}
-
-	void Operate( CParticleCollection *pParticles, float flStrength,  void *pContext ) const;
-
-};
 
 DEFINE_PARTICLE_OPERATOR( C_OP_RadiusDecay, "Lifespan Minimum Radius Decay", OPERATOR_GENERIC );
 
@@ -3528,7 +3091,7 @@ DMXELEMENT_UNPACK_FIELD( "minimum radius","1", float, m_flMinRadius )
 END_PARTICLE_OPERATOR_UNPACK( C_OP_RadiusDecay )
 
 
-void C_OP_RadiusDecay::Operate( CParticleCollection *pParticles, float flStrength,  void *pContext ) const
+void C_OP_RadiusDecay::Operate_Impl( CParticleCollection *pParticles, float flStrength,  void *pContext ) const
 {
 	fltx4 fl4MinRadius = ReplicateX4( m_flMinRadius );
 
@@ -3561,54 +3124,38 @@ void C_OP_RadiusDecay::Operate( CParticleCollection *pParticles, float flStrengt
 //-----------------------------------------------------------------------------
 // Decay Maintain Count Operator (Kills particles if they go beyond specified number)
 //-----------------------------------------------------------------------------
-class C_OP_DecayMaintainCount : public CParticleOperatorInstance
+uint32 C_OP_DecayMaintainCount::GetWrittenAttributes_Impl( void ) const
 {
-	DECLARE_PARTICLE_OPERATOR( C_OP_DecayMaintainCount );
+	return PARTICLE_ATTRIBUTE_LIFE_DURATION_MASK;
+}
 
-	struct C_OP_MaintainCountContext_t
-	{
-		int m_nPendingDecay;
-	};
+uint32 C_OP_DecayMaintainCount::GetReadAttributes_Impl( void ) const
+{
+	return PARTICLE_ATTRIBUTE_CREATION_TIME_MASK;
+}
 
-	uint32 GetWrittenAttributes( void ) const
-	{
-		return PARTICLE_ATTRIBUTE_LIFE_DURATION_MASK;
-	}
+uint32 C_OP_DecayMaintainCount::GetFilter_Impl( void ) const
+{
+	return FILTER_LIFE_DURATION_MASK;
+}
 
-	uint32 GetReadAttributes( void ) const
-	{
-		return PARTICLE_ATTRIBUTE_CREATION_TIME_MASK;
-	}
+void C_OP_DecayMaintainCount::InitParams_Impl(CParticleSystemDefinition *pDef )
+{
+	m_nScaleControlPoint = clamp( m_nScaleControlPoint, -1, MAX_PARTICLE_CONTROL_POINTS );
+	m_nScaleControlPointField = clamp( m_nScaleControlPointField, 0, 2 );
+}
 
-	uint32 GetFilter( void ) const
-	{
-		return FILTER_LIFE_DURATION_MASK;
-	}
+std::size_t C_OP_DecayMaintainCount::GetRequiredContextBytes_Impl( void ) const
+{
+	return sizeof( C_OP_MaintainCountContext_t );
+}
 
-	void InitParams(CParticleSystemDefinition *pDef )
-	{
-		m_nScaleControlPoint = clamp( m_nScaleControlPoint, -1, MAX_PARTICLE_CONTROL_POINTS );
-		m_nScaleControlPointField = clamp( m_nScaleControlPointField, 0, 2 );
-	}
+void C_OP_DecayMaintainCount::InitializeContextData_Impl( CParticleCollection *pParticles, void *pContext ) const
+{
+	C_OP_MaintainCountContext_t *pCtx=reinterpret_cast<C_OP_MaintainCountContext_t *>( pContext );
+	pCtx->m_nPendingDecay = 0;
+}
 
-	std::size_t GetRequiredContextBytes( void ) const
-	{
-		return sizeof( C_OP_MaintainCountContext_t );
-	}
-
-	void InitializeContextData( CParticleCollection *pParticles, void *pContext ) const
-	{
-		C_OP_MaintainCountContext_t *pCtx=reinterpret_cast<C_OP_MaintainCountContext_t *>( pContext );
-		pCtx->m_nPendingDecay = 0;
-	}
-
-	void Operate( CParticleCollection *pParticles, float flStrength,  void *pContext ) const;
-	
-	int m_nParticlesToMaintain;
-	int m_nScaleControlPoint;
-	int m_nScaleControlPointField;
-	float m_flDecayDelay;
-};
 
 DEFINE_PARTICLE_OPERATOR( C_OP_DecayMaintainCount, "Lifespan Maintain Count Decay", OPERATOR_GENERIC );
 
@@ -3620,7 +3167,7 @@ DMXELEMENT_UNPACK_FIELD( "maintain count scale control point field", "0", int, m
 END_PARTICLE_OPERATOR_UNPACK( C_OP_DecayMaintainCount )
 
 
-void C_OP_DecayMaintainCount::Operate( CParticleCollection *pParticles, float flStrength,  void *pContext ) const
+void C_OP_DecayMaintainCount::Operate_Impl( CParticleCollection *pParticles, float flStrength,  void *pContext ) const
 {
 	C_OP_MaintainCountContext_t *pCtx=reinterpret_cast<C_OP_MaintainCountContext_t *>( pContext );
 
@@ -3671,33 +3218,21 @@ void C_OP_DecayMaintainCount::Operate( CParticleCollection *pParticles, float fl
 //-----------------------------------------------------------------------------
 // Random Cull Operator - Randomly culls particles before their lifespan
 //-----------------------------------------------------------------------------
-class C_OP_Cull : public CParticleOperatorInstance
+uint32 C_OP_Cull::GetWrittenAttributes_Impl( void ) const
 {
-	float m_flCullPerc;
-	float m_flCullStart;
-	float m_flCullEnd;
-	float m_flCullExp;
+	return 0;
+}
 
-	DECLARE_PARTICLE_OPERATOR( C_OP_Cull );
+uint32 C_OP_Cull::GetFilter_Impl( void ) const
+{
+	return FILTER_LIFE_DURATION_MASK;
+}
 
-	uint32 GetWrittenAttributes( void ) const
-	{
-		return 0;
-	}
+uint32 C_OP_Cull::GetReadAttributes_Impl( void ) const
+{
+	return PARTICLE_ATTRIBUTE_CREATION_TIME_MASK | PARTICLE_ATTRIBUTE_LIFE_DURATION_MASK;
+}
 
-	uint32 GetFilter( void ) const
-	{
-		return FILTER_LIFE_DURATION_MASK;
-	}
-
-	uint32 GetReadAttributes( void ) const
-	{
-		return PARTICLE_ATTRIBUTE_CREATION_TIME_MASK | PARTICLE_ATTRIBUTE_LIFE_DURATION_MASK;
-	}
-
-	void Operate( CParticleCollection *pParticles, float flStrength,  void *pContext ) const;
-
-};
 
 DEFINE_PARTICLE_OPERATOR( C_OP_Cull, "Cull Random", OPERATOR_GENERIC );
 
@@ -3709,7 +3244,7 @@ BEGIN_PARTICLE_OPERATOR_UNPACK( C_OP_Cull )
 END_PARTICLE_OPERATOR_UNPACK( C_OP_Cull )
 
 
-void C_OP_Cull::Operate( CParticleCollection *pParticles, float flStrength,  void *pContext ) const
+void C_OP_Cull::Operate_Impl( CParticleCollection *pParticles, float flStrength,  void *pContext ) const
 {
 	const float *pCreationTime;
 	const float *pLifeDuration;
@@ -3740,178 +3275,16 @@ void C_OP_Cull::Operate( CParticleCollection *pParticles, float flStrength,  voi
 //-----------------------------------------------------------------------------
 // generic spin operator
 //-----------------------------------------------------------------------------
-template < int ATTRIBUTE_TO_SPIN >
-class CGeneralSpin : public CParticleOperatorInstance
-{
-protected:
 
-	uint32 GetWrittenAttributes( void ) const
-	{
-		if ( m_nSpinRateDegrees != 0.0 )
-			return (1 << ATTRIBUTE_TO_SPIN );
-		return 0;
-	}
-
-	uint32 GetReadAttributes( void ) const
-	{
-		return PARTICLE_ATTRIBUTE_CREATION_TIME_MASK | PARTICLE_ATTRIBUTE_LIFE_DURATION_MASK;
-	}
-
-	void InitParams( CParticleSystemDefinition *pDef )
-	{
-		m_fSpinRateRadians = (float) m_nSpinRateDegrees * ( std::numbers::pi / 180.0f );
-		m_fSpinRateMinRadians = (float) m_nSpinRateMinDegrees * ( std::numbers::pi / 180.0f );
-	}
-
-	void Operate( CParticleCollection *pParticles, float flStrength,  void *pContext ) const;
-
-	int	m_nSpinRateDegrees;
-	int m_nSpinRateMinDegrees;
-	float m_fSpinRateRadians;
-	float m_fSpinRateStopTime;
-	float m_fSpinRateMinRadians;
-};
-
-template < int ATTRIBUTE_TO_SPIN >
-void CGeneralSpin< ATTRIBUTE_TO_SPIN >::Operate( CParticleCollection *pParticles, float flStrength,  void *pContext ) const
-{
-	float fCurSpinRate = m_fSpinRateRadians * flStrength;
-
-	if ( fCurSpinRate == 0.0 )
-		return;
-
-	bool bIsInterpolating = pParticles->IsUsingInterpolatedRendering();
-	float dt = pParticles->m_flDt;
-	float drot = dt * fabs( fCurSpinRate * 2.0f * std::numbers::pi );
-	if ( m_fSpinRateStopTime == 0.0f )
-	{
-		drot = std::fmod( drot, (float)(2.0f * std::numbers::pi) );
-	}
-	if ( fCurSpinRate < 0.0f )
-	{
-		drot = -drot;
-	}
-	fltx4 Rot_Add = ReplicateX4( drot );
-	fltx4 Pi_2 = ReplicateX4( 2.0*std::numbers::pi );
-	fltx4 nPi_2 = ReplicateX4( -2.0*std::numbers::pi );
-
-	// FIXME: This is wrong
-	fltx4 minSpeedRadians = ReplicateX4( dt * fabs( m_fSpinRateMinRadians * 2.0f * std::numbers::pi ) );
-
-	fltx4 now = pParticles->m_fl4CurTime;
-	fltx4 SpinRateStopTime = ReplicateX4( m_fSpinRateStopTime ); 
-
-	CM128AttributeIterator pCreationTimeStamp( PARTICLE_ATTRIBUTE_CREATION_TIME, pParticles );
-	
-	CM128AttributeIterator pLifeDuration( PARTICLE_ATTRIBUTE_LIFE_DURATION, pParticles );
-
-	CM128AttributeWriteIterator pRot( ATTRIBUTE_TO_SPIN, pParticles );
-		
-	int nActive = pParticles->m_nActiveParticles;
-	for( int i=0; i < nActive; i+=4 )
-	{
-		// HACK: Rather than redo this, I'm simply remapping the stop time into the percentage of lifetime, rather than seconds
-		fltx4 LifeSpan = *pLifeDuration;
-		fltx4 SpinFadePerc = Four_Zeros;
-		fltx4 OOSpinFadeRate = Four_Zeros;
-		if ( m_fSpinRateStopTime )
-		{
-			SpinFadePerc = MulSIMD( LifeSpan, SpinRateStopTime );
-			OOSpinFadeRate = DivSIMD( Four_Ones,  SpinFadePerc );
-		}
-		
-		fltx4 Age = SubSIMD( now, *pCreationTimeStamp );
-		fltx4 RScale = MaxSIMD( Four_Zeros, 
-								  SubSIMD( Four_Ones, MulSIMD( Age, OOSpinFadeRate ) ) );
-
-		// Cap the rotation at a minimum speed
-		fltx4 deltaRot = MulSIMD( Rot_Add, RScale );
-		bi32x4 Tooslow = CmpLeSIMD( deltaRot, minSpeedRadians );
-		deltaRot = OrSIMD( AndSIMD( Tooslow, minSpeedRadians ), AndNotSIMD( Tooslow, deltaRot ) );
-		fltx4 NewRot = AddSIMD( *pRot, deltaRot );
-
-		if ( ! bIsInterpolating )
-		{
-			// if we are interpolating, wrapping the angle around will cause interpolation errors.
-			// I don't think we actually need to wrap, but I'll only avoid it when interpolation
-			// (not a default) is on for safety's sake.
-
-			//now, cap at +/- 2*pi
-			bi32x4 Toobig = CmpGeSIMD( NewRot, Pi_2 );
-			bi32x4 Toosmall = CmpLeSIMD( NewRot, nPi_2 );
-			
-			NewRot = OrSIMD( AndSIMD( Toobig, SubSIMD( NewRot, Pi_2 ) ),
-							 AndNotSIMD( Toobig, NewRot ) );
-			
-			NewRot = OrSIMD( AndSIMD( Toosmall, AddSIMD( NewRot, Pi_2 ) ),
-							 AndNotSIMD( Toosmall, NewRot ) );
-			
-		}
-		*( pRot )= NewRot;
-
-		++pRot;
-		++pCreationTimeStamp;
-		++pLifeDuration;
-	}
-}
 
 
 //-----------------------------------------------------------------------------
 // generic spin operator, version 2. Uses rotation_speed
 //-----------------------------------------------------------------------------
-template < int ATTRIBUTE_TO_SPIN, int SPIN_SPEED_ATTRIBUTE >
-class CSpinUpdateBase : public CParticleOperatorInstance
-{
-protected:
-
-	uint32 GetWrittenAttributes( void ) const
-	{
-		return (1 << ATTRIBUTE_TO_SPIN );
-	}
-
-	uint32 GetReadAttributes( void ) const
-	{
-		return ( 1 << ATTRIBUTE_TO_SPIN ) | ( 1 << SPIN_SPEED_ATTRIBUTE ) |
-			PARTICLE_ATTRIBUTE_CREATION_TIME_MASK;
-	}
-
-	uint32 GetFilter( void ) const
-	{
-		return FILTER_ROTATION_MASK;
-	}
-
-	void Operate( CParticleCollection *pParticles, float flStrength, void *pContext ) const;
-};
-
-template < int ATTRIBUTE_TO_SPIN, int SPIN_SPEED_ATTRIBUTE >
-void CSpinUpdateBase< ATTRIBUTE_TO_SPIN, SPIN_SPEED_ATTRIBUTE >::Operate( CParticleCollection *pParticles, float flStrength, void *pContext ) const
-{
-	CM128AttributeIterator pCreationTimeStamp( PARTICLE_ATTRIBUTE_CREATION_TIME, pParticles );
-	CM128AttributeIterator pRotationSpeed( SPIN_SPEED_ATTRIBUTE, pParticles );
-	CM128AttributeWriteIterator pRot( ATTRIBUTE_TO_SPIN, pParticles );
-
-	fltx4 fl4CurTime = pParticles->m_fl4CurTime;
-	fltx4 fl4Dt = ReplicateX4( pParticles->m_flDt );
-	fltx4 fl4ScaleFactor = ReplicateX4( flStrength );
-
-	int nActive = pParticles->m_nActiveParticles;
-	for( int i=0; i < nActive; i += 4 )
-	{
-		fltx4 fl4SimTime = MinSIMD( fl4Dt, SubSIMD( fl4CurTime, *pCreationTimeStamp ) );
-		fl4SimTime = MulSIMD( fl4SimTime, fl4ScaleFactor );
-		*pRot = MaddSIMD( fl4SimTime, *pRotationSpeed, *pRot );
-
-		++pRot;
-		++pRotationSpeed;
-		++pCreationTimeStamp;
-	}
-}
 
 
-class C_OP_Spin : public CGeneralSpin< PARTICLE_ATTRIBUTE_ROTATION >
-{
-	DECLARE_PARTICLE_OPERATOR( C_OP_Spin );
-};
+
+
 
 DEFINE_PARTICLE_OPERATOR( C_OP_Spin, "Rotation Spin Roll", OPERATOR_GENERIC );
 
@@ -3921,20 +3294,14 @@ BEGIN_PARTICLE_OPERATOR_UNPACK( C_OP_Spin )
 	DMXELEMENT_UNPACK_FIELD( "spin_rate_min", "0", int, m_nSpinRateMinDegrees )
 END_PARTICLE_OPERATOR_UNPACK( C_OP_Spin )
 
-class C_OP_SpinUpdate : public CSpinUpdateBase< PARTICLE_ATTRIBUTE_ROTATION, PARTICLE_ATTRIBUTE_ROTATION_SPEED >
-{
-	DECLARE_PARTICLE_OPERATOR( C_OP_SpinUpdate );
-};
+
 
 DEFINE_PARTICLE_OPERATOR( C_OP_SpinUpdate, "Rotation Basic", OPERATOR_GENERIC );
 
 BEGIN_PARTICLE_OPERATOR_UNPACK( C_OP_SpinUpdate ) 
 END_PARTICLE_OPERATOR_UNPACK( C_OP_SpinUpdate )
 
-class C_OP_SpinYaw : public CGeneralSpin< PARTICLE_ATTRIBUTE_YAW >
-{
-	DECLARE_PARTICLE_OPERATOR( C_OP_SpinYaw );
-};
+
 
 DEFINE_PARTICLE_OPERATOR( C_OP_SpinYaw, "Rotation Spin Yaw", OPERATOR_GENERIC );
 
@@ -3949,41 +3316,27 @@ END_PARTICLE_OPERATOR_UNPACK( C_OP_SpinYaw )
 //-----------------------------------------------------------------------------
 // Size changing operator
 //-----------------------------------------------------------------------------
-class C_OP_InterpolateRadius : public CParticleOperatorInstance
+uint32 C_OP_InterpolateRadius::GetReadInitialAttributes_Impl( void ) const
 {
-	DECLARE_PARTICLE_OPERATOR( C_OP_InterpolateRadius );
+	return PARTICLE_ATTRIBUTE_RADIUS_MASK;
+}
 
-	uint32 GetReadInitialAttributes( void ) const
-	{
-		return PARTICLE_ATTRIBUTE_RADIUS_MASK;
-	}
+uint32 C_OP_InterpolateRadius::GetWrittenAttributes_Impl( void ) const
+{
+	return PARTICLE_ATTRIBUTE_RADIUS_MASK;
+}
 
-	uint32 GetWrittenAttributes( void ) const
-	{
-		return PARTICLE_ATTRIBUTE_RADIUS_MASK;
-	}
+uint32 C_OP_InterpolateRadius::GetReadAttributes_Impl( void ) const
+{
+	return PARTICLE_ATTRIBUTE_CREATION_TIME_MASK | PARTICLE_ATTRIBUTE_LIFE_DURATION_MASK;
+}
 
-	uint32 GetReadAttributes( void ) const
-	{
-		return PARTICLE_ATTRIBUTE_CREATION_TIME_MASK | PARTICLE_ATTRIBUTE_LIFE_DURATION_MASK;
-	}
+void C_OP_InterpolateRadius::InitParams_Impl( CParticleSystemDefinition *pDef )
+{
+	m_flBias = ( m_flBias != 0.0f ) ? m_flBias : 0.5f;
+	m_fl4BiasParam = PreCalcBiasParameter( ReplicateX4( m_flBias ) );
+}
 
-	void Operate( CParticleCollection *pParticles, float flStrength,  void *pContext ) const;
-
-	void InitParams( CParticleSystemDefinition *pDef )
-	{
-		m_flBias = ( m_flBias != 0.0f ) ? m_flBias : 0.5f;
-		m_fl4BiasParam = PreCalcBiasParameter( ReplicateX4( m_flBias ) );
-	}
-
-	float m_flStartTime;
-	float m_flEndTime;
-	float m_flStartScale;
-	float m_flEndScale;
-	bool m_bEaseInAndOut;
-	float m_flBias;
-	fltx4 m_fl4BiasParam;
-};
 
 DEFINE_PARTICLE_OPERATOR( C_OP_InterpolateRadius, "Radius Scale", OPERATOR_GENERIC );
 
@@ -3996,7 +3349,7 @@ BEGIN_PARTICLE_OPERATOR_UNPACK( C_OP_InterpolateRadius )
 	DMXELEMENT_UNPACK_FIELD( "scale_bias", "0.5", float, m_flBias )
 END_PARTICLE_OPERATOR_UNPACK( C_OP_InterpolateRadius )
 
-void C_OP_InterpolateRadius::Operate( CParticleCollection *pParticles, float flStrength,  void *pContext ) const
+void C_OP_InterpolateRadius::Operate_Impl( CParticleCollection *pParticles, float flStrength,  void *pContext ) const
 {
 	if ( m_flEndTime <= m_flStartTime )
 		return;
@@ -4094,45 +3447,32 @@ void C_OP_InterpolateRadius::Operate( CParticleCollection *pParticles, float flS
 //-----------------------------------------------------------------------------
 // Color Fade
 //-----------------------------------------------------------------------------
-class C_OP_ColorInterpolate : public CParticleOperatorInstance
+uint32 C_OP_ColorInterpolate::GetReadInitialAttributes_Impl( void ) const
 {
-	DECLARE_PARTICLE_OPERATOR( C_OP_ColorInterpolate );
+	return (1 << m_nFieldOutput );
+}
 
-	uint32 GetReadInitialAttributes( void ) const
-	{
-		return (1 << m_nFieldOutput );
-	}
+uint32 C_OP_ColorInterpolate::GetWrittenAttributes_Impl( void ) const
+{
+	return (1 << m_nFieldOutput );
+}
 
-	uint32 GetWrittenAttributes( void ) const
-	{
-		return (1 << m_nFieldOutput );
-	}
+uint32 C_OP_ColorInterpolate::GetReadAttributes_Impl( void ) const
+{
+	return PARTICLE_ATTRIBUTE_CREATION_TIME_MASK | PARTICLE_ATTRIBUTE_LIFE_DURATION_MASK;
+}
 
-	uint32 GetReadAttributes( void ) const
-	{
-		return PARTICLE_ATTRIBUTE_CREATION_TIME_MASK | PARTICLE_ATTRIBUTE_LIFE_DURATION_MASK;
-	}
-
-	void InitParams( CParticleSystemDefinition *pDef )
-	{
-		m_flColorFade[0] = m_ColorFade[0] / 255.0f;
-		m_flColorFade[1] = m_ColorFade[1] / 255.0f;
-		m_flColorFade[2] = m_ColorFade[2] / 255.0f;
-	}
-
-	void Operate( CParticleCollection *pParticles, float flStrength,  void *pContext ) const;
-
-	Color	m_ColorFade;
-	float	m_flColorFade[3];
-	float	m_flFadeStartTime;
-	float	m_flFadeEndTime;
-	int m_nFieldOutput;
-	bool	m_bEaseInOut;
-};
+void C_OP_ColorInterpolate::InitParams_Impl( CParticleSystemDefinition *pDef )
+{
+	m_flColorFade[0] = m_ColorFade[0] / 255.0f;
+	m_flColorFade[1] = m_ColorFade[1] / 255.0f;
+	m_flColorFade[2] = m_ColorFade[2] / 255.0f;
+}
 
 
 
-void C_OP_ColorInterpolate::Operate( CParticleCollection *pParticles, float flStrength,  void *pContext ) const
+
+void C_OP_ColorInterpolate::Operate_Impl( CParticleCollection *pParticles, float flStrength,  void *pContext ) const
 {
 	C4VAttributeWriteIterator pColor( m_nFieldOutput, pParticles );
 	CM128AttributeIterator pCreationTime( PARTICLE_ATTRIBUTE_CREATION_TIME, pParticles );
@@ -4216,63 +3556,39 @@ END_PARTICLE_OPERATOR_UNPACK( C_OP_ColorInterpolate )
 // Locks all particles to the specified control point
 // Useful for making particles move with their emitter and so forth
 //-----------------------------------------------------------------------------
-class C_OP_PositionLock : public CParticleOperatorInstance
+uint32 C_OP_PositionLock::GetWrittenAttributes_Impl( void ) const
 {
-	DECLARE_PARTICLE_OPERATOR( C_OP_PositionLock );
+	return PARTICLE_ATTRIBUTE_PREV_XYZ_MASK | PARTICLE_ATTRIBUTE_XYZ_MASK;
+}
 
-	struct C_OP_PositionLockContext_t
-	{
-		Vector m_vPrevPosition;
-		matrix3x4_t m_matPrevTransform;
-	};
-	
-	int m_nControlPointNumber;
-	Vector m_vPrevPosition;
-	float m_flStartTime_min;
-	float m_flStartTime_max;
-	float m_flStartTime_exp;
-	float m_flEndTime_min;
-	float m_flEndTime_max;
-	float m_flEndTime_exp;
-	float m_flRange;
-	bool  m_bLockRot;
+uint32 C_OP_PositionLock::GetReadAttributes_Impl( void ) const
+{
+	return PARTICLE_ATTRIBUTE_CREATION_TIME_MASK | PARTICLE_ATTRIBUTE_LIFE_DURATION_MASK |
+		PARTICLE_ATTRIBUTE_PARTICLE_ID_MASK;
+}
 
-	uint32 GetWrittenAttributes( void ) const
-	{
-		return PARTICLE_ATTRIBUTE_PREV_XYZ_MASK | PARTICLE_ATTRIBUTE_XYZ_MASK;
-	}
+uint64 C_OP_PositionLock::GetReadControlPointMask_Impl() const
+{
+	return 1ULL << m_nControlPointNumber;
+}
 
-	uint32 GetReadAttributes( void ) const
-	{
-		return PARTICLE_ATTRIBUTE_CREATION_TIME_MASK | PARTICLE_ATTRIBUTE_LIFE_DURATION_MASK |
-			PARTICLE_ATTRIBUTE_PARTICLE_ID_MASK;
-	}
+void C_OP_PositionLock::InitParams_Impl( CParticleSystemDefinition *pDef )
+{
+	m_nControlPointNumber = std::max( 0, std::min( MAX_PARTICLE_CONTROL_POINTS-1, m_nControlPointNumber ) );
+}
 
-	uint64 GetReadControlPointMask() const
-	{
-		return 1ULL << m_nControlPointNumber;
-	}
+std::size_t C_OP_PositionLock::GetRequiredContextBytes_Impl( void ) const
+{
+	return sizeof( C_OP_PositionLockContext_t );
+}
 
-	void InitParams( CParticleSystemDefinition *pDef )
-	{
-		m_nControlPointNumber = std::max( 0, std::min( MAX_PARTICLE_CONTROL_POINTS-1, m_nControlPointNumber ) );
-	}
+void C_OP_PositionLock::InitializeContextData_Impl( CParticleCollection *pParticles, void *pContext ) const
+{
+	C_OP_PositionLockContext_t *pCtx=reinterpret_cast<C_OP_PositionLockContext_t *>( pContext );
+	pCtx->m_vPrevPosition = vec3_origin;
+	pParticles->GetControlPointTransformAtTime( m_nControlPointNumber, pParticles->m_flCurTime, &pCtx->m_matPrevTransform );
+}
 
-	std::size_t GetRequiredContextBytes( void ) const
-	{
-		return sizeof( C_OP_PositionLockContext_t );
-	}
-
-	void InitializeContextData( CParticleCollection *pParticles, void *pContext ) const
-	{
-		C_OP_PositionLockContext_t *pCtx=reinterpret_cast<C_OP_PositionLockContext_t *>( pContext );
-		pCtx->m_vPrevPosition = vec3_origin;
-		pParticles->GetControlPointTransformAtTime( m_nControlPointNumber, pParticles->m_flCurTime, &pCtx->m_matPrevTransform );
-	}
-
-	void Operate( CParticleCollection *pParticles, float flStrength, void *pContext ) const;
-
-};
 
 DEFINE_PARTICLE_OPERATOR( C_OP_PositionLock , "Movement Lock to Control Point", OPERATOR_GENERIC );
 
@@ -4288,7 +3604,7 @@ BEGIN_PARTICLE_OPERATOR_UNPACK( C_OP_PositionLock )
 	DMXELEMENT_UNPACK_FIELD( "lock rotation", "0", bool, m_bLockRot )
 END_PARTICLE_OPERATOR_UNPACK( C_OP_PositionLock )
 
-void C_OP_PositionLock::Operate( CParticleCollection *pParticles, float flStrength, void *pContext ) const
+void C_OP_PositionLock::Operate_Impl( CParticleCollection *pParticles, float flStrength, void *pContext ) const
 {
 	Vector vecControlPoint = pParticles->GetControlPointAtCurrentTime( m_nControlPointNumber );
 	matrix3x4_t matCurrentTransform;
@@ -4475,159 +3791,138 @@ void C_OP_PositionLock::Operate( CParticleCollection *pParticles, float flStreng
 // Determines particle color/fakes lighting using the influence of control
 // points
 //-----------------------------------------------------------------------------
-class C_OP_ControlpointLight : public CParticleOperatorInstance
+uint32 C_OP_ControlpointLight::GetReadInitialAttributes_Impl( void ) const
 {
-	float			m_flScale;
-	LightDesc_t		m_LightNode1, m_LightNode2, m_LightNode3, m_LightNode4;
-	int				m_nControlPoint1, m_nControlPoint2, m_nControlPoint3, m_nControlPoint4;
-	Vector			m_vecCPOffset1, m_vecCPOffset2, m_vecCPOffset3, m_vecCPOffset4;
-	float			m_LightFiftyDist1, m_LightZeroDist1, m_LightFiftyDist2, m_LightZeroDist2, 
-					m_LightFiftyDist3, m_LightZeroDist3, m_LightFiftyDist4, m_LightZeroDist4;
-	Color			m_LightColor1, m_LightColor2, m_LightColor3, m_LightColor4;
-	bool			m_bLightType1, m_bLightType2, m_bLightType3, m_bLightType4, m_bLightDynamic1, 
-					m_bLightDynamic2, m_bLightDynamic3, m_bLightDynamic4, m_bUseNormal, m_bUseHLambert, 
-					m_bLightActive1, m_bLightActive2, m_bLightActive3, m_bLightActive4, 
-					m_bClampLowerRange, m_bClampUpperRange;
+	return PARTICLE_ATTRIBUTE_TINT_RGB_MASK;
+}
 
-	DECLARE_PARTICLE_OPERATOR( C_OP_ControlpointLight );
+uint32 C_OP_ControlpointLight::GetWrittenAttributes_Impl( void ) const
+{
+	return PARTICLE_ATTRIBUTE_TINT_RGB_MASK;
+}
 
-	uint32 GetReadInitialAttributes( void ) const
+uint32 C_OP_ControlpointLight::GetReadAttributes_Impl( void ) const
+{
+	return PARTICLE_ATTRIBUTE_XYZ_MASK;
+}
+
+uint64 C_OP_ControlpointLight::GetReadControlPointMask_Impl() const
+{
+	return ( 1ULL << m_nControlPoint1 ) | ( 1ULL << m_nControlPoint2 ) | 
+		   ( 1ULL << m_nControlPoint3 ) | ( 1ULL << m_nControlPoint4 );
+}
+
+void C_OP_ControlpointLight::InitParams_Impl( CParticleSystemDefinition *pDef )
+{
+	m_LightNode1.m_Color[0] = m_LightColor1[0] / 255.0f;
+	m_LightNode1.m_Color[1] = m_LightColor1[1] / 255.0f;
+	m_LightNode1.m_Color[2] = m_LightColor1[2] / 255.0f;
+	m_LightNode2.m_Color[0] = m_LightColor2[0] / 255.0f;
+	m_LightNode2.m_Color[1] = m_LightColor2[1] / 255.0f;
+	m_LightNode2.m_Color[2] = m_LightColor2[2] / 255.0f;
+	m_LightNode3.m_Color[0] = m_LightColor3[0] / 255.0f;
+	m_LightNode3.m_Color[1] = m_LightColor3[1] / 255.0f;
+	m_LightNode3.m_Color[2] = m_LightColor3[2] / 255.0f;
+	m_LightNode4.m_Color[0] = m_LightColor4[0] / 255.0f;
+	m_LightNode4.m_Color[1] = m_LightColor4[1] / 255.0f;
+	m_LightNode4.m_Color[2] = m_LightColor4[2] / 255.0f;
+	m_LightNode1.m_Range = 0;
+	m_LightNode2.m_Range = 0;
+	m_LightNode3.m_Range = 0;
+	m_LightNode4.m_Range = 0;
+	m_LightNode1.m_Falloff=5.0;
+	m_LightNode2.m_Falloff=5.0;
+	m_LightNode3.m_Falloff=5.0;
+	m_LightNode4.m_Falloff=5.0;
+	m_LightNode1.m_Attenuation0 = 0;
+	m_LightNode1.m_Attenuation1 = 0;
+	m_LightNode1.m_Attenuation2 = 1;
+	m_LightNode2.m_Attenuation0 = 0;
+	m_LightNode2.m_Attenuation1 = 0;
+	m_LightNode2.m_Attenuation2 = 1;
+	m_LightNode3.m_Attenuation0 = 0;
+	m_LightNode3.m_Attenuation1 = 0;
+	m_LightNode3.m_Attenuation2 = 1;
+	m_LightNode4.m_Attenuation0 = 0;
+	m_LightNode4.m_Attenuation1 = 0;
+	m_LightNode4.m_Attenuation2 = 1;
+
+	if ( !m_bLightType1 )
 	{
-		return PARTICLE_ATTRIBUTE_TINT_RGB_MASK;
+		m_LightNode1.m_Type = MATERIAL_LIGHT_POINT;
+	}
+	else
+	{
+		m_LightNode1.m_Type = MATERIAL_LIGHT_SPOT;
 	}
 
-	uint32 GetWrittenAttributes( void ) const
+	if ( !m_bLightType2 )
 	{
-		return PARTICLE_ATTRIBUTE_TINT_RGB_MASK;
+		m_LightNode2.m_Type = MATERIAL_LIGHT_POINT;
+	}
+	else
+	{
+		m_LightNode2.m_Type = MATERIAL_LIGHT_SPOT;
 	}
 
-	uint32 GetReadAttributes( void ) const
+	if ( !m_bLightType3 )
 	{
-		return PARTICLE_ATTRIBUTE_XYZ_MASK;
-	}
-	
-	uint64 GetReadControlPointMask() const
-	{
-		return ( 1ULL << m_nControlPoint1 ) | ( 1ULL << m_nControlPoint2 ) | 
-			   ( 1ULL << m_nControlPoint3 ) | ( 1ULL << m_nControlPoint4 );
+		m_LightNode3.m_Type = MATERIAL_LIGHT_POINT;
 	}
 
-	void InitParams( CParticleSystemDefinition *pDef )
+	else
 	{
-		m_LightNode1.m_Color[0] = m_LightColor1[0] / 255.0f;
-		m_LightNode1.m_Color[1] = m_LightColor1[1] / 255.0f;
-		m_LightNode1.m_Color[2] = m_LightColor1[2] / 255.0f;
-		m_LightNode2.m_Color[0] = m_LightColor2[0] / 255.0f;
-		m_LightNode2.m_Color[1] = m_LightColor2[1] / 255.0f;
-		m_LightNode2.m_Color[2] = m_LightColor2[2] / 255.0f;
-		m_LightNode3.m_Color[0] = m_LightColor3[0] / 255.0f;
-		m_LightNode3.m_Color[1] = m_LightColor3[1] / 255.0f;
-		m_LightNode3.m_Color[2] = m_LightColor3[2] / 255.0f;
-		m_LightNode4.m_Color[0] = m_LightColor4[0] / 255.0f;
-		m_LightNode4.m_Color[1] = m_LightColor4[1] / 255.0f;
-		m_LightNode4.m_Color[2] = m_LightColor4[2] / 255.0f;
-		m_LightNode1.m_Range = 0;
-		m_LightNode2.m_Range = 0;
-		m_LightNode3.m_Range = 0;
-		m_LightNode4.m_Range = 0;
-		m_LightNode1.m_Falloff=5.0;
-		m_LightNode2.m_Falloff=5.0;
-		m_LightNode3.m_Falloff=5.0;
-		m_LightNode4.m_Falloff=5.0;
-		m_LightNode1.m_Attenuation0 = 0;
-		m_LightNode1.m_Attenuation1 = 0;
-		m_LightNode1.m_Attenuation2 = 1;
-		m_LightNode2.m_Attenuation0 = 0;
-		m_LightNode2.m_Attenuation1 = 0;
-		m_LightNode2.m_Attenuation2 = 1;
-		m_LightNode3.m_Attenuation0 = 0;
-		m_LightNode3.m_Attenuation1 = 0;
-		m_LightNode3.m_Attenuation2 = 1;
-		m_LightNode4.m_Attenuation0 = 0;
-		m_LightNode4.m_Attenuation1 = 0;
-		m_LightNode4.m_Attenuation2 = 1;
+		m_LightNode3.m_Type = MATERIAL_LIGHT_SPOT;
+	}
 
-		if ( !m_bLightType1 )
-		{
-			m_LightNode1.m_Type = MATERIAL_LIGHT_POINT;
-		}
-		else
-		{
-			m_LightNode1.m_Type = MATERIAL_LIGHT_SPOT;
-		}
+	if ( !m_bLightType4 )
+	{
+		m_LightNode4.m_Type = MATERIAL_LIGHT_POINT;
+	}
+	else
+	{
+		m_LightNode4.m_Type = MATERIAL_LIGHT_SPOT;
+	}
 
-		if ( !m_bLightType2 )
-		{
-			m_LightNode2.m_Type = MATERIAL_LIGHT_POINT;
-		}
-		else
-		{
-			m_LightNode2.m_Type = MATERIAL_LIGHT_SPOT;
-		}
-
-		if ( !m_bLightType3 )
-		{
-			m_LightNode3.m_Type = MATERIAL_LIGHT_POINT;
-		}
-
-		else
-		{
-			m_LightNode3.m_Type = MATERIAL_LIGHT_SPOT;
-		}
-
-		if ( !m_bLightType4 )
-		{
-			m_LightNode4.m_Type = MATERIAL_LIGHT_POINT;
-		}
-		else
-		{
-			m_LightNode4.m_Type = MATERIAL_LIGHT_SPOT;
-		}
-
-		if ( !m_bLightDynamic1 && ( m_LightColor1 != Color( 0, 0, 0, 255 ) ) )
-		{
-			m_bLightActive1 = true;
-		}
-		else
-		{
-			m_bLightActive1 = false;
-		}
-		if ( !m_bLightDynamic2 && ( m_LightColor2 != Color( 0, 0, 0, 255 ) ) )
-		{
-			m_bLightActive2 = true;
-		}
-		else
-		{
-			m_bLightActive2 = false;
-		}
-		if ( !m_bLightDynamic3 && ( m_LightColor3 != Color( 0, 0, 0, 255 ) ) )
-		{
-			m_bLightActive3 = true;
-		}
-		else
-		{
-			m_bLightActive3 = false;
-		}
-		if ( !m_bLightDynamic4 && ( m_LightColor4 != Color( 0, 0, 0, 255 ) ) )
-		{
-			m_bLightActive4 = true;
-		}
-		else
-		{
-			m_bLightActive4 = false;
-		}
-		m_LightNode1.SetupNewStyleAttenuation ( m_LightFiftyDist1, m_LightZeroDist1 );
+	if ( !m_bLightDynamic1 && ( m_LightColor1 != Color( 0, 0, 0, 255 ) ) )
+	{
+		m_bLightActive1 = true;
+	}
+	else
+	{
+		m_bLightActive1 = false;
+	}
+	if ( !m_bLightDynamic2 && ( m_LightColor2 != Color( 0, 0, 0, 255 ) ) )
+	{
+		m_bLightActive2 = true;
+	}
+	else
+	{
+		m_bLightActive2 = false;
+	}
+	if ( !m_bLightDynamic3 && ( m_LightColor3 != Color( 0, 0, 0, 255 ) ) )
+	{
+		m_bLightActive3 = true;
+	}
+	else
+	{
+		m_bLightActive3 = false;
+	}
+	if ( !m_bLightDynamic4 && ( m_LightColor4 != Color( 0, 0, 0, 255 ) ) )
+	{
+		m_bLightActive4 = true;
+	}
+	else
+	{
+		m_bLightActive4 = false;
+	}
+	m_LightNode1.SetupNewStyleAttenuation ( m_LightFiftyDist1, m_LightZeroDist1 );
  		m_LightNode2.SetupNewStyleAttenuation ( m_LightFiftyDist2, m_LightZeroDist2 );
  		m_LightNode3.SetupNewStyleAttenuation ( m_LightFiftyDist3, m_LightZeroDist3 );
  		m_LightNode4.SetupNewStyleAttenuation ( m_LightFiftyDist4, m_LightZeroDist4 );
 
-	}
+}
 
-	void RenderDebug( CParticleCollection *pParticles ) const;
-
-	void Operate( CParticleCollection *pParticles, float flStrength,  void *pContext ) const;
-
-};
 
 DEFINE_PARTICLE_OPERATOR( C_OP_ControlpointLight, "Color Light from Control Point", OPERATOR_GENERIC );
 
@@ -4679,7 +3974,7 @@ BEGIN_PARTICLE_OPERATOR_UNPACK( C_OP_ControlpointLight )
 	DMXELEMENT_UNPACK_FIELD( "Half-Lambert Normals", "1", bool, m_bUseHLambert )
 END_PARTICLE_OPERATOR_UNPACK( C_OP_ControlpointLight )
 
-void C_OP_ControlpointLight::Operate( CParticleCollection *pParticles, float flStrength, void *pContext ) const
+void C_OP_ControlpointLight::Operate_Impl( CParticleCollection *pParticles, float flStrength, void *pContext ) const
 {
 	//Set up location of each light - this needs to be done every time as the CP's can move
 	Vector vecLocation1, vecLocation2, vecLocation3, vecLocation4;
@@ -4871,7 +4166,7 @@ void C_OP_ControlpointLight::Operate( CParticleCollection *pParticles, float flS
 //-----------------------------------------------------------------------------
 // Render visualization
 //-----------------------------------------------------------------------------
-void C_OP_ControlpointLight::RenderDebug( CParticleCollection *pParticles ) const
+void C_OP_ControlpointLight::RenderDebug_Impl( CParticleCollection *pParticles ) const
 {					   
 	Vector vecOrigin1 = pParticles->GetControlPointAtCurrentTime( m_nControlPoint1 );
 	vecOrigin1 += m_vecCPOffset1;
@@ -4928,34 +4223,21 @@ void C_OP_ControlpointLight::RenderDebug( CParticleCollection *pParticles ) cons
 
 
 // set child controlpoints - copy the positions of our particles to the control points of a child
-class C_OP_SetChildControlPoints : public CParticleOperatorInstance
+uint32 C_OP_SetChildControlPoints::GetWrittenAttributes_Impl( void ) const
 {
-	DECLARE_PARTICLE_OPERATOR( C_OP_SetChildControlPoints );
+	return 0;
+}
 
-	int m_nChildGroupID;
-	int m_nFirstControlPoint;
-	int m_nNumControlPoints;
-	int m_nFirstSourcePoint;
-	bool m_bSetOrientation;
+uint32 C_OP_SetChildControlPoints::GetReadAttributes_Impl( void ) const
+{
+	return PARTICLE_ATTRIBUTE_XYZ_MASK | PARTICLE_ATTRIBUTE_PREV_XYZ_MASK;
+}
 
-	uint32 GetWrittenAttributes( void ) const
-	{
-		return 0;
-	}
+uint32 C_OP_SetChildControlPoints::GetFilter_Impl( void ) const
+{
+	return FILTER_POSITION_AND_VELOCITY_MASK;
+}
 
-	uint32 GetReadAttributes( void ) const
-	{
-		return PARTICLE_ATTRIBUTE_XYZ_MASK | PARTICLE_ATTRIBUTE_PREV_XYZ_MASK;
-	}
-
-	uint32 GetFilter( void ) const
-	{
-		return FILTER_POSITION_AND_VELOCITY_MASK;
-	}
-
-	void Operate( CParticleCollection *pParticles, float flStrength,  void *pContext ) const;
-
-};
 
 DEFINE_PARTICLE_OPERATOR( C_OP_SetChildControlPoints, "Set child control points from particle positions", OPERATOR_GENERIC );
 
@@ -4968,7 +4250,7 @@ BEGIN_PARTICLE_OPERATOR_UNPACK( C_OP_SetChildControlPoints )
 	END_PARTICLE_OPERATOR_UNPACK( C_OP_SetChildControlPoints )
 
 
-void C_OP_SetChildControlPoints::Operate( CParticleCollection *pParticles, float flStrength,  void *pContext ) const
+void C_OP_SetChildControlPoints::Operate_Impl( CParticleCollection *pParticles, float flStrength,  void *pContext ) const
 {
 	int nFirst=std::max(0, std::min( MAX_PARTICLE_CONTROL_POINTS-1, m_nFirstControlPoint ) );
 	int nToSet=std::min( pParticles->m_nActiveParticles-m_nFirstSourcePoint, m_nNumControlPoints );
@@ -5008,34 +4290,21 @@ void C_OP_SetChildControlPoints::Operate( CParticleCollection *pParticles, float
 
 
 // set controlpoints - copy the positions of our particles to the control points of self
-class C_OP_SetControlPointsToParticle : public CParticleOperatorInstance
+uint32 C_OP_SetControlPointsToParticle::GetWrittenAttributes_Impl( void ) const
 {
-	DECLARE_PARTICLE_OPERATOR( C_OP_SetControlPointsToParticle );
+	return 0;
+}
 
-	int m_nChildGroupID;
-	int m_nFirstControlPoint;
-	int m_nNumControlPoints;
-	int m_nFirstSourcePoint;
-	bool m_bSetOrientation;
+uint32 C_OP_SetControlPointsToParticle::GetReadAttributes_Impl( void ) const
+{
+	return PARTICLE_ATTRIBUTE_XYZ_MASK | PARTICLE_ATTRIBUTE_PREV_XYZ_MASK;
+}
 
-	uint32 GetWrittenAttributes( void ) const
-	{
-		return 0;
-	}
+uint32 C_OP_SetControlPointsToParticle::GetFilter_Impl( void ) const
+{
+	return FILTER_POSITION_AND_VELOCITY_MASK;
+}
 
-	uint32 GetReadAttributes( void ) const
-	{
-		return PARTICLE_ATTRIBUTE_XYZ_MASK | PARTICLE_ATTRIBUTE_PREV_XYZ_MASK;
-	}
-
-	uint32 GetFilter( void ) const
-	{
-		return FILTER_POSITION_AND_VELOCITY_MASK;
-	}
-
-	void Operate( CParticleCollection *pParticles, float flStrength,  void *pContext ) const;
-
-};
 
 DEFINE_PARTICLE_OPERATOR( C_OP_SetControlPointsToParticle, "Set control points from particle positions", OPERATOR_GENERIC );
 
@@ -5047,7 +4316,7 @@ DMXELEMENT_UNPACK_FIELD( "set orientation", "0", bool, m_bSetOrientation )
 END_PARTICLE_OPERATOR_UNPACK( C_OP_SetControlPointsToParticle )
 
 
-void C_OP_SetControlPointsToParticle::Operate( CParticleCollection *pParticles, float flStrength,  void *pContext ) const
+void C_OP_SetControlPointsToParticle::Operate_Impl( CParticleCollection *pParticles, float flStrength,  void *pContext ) const
 {
 	int nFirst=std::max(0, std::min( MAX_PARTICLE_CONTROL_POINTS-1, m_nFirstControlPoint ) );
 	int nToSet=std::min( pParticles->m_nActiveParticles-m_nFirstSourcePoint, m_nNumControlPoints );
@@ -5082,36 +4351,21 @@ void C_OP_SetControlPointsToParticle::Operate( CParticleCollection *pParticles, 
 
 
 // set per child controlpoint - copy the positions of each particles to a single control point of a single child
-class C_OP_SetPerChildControlPoint : public CParticleOperatorInstance
+uint32 C_OP_SetPerChildControlPoint::GetWrittenAttributes_Impl( void ) const
 {
-	DECLARE_PARTICLE_OPERATOR( C_OP_SetPerChildControlPoint );
+	return 0;
+}
 
-	int m_nChildGroupID;
-	int m_nFirstControlPoint;
-	int m_nNumControlPoints;
-	int m_nFirstSourcePoint;
-	int m_nSkip;
-	bool m_bSetOrientation;
+uint32 C_OP_SetPerChildControlPoint::GetReadAttributes_Impl( void ) const
+{
+	return PARTICLE_ATTRIBUTE_XYZ_MASK | PARTICLE_ATTRIBUTE_PREV_XYZ_MASK | PARTICLE_ATTRIBUTE_PARTICLE_ID;
+}
 
+uint32 C_OP_SetPerChildControlPoint::GetFilter_Impl( void ) const
+{
+	return FILTER_POSITION_AND_VELOCITY_MASK;
+}
 
-	uint32 GetWrittenAttributes( void ) const
-	{
-		return 0;
-	}
-
-	uint32 GetReadAttributes( void ) const
-	{
-		return PARTICLE_ATTRIBUTE_XYZ_MASK | PARTICLE_ATTRIBUTE_PREV_XYZ_MASK | PARTICLE_ATTRIBUTE_PARTICLE_ID;
-	}
-
-	uint32 GetFilter( void ) const
-	{
-		return FILTER_POSITION_AND_VELOCITY_MASK;
-	}
-
-	void Operate( CParticleCollection *pParticles, float flStrength,  void *pContext ) const;
-
-};
 
 DEFINE_PARTICLE_OPERATOR( C_OP_SetPerChildControlPoint, "Set per child control point from particle positions", OPERATOR_GENERIC );
 
@@ -5124,7 +4378,7 @@ DMXELEMENT_UNPACK_FIELD( "set orientation", "0", bool, m_bSetOrientation )
 END_PARTICLE_OPERATOR_UNPACK( C_OP_SetPerChildControlPoint )
 
 
-void C_OP_SetPerChildControlPoint::Operate( CParticleCollection *pParticles, float flStrength,  void *pContext ) const
+void C_OP_SetPerChildControlPoint::Operate_Impl( CParticleCollection *pParticles, float flStrength,  void *pContext ) const
 {
 	int nToSet=std::min( m_nNumControlPoints, std::min( pParticles->m_nActiveParticles-m_nFirstSourcePoint, (int)pParticles->m_Children.size() ) );
 	if ( nToSet )
@@ -5166,53 +4420,37 @@ void C_OP_SetPerChildControlPoint::Operate( CParticleCollection *pParticles, flo
 //-----------------------------------------------------------------------------
 // Set Control Point Positions
 //-----------------------------------------------------------------------------
-class C_OP_SetControlPointPositions : public CParticleOperatorInstance
+uint32 C_OP_SetControlPointPositions::GetWrittenAttributes_Impl( void ) const
 {
-	DECLARE_PARTICLE_OPERATOR( C_OP_SetControlPointPositions );
+	return 0;
+}
 
-	bool m_bUseWorldLocation;
-	int m_nCP1, m_nCP1Parent;
-	int m_nCP2, m_nCP2Parent;
-	int m_nCP3, m_nCP3Parent;
-	int m_nCP4, m_nCP4Parent;
-	Vector m_vecCP1Pos, m_vecCP2Pos, m_vecCP3Pos, m_vecCP4Pos;
-	int m_nHeadLocation;
+uint32 C_OP_SetControlPointPositions::GetReadAttributes_Impl( void ) const
+{
+	return 0;
+}
 
-	uint32 GetWrittenAttributes( void ) const
-	{
-		return 0;
-	}
+uint32 C_OP_SetControlPointPositions::GetFilter_Impl( void ) const
+{
+	return FILTER_CONTROL_POINTS_MASK;
+}
 
-	uint32 GetReadAttributes( void ) const
-	{
-		return 0;
-	}
+bool C_OP_SetControlPointPositions::ShouldRunBeforeEmitters_Impl( void ) const
+{
+	return true;
+}
 
-	uint32 GetFilter( void ) const
-	{
-		return FILTER_CONTROL_POINTS_MASK;
-	}
+uint64 C_OP_SetControlPointPositions::GetReadControlPointMask_Impl() const
+{
+	int nRet = 0;
+	// these accesses are actually writes but we need them to end up in the mask
+	nRet |= ( 1ll << m_nCP1 ) | ( 1ll << m_nCP2 ) | ( 1ll << m_nCP3 ) | ( 1ll << m_nCP4 );
+	if ( m_bUseWorldLocation )
+		return nRet;
+	else
+		return nRet | ( 1ll << m_nHeadLocation );
+}
 
-	bool ShouldRunBeforeEmitters( void ) const
-	{
-		return true;
-	}
-
-	void Operate( CParticleCollection *pParticles, float flStrength,  void *pContext ) const;
-
-	uint64 GetReadControlPointMask() const
-	{
-		int nRet = 0;
-		// these accesses are actually writes but we need them to end up in the mask
-		nRet |= ( 1ll << m_nCP1 ) | ( 1ll << m_nCP2 ) | ( 1ll << m_nCP3 ) | ( 1ll << m_nCP4 );
-		if ( m_bUseWorldLocation )
-			return nRet;
-		else
-			return nRet | ( 1ll << m_nHeadLocation );
-	}
-
-
-};
 
 DEFINE_PARTICLE_OPERATOR( C_OP_SetControlPointPositions, "Set Control Point Positions", OPERATOR_GENERIC );
 
@@ -5233,7 +4471,7 @@ BEGIN_PARTICLE_OPERATOR_UNPACK( C_OP_SetControlPointPositions )
 	DMXELEMENT_UNPACK_FIELD( "Control Point to offset positions from", "0", int, m_nHeadLocation )
 END_PARTICLE_OPERATOR_UNPACK( C_OP_SetControlPointPositions )
 
-void C_OP_SetControlPointPositions::Operate( CParticleCollection *pParticles, float flStrength, void *pContext ) const
+void C_OP_SetControlPointPositions::Operate_Impl( CParticleCollection *pParticles, float flStrength, void *pContext ) const
 {
 	if ( !m_bUseWorldLocation )
 	{
@@ -5276,37 +4514,27 @@ void C_OP_SetControlPointPositions::Operate( CParticleCollection *pParticles, fl
 // The closer a particle is the the assigned control point, the less
 // it can move
 //-----------------------------------------------------------------------------
-class C_OP_DampenToCP : public CParticleOperatorInstance
+uint32 C_OP_DampenToCP::GetWrittenAttributes_Impl( void ) const
 {
-	DECLARE_PARTICLE_OPERATOR( C_OP_DampenToCP );
+	return PARTICLE_ATTRIBUTE_XYZ_MASK | PARTICLE_ATTRIBUTE_PREV_XYZ_MASK;
+}
 
-	int m_nControlPointNumber;
-	float m_flRange, m_flScale;
+uint32 C_OP_DampenToCP::GetReadAttributes_Impl( void ) const
+{
+	return PARTICLE_ATTRIBUTE_CREATION_TIME_MASK | PARTICLE_ATTRIBUTE_LIFE_DURATION_MASK |
+		PARTICLE_ATTRIBUTE_PARTICLE_ID_MASK;
+}
 
-	uint32 GetWrittenAttributes( void ) const
-	{
-		return PARTICLE_ATTRIBUTE_XYZ_MASK | PARTICLE_ATTRIBUTE_PREV_XYZ_MASK;
-	}
+uint64 C_OP_DampenToCP::GetReadControlPointMask_Impl() const
+{
+	return ( 1ULL << m_nControlPointNumber );
+}
 
-	uint32 GetReadAttributes( void ) const
-	{
-		return PARTICLE_ATTRIBUTE_CREATION_TIME_MASK | PARTICLE_ATTRIBUTE_LIFE_DURATION_MASK |
-			PARTICLE_ATTRIBUTE_PARTICLE_ID_MASK;
-	}
+void C_OP_DampenToCP::InitParams_Impl( CParticleSystemDefinition *pDef )
+{
+	m_nControlPointNumber = std::max( 0, std::min( MAX_PARTICLE_CONTROL_POINTS-1, m_nControlPointNumber ) );
+}
 
-	uint64 GetReadControlPointMask() const
-	{
-		return ( 1ULL << m_nControlPointNumber );
-	}
-
-	void InitParams( CParticleSystemDefinition *pDef )
-	{
-		m_nControlPointNumber = std::max( 0, std::min( MAX_PARTICLE_CONTROL_POINTS-1, m_nControlPointNumber ) );
-	}
-
-	void Operate( CParticleCollection *pParticles, float flStrength, void *pContext ) const;
-
-};
 
 DEFINE_PARTICLE_OPERATOR( C_OP_DampenToCP , "Movement Dampen Relative to Control Point", OPERATOR_GENERIC );
 
@@ -5316,7 +4544,7 @@ DMXELEMENT_UNPACK_FIELD( "falloff range", "100", float, m_flRange )
 DMXELEMENT_UNPACK_FIELD( "dampen scale", "1", float, m_flScale )
 END_PARTICLE_OPERATOR_UNPACK( C_OP_DampenToCP )
 
-void C_OP_DampenToCP::Operate( CParticleCollection *pParticles, float flStrength, void *pContext ) const
+void C_OP_DampenToCP::Operate_Impl( CParticleCollection *pParticles, float flStrength, void *pContext ) const
 {
 	if ( m_flRange <= 0.0f )
 		return;
@@ -5363,58 +4591,38 @@ void C_OP_DampenToCP::Operate( CParticleCollection *pParticles, float flStrength
 //-----------------------------------------------------------------------------
 // Distance Between CP Operator
 //-----------------------------------------------------------------------------
-class C_OP_DistanceBetweenCPs : public CParticleOperatorInstance
+uint32 C_OP_DistanceBetweenCPs::GetWrittenAttributes_Impl( void ) const
 {
-	DECLARE_PARTICLE_OPERATOR( C_OP_DistanceBetweenCPs );
+	return 1 << m_nFieldOutput;
+}
 
-	uint32 GetWrittenAttributes( void ) const
-	{
-		return 1 << m_nFieldOutput;
-	}
+uint32 C_OP_DistanceBetweenCPs::GetReadAttributes_Impl( void ) const
+{
+	return 0;
+}
 
-	uint32 GetReadAttributes( void ) const
-	{
-		return 0;
-	}
-	uint32 GetReadInitialAttributes( void ) const
-	{
-		return 1 << m_nFieldOutput;
-	}
+uint32 C_OP_DistanceBetweenCPs::GetReadInitialAttributes_Impl( void ) const
+{
+	return 1 << m_nFieldOutput;
+}
 
-	uint32 GetFilter( void ) const
-	{
-		return FILTER_PARAMETER_REMAPPING_MASK;
-	}
+uint32 C_OP_DistanceBetweenCPs::GetFilter_Impl( void ) const
+{
+	return FILTER_PARAMETER_REMAPPING_MASK;
+}
 
-	uint64 GetReadControlPointMask() const
-	{
-		return ( 1ULL << m_nStartCP ) | ( 1ULL << m_nEndCP );
-	}
+uint64 C_OP_DistanceBetweenCPs::GetReadControlPointMask_Impl() const
+{
+	return ( 1ULL << m_nStartCP ) | ( 1ULL << m_nEndCP );
+}
 
-	void InitParams( CParticleSystemDefinition *pDef )
-	{
-		m_nCollisionGroupNumber = g_pParticleSystemMgr->Query()->GetCollisionGroupFromName( m_CollisionGroupName );
-		m_nStartCP = std::max( 0, std::min( MAX_PARTICLE_CONTROL_POINTS-1, m_nStartCP ) );
-		m_nEndCP = std::max( 0, std::min( MAX_PARTICLE_CONTROL_POINTS-1, m_nEndCP ) );
-	}
+void C_OP_DistanceBetweenCPs::InitParams_Impl( CParticleSystemDefinition *pDef )
+{
+	m_nCollisionGroupNumber = g_pParticleSystemMgr->Query()->GetCollisionGroupFromName( m_CollisionGroupName );
+	m_nStartCP = std::max( 0, std::min( MAX_PARTICLE_CONTROL_POINTS-1, m_nStartCP ) );
+	m_nEndCP = std::max( 0, std::min( MAX_PARTICLE_CONTROL_POINTS-1, m_nEndCP ) );
+}
 
-	void Operate( CParticleCollection *pParticles, float flStrength,  void *pContext ) const;
-
-	int		m_nFieldOutput;
-	int		m_nStartCP;
-	int		m_nEndCP;
-	int		m_nCollisionGroupNumber;
-	float	m_flInputMin;
-	float	m_flInputMax;
-	float	m_flOutputMin;
-	float	m_flOutputMax;
-	float	m_flMaxTraceLength;
-	float	m_flLOSScale;
-	char	m_CollisionGroupName[128];
-	bool	m_bLOS;
-	bool	m_bScaleInitialRange;
-	bool	m_bScaleCurrent;
-};
 
 DEFINE_PARTICLE_OPERATOR( C_OP_DistanceBetweenCPs, "Remap Distance Between Two Control Points to Scalar", OPERATOR_GENERIC );
 
@@ -5434,7 +4642,7 @@ DMXELEMENT_UNPACK_FIELD( "output is scalar of initial random range","0", bool, m
 DMXELEMENT_UNPACK_FIELD( "output is scalar of current value","0", bool, m_bScaleCurrent )
 END_PARTICLE_OPERATOR_UNPACK( C_OP_DistanceBetweenCPs )
 
-void C_OP_DistanceBetweenCPs::Operate( CParticleCollection *pParticles, float flStrength,  void *pContext ) const
+void C_OP_DistanceBetweenCPs::Operate_Impl( CParticleCollection *pParticles, float flStrength,  void *pContext ) const
 {
 	// clamp the result to 0 and 1 if it's alpha
 	float flMin=m_flOutputMin;
@@ -5494,60 +4702,40 @@ void C_OP_DistanceBetweenCPs::Operate( CParticleCollection *pParticles, float fl
 //-----------------------------------------------------------------------------
 // Distance Between CP to CP Operator
 //-----------------------------------------------------------------------------
-class C_OP_DistanceBetweenCPsToCP : public CParticleOperatorInstance
+uint32 C_OP_DistanceBetweenCPsToCP::GetWrittenAttributes_Impl( void ) const
 {
-	DECLARE_PARTICLE_OPERATOR( C_OP_DistanceBetweenCPsToCP );
+	return 0;
+}
 
-	uint32 GetWrittenAttributes( void ) const
-	{
-		return 0;
-	}
+uint32 C_OP_DistanceBetweenCPsToCP::GetReadAttributes_Impl( void ) const
+{
+	return 0;
+}
 
-	uint32 GetReadAttributes( void ) const
-	{
-		return 0;
-	}
+uint32 C_OP_DistanceBetweenCPsToCP::GetFilter_Impl( void ) const
+{
+	return FILTER_PARAMETER_REMAPPING_MASK;
+}
 
-	uint32 GetFilter( void ) const
-	{
-		return FILTER_PARAMETER_REMAPPING_MASK;
-	}
+uint64 C_OP_DistanceBetweenCPsToCP::GetReadControlPointMask_Impl() const
+{
+	return ( 1ULL << m_nStartCP ) | ( 1ULL << m_nEndCP ) | ( 1ULL << m_nOutputCP );
+}
 
-	uint64 GetReadControlPointMask() const
-	{
-		return ( 1ULL << m_nStartCP ) | ( 1ULL << m_nEndCP ) | ( 1ULL << m_nOutputCP );
-	}
+void C_OP_DistanceBetweenCPsToCP::InitParams_Impl( CParticleSystemDefinition *pDef )
+{
+	m_nCollisionGroupNumber = g_pParticleSystemMgr->Query()->GetCollisionGroupFromName( m_CollisionGroupName );
+	m_nStartCP = std::max( 0, std::min( MAX_PARTICLE_CONTROL_POINTS-1, m_nStartCP ) );
+	m_nEndCP = std::max( 0, std::min( MAX_PARTICLE_CONTROL_POINTS-1, m_nEndCP ) );
+	m_nOutputCP = std::max( 0, std::min( MAX_PARTICLE_CONTROL_POINTS-1, m_nOutputCP ) );
+	m_nOutputCPField = std::max( 0, std::min( 2, m_nOutputCPField ) );
+}
 
-	void InitParams( CParticleSystemDefinition *pDef )
-	{
-		m_nCollisionGroupNumber = g_pParticleSystemMgr->Query()->GetCollisionGroupFromName( m_CollisionGroupName );
-		m_nStartCP = std::max( 0, std::min( MAX_PARTICLE_CONTROL_POINTS-1, m_nStartCP ) );
-		m_nEndCP = std::max( 0, std::min( MAX_PARTICLE_CONTROL_POINTS-1, m_nEndCP ) );
-		m_nOutputCP = std::max( 0, std::min( MAX_PARTICLE_CONTROL_POINTS-1, m_nOutputCP ) );
-		m_nOutputCPField = std::max( 0, std::min( 2, m_nOutputCPField ) );
-	}
+bool C_OP_DistanceBetweenCPsToCP::ShouldRunBeforeEmitters_Impl( void ) const
+{
+	return true;
+}
 
-	bool ShouldRunBeforeEmitters( void ) const
-	{
-		return true;
-	}
-
-	void Operate( CParticleCollection *pParticles, float flStrength,  void *pContext ) const;
-
-	int		m_nStartCP;
-	int		m_nEndCP;
-	int		m_nOutputCP;
-	int		m_nOutputCPField;
-	int		m_nCollisionGroupNumber;
-	float	m_flInputMin;
-	float	m_flInputMax;
-	float	m_flOutputMin;
-	float	m_flOutputMax;
-	float	m_flMaxTraceLength;
-	float	m_flLOSScale;
-	bool	m_bLOS;
-	char	m_CollisionGroupName[128];
-};
 
 DEFINE_PARTICLE_OPERATOR( C_OP_DistanceBetweenCPsToCP, "Remap Distance Between Two Control Points to CP", OPERATOR_GENERIC );
 
@@ -5566,7 +4754,7 @@ DMXELEMENT_UNPACK_FIELD( "Maximum Trace Length", "-1", float, m_flMaxTraceLength
 DMXELEMENT_UNPACK_FIELD( "LOS Failure Scale", "0", float, m_flLOSScale )
 END_PARTICLE_OPERATOR_UNPACK( C_OP_DistanceBetweenCPsToCP )
 
-void C_OP_DistanceBetweenCPsToCP::Operate( CParticleCollection *pParticles, float flStrength,  void *pContext ) const
+void C_OP_DistanceBetweenCPsToCP::Operate_Impl( CParticleCollection *pParticles, float flStrength,  void *pContext ) const
 {
 	Vector vecControlPoint1 = pParticles->GetControlPointAtCurrentTime( m_nStartCP );
 	Vector vecControlPoint2 = pParticles->GetControlPointAtCurrentTime( m_nEndCP );
@@ -5601,59 +4789,42 @@ void C_OP_DistanceBetweenCPsToCP::Operate( CParticleCollection *pParticles, floa
 //-----------------------------------------------------------------------------
 // Percentage Between CP to Scalar Operator
 //-----------------------------------------------------------------------------
-class C_OP_PercentageBetweenCPs : public CParticleOperatorInstance
+uint32 C_OP_PercentageBetweenCPs::GetWrittenAttributes_Impl( void ) const
 {
-	DECLARE_PARTICLE_OPERATOR( C_OP_PercentageBetweenCPs );
+	return 1 << m_nFieldOutput;
+}
 
-	uint32 GetWrittenAttributes( void ) const
+uint32 C_OP_PercentageBetweenCPs::GetReadAttributes_Impl( void ) const
+{
+	return PARTICLE_ATTRIBUTE_XYZ_MASK;
+}
+
+uint32 C_OP_PercentageBetweenCPs::GetReadInitialAttributes_Impl( void ) const
+{
+	return 1 << m_nFieldOutput;
+}
+
+uint32 C_OP_PercentageBetweenCPs::GetFilter_Impl( void ) const
+{
+	return FILTER_PARAMETER_REMAPPING_MASK;
+}
+
+uint64 C_OP_PercentageBetweenCPs::GetReadControlPointMask_Impl() const
+{
+	return ( 1ULL << m_nStartCP ) | ( 1ULL << m_nEndCP );
+}
+
+void C_OP_PercentageBetweenCPs::InitParams_Impl( CParticleSystemDefinition *pDef )
+{
+	m_nStartCP = std::max( 0, std::min( MAX_PARTICLE_CONTROL_POINTS-1, m_nStartCP ) );
+	m_nEndCP = std::max( 0, std::min( MAX_PARTICLE_CONTROL_POINTS-1, m_nEndCP ) );
+	if ( ATTRIBUTES_WHICH_ARE_0_TO_1 & ( 1 << m_nFieldOutput ) )
 	{
-		return 1 << m_nFieldOutput;
+		m_flOutputMin = clamp(m_flOutputMin, 0.0f, 1.0f );
+		m_flOutputMax = clamp(m_flOutputMax, 0.0f, 1.0f );
 	}
+}
 
-	uint32 GetReadAttributes( void ) const
-	{
-		return PARTICLE_ATTRIBUTE_XYZ_MASK;
-	}
-	uint32 GetReadInitialAttributes( void ) const
-	{
-		return 1 << m_nFieldOutput;
-	}
-
-	uint32 GetFilter( void ) const
-	{
-		return FILTER_PARAMETER_REMAPPING_MASK;
-	}
-
-	uint64 GetReadControlPointMask() const
-	{
-		return ( 1ULL << m_nStartCP ) | ( 1ULL << m_nEndCP );
-	}
-
-	void InitParams( CParticleSystemDefinition *pDef )
-	{
-		m_nStartCP = std::max( 0, std::min( MAX_PARTICLE_CONTROL_POINTS-1, m_nStartCP ) );
-		m_nEndCP = std::max( 0, std::min( MAX_PARTICLE_CONTROL_POINTS-1, m_nEndCP ) );
-		if ( ATTRIBUTES_WHICH_ARE_0_TO_1 & ( 1 << m_nFieldOutput ) )
-		{
-			m_flOutputMin = clamp(m_flOutputMin, 0.0f, 1.0f );
-			m_flOutputMax = clamp(m_flOutputMax, 0.0f, 1.0f );
-		}
-	}
-
-	void Operate( CParticleCollection *pParticles, float flStrength,  void *pContext ) const;
-
-	int		m_nFieldOutput;
-	float	m_flInputMin;
-	float	m_flInputMax;
-	float	m_flOutputMin;
-	float	m_flOutputMax;
-	int		m_nStartCP;
-	int		m_nEndCP;
-	bool	m_bScaleInitialRange;
-	bool	m_bScaleCurrent;
-	bool	m_bActiveRange;
-	bool	m_bRadialCheck;
-};
 
 DEFINE_PARTICLE_OPERATOR( C_OP_PercentageBetweenCPs, "Remap Percentage Between Two Control Points to Scalar", OPERATOR_GENERIC );
 
@@ -5671,7 +4842,7 @@ DMXELEMENT_UNPACK_FIELD( "only active within input range","0", bool, m_bActiveRa
 DMXELEMENT_UNPACK_FIELD( "treat distance between points as radius","1", bool, m_bRadialCheck )
 END_PARTICLE_OPERATOR_UNPACK( C_OP_PercentageBetweenCPs )
 
-void C_OP_PercentageBetweenCPs::Operate( CParticleCollection *pParticles, float flStrength,  void *pContext ) const
+void C_OP_PercentageBetweenCPs::Operate_Impl( CParticleCollection *pParticles, float flStrength,  void *pContext ) const
 {
 	Vector vecControlPoint1 = pParticles->GetControlPointAtCurrentTime( m_nStartCP );
 	Vector vecControlPoint2 = pParticles->GetControlPointAtCurrentTime( m_nEndCP );
@@ -5748,54 +4919,37 @@ void C_OP_PercentageBetweenCPs::Operate( CParticleCollection *pParticles, float 
 //-----------------------------------------------------------------------------
 // Percentage Between CP to Vector Operator
 //-----------------------------------------------------------------------------
-class C_OP_PercentageBetweenCPsVector : public CParticleOperatorInstance
+uint32 C_OP_PercentageBetweenCPsVector::GetWrittenAttributes_Impl( void ) const
 {
-	DECLARE_PARTICLE_OPERATOR( C_OP_PercentageBetweenCPsVector );
+	return 1 << m_nFieldOutput;
+}
 
-	uint32 GetWrittenAttributes( void ) const
-	{
-		return 1 << m_nFieldOutput;
-	}
+uint32 C_OP_PercentageBetweenCPsVector::GetReadAttributes_Impl( void ) const
+{
+	return PARTICLE_ATTRIBUTE_XYZ_MASK;
+}
 
-	uint32 GetReadAttributes( void ) const
-	{
-		return PARTICLE_ATTRIBUTE_XYZ_MASK;
-	}
-	uint32 GetReadInitialAttributes( void ) const
-	{
-		return 1 << m_nFieldOutput;
-	}
+uint32 C_OP_PercentageBetweenCPsVector::GetReadInitialAttributes_Impl( void ) const
+{
+	return 1 << m_nFieldOutput;
+}
 
-	uint32 GetFilter( void ) const
-	{
-		return FILTER_PARAMETER_REMAPPING_MASK;
-	}
+uint32 C_OP_PercentageBetweenCPsVector::GetFilter_Impl( void ) const
+{
+	return FILTER_PARAMETER_REMAPPING_MASK;
+}
 
-	uint64 GetReadControlPointMask() const
-	{
-		return ( 1ULL << m_nStartCP ) | ( 1ULL << m_nEndCP );
-	}
+uint64 C_OP_PercentageBetweenCPsVector::GetReadControlPointMask_Impl() const
+{
+	return ( 1ULL << m_nStartCP ) | ( 1ULL << m_nEndCP );
+}
 
-	void InitParams( CParticleSystemDefinition *pDef )
-	{
-		m_nStartCP = std::max( 0, std::min( MAX_PARTICLE_CONTROL_POINTS-1, m_nStartCP ) );
-		m_nEndCP = std::max( 0, std::min( MAX_PARTICLE_CONTROL_POINTS-1, m_nEndCP ) );
-	}
+void C_OP_PercentageBetweenCPsVector::InitParams_Impl( CParticleSystemDefinition *pDef )
+{
+	m_nStartCP = std::max( 0, std::min( MAX_PARTICLE_CONTROL_POINTS-1, m_nStartCP ) );
+	m_nEndCP = std::max( 0, std::min( MAX_PARTICLE_CONTROL_POINTS-1, m_nEndCP ) );
+}
 
-	void Operate( CParticleCollection *pParticles, float flStrength,  void *pContext ) const;
-
-	int		m_nFieldOutput;
-	float	m_flInputMin;
-	float	m_flInputMax;
-	Vector	m_vecOutputMin;
-	Vector	m_vecOutputMax;
-	int		m_nStartCP;
-	int		m_nEndCP;
-	bool	m_bScaleInitialRange;
-	bool	m_bScaleCurrent;
-	bool	m_bActiveRange;
-	bool	m_bRadialCheck;
-};
 
 DEFINE_PARTICLE_OPERATOR( C_OP_PercentageBetweenCPsVector, "Remap Percentage Between Two Control Points to Vector", OPERATOR_GENERIC );
 
@@ -5813,7 +4967,7 @@ DMXELEMENT_UNPACK_FIELD( "only active within input range","0", bool, m_bActiveRa
 DMXELEMENT_UNPACK_FIELD( "treat distance between points as radius","1", bool, m_bRadialCheck )
 END_PARTICLE_OPERATOR_UNPACK( C_OP_PercentageBetweenCPsVector )
 
-void C_OP_PercentageBetweenCPsVector::Operate( CParticleCollection *pParticles, float flStrength,  void *pContext ) const
+void C_OP_PercentageBetweenCPsVector::Operate_Impl( CParticleCollection *pParticles, float flStrength,  void *pContext ) const
 {
 	Vector vecControlPoint1 = pParticles->GetControlPointAtCurrentTime( m_nStartCP );
 	Vector vecControlPoint2 = pParticles->GetControlPointAtCurrentTime( m_nEndCP );
@@ -5892,58 +5046,37 @@ void C_OP_PercentageBetweenCPsVector::Operate( CParticleCollection *pParticles, 
 //-----------------------------------------------------------------------------
 // Distance to CP Operator
 //-----------------------------------------------------------------------------
-class C_OP_DistanceToCP : public CParticleOperatorInstance
+uint32 C_OP_DistanceToCP::GetWrittenAttributes_Impl( void ) const
 {
-	DECLARE_PARTICLE_OPERATOR( C_OP_DistanceToCP );
+	return 1 << m_nFieldOutput;
+}
 
-	uint32 GetWrittenAttributes( void ) const
-	{
-		return 1 << m_nFieldOutput;
-	}
+uint32 C_OP_DistanceToCP::GetReadAttributes_Impl( void ) const
+{
+	return PARTICLE_ATTRIBUTE_XYZ_MASK;
+}
 
-	uint32 GetReadAttributes( void ) const
-	{
-		return PARTICLE_ATTRIBUTE_XYZ_MASK;
-	}
+uint32 C_OP_DistanceToCP::GetReadInitialAttributes_Impl( void ) const
+{
+	return 1 << m_nFieldOutput;
+}
 
-	uint32 GetReadInitialAttributes( void ) const
-	{
-		return 1 << m_nFieldOutput;
-	}
-	
-	uint32 GetFilter( void ) const
-	{
-		return FILTER_PARAMETER_REMAPPING_MASK;
-	}
+uint32 C_OP_DistanceToCP::GetFilter_Impl( void ) const
+{
+	return FILTER_PARAMETER_REMAPPING_MASK;
+}
 
-	uint64 GetReadControlPointMask() const
-	{
-		return ( 1ULL << m_nStartCP );
-	}
+uint64 C_OP_DistanceToCP::GetReadControlPointMask_Impl() const
+{
+	return ( 1ULL << m_nStartCP );
+}
 
-	void InitParams( CParticleSystemDefinition *pDef )
-	{
-		m_nCollisionGroupNumber = g_pParticleSystemMgr->Query()->GetCollisionGroupFromName( m_CollisionGroupName );
-		m_nStartCP = std::max( 0, std::min( MAX_PARTICLE_CONTROL_POINTS-1, m_nStartCP ) );
-	}
+void C_OP_DistanceToCP::InitParams_Impl( CParticleSystemDefinition *pDef )
+{
+	m_nCollisionGroupNumber = g_pParticleSystemMgr->Query()->GetCollisionGroupFromName( m_CollisionGroupName );
+	m_nStartCP = std::max( 0, std::min( MAX_PARTICLE_CONTROL_POINTS-1, m_nStartCP ) );
+}
 
-	void Operate( CParticleCollection *pParticles, float flStrength,  void *pContext ) const;
-
-	int		m_nFieldOutput;
-	float	m_flInputMin;
-	float	m_flInputMax;
-	float	m_flOutputMin;
-	float	m_flOutputMax;
-	int		m_nStartCP;
-	bool	m_bLOS;
-	char	m_CollisionGroupName[128];
-	int		m_nCollisionGroupNumber;
-	float	m_flMaxTraceLength;
-	float	m_flLOSScale;
-	bool	m_bScaleInitialRange;
-	bool	m_bScaleCurrent;
-	bool	m_bActiveRange;
-};
 
 DEFINE_PARTICLE_OPERATOR( C_OP_DistanceToCP, "Remap Distance to Control Point to Scalar", OPERATOR_GENERIC );
 
@@ -5963,7 +5096,7 @@ DMXELEMENT_UNPACK_FIELD( "output is scalar of current value","0", bool, m_bScale
 DMXELEMENT_UNPACK_FIELD( "only active within specified distance","0", bool, m_bActiveRange )
 END_PARTICLE_OPERATOR_UNPACK( C_OP_DistanceToCP )
 
-void C_OP_DistanceToCP::Operate( CParticleCollection *pParticles, float flStrength,  void *pContext ) const
+void C_OP_DistanceToCP::Operate_Impl( CParticleCollection *pParticles, float flStrength,  void *pContext ) const
 {
 	// clamp the result to 0 and 1 if it's alpha
 	float flMin=m_flOutputMin;
@@ -6025,43 +5158,31 @@ void C_OP_DistanceToCP::Operate( CParticleCollection *pParticles, float flStreng
 //-----------------------------------------------------------------------------
 // Assign CP to Player
 //-----------------------------------------------------------------------------
-class C_OP_SetControlPointToPlayer : public CParticleOperatorInstance
+uint32 C_OP_SetControlPointToPlayer::GetWrittenAttributes_Impl( void ) const
 {
-	DECLARE_PARTICLE_OPERATOR( C_OP_SetControlPointToPlayer );
+	return 0;
+}
 
-	int m_nCP1;
-	Vector m_vecCP1Pos;
-	bool m_bOrientToEyes;
+uint32 C_OP_SetControlPointToPlayer::GetReadAttributes_Impl( void ) const
+{
+	return 0;
+}
 
-	uint32 GetWrittenAttributes( void ) const
-	{
-		return 0;
-	}
+uint32 C_OP_SetControlPointToPlayer::GetFilter_Impl( void ) const
+{
+	return FILTER_CONTROL_POINTS_MASK;
+}
 
-	uint32 GetReadAttributes( void ) const
-	{
-		return 0;
-	}
+void C_OP_SetControlPointToPlayer::InitParams_Impl( CParticleSystemDefinition *pDef )
+{
+	m_nCP1 = std::max( 0, std::min( MAX_PARTICLE_CONTROL_POINTS-1, m_nCP1 ) );
+}
 
-	uint32 GetFilter( void ) const
-	{
-		return FILTER_CONTROL_POINTS_MASK;
-	}
+bool C_OP_SetControlPointToPlayer::ShouldRunBeforeEmitters_Impl( void ) const
+{
+	return true;
+}
 
-	void InitParams( CParticleSystemDefinition *pDef )
-	{
-		m_nCP1 = std::max( 0, std::min( MAX_PARTICLE_CONTROL_POINTS-1, m_nCP1 ) );
-	}
-
-	bool ShouldRunBeforeEmitters( void ) const
-	{
-		return true;
-	}
-
-	void Operate( CParticleCollection *pParticles, float flStrength,  void *pContext ) const;
-
-
-};
 
 DEFINE_PARTICLE_OPERATOR( C_OP_SetControlPointToPlayer, "Set Control Point To Player", OPERATOR_GENERIC );
 
@@ -6071,7 +5192,7 @@ DMXELEMENT_UNPACK_FIELD( "Control Point Offset", "0 0 0", Vector, m_vecCP1Pos )
 DMXELEMENT_UNPACK_FIELD( "Use Eye Orientation", "0", bool, m_bOrientToEyes )
 END_PARTICLE_OPERATOR_UNPACK( C_OP_SetControlPointToPlayer )
 
-void C_OP_SetControlPointToPlayer::Operate( CParticleCollection *pParticles, float flStrength, void *pContext ) const
+void C_OP_SetControlPointToPlayer::Operate_Impl( CParticleCollection *pParticles, float flStrength, void *pContext ) const
 {
 	Vector vecClientPos =g_pParticleSystemMgr->Query()->GetLocalPlayerPos();
 	pParticles->SetControlPoint( m_nCP1, m_vecCP1Pos + vecClientPos );
@@ -6094,43 +5215,30 @@ void C_OP_SetControlPointToPlayer::Operate( CParticleCollection *pParticles, flo
 
 
 
-class C_OP_MoveToHitbox : public CParticleOperatorInstance
+uint32 C_OP_MoveToHitbox::GetWrittenAttributes_Impl( void ) const
 {
-	DECLARE_PARTICLE_OPERATOR( C_OP_MoveToHitbox );
+	return PARTICLE_ATTRIBUTE_XYZ_MASK | PARTICLE_ATTRIBUTE_PREV_XYZ_MASK;
+}
 
-	int m_nControlPointNumber;
-	int m_nControlPointNumberOverride;
-	float m_flLifeTimeLerpStart;
-	float m_flLifeTimeLerpEnd;
-	char m_HitboxSetName[128];
+uint32 C_OP_MoveToHitbox::GetReadAttributes_Impl( void ) const
+{
+	int ret= PARTICLE_ATTRIBUTE_XYZ_MASK | PARTICLE_ATTRIBUTE_PREV_XYZ_MASK |
+		PARTICLE_ATTRIBUTE_HITBOX_RELATIVE_XYZ_MASK | PARTICLE_ATTRIBUTE_HITBOX_INDEX_MASK;
+	ret |= PARTICLE_ATTRIBUTE_CREATION_TIME_MASK;
+	return ret;
 
-	uint32 GetWrittenAttributes( void ) const
-	{
-		return PARTICLE_ATTRIBUTE_XYZ_MASK | PARTICLE_ATTRIBUTE_PREV_XYZ_MASK;
-	}
+}
 
-	uint32 GetReadAttributes( void ) const
-	{
-		int ret= PARTICLE_ATTRIBUTE_XYZ_MASK | PARTICLE_ATTRIBUTE_PREV_XYZ_MASK |
-			PARTICLE_ATTRIBUTE_HITBOX_RELATIVE_XYZ_MASK | PARTICLE_ATTRIBUTE_HITBOX_INDEX_MASK;
-		ret |= PARTICLE_ATTRIBUTE_CREATION_TIME_MASK;
-		return ret;
+uint64 C_OP_MoveToHitbox::GetReadControlPointMask_Impl() const
+{
+	return ( 1ULL << m_nControlPointNumber );
+}
 
-	}
+void C_OP_MoveToHitbox::InitParams_Impl( CParticleSystemDefinition *pDef )
+{
+	m_nControlPointNumber = std::max( 0, std::min( MAX_PARTICLE_CONTROL_POINTS-1, m_nControlPointNumber ) );
+}
 
-	uint64 GetReadControlPointMask() const
-	{
-		return ( 1ULL << m_nControlPointNumber );
-	}
-
-	void InitParams( CParticleSystemDefinition *pDef )
-	{
-		m_nControlPointNumber = std::max( 0, std::min( MAX_PARTICLE_CONTROL_POINTS-1, m_nControlPointNumber ) );
-	}
-
-	void Operate( CParticleCollection *pParticles, float flStrength, void *pContext ) const;
-
-};
 
 DEFINE_PARTICLE_OPERATOR( C_OP_MoveToHitbox , "Movement Lerp to Hitbox", OPERATOR_GENERIC );
 
@@ -6141,7 +5249,7 @@ DMXELEMENT_UNPACK_FIELD( "lifetime lerp end", "1", float, m_flLifeTimeLerpEnd )
 DMXELEMENT_UNPACK_FIELD_STRING( "hitbox set", "effects", m_HitboxSetName )
 END_PARTICLE_OPERATOR_UNPACK( C_OP_MoveToHitbox )
 
-void C_OP_MoveToHitbox::Operate( CParticleCollection *pParticles, float flStrength, void *pContext ) const
+void C_OP_MoveToHitbox::Operate_Impl( CParticleCollection *pParticles, float flStrength, void *pContext ) const
 {
 	pParticles->UpdateHitBoxInfo( m_nControlPointNumber, m_HitboxSetName );
 	if ( pParticles->ControlPointHitBox( m_nControlPointNumber ).CurAndPrevValid() )
@@ -6204,42 +5312,30 @@ void C_OP_MoveToHitbox::Operate( CParticleCollection *pParticles, float flStreng
 
 
 
-class C_OP_LockToBone : public CParticleOperatorInstance
+uint32 C_OP_LockToBone::GetWrittenAttributes_Impl( void ) const
 {
-	DECLARE_PARTICLE_OPERATOR( C_OP_LockToBone );
+	return PARTICLE_ATTRIBUTE_XYZ_MASK | PARTICLE_ATTRIBUTE_PREV_XYZ_MASK;
+}
 
-	int m_nControlPointNumber;
-	float m_flLifeTimeFadeStart;
-	float m_flLifeTimeFadeEnd;
-	char m_HitboxSetName[128];
+uint32 C_OP_LockToBone::GetReadAttributes_Impl( void ) const
+{
+	int ret= PARTICLE_ATTRIBUTE_XYZ_MASK | PARTICLE_ATTRIBUTE_PREV_XYZ_MASK |
+		PARTICLE_ATTRIBUTE_HITBOX_RELATIVE_XYZ_MASK | PARTICLE_ATTRIBUTE_HITBOX_INDEX_MASK;
+	ret |= PARTICLE_ATTRIBUTE_CREATION_TIME_MASK;
+	return ret;
 
-	uint32 GetWrittenAttributes( void ) const
-	{
-		return PARTICLE_ATTRIBUTE_XYZ_MASK | PARTICLE_ATTRIBUTE_PREV_XYZ_MASK;
-	}
+}
 
-	uint32 GetReadAttributes( void ) const
-	{
-		int ret= PARTICLE_ATTRIBUTE_XYZ_MASK | PARTICLE_ATTRIBUTE_PREV_XYZ_MASK |
-			PARTICLE_ATTRIBUTE_HITBOX_RELATIVE_XYZ_MASK | PARTICLE_ATTRIBUTE_HITBOX_INDEX_MASK;
-		ret |= PARTICLE_ATTRIBUTE_CREATION_TIME_MASK;
-		return ret;
+uint64 C_OP_LockToBone::GetReadControlPointMask_Impl() const
+{
+	return ( 1ULL << m_nControlPointNumber );
+}
 
-	}
+void C_OP_LockToBone::InitParams_Impl( CParticleSystemDefinition *pDef )
+{
+	m_nControlPointNumber = std::max( 0, std::min( MAX_PARTICLE_CONTROL_POINTS-1, m_nControlPointNumber ) );
+}
 
-	uint64 GetReadControlPointMask() const
-	{
-		return ( 1ULL << m_nControlPointNumber );
-	}
-
-	void InitParams( CParticleSystemDefinition *pDef )
-	{
-		m_nControlPointNumber = std::max( 0, std::min( MAX_PARTICLE_CONTROL_POINTS-1, m_nControlPointNumber ) );
-	}
-
-	void Operate( CParticleCollection *pParticles, float flStrength, void *pContext ) const;
-
-};
 
 DEFINE_PARTICLE_OPERATOR( C_OP_LockToBone , "Movement Lock to Bone", OPERATOR_GENERIC );
 
@@ -6250,7 +5346,7 @@ BEGIN_PARTICLE_OPERATOR_UNPACK( C_OP_LockToBone )
 	DMXELEMENT_UNPACK_FIELD_STRING( "hitbox set", "effects", m_HitboxSetName )
 END_PARTICLE_OPERATOR_UNPACK( C_OP_LockToBone )
 
-void C_OP_LockToBone::Operate( CParticleCollection *pParticles, float flStrength, void *pContext ) const
+void C_OP_LockToBone::Operate_Impl( CParticleCollection *pParticles, float flStrength, void *pContext ) const
 {
 	pParticles->UpdateHitBoxInfo( m_nControlPointNumber, m_HitboxSetName );
 	if ( pParticles->ControlPointHitBox( m_nControlPointNumber ).CurAndPrevValid() )
@@ -6327,56 +5423,39 @@ void C_OP_LockToBone::Operate( CParticleCollection *pParticles, float flStrength
 // Sets control point to a specified point based on cp's 
 // percentage distance between two points
 //-----------------------------------------------------------------------------
-class C_OP_CPOffsetToPercentageBetweenCPs : public CParticleOperatorInstance
+uint32 C_OP_CPOffsetToPercentageBetweenCPs::GetWrittenAttributes_Impl( void ) const
 {
-	DECLARE_PARTICLE_OPERATOR( C_OP_CPOffsetToPercentageBetweenCPs );
+	return 0;
+}
 
-	uint32 GetWrittenAttributes( void ) const
-	{
-		return 0;
-	}
+uint32 C_OP_CPOffsetToPercentageBetweenCPs::GetReadAttributes_Impl( void ) const
+{
+	return 0;
+}
 
-	uint32 GetReadAttributes( void ) const
-	{
-		return 0;
-	}
-	uint32 GetReadInitialAttributes( void ) const
-	{
-		return 0;
-	}
+uint32 C_OP_CPOffsetToPercentageBetweenCPs::GetReadInitialAttributes_Impl( void ) const
+{
+	return 0;
+}
 
-	uint32 GetFilter( void ) const
-	{
-		return FILTER_PARAMETER_REMAPPING_MASK;
-	}
+uint32 C_OP_CPOffsetToPercentageBetweenCPs::GetFilter_Impl( void ) const
+{
+	return FILTER_PARAMETER_REMAPPING_MASK;
+}
 
-	uint64 GetReadControlPointMask() const
-	{
-		return ( 1ULL << m_nStartCP ) | ( 1ULL << m_nEndCP ) | ( 1ULL << m_nOffsetCP ) | ( 1ULL << m_nOuputCP ) ;
-	}
+uint64 C_OP_CPOffsetToPercentageBetweenCPs::GetReadControlPointMask_Impl() const
+{
+	return ( 1ULL << m_nStartCP ) | ( 1ULL << m_nEndCP ) | ( 1ULL << m_nOffsetCP ) | ( 1ULL << m_nOuputCP ) ;
+}
 
-	void InitParams( CParticleSystemDefinition *pDef )
-	{
-		m_nStartCP = std::max( 0, std::min( MAX_PARTICLE_CONTROL_POINTS-1, m_nStartCP ) );
-		m_nEndCP = std::max( 0, std::min( MAX_PARTICLE_CONTROL_POINTS-1, m_nEndCP ) );
-		m_nOffsetCP = std::max( 0, std::min( MAX_PARTICLE_CONTROL_POINTS-1, m_nOffsetCP ) );
-		m_nOuputCP = std::max( 0, std::min( MAX_PARTICLE_CONTROL_POINTS-1, m_nOuputCP ) );
-	}
+void C_OP_CPOffsetToPercentageBetweenCPs::InitParams_Impl( CParticleSystemDefinition *pDef )
+{
+	m_nStartCP = std::max( 0, std::min( MAX_PARTICLE_CONTROL_POINTS-1, m_nStartCP ) );
+	m_nEndCP = std::max( 0, std::min( MAX_PARTICLE_CONTROL_POINTS-1, m_nEndCP ) );
+	m_nOffsetCP = std::max( 0, std::min( MAX_PARTICLE_CONTROL_POINTS-1, m_nOffsetCP ) );
+	m_nOuputCP = std::max( 0, std::min( MAX_PARTICLE_CONTROL_POINTS-1, m_nOuputCP ) );
+}
 
-	void Operate( CParticleCollection *pParticles, float flStrength,  void *pContext ) const;
-
-	float	m_flInputMin;
-	float	m_flInputMax;
-	float	m_flInputBias;
-	int		m_nStartCP;
-	int		m_nEndCP;
-	int		m_nOffsetCP;
-	int		m_nOuputCP;
-	int		m_nInputCP;
-	bool	m_bRadialCheck;
-	bool	m_bScaleOffset;
-	Vector	m_vecOffset;
-};
 
 DEFINE_PARTICLE_OPERATOR( C_OP_CPOffsetToPercentageBetweenCPs, "Set CP Offset to CP Percentage Between Two Control Points", OPERATOR_GENERIC );
 
@@ -6394,7 +5473,7 @@ DMXELEMENT_UNPACK_FIELD( "treat distance between points as radius","1", bool, m_
 DMXELEMENT_UNPACK_FIELD( "treat offset as scale of total distance","0", bool, m_bScaleOffset )
 END_PARTICLE_OPERATOR_UNPACK( C_OP_CPOffsetToPercentageBetweenCPs )
 
-void C_OP_CPOffsetToPercentageBetweenCPs::Operate( CParticleCollection *pParticles, float flStrength,  void *pContext ) const
+void C_OP_CPOffsetToPercentageBetweenCPs::Operate_Impl( CParticleCollection *pParticles, float flStrength,  void *pContext ) const
 {
 	Vector vecControlPoint1 = pParticles->GetControlPointAtCurrentTime( m_nStartCP );
 	Vector vecControlPoint2 = pParticles->GetControlPointAtCurrentTime( m_nEndCP );
@@ -6436,38 +5515,26 @@ void C_OP_CPOffsetToPercentageBetweenCPs::Operate( CParticleCollection *pParticl
 //-----------------------------------------------------------------------------
 // Plane Cull Operator - cull particles on the "wrong" side of a plane
 //-----------------------------------------------------------------------------
-class C_OP_PlaneCull : public CParticleOperatorInstance
+uint32 C_OP_PlaneCull::GetWrittenAttributes_Impl( void ) const
 {
-	int m_nPlaneControlPoint;
-	Vector m_vecPlaneDirection;
-	float m_flPlaneOffset;
+	return 0;
+}
 
-	DECLARE_PARTICLE_OPERATOR( C_OP_PlaneCull );
+uint32 C_OP_PlaneCull::GetReadAttributes_Impl( void ) const
+{
+	return PARTICLE_ATTRIBUTE_XYZ_MASK;
+}
 
-	uint32 GetWrittenAttributes( void ) const
-	{
-		return 0;
-	}
+uint32 C_OP_PlaneCull::GetFilter_Impl( void ) const
+{
+	return FILTER_LIFE_DURATION_MASK;
+}
 
-	uint32 GetReadAttributes( void ) const
-	{
-		return PARTICLE_ATTRIBUTE_XYZ_MASK;
-	}
+uint64 C_OP_PlaneCull::GetReadControlPointMask_Impl() const
+{
+	return ( 1ULL << m_nPlaneControlPoint );
+}
 
-	uint32 GetFilter( void ) const
-	{
-		return FILTER_LIFE_DURATION_MASK;
-	}
-
-
-	uint64 GetReadControlPointMask() const
-	{
-		return ( 1ULL << m_nPlaneControlPoint );
-	}
-
-	void Operate( CParticleCollection *pParticles, float flStrength,  void *pContext ) const;
-
-};
 
 DEFINE_PARTICLE_OPERATOR( C_OP_PlaneCull, "Cull when crossing plane", OPERATOR_GENERIC );
 
@@ -6477,7 +5544,7 @@ BEGIN_PARTICLE_OPERATOR_UNPACK( C_OP_PlaneCull )
 	DMXELEMENT_UNPACK_FIELD( "Plane Normal", "0 0 1", Vector, m_vecPlaneDirection )
 END_PARTICLE_OPERATOR_UNPACK( C_OP_PlaneCull )
 
-void C_OP_PlaneCull::Operate( CParticleCollection *pParticles, float flStrength,  void *pContext ) const
+void C_OP_PlaneCull::Operate_Impl( CParticleCollection *pParticles, float flStrength,  void *pContext ) const
 {
 	C4VAttributeIterator pXYZ( PARTICLE_ATTRIBUTE_XYZ, pParticles );
 	int nLimit = pParticles->m_nPaddedActiveParticles << 2;
@@ -6519,41 +5586,26 @@ void C_OP_PlaneCull::Operate( CParticleCollection *pParticles, float flStrength,
 //-----------------------------------------------------------------------------
 // Distance Cull Operator - cull particles on the "wrong" side of a plane
 //-----------------------------------------------------------------------------
-class C_OP_DistanceCull : public CParticleOperatorInstance
+uint32 C_OP_DistanceCull::GetWrittenAttributes_Impl( void ) const
 {
-	int m_nControlPoint;
-	Vector m_vecPointOffset;
-	float m_flDistance;
-	bool m_bCullInside;
+	return 0;
+}
 
-	DECLARE_PARTICLE_OPERATOR( C_OP_DistanceCull );
+uint32 C_OP_DistanceCull::GetReadAttributes_Impl( void ) const
+{
+	return PARTICLE_ATTRIBUTE_XYZ_MASK;
+}
 
-	uint32 GetWrittenAttributes( void ) const
-	{
-		return 0;
-	}
+uint32 C_OP_DistanceCull::GetFilter_Impl( void ) const
+{
+	return FILTER_LIFE_DURATION_MASK;
+}
 
-	uint32 GetReadAttributes( void ) const
-	{
-		return PARTICLE_ATTRIBUTE_XYZ_MASK;
-	}
+uint64 C_OP_DistanceCull::GetReadControlPointMask_Impl() const
+{
+	return ( 1ULL << m_nControlPoint );
+}
 
-	uint32 GetFilter( void ) const
-	{
-		return FILTER_LIFE_DURATION_MASK;
-	}
-
-
-	uint64 GetReadControlPointMask() const
-	{
-		return ( 1ULL << m_nControlPoint );
-	}
-
-	void RenderDebug( CParticleCollection *pParticles ) const;
-
-	void Operate( CParticleCollection *pParticles, float flStrength,  void *pContext ) const;
-
-};
 
 DEFINE_PARTICLE_OPERATOR( C_OP_DistanceCull, "Cull when crossing sphere", OPERATOR_GENERIC );
 
@@ -6564,7 +5616,7 @@ DMXELEMENT_UNPACK_FIELD( "Control Point offset", "0 0 0", Vector, m_vecPointOffs
 DMXELEMENT_UNPACK_FIELD( "Cull inside instead of outside", "0", bool, m_bCullInside )
 END_PARTICLE_OPERATOR_UNPACK( C_OP_DistanceCull )
 
-void C_OP_DistanceCull::Operate( CParticleCollection *pParticles, float flStrength,  void *pContext ) const
+void C_OP_DistanceCull::Operate_Impl( CParticleCollection *pParticles, float flStrength,  void *pContext ) const
 {
 	C4VAttributeIterator pXYZ( PARTICLE_ATTRIBUTE_XYZ, pParticles );
 	int nLimit = pParticles->m_nPaddedActiveParticles << 2;
@@ -6609,7 +5661,7 @@ void C_OP_DistanceCull::Operate( CParticleCollection *pParticles, float flStreng
 //-----------------------------------------------------------------------------
 // Render visualization
 //-----------------------------------------------------------------------------
-void C_OP_DistanceCull::RenderDebug( CParticleCollection *pParticles ) const
+void C_OP_DistanceCull::RenderDebug_Impl( CParticleCollection *pParticles ) const
 {					   
 	Vector vecOrigin1 = pParticles->GetControlPointAtCurrentTime( m_nControlPoint );
 	vecOrigin1 += m_vecPointOffset;
@@ -6621,38 +5673,26 @@ void C_OP_DistanceCull::RenderDebug( CParticleCollection *pParticles ) const
 //-----------------------------------------------------------------------------
 // Model Cull Operator - cull particles inside or outside of a brush/animated model
 //-----------------------------------------------------------------------------
-class C_OP_ModelCull : public CParticleOperatorInstance
+uint32 C_OP_ModelCull::GetWrittenAttributes_Impl( void ) const
 {
-	DECLARE_PARTICLE_OPERATOR( C_OP_ModelCull );
+	return 0;
+}
 
-	int m_nControlPointNumber;
-	bool m_bBoundBox;
-	bool m_bCullOutside;
-	char m_HitboxSetName[128];
+uint32 C_OP_ModelCull::GetReadAttributes_Impl( void ) const
+{
+	return PARTICLE_ATTRIBUTE_XYZ_MASK;
+}
 
-	uint32 GetWrittenAttributes( void ) const
-	{
-		return 0;
-	}
+uint32 C_OP_ModelCull::GetFilter_Impl( void ) const
+{
+	return FILTER_LIFE_DURATION_MASK | FILTER_POSITION_AND_VELOCITY_MASK;
+}
 
-	uint32 GetReadAttributes( void ) const
-	{
-		return PARTICLE_ATTRIBUTE_XYZ_MASK;
-	}
+void C_OP_ModelCull::InitParams_Impl( CParticleSystemDefinition *pDef )
+{
+	m_nControlPointNumber = std::max( 0, std::min( MAX_PARTICLE_CONTROL_POINTS-1, m_nControlPointNumber ) );
+}
 
-	uint32 GetFilter( void ) const
-	{
-		return FILTER_LIFE_DURATION_MASK | FILTER_POSITION_AND_VELOCITY_MASK;
-	}
-
-	void InitParams( CParticleSystemDefinition *pDef )
-	{
-		m_nControlPointNumber = std::max( 0, std::min( MAX_PARTICLE_CONTROL_POINTS-1, m_nControlPointNumber ) );
-	}
-
-	void Operate( CParticleCollection *pParticles, float flStrength, void *pContext ) const;
-
-};
 
 DEFINE_PARTICLE_OPERATOR( C_OP_ModelCull , "Cull relative to model", OPERATOR_GENERIC );
 
@@ -6663,7 +5703,7 @@ DMXELEMENT_UNPACK_FIELD( "cull outside instead of inside", "0", bool, m_bCullOut
 DMXELEMENT_UNPACK_FIELD_STRING( "hitbox set", "effects", m_HitboxSetName )
 END_PARTICLE_OPERATOR_UNPACK( C_OP_ModelCull )
 
-void C_OP_ModelCull::Operate( CParticleCollection *pParticles, float flStrength, void *pContext ) const
+void C_OP_ModelCull::Operate_Impl( CParticleCollection *pParticles, float flStrength, void *pContext ) const
 {
 	if ( pParticles->ControlPoint( m_nControlPointNumber ).m_pObject != nullptr )
 	{
@@ -6690,44 +5730,31 @@ void C_OP_ModelCull::Operate( CParticleCollection *pParticles, float flStrength,
 //-----------------------------------------------------------------------------
 // Assign CP to Center
 //-----------------------------------------------------------------------------
-class C_OP_SetControlPointToCenter : public CParticleOperatorInstance
+uint32 C_OP_SetControlPointToCenter::GetWrittenAttributes_Impl( void ) const
 {
-	DECLARE_PARTICLE_OPERATOR( C_OP_SetControlPointToCenter );
+	return 0;
+}
 
-	int m_nCP1;
+uint32 C_OP_SetControlPointToCenter::GetReadAttributes_Impl( void ) const
+{
+	return 0;
+}
 
-	Vector m_vecCP1Pos;
+uint32 C_OP_SetControlPointToCenter::GetFilter_Impl( void ) const
+{
+	return FILTER_CONTROL_POINTS_MASK;
+}
 
-	uint32 GetWrittenAttributes( void ) const
-	{
-		return 0;
-	}
+void C_OP_SetControlPointToCenter::InitParams_Impl( CParticleSystemDefinition *pDef )
+{
+	m_nCP1 = std::max( 0, std::min( MAX_PARTICLE_CONTROL_POINTS-1, m_nCP1 ) );
+}
 
-	uint32 GetReadAttributes( void ) const
-	{
-		return 0;
-	}
+bool C_OP_SetControlPointToCenter::ShouldRunBeforeEmitters_Impl( void ) const
+{
+	return true;
+}
 
-	uint32 GetFilter( void ) const
-	{
-		return FILTER_CONTROL_POINTS_MASK;
-	}
-
-
-	void InitParams( CParticleSystemDefinition *pDef )
-	{
-		m_nCP1 = std::max( 0, std::min( MAX_PARTICLE_CONTROL_POINTS-1, m_nCP1 ) );
-	}
-
-	bool ShouldRunBeforeEmitters( void ) const
-	{
-		return true;
-	}
-
-	void Operate( CParticleCollection *pParticles, float flStrength,  void *pContext ) const;
-
-
-};
 
 DEFINE_PARTICLE_OPERATOR( C_OP_SetControlPointToCenter, "Set Control Point To Particles' Center", OPERATOR_GENERIC );
 
@@ -6736,7 +5763,7 @@ DMXELEMENT_UNPACK_FIELD( "Control Point Number to Set", "1", int, m_nCP1 )
 DMXELEMENT_UNPACK_FIELD( "Center Offset", "0 0 0", Vector, m_vecCP1Pos )
 END_PARTICLE_OPERATOR_UNPACK( C_OP_SetControlPointToCenter )
 
-void C_OP_SetControlPointToCenter::Operate( CParticleCollection *pParticles, float flStrength, void *pContext ) const
+void C_OP_SetControlPointToCenter::Operate_Impl( CParticleCollection *pParticles, float flStrength, void *pContext ) const
 {
 
 	Vector vecMinBounds;
@@ -6752,45 +5779,28 @@ void C_OP_SetControlPointToCenter::Operate( CParticleCollection *pParticles, flo
 //-----------------------------------------------------------------------------
 // Velocity Match a group of particles
 //-----------------------------------------------------------------------------
-class C_OP_VelocityMatchingForce : public CParticleOperatorInstance
+uint32 C_OP_VelocityMatchingForce::GetWrittenAttributes_Impl( void ) const
 {
-	DECLARE_PARTICLE_OPERATOR( C_OP_VelocityMatchingForce );
+	return PARTICLE_ATTRIBUTE_XYZ_MASK | PARTICLE_ATTRIBUTE_PREV_XYZ_MASK ;
+}
 
-	float m_flDirScale;
-	float m_flSpdScale;
-	int	m_nCPBroadcast;
+uint32 C_OP_VelocityMatchingForce::GetReadAttributes_Impl( void ) const
+{
+	return PARTICLE_ATTRIBUTE_XYZ_MASK | PARTICLE_ATTRIBUTE_PREV_XYZ_MASK ;
+}
 
-	struct VelocityMatchingForceContext_t
-	{
-		Vector	m_vecAvgVelocity;
-		float	m_flAvgSpeed;
-	};
+void C_OP_VelocityMatchingForce::InitializeContextData_Impl( CParticleCollection *pParticles, void *pContext ) const
+{
+	VelocityMatchingForceContext_t *pCtx = reinterpret_cast<VelocityMatchingForceContext_t *>( pContext );
+	pCtx->m_vecAvgVelocity = vec3_origin;
+	pCtx->m_flAvgSpeed = 0;
+}
 
-	uint32 GetWrittenAttributes( void ) const
-	{
-		return PARTICLE_ATTRIBUTE_XYZ_MASK | PARTICLE_ATTRIBUTE_PREV_XYZ_MASK ;
-	}
+std::size_t C_OP_VelocityMatchingForce::GetRequiredContextBytes_Impl( void ) const
+{
+	return sizeof( VelocityMatchingForceContext_t );
+}
 
-	uint32 GetReadAttributes( void ) const
-	{
-		return PARTICLE_ATTRIBUTE_XYZ_MASK | PARTICLE_ATTRIBUTE_PREV_XYZ_MASK ;
-	}
-
-	void InitializeContextData( CParticleCollection *pParticles, void *pContext ) const
-	{
-		VelocityMatchingForceContext_t *pCtx = reinterpret_cast<VelocityMatchingForceContext_t *>( pContext );
-		pCtx->m_vecAvgVelocity = vec3_origin;
-		pCtx->m_flAvgSpeed = 0;
-	}
-
-	std::size_t GetRequiredContextBytes( void ) const
-	{
-		return sizeof( VelocityMatchingForceContext_t );
-	}
-
-	void Operate( CParticleCollection *pParticles, float flStrength, void *pContext ) const;
-
-};
 
 DEFINE_PARTICLE_OPERATOR( C_OP_VelocityMatchingForce , "Movement Match Particle Velocities", OPERATOR_GENERIC );
 
@@ -6800,7 +5810,7 @@ DMXELEMENT_UNPACK_FIELD( "Speed Matching Strength", "0.25", float, m_flSpdScale 
 DMXELEMENT_UNPACK_FIELD( "Control Point to Broadcast Speed and Direction To", "-1", int, m_nCPBroadcast )
 END_PARTICLE_OPERATOR_UNPACK( C_OP_VelocityMatchingForce )
 
-void C_OP_VelocityMatchingForce::Operate( CParticleCollection *pParticles, float flStrength, void *pContext ) const
+void C_OP_VelocityMatchingForce::Operate_Impl( CParticleCollection *pParticles, float flStrength, void *pContext ) const
 {
 	VelocityMatchingForceContext_t *pCtx = reinterpret_cast<VelocityMatchingForceContext_t *>( pContext );
 
@@ -6852,27 +5862,16 @@ void C_OP_VelocityMatchingForce::Operate( CParticleCollection *pParticles, float
 //-----------------------------------------------------------------------------
 // Movement maintain offset
 //-----------------------------------------------------------------------------
-class C_OP_MovementMaintainOffset : public CParticleOperatorInstance
+uint32 C_OP_MovementMaintainOffset::GetWrittenAttributes_Impl( void ) const
 {
-	DECLARE_PARTICLE_OPERATOR( C_OP_MovementMaintainOffset );
+	return PARTICLE_ATTRIBUTE_XYZ_MASK | PARTICLE_ATTRIBUTE_PREV_XYZ_MASK ;
+}
 
-	Vector m_vecOffset;
-	int	m_nCP;
-	bool m_bRadiusScale;
+uint32 C_OP_MovementMaintainOffset::GetReadAttributes_Impl( void ) const
+{
+	return PARTICLE_ATTRIBUTE_XYZ_MASK | PARTICLE_ATTRIBUTE_PREV_XYZ_MASK ;
+}
 
-	uint32 GetWrittenAttributes( void ) const
-	{
-		return PARTICLE_ATTRIBUTE_XYZ_MASK | PARTICLE_ATTRIBUTE_PREV_XYZ_MASK ;
-	}
-
-	uint32 GetReadAttributes( void ) const
-	{
-		return PARTICLE_ATTRIBUTE_XYZ_MASK | PARTICLE_ATTRIBUTE_PREV_XYZ_MASK ;
-	}
-
-	void Operate( CParticleCollection *pParticles, float flStrength, void *pContext ) const;
-
-};
 
 DEFINE_PARTICLE_OPERATOR( C_OP_MovementMaintainOffset , "Movement Maintain Offset", OPERATOR_GENERIC );
 
@@ -6882,7 +5881,7 @@ DMXELEMENT_UNPACK_FIELD( "Desired Offset", "0 0 0", Vector, m_vecOffset )
 DMXELEMENT_UNPACK_FIELD( "Scale by Radius", "0", bool, m_bRadiusScale )
 END_PARTICLE_OPERATOR_UNPACK( C_OP_MovementMaintainOffset )
 
-void C_OP_MovementMaintainOffset::Operate( CParticleCollection *pParticles, float flStrength, void *pContext ) const
+void C_OP_MovementMaintainOffset::Operate_Impl( CParticleCollection *pParticles, float flStrength, void *pContext ) const
 {
 	Vector vecLocalOffset = m_vecOffset;
 	if ( m_nCP > -1 )
@@ -6943,101 +5942,69 @@ void C_OP_MovementMaintainOffset::Operate( CParticleCollection *pParticles, floa
 //-----------------------------------------------------------------------------
 // Movement Place on Ground 
 //-----------------------------------------------------------------------------
-class C_OP_MovementPlaceOnGround : public CParticleOperatorInstance
+uint32 C_OP_MovementPlaceOnGround::GetWrittenAttributes_Impl( void ) const
 {
-	DECLARE_PARTICLE_OPERATOR( C_OP_MovementPlaceOnGround );
+	return PARTICLE_ATTRIBUTE_XYZ_MASK | PARTICLE_ATTRIBUTE_PREV_XYZ_MASK | PARTICLE_ATTRIBUTE_LIFE_DURATION_MASK | PARTICLE_ATTRIBUTE_NORMAL_MASK | PARTICLE_ATTRIBUTE_HITBOX_RELATIVE_XYZ_MASK;
+}
 
-	struct PlaceOnGroundContext_t
+uint32 C_OP_MovementPlaceOnGround::GetReadAttributes_Impl( void ) const
+{
+	return PARTICLE_ATTRIBUTE_XYZ_MASK | PARTICLE_ATTRIBUTE_PREV_XYZ_MASK | PARTICLE_ATTRIBUTE_HITBOX_RELATIVE_XYZ_MASK;
+}
+
+uint64 C_OP_MovementPlaceOnGround::GetReadControlPointMask_Impl() const
+{
+	uint64 nMask = 0;
+	
+	if ( m_nRefCP1 != -1 )
 	{
-		Vector	m_vecPrevPos1;
-		Vector	m_vecPrevPos2;
-		Vector	m_vecPrevPosLerp;
-		float	m_flLerpTime;
-	};
-
-	float m_flOffset;
-	float m_flMaxTraceLength;
-	float m_flTolerance;
-	float m_flTraceOffset;
-	float m_flLerpRate;
-	char m_CollisionGroupName[128];
-	int m_nCollisionGroupNumber;
-	int m_nRefCP1;
-	int m_nRefCP2;
-	int m_nLerpCP;
-	unsigned int m_CollisionMask;
-	bool m_bKill;
-	bool m_bIncludeWater;
-	bool m_bUsesCPs;
-	bool m_bUsesLerp;
-	//bool m_bSetNormal;
-
-	uint32 GetWrittenAttributes( void ) const
-	{
-		return PARTICLE_ATTRIBUTE_XYZ_MASK | PARTICLE_ATTRIBUTE_PREV_XYZ_MASK | PARTICLE_ATTRIBUTE_LIFE_DURATION_MASK | PARTICLE_ATTRIBUTE_NORMAL_MASK | PARTICLE_ATTRIBUTE_HITBOX_RELATIVE_XYZ_MASK;
+		nMask |= ( 1ULL << m_nRefCP1 );
 	}
-
-	uint32 GetReadAttributes( void ) const
+	if ( m_nRefCP2 != -1 )
 	{
-		return PARTICLE_ATTRIBUTE_XYZ_MASK | PARTICLE_ATTRIBUTE_PREV_XYZ_MASK | PARTICLE_ATTRIBUTE_HITBOX_RELATIVE_XYZ_MASK;
+		nMask |= ( 1ULL << m_nRefCP2 );
 	}
-
-	uint64 GetReadControlPointMask() const
+	if ( m_nLerpCP != -1 )
 	{
-		uint64 nMask = 0;
-		
-		if ( m_nRefCP1 != -1 )
-		{
-			nMask |= ( 1ULL << m_nRefCP1 );
-		}
-		if ( m_nRefCP2 != -1 )
-		{
-			nMask |= ( 1ULL << m_nRefCP2 );
-		}
-		if ( m_nLerpCP != -1 )
-		{
-			nMask |= ( 1ULL << m_nLerpCP );
-		}
-		return nMask;
+		nMask |= ( 1ULL << m_nLerpCP );
 	}
+	return nMask;
+}
 
-	void InitParams( CParticleSystemDefinition *pDef )
-	{
-		m_nCollisionGroupNumber = g_pParticleSystemMgr->Query()->GetCollisionGroupFromName( m_CollisionGroupName );
-		if ( m_bIncludeWater )
-			m_CollisionMask = MASK_SHOT_HULL|MASK_SPLITAREAPORTAL;
-		else
-			m_CollisionMask = MASK_SHOT_HULL;
+void C_OP_MovementPlaceOnGround::InitParams_Impl( CParticleSystemDefinition *pDef )
+{
+	m_nCollisionGroupNumber = g_pParticleSystemMgr->Query()->GetCollisionGroupFromName( m_CollisionGroupName );
+	if ( m_bIncludeWater )
+		m_CollisionMask = MASK_SHOT_HULL|MASK_SPLITAREAPORTAL;
+	else
+		m_CollisionMask = MASK_SHOT_HULL;
 
-		if ( ( m_nRefCP1 > -1 || m_nRefCP2 > -1 || m_nLerpCP > -1 ) && ( m_flTolerance > 0 ) )
-			m_bUsesCPs = true;
-		else
-			m_bUsesCPs = false;
+	if ( ( m_nRefCP1 > -1 || m_nRefCP2 > -1 || m_nLerpCP > -1 ) && ( m_flTolerance > 0 ) )
+		m_bUsesCPs = true;
+	else
+		m_bUsesCPs = false;
 
-		if ( m_nLerpCP > -1 || m_flLerpRate > 0 )
-			m_bUsesLerp = true;
-		else
-			m_bUsesLerp = false;
+	if ( m_nLerpCP > -1 || m_flLerpRate > 0 )
+		m_bUsesLerp = true;
+	else
+		m_bUsesLerp = false;
 
-	}
+}
 
-	void InitializeContextData( CParticleCollection *pParticles, void *pContext ) const
-	{
-		PlaceOnGroundContext_t *pCtx = reinterpret_cast<PlaceOnGroundContext_t *>( pContext );
-		pCtx->m_vecPrevPos1 = vec3_invalid;
-		pCtx->m_vecPrevPos2 = vec3_invalid;
-		pCtx->m_vecPrevPosLerp = vec3_invalid;
-		pCtx->m_flLerpTime = pParticles->m_flCurTime;
-	}
+void C_OP_MovementPlaceOnGround::InitializeContextData_Impl( CParticleCollection *pParticles, void *pContext ) const
+{
+	PlaceOnGroundContext_t *pCtx = reinterpret_cast<PlaceOnGroundContext_t *>( pContext );
+	pCtx->m_vecPrevPos1 = vec3_invalid;
+	pCtx->m_vecPrevPos2 = vec3_invalid;
+	pCtx->m_vecPrevPosLerp = vec3_invalid;
+	pCtx->m_flLerpTime = pParticles->m_flCurTime;
+}
 
-	std::size_t GetRequiredContextBytes( void ) const
-	{
-		return sizeof( PlaceOnGroundContext_t );
-	}
+std::size_t C_OP_MovementPlaceOnGround::GetRequiredContextBytes_Impl( void ) const
+{
+	return sizeof( PlaceOnGroundContext_t );
+}
 
-	void Operate( CParticleCollection *pParticles, float flStrength, void *pContext ) const;
-
-};
 
 DEFINE_PARTICLE_OPERATOR( C_OP_MovementPlaceOnGround, "Movement Place On Ground", OPERATOR_GENERIC );
 
@@ -7057,7 +6024,7 @@ DMXELEMENT_UNPACK_FIELD( "interploation distance tolerance cp", "-1", int, m_nLe
 END_PARTICLE_OPERATOR_UNPACK( C_OP_MovementPlaceOnGround )
 
 
-void C_OP_MovementPlaceOnGround::Operate( CParticleCollection *pParticles, float flStrength, void *pContext ) const
+void C_OP_MovementPlaceOnGround::Operate_Impl( CParticleCollection *pParticles, float flStrength, void *pContext ) const
 {
 	PlaceOnGroundContext_t *pCtx = reinterpret_cast<PlaceOnGroundContext_t *>( pContext );
 
@@ -7191,48 +6158,32 @@ void C_OP_MovementPlaceOnGround::Operate( CParticleCollection *pParticles, float
 }
 
 
-class C_OP_InheritFromParentParticles : public CParticleInitializerOperatorInstance
+uint32 C_OP_InheritFromParentParticles::GetWrittenAttributes_Impl( void ) const
 {
-	DECLARE_PARTICLE_OPERATOR( C_OP_InheritFromParentParticles );
+	return 1 << m_nFieldOutput;
+}
 
-	struct ParentParticlesContext_t
-	{
-		int		m_nCurrentParentParticle;
-	};
+uint32 C_OP_InheritFromParentParticles::GetReadAttributes_Impl( void ) const
+{
+	return 0;
+}
 
-	uint32 GetWrittenAttributes( void ) const
-	{
-		return 1 << m_nFieldOutput;
-	}
+uint32 C_OP_InheritFromParentParticles::GetFilter_Impl( void ) const
+{
+	return FILTER_PARAMETER_REMAPPING_MASK;
+}
 
-	uint32 GetReadAttributes( void ) const
-	{
-		return 0;
-	}
+void C_OP_InheritFromParentParticles::InitializeContextData_Impl( CParticleCollection *pParticles, void *pContext ) const
+{
+	ParentParticlesContext_t *pCtx = reinterpret_cast<ParentParticlesContext_t *>( pContext );
+	pCtx->m_nCurrentParentParticle = 0;
+}
 
-	uint32 GetFilter( void ) const
-	{
-		return FILTER_PARAMETER_REMAPPING_MASK;
-	}
+std::size_t C_OP_InheritFromParentParticles::GetRequiredContextBytes_Impl( void ) const
+{
+	return sizeof( ParentParticlesContext_t );
+}
 
-	void InitializeContextData( CParticleCollection *pParticles, void *pContext ) const
-	{
-		ParentParticlesContext_t *pCtx = reinterpret_cast<ParentParticlesContext_t *>( pContext );
-		pCtx->m_nCurrentParentParticle = 0;
-	}
-
-	std::size_t GetRequiredContextBytes( void ) const
-	{
-		return sizeof( ParentParticlesContext_t );
-	}
-
-	void Operate( CParticleCollection *pParticles, float flStrength, void *pContext ) const;
-
-	float m_flScale;
-	int m_nFieldOutput;
-	int m_nIncrement;
-	bool  m_bRandomDistribution;
-};
 
 DEFINE_PARTICLE_OPERATOR( C_OP_InheritFromParentParticles, "Inherit Attribute From Parent Particle", OPERATOR_GENERIC );
 
@@ -7243,7 +6194,7 @@ DMXELEMENT_UNPACK_FIELD( "Random Parent Particle Distribution","0", bool, m_bRan
 DMXELEMENT_UNPACK_FIELD( "Particle Increment Amount","1", int, m_nIncrement )
 END_PARTICLE_OPERATOR_UNPACK( C_OP_InheritFromParentParticles )
 
-void C_OP_InheritFromParentParticles::Operate( CParticleCollection *pParticles, float flStrength, void *pContext ) const
+void C_OP_InheritFromParentParticles::Operate_Impl( CParticleCollection *pParticles, float flStrength, void *pContext ) const
 {
 	if ( !pParticles->m_pParent )
 	{
@@ -7306,27 +6257,16 @@ void C_OP_InheritFromParentParticles::Operate( CParticleCollection *pParticles, 
 //-----------------------------------------------------------------------------
 // Orient to heading
 //-----------------------------------------------------------------------------
-class C_OP_OrientTo2dDirection : public CParticleOperatorInstance
+uint32 C_OP_OrientTo2dDirection::GetWrittenAttributes_Impl( void ) const
 {
-	DECLARE_PARTICLE_OPERATOR( C_OP_OrientTo2dDirection );
+	return 1 << m_nFieldOutput;
+}
 
-	float m_flRotOffset;
-	float m_flSpinStrength;
-	int m_nFieldOutput;
+uint32 C_OP_OrientTo2dDirection::GetReadAttributes_Impl( void ) const
+{
+	return PARTICLE_ATTRIBUTE_XYZ_MASK | PARTICLE_ATTRIBUTE_PREV_XYZ_MASK ;
+}
 
-	uint32 GetWrittenAttributes( void ) const
-	{
-		return 1 << m_nFieldOutput;
-	}
-
-	uint32 GetReadAttributes( void ) const
-	{
-		return PARTICLE_ATTRIBUTE_XYZ_MASK | PARTICLE_ATTRIBUTE_PREV_XYZ_MASK ;
-	}
-
-	void Operate( CParticleCollection *pParticles, float flStrength, void *pContext ) const;
-
-};
 
 DEFINE_PARTICLE_OPERATOR( C_OP_OrientTo2dDirection , "Rotation Orient to 2D Direction", OPERATOR_GENERIC );
 
@@ -7336,7 +6276,7 @@ DMXELEMENT_UNPACK_FIELD( "Spin Strength", "1", float, m_flSpinStrength )
 DMXELEMENT_UNPACK_FIELD_USERDATA( "rotation field", "4", int, m_nFieldOutput, "intchoice particlefield_rotation" )
 END_PARTICLE_OPERATOR_UNPACK( C_OP_OrientTo2dDirection )
 
-void C_OP_OrientTo2dDirection::Operate( CParticleCollection *pParticles, float flStrength, void *pContext ) const
+void C_OP_OrientTo2dDirection::Operate_Impl( CParticleCollection *pParticles, float flStrength, void *pContext ) const
 {
 
 	float flRotOffset = m_flRotOffset * ( std::numbers::pi / 180.0f );
@@ -7380,58 +6320,39 @@ void C_OP_OrientTo2dDirection::Operate( CParticleCollection *pParticles, float f
 //-----------------------------------------------------------------------------
 // Restart after Randomized Duration
 //-----------------------------------------------------------------------------
-class C_OP_RestartAfterDuration : public CParticleOperatorInstance
+uint32 C_OP_RestartAfterDuration::GetWrittenAttributes_Impl( void ) const
 {
-	DECLARE_PARTICLE_OPERATOR( C_OP_RestartAfterDuration );
+	return 0;
+}
 
-	float m_flDurationMin;
-	float m_flDurationMax;
-	int m_nCP;
-	int m_nCPField;
-	int m_nChildGroupID;
-	bool m_bOnlyChildren;
+uint32 C_OP_RestartAfterDuration::GetReadAttributes_Impl( void ) const
+{
+	return 0;
+}
 
-	struct RestartAfterDurationContext_t
-	{
-		float m_flLastRestart;
-		float m_flRestartDuration;
-	};
+uint64 C_OP_RestartAfterDuration::GetReadControlPointMask_Impl() const
+{
+	return ( 1ULL << m_nCP );
+}
 
-	uint32 GetWrittenAttributes( void ) const
-	{
-		return 0;
-	}
+void C_OP_RestartAfterDuration::InitParams_Impl(CParticleSystemDefinition *pDef )
+{
+	m_nCP = clamp( m_nCP, -1, MAX_PARTICLE_CONTROL_POINTS );
+	m_nCPField = clamp( m_nCPField, 0, 2 );
+}
 
-	uint32 GetReadAttributes( void ) const
-	{
-		return 0;
-	}
+void C_OP_RestartAfterDuration::InitializeContextData_Impl( CParticleCollection *pParticles, void *pContext ) const
+{
+	RestartAfterDurationContext_t *pCtx = reinterpret_cast<RestartAfterDurationContext_t *>( pContext );
+	pCtx->m_flRestartDuration = pParticles->RandomFloat( m_flDurationMin, m_flDurationMax );
+	pCtx->m_flLastRestart = 0;
+}
 
-	uint64 GetReadControlPointMask() const
-	{
-		return ( 1ULL << m_nCP );
-	}
+std::size_t C_OP_RestartAfterDuration::GetRequiredContextBytes_Impl( void ) const
+{
+	return sizeof( RestartAfterDurationContext_t );
+}
 
-	void InitParams(CParticleSystemDefinition *pDef )
-	{
-		m_nCP = clamp( m_nCP, -1, MAX_PARTICLE_CONTROL_POINTS );
-		m_nCPField = clamp( m_nCPField, 0, 2 );
-	}
-
-	void InitializeContextData( CParticleCollection *pParticles, void *pContext ) const
-	{
-		RestartAfterDurationContext_t *pCtx = reinterpret_cast<RestartAfterDurationContext_t *>( pContext );
-		pCtx->m_flRestartDuration = pParticles->RandomFloat( m_flDurationMin, m_flDurationMax );
-		pCtx->m_flLastRestart = 0;
-	}
-
-	std::size_t GetRequiredContextBytes( void ) const
-	{
-		return sizeof( RestartAfterDurationContext_t );
-	}
-
-	void Operate( CParticleCollection *pParticles, float flStrength, void *pContext ) const;
-};
 
 DEFINE_PARTICLE_OPERATOR( C_OP_RestartAfterDuration , "Restart Effect after Duration", OPERATOR_GENERIC );
 BEGIN_PARTICLE_OPERATOR_UNPACK( C_OP_RestartAfterDuration ) 
@@ -7443,7 +6364,7 @@ DMXELEMENT_UNPACK_FIELD( "Only Restart Children", "0", bool, m_bOnlyChildren )
 DMXELEMENT_UNPACK_FIELD( "Child Group ID", "0", int, m_nChildGroupID )
 END_PARTICLE_OPERATOR_UNPACK( C_OP_RestartAfterDuration )
 
-void C_OP_RestartAfterDuration::Operate( CParticleCollection *pParticles, float flStrength, void *pContext ) const
+void C_OP_RestartAfterDuration::Operate_Impl( CParticleCollection *pParticles, float flStrength, void *pContext ) const
 {
 	if ( !pParticles->m_bEmissionStopped )
 	{
@@ -7478,39 +6399,27 @@ void C_OP_RestartAfterDuration::Operate( CParticleCollection *pParticles, float 
 //-----------------------------------------------------------------------------
 // Stop after CP Specified Duration
 //-----------------------------------------------------------------------------
-class C_OP_StopAfterCPDuration : public CParticleOperatorInstance
+uint32 C_OP_StopAfterCPDuration::GetWrittenAttributes_Impl( void ) const
 {
-	DECLARE_PARTICLE_OPERATOR( C_OP_StopAfterCPDuration );
+	return 0;
+}
 
-	float m_flDuration;
-	int m_nCP;
-	int m_nCPField;
-	bool m_bDestroyImmediately;
-	bool m_bPlayEndCap;
+uint32 C_OP_StopAfterCPDuration::GetReadAttributes_Impl( void ) const
+{
+	return 0;
+}
 
-	uint32 GetWrittenAttributes( void ) const
-	{
-		return 0;
-	}
+uint64 C_OP_StopAfterCPDuration::GetReadControlPointMask_Impl() const
+{
+	return ( 1ULL << m_nCP );
+}
 
-	uint32 GetReadAttributes( void ) const
-	{
-		return 0;
-	}
+void C_OP_StopAfterCPDuration::InitParams_Impl(CParticleSystemDefinition *pDef )
+{
+	m_nCP = clamp( m_nCP, -1, MAX_PARTICLE_CONTROL_POINTS );
+	m_nCPField = clamp( m_nCPField, 0, 2 );
+}
 
-	uint64 GetReadControlPointMask() const
-	{
-		return ( 1ULL << m_nCP );
-	}
-
-	void InitParams(CParticleSystemDefinition *pDef )
-	{
-		m_nCP = clamp( m_nCP, -1, MAX_PARTICLE_CONTROL_POINTS );
-		m_nCPField = clamp( m_nCPField, 0, 2 );
-	}
-
-	void Operate( CParticleCollection *pParticles, float flStrength, void *pContext ) const;
-};
 
 DEFINE_PARTICLE_OPERATOR( C_OP_StopAfterCPDuration , "Stop Effect after Duration", OPERATOR_GENERIC );
 BEGIN_PARTICLE_OPERATOR_UNPACK( C_OP_StopAfterCPDuration ) 
@@ -7521,7 +6430,7 @@ DMXELEMENT_UNPACK_FIELD( "Destroy All Particles Immediately", "0", bool, m_bDest
 DMXELEMENT_UNPACK_FIELD( "Play End Cap Effect", "1", bool, m_bPlayEndCap )
 END_PARTICLE_OPERATOR_UNPACK( C_OP_StopAfterCPDuration )
 
-void C_OP_StopAfterCPDuration::Operate( CParticleCollection *pParticles, float flStrength, void *pContext ) const
+void C_OP_StopAfterCPDuration::Operate_Impl( CParticleCollection *pParticles, float flStrength, void *pContext ) const
 {
 	if ( !pParticles->m_bEmissionStopped )
 	{
@@ -7542,33 +6451,21 @@ void C_OP_StopAfterCPDuration::Operate( CParticleCollection *pParticles, float f
 //-----------------------------------------------------------------------------
 // Orient relative to CP
 //-----------------------------------------------------------------------------
-class C_OP_Orient2DRelToCP : public CParticleOperatorInstance
+uint32 C_OP_Orient2DRelToCP::GetWrittenAttributes_Impl( void ) const
 {
-	DECLARE_PARTICLE_OPERATOR( C_OP_Orient2DRelToCP );
+	return 1 << m_nFieldOutput;
+}
 
-	float m_flRotOffset;
-	float m_flSpinStrength;
-	int m_nCP;
-	int m_nFieldOutput;
+uint32 C_OP_Orient2DRelToCP::GetReadAttributes_Impl( void ) const
+{
+	return PARTICLE_ATTRIBUTE_XYZ_MASK ;
+}
 
-	uint32 GetWrittenAttributes( void ) const
-	{
-		return 1 << m_nFieldOutput;
-	}
+uint64 C_OP_Orient2DRelToCP::GetReadControlPointMask_Impl() const
+{
+	return ( 1ULL << m_nCP );
+}
 
-	uint32 GetReadAttributes( void ) const
-	{
-		return PARTICLE_ATTRIBUTE_XYZ_MASK ;
-	}
-
-	uint64 GetReadControlPointMask() const
-	{
-		return ( 1ULL << m_nCP );
-	}
-
-	void Operate( CParticleCollection *pParticles, float flStrength, void *pContext ) const;
-
-};
 
 DEFINE_PARTICLE_OPERATOR( C_OP_Orient2DRelToCP , "Rotation Orient Relative to CP", OPERATOR_GENERIC );
 
@@ -7579,7 +6476,7 @@ DMXELEMENT_UNPACK_FIELD( "Control Point", "0", int, m_nCP )
 DMXELEMENT_UNPACK_FIELD_USERDATA( "rotation field", "4", int, m_nFieldOutput, "intchoice particlefield_rotation" )
 END_PARTICLE_OPERATOR_UNPACK( C_OP_Orient2DRelToCP )
 
-void C_OP_Orient2DRelToCP::Operate( CParticleCollection *pParticles, float flStrength, void *pContext ) const
+void C_OP_Orient2DRelToCP::Operate_Impl( CParticleCollection *pParticles, float flStrength, void *pContext ) const
 {
 
 	float flRotOffset = m_flRotOffset * ( std::numbers::pi / 180.0f );
@@ -7617,48 +6514,36 @@ void C_OP_Orient2DRelToCP::Operate( CParticleCollection *pParticles, float flStr
 //-----------------------------------------------------------------------------
 // Rotate CP
 //-----------------------------------------------------------------------------
-class C_OP_SetControlPointRotation : public CParticleOperatorInstance
+uint32 C_OP_SetControlPointRotation::GetWrittenAttributes_Impl( void ) const
 {
-	DECLARE_PARTICLE_OPERATOR( C_OP_SetControlPointRotation );
+	return 0;
+}
 
-	Vector m_vecRotAxis;
-	float m_flRotRate;
-	int m_nCP;
-	int m_nLocalCP;
+uint32 C_OP_SetControlPointRotation::GetReadAttributes_Impl( void ) const
+{
+	return 0;
+}
 
-	uint32 GetWrittenAttributes( void ) const
+uint64 C_OP_SetControlPointRotation::GetReadControlPointMask_Impl() const
+{
+	uint64 nMask = ( 1ULL << m_nCP );
+	if ( m_nLocalCP != -1 )
 	{
-		return 0;
+		nMask |= ( 1ULL << m_nLocalCP );
 	}
+	return nMask;
+}
 
-	uint32 GetReadAttributes( void ) const
-	{
-		return 0;
-	}
+bool C_OP_SetControlPointRotation::ShouldRunBeforeEmitters_Impl( void ) const
+{
+	return true;
+}
 
-	uint64 GetReadControlPointMask() const
-	{
-		uint64 nMask = ( 1ULL << m_nCP );
-		if ( m_nLocalCP != -1 )
-		{
-			nMask |= ( 1ULL << m_nLocalCP );
-		}
-		return nMask;
-	}
+void C_OP_SetControlPointRotation::InitParams_Impl( CParticleSystemDefinition *pDef )
+{
+	VectorNormalize( m_vecRotAxis );
+}
 
-	bool ShouldRunBeforeEmitters( void ) const
-	{
-		return true;
-	}
-
-	void InitParams( CParticleSystemDefinition *pDef )
-	{
-		VectorNormalize( m_vecRotAxis );
-	}
-
-	void Operate( CParticleCollection *pParticles, float flStrength, void *pContext ) const;
-
-};
 
 DEFINE_PARTICLE_OPERATOR( C_OP_SetControlPointRotation , "Set Control Point Rotation", OPERATOR_GENERIC );
 
@@ -7669,7 +6554,7 @@ DMXELEMENT_UNPACK_FIELD( "Control Point", "0", int, m_nCP )
 DMXELEMENT_UNPACK_FIELD( "Local Space Control Point", "-1", int, m_nLocalCP )
 END_PARTICLE_OPERATOR_UNPACK( C_OP_SetControlPointRotation )
 
-void C_OP_SetControlPointRotation::Operate( CParticleCollection *pParticles, float flStrength, void *pContext ) const
+void C_OP_SetControlPointRotation::Operate_Impl( CParticleCollection *pParticles, float flStrength, void *pContext ) const
 {
 	float flRotRate = m_flRotRate * pParticles->m_flDt;
 
@@ -7709,38 +6594,26 @@ void C_OP_SetControlPointRotation::Operate( CParticleCollection *pParticles, flo
 //-----------------------------------------------------------------------------
 // Rotate Particle around axis
 //-----------------------------------------------------------------------------
-class C_OP_MovementRotateParticleAroundAxis : public CParticleOperatorInstance
+uint32 C_OP_MovementRotateParticleAroundAxis::GetWrittenAttributes_Impl( void ) const
 {
-	DECLARE_PARTICLE_OPERATOR( C_OP_MovementRotateParticleAroundAxis );
+	return PARTICLE_ATTRIBUTE_XYZ_MASK | PARTICLE_ATTRIBUTE_PREV_XYZ_MASK ;
+}
 
-	Vector m_vecRotAxis;
-	float m_flRotRate;
-	int m_nCP;
-	bool m_bLocalSpace;
+uint32 C_OP_MovementRotateParticleAroundAxis::GetReadAttributes_Impl( void ) const
+{
+	return PARTICLE_ATTRIBUTE_XYZ_MASK | PARTICLE_ATTRIBUTE_PREV_XYZ_MASK ;
+}
 
-	uint32 GetWrittenAttributes( void ) const
-	{
-		return PARTICLE_ATTRIBUTE_XYZ_MASK | PARTICLE_ATTRIBUTE_PREV_XYZ_MASK ;
-	}
+uint64 C_OP_MovementRotateParticleAroundAxis::GetReadControlPointMask_Impl() const
+{
+	return 1ULL << m_nCP;
+}
 
-	uint32 GetReadAttributes( void ) const
-	{
-		return PARTICLE_ATTRIBUTE_XYZ_MASK | PARTICLE_ATTRIBUTE_PREV_XYZ_MASK ;
-	}
+void C_OP_MovementRotateParticleAroundAxis::InitParams_Impl( CParticleSystemDefinition *pDef )
+{
+	VectorNormalize( m_vecRotAxis );
+}
 
-	uint64 GetReadControlPointMask() const
-	{
-		return 1ULL << m_nCP;
-	}
-
-	void InitParams( CParticleSystemDefinition *pDef )
-	{
-		VectorNormalize( m_vecRotAxis );
-	}
-
-	void Operate( CParticleCollection *pParticles, float flStrength, void *pContext ) const;
-
-};
 
 DEFINE_PARTICLE_OPERATOR( C_OP_MovementRotateParticleAroundAxis , "Movement Rotate Particle Around Axis", OPERATOR_GENERIC );
 
@@ -7751,7 +6624,7 @@ DMXELEMENT_UNPACK_FIELD( "Control Point", "0", int, m_nCP )
 DMXELEMENT_UNPACK_FIELD( "Use Local Space", "0", bool, m_bLocalSpace )
 END_PARTICLE_OPERATOR_UNPACK( C_OP_MovementRotateParticleAroundAxis )
 
-void C_OP_MovementRotateParticleAroundAxis::Operate( CParticleCollection *pParticles, float flStrength, void *pContext ) const
+void C_OP_MovementRotateParticleAroundAxis::Operate_Impl( CParticleCollection *pParticles, float flStrength, void *pContext ) const
 {
 	float flRotRate = m_flRotRate * pParticles->m_flDt;
 
@@ -7806,41 +6679,27 @@ void C_OP_MovementRotateParticleAroundAxis::Operate( CParticleCollection *pParti
 //-----------------------------------------------------------------------------
 // Rotate Vector
 //-----------------------------------------------------------------------------
-class C_OP_RotateVector : public CParticleOperatorInstance
+uint32 C_OP_RotateVector::GetWrittenAttributes_Impl( void ) const
 {
-	DECLARE_PARTICLE_OPERATOR( C_OP_RotateVector );
+	return 1 << m_nFieldOutput;
+}
 
-	int	m_nFieldOutput;
-	Vector m_vecRotAxisMin;
-	Vector m_vecRotAxisMax;
-	float m_flRotRateMin;
-	float m_flRotRateMax;
-	bool m_bNormalize;
+uint32 C_OP_RotateVector::GetReadAttributes_Impl( void ) const
+{
+	return 1 << m_nFieldOutput | PARTICLE_ATTRIBUTE_PARTICLE_ID_MASK;
+}
 
-	uint32 GetWrittenAttributes( void ) const
-	{
-		return 1 << m_nFieldOutput;
-	}
+uint64 C_OP_RotateVector::GetReadControlPointMask_Impl() const
+{
+	return 0;
+}
 
-	uint32 GetReadAttributes( void ) const
-	{
-		return 1 << m_nFieldOutput | PARTICLE_ATTRIBUTE_PARTICLE_ID_MASK;
-	}
+void C_OP_RotateVector::InitParams_Impl( CParticleSystemDefinition *pDef )
+{
+	VectorNormalize( m_vecRotAxisMin );
+	VectorNormalize( m_vecRotAxisMax );
+}
 
-	uint64 GetReadControlPointMask() const
-	{
-		return 0;
-	}
-
-	void InitParams( CParticleSystemDefinition *pDef )
-	{
-		VectorNormalize( m_vecRotAxisMin );
-		VectorNormalize( m_vecRotAxisMax );
-	}
-
-	void Operate( CParticleCollection *pParticles, float flStrength, void *pContext ) const;
-
-};
 
 DEFINE_PARTICLE_OPERATOR( C_OP_RotateVector , "Rotate Vector Random", OPERATOR_GENERIC );
 
@@ -7853,7 +6712,7 @@ DMXELEMENT_UNPACK_FIELD( "Rotation Rate Max", "180", float, m_flRotRateMax )
 DMXELEMENT_UNPACK_FIELD( "Normalize Ouput", "0", float, m_bNormalize )
 END_PARTICLE_OPERATOR_UNPACK( C_OP_RotateVector )
 
-void C_OP_RotateVector::Operate( CParticleCollection *pParticles, float flStrength, void *pContext ) const
+void C_OP_RotateVector::Operate_Impl( CParticleCollection *pParticles, float flStrength, void *pContext ) const
 {
 	Vector vecForward, vecRight, vecUp;
 	matrix3x4_t matCP, matRot;
@@ -7887,37 +6746,26 @@ void C_OP_RotateVector::Operate( CParticleCollection *pParticles, float flStreng
 //-----------------------------------------------------------------------------
 // Max Velocity - clamps the maximum velocity of a particle
 //-----------------------------------------------------------------------------
-class C_OP_MaxVelocity : public CParticleOperatorInstance
+uint32 C_OP_MaxVelocity::GetWrittenAttributes_Impl( void ) const
 {
-	DECLARE_PARTICLE_OPERATOR( C_OP_MaxVelocity );
+	return PARTICLE_ATTRIBUTE_XYZ_MASK | PARTICLE_ATTRIBUTE_PREV_XYZ_MASK ;
+}
 
-	float m_flMaxVelocity;
-	int m_nOverrideCP;
-	int m_nOverrideCPField;
+uint32 C_OP_MaxVelocity::GetReadAttributes_Impl( void ) const
+{
+	return PARTICLE_ATTRIBUTE_XYZ_MASK | PARTICLE_ATTRIBUTE_PREV_XYZ_MASK ;
+}
 
-	uint32 GetWrittenAttributes( void ) const
-	{
-		return PARTICLE_ATTRIBUTE_XYZ_MASK | PARTICLE_ATTRIBUTE_PREV_XYZ_MASK ;
-	}
+uint64 C_OP_MaxVelocity::GetReadControlPointMask_Impl() const
+{
+	return ( 1ULL << m_nOverrideCP );
+}
 
-	uint32 GetReadAttributes( void ) const
-	{
-		return PARTICLE_ATTRIBUTE_XYZ_MASK | PARTICLE_ATTRIBUTE_PREV_XYZ_MASK ;
-	}
+void C_OP_MaxVelocity::InitParams_Impl( CParticleSystemDefinition *pDef )
+{
+	m_nOverrideCPField = int (clamp (m_nOverrideCPField, 0, 2));
+}
 
-	uint64 GetReadControlPointMask() const
-	{
-		return ( 1ULL << m_nOverrideCP );
-	}
-
-	void InitParams( CParticleSystemDefinition *pDef )
-	{
-		m_nOverrideCPField = int (clamp (m_nOverrideCPField, 0, 2));
-	}
-
-	void Operate( CParticleCollection *pParticles, float flStrength, void *pContext ) const;
-
-};
 
 DEFINE_PARTICLE_OPERATOR( C_OP_MaxVelocity , "Movement Max Velocity", OPERATOR_GENERIC );
 
@@ -7927,7 +6775,7 @@ DMXELEMENT_UNPACK_FIELD( "Override Max Velocity from this CP", "-1", int, m_nOve
 DMXELEMENT_UNPACK_FIELD( "Override CP field", "0", int, m_nOverrideCPField )
 END_PARTICLE_OPERATOR_UNPACK( C_OP_MaxVelocity )
 
-void C_OP_MaxVelocity::Operate( CParticleCollection *pParticles, float flStrength, void *pContext ) const
+void C_OP_MaxVelocity::Operate_Impl( CParticleCollection *pParticles, float flStrength, void *pContext ) const
 {
 	float flMaxVelocity = m_flMaxVelocity;
 	if ( m_nOverrideCP >= 0 )
@@ -7960,39 +6808,27 @@ void C_OP_MaxVelocity::Operate( CParticleCollection *pParticles, float flStrengt
 //-----------------------------------------------------------------------------
 // Movement Lag Compensation - Sets a speed and decelerates it based on an input lag amount (Sort of DotA specific)
 //-----------------------------------------------------------------------------
-class C_OP_LagCompensation : public CParticleOperatorInstance
+uint32 C_OP_LagCompensation::GetWrittenAttributes_Impl( void ) const
 {
-	DECLARE_PARTICLE_OPERATOR( C_OP_LagCompensation );
+	return PARTICLE_ATTRIBUTE_XYZ_MASK | PARTICLE_ATTRIBUTE_PREV_XYZ_MASK ;
+}
 
-	int m_nDesiredVelocityCP;
-	int m_nLatencyCP;
-	int m_nLatencyCPField;
-	int m_nDesiredVelocityCPField;
+uint32 C_OP_LagCompensation::GetReadAttributes_Impl( void ) const
+{
+	return PARTICLE_ATTRIBUTE_XYZ_MASK | PARTICLE_ATTRIBUTE_PREV_XYZ_MASK | PARTICLE_ATTRIBUTE_CREATION_TIME_MASK;
+}
 
-	uint32 GetWrittenAttributes( void ) const
-	{
-		return PARTICLE_ATTRIBUTE_XYZ_MASK | PARTICLE_ATTRIBUTE_PREV_XYZ_MASK ;
-	}
+uint64 C_OP_LagCompensation::GetReadControlPointMask_Impl() const
+{
+	return ( 1ULL << m_nDesiredVelocityCP ) | ( 1ULL << m_nLatencyCP );
+}
 
-	uint32 GetReadAttributes( void ) const
-	{
-		return PARTICLE_ATTRIBUTE_XYZ_MASK | PARTICLE_ATTRIBUTE_PREV_XYZ_MASK | PARTICLE_ATTRIBUTE_CREATION_TIME_MASK;
-	}
+void C_OP_LagCompensation::InitParams_Impl( CParticleSystemDefinition *pDef )
+{
+	m_nLatencyCPField = int (clamp (m_nLatencyCPField, 0, 2));
+	m_nDesiredVelocityCPField = int (clamp (m_nDesiredVelocityCPField, -1, 2));
+}
 
-	uint64 GetReadControlPointMask() const
-	{
-		return ( 1ULL << m_nDesiredVelocityCP ) | ( 1ULL << m_nLatencyCP );
-	}
-
-	void InitParams( CParticleSystemDefinition *pDef )
-	{
-		m_nLatencyCPField = int (clamp (m_nLatencyCPField, 0, 2));
-		m_nDesiredVelocityCPField = int (clamp (m_nDesiredVelocityCPField, -1, 2));
-	}
-
-	void Operate( CParticleCollection *pParticles, float flStrength, void *pContext ) const;
-
-};
 
 DEFINE_PARTICLE_OPERATOR( C_OP_LagCompensation , "Movement Lag Compensation", OPERATOR_GENERIC );
 
@@ -8003,7 +6839,7 @@ DMXELEMENT_UNPACK_FIELD( "Latency CP", "-1", int, m_nLatencyCP )
 DMXELEMENT_UNPACK_FIELD( "Latency CP field", "0", int, m_nLatencyCPField )
 END_PARTICLE_OPERATOR_UNPACK( C_OP_LagCompensation )
 
-void C_OP_LagCompensation::Operate( CParticleCollection *pParticles, float flStrength, void *pContext ) const
+void C_OP_LagCompensation::Operate_Impl( CParticleCollection *pParticles, float flStrength, void *pContext ) const
 {
 	if ( m_nDesiredVelocityCP >= 0 && m_nLatencyCP >= 0 )
 	{
@@ -8058,68 +6894,53 @@ struct SequentialPositionContext_t
 	Vector	m_vecPrevPosEnd;
 };
 
-class C_OP_MaintainSequentialPath : public CParticleOperatorInstance
+uint32 C_OP_MaintainSequentialPath::GetWrittenAttributes_Impl( void ) const
 {
-	DECLARE_PARTICLE_OPERATOR( C_OP_MaintainSequentialPath );
+	return PARTICLE_ATTRIBUTE_XYZ_MASK | PARTICLE_ATTRIBUTE_PREV_XYZ_MASK;
+}
 
-	float m_fMaxDistance;
-	float m_flNumToAssign;
-	float m_flCohesionStrength;
-	float m_flTolerance;
-	bool m_bLoop;
-	bool m_bUseParticleCount;
-	struct CPathParameters m_PathParams;
+uint32 C_OP_MaintainSequentialPath::GetReadAttributes_Impl( void ) const
+{
+	return 0;
+}
 
-	uint32 GetWrittenAttributes( void ) const
+uint64 C_OP_MaintainSequentialPath::GetReadControlPointMask_Impl() const
+{
+	uint64 nStartMask = ( 1ULL << m_PathParams.m_nStartControlPointNumber ) - 1;
+	uint64 nEndMask = ( 1ULL << ( m_PathParams.m_nEndControlPointNumber + 1 ) ) - 1;
+	return nEndMask & (~nStartMask);
+}
+
+void C_OP_MaintainSequentialPath::InitializeContextData_Impl( CParticleCollection *pParticles, void *pContext ) const
+{
+	SequentialPositionContext_t *pCtx = reinterpret_cast<SequentialPositionContext_t *>( pContext );
+	pCtx->m_nParticleCount = 0;
+	if ( m_flNumToAssign > 1.0f )
 	{
-		return PARTICLE_ATTRIBUTE_XYZ_MASK | PARTICLE_ATTRIBUTE_PREV_XYZ_MASK;
+		pCtx->m_flStep = 1.0f / ( m_flNumToAssign - 1 );
 	}
-
-	uint32 GetReadAttributes( void ) const
+	else
 	{
-		return 0;
+		pCtx->m_flStep = 0.0f;
 	}
-
-	uint64 GetReadControlPointMask() const
+	pCtx->m_nCountAmount = 1;
+	if ( m_flTolerance > 0 )
 	{
-		uint64 nStartMask = ( 1ULL << m_PathParams.m_nStartControlPointNumber ) - 1;
-		uint64 nEndMask = ( 1ULL << ( m_PathParams.m_nEndControlPointNumber + 1 ) ) - 1;
-		return nEndMask & (~nStartMask);
+		pCtx->m_vecPrevPosStart = vec3_invalid;
+		pCtx->m_vecPrevPosEnd = vec3_invalid;
 	}
+}
 
-	void InitializeContextData( CParticleCollection *pParticles, void *pContext ) const
-	{
-		SequentialPositionContext_t *pCtx = reinterpret_cast<SequentialPositionContext_t *>( pContext );
-		pCtx->m_nParticleCount = 0;
-		if ( m_flNumToAssign > 1.0f )
-		{
-			pCtx->m_flStep = 1.0f / ( m_flNumToAssign - 1 );
-		}
-		else
-		{
-			pCtx->m_flStep = 0.0f;
-		}
-		pCtx->m_nCountAmount = 1;
-		if ( m_flTolerance > 0 )
-		{
-			pCtx->m_vecPrevPosStart = vec3_invalid;
-			pCtx->m_vecPrevPosEnd = vec3_invalid;
-		}
-	}
+void C_OP_MaintainSequentialPath::InitParams_Impl( CParticleSystemDefinition *pDef )
+{
+	m_PathParams.ClampControlPointIndices();
+}
 
-	void InitParams( CParticleSystemDefinition *pDef )
-	{
-		m_PathParams.ClampControlPointIndices();
-	}
+std::size_t C_OP_MaintainSequentialPath::GetRequiredContextBytes_Impl( void ) const
+{
+	return sizeof( SequentialPositionContext_t );
+}
 
-	std::size_t GetRequiredContextBytes( void ) const
-	{
-		return sizeof( SequentialPositionContext_t );
-	}
-
-	void Operate( CParticleCollection *pParticles, float flStrength, void *pContext ) const;
-
-};
 
 DEFINE_PARTICLE_OPERATOR( C_OP_MaintainSequentialPath, "Movement Maintain Position Along Path", OPERATOR_GENERIC );
 
@@ -8138,7 +6959,7 @@ BEGIN_PARTICLE_OPERATOR_UNPACK( C_OP_MaintainSequentialPath )
 END_PARTICLE_OPERATOR_UNPACK( C_OP_MaintainSequentialPath )
 
 
-void C_OP_MaintainSequentialPath::Operate( CParticleCollection *pParticles, float flStrength, void *pContext ) const
+void C_OP_MaintainSequentialPath::Operate_Impl( CParticleCollection *pParticles, float flStrength, void *pContext ) const
 {
 	SequentialPositionContext_t *pCtx = reinterpret_cast<SequentialPositionContext_t *>( pContext );
 
@@ -8237,64 +7058,43 @@ void C_OP_MaintainSequentialPath::Operate( CParticleCollection *pParticles, floa
 
 
 
-class C_OP_LockToSavedSequentialPath : public CParticleOperatorInstance
+uint32 C_OP_LockToSavedSequentialPath::GetWrittenAttributes_Impl( void ) const
 {
-	DECLARE_PARTICLE_OPERATOR( C_OP_LockToSavedSequentialPath );
+	return PARTICLE_ATTRIBUTE_XYZ_MASK | PARTICLE_ATTRIBUTE_PREV_XYZ_MASK;
+}
 
-	int m_nPathCount;
-	float m_flFadeStart;
-	float m_flFadeEnd;
-	float m_flTolerance;
-	bool m_bCPPairs;
-	struct CPathParameters m_PathParams;
+uint32 C_OP_LockToSavedSequentialPath::GetReadAttributes_Impl( void ) const
+{
+	return PARTICLE_ATTRIBUTE_HITBOX_INDEX_MASK | PARTICLE_ATTRIBUTE_CREATION_TIME_MASK | PARTICLE_ATTRIBUTE_HITBOX_RELATIVE_XYZ_MASK;
+}
 
-	struct LockPathPositionContext_t
+uint64 C_OP_LockToSavedSequentialPath::GetReadControlPointMask_Impl() const
+{
+	uint64 nStartMask = ( 1ULL << m_PathParams.m_nStartControlPointNumber ) - 1;
+	uint64 nEndMask = m_bCPPairs ? 0xFFFFFFFFFFFFFFFFULL : ( 1ULL << ( m_PathParams.m_nEndControlPointNumber + 1 ) ) - 1;
+	return nEndMask & (~nStartMask);
+}
+
+void C_OP_LockToSavedSequentialPath::InitParams_Impl( CParticleSystemDefinition *pDef )
+{
+	m_PathParams.ClampControlPointIndices();
+	m_nPathCount = std::max( 1, m_bCPPairs ? m_PathParams.m_nEndControlPointNumber - m_PathParams.m_nStartControlPointNumber : 1 );
+}
+
+std::size_t C_OP_LockToSavedSequentialPath::GetRequiredContextBytes_Impl( void ) const
+{
+	return sizeof( LockPathPositionContext_t );
+}
+
+void C_OP_LockToSavedSequentialPath::InitializeContextData_Impl( CParticleCollection *pParticles, void *pContext ) const
+{
+	LockPathPositionContext_t *pCtx = reinterpret_cast<LockPathPositionContext_t *>( pContext );
+	for ( int i = 0; i < m_nPathCount; ++i )
 	{
-		Vector m_vecPrevStartPnt[MAX_PARTICLE_CONTROL_POINTS];
-		Vector m_vecPrevMidP[MAX_PARTICLE_CONTROL_POINTS];
-		Vector m_vecPrevEndPnt[MAX_PARTICLE_CONTROL_POINTS];
-	};
-
-	uint32 GetWrittenAttributes( void ) const
-	{
-		return PARTICLE_ATTRIBUTE_XYZ_MASK | PARTICLE_ATTRIBUTE_PREV_XYZ_MASK;
+		pCtx->m_vecPrevStartPnt[i] = vec3_invalid;
 	}
+}
 
-	uint32 GetReadAttributes( void ) const
-	{
-		return PARTICLE_ATTRIBUTE_HITBOX_INDEX_MASK | PARTICLE_ATTRIBUTE_CREATION_TIME_MASK | PARTICLE_ATTRIBUTE_HITBOX_RELATIVE_XYZ_MASK;
-	}
-
-	uint64 GetReadControlPointMask() const
-	{
-		uint64 nStartMask = ( 1ULL << m_PathParams.m_nStartControlPointNumber ) - 1;
-		uint64 nEndMask = m_bCPPairs ? 0xFFFFFFFFFFFFFFFFULL : ( 1ULL << ( m_PathParams.m_nEndControlPointNumber + 1 ) ) - 1;
-		return nEndMask & (~nStartMask);
-	}
-
-	void InitParams( CParticleSystemDefinition *pDef )
-	{
-		m_PathParams.ClampControlPointIndices();
-		m_nPathCount = std::max( 1, m_bCPPairs ? m_PathParams.m_nEndControlPointNumber - m_PathParams.m_nStartControlPointNumber : 1 );
-	}
-
-	std::size_t GetRequiredContextBytes( void ) const
-	{
-		return sizeof( LockPathPositionContext_t );
-	}
-
-	void InitializeContextData( CParticleCollection *pParticles, void *pContext ) const
-	{
-		LockPathPositionContext_t *pCtx = reinterpret_cast<LockPathPositionContext_t *>( pContext );
-		for ( int i = 0; i < m_nPathCount; ++i )
-		{
-			pCtx->m_vecPrevStartPnt[i] = vec3_invalid;
-		}
-	}
-
-	void Operate( CParticleCollection *pParticles, float flStrength, void *pContext ) const;
-
-};
 
 DEFINE_PARTICLE_OPERATOR( C_OP_LockToSavedSequentialPath, "Movement Lock to Saved Position Along Path", OPERATOR_GENERIC );
 
@@ -8310,7 +7110,7 @@ DMXELEMENT_UNPACK_FIELD( "Use sequential CP pairs between start and end point", 
 END_PARTICLE_OPERATOR_UNPACK( C_OP_LockToSavedSequentialPath )
 
 
-void C_OP_LockToSavedSequentialPath::Operate( CParticleCollection *pParticles, float flStrength, void *pContext ) const
+void C_OP_LockToSavedSequentialPath::Operate_Impl( CParticleCollection *pParticles, float flStrength, void *pContext ) const
 {
 	LockPathPositionContext_t *pCtx = reinterpret_cast<LockPathPositionContext_t *>( pContext );
 
@@ -8407,52 +7207,34 @@ void C_OP_LockToSavedSequentialPath::Operate( CParticleCollection *pParticles, f
 //-----------------------------------------------------------------------------
 // Remap Dot Product to Scalar Operator
 //-----------------------------------------------------------------------------
-class C_OP_RemapDotProductToScalar : public CParticleOperatorInstance
+uint32 C_OP_RemapDotProductToScalar::GetWrittenAttributes_Impl( void ) const
 {
-	DECLARE_PARTICLE_OPERATOR( C_OP_RemapDotProductToScalar );
+	return 1 << m_nFieldOutput;
+}
 
-	uint32 GetWrittenAttributes( void ) const
-	{
+uint32 C_OP_RemapDotProductToScalar::GetReadAttributes_Impl( void ) const
+{
+	return PARTICLE_ATTRIBUTE_XYZ_MASK | PARTICLE_ATTRIBUTE_PREV_XYZ_MASK;
+}
+
+uint32 C_OP_RemapDotProductToScalar::GetReadInitialAttributes_Impl( void ) const
+{
+	if ( m_bScaleInitialRange )
 		return 1 << m_nFieldOutput;
-	}
+	else
+		return 0;
+}
 
-	uint32 GetReadAttributes( void ) const
-	{
-		return PARTICLE_ATTRIBUTE_XYZ_MASK | PARTICLE_ATTRIBUTE_PREV_XYZ_MASK;
-	}
+uint32 C_OP_RemapDotProductToScalar::GetFilter_Impl( void ) const
+{
+	return FILTER_PARAMETER_REMAPPING_MASK;
+}
 
-	uint32 GetReadInitialAttributes( void ) const
-	{
-		if ( m_bScaleInitialRange )
-			return 1 << m_nFieldOutput;
-		else
-			return 0;
-	}
+uint64 C_OP_RemapDotProductToScalar::GetReadControlPointMask_Impl() const
+{
+	return ( 1ULL << m_nInputCP1 ) | ( 1ULL << m_nInputCP2 );
+}
 
-	uint32 GetFilter( void ) const
-	{
-		return FILTER_PARAMETER_REMAPPING_MASK;
-	}
-
-	uint64 GetReadControlPointMask() const
-	{
-		return ( 1ULL << m_nInputCP1 ) | ( 1ULL << m_nInputCP2 );
-	}
-
-	void Operate( CParticleCollection *pParticles, float flStrength,  void *pContext ) const;
-
-	int		m_nInputCP1;
-	int		m_nInputCP2;
-	int		m_nFieldOutput;
-	float	m_flInputMin;
-	float	m_flInputMax;
-	float	m_flOutputMin;
-	float	m_flOutputMax;
-	bool	m_bUseParticleVelocity;
-	bool	m_bScaleInitialRange;
-	bool	m_bScaleCurrent;
-	bool	m_bActiveRange;
-};
 
 DEFINE_PARTICLE_OPERATOR( C_OP_RemapDotProductToScalar, "Remap Dot Product to Scalar", OPERATOR_GENERIC );
 
@@ -8470,7 +7252,7 @@ BEGIN_PARTICLE_OPERATOR_UNPACK( C_OP_RemapDotProductToScalar )
 	DMXELEMENT_UNPACK_FIELD( "only active within specified input range","0", bool, m_bActiveRange )
 END_PARTICLE_OPERATOR_UNPACK( C_OP_RemapDotProductToScalar )
 
-void C_OP_RemapDotProductToScalar::Operate( CParticleCollection *pParticles, float flStrength,  void *pContext ) const
+void C_OP_RemapDotProductToScalar::Operate_Impl( CParticleCollection *pParticles, float flStrength,  void *pContext ) const
 {
 	// clamp the result to 0 and 1 if it's alpha
 	float flMin=m_flOutputMin;
@@ -8552,57 +7334,39 @@ void C_OP_RemapDotProductToScalar::Operate( CParticleCollection *pParticles, flo
 //-----------------------------------------------------------------------------
 // Remap CP to Scalar Operator
 //-----------------------------------------------------------------------------
-class C_OP_RemapCPtoScalar : public CParticleOperatorInstance
+uint32 C_OP_RemapCPtoScalar::GetWrittenAttributes_Impl( void ) const
 {
-	DECLARE_PARTICLE_OPERATOR( C_OP_RemapCPtoScalar );
+	return 1 << m_nFieldOutput;
+}
 
-	uint32 GetWrittenAttributes( void ) const
-	{
+uint32 C_OP_RemapCPtoScalar::GetReadAttributes_Impl( void ) const
+{
+	return 0;
+}
+
+uint32 C_OP_RemapCPtoScalar::GetReadInitialAttributes_Impl( void ) const
+{
+	if ( m_bScaleInitialRange )
 		return 1 << m_nFieldOutput;
-	}
-
-	uint32 GetReadAttributes( void ) const
-	{
+	else
 		return 0;
-	}
+}
 
-	uint32 GetReadInitialAttributes( void ) const
-	{
-		if ( m_bScaleInitialRange )
-			return 1 << m_nFieldOutput;
-		else
-			return 0;
-	}
+uint32 C_OP_RemapCPtoScalar::GetFilter_Impl( void ) const
+{
+	return FILTER_PARAMETER_REMAPPING_MASK;
+}
 
-	uint32 GetFilter( void ) const
-	{
-		return FILTER_PARAMETER_REMAPPING_MASK;
-	}
+uint64 C_OP_RemapCPtoScalar::GetReadControlPointMask_Impl() const
+{
+	return 1ULL << m_nCPInput;
+}
 
-	uint64 GetReadControlPointMask() const
-	{
-		return 1ULL << m_nCPInput;
-	}
+void C_OP_RemapCPtoScalar::InitParams_Impl( CParticleSystemDefinition *pDef )
+{
+	m_nField = int (clamp (m_nField, 0, 2));
+}
 
-	void InitParams( CParticleSystemDefinition *pDef )
-	{
-		m_nField = int (clamp (m_nField, 0, 2));
-	}
-
-	void Operate( CParticleCollection *pParticles, float flStrength,  void *pContext ) const;
-
-	int		m_nCPInput;                                                             
-	int		m_nFieldOutput;
-	int		m_nField;
-	float	m_flInputMin;
-	float	m_flInputMax;
-	float	m_flOutputMin;
-	float	m_flOutputMax;
-	float	m_flStartTime;
-	float	m_flEndTime;
-	bool	m_bScaleInitialRange;
-	bool	m_bScaleCurrent;
-};
 
 DEFINE_PARTICLE_OPERATOR( C_OP_RemapCPtoScalar, "Remap Control Point to Scalar", OPERATOR_GENERIC );
 
@@ -8620,7 +7384,7 @@ DMXELEMENT_UNPACK_FIELD( "output is scalar of initial random range","0", bool, m
 DMXELEMENT_UNPACK_FIELD( "output is scalar of current value","0", bool, m_bScaleCurrent )
 END_PARTICLE_OPERATOR_UNPACK( C_OP_RemapCPtoScalar )
 
-void C_OP_RemapCPtoScalar::Operate( CParticleCollection *pParticles, float flStrength, void *pContext ) const
+void C_OP_RemapCPtoScalar::Operate_Impl( CParticleCollection *pParticles, float flStrength, void *pContext ) const
 {
 	const float *pCreationTime;
 	// clamp the result to 0 and 1 if it's alpha
@@ -8676,51 +7440,37 @@ void C_OP_RemapCPtoScalar::Operate( CParticleCollection *pParticles, float flStr
 // Locks all particles to the specified control point
 // Useful for making particles move with their emitter and so forth
 //-----------------------------------------------------------------------------
-class C_OP_NormalLock : public CParticleOperatorInstance
+uint32 C_OP_NormalLock::GetWrittenAttributes_Impl( void ) const
 {
-	DECLARE_PARTICLE_OPERATOR( C_OP_NormalLock );
+	return PARTICLE_ATTRIBUTE_NORMAL_MASK;
+}
 
-	struct C_OP_NormalLockContext_t
-	{
-		matrix3x4_t m_matPrevTransform;
-	};
+uint32 C_OP_NormalLock::GetReadAttributes_Impl( void ) const
+{
+	return PARTICLE_ATTRIBUTE_CREATION_TIME_MASK ;
+}
 
-	int m_nControlPointNumber;
+uint64 C_OP_NormalLock::GetReadControlPointMask_Impl() const
+{
+	return 1ULL << m_nControlPointNumber;
+}
 
-	uint32 GetWrittenAttributes( void ) const
-	{
-		return PARTICLE_ATTRIBUTE_NORMAL_MASK;
-	}
+void C_OP_NormalLock::InitParams_Impl( CParticleSystemDefinition *pDef )
+{
+	m_nControlPointNumber = std::max( 0, std::min( MAX_PARTICLE_CONTROL_POINTS-1, m_nControlPointNumber ) );
+}
 
-	uint32 GetReadAttributes( void ) const
-	{
-		return PARTICLE_ATTRIBUTE_CREATION_TIME_MASK ;
-	}
+std::size_t C_OP_NormalLock::GetRequiredContextBytes_Impl( void ) const
+{
+	return sizeof( C_OP_NormalLockContext_t );
+}
 
-	uint64 GetReadControlPointMask() const
-	{
-		return 1ULL << m_nControlPointNumber;
-	}
+void C_OP_NormalLock::InitializeContextData_Impl( CParticleCollection *pParticles, void *pContext ) const
+{
+	C_OP_NormalLockContext_t *pCtx=reinterpret_cast<C_OP_NormalLockContext_t *>( pContext );
+	pParticles->GetControlPointTransformAtTime( m_nControlPointNumber, pParticles->m_flCurTime, &pCtx->m_matPrevTransform );
+}
 
-	void InitParams( CParticleSystemDefinition *pDef )
-	{
-		m_nControlPointNumber = std::max( 0, std::min( MAX_PARTICLE_CONTROL_POINTS-1, m_nControlPointNumber ) );
-	}
-
-	std::size_t GetRequiredContextBytes( void ) const
-	{
-		return sizeof( C_OP_NormalLockContext_t );
-	}
-
-	void InitializeContextData( CParticleCollection *pParticles, void *pContext ) const
-	{
-		C_OP_NormalLockContext_t *pCtx=reinterpret_cast<C_OP_NormalLockContext_t *>( pContext );
-		pParticles->GetControlPointTransformAtTime( m_nControlPointNumber, pParticles->m_flCurTime, &pCtx->m_matPrevTransform );
-	}
-
-	void Operate( CParticleCollection *pParticles, float flStrength, void *pContext ) const;
-
-};
 
 DEFINE_PARTICLE_OPERATOR( C_OP_NormalLock , "Normal Lock to Control Point", OPERATOR_GENERIC );
 
@@ -8728,7 +7478,7 @@ BEGIN_PARTICLE_OPERATOR_UNPACK( C_OP_NormalLock )
 DMXELEMENT_UNPACK_FIELD( "control_point_number", "0", int, m_nControlPointNumber )
 END_PARTICLE_OPERATOR_UNPACK( C_OP_NormalLock )
 
-void C_OP_NormalLock::Operate( CParticleCollection *pParticles, float flStrength, void *pContext ) const
+void C_OP_NormalLock::Operate_Impl( CParticleCollection *pParticles, float flStrength, void *pContext ) const
 {
 	C_OP_NormalLockContext_t *pCtx=reinterpret_cast<C_OP_NormalLockContext_t *>( pContext );
 
@@ -8772,61 +7522,39 @@ void C_OP_NormalLock::Operate( CParticleCollection *pParticles, float flStrength
 //-----------------------------------------------------------------------------
 // Set Control Point to Impact Point
 //-----------------------------------------------------------------------------
-class C_OP_SetControlPointToImpactPoint : public CParticleOperatorInstance
+uint32 C_OP_SetControlPointToImpactPoint::GetWrittenAttributes_Impl( void ) const
 {
-	DECLARE_PARTICLE_OPERATOR( C_OP_SetControlPointToImpactPoint );
+	return 0;
+}
 
-	int m_nCPOut;
-	int m_nCPIn;
-	int m_nCollisionGroupNumber;
-	float m_flUpdateRate;
-	float m_flTraceLength;
-	float m_flOffset;
-	Vector m_vecTraceDir;
-	char	m_CollisionGroupName[128];
+uint32 C_OP_SetControlPointToImpactPoint::GetReadAttributes_Impl( void ) const
+{
+	return 0;
+}
 
-	struct C_OP_SetCPToImpactPointContext_t
-	{
-		float m_flNextUpdateTime;
-	};
+bool C_OP_SetControlPointToImpactPoint::ShouldRunBeforeEmitters_Impl( void ) const
+{
+	return true;
+}
 
-	uint32 GetWrittenAttributes( void ) const
-	{
-		return 0;
-	}
+void C_OP_SetControlPointToImpactPoint::InitParams_Impl( CParticleSystemDefinition *pDef )
+{
+	m_nCollisionGroupNumber = g_pParticleSystemMgr->Query()->GetCollisionGroupFromName( m_CollisionGroupName );
+	m_nCPIn = std::max( 0, std::min( MAX_PARTICLE_CONTROL_POINTS-1, m_nCPIn ) );
+	m_nCPOut = std::max( 0, std::min( MAX_PARTICLE_CONTROL_POINTS-1, m_nCPOut ) );
+}
 
-	uint32 GetReadAttributes( void ) const
-	{
-		return 0;
-	}
+std::size_t C_OP_SetControlPointToImpactPoint::GetRequiredContextBytes_Impl( void ) const
+{
+	return sizeof( C_OP_SetCPToImpactPointContext_t );
+}
 
-	bool ShouldRunBeforeEmitters( void ) const
-	{
-		return true;
-	}
+void C_OP_SetControlPointToImpactPoint::InitializeContextData_Impl( CParticleCollection *pParticles, void *pContext ) const
+{
+	C_OP_SetCPToImpactPointContext_t *pCtx=reinterpret_cast<C_OP_SetCPToImpactPointContext_t *>( pContext );
+	pCtx->m_flNextUpdateTime = 0.0 - m_flUpdateRate;
+}
 
-	void InitParams( CParticleSystemDefinition *pDef )
-	{
-		m_nCollisionGroupNumber = g_pParticleSystemMgr->Query()->GetCollisionGroupFromName( m_CollisionGroupName );
-		m_nCPIn = std::max( 0, std::min( MAX_PARTICLE_CONTROL_POINTS-1, m_nCPIn ) );
-		m_nCPOut = std::max( 0, std::min( MAX_PARTICLE_CONTROL_POINTS-1, m_nCPOut ) );
-	}
-
-	std::size_t GetRequiredContextBytes( void ) const
-	{
-		return sizeof( C_OP_SetCPToImpactPointContext_t );
-	}
-
-	void InitializeContextData( CParticleCollection *pParticles, void *pContext ) const
-	{
-		C_OP_SetCPToImpactPointContext_t *pCtx=reinterpret_cast<C_OP_SetCPToImpactPointContext_t *>( pContext );
-		pCtx->m_flNextUpdateTime = 0.0 - m_flUpdateRate;
-	}
-
-	void Operate( CParticleCollection *pParticles, float flStrength,  void *pContext ) const;
-
-
-};
 
 DEFINE_PARTICLE_OPERATOR( C_OP_SetControlPointToImpactPoint, "Set Control Point to Impact Point", OPERATOR_GENERIC );
 
@@ -8840,7 +7568,7 @@ DMXELEMENT_UNPACK_FIELD( "Offset End Point Amount", "0", float, m_flOffset )
 DMXELEMENT_UNPACK_FIELD_STRING( "trace collision group", "NONE", m_CollisionGroupName )
 END_PARTICLE_OPERATOR_UNPACK( C_OP_SetControlPointToImpactPoint )
 
-void C_OP_SetControlPointToImpactPoint::Operate( CParticleCollection *pParticles, float flStrength, void *pContext ) const
+void C_OP_SetControlPointToImpactPoint::Operate_Impl( CParticleCollection *pParticles, float flStrength, void *pContext ) const
 {
 	C_OP_SetCPToImpactPointContext_t *pCtx=reinterpret_cast<C_OP_SetCPToImpactPointContext_t *>( pContext );
 	
@@ -8873,55 +7601,34 @@ void C_OP_SetControlPointToImpactPoint::Operate( CParticleCollection *pParticles
 //-----------------------------------------------------------------------------
 // Remap CP to Vector Operator
 //-----------------------------------------------------------------------------
-class C_OP_RemapCPtoVector : public CParticleOperatorInstance
+uint32 C_OP_RemapCPtoVector::GetWrittenAttributes_Impl( void ) const
 {
-	DECLARE_PARTICLE_OPERATOR( C_OP_RemapCPtoVector );
+	return 1 << m_nFieldOutput | PARTICLE_ATTRIBUTE_PREV_XYZ_MASK;
+}
 
-	uint32 GetWrittenAttributes( void ) const
+uint32 C_OP_RemapCPtoVector::GetReadAttributes_Impl( void ) const
+{
+	return PARTICLE_ATTRIBUTE_CREATION_TIME_MASK;
+}
+
+uint32 C_OP_RemapCPtoVector::GetReadInitialAttributes_Impl( void ) const
+{
+	if ( m_bScaleInitialRange )
+		return 1 << m_nFieldOutput;
+	else
+		return 0;
+}
+
+uint64 C_OP_RemapCPtoVector::GetReadControlPointMask_Impl() const
+{
+	uint64 nMask = ( 1ULL << m_nCPInput );
+	if ( m_nLocalSpaceCP != -1 )
 	{
-		return 1 << m_nFieldOutput | PARTICLE_ATTRIBUTE_PREV_XYZ_MASK;
+		nMask |= ( 1ULL << m_nLocalSpaceCP );
 	}
+	return nMask;
+}
 
-	uint32 GetReadAttributes( void ) const
-	{
-		return PARTICLE_ATTRIBUTE_CREATION_TIME_MASK;
-	}
-
-	uint32 GetReadInitialAttributes( void ) const
-	{
-		if ( m_bScaleInitialRange )
-			return 1 << m_nFieldOutput;
-		else
-			return 0;
-	}
-
-	uint64 GetReadControlPointMask() const
-	{
-		uint64 nMask = ( 1ULL << m_nCPInput );
-		if ( m_nLocalSpaceCP != -1 )
-		{
-			nMask |= ( 1ULL << m_nLocalSpaceCP );
-		}
-		return nMask;
-	}
-
-	void Operate( CParticleCollection *pParticles, float flStrength,  void *pContext ) const;
-
-	int		m_nCPInput;                                                             
-	int		m_nFieldOutput;
-	int		m_nField;
-	int		m_nLocalSpaceCP;
-	Vector	m_vInputMin;
-	Vector	m_vInputMax;
-	Vector	m_vOutputMin;
-	Vector	m_vOutputMax;
-	float	m_flStartTime;
-	float	m_flEndTime;
-	bool	m_bScaleInitialRange;
-	bool	m_bScaleCurrent;
-	bool	m_bOffset;
-	bool	m_bAccelerate;
-};
 
 DEFINE_PARTICLE_OPERATOR( C_OP_RemapCPtoVector, "Remap Control Point to Vector", OPERATOR_GENERIC );
 
@@ -8941,7 +7648,7 @@ DMXELEMENT_UNPACK_FIELD( "accelerate position","0", bool, m_bAccelerate )
 DMXELEMENT_UNPACK_FIELD( "local space CP","-1", int, m_nLocalSpaceCP )
 END_PARTICLE_OPERATOR_UNPACK( C_OP_RemapCPtoVector )
 
-void C_OP_RemapCPtoVector::Operate( CParticleCollection *pParticles, float flStrength, void *pContext ) const
+void C_OP_RemapCPtoVector::Operate_Impl( CParticleCollection *pParticles, float flStrength, void *pContext ) const
 {
 	Vector vecControlPoint;
 	pParticles->GetControlPointAtTime( m_nCPInput, pParticles->m_flCurTime, &vecControlPoint );
@@ -9037,26 +7744,16 @@ void C_OP_RemapCPtoVector::Operate( CParticleCollection *pParticles, float flStr
 	}
 }
 
-class C_OP_RemapVelocityToVector : public CParticleOperatorInstance
+uint32 C_OP_RemapVelocityToVector::GetWrittenAttributes_Impl( void ) const
 {
-	DECLARE_PARTICLE_OPERATOR( C_OP_RemapVelocityToVector );
+	return 1 << m_nFieldOutput;
+}
 
-	uint32 GetWrittenAttributes( void ) const
-	{
-		return 1 << m_nFieldOutput;
-	}
+uint32 C_OP_RemapVelocityToVector::GetReadAttributes_Impl( void ) const
+{
+	return PARTICLE_ATTRIBUTE_XYZ_MASK | PARTICLE_ATTRIBUTE_PREV_XYZ;
+}
 
-	uint32 GetReadAttributes( void ) const
-	{
-		return PARTICLE_ATTRIBUTE_XYZ_MASK | PARTICLE_ATTRIBUTE_PREV_XYZ;
-	}
-
-	void Operate( CParticleCollection *pParticles, float flStrength,  void *pContext ) const;
-
-	int		m_nFieldOutput;
-	float m_flScale;
-	bool m_bNormalize;
-};
 
 DEFINE_PARTICLE_OPERATOR( C_OP_RemapVelocityToVector, "Remap Velocity to Vector", OPERATOR_GENERIC );
 
@@ -9066,7 +7763,7 @@ DMXELEMENT_UNPACK_FIELD( "normalize","0", bool, m_bNormalize )
 DMXELEMENT_UNPACK_FIELD( "scale factor" , "1", float, m_flScale )
 END_PARTICLE_OPERATOR_UNPACK( C_OP_RemapVelocityToVector )
 
-void C_OP_RemapVelocityToVector::Operate( CParticleCollection *pParticles, float flStrength,  void *pContext ) const
+void C_OP_RemapVelocityToVector::Operate_Impl( CParticleCollection *pParticles, float flStrength,  void *pContext ) const
 {
 	C4VAttributeIterator prev_xyz( PARTICLE_ATTRIBUTE_PREV_XYZ, pParticles );
 	C4VAttributeIterator xyz( PARTICLE_ATTRIBUTE_XYZ, pParticles );
@@ -9106,33 +7803,21 @@ void C_OP_RemapVelocityToVector::Operate( CParticleCollection *pParticles, float
 
 
 
-class C_OP_RemapCPVelocityToVector : public CParticleOperatorInstance
+uint32 C_OP_RemapCPVelocityToVector::GetWrittenAttributes_Impl( void ) const
 {
-	DECLARE_PARTICLE_OPERATOR( C_OP_RemapCPVelocityToVector );
+	return 1 << m_nFieldOutput;
+}
 
-	uint32 GetWrittenAttributes( void ) const
-	{
-		return 1 << m_nFieldOutput;
-	}
+uint32 C_OP_RemapCPVelocityToVector::GetReadAttributes_Impl( void ) const
+{
+	return 0;
+}
 
-	uint32 GetReadAttributes( void ) const
-	{
-		return 0;
-	}
+uint64 C_OP_RemapCPVelocityToVector::GetReadControlPointMask_Impl() const
+{
+	return 1ULL << m_nControlPoint;
+}
 
-	uint64 GetReadControlPointMask() const
-	{
-		return 1ULL << m_nControlPoint;
-	}
-
-
-	void Operate( CParticleCollection *pParticles, float flStrength,  void *pContext ) const;
-
-	int		m_nControlPoint;
-	int		m_nFieldOutput;
-	float m_flScale;
-	bool m_bNormalize;
-};
 
 DEFINE_PARTICLE_OPERATOR( C_OP_RemapCPVelocityToVector, "Remap CP Velocity to Vector", OPERATOR_GENERIC );
 
@@ -9143,7 +7828,7 @@ DMXELEMENT_UNPACK_FIELD( "normalize","0", bool, m_bNormalize )
 DMXELEMENT_UNPACK_FIELD( "scale factor" , "1", float, m_flScale )
 END_PARTICLE_OPERATOR_UNPACK( C_OP_RemapCPVelocityToVector )
 
-void C_OP_RemapCPVelocityToVector::Operate( CParticleCollection *pParticles, float flStrength,  void *pContext ) const
+void C_OP_RemapCPVelocityToVector::Operate_Impl( CParticleCollection *pParticles, float flStrength,  void *pContext ) const
 {
 	Vector vecCPPos = pParticles->GetControlPointAtCurrentTime( m_nControlPoint );
 	Vector vecCPPrevPos;
@@ -9174,30 +7859,21 @@ void C_OP_RemapCPVelocityToVector::Operate( CParticleCollection *pParticles, flo
 }
 
 
-class C_OP_SetCPOrientationToDirection : public CParticleOperatorInstance
+uint32 C_OP_SetCPOrientationToDirection::GetWrittenAttributes_Impl( void ) const
 {
-	DECLARE_PARTICLE_OPERATOR( C_OP_SetCPOrientationToDirection );
+	return 0;
+}
 
-	uint32 GetWrittenAttributes( void ) const
-	{
-		return 0;
-	}
+uint32 C_OP_SetCPOrientationToDirection::GetReadAttributes_Impl( void ) const
+{
+	return 0;
+}
 
-	uint32 GetReadAttributes( void ) const
-	{
-		return 0;
-	}
+uint64 C_OP_SetCPOrientationToDirection::GetReadControlPointMask_Impl() const
+{
+	return ( 1ULL << m_nInputControlPoint ) | ( 1ULL << m_nOutputControlPoint );
+}
 
-	uint64 GetReadControlPointMask() const
-	{
-		return ( 1ULL << m_nInputControlPoint ) | ( 1ULL << m_nOutputControlPoint );
-	}
-
-	void Operate( CParticleCollection *pParticles, float flStrength,  void *pContext ) const;
-
-	int		m_nInputControlPoint;
-	int		m_nOutputControlPoint;
-};
 
 DEFINE_PARTICLE_OPERATOR( C_OP_SetCPOrientationToDirection, "Set CP Orientation to CP Direction", OPERATOR_GENERIC );
 
@@ -9206,7 +7882,7 @@ DMXELEMENT_UNPACK_FIELD( "input control point","0", int, m_nInputControlPoint )
 DMXELEMENT_UNPACK_FIELD( "output control point","0", int, m_nOutputControlPoint )
 END_PARTICLE_OPERATOR_UNPACK( C_OP_SetCPOrientationToDirection )
 
-void C_OP_SetCPOrientationToDirection::Operate( CParticleCollection *pParticles, float flStrength,  void *pContext ) const
+void C_OP_SetCPOrientationToDirection::Operate_Impl( CParticleCollection *pParticles, float flStrength,  void *pContext ) const
 {
 	Vector vecCPPos = pParticles->GetControlPointAtCurrentTime( m_nInputControlPoint );
 	Vector vecCPPrevPos;
@@ -9222,34 +7898,21 @@ void C_OP_SetCPOrientationToDirection::Operate( CParticleCollection *pParticles,
 
 
 
-class C_OP_RemapDirectionToCPToVector : public CParticleOperatorInstance
+uint32 C_OP_RemapDirectionToCPToVector::GetWrittenAttributes_Impl( void ) const
 {
-	DECLARE_PARTICLE_OPERATOR( C_OP_RemapDirectionToCPToVector );
+	return 1 << m_nFieldOutput;
+}
 
-	uint32 GetWrittenAttributes( void ) const
-	{
-		return 1 << m_nFieldOutput;
-	}
+uint32 C_OP_RemapDirectionToCPToVector::GetReadAttributes_Impl( void ) const
+{
+	return PARTICLE_ATTRIBUTE_XYZ_MASK | PARTICLE_ATTRIBUTE_PREV_XYZ;
+}
 
-	uint32 GetReadAttributes( void ) const
-	{
-		return PARTICLE_ATTRIBUTE_XYZ_MASK | PARTICLE_ATTRIBUTE_PREV_XYZ;
-	}
+uint64 C_OP_RemapDirectionToCPToVector::GetReadControlPointMask_Impl() const
+{
+	return ( 1ULL << m_nCP );
+}
 
-	uint64 GetReadControlPointMask() const
-	{
-		return ( 1ULL << m_nCP );
-	}
-
-	void Operate( CParticleCollection *pParticles, float flStrength,  void *pContext ) const;
-
-	int		m_nCP;
-	int		m_nFieldOutput;
-	float m_flScale;
-	float m_flOffsetRot;
-	Vector m_vecOffsetAxis;
-	bool m_bNormalize;
-};
 
 DEFINE_PARTICLE_OPERATOR( C_OP_RemapDirectionToCPToVector, "Remap Direction to CP to Vector", OPERATOR_GENERIC );
 
@@ -9262,7 +7925,7 @@ DMXELEMENT_UNPACK_FIELD( "offset rotation","0", float, m_flOffsetRot )
 DMXELEMENT_UNPACK_FIELD( "scale factor" , "1", float, m_flScale )
 END_PARTICLE_OPERATOR_UNPACK( C_OP_RemapDirectionToCPToVector )
 
-void C_OP_RemapDirectionToCPToVector::Operate( CParticleCollection *pParticles, float flStrength,  void *pContext ) const
+void C_OP_RemapDirectionToCPToVector::Operate_Impl( CParticleCollection *pParticles, float flStrength,  void *pContext ) const
 {
 	C4VAttributeIterator xyz( PARTICLE_ATTRIBUTE_XYZ, pParticles );
 	C4VAttributeWriteIterator pOutField( m_nFieldOutput, pParticles) ;
@@ -9309,25 +7972,16 @@ void C_OP_RemapDirectionToCPToVector::Operate( CParticleCollection *pParticles, 
 
 
 
-class C_OP_NormalizeVector : public CParticleOperatorInstance
+uint32 C_OP_NormalizeVector::GetWrittenAttributes_Impl( void ) const
 {
-	DECLARE_PARTICLE_OPERATOR( C_OP_NormalizeVector );
+	return 1 << m_nFieldOutput;
+}
 
-	uint32 GetWrittenAttributes( void ) const
-	{
-		return 1 << m_nFieldOutput;
-	}
+uint32 C_OP_NormalizeVector::GetReadAttributes_Impl( void ) const
+{
+	return 1 << m_nFieldOutput;
+}
 
-	uint32 GetReadAttributes( void ) const
-	{
-		return 1 << m_nFieldOutput;
-	}
-
-	void Operate( CParticleCollection *pParticles, float flStrength,  void *pContext ) const;
-
-	int	m_nFieldOutput;
-	float m_flScale;
-};
 
 DEFINE_PARTICLE_OPERATOR( C_OP_NormalizeVector, "Normalize Vector", OPERATOR_GENERIC );
 
@@ -9336,7 +7990,7 @@ DMXELEMENT_UNPACK_FIELD_USERDATA( "output field", "0", int, m_nFieldOutput, "int
 DMXELEMENT_UNPACK_FIELD( "scale factor" , "1", float, m_flScale )
 END_PARTICLE_OPERATOR_UNPACK( C_OP_NormalizeVector )
 
-void C_OP_NormalizeVector::Operate( CParticleCollection *pParticles, float flStrength,  void *pContext ) const
+void C_OP_NormalizeVector::Operate_Impl( CParticleCollection *pParticles, float flStrength,  void *pContext ) const
 {
 	C4VAttributeWriteIterator pOutField( m_nFieldOutput, pParticles) ;
 	int nCtr = pParticles->m_nPaddedActiveParticles;
@@ -9352,31 +8006,21 @@ void C_OP_NormalizeVector::Operate( CParticleCollection *pParticles, float flStr
 	} while( --nCtr );
 }
 
-class C_OP_RemapControlPointDirectionToVector : public CParticleOperatorInstance
+uint32 C_OP_RemapControlPointDirectionToVector::GetWrittenAttributes_Impl( void ) const
 {
-	DECLARE_PARTICLE_OPERATOR( C_OP_RemapControlPointDirectionToVector );
+	return 1 << m_nFieldOutput;
+}
 
-	uint32 GetWrittenAttributes( void ) const
-	{
-		return 1 << m_nFieldOutput;
-	}
+uint32 C_OP_RemapControlPointDirectionToVector::GetReadAttributes_Impl( void ) const
+{
+	return 0;
+}
 
-	uint32 GetReadAttributes( void ) const
-	{
-		return 0;
-	}
+uint64 C_OP_RemapControlPointDirectionToVector::GetReadControlPointMask_Impl() const
+{
+	return 1ULL << m_nControlPointNumber;
+}
 
-	uint64 GetReadControlPointMask() const
-	{
-		return 1ULL << m_nControlPointNumber;
-	}
-
-	void Operate( CParticleCollection *pParticles, float flStrength,  void *pContext ) const;
-
-	int		m_nFieldOutput;
-	float m_flScale;
-	int m_nControlPointNumber;
-};
 
 DEFINE_PARTICLE_OPERATOR( C_OP_RemapControlPointDirectionToVector, "Remap Control Point Direction to Vector", OPERATOR_GENERIC );
 
@@ -9386,7 +8030,7 @@ DMXELEMENT_UNPACK_FIELD( "control point number", "0", int, m_nControlPointNumber
 DMXELEMENT_UNPACK_FIELD( "scale factor" , "1", float, m_flScale )
 END_PARTICLE_OPERATOR_UNPACK( C_OP_RemapControlPointDirectionToVector )
 
-void C_OP_RemapControlPointDirectionToVector::Operate( CParticleCollection *pParticles, float flStrength,  void *pContext ) const
+void C_OP_RemapControlPointDirectionToVector::Operate_Impl( CParticleCollection *pParticles, float flStrength,  void *pContext ) const
 {
 	C4VAttributeWriteIterator pOutField( m_nFieldOutput, pParticles) ;
 	int nCtr = pParticles->m_nPaddedActiveParticles;
@@ -9498,5 +8142,3 @@ void AddBuiltInParticleOperators( void )
 }
 
 
-#define KS_PARTICLE_OP_GROUP Operators
-#include "particle_operator_dispatch.inl"

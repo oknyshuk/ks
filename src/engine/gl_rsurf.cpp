@@ -21,7 +21,6 @@ import ks.math.vector2d;
 import ks.math.vmatrix;
 import ks.math.volumeculler;
 import ks.platform;
-import ks.simd;
 import ks.tier1.bit_ops;
 import ks.tier1.convar;
 import ks.tier1.fixed_pool;
@@ -69,6 +68,7 @@ import ks.vstdlib.jobthread;
 #include "icliententitylist.h"
 #include "icliententity.h"
 import std;
+import std.compat;
 #include "debugoverlay.h"
 #include "host.h"
 #include "materialsystem/imaterialsystemhardwareconfig.h"
@@ -83,7 +83,7 @@ import std;
 #include "Overlay.h"
 #endif
 #include "paint.h"
-#include "disp.h"
+#include "idispinfo.h"
 
 //-----------------------------------------------------------------------------
 // forward declarations
@@ -158,7 +158,7 @@ ConVar r_csm_fast_path("r_csm_fast_path","1", FCVAR_DEVELOPMENTONLY, "Use shadow
 //-----------------------------------------------------------------------------
 // Installs a client-side renderer for brush models
 //-----------------------------------------------------------------------------
-static IBrushRenderer* s_pBrushRenderOverride = 0;
+static IBrushRenderer s_pBrushRenderOverride;
 
 //-----------------------------------------------------------------------------
 // Make sure we don't render the same surfaces twice
@@ -482,7 +482,6 @@ public:
 	static ks::reuse_pool<CWorldRenderList> g_Pool;
 };
 
-#include "facade/iworldrenderlist.inl"
 
 
 ks::reuse_pool<CWorldRenderList> CWorldRenderList::g_Pool;
@@ -3535,7 +3534,7 @@ static inline void DrawDisplacementsInLeaf( CWorldRenderList *pRenderList, mleaf
 	CVisitedSurfs &visitedSurfs = pRenderList->m_VisitedSurfs;
 	for ( int i = 0; i < pLeaf->dispCount; i++ )
 	{
-		CDispInfo *pDispInfo = static_cast<CDispInfo *>(MLeaf_Disaplcement( pLeaf, i ));
+		IDispInfo *pDispInfo = MLeaf_Disaplcement( pLeaf, i );
 
 		// NOTE: We're not using the displacement's touched method here 
 		// because we're just using the parent surface's visframe in the
@@ -4288,7 +4287,7 @@ void CBuildWorldListsJob::DrawDisplacementsInLeaf( CWorldRenderList *pRenderList
 	CVisitedSurfs &visitedSurfs = pRenderList->m_VisitedSurfs;
 	for ( int i = 0; i < pLeaf->dispCount; i++ )
 	{
-		CDispInfo *pDispInfo = static_cast<CDispInfo *>(MLeaf_Disaplcement( pLeaf, i ));
+		IDispInfo *pDispInfo = MLeaf_Disaplcement( pLeaf, i );
 
 		// NOTE: We're not using the displacement's touched method here 
 		// because we're just using the parent surface's visframe in the
@@ -4834,35 +4833,14 @@ void Shader_DrawLightmapPageChains( IWorldRenderList *pRenderListIn, int pageId 
 //
 //-----------------------------------------------------------------------------
 
-class CBrushSurface : public IBrushSurface
-{
-public:
-	CBrushSurface( SurfaceHandle_t surfID );
 
-	// Computes texture coordinates + lightmap coordinates given a world position
-	void ComputeTextureCoordinate( const Vector& worldPos, Vector2D& texCoord );
-	void ComputeLightmapCoordinate( const Vector& worldPos, Vector2D& lightmapCoord );
-
-	// Gets the vertex data for this surface
-	int  GetVertexCount() const;
-	void GetVertexData( BrushVertex_t* pVerts );
-
-	// Gets at the material properties for this surface
-	IMaterial* GetMaterial();
-
-public:
-	SurfaceHandle_t m_SurfaceID;
-	SurfaceCtx_t m_Ctx;
-};
-
-#include "facade/ibrushsurface.inl"
 
 
 
 //-----------------------------------------------------------------------------
 // Constructor
 //-----------------------------------------------------------------------------
-CBrushSurface::CBrushSurface( SurfaceHandle_t surfID ) : m_SurfaceID(surfID)
+IBrushSurface::IBrushSurface( SurfaceHandle_t surfID ) : m_SurfaceID(surfID)
 {
 	contract_assert( IS_SURF_VALID(surfID) );
 	SurfSetupSurfaceContext( m_Ctx, surfID );
@@ -4872,12 +4850,12 @@ CBrushSurface::CBrushSurface( SurfaceHandle_t surfID ) : m_SurfaceID(surfID)
 //-----------------------------------------------------------------------------
 // Computes texture coordinates + lightmap coordinates given a world position
 //-----------------------------------------------------------------------------
-void CBrushSurface::ComputeTextureCoordinate( const Vector& worldPos, Vector2D& texCoord )
+void IBrushSurface::ComputeTextureCoordinate( const Vector& worldPos, Vector2D& texCoord )
 {
 	SurfComputeTextureCoordinate( m_SurfaceID, worldPos, texCoord.Base() );
 }
 
-void CBrushSurface::ComputeLightmapCoordinate( const Vector& worldPos, Vector2D& lightmapCoord )
+void IBrushSurface::ComputeLightmapCoordinate( const Vector& worldPos, Vector2D& lightmapCoord )
 {
 	SurfComputeLightmapCoordinate( m_Ctx, m_SurfaceID, worldPos, lightmapCoord );
 }
@@ -4886,7 +4864,7 @@ void CBrushSurface::ComputeLightmapCoordinate( const Vector& worldPos, Vector2D&
 //-----------------------------------------------------------------------------
 // Gets the vertex data for this surface
 //-----------------------------------------------------------------------------
-int  CBrushSurface::GetVertexCount() const
+int  IBrushSurface::GetVertexCount() const
 {
 	if( !SurfaceHasPrims( m_SurfaceID ) )
 	{
@@ -4901,7 +4879,7 @@ int  CBrushSurface::GetVertexCount() const
 	}
 }
 
-void CBrushSurface::GetVertexData( BrushVertex_t* pVerts )
+void IBrushSurface::GetVertexData( BrushVertex_t* pVerts )
 {
 	contract_assert( pVerts );
 
@@ -4930,7 +4908,7 @@ void R_FastZRejectDisplacements( bool bEnable )
 //-----------------------------------------------------------------------------
 // Gets at the material properties for this surface
 //-----------------------------------------------------------------------------
-IMaterial* CBrushSurface::GetMaterial()
+IMaterial* IBrushSurface::GetMaterial()
 {
 	return MSurf_TexInfo( m_SurfaceID )->material;
 }
@@ -4938,7 +4916,7 @@ IMaterial* CBrushSurface::GetMaterial()
 //-----------------------------------------------------------------------------
 // Installs a client-side renderer for brush models
 //-----------------------------------------------------------------------------
-void R_InstallBrushRenderOverride( IBrushRenderer* pBrushRenderer )
+void R_InstallBrushRenderOverride( IBrushRenderer pBrushRenderer )
 {
 	s_pBrushRenderOverride = pBrushRenderer;
 }
@@ -4953,8 +4931,8 @@ bool Shader_DrawBrushSurfaceOverride( IMatRenderContext *pRenderContext, Surface
 	// Set the lightmap state
 	Shader_SetChainLightmapState( pRenderContext, surfID );
 
-	CBrushSurface brushSurface( surfID );
-	return s_pBrushRenderOverride->RenderBrushModelSurface( baseentity, &brushSurface );
+	IBrushSurface brushSurface( surfID );
+	return s_pBrushRenderOverride.RenderBrushModelSurface( baseentity, &brushSurface );
 }
 
 
@@ -5333,8 +5311,7 @@ struct EnumLeafSphereInfo_t
 	float m_flRadius;
 	Vector m_vecBoxCenter;
 	Vector m_vecBoxHalfDiagonal;
-	ISpatialLeafEnumerator *m_pIterator;
-	intp m_nContext;
+	SpatialLeafFn m_Fn;
 };
 
 
@@ -5412,7 +5389,7 @@ template<bool bCheckFlags> bool EnumerateLeafInSphere_R( mnode_t *node, EnumLeaf
 			}
 
 			// if a leaf node, report it to the iterator...
-			return info.m_pIterator->EnumerateLeaf( LeafToIndex( (mleaf_t *)node ), info.m_nContext ); 
+			return info.m_Fn( LeafToIndex( (mleaf_t *)node ) );
 		}
 		else if (nTestFlags)
 		{
@@ -5505,7 +5482,7 @@ template<bool bCheckFlags> bool EnumerateLeafInSphere_R( mnode_t *node, EnumLeaf
 //-----------------------------------------------------------------------------
 
 static bool EnumerateLeavesAlongRay_R( mnode_t *node, Ray_t const& ray, 
-	float start, float end, ISpatialLeafEnumerator* pEnum, intp context )
+	float start, float end, SpatialLeafFn fn )
 {
 	// no polygons in solid nodes (don't report these leaves either)
 	if (node->contents == CONTENTS_SOLID)
@@ -5515,7 +5492,7 @@ static bool EnumerateLeavesAlongRay_R( mnode_t *node, Ray_t const& ray,
 	if (node->contents >= 0)
 	{
 		// if a leaf node, report it to the iterator...
-		return pEnum->EnumerateLeaf( LeafToIndex( (mleaf_t *)node ), context ); 
+		return fn( LeafToIndex( (mleaf_t *)node ) );
 	}
 	
 	// Determine which side of the node plane our points are on
@@ -5542,7 +5519,7 @@ static bool EnumerateLeavesAlongRay_R( mnode_t *node, Ray_t const& ray,
 	// just check the appropriate child
 	if ( (back < 0) == side )
 	{
-		return EnumerateLeavesAlongRay_R (node->children[side], ray, start, end, pEnum, context );
+		return EnumerateLeavesAlongRay_R (node->children[side], ray, start, end, fn );
 	}
 	
 	// calculate mid point
@@ -5550,12 +5527,12 @@ static bool EnumerateLeavesAlongRay_R( mnode_t *node, Ray_t const& ray,
 	float mid = start * (1.0f - frac) + end * frac;
 	
 	// go down front side	
-	bool ok = EnumerateLeavesAlongRay_R (node->children[side], ray, start, mid, pEnum, context );
+	bool ok = EnumerateLeavesAlongRay_R (node->children[side], ray, start, mid, fn );
 	if (!ok)
 		return ok;
 
 	// go down back side
-	return EnumerateLeavesAlongRay_R (node->children[!side], ray, mid, end, pEnum, context );
+	return EnumerateLeavesAlongRay_R (node->children[!side], ray, mid, end, fn );
 }
 
 
@@ -5564,7 +5541,7 @@ static bool EnumerateLeavesAlongRay_R( mnode_t *node, Ray_t const& ray,
 //-----------------------------------------------------------------------------
 
 static bool EnumerateLeavesAlongExtrudedRay_R( mnode_t *node, Ray_t const& ray, 
-	float start, float end, ISpatialLeafEnumerator* pEnum, intp context )
+	float start, float end, SpatialLeafFn fn )
 {
 	// no polygons in solid nodes (don't report these leaves either)
 	if (node->contents == CONTENTS_SOLID)
@@ -5574,7 +5551,7 @@ static bool EnumerateLeavesAlongExtrudedRay_R( mnode_t *node, Ray_t const& ray,
 	if (node->contents >= 0)
 	{
 		// if a leaf node, report it to the iterator...
-		return pEnum->EnumerateLeaf( LeafToIndex( (mleaf_t *)node ), context ); 
+		return fn( LeafToIndex( (mleaf_t *)node ) );
 	}
 	
 	// Determine which side of the node plane our points are on
@@ -5606,12 +5583,12 @@ static bool EnumerateLeavesAlongExtrudedRay_R( mnode_t *node, Ray_t const& ray,
 //	if (t1 >= offset && t2 >= offset)
 	{
 		return EnumerateLeavesAlongExtrudedRay_R( node->children[0], ray,
-			start, end, pEnum, context );
+			start, end, fn );
 	}
 	if (t1 < -offset && t2 < -offset)
 	{
 		return EnumerateLeavesAlongExtrudedRay_R( node->children[1], ray,
-			start, end, pEnum, context );
+			start, end, fn );
 	}
 
 	// For the segment of the line that we are going to use
@@ -5627,11 +5604,11 @@ static bool EnumerateLeavesAlongExtrudedRay_R( mnode_t *node, Ray_t const& ray,
 	{
 		// Parallel case, send entire ray to both children...
 		bool ret = EnumerateLeavesAlongExtrudedRay_R( node->children[0], 
-			ray, start, end, pEnum, context );
+			ray, start, end, fn );
 		if (!ret)
 			return false;
 		return EnumerateLeavesAlongExtrudedRay_R( node->children[1],
-			ray, start, end, pEnum, context );
+			ray, start, end, fn );
 	}
 	
 	// Compute the two fractions...
@@ -5663,56 +5640,30 @@ static bool EnumerateLeavesAlongExtrudedRay_R( mnode_t *node, Ray_t const& ray,
 	// move up to the node
 	frac = clamp( frac, 0, 1 );
 	float midf = start + (end - start)*frac;
-	bool ret = EnumerateLeavesAlongExtrudedRay_R( node->children[side], ray, start, midf, pEnum, context );
+	bool ret = EnumerateLeavesAlongExtrudedRay_R( node->children[side], ray, start, midf, fn );
 	if (!ret)
 		return ret;
 
 	// go past the node
 	frac2 = clamp( frac2, 0, 1 );
 	midf = start + (end - start)*frac2;
-	return EnumerateLeavesAlongExtrudedRay_R( node->children[!side], ray, midf, end, pEnum, context );
+	return EnumerateLeavesAlongExtrudedRay_R( node->children[!side], ray, midf, end, fn );
 }
-
-
-//-----------------------------------------------------------------------------
-//
-// Helper class to iterate over leaves
-//
-//-----------------------------------------------------------------------------
-
-class CEngineBSPTree : public IEngineSpatialQuery
-{
-public:
-	// Returns the number of leaves
-	int LeafCount() const;
-
-	// Enumerates the leaves along a ray, box, etc.
-	bool EnumerateLeavesAtPoint( const Vector& pt, ISpatialLeafEnumerator* pEnum, intp context );
-	bool EnumerateLeavesInBox( const Vector& mins, const Vector& maxs, ISpatialLeafEnumerator* pEnum, intp context );
-	bool EnumerateLeavesInSphere( const Vector& center, float radius, ISpatialLeafEnumerator* pEnum, intp context );
-	bool EnumerateLeavesAlongRay( Ray_t const& ray, ISpatialLeafEnumerator* pEnum, intp context );
-	bool EnumerateLeavesInSphereWithFlagSet( const Vector& center, float radius, ISpatialLeafEnumerator* pEnum, intp context, int nFlags );
-
-	int ListLeavesInBox( const Vector& mins, const Vector& maxs, unsigned short *pList, int listMax );
-	int ListLeavesInSphereWithFlagSet( int *pLeafsInSphere, const Vector& vecCenter, float flRadius, int nLeafCount, const uint16 *pLeafs, int nLeafStride, int nFlagsCheck );
-};
-
-#include "facade/ispatialquery.inl"
 
 
 //-----------------------------------------------------------------------------
 // Singleton accessor
 //-----------------------------------------------------------------------------
 
-static CEngineBSPTree s_ToolBSPTree;
-IEngineSpatialQuery* g_pToolBSPTree = &s_ToolBSPTree;
+static ISpatialQuery s_ToolBSPTree;
+ISpatialQuery* g_pToolBSPTree = &s_ToolBSPTree;
 
 
 //-----------------------------------------------------------------------------
 // Returns the number of leaves
 //-----------------------------------------------------------------------------
 
-int CEngineBSPTree::LeafCount() const
+int ISpatialQuery::LeafCount() const
 {
 	return host_state.worldbrush->numleafs;
 }
@@ -5721,15 +5672,13 @@ int CEngineBSPTree::LeafCount() const
 // Enumerates the leaves at a point
 //-----------------------------------------------------------------------------
 
-bool CEngineBSPTree::EnumerateLeavesAtPoint( const Vector& pt, 
-									ISpatialLeafEnumerator* pEnum, intp context )
+bool ISpatialQuery::EnumerateLeavesAtPoint( const Vector& pt, SpatialLeafFn fn )
 {
-	int leaf = CM_PointLeafnum( pt );
-	return pEnum->EnumerateLeaf( leaf, context );
+	return fn( CM_PointLeafnum( pt ) );
 }
 
 
-int CEngineBSPTree::ListLeavesInBox( const Vector& mins, const Vector& maxs, unsigned short *pList, int listMax )
+int ISpatialQuery::ListLeavesInBox( const Vector& mins, const Vector& maxs, unsigned short *pList, int listMax )
 {
 	Vector center, extents;
 	VectorAdd(mins, maxs, center );
@@ -5738,7 +5687,7 @@ int CEngineBSPTree::ListLeavesInBox( const Vector& mins, const Vector& maxs, uns
 	return ListLeafsInBox( host_state.worldbrush->nodes, center, extents, pList, listMax );
 }
 
-int CEngineBSPTree::ListLeavesInSphereWithFlagSet( int *pLeafsInSphere, const Vector& vecCenter, float flRadius, int nLeafCount, const uint16 *pLeafs, int nLeafStride, int nFlagsCheck )
+int ISpatialQuery::ListLeavesInSphereWithFlagSet( int *pLeafsInSphere, const Vector& vecCenter, float flRadius, int nLeafCount, const uint16 *pLeafs, int nLeafStride, int nFlagsCheck )
 {
 	int nLeavesFound = 0;
 	const uint16 *pLeaf = pLeafs;
@@ -5757,8 +5706,7 @@ int CEngineBSPTree::ListLeavesInSphereWithFlagSet( int *pLeafsInSphere, const Ve
 	return nLeavesFound;
 }
 
-bool CEngineBSPTree::EnumerateLeavesInBox( const Vector& mins, const Vector& maxs, 
-									ISpatialLeafEnumerator* pEnum, intp context )
+bool ISpatialQuery::EnumerateLeavesInBox( const Vector& mins, const Vector& maxs, SpatialLeafFn fn )
 {
 	if ( !host_state.worldmodel )
 		return false;
@@ -5767,44 +5715,29 @@ bool CEngineBSPTree::EnumerateLeavesInBox( const Vector& mins, const Vector& max
 	int count = ListLeavesInBox( mins, maxs, list, std::size( list ) );
 	for ( int i = 0; i < count; i++ )
 	{
-		if ( !pEnum->EnumerateLeaf(list[i], context) )
+		if ( !fn( list[i] ) )
 			break;
 	}
 	return true;
 }
 
 
-bool CEngineBSPTree::EnumerateLeavesInSphere( const Vector& center, float radius, 
-									ISpatialLeafEnumerator* pEnum, intp context )
+bool ISpatialQuery::EnumerateLeavesInSphere( const Vector& center, float radius, SpatialLeafFn fn )
 {
-	EnumLeafSphereInfo_t info;
-	info.m_vecCenter = center;
-	info.m_flRadius = radius;
-	info.m_pIterator = pEnum;
-	info.m_nContext = context;
-	info.m_vecBoxCenter = center;
-	info.m_vecBoxHalfDiagonal.Init( radius, radius, radius );
+	EnumLeafSphereInfo_t info{ center, radius, center, Vector( radius, radius, radius ), fn };
 
 	return EnumerateLeafInSphere_R<false>( host_state.worldbrush->nodes, info, ENUM_SPHERE_TEST_ALL );
 }
 
-bool CEngineBSPTree::EnumerateLeavesInSphereWithFlagSet( const Vector& center, float radius, 
-														 ISpatialLeafEnumerator* pEnum,
-														 intp context, int nFlags )
+bool ISpatialQuery::EnumerateLeavesInSphereWithFlagSet( const Vector& center, float radius, SpatialLeafFn fn, int nFlags )
 {
-	EnumLeafSphereInfo_t info;
-	info.m_vecCenter = center;
-	info.m_flRadius = radius;
-	info.m_pIterator = pEnum;
-	info.m_nContext = context;
-	info.m_vecBoxCenter = center;
-	info.m_vecBoxHalfDiagonal.Init( radius, radius, radius );
+	EnumLeafSphereInfo_t info{ center, radius, center, Vector( radius, radius, radius ), fn };
 
 	return EnumerateLeafInSphere_R<true>( 
 		host_state.worldbrush->nodes, info, nFlags | ENUM_SPHERE_TEST_ALL );
 }
 
-bool CEngineBSPTree::EnumerateLeavesAlongRay( Ray_t const& ray, ISpatialLeafEnumerator* pEnum, intp context )
+bool ISpatialQuery::EnumerateLeavesAlongRay( Ray_t const& ray, SpatialLeafFn fn )
 {
 	if (!ray.m_IsSwept)
 	{
@@ -5812,7 +5745,7 @@ bool CEngineBSPTree::EnumerateLeavesAlongRay( Ray_t const& ray, ISpatialLeafEnum
 		VectorAdd( ray.m_Start, ray.m_Extents, maxs );
 		VectorSubtract( ray.m_Start, ray.m_Extents, mins );
 
-		return EnumerateLeavesInBox( mins, maxs, pEnum, context );
+		return EnumerateLeavesInBox( mins, maxs, fn );
 	}
 
 	Vector end;
@@ -5820,10 +5753,10 @@ bool CEngineBSPTree::EnumerateLeavesAlongRay( Ray_t const& ray, ISpatialLeafEnum
 
 	if ( ray.m_IsRay )
 	{
-		return EnumerateLeavesAlongRay_R( host_state.worldbrush->nodes, ray, 0.0f, 1.0f, pEnum, context );
+		return EnumerateLeavesAlongRay_R( host_state.worldbrush->nodes, ray, 0.0f, 1.0f, fn );
 	}
 	else
 	{
-		return EnumerateLeavesAlongExtrudedRay_R( host_state.worldbrush->nodes, ray, 0.0f, 1.0f, pEnum, context );
+		return EnumerateLeavesAlongExtrudedRay_R( host_state.worldbrush->nodes, ray, 0.0f, 1.0f, fn );
 	}
 }

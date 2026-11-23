@@ -4,7 +4,6 @@
 import ks.core.dbg;
 import ks.core.types;
 import ks.platform;
-import ks.simd;
 import ks.tier1.string_ops;
 import ks.tier1.vector_ops;
 #include "singleplayersharedmemory.h"
@@ -13,31 +12,13 @@ import std;
 CSPSharedMemoryManager s_SinglePlayerSharedMemoryManager;
 CSPSharedMemoryManager *g_pSinglePlayerSharedMemoryManager = &s_SinglePlayerSharedMemoryManager;
 
-class CSPSharedMemory : public ISPSharedMemory
-{
-public:
-	CSPSharedMemory( void ) : m_pMemory(nullptr), m_Size(0), m_iRefCount(0) { };
-	~CSPSharedMemory( void );
-
-	bool	Init( std::size_t iSize ); //Initial implementation assumes the size is fixed/hardcoded
-	uint8 *	Base( void );
-	std::size_t	Size( void );
-
-	void	AddRef( void );
-	void	Release( void );
-
-	
-	std::string m_Name;
-	int m_iEntNum;
-	uint8 *m_pMemory;
-	std::size_t m_Size;
-	unsigned int m_iRefCount;
-};
-
-#include "facade/ispsharedmemory.inl"
+ISPSharedMemory::ISPSharedMemory( void ) : m_pMemory(nullptr), m_Size(0), m_iRefCount(0)
+{ }
 
 
-CSPSharedMemory::~CSPSharedMemory( void )
+
+
+ISPSharedMemory::~ISPSharedMemory( void )
 {
 	contract_assert( m_iRefCount == 0 );
 	
@@ -45,7 +26,7 @@ CSPSharedMemory::~CSPSharedMemory( void )
 	//	delete []m_pMemory;
 }
 
-bool CSPSharedMemory::Init( std::size_t iSize )
+bool ISPSharedMemory::Init( std::size_t iSize )
 {
 	contract_assert( iSize != 0 );
 	contract_assert( (m_Size == 0) || (m_Size == iSize) );
@@ -60,23 +41,23 @@ bool CSPSharedMemory::Init( std::size_t iSize )
 	return false;
 }
 
-uint8 * CSPSharedMemory::Base( void )
+uint8 * ISPSharedMemory::Base( void )
 {
 	contract_assert( m_pMemory != nullptr );
 	return m_pMemory;
 }
 
-std::size_t CSPSharedMemory::Size( void )
+std::size_t ISPSharedMemory::Size( void )
 {
 	return m_Size;
 }
 
-void CSPSharedMemory::AddRef( void )
+void ISPSharedMemory::AddRef( void )
 {
 	++m_iRefCount;
 }
 
-void CSPSharedMemory::Release( void )
+void ISPSharedMemory::Release( void )
 {
 	--m_iRefCount;
 	
@@ -121,7 +102,7 @@ ISPSharedMemory *CSPSharedMemoryManager::GetSharedMemory( const char *szName, in
 	}
 
 	//create a new one
-	CSPSharedMemory *pNew = new CSPSharedMemory;
+	ISPSharedMemory *pNew = new ISPSharedMemory;
 	pNew->m_Name = ks::nz( szName );
 	pNew->m_iEntNum = ent_num;
 	m_SharedSpaces.push_back( pNew );

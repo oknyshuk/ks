@@ -29,5 +29,5 @@ class CSosOperatorBlockEntry : public CSosOperator
 {
 	SOS_HEADER_DESC( CSosOperatorBlockEntry )
 
-	void	StackShutdown( void *pVoidMem, CSosOperatorStack *pStack, int nOpIndex );
+	void	StackShutdown_Impl( void *pVoidMem, CSosOperatorStack *pStack, int nOpIndex );
 };

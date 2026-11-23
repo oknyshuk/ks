@@ -10,7 +10,6 @@ import ks.math.noise;
 import ks.math.vector;
 import ks.math.vector2d;
 import ks.platform;
-import ks.simd;
 import ks.tier1.string_ops;
 import ks.tier1.strtools;
 

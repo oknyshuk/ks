@@ -4,11 +4,6 @@
 
 #pragma once
 
-#define override_not_csgo override
-
-// GMod SDK2013 x86 branch
-#define override_not_gmod override
-
 #if defined( GAME_CSGO ) || defined( GAME_DESOLATION ) || defined( GAME_PORTAL2 )
 #define GAME_PORTAL2_OR_NEWER
 #else

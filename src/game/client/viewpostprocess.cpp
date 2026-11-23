@@ -2,9 +2,6 @@
 // Copyright (c) 2008 Valve Corporation
 
 module;
-#include <math.h>
-#include <stdlib.h>
-#include <string.h>
 #include "bitmap/tgawriter.h"
 #include "edict.h"
 #include "engine/ivmodelinfo.h"
@@ -19,8 +16,10 @@ module;
 #include "cdll_client_int.h"
 #include "imaterialproxydict.h"
 module ks.client;
+import :viewpostprocess;
 
 import std;
+import std.compat;
 import ks.core.basetypes;
 import ks.core.dbg;
 import ks.core.memalloc;
@@ -37,7 +36,6 @@ import ks.math.vector2d;
 import ks.math.vector4d;
 import ks.math.vmatrix;
 import ks.platform;
-import ks.simd;
 import ks.tier1.byte_writer;
 import ks.tier1.convar;
 import ks.tier1.iconvar;
@@ -52,21 +50,39 @@ import ks.tier1.timeutils;
 import ks.tier1.uniqueid;
 import ks.vstdlib.callqueue;
 import ks.vstdlib.jobthread;
-import :props;
-import :baseanimatedtextureproxy;
-import :iinput;
-import :baseentity;
-import :sharedvar;
-import :util;
-import :particlemgr;
-import :cstrike15.cs_player;
+import :animating;
+import :brush;
+import :clientmode;
+import :combat_character;
+import :core_types;
+import :cstrike15.gamerules;
+import :cstrike15.hud;
+import :cstrike15.player;
+import :cstrike15.stats;
+import :cstrike15.weapons;
+import :effects;
+import :entity;
+import :entity_core;
+import :entity_handle;
+import :entity_list;
+import :env_lighting;
+import :flex;
+import :game_system;
+import :gamerules;
+import :hud_core;
+import :particles;
+import :player;
+import :reflect_fields;
+import :render;
+import :shared_defs;
+import :vscript_glue;
+import :weapon_info;
 import :precache;
 import ks.game.shareddefs;
 import :achievements_and_stats_interface;
 import :cstrike15.cs_player_shared;
 import ks.game.gamemovement;
 import ks.game.mapentities_shared;
-import :noopanimcontroller;
 
 class CBaseEntity;
 class CBasePlayer;
@@ -168,27 +184,6 @@ ConVar mat_blur_b( side_registry(), "mat_blur_b", "0.7" );
 // LumCompare material proxy ============================================================================================
 //=====================================================================================================================
 
-class CLumCompareMaterialProxy : public CEntityMaterialProxy
-{
-public:
-	CLumCompareMaterialProxy();
-	virtual ~CLumCompareMaterialProxy() {};
-	virtual bool Init( IMaterial *pMaterial, KeyValues *pKeyValues );
-	virtual void OnBind( CBaseEntity *pEntity );
-	virtual IMaterial *GetMaterial();
-
-	static IMaterial *GetLumCompareMaterial( IMaterialSystem * materials );
-	static void SetupLumCompareMaterial( float flTestRangeMin, float flTestRangeMax );
-
-private:
-	static IMaterialVar	*s_pMaterialParam_C0_X;
-	static IMaterialVar	*s_pMaterialParam_C0_Y;
-
-	static float		s_C0_X;
-	static float		s_C0_Y;
-
-	static IMaterial	*s_pLumCompareMaterial;
-};
 
 IMaterialVar *CLumCompareMaterialProxy::s_pMaterialParam_C0_X = nullptr;
 IMaterialVar *CLumCompareMaterialProxy::s_pMaterialParam_C0_Y = nullptr;
@@ -206,7 +201,7 @@ CLumCompareMaterialProxy::CLumCompareMaterialProxy()
 	s_pLumCompareMaterial = nullptr;
 }
 
-bool CLumCompareMaterialProxy::Init( IMaterial *pMaterial, KeyValues *pKeyValues )
+bool CLumCompareMaterialProxy::Init_Impl( IMaterial *pMaterial, KeyValues *pKeyValues )
 {
 	bool bFoundVar = false;
 
@@ -218,11 +213,11 @@ bool CLumCompareMaterialProxy::Init( IMaterial *pMaterial, KeyValues *pKeyValues
 	return true;
 }
 
-void CLumCompareMaterialProxy::OnBind( CBaseEntity *pEnt )
+void CLumCompareMaterialProxy::OnBindEntity_Impl( CBaseEntity *pEnt )
 {
 }
 
-IMaterial *CLumCompareMaterialProxy::GetMaterial()
+IMaterial *CLumCompareMaterialProxy::GetMaterial_Impl()
 {
 	if ( s_pMaterialParam_C0_X == nullptr)
 		return nullptr;
@@ -249,30 +244,11 @@ void CLumCompareMaterialProxy::SetupLumCompareMaterial( float flTestRangeMin, fl
 	s_pMaterialParam_C0_Y->SetFloatValue( s_C0_Y );
 }
 
-EXPOSE_MATERIAL_PROXY( CLumCompareMaterialProxy, LumCompare );
 
 //=====================================================================================================================
 // LumCompareStencil material proxy ============================================================================================
 //=====================================================================================================================
 
-class CLumCompareStencilMaterialProxy : public CEntityMaterialProxy
-{
-public:
-	CLumCompareStencilMaterialProxy();
-	virtual ~CLumCompareStencilMaterialProxy() {};
-	virtual bool Init( IMaterial *pMaterial, KeyValues *pKeyValues );
-	virtual void OnBind( CBaseEntity *pEntity );
-	virtual IMaterial *GetMaterial();
-
-private:
-
-public:
- 	static IMaterial *GetLumCompareStencilMaterial( IMaterialSystem * materials );
-
-private:
-
-	static IMaterial *s_pLumCompareStencilMaterial;
-};
 
 IMaterial	*CLumCompareStencilMaterialProxy::s_pLumCompareStencilMaterial = nullptr;
 
@@ -281,16 +257,16 @@ CLumCompareStencilMaterialProxy::CLumCompareStencilMaterialProxy()
 	s_pLumCompareStencilMaterial = nullptr;
 }
 
-bool CLumCompareStencilMaterialProxy::Init( IMaterial *pMaterial, KeyValues *pKeyValues )
+bool CLumCompareStencilMaterialProxy::Init_Impl( IMaterial *pMaterial, KeyValues *pKeyValues )
 {
 	return true;
 }
 
-void CLumCompareStencilMaterialProxy::OnBind( CBaseEntity *pEnt )
+void CLumCompareStencilMaterialProxy::OnBindEntity_Impl( CBaseEntity *pEnt )
 {
 }
 
-IMaterial *CLumCompareStencilMaterialProxy::GetMaterial()
+IMaterial *CLumCompareStencilMaterialProxy::GetMaterial_Impl()
 {
 	if( s_pLumCompareStencilMaterial == nullptr)
 	{
@@ -310,34 +286,11 @@ IMaterial *CLumCompareStencilMaterialProxy::GetLumCompareStencilMaterial( IMater
 	return s_pLumCompareStencilMaterial;
 }
 
-EXPOSE_MATERIAL_PROXY( CLumCompareStencilMaterialProxy, no_pixel_write );
 
 //=====================================================================================================================
 // Downsample material proxy ============================================================================================
 //=====================================================================================================================
 
-class CDownsampleMaterialProxy : public CEntityMaterialProxy
-{
-public:
-	CDownsampleMaterialProxy();
-	virtual ~CDownsampleMaterialProxy() {};
-	virtual bool Init( IMaterial *pMaterial, KeyValues *pKeyValues );
-	virtual void OnBind( CBaseEntity *pEntity );
-	virtual IMaterial *GetMaterial();
-
-public:
-	static IMaterial *GetDownsampleMaterial( IMaterialSystem * materials );
-	static void	SetupDownsampleMaterial( float flBloomExponent, float flBloomSaturation );
-
-private:
-	static IMaterialVar	*s_pMaterialParam_bloomexp;
-	static IMaterialVar	*s_pMaterialParam_bloomsaturation;
-
-	static float		s_bloomexp;
-	static float		s_bloomsaturation;
-
-	static IMaterial	*s_pDownsampleMaterial;
-};
 
 IMaterialVar *CDownsampleMaterialProxy::s_pMaterialParam_bloomexp = nullptr;
 IMaterialVar *CDownsampleMaterialProxy::s_pMaterialParam_bloomsaturation = nullptr;
@@ -355,7 +308,7 @@ CDownsampleMaterialProxy::CDownsampleMaterialProxy()
 	s_pDownsampleMaterial			 = nullptr;
 }
 
-bool CDownsampleMaterialProxy::Init( IMaterial *pMaterial, KeyValues *pKeyValues )
+bool CDownsampleMaterialProxy::Init_Impl( IMaterial *pMaterial, KeyValues *pKeyValues )
 {
 	bool bFoundVar = false;
 
@@ -368,11 +321,11 @@ bool CDownsampleMaterialProxy::Init( IMaterial *pMaterial, KeyValues *pKeyValues
 	return true;
 }
 
-void CDownsampleMaterialProxy::OnBind( CBaseEntity *pEnt )
+void CDownsampleMaterialProxy::OnBindEntity_Impl( CBaseEntity *pEnt )
 {
 }
 
-IMaterial *CDownsampleMaterialProxy::GetMaterial()
+IMaterial *CDownsampleMaterialProxy::GetMaterial_Impl()
 {
 	if ( s_pMaterialParam_bloomexp == nullptr)
 		return nullptr;
@@ -400,30 +353,11 @@ void CDownsampleMaterialProxy::SetupDownsampleMaterial( float flBloomExponent, f
 	s_pMaterialParam_bloomsaturation->SetFloatValue( s_bloomsaturation );
 }
 
-EXPOSE_MATERIAL_PROXY( CDownsampleMaterialProxy, downsample_non_hdr );
 
 //=====================================================================================================================
 // XBlur material proxy ============================================================================================
 //=====================================================================================================================
 
-class CXBlurMaterialProxy : public CEntityMaterialProxy
-{
-public:
-	CXBlurMaterialProxy();
-	virtual ~CXBlurMaterialProxy() {};
-	virtual bool Init( IMaterial *pMaterial, KeyValues *pKeyValues );
-	virtual void OnBind( CBaseEntity *pEntity );
-	virtual IMaterial *GetMaterial();
-
-private:
-
-public:
- 	static IMaterial *GetXBlurMaterial( IMaterialSystem * materials );
-
-private:
-
-	static IMaterial	*s_pXBlurMaterial;
-};
 
 IMaterial	*CXBlurMaterialProxy::s_pXBlurMaterial = nullptr;
 
@@ -432,16 +366,16 @@ CXBlurMaterialProxy::CXBlurMaterialProxy()
 	s_pXBlurMaterial = nullptr;
 }
 
-bool CXBlurMaterialProxy::Init( IMaterial *pMaterial, KeyValues *pKeyValues )
+bool CXBlurMaterialProxy::Init_Impl( IMaterial *pMaterial, KeyValues *pKeyValues )
 {
 	return true;
 }
 
-void CXBlurMaterialProxy::OnBind( CBaseEntity *pEnt )
+void CXBlurMaterialProxy::OnBindEntity_Impl( CBaseEntity *pEnt )
 {
 }
 
-IMaterial *CXBlurMaterialProxy::GetMaterial()
+IMaterial *CXBlurMaterialProxy::GetMaterial_Impl()
 {
 	if( s_pXBlurMaterial == nullptr)
 	{
@@ -461,30 +395,11 @@ IMaterial *CXBlurMaterialProxy::GetXBlurMaterial( IMaterialSystem * materials )
 	return s_pXBlurMaterial;
 }
 
-EXPOSE_MATERIAL_PROXY( CXBlurMaterialProxy, blurfilterx );
 
 //=====================================================================================================================
 // YBlur material proxy ============================================================================================
 //=====================================================================================================================
 
-class CYBlurMaterialProxy : public CEntityMaterialProxy
-{
-public:
-	CYBlurMaterialProxy();
-	virtual ~CYBlurMaterialProxy() {};
-	virtual bool Init( IMaterial *pMaterial, KeyValues *pKeyValues );
-	virtual void OnBind( CBaseEntity *pEntity );
-	virtual IMaterial *GetMaterial();
-
-private:
-
-public:
-	static IMaterial *GetYBlurMaterial( IMaterialSystem * materials );
-
-private:
-
-	static IMaterial	*s_pYBlurMaterial;
-};
 
 IMaterial	*CYBlurMaterialProxy::s_pYBlurMaterial = nullptr;
 
@@ -493,16 +408,16 @@ CYBlurMaterialProxy::CYBlurMaterialProxy()
 	s_pYBlurMaterial = nullptr;
 }
 
-bool CYBlurMaterialProxy::Init( IMaterial *pMaterial, KeyValues *pKeyValues )
+bool CYBlurMaterialProxy::Init_Impl( IMaterial *pMaterial, KeyValues *pKeyValues )
 {
 	return true;
 }
 
-void CYBlurMaterialProxy::OnBind( CBaseEntity *pEnt )
+void CYBlurMaterialProxy::OnBindEntity_Impl( CBaseEntity *pEnt )
 {
 }
 
-IMaterial *CYBlurMaterialProxy::GetMaterial()
+IMaterial *CYBlurMaterialProxy::GetMaterial_Impl()
 {
 	if( s_pYBlurMaterial == nullptr)
 	{
@@ -522,7 +437,6 @@ IMaterial *CYBlurMaterialProxy::GetYBlurMaterial( IMaterialSystem * materials )
 	return s_pYBlurMaterial;
 }
 
-EXPOSE_MATERIAL_PROXY( CYBlurMaterialProxy, blurfiltery );
 
 static void SetRenderTargetAndViewPort(ITexture *rt)
 {
@@ -1543,24 +1457,6 @@ void SetViewFadeParams( byte r, byte g, byte b, byte a, bool bModulate )
 // BloomAdd material proxy ============================================================================================
 //=====================================================================================================================
 
-class CBloomAddMaterialProxy : public CEntityMaterialProxy
-{
-public:
-	CBloomAddMaterialProxy();
-	virtual ~CBloomAddMaterialProxy() {}
-	virtual bool Init( IMaterial *pMaterial, KeyValues *pKeyValues );
-	virtual void OnBind( CBaseEntity *pEntity );
-	virtual IMaterial *GetMaterial();
-
-private:
-	IMaterialVar *m_pMaterialParam_BloomAmount;
-
-public:
-	static void SetBloomAmount( float flBloomAmount ) { s_flBloomAmount = flBloomAmount; }
-
-private:
-	static float s_flBloomAmount;
-};
 
 float CBloomAddMaterialProxy::s_flBloomAmount = 1.0f;
 
@@ -1569,7 +1465,7 @@ CBloomAddMaterialProxy::CBloomAddMaterialProxy()
 {
 }
 
-bool CBloomAddMaterialProxy::Init( IMaterial *pMaterial, KeyValues *pKeyValues )
+bool CBloomAddMaterialProxy::Init_Impl( IMaterial *pMaterial, KeyValues *pKeyValues )
 {
 	bool bFoundVar = false;
 
@@ -1578,13 +1474,13 @@ bool CBloomAddMaterialProxy::Init( IMaterial *pMaterial, KeyValues *pKeyValues )
 	return true;
 }
 
-void CBloomAddMaterialProxy::OnBind( CBaseEntity *pEnt )
+void CBloomAddMaterialProxy::OnBindEntity_Impl( CBaseEntity *pEnt )
 {
 	if ( m_pMaterialParam_BloomAmount )
 		m_pMaterialParam_BloomAmount->SetFloatValue( s_flBloomAmount );
 }
 
-IMaterial *CBloomAddMaterialProxy::GetMaterial()
+IMaterial *CBloomAddMaterialProxy::GetMaterial_Impl()
 {
 	if ( m_pMaterialParam_BloomAmount == nullptr)
 		return nullptr;
@@ -1592,7 +1488,6 @@ IMaterial *CBloomAddMaterialProxy::GetMaterial()
 	return m_pMaterialParam_BloomAmount->GetOwningMaterial();
 }
 
-EXPOSE_MATERIAL_PROXY( CBloomAddMaterialProxy, BloomAdd );
 
 //=====================================================================================================================
 // Engine_Post material proxy ============================================================================================
@@ -1614,60 +1509,6 @@ static ConVar mat_fxaa_subpixel_Q( side_registry(), "mat_fxaa_subpixel_Q", "0.75
 static ConVar mat_fxaa_edge_threshold_Q( side_registry(), "mat_fxaa_edge_threshold_Q", ".35", 0, "The minimum amount of local contrast required to apply algorithm: (0.063 - overkill, slower), (0.125 - high quality), (0.166 - default), (0.250 - low quality), (0.333 - too little, faster)" );
 static ConVar mat_fxaa_edge_threshold_min_Q( side_registry(), "mat_fxaa_edge_threshold_min_Q", "0.0", 0, "Trims the algorithm from processing darks: (0.0312 - visible limit, slower), (0.0625 - high quality, faster), (0.0833 - upper limit, the start of fisible unfiltered edges). Special note: when using FXAA_GREEN_AS_LUMA, likely want to set this to zero" );
 
-class CEnginePostMaterialProxy : public CEntityMaterialProxy
-{
-public:
-	CEnginePostMaterialProxy();
-	virtual ~CEnginePostMaterialProxy();
-	virtual bool Init( IMaterial *pMaterial, KeyValues *pKeyValues );
-	virtual void OnBind( CBaseEntity *pEntity );
-	virtual IMaterial *GetMaterial();
-
-private:
-	IMaterialVar *m_pMaterialParam_FXAAValuesC;
-	IMaterialVar *m_pMaterialParam_FXAAValuesQ;
-	IMaterialVar *m_pMaterialParam_AAValues;
-	IMaterialVar *m_pMaterialParam_AAValues2;
-	IMaterialVar *m_pMaterialParam_BloomEnable;
-	IMaterialVar *m_pMaterialParam_BloomAmount;
-	IMaterialVar *m_pMaterialParam_BloomUVTransform;
-	IMaterialVar *m_pMaterialParam_ColCorrectEnable;
-	IMaterialVar *m_pMaterialParam_ColCorrectNumLookups;
-	IMaterialVar *m_pMaterialParam_ColCorrectDefaultWeight;
-	IMaterialVar *m_pMaterialParam_ColCorrectLookupWeights;
-	IMaterialVar *m_pMaterialParam_LocalContrastStrength;
-	IMaterialVar *m_pMaterialParam_LocalContrastEdgeStrength;
-	IMaterialVar *m_pMaterialParam_VignetteStart;
-	IMaterialVar *m_pMaterialParam_VignetteEnd;
-	IMaterialVar *m_pMaterialParam_VignetteBlurEnable;
-	IMaterialVar *m_pMaterialParam_VignetteBlurStrength;
-	IMaterialVar *m_pMaterialParam_FadeToBlackStrength;
-	IMaterialVar *m_pMaterialParam_DepthBlurFocalDistance;
-	IMaterialVar *m_pMaterialParam_DepthBlurStrength;
-	IMaterialVar *m_pMaterialParam_ScreenBlurStrength;
-	IMaterialVar *m_pMaterialParam_FilmGrainStrength;
-	IMaterialVar *m_pMaterialParam_VomitEnable;
-	IMaterialVar *m_pMaterialParam_VomitColor1;
-	IMaterialVar *m_pMaterialParam_VomitColor2;
-	IMaterialVar *m_pMaterialParam_FadeColor;
-	IMaterialVar *m_pMaterialParam_FadeType;
-
-public:
-	static void SetupEnginePostMaterial( const Vector4D & fullViewportBloomUVs, const Vector4D & fullViewportFBUVs, const Vector2D & destTexSize,
-										 bool bPerformSoftwareAA, bool bPerformBloom, bool bPerformColCorrect, float flAAStrength, float flBloomAmount );
-	static void SetupEnginePostMaterialAA( bool bPerformSoftwareAA, float flAAStrength );
-	static void SetupEnginePostMaterialTextureTransform( const Vector4D & fullViewportBloomUVs, const Vector4D & fullViewportFBUVs, Vector2D destTexSize );
-
-private:
-	static float s_vBloomAAValues[4];
-	static float s_vBloomAAValues2[4];
-	static float s_vFXAAValuesC[4];
-	static float s_vFXAAValuesQ[4];
-	static float s_vBloomUVTransform[4];
-	static int   s_PostBloomEnable;
-	static float s_PostBloomAmount;
-
-};
 
 float CEnginePostMaterialProxy::s_vBloomAAValues[4]					= { 0.0f, 0.0f, 0.0f, 0.0f };
 float CEnginePostMaterialProxy::s_vBloomAAValues2[4]				= { 0.0f, 0.0f, 0.0f, 0.0f };
@@ -1704,12 +1545,12 @@ CEnginePostMaterialProxy::CEnginePostMaterialProxy()
 
 }
 
-CEnginePostMaterialProxy::~CEnginePostMaterialProxy()
+CEnginePostMaterialProxy::~CEnginePostMaterialProxy() noexcept
 {
 	// Do nothing
 }
 
-bool CEnginePostMaterialProxy::Init( IMaterial *pMaterial, KeyValues *pKeyValues )
+bool CEnginePostMaterialProxy::Init_Impl( IMaterial *pMaterial, KeyValues *pKeyValues )
 {
 	bool bFoundVar = false;
 
@@ -1744,7 +1585,7 @@ bool CEnginePostMaterialProxy::Init( IMaterial *pMaterial, KeyValues *pKeyValues
 	return true;
 }
 
-void CEnginePostMaterialProxy::OnBind( CBaseEntity *pEnt )
+void CEnginePostMaterialProxy::OnBindEntity_Impl( CBaseEntity *pEnt )
 {
 	int nSplitScreenSlot = GET_ACTIVE_SPLITSCREEN_SLOT();
 
@@ -1815,7 +1656,7 @@ void CEnginePostMaterialProxy::OnBind( CBaseEntity *pEnt )
 	}
 }
 
-IMaterial *CEnginePostMaterialProxy::GetMaterial()
+IMaterial *CEnginePostMaterialProxy::GetMaterial_Impl()
 {
 	if ( m_pMaterialParam_AAValues == nullptr)
 		return nullptr;
@@ -1913,7 +1754,6 @@ void CEnginePostMaterialProxy::SetupEnginePostMaterial(	const Vector4D & fullVie
 	SetupEnginePostMaterialTextureTransform( fullViewportBloomUVs, fullViewportFBUVs, destTexSize );
 }
 
-EXPOSE_MATERIAL_PROXY( CEnginePostMaterialProxy, engine_post );
 
 static void DrawBloomDebugBoxes( IMatRenderContext *pRenderContext, int nX, int nY, int nWidth, int nHeight )
 {
@@ -2551,20 +2391,6 @@ void DoBlurFade( float flStrength, float flDesaturate, int x, int y, int w, int 
 // Motion Blur Material Proxy =========================================================================================
 static float g_vMotionBlurValues[4] = { 0.0f, 0.0f, 0.0f, 0.0f };
 static float g_vMotionBlurViewportValues[4] = { 0.0f, 0.0f, 1.0f, 1.0f };
-class CMotionBlurMaterialProxy : public CEntityMaterialProxy
-{
-public:
-	CMotionBlurMaterialProxy();
-	virtual ~CMotionBlurMaterialProxy();
-	virtual bool Init( IMaterial *pMaterial, KeyValues *pKeyValues );
-	virtual void OnBind( CBaseEntity *pEntity );
-	virtual IMaterial *GetMaterial();
-
-private:
-	IMaterialVar *m_pMaterialParam;
-	IMaterialVar *m_pMaterialParamViewport;
-
-};
 
 CMotionBlurMaterialProxy::CMotionBlurMaterialProxy()
 {
@@ -2572,12 +2398,12 @@ CMotionBlurMaterialProxy::CMotionBlurMaterialProxy()
 
 }
 
-CMotionBlurMaterialProxy::~CMotionBlurMaterialProxy()
+CMotionBlurMaterialProxy::~CMotionBlurMaterialProxy() noexcept
 {
 	// Do nothing
 }
 
-bool CMotionBlurMaterialProxy::Init( IMaterial *pMaterial, KeyValues *pKeyValues )
+bool CMotionBlurMaterialProxy::Init_Impl( IMaterial *pMaterial, KeyValues *pKeyValues )
 {
 	bool bFoundVar = false;
 
@@ -2592,7 +2418,7 @@ bool CMotionBlurMaterialProxy::Init( IMaterial *pMaterial, KeyValues *pKeyValues
 	return true;
 }
 
-void CMotionBlurMaterialProxy::OnBind( CBaseEntity *pEnt )
+void CMotionBlurMaterialProxy::OnBindEntity_Impl( CBaseEntity *pEnt )
 {
 	if ( m_pMaterialParam != nullptr )
 	{
@@ -2605,7 +2431,7 @@ void CMotionBlurMaterialProxy::OnBind( CBaseEntity *pEnt )
 	}
 }
 
-IMaterial *CMotionBlurMaterialProxy::GetMaterial()
+IMaterial *CMotionBlurMaterialProxy::GetMaterial_Impl()
 {
 	if ( m_pMaterialParam == nullptr)
 		return nullptr;
@@ -2613,7 +2439,6 @@ IMaterial *CMotionBlurMaterialProxy::GetMaterial()
 	return m_pMaterialParam->GetOwningMaterial();
 }
 
-EXPOSE_MATERIAL_PROXY( CMotionBlurMaterialProxy, MotionBlur );
 
 //=====================================================================================================================
 // Image-space Motion Blur ============================================================================================
@@ -3511,58 +3336,4 @@ void BlurEntity( IClientRenderable *pRenderable, bool bPreDraw, int drawFlags, c
 
 ConVar cl_teamid( side_registry(), "cl_teamid", "0" );
 
-class CTeamIdMaterialProxy : public CEntityMaterialProxy
-{
-public:
-	CTeamIdMaterialProxy()
-	{
-		m_pMaterial = nullptr;
-		m_pVar = nullptr;
-	}
 
-	virtual ~CTeamIdMaterialProxy()
-	{
-	}
-
-	virtual bool Init( IMaterial *pMaterial, KeyValues *pKeyValues )
-	{
-		m_pMaterial = pMaterial;
-		bool found;
-		m_pVar = m_pMaterial->FindVar( "$SelfIllumFresnelEnabledThisFrame", &found );
-		if ( !found )
-		{
-			m_pVar = nullptr;
-			return false;
-		}
-		return true;
-	}
-
-	virtual void OnBind( CBaseEntity *pC_BaseEntity )
-	{
-		if ( cl_teamid.GetInt() == 0 )
-		{
-			m_pVar->SetIntValue( 0 );
-			return;
-		}
-
-		if ( pC_BaseEntity->InLocalTeam() )
-		{
-			m_pVar->SetIntValue( 1 );
-		}
-		else
-		{
-			m_pVar->SetIntValue( 0 );
-		}
-	}
-
-	virtual IMaterial *GetMaterial()
-	{
-		return m_pMaterial;
-	}
-
-protected:
-	IMaterial *m_pMaterial;
-	IMaterialVar *m_pVar;
-};
-
-EXPOSE_MATERIAL_PROXY( CTeamIdMaterialProxy, TeamIdMaterialProxy );

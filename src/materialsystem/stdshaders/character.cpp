@@ -8,6 +8,7 @@
 #include "character_ps30.inc"
 
 #include "../materialsystem_global.h"
+#include "shader_classes.h"
 import ks.core.basetypes;
 import ks.math.mathlib;
 import ks.tier1.interfaces;

@@ -3,7 +3,6 @@
 
 import ks.core.platwindow;
 import ks.platform;
-import ks.simd;
 
 // First include standard libraries
 import std;

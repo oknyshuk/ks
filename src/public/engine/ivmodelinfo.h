@@ -8,12 +8,13 @@ import ks.math.compressed_vector;
 import ks.math.mathlib;
 import ks.math.vector;
 import ks.platform;
-import ks.simd;
+import ks.tier1.filename_table;
 import ks.tier1.keyvalues;
 import ks.tier1.strtools;
 import ks.tier1.text_writer;
 import ks.tier1.timeutils;
 import ks.tier1.uniqueid;
+import std;
 #include "datacache/imdlcache.h"
 
 //-----------------------------------------------------------------------------
@@ -32,6 +33,8 @@ class CPhysCollide;
 typedef unsigned short MDLHandle_t;
 namespace ks { class text_writer; }
 class IClientRenderable;
+class INetworkStringTable;
+struct cache_user_t;
 
 
 //-----------------------------------------------------------------------------
@@ -51,12 +54,22 @@ enum RenderableTranslucencyType_t
 class IModelLoadCallback
 {
 public:
-	virtual void OnModelLoadComplete( const model_t* pModel ) = 0;
+	void OnModelLoadComplete( const model_t* pModel ) { m_pfnOnModelLoadComplete( this, pModel ); }
 
 protected:
+	// A derived class T passes std::type_identity< T >; its OnModelLoadComplete is called (no vtable).
+	template < class T >
+	explicit IModelLoadCallback( std::type_identity< T > )
+		: m_pfnOnModelLoadComplete( []( IModelLoadCallback *pSelf, const model_t *pModel ) { static_cast< T * >( pSelf )->OnModelLoadComplete( pModel ); } )
+	{
+	}
+
 	// Protected destructor so that nobody tries to delete via this interface.
 	// Automatically unregisters if the callback is destroyed while still pending.
 	~IModelLoadCallback();
+
+private:
+	void ( *m_pfnOnModelLoadComplete )( IModelLoadCallback *pSelf, const model_t *pModel );
 };
 
 
@@ -90,8 +103,6 @@ public:
 //-----------------------------------------------------------------------------
 
 // change this when the new version is incompatable with the old
-inline constexpr const char *VMODELINFO_CLIENT_INTERFACE_VERSION = "VModelInfoClient004";
-inline constexpr const char *VMODELINFO_SERVER_INTERFACE_VERSION = "VModelInfoServer002";
 
 // MODEL INDEX RULES
 // If index >= 0, then index references the precached model string table
@@ -110,6 +121,8 @@ class IVModelInfo
 public:
 	enum class kind_t : unsigned char { server, client };
 	explicit IVModelInfo( kind_t kind ) : m_kind( kind ) {}
+	IVModelInfo( const IVModelInfo & ) = delete;
+	IVModelInfo &operator=( const IVModelInfo & ) = delete;
 
 
 	const model_t			*GetModel( int modelindex ) const;
@@ -211,18 +224,55 @@ public:
 	void					UpdateViewWeaponModelCache( const char **ppWeaponModels, int nWeaponModels );
 	void					TouchWorldWeaponModelCache( const char **ppWeaponModels, int nWeaponModels );
 
+	// Returns a model as a client-side index which is stable across server changes
+	int						GetModelClientSideIndex( const char *name ) const;
+
+	byte *LoadAnimBlock( model_t *model, const studiohdr_t *pStudioHdr, int iBlock, cache_user_t *cache ) const;
+
+	static int CLIENTSIDE_TO_MODEL( int i ) { return i >= 0 ? (-2 - (i*2 + 1)) : -1; }
+	static int NETDYNAMIC_TO_MODEL( int i ) { return i >= 0 ? (-2 - (i*2)) : -1; }
+	static int MODEL_TO_CLIENTSIDE( int i ) { return ( i <= -2 && (i & 1) ) ? (-2 - i) >> 1 : -1; }
+	static int MODEL_TO_NETDYNAMIC( int i ) { return ( i <= -2 && !(i & 1) ) ? (-2 - i) >> 1 : -1; }
+
+	model_t *LookupDynamicModel( int i );
+	INetworkStringTable *GetDynamicModelStringTable() const;
+	int LookupPrecachedModelIndex( const char *name ) const;
+	void GrowNetworkedDynamicModels( int netidx );
+
+	// Networked dynamic model indices are lookup indices for this vector
+	std::vector< model_t* > m_NetworkedDynamicModels;
+
+	// Client-only dynamic model indices are stable slots in m_ClientDynamicModels (only populated by
+	// the client instance); null slots are free and reused, most recently freed first.
+	std::vector< model_t* > m_ClientDynamicModels;
+	std::vector< int > m_ClientDynamicModelFreeSlots;
+	std::unordered_map< FileNameHandle_t, int > m_ClientDynamicModelSlots; // model file -> slot
+
+	int AddClientDynamicModel( model_t *pModel );
+	void RemoveClientDynamicModel( model_t *pModel );
+
+	// Map-specified screen fades (client instance only)
+	struct ScreenFadeInfo_t
+	{
+		float	m_flMinScreenWidth;
+		float	m_flMaxScreenWidth;
+		float	m_flFalloffFactor;
+	};
+	static void SetScreenFadeRange( float flMinSize, float flMaxSize, ScreenFadeInfo_t *pFade );
+	static unsigned char ComputeScreenFade( const Vector &vecAbsOrigin, float flRadius, float flFadeScale, const ScreenFadeInfo_t &fade );
+	ScreenFadeInfo_t m_LevelFade{};
+	ScreenFadeInfo_t m_ViewFade{};
+
 protected:
 	kind_t m_kind;
 };
 
 
+// The client instance: adds the client-only API
 class IVModelInfoClient : public IVModelInfo
 {
 public:
-	explicit IVModelInfoClient( kind_t kind ) : IVModelInfo( kind ) {}
-
-	// Returns a model as a client-side index which is stable across server changes
-	int						GetModelClientSideIndex( const char *name ) const;
+	IVModelInfoClient() : IVModelInfo( kind_t::client ) {}
 
 	// Poked by engine
 	void					OnDynamicModelStringTableChanged( int nStringIndex, const char *pString, const void *pData );

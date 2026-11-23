@@ -10,9 +10,6 @@ module;
 #include "reflect.h"
 #include "responserules/response_types.h"
 #include "baseentity.h"
-#include "entity_dispatch.h"
-#include "entity_dispatch_list.h"
-#include "entity_kinds_dump.h"
 #include "reflect_datamap.h"
 #include "util.h"
 #include "const.h"
@@ -31,7 +28,6 @@ import ks.math.mathlib;
 import ks.math.vector;
 import ks.math.vmatrix;
 import ks.platform;
-import ks.simd;
 import ks.tier1.convar;
 import ks.tier1.iconvar;
 import ks.tier1.createinterface;
@@ -41,20 +37,41 @@ import ks.tier1.reflect_wirevar;
 import ks.tier1.registry;
 import ks.tier1.strtools;
 import ks.vstdlib.ikeyvaluessystem;
-import :fish;
-import :vscript;
-import :sharedvar;
-import :baseentity;
+import :shared_defs;
+import :game_system;
+import :entity_handle;
+import :entity_io;
+import :physics;
+import :animating;
+import :flex;
+import :combat_character;
+import :breakable;
+import :brush;
+import :env;
+import :effects;
+import :tempent;
+import :logic;
 import :player;
-import :entity_dispatch;
-import :entity_kind;
-import :nav_4;
-import :entity_2;
+import :gamerules;
+import :nav;
+import :vscript_glue;
+import :weapon_info;
+import :entity_list;
+import :props;
+import :triggers;
+import :entity;
+import :sharedvar;
+import :sound;
+import :reflect_fields;
+import :phys_objects;
 import ks.game.shareddefs;
 import :cstrike15.bot.bot;
-import :entityutil;
+import :functors;
 import ks.game.gamemovement;
 import ks.game.mapentities_shared;
+import :props_shared_ents;
+import :entity_kinds;
+import :gamesystem_kinds;
 
 class CBaseAnimating;
 class CBaseEntity;
@@ -218,25 +235,37 @@ propdata_interaction_s sPropdataInteractionSections[PROPINTER_NUM_INTERACTIONS] 
 	{ "fire_interactions", "melee_immune", "yes", -1, -1 },				// PROPINTER_MELEE_IMMUNE,	
 };
 
+// The key-values symbol table is only usable after static initialization, so
+// resolve these lazily instead of from this file's global constructor.
+static void EnsurePropdataInteractionSymbols()
+{
+	static const bool s_initialized = []
+	{
+		for ( int i = 0; i < PROPINTER_NUM_INTERACTIONS; i++ )
+		{
+			sPropdataInteractionSections[i].m_keySection = KeyValuesSystem()->GetSymbolForString( sPropdataInteractionSections[i].pszSectionName );
+			sPropdataInteractionSections[i].m_keyKeyName = KeyValuesSystem()->GetSymbolForString( sPropdataInteractionSections[i].pszKeyName );
+		}
+		return true;
+	}();
+	(void)s_initialized;
+}
+
 //-----------------------------------------------------------------------------
 // Constructor, destructor
 //-----------------------------------------------------------------------------
-CPropData::CPropData( void ) : 
+CPropData::CPropData( void ) :
 	CAutoGameSystem( "CPropData" )
 {
+	m_kind = GameSystemKindIds::kind_of< CPropData >;
 	m_bPropDataLoaded = false;
 	m_pKVPropData = nullptr;
-	for ( int i = 0; i < PROPINTER_NUM_INTERACTIONS; i++ )
-	{
-		sPropdataInteractionSections[i].m_keySection = KeyValuesSystem()->GetSymbolForString( sPropdataInteractionSections[i].pszSectionName );
-		sPropdataInteractionSections[i].m_keyKeyName = KeyValuesSystem()->GetSymbolForString( sPropdataInteractionSections[i].pszKeyName );
-	}
 }
 
 //-----------------------------------------------------------------------------
 // Inherited from IAutoServerSystem
 //-----------------------------------------------------------------------------
-void CPropData::LevelInitPreEntity( void )
+void CPropData::LevelInitPreEntity_Impl( void )
 {
 	m_BreakableChunks.clear();
 	ParsePropDataFile();
@@ -245,7 +274,7 @@ void CPropData::LevelInitPreEntity( void )
 //-----------------------------------------------------------------------------
 // Purpose: 
 //-----------------------------------------------------------------------------
-void CPropData::LevelShutdownPostEntity( void )
+void CPropData::LevelShutdownPostEntity_Impl( void )
 {
 	if ( m_pKVPropData )
 	{
@@ -308,6 +337,8 @@ void CPropData::ParsePropDataFile( void )
 //-----------------------------------------------------------------------------
 int CPropData::ParsePropFromKV( CBaseEntity *pProp, IBreakableWithPropData *pBreakableInterface, KeyValues *pSection, KeyValues *pInteractionSection )
 {
+	EnsurePropdataInteractionSymbols();
+
 	if ( !pBreakableInterface )
 		return PARSE_FAILED_BAD_DATA;
 
@@ -591,7 +622,7 @@ static const char *FixupModelName( char *pOut, int sizeOut, const char *pModelNa
 //
 //-----------------------------------------------------------------------------
 // list of models to break into
-class CBreakParser : public IVPhysicsKeyHandler
+class CBreakParser
 {
 public:
 	CBreakParser( float defaultBurstScale, int defaultCollisionGroup ) 
@@ -601,7 +632,7 @@ public:
 	{
 		FixupModelName( pModel->modelName, sizeof(pModel->modelName), pValue );
 	}
-	virtual void ParseKeyValue( void *pData, const char *pKey, const char *pValue )
+	void ParseKeyValue( void *pData, const char *pKey, const char *pValue )
 	{
 		breakmodel_t *pModel = (breakmodel_t *)pData;
 		if ( !strcmpi( pKey, "model" ) )
@@ -672,7 +703,7 @@ public:
 			}
 		}
 	}
-	virtual void SetDefaults( void *pData ) 
+	void SetDefaults( void *pData ) 
 	{
 		breakmodel_t *pModel = (breakmodel_t *)pData;
 		pModel->modelName[0] = 0;
@@ -791,38 +822,6 @@ const char *GetMassEquivalent(float flMass)
 
 //=========================================================
 //=========================================================
-class CGameGibManager : public CBaseEntity
-{
-	DECLARE_CLASS( CGameGibManager, CBaseEntity );
-	DECLARE_DATADESC();
-
-public:
-
-	CGameGibManager();
-	virtual ~CGameGibManager();
-
-	void Activate_Impl( void );
-	void AddGibToLRU( CBaseAnimating *pEntity );
-
-	inline bool AllowedToSpawnGib( void );
-	CGameGibManager		*m_pNext;
-
-private:
-
-	void UpdateMaxPieces();
-
-	[[= ks::reflect::Input{ .name = "SetMaxPieces", .type = FIELD_INTEGER } ]] void InputSetMaxPieces( inputdata_t &inputdata );
-	[[= ks::reflect::Input{ .name = "SetMaxPiecesDX8", .type = FIELD_INTEGER } ]] void InputSetMaxPiecesDX8( inputdata_t &inputdata );
-
-	typedef CHandle<CBaseAnimating> CGibHandle;
-	std::deque< CGibHandle > m_LRU; 
-
-	[[= ks::reflect::Key{ .name = "allownewgibs" } ]] bool		m_bAllowNewGibs;
-
-	int			m_iCurrentMaxPieces;
-	[[= ks::reflect::Key{ .name = "maxpieces" } ]] int			m_iMaxPieces;
-	int			m_iLastFrame;
-};
 
 static CGameGibManager *g_pGibManager = nullptr;
 CGameGibManager::CGameGibManager() : m_iCurrentMaxPieces(-1), m_iMaxPieces(-1) 
@@ -1164,7 +1163,7 @@ void PropBreakableCreateAll( int modelindex, IPhysicsObject *pPhysics, const bre
 	// Then see if the propdata specifies any breakable pieces
 	else if ( pEntity )
 	{
-		IBreakableWithPropData *pBreakableInterface = dynamic_cast<IBreakableWithPropData*>(pEntity);
+		IBreakableWithPropData *pBreakableInterface = mixin_cast<IBreakableWithPropData>(pEntity);
 		if ( pBreakableInterface && pBreakableInterface->GetBreakableModel() != NULL_STRING && pBreakableInterface->GetBreakableCount() )
 		{
 			breakmodel_t breakModel;
@@ -1369,7 +1368,7 @@ CBaseEntity *CreateGibsFromList( std::vector< breakmodel_t > &list, int modelind
 	}
 	if ( pOwnerEntity )
 	{
-		pOwnerAnim = dynamic_cast<CBaseAnimating*>(pOwnerEntity);
+		pOwnerAnim = entity_cast<CBaseAnimating>(pOwnerEntity);
 		if ( pOwnerAnim )
 		{
 			nSkin = pOwnerAnim->GetSkin();
@@ -1553,7 +1552,7 @@ CBaseEntity *CreateGibsFromList( std::vector< breakmodel_t > &list, int modelind
 	// Then see if the propdata specifies any breakable pieces
 	else if ( pEntity )
 	{
-		IBreakableWithPropData *pBreakableInterface = dynamic_cast<IBreakableWithPropData*>(pEntity);
+		IBreakableWithPropData *pBreakableInterface = mixin_cast<IBreakableWithPropData>(pEntity);
 		if ( pBreakableInterface && pBreakableInterface->GetBreakableModel() != NULL_STRING && pBreakableInterface->GetBreakableCount() )
 		{
 			breakmodel_t breakModel;

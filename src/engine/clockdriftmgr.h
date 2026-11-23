@@ -4,7 +4,7 @@
 
 class CClockDriftMgr
 {
-friend class CBaseClientState;
+friend class CClientState;
 
 public:
 	CClockDriftMgr();

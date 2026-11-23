@@ -2,6 +2,7 @@
 // Copyright 2022 Joshua Ashton and Josh Dowell (Slartibarty)
 
 
+#include "vjolt_jolt.h"
 #include <Jolt/Jolt.h>
 #include <Jolt/RegisterTypes.h>
 #include <Jolt/Core/TempAllocator.h>
@@ -49,6 +50,7 @@
 #include "vphysics/performance.h"
 #include "vphysics/player_controller.h"
 #include "vjolt_util.h"
+#include "../adapters/jolt/jolt_adapter.h"
 
 #include "vjolt_layers.h"
 
@@ -60,7 +62,6 @@ import ks.math.compressed_vector;
 import ks.math.mathlib;
 import ks.math.vector;
 import ks.platform;
-import ks.simd;
 import ks.tier1.convar;
 
 #include "vjolt_controller_player.h"
@@ -72,12 +73,12 @@ static ConVar vjolt_player_collision_tolerance( "vjolt_player_collision_toleranc
 
 //-------------------------------------------------------------------------------------------------
 
-JoltPhysicsPlayerController::JoltPhysicsPlayerController( JoltPhysicsObject *pObject )
+IPhysicsPlayerController::IPhysicsPlayerController( IPhysicsObject *pObject )
 {
 	SetObjectInternal( pObject );
 }
 
-JoltPhysicsPlayerController::~JoltPhysicsPlayerController()
+IPhysicsPlayerController::~IPhysicsPlayerController()
 {
 	SetObjectInternal( nullptr );
 	SetGround( nullptr );
@@ -85,39 +86,39 @@ JoltPhysicsPlayerController::~JoltPhysicsPlayerController()
 
 //-------------------------------------------------------------------------------------------------
 
-void JoltPhysicsPlayerController::Update( const Vector &position, const Vector &velocity, float secondsToArrival, bool onground, IPhysicsObject *ground )
+void IPhysicsPlayerController::Update( const Vector &position, const Vector &velocity, float secondsToArrival, bool onground, IPhysicsObject *ground )
 {
 	// timeOffset == secondsToArrival
 
 	const JPH::Vec3 targetPosition = SourceToJolt::Distance( position );
 
-	if ( targetPosition.IsClose( m_targetPosition ) )
+	if ( targetPosition.IsClose( SourceToJolt::Unitless( m_targetPosition ) ) )
 		return;
 
 	const JPH::Vec3 targetVelocity = SourceToJolt::Distance( velocity );
 
-	m_targetPosition = targetPosition;
-	m_targetVelocity = targetVelocity;
+	m_targetPosition = JoltToSource::Unitless( targetPosition );
+	m_targetVelocity = JoltToSource::Unitless( targetVelocity );
 	m_secondsToArrival = secondsToArrival;
 
 	// Bogus assertion: onground can be true and ground can be null when touching the world. That is okay
 	//Assert( ( onground && ground ) || ( !onground && !ground ) );
 
-	SetGround( static_cast<JoltPhysicsObject *>( ground ) );
+	SetGround( ground );
 }
 
-void JoltPhysicsPlayerController::SetEventHandler( IPhysicsPlayerControllerEvent *handler )
+void IPhysicsPlayerController::SetEventHandler( IPhysicsPlayerControllerEvent handler )
 {
 	m_pHandler = handler;
 }
 
-bool JoltPhysicsPlayerController::IsInContact()
+bool IPhysicsPlayerController::IsInContact()
 {
 	uint32 nState = GetContactState( 0 );
 	return !!( nState & PLAYER_CONTACT_PHYSICS );
 }
 
-void JoltPhysicsPlayerController::MaxSpeed( const Vector &velocity )
+void IPhysicsPlayerController::MaxSpeed( const Vector &velocity )
 {
 	// Do we have to care about this? IVP used a rigid body for the player shadow because it didn't
 	// have the concept of kinematic objects, our Jolt shadow follows the player exactly and
@@ -126,19 +127,19 @@ void JoltPhysicsPlayerController::MaxSpeed( const Vector &velocity )
 
 //-------------------------------------------------------------------------------------------------
 
-void JoltPhysicsPlayerController::SetObject( IPhysicsObject *pObject )
+void IPhysicsPlayerController::SetObject( IPhysicsObject *pObject )
 {
-	SetObjectInternal( static_cast<JoltPhysicsObject *>( pObject ) );
+	SetObjectInternal( pObject );
 }
 
 //-------------------------------------------------------------------------------------------------
 
-int JoltPhysicsPlayerController::GetShadowPosition( Vector *position, QAngle *angles )
+int IPhysicsPlayerController::GetShadowPosition( Vector *position, QAngle *angles )
 {
 	return m_pObject->GetShadowPosition( position, angles );
 }
 
-void JoltPhysicsPlayerController::StepUp( float height )
+void IPhysicsPlayerController::StepUp( float height )
 {
 	if ( height == 0.0f )
 		return;
@@ -149,12 +150,12 @@ void JoltPhysicsPlayerController::StepUp( float height )
 	m_pObject->AddToPosition( JPH::Vec3( 0.0f, 0.0f, SourceToJolt::Distance( height ) ) );
 }
 
-void JoltPhysicsPlayerController::Jump()
+void IPhysicsPlayerController::Jump()
 {
 	// This does nothing in VPhysics.
 }
 
-void JoltPhysicsPlayerController::GetShadowVelocity( Vector *velocity )
+void IPhysicsPlayerController::GetShadowVelocity( Vector *velocity )
 {
 	if ( !velocity )
 		return;
@@ -162,49 +163,49 @@ void JoltPhysicsPlayerController::GetShadowVelocity( Vector *velocity )
 	JPH::Vec3 jphVelocity = m_pObject->GetBody()->GetLinearVelocity();
 	if ( m_pGround )
 	{
-		jphVelocity -= m_pGround->GetBody()->GetPointVelocity( m_groundPos );
+		jphVelocity -= m_pGround->GetBody()->GetPointVelocity( SourceToJolt::Unitless( m_groundPos ) );
 	}
 
 	*velocity = JoltToSource::Distance( jphVelocity );
 }
 
-IPhysicsObject *JoltPhysicsPlayerController::GetObject()
+IPhysicsObject *IPhysicsPlayerController::GetObject()
 {
 	return m_pObject;
 }
 
-void JoltPhysicsPlayerController::GetLastImpulse( Vector *pOut )
+void IPhysicsPlayerController::GetLastImpulse( Vector *pOut )
 {
 	VectorClear( *pOut );
 }
 
 //-------------------------------------------------------------------------------------------------
 
-void JoltPhysicsPlayerController::SetPushMassLimit( float maxPushMass )
+void IPhysicsPlayerController::SetPushMassLimit( float maxPushMass )
 {
 	m_flPushableMassLimit = maxPushMass;
 }
 
-void JoltPhysicsPlayerController::SetPushSpeedLimit( float maxPushSpeed )
+void IPhysicsPlayerController::SetPushSpeedLimit( float maxPushSpeed )
 {
 	m_flPushableSpeedLimit = maxPushSpeed;
 }
 
 //-------------------------------------------------------------------------------------------------
 
-float JoltPhysicsPlayerController::GetPushMassLimit()
+float IPhysicsPlayerController::GetPushMassLimit()
 {
 	return m_flPushableMassLimit;
 }
 
-float JoltPhysicsPlayerController::GetPushSpeedLimit()
+float IPhysicsPlayerController::GetPushSpeedLimit()
 {
 	return m_flPushableSpeedLimit;
 }
 
 //-------------------------------------------------------------------------------------------------
 
-bool JoltPhysicsPlayerController::WasFrozen()
+bool IPhysicsPlayerController::WasFrozen()
 {
 	// I think here the code is referring to IVP freezing objects after inactivity (sleeping),
 	// our objects are forced to never sleep, so we don't need to care?
@@ -213,7 +214,7 @@ bool JoltPhysicsPlayerController::WasFrozen()
 
 //-------------------------------------------------------------------------------------------------
 
-static void CheckCollision( JoltPhysicsObject *pObject, JPH::CollideShapeCollector &ioCollector, JPH::BodyFilter &ioFilter )
+static void CheckCollision( IPhysicsObject *pObject, JPH::CollideShapeCollector &ioCollector, JPH::BodyFilter &ioFilter )
 {
 	JPH::PhysicsSystem *pSystem = pObject->GetEnvironment()->GetPhysicsSystem();
 
@@ -240,12 +241,9 @@ static void CheckCollision( JoltPhysicsObject *pObject, JPH::CollideShapeCollect
 	settings.mBackFaceMode = JPH::EBackFaceMode::IgnoreBackFaces;
 	settings.mMaxSeparationDistance = vjolt_player_collision_tolerance.GetFloat();
 
-	// The wrapper wants every contact and the faces they came from, then throws away the ones an
-	// internal edge generated. That is more work per contact than skipping inactive edges
-	// outright, but it is the difference between the query answering with one normal and
-	// answering with several that disagree -- and the caller feeds those normals into deciding
-	// what the player is standing on. Measured against ridged geometry, 32 contacts with a
-	// normal spread of 0.03 become 8 that agree exactly.
+	// Collect every contact and its faces, then drop those from internal edges. This costs more than skipping inactive
+	// edges, but the query then returns one consistent normal instead of several that disagree, and the caller uses
+	// them to decide what the player stands on. On ridged geometry 32 contacts (spread 0.03) become 8 that agree.
 	settings.mActiveEdgeMode = JPH::EActiveEdgeMode::CollideWithAll;
 	settings.mCollectFacesMode = JPH::ECollectFacesMode::CollectFaces;
 
@@ -258,18 +256,18 @@ static void CheckCollision( JoltPhysicsObject *pObject, JPH::CollideShapeCollect
 // Slart: This is a version of CheckCollision that projects the player by their velocity, to attempt to push objects that we'll walk into soon
 
 template <bool MoveablesOnly>
-class SourceHitFilter : public JPH::BodyFilter
+class SourceHitFilter
 {
 public:
-	SourceHitFilter( JPH::PhysicsSystem* pPhysicsSystem, JoltPhysicsObject* pSelfObject )
+	SourceHitFilter( JPH::PhysicsSystem* pPhysicsSystem, IPhysicsObject* pSelfObject )
 		: m_pPhysicsSystem( pPhysicsSystem )
 		, m_pSelfObject( pSelfObject )
 	{
 	}
 
-	bool ShouldCollideLocked( const JPH::Body &inBody ) const override
+	bool ShouldCollideLocked( const JPH::Body &inBody ) const
 	{
-		JoltPhysicsObject* pObject = reinterpret_cast<JoltPhysicsObject*>( inBody.GetUserData() );
+		IPhysicsObject* pObject = reinterpret_cast<IPhysicsObject*>( inBody.GetUserData() );
 
 		// Ignore self if specified. This can be nullptr if you don't want this.
 		if ( pObject == m_pSelfObject )
@@ -289,10 +287,10 @@ public:
 
 private:
 	JPH::PhysicsSystem	*m_pPhysicsSystem;
-	JoltPhysicsObject	*m_pSelfObject;
+	IPhysicsObject	*m_pSelfObject;
 };
 
-class NormalWeightedCollector : public JPH::CollideShapeCollector
+class NormalWeightedCollector
 {
 public:
 	NormalWeightedCollector( JPH::PhysicsSystem *pPhysicsSystem )
@@ -300,15 +298,13 @@ public:
 	{
 	}
 
-	void Reset() override
+	void Reset( JPH::CollideShapeCollector & )
 	{
-		JPH::CollideShapeCollector::Reset();
-
 		m_bHadHit = false;
 		m_flLowestNormalZ = 1.0f;
 	}
 
-	void AddHit( const JPH::CollideShapeResult &inResult ) override
+	void AddHit( JPH::CollideShapeCollector &, const JPH::CollideShapeResult &inResult )
 	{
 		JPH::BodyLockRead lock( m_pPhysicsSystem->GetBodyLockInterfaceNoLock(), inResult.mBodyID2 );
 		const JPH::Body &body = lock.GetBody();
@@ -334,7 +330,7 @@ private:
 	bool					m_bHadHit = false;
 };
 
-uint32 JoltPhysicsPlayerController::GetContactState( uint16 nGameFlags )
+uint32 IPhysicsPlayerController::GetContactState( uint16 nGameFlags )
 {
 	// This does not seem to affect much, we should aspire to have our physics be as 1:1 to brush collisions as possible anyway
 #ifdef GAME_PORTAL2_OR_NEWER
@@ -342,29 +338,27 @@ uint32 JoltPhysicsPlayerController::GetContactState( uint16 nGameFlags )
 		return 0;
 
 	// Collector that finds the hit with the normal that is the most 'up'
-	class ContactStateCollector : public JPH::CollideShapeCollector
+	class ContactStateCollector
 	{
 	public:
-		ContactStateCollector( JPH::PhysicsSystem *pPhysicsSystem, JoltPhysicsObject *pPlayerObject, uint16 nGameFlags )
+		ContactStateCollector( JPH::PhysicsSystem *pPhysicsSystem, IPhysicsObject *pPlayerObject, uint16 nGameFlags )
 			: m_pPhysicsSystem( pPhysicsSystem )
 			, m_pPlayerObject( pPlayerObject )
 			, m_nGameFlags( nGameFlags )
 		{
 		}
 
-		void Reset() override
+		void Reset( JPH::CollideShapeCollector & )
 		{
-			JPH::CollideShapeCollector::Reset();
-
 			m_nFlagsOut = 0;
 		}
 
-		void AddHit( const JPH::CollideShapeResult &inResult ) override
+		void AddHit( JPH::CollideShapeCollector &, const JPH::CollideShapeResult &inResult )
 		{
 			JPH::BodyLockRead lock( m_pPhysicsSystem->GetBodyLockInterfaceNoLock(), inResult.mBodyID2 );
 			const JPH::Body &body = lock.GetBody();
 
-			JoltPhysicsObject *pObject = reinterpret_cast<JoltPhysicsObject *>( body.GetUserData() );
+			IPhysicsObject *pObject = reinterpret_cast<IPhysicsObject *>( body.GetUserData() );
 
 			if ( !pObject->IsControlledByGame() )
 				m_nFlagsOut |= PLAYER_CONTACT_PHYSICS;
@@ -377,14 +371,16 @@ uint32 JoltPhysicsPlayerController::GetContactState( uint16 nGameFlags )
 
 	private:
 		JPH::PhysicsSystem		*m_pPhysicsSystem;
-		JoltPhysicsObject		*m_pPlayerObject;
+		IPhysicsObject		*m_pPlayerObject;
 		uint16					m_nGameFlags;
 	};
 
 	JPH::PhysicsSystem *pSystem = m_pObject->GetEnvironment()->GetPhysicsSystem();
 	ContactStateCollector collector( pSystem, m_pObject, nGameFlags );
+	ks::jolt::CollideShapeCollector joltCollector( collector );
 	SourceHitFilter<true> filter( pSystem, m_pObject );
-	CheckCollision( m_pObject, collector, filter );
+	ks::jolt::BodyFilter joltFilter( filter );
+	CheckCollision( m_pObject, joltCollector, joltFilter );
 
 	return collector.m_nFlagsOut;
 #else
@@ -394,7 +390,7 @@ uint32 JoltPhysicsPlayerController::GetContactState( uint16 nGameFlags )
 
 //-------------------------------------------------------------------------------------------------
 
-void JoltPhysicsPlayerController::OnPreSimulate( float flDeltaTime )
+void IPhysicsPlayerController::OnPreSimulate( float flDeltaTime )
 {
 	contract_assert( ( m_pObject->GetBody()->GetMotionType() == JPH::EMotionType::Kinematic ) && "Shadow controllers must be kinematic!" );
 
@@ -421,8 +417,10 @@ void JoltPhysicsPlayerController::OnPreSimulate( float flDeltaTime )
 
 	// Project ourselves towards our velocity
 	NormalWeightedCollector collector( pPhysicsSystem );
+	ks::jolt::CollideShapeCollector joltCollector( collector );
 	SourceHitFilter<true> filter( pPhysicsSystem, m_pObject );
-	CheckCollision( m_pObject, collector, filter );
+	ks::jolt::BodyFilter joltFilter( filter );
+	CheckCollision( m_pObject, joltCollector, joltFilter );
 	
 	// Source typically uses -0.7 for ground.
 	if ( collector.HadHit() && collector.m_flLowestNormalZ < -0.7f )
@@ -434,17 +432,17 @@ void JoltPhysicsPlayerController::OnPreSimulate( float flDeltaTime )
 	}
 
 	if ( m_secondsToArrival > 0.0f )
-		bodyInterface.MoveKinematic( m_pObject->GetBodyID(), m_targetPosition, JPH::Quat::sIdentity(), m_secondsToArrival );
+		bodyInterface.MoveKinematic( m_pObject->GetBodyID(), SourceToJolt::Unitless( m_targetPosition ), JPH::Quat::sIdentity(), m_secondsToArrival );
 	else
 	{
-		bodyInterface.SetPositionAndRotation( m_pObject->GetBodyID(), m_targetPosition, JPH::Quat::sIdentity(), JPH::EActivation::Activate );
+		bodyInterface.SetPositionAndRotation( m_pObject->GetBodyID(), SourceToJolt::Unitless( m_targetPosition ), JPH::Quat::sIdentity(), JPH::EActivation::Activate );
 		bodyInterface.SetLinearAndAngularVelocity( m_pObject->GetBodyID(), JPH::Vec3::sZero(), JPH::Vec3::sZero() );
 	}
 
 	m_secondsToArrival = Max( m_secondsToArrival - flDeltaTime, 0.0f );
 }
 
-void JoltPhysicsPlayerController::OnJoltPhysicsObjectDestroyed( JoltPhysicsObject *pObject )
+void IPhysicsPlayerController::OnJoltPhysicsObjectDestroyed( IPhysicsObject *pObject )
 {
 	if ( pObject == m_pObject )
 	{
@@ -458,7 +456,7 @@ void JoltPhysicsPlayerController::OnJoltPhysicsObjectDestroyed( JoltPhysicsObjec
 
 //-------------------------------------------------------------------------------------------------
 
-void JoltPhysicsPlayerController::SetObjectInternal( JoltPhysicsObject *pObject )
+void IPhysicsPlayerController::SetObjectInternal( IPhysicsObject *pObject )
 {
 	if ( m_pObject == pObject )
 		return;
@@ -487,7 +485,7 @@ void JoltPhysicsPlayerController::SetObjectInternal( JoltPhysicsObject *pObject 
 	}
 }
 
-void JoltPhysicsPlayerController::SetGround( JoltPhysicsObject *pGround )
+void IPhysicsPlayerController::SetGround( IPhysicsObject *pGround )
 {
 	if ( m_pGround == pGround )
 		return;
@@ -507,4 +505,3 @@ void JoltPhysicsPlayerController::SetGround( JoltPhysicsObject *pGround )
 }
 
 //-------------------------------------------------------------------------------------------------
-#include "facade/iphysicsplayercontroller.inl"

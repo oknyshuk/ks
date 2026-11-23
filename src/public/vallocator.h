@@ -5,28 +5,12 @@
 import std;
 import ks.core.basetypes;
 
-// These classes let you write your own allocators to be used with new and delete.
-// If you have an allocator: VAllocator *pAlloc, you can call new and delete like this:
-//
-// ptr = VNew(pAlloc) ClassName;
-// VDelete(pAlloc, ptr);
-//
-// Note: allocating and freeing arrays of objects will not work using VAllocators.
-
-class VAllocator
-{
-public:
-	virtual void*	Alloc(unsigned long size)=0;
-	virtual void	Free(void *ptr)=0;
-};
-
-
 // This allocator just uses malloc and free.
-class VStdAllocator : public VAllocator
+class VStdAllocator
 {
 public:
-	virtual void*	Alloc(unsigned long size);
-	virtual void	Free(void *ptr);
+	void*	Alloc(unsigned long size);
+	void	Free(void *ptr);
 };
 extern VStdAllocator g_StdAllocator;
 

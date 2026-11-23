@@ -2,19 +2,19 @@
 // Copyright (c) 1996-2008 Valve Corporation
 
 module;
+#include "game_entry.h"
 #include "filesystem.h"
 #include "GameUI/IGameUI.h"
 #include "IGameUIFuncs.h"
+#include "engine_entry.h"
 #include "cdll_int.h"
 #include "edict.h"
 #include "engine/IEngineSound.h"
-#include "game/client/IGameClientExports.h"
 #include "iachievementmgr.h"
 #include "iengineui.h"
 #include "igameevents.h"
 #include "localize/ilocalize.h"
 #include "matchmaking/imatchframework.h"
-#include "IRunGameEngine.h"
 #include "eiface.h"
 #include "./GameUI/IGameUI.h"
 #include "../../cdll_client_int.h"
@@ -24,7 +24,6 @@ import std;
 import ks.core.dbg;
 import ks.core.platform;
 import ks.platform;
-import ks.simd;
 import ks.tier1.interfaces;
 import ks.tier1.keyvalues;
 import ks.tier1.strtools;
@@ -41,18 +40,37 @@ import ks.tier1.iconvar;
 import ks.tier1.createinterface;
 import ks.tier1.reflect_wirevar;
 import ks.tier1.registry;
-import :particlemgr;
-import :props;
-import :baseanimatedtextureproxy;
-import :iinput;
-import :sharedvar;
-import :util;
+import :animating;
+import :brush;
+import :clientmode;
+import :combat_character;
+import :core_types;
+import :cstrike15.gamerules;
+import :cstrike15.hud;
+import :cstrike15.player;
+import :cstrike15.stats;
+import :cstrike15.weapons;
+import :effects;
+import :entity;
+import :entity_core;
+import :entity_handle;
+import :entity_list;
+import :env_lighting;
+import :flex;
+import :game_system;
+import :gamerules;
+import :hud_core;
+import :particles;
+import :player;
+import :reflect_fields;
+import :render;
+import :shared_defs;
+import :vscript_glue;
+import :weapon_info;
 import :cstrike15.RocketUI.rkconsole;
 import :precache;
-import :baseentity;
 import :achievements_and_stats_interface;
 import ks.game.gamemovement;
-import :noopanimcontroller;
 import ks.core.basetypes;
 import ks.core.vprof;
 import ks.tier1.cvar;
@@ -61,8 +79,6 @@ import ks.core.scratcharena;
 import ks.core.threadtools;
 import ks.tier1.fmtstr;
 import ks.tier1.tokenset;
-import :cstrike15.cs_player;
-import :cstrike15.cs_shareddefs;
 
 #define MOD_DIR ( "MOD" )
 
@@ -340,7 +356,7 @@ CBonusMapsDatabase::CBonusMapsDatabase( void )
 //-----------------------------------------------------------------------------
 // Purpose: Destructor
 //-----------------------------------------------------------------------------
-CBonusMapsDatabase::~CBonusMapsDatabase()
+CBonusMapsDatabase::~CBonusMapsDatabase() noexcept
 {
 	WriteSaveData();
 
@@ -946,7 +962,6 @@ IEngineUI *engineuifuncs = nullptr;
 // protection changed like this one
 // PS3_BUILDFIX
 // FIXME we will have to put in something for Playstation Home.
-IAchievementMgr *achievementmgr = nullptr;
 
 CGameUI *g_pGameUI = nullptr;
 
@@ -957,11 +972,6 @@ static CGameUI g_GameUI;
 //    return g_pRocketUI;
 //}
 
-static IGameClientExports *g_pGameClientExports = nullptr;
-IGameClientExports *GameClientExports()
-{
-	return g_pGameClientExports;
-}
 
 //-----------------------------------------------------------------------------
 // Purpose: singleton accessor
@@ -971,7 +981,34 @@ CGameUI &GameUI()
 	return g_GameUI;
 }
 
-static InterfaceReg s_Reg_CGameUI_IGameUI( side_registry(), []() -> void * { return static_cast<IGameUI *>( &g_GameUI ); }, GAMEUI_INTERFACE_VERSION );;
+// The one hook table the engine calls through (see GameUIHooks); handed out by the factory below.
+static GameUIHooks s_GameUIHooks =
+{
+	.Initialize = []( CreateInterfaceFn appFactory ) { g_GameUI.Initialize( appFactory ); },
+	.PostInit = []() { g_GameUI.PostInit(); },
+	.Connect = []( CreateInterfaceFn gameFactory ) { g_GameUI.Connect( gameFactory ); },
+	.Start = []() { g_GameUI.Start(); },
+	.Shutdown = []() { g_GameUI.Shutdown(); },
+	.RunFrame = []() { g_GameUI.RunFrame(); },
+	.OnGameUIActivated = []() { g_GameUI.OnGameUIActivated(); },
+	.OnGameUIHidden = []() { g_GameUI.OnGameUIHidden(); },
+	.OnLevelLoadingStarted = []( const char *levelName, bool bShowProgressDialog ) { g_GameUI.OnLevelLoadingStarted( levelName, bShowProgressDialog ); },
+	.OnLevelLoadingFinished = []( bool bError, const char *failureReason, const char *extendedReason ) { g_GameUI.OnLevelLoadingFinished( bError, failureReason, extendedReason ); },
+	.StartLoadingScreenForCommand = []( const char *command ) { g_GameUI.StartLoadingScreenForCommand( command ); },
+	.StartLoadingScreenForKeyValues = []( KeyValues *keyValues ) { g_GameUI.StartLoadingScreenForKeyValues( keyValues ); },
+	.UpdateProgressBar = []( float progress, const char *statusText, bool showDialog ) { return g_GameUI.UpdateProgressBar( progress, statusText, showDialog ); },
+	.SetShowProgressText = []( bool show ) { return g_GameUI.SetShowProgressText( show ); },
+	.UpdateSecondaryProgressBar = []( float progress, const wchar_t *desc ) { return g_GameUI.UpdateSecondaryProgressBar( progress, desc ); },
+	.OnConnectToServer2 = []( const char *game, int IP, int connectionPort ) { g_GameUI.OnConnectToServer2( game, IP, connectionPort ); },
+	.OnDisconnectFromServer = []() { g_GameUI.OnDisconnectFromServer(); },
+	.NeedConnectionProblemWaitScreen = []() { g_GameUI.NeedConnectionProblemWaitScreen(); },
+	.LoadingProgressWantsIsolatedRender = []( bool bContextValid ) { return g_GameUI.LoadingProgressWantsIsolatedRender( bContextValid ); },
+	.IsPlayingFullScreenVideo = []() { return g_GameUI.IsPlayingFullScreenVideo(); },
+};
+
+extern "C++" {
+namespace ks::client { GameUIHooks &game_ui_hooks() { return s_GameUIHooks; } }
+}
 
 //-----------------------------------------------------------------------------
 // Purpose: Constructor
@@ -1007,7 +1044,7 @@ CGameUI::CGameUI()
 //-----------------------------------------------------------------------------
 // Purpose: Destructor
 //-----------------------------------------------------------------------------
-CGameUI::~CGameUI()
+CGameUI::~CGameUI() noexcept
 {
 	g_pGameUI = nullptr;
 }
@@ -1020,8 +1057,8 @@ void CGameUI::Initialize( CreateInterfaceFn factory )
 	// The tier libraries are shared with the engine, which has connected them.
 	ConVar_Register( side_registry().convars, FCVAR_CLIENTDLL );
 
-	enginesound = (IEngineSound *)factory(IENGINESOUND_CLIENT_INTERFACE_VERSION, nullptr);
-	engine = (IVEngineClient *)factory( VENGINE_CLIENT_INTERFACE_VERSION, nullptr );
+	enginesound = &ks::eng::sound_client();
+	engine = &ks::eng::engine_client();
 
 	CGameUIConVarRef var( "gameui_xbox" );
 	m_bIsConsoleUI = var.IsValid() && var.GetBool();
@@ -1036,8 +1073,8 @@ void CGameUI::Initialize( CreateInterfaceFn factory )
 	g_pLocalize->AddFile( "resource/valve_%language%.txt", "GAME", true );
 
 	bool bFailed = false;
-	engineuifuncs = (IEngineUI *)factory( VENGINE_UI_VERSION, nullptr );
-	gameuifuncs = (IGameUIFuncs *)factory( VENGINE_GAMEUIFUNCS_VERSION, nullptr );
+	engineuifuncs = &ks::eng::engine_ui();
+	gameuifuncs = &ks::eng::game_ui_funcs();
 // dgoodenough - xonline only exists on the 360.
 // PS3_BUILDFIX
 	bFailed = !gameuifuncs || !engineuifuncs ||
@@ -1063,15 +1100,6 @@ void CGameUI::PostInit()
 //-----------------------------------------------------------------------------
 void CGameUI::Connect( CreateInterfaceFn gameFactory )
 {
-	g_pGameClientExports = (IGameClientExports *)gameFactory(GAMECLIENTEXPORTS_INTERFACE_VERSION, nullptr);
-
-	achievementmgr = engine->GetAchievementMgr();
-
-	if (!g_pGameClientExports)
-	{
-		Error("CGameUI::Initialize() failed to get necessary interfaces\n");
-	}
-
 	m_GameFactory = gameFactory;
 }
 
@@ -2043,7 +2071,7 @@ CGameUiSetActiveSplitScreenPlayerGuard::CGameUiSetActiveSplitScreenPlayerGuard( 
 	engine->SetActiveSplitScreenPlayerSlot( slot );
 }
 
-CGameUiSetActiveSplitScreenPlayerGuard::~CGameUiSetActiveSplitScreenPlayerGuard()
+CGameUiSetActiveSplitScreenPlayerGuard::~CGameUiSetActiveSplitScreenPlayerGuard() noexcept
 {
 	engine->SetActiveSplitScreenPlayerSlot( m_nSaveSlot );
 }
@@ -2082,7 +2110,7 @@ CModInfo::CModInfo()
 //-----------------------------------------------------------------------------
 // Purpose: Destructor
 //-----------------------------------------------------------------------------
-CModInfo::~CModInfo()
+CModInfo::~CModInfo() noexcept
 {
 	FreeModInfo();
 }
@@ -2256,119 +2284,6 @@ bool CModInfo::UseGameLogo()
 	return ( V_stricmp( m_pModData->GetString( "gamelogo", "0" ), "1" ) == 0 );
 }
 
-//-----------------------------------------------------------------------------
-// Purpose: Interface to running the engine from the UI dlls
-//-----------------------------------------------------------------------------
-class CRunGameEngine : public IRunGameEngine
-{
-public:
-	// Returns true if the engine is running, false otherwise.
-	virtual bool IsRunning()
-	{
-		return true;
-	}
-
-	// Adds text to the engine command buffer. Only works if IsRunning()
-	// returns true on success, false on failure
-	virtual bool AddTextCommand(const char *text)
-	{
-		// SERVERBROWSER HACK: -- it just stuffs commands into command buffer
-		// which is pretty horrible because it doesn't let game code to react
-		if ( text && StringHasPrefix( text, "connect " ) && g_pMatchFramework )
-		{
-			g_pMatchFramework->CloseSession();
-		}
-
-		engine->ClientCmd_Unrestricted((char *)text);
-		return true;
-	}
-
-	// runs the engine with the specified command line parameters.  Only works if !IsRunning()
-	// returns true on success, false on failure
-	virtual bool RunEngine(const char *gameName, const char *commandLineParams)
-	{
-		return false;
-	}
-
-	virtual bool RunEngine2(const char *gameDir, const char *commandLineParams, bool isSourceGame)
-	{
-		return false;
-	}
-
-	virtual ERunResult RunEngine( int iAppID, const char *gameDir, const char *commandLineParams )
-	{
-		return k_ERunResultOkay;
-	}
-	
-	// returns true if the player is currently connected to a game server
-	virtual bool IsInGame()
-	{
-		return engine->GetLevelName() && std::strlen(engine->GetLevelName()) > 0;
-	}
-
-	// gets information about the server the engine is currently connected to
-	// returns true on success, false on failure
-	virtual bool GetGameInfo(char *infoBuffer, int bufferSize)
-	{
-		//!! need to implement
-		return false;
-	}
-
-	virtual void SetTrackerUserID(int trackerID, const char *trackerName)
-	{
-		gameuifuncs->SetFriendsID(trackerID, trackerName);
-
-		// update the player's name if necessary
-		ConVarRef name( "name" );
-		if ( name.IsValid() && trackerName && *trackerName && !V_strcmp( name.GetString(), "unnamed" ) )
-		{
-			name.SetValue(trackerName);
-		}
-	}
-
-	// iterates users
-	// returns the number of user
-	virtual int GetPlayerCount()
-	{
-		return engine->GetMaxClients();
-	}
-
-	// returns a playerID for a player
-	// playerIndex is in the range [0, GetPlayerCount)
-	virtual unsigned int GetPlayerFriendsID(int playerIndex)
-	{
-		player_info_t pi;
-
-		if  ( engine->GetPlayerInfo(playerIndex, &pi ) )
-			return pi.friendsID;
-
-		return 0;
-	}
-
-	// gets the in-game name of another user, returns NULL if that user doesn't exists
-	virtual const char *GetPlayerName(int trackerID)
-	{
-		return nullptr;
-	}
-
-	virtual const char *GetPlayerFriendsName(int trackerID)
-	{
-		return nullptr;
-	}
-
-	// return the build number of the engine
-	virtual unsigned int GetEngineBuildNumber()
-	{
-		return engine->GetEngineBuildNumber();
-	}
-
-	// return the product version of the mod being played
-	virtual const char *GetProductVersionString()
-	{
-		return engine->GetProductVersionString();
-	}
-};
-
 //namespace
 //{
 ////-----------------------------------------------------------------------------
@@ -2524,13 +2439,10 @@ CUIGameData::CUIGameData() :
 
 	m_bWaitingForStorageDeviceHandle = false;
 	m_iStorageID = XBX_INVALID_STORAGE_ID;
-	m_pAsyncJob = nullptr;
-
-	m_pSelectStorageClient = nullptr;
 }
 
 //=============================================================================
-CUIGameData::~CUIGameData()
+CUIGameData::~CUIGameData() noexcept
 {
 	// Unsubscribe from events system
 	g_pMatchFramework->GetEventsSubscription()->Unsubscribe( this );
@@ -3074,13 +2986,6 @@ void CUIGameData::OnEvent( KeyValues *pEvent )
 	}
 	else if ( !V_stricmp( "OnSysStorageDevicesChanged", szEvent ) )
 	{
-
-		// If a storage device change is in progress, the simply ignore
-		// the notification callback, but pop the dialog
-		if ( m_pSelectStorageClient )
-		{
-			DevWarning( "Ignored OnSysStorageDevicesChanged while the storage selection was in progress...\n" );
-		}
 
 		// Activate game ui to see the dialog
 		// DWenger - Pulled out temporarily - if ( !CBaseModPanel::GetSingleton().IsVisible() )

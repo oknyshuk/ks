@@ -8,13 +8,11 @@ import ks.core.platform;
 import ks.core.random;
 import ks.core.types;
 import ks.platform;
-import ks.simd;
 import ks.tier1.convar;
 import ks.tier1.keyvalues;
 
 // Purpose: Game types and modes
 
-#include "gametypes/igametypes.h"
 #include "const.h"
 
 // The game type and mode of the running game; built once with the game types (gametypes.cpp).
@@ -23,7 +21,8 @@ extern ConVar game_online;
 extern ConVar game_public;
 extern ConVar game_type;
 extern ConVar game_mode;
-extern IGameTypes *g_pGameTypes;
+class GameTypes;
+extern GameTypes *g_pGameTypes;
 
 inline constexpr auto GAMETYPES_MAX_NAME = 64;
 inline constexpr auto GAMETYPES_MAX_ID = 64;
@@ -93,7 +92,7 @@ namespace CS_GameMode
 	};
 };
 
-class GameTypes : public IGameTypes
+class GameTypes
 {
 private:
 	struct GameType;
@@ -103,110 +102,121 @@ private:
 	struct CustomBotDifficulty;
 
 public:
+	struct WeaponProgression
+	{
+		WeaponProgression()
+			: m_Kills( 0 )
+		{
+		}
+
+		std::string m_Name;
+		int m_Kills;
+	};
+
 	GameTypes();
-	virtual ~GameTypes();
+	~GameTypes();
 
 	// Initialization
-	virtual bool Initialize( bool force = false );
-	virtual bool IsInitialized( void ) const { return m_Initialized; };
+	bool Initialize( bool force = false );
+	bool IsInitialized( void ) const { return m_Initialized; };
 
 	//
 	// Game Types and Modes
 	//
 
 	// Set the game type and mode convars from the given strings.
-	virtual bool SetGameTypeAndMode( const char *gameType, const char *gameMode );
-	virtual bool GetGameTypeAndModeFromAlias( const char *modeAlias, int& iOutGameType, int& iOutGameMode );
-	virtual bool SetGameTypeAndMode( int nGameType, int nGameMode );
-	virtual void SetAndParseExtendedServerInfo( KeyValues *pExtendedServerInfo );
-	virtual void CheckShouldSetDefaultGameModeAndType( const char* szMapNameFull );
+	bool SetGameTypeAndMode( const char *gameType, const char *gameMode );
+	bool GetGameTypeAndModeFromAlias( const char *modeAlias, int& iOutGameType, int& iOutGameMode );
+	bool SetGameTypeAndMode( int nGameType, int nGameMode );
+	void SetAndParseExtendedServerInfo( KeyValues *pExtendedServerInfo );
+	void CheckShouldSetDefaultGameModeAndType( const char* szMapNameFull );
 
 	// Get the indexes for the current game type and mode.
-	virtual int GetCurrentGameType() const;
-	virtual int GetCurrentGameMode() const;
+	int GetCurrentGameType() const;
+	int GetCurrentGameMode() const;
 
-	virtual const char *GetCurrentMapName() { return m_pServerMap ? m_pServerMap->m_Name : ""; }
+	const char *GetCurrentMapName() { return m_pServerMap ? m_pServerMap->m_Name : ""; }
 
 	// Get the current game type and mode UI strings.
-	virtual const char *GetCurrentGameTypeNameID( void );
-	virtual const char *GetCurrentGameModeNameID( void );
+	const char *GetCurrentGameTypeNameID( void );
+	const char *GetCurrentGameModeNameID( void );
 
 	// Apply the game mode convars for the current game type and mode.
-	virtual bool ApplyConvarsForCurrentMode( bool isMultiplayer );
+	bool ApplyConvarsForCurrentMode( bool isMultiplayer );
 
 	// Output the values of the convars for the current game mode.
-	virtual void DisplayConvarsForCurrentMode( void );
+	void DisplayConvarsForCurrentMode( void );
 
 	// Returns the weapon progression for the current game type and mode.
-	virtual const std::vector< IGameTypes::WeaponProgression > *GetWeaponProgressionForCurrentModeCT( void );
-	virtual const std::vector< IGameTypes::WeaponProgression > *GetWeaponProgressionForCurrentModeT( void );
+	const std::vector< WeaponProgression > *GetWeaponProgressionForCurrentModeCT( void );
+	const std::vector< WeaponProgression > *GetWeaponProgressionForCurrentModeT( void );
 
-	virtual int GetNoResetVoteThresholdForCurrentModeCT( void );
-	virtual int GetNoResetVoteThresholdForCurrentModeT( void );
+	int GetNoResetVoteThresholdForCurrentModeCT( void );
+	int GetNoResetVoteThresholdForCurrentModeT( void );
 
-	virtual const char *GetGameTypeFromInt( int gameType );
-	virtual const char *GetGameModeFromInt( int gameType, int gameMode );
+	const char *GetGameTypeFromInt( int gameType );
+	const char *GetGameModeFromInt( int gameType, int gameMode );
 
-	virtual bool GetGameModeAndTypeIntsFromStrings( const char* szGameType, const char* szGameMode, int& iOutGameType, int& iOutGameMode );
-	virtual bool GetGameModeAndTypeNameIdsFromStrings( const char* szGameType, const char* szGameMode, const char*& szOutGameTypeNameId, const char*& szOutGameModeNameId );
-	virtual bool GetGameTypeFromMode( const char *szGameMode, const char *&pszGameTypeOut );
+	bool GetGameModeAndTypeIntsFromStrings( const char* szGameType, const char* szGameMode, int& iOutGameType, int& iOutGameMode );
+	bool GetGameModeAndTypeNameIdsFromStrings( const char* szGameType, const char* szGameMode, const char*& szOutGameTypeNameId, const char*& szOutGameModeNameId );
+	bool GetGameTypeFromMode( const char *szGameMode, const char *&pszGameTypeOut );
 
 	//
 	// Maps
 	//
 
-	virtual const char *GetRandomMapGroup( const char *gameType, const char *gameMode );
-	virtual const char *GetFirstMap( const char *mapGroup );
-	virtual const char *GetRandomMap( const char *mapGroup );
-	virtual const char *GetNextMap( const char *mapGroup, const char *mapName );
+	const char *GetRandomMapGroup( const char *gameType, const char *gameMode );
+	const char *GetFirstMap( const char *mapGroup );
+	const char *GetRandomMap( const char *mapGroup );
+	const char *GetNextMap( const char *mapGroup, const char *mapName );
 
-	virtual int GetMaxPlayersForTypeAndMode( int iType, int iMode );
+	int GetMaxPlayersForTypeAndMode( int iType, int iMode );
 
-	virtual int GetCurrentServerNumSlots( void );
-	virtual int GetCurrentServerSettingInt( const char *szSetting, int iDefaultValue = 0 );
+	int GetCurrentServerNumSlots( void );
+	int GetCurrentServerSettingInt( const char *szSetting, int iDefaultValue = 0 );
 
-	virtual bool IsValidMapGroupName( const char * mapGroup );
-	virtual bool IsValidMapInMapGroup( const char * mapGroup, const char *mapName );
-	virtual bool IsValidMapGroupForTypeAndMode( const char * mapGroup, const char *gameType, const char *gameMode );
+	bool IsValidMapGroupName( const char * mapGroup );
+	bool IsValidMapInMapGroup( const char * mapGroup, const char *mapName );
+	bool IsValidMapGroupForTypeAndMode( const char * mapGroup, const char *gameType, const char *gameMode );
 
 	// Apply the convars for the given map.
-	virtual bool ApplyConvarsForMap( const char *mapName, bool isMultiplayer );
+	bool ApplyConvarsForMap( const char *mapName, bool isMultiplayer );
 
 	// Get specifics about a map.
-	virtual bool GetMapInfo( const char *mapName, uint32 &richPresence );
+	bool GetMapInfo( const char *mapName, uint32 &richPresence );
 
 	// Returns the available character model names (T or CT) for the given map.
-	virtual const std::vector< std::string > *GetTModelsForMap( const char *mapName );
-	virtual const std::vector< std::string > *GetCTModelsForMap( const char *mapName );
-	virtual const std::vector< std::string > *GetHostageModelsForMap( const char *mapName );
-	virtual const int GetDefaultGameTypeForMap( const char *mapName );
-	virtual const int GetDefaultGameModeForMap( const char *mapName );
+	const std::vector< std::string > *GetTModelsForMap( const char *mapName );
+	const std::vector< std::string > *GetCTModelsForMap( const char *mapName );
+	const std::vector< std::string > *GetHostageModelsForMap( const char *mapName );
+	const int GetDefaultGameTypeForMap( const char *mapName );
+	const int GetDefaultGameModeForMap( const char *mapName );
 
 	// Returns the view model arms name (T or CT) for the given map.
-	virtual const char *GetTViewModelArmsForMap( const char *mapName );
-	virtual const char *GetCTViewModelArmsForMap( const char *mapName );
+	const char *GetTViewModelArmsForMap( const char *mapName );
+	const char *GetCTViewModelArmsForMap( const char *mapName );
 
 	// Item requirements for the map
-	virtual const char *GetRequiredAttrForMap( const char *mapName );
-	virtual int GetRequiredAttrValueForMap( const char *mapName );
-	virtual const char *GetRequiredAttrRewardForMap( const char *mapName );
-	virtual int GetRewardDropListForMap( const char *mapName );
+	const char *GetRequiredAttrForMap( const char *mapName );
+	int GetRequiredAttrValueForMap( const char *mapName );
+	const char *GetRequiredAttrRewardForMap( const char *mapName );
+	int GetRewardDropListForMap( const char *mapName );
 
 	// Map group properties
-	virtual const std::vector< std::string > *GetMapGroupMapList( const char *mapGroup );
+	const std::vector< std::string > *GetMapGroupMapList( const char *mapGroup );
 
 	//
 	// Custom Bot Difficulty
 	//
 
 	// Sets the bot difficulty for Offline games.
-	virtual bool SetCustomBotDifficulty( int botDiff );
+	bool SetCustomBotDifficulty( int botDiff );
 
 	// Returns the bot difficulty for Offline games.
-	virtual int GetCustomBotDifficulty( void );
+	int GetCustomBotDifficulty( void );
 
 
-	virtual bool LoadMapEntry( KeyValues *pKV );
+	bool LoadMapEntry( KeyValues *pKV );
 
 private:
 
@@ -320,6 +330,7 @@ private:
 	std::vector< std::unique_ptr< MapGroup > > m_MapGroups; // list of map groups for cycling maps
 	std::vector< std::unique_ptr< CustomBotDifficulty > > m_CustomBotDifficulties; // list of custom bot difficulty levels for Offline Games
 
+public:
 	bool GetRunMapWithDefaultGametype() { return m_bRunMapWithDefaultGametype; }
 	void SetRunMapWithDefaultGametype( bool bDefaultGametype ) { m_bRunMapWithDefaultGametype = bDefaultGametype; }
 	bool GetLoadingScreenDataIsCorrect() { return m_bLoadingScreenDataIsCorrect; }

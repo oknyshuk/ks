@@ -2,7 +2,6 @@
 // Copyright (c) 1996-2005 Valve Corporation
 
 #include "enginestats.h"
-#include "clientstats.h"
 import ks.core.platform;
 import ks.tier1.strtools;
 

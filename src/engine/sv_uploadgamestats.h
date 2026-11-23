@@ -7,7 +7,6 @@
 
 import ks.core.platform;
 import ks.platform;
-import ks.simd;
 
 class IUploadGameStats;
 extern IUploadGameStats *g_pUploadGameStats;

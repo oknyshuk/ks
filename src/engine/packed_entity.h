@@ -6,7 +6,6 @@
 import std;
 import ks.core.types;
 import ks.platform;
-import ks.simd;
 
 #include "common.h"
 #include "ents_shared.h"

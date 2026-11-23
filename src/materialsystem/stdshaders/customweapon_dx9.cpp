@@ -5,6 +5,7 @@
 
 #include "BaseVSShader.h"
 #include "customweapon_dx9_helper.h"
+#include "shader_classes.h"
 
 DEFINE_FALLBACK_SHADER( CustomWeapon, CustomWeapon_dx9 )
 
@@ -53,7 +54,7 @@ DEFINE_FALLBACK_SHADER( CustomWeapon, CustomWeapon_dx9 )
 
 END_SHADER_PARAMS
 
-	void SetupVarsCustomWeapon( CustomWeaponVars_t &info )
+	void CShader::SetupVarsCustomWeapon( CustomWeaponVars_t &info )
 {
 	info.m_nBaseTexture = BASETEXTURE;
 	info.m_nBaseTextureTransform = BASETEXTURETRANSFORM;

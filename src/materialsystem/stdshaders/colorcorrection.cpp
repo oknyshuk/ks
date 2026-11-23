@@ -8,6 +8,7 @@
 #include "colorcorrection_ps20b.inc"
 
 #include "../materialsystem_global.h"
+#include "shader_classes.h"
 
 BEGIN_VS_SHADER_FLAGS( ColorCorrection, "Help for ColorCorrection", SHADER_NOT_EDITABLE )
 	
@@ -72,13 +73,6 @@ BEGIN_VS_SHADER_FLAGS( ColorCorrection, "Help for ColorCorrection", SHADER_NOT_E
 			int fmt = VERTEX_POSITION;
 			pShaderShadow->VertexShaderVertexFormat( fmt, 1, 0, 0 );
 
-			if ( IsOpenGL() )
-			{
-				// JasonM...do we use this shader?  If so, it needs some sRGB adapter love
-				contract_assert( 0 );
-			}
-
-			// Render targets are always sRGB on togl OSX
 			bool bForceSRGBWrite = false;
 			pShaderShadow->EnableSRGBWrite( bForceSRGBWrite );
 

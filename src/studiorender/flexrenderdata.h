@@ -7,7 +7,6 @@ import ks.core.basetypes;
 import ks.core.vprof;
 import ks.math.vector4d;
 import ks.platform;
-import ks.simd;
 #include "studio.h"
 
 //-----------------------------------------------------------------------------

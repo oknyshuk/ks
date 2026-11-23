@@ -4,11 +4,7 @@
 
 import std;
 import ks.platform;
-import ks.simd;
 import ks.tier1.iappsystem;
-#include "appframework/IAppSystemGroup.h"
-
-inline constexpr const char *VENGINE_HLDS_API_VERSION = "VENGINE_HLDS_API_VERSION002";
 
 
 struct ModInfo_t
@@ -17,7 +13,6 @@ struct ModInfo_t
 	const char *m_pBaseDirectory;	// Executable directory ("c:/program files/half-life 2", for example)
 	const char *m_pInitialMod;		// Mod name ("cstrike", for example)
 	const char *m_pInitialGame;		// Root game name ("hl2", for example, in the case of cstrike)
-	CAppSystemGroup *m_pParentAppSystemGroup;
 	bool m_bTextMode;
 };
 
@@ -26,24 +21,38 @@ struct ModInfo_t
 // Purpose: This is the interface exported by the engine.dll to allow a dedicated server front end
 //  application to host it.
 //-----------------------------------------------------------------------------
-class IDedicatedServerAPI : public IAppSystem
+// The dedicated server's engine interface. The one object is g_DedicatedServerAPI (sys_dll2.cpp);
+// the dedicated server calls its lifetime functions in order.
+class CDedicatedServerAPI
 {
-// Functions
 public:
+	// Lifetime
+	bool Connect();
+	void Disconnect();
+	InitReturnVal_t Init();
+	void Shutdown();
+
 	// Initialize the engine with the specified base directory and interface factories
-	virtual bool		ModInit( ModInfo_t &info ) = 0;
+	bool		ModInit( ModInfo_t &info );
 	// Shutdown the engine
-	virtual void		ModShutdown( void ) = 0;
+	void		ModShutdown( void );
 	// Run a frame
-	virtual bool		RunFrame( void ) = 0;
+	bool		RunFrame( void );
 	// Insert text into console
-	virtual void		AddConsoleText( char *text ) = 0;
+	void		AddConsoleText( char *text );
 	// Get current status to display in the hlds UI (console window title bar, e.g. )
-	virtual void		UpdateStatus(float *fps, int *nActive, int *nMaxPlayers, char *pszMap, int maxlen ) = 0;
+	void		UpdateStatus(float *fps, int *nActive, int *nMaxPlayers, char *pszMap, int maxlen );
 	// Get current Hostname to display in the hlds UI (console window title bar, e.g. )
-	virtual void		UpdateHostname(char *pszHostname, int maxlen) = 0;
+	void		UpdateHostname(char *pszHostname, int maxlen);
 
 	// for the multi-processed fork() server, set the server instance number (1..)
-	virtual void        SetSubProcessID( int nID, ks::platform::socket *pSocketToParent ) = 0;
+	void        SetSubProcessID( int nID, ks::platform::socket *pSocketToParent );
 
+	static void PreMinidumpCallback( void *pvContext );
+	void PreMinidumpCallbackImpl();
+
+private:
+	int BuildMapCycleListHints( char **hints );
 };
+
+extern CDedicatedServerAPI g_DedicatedServerAPI;

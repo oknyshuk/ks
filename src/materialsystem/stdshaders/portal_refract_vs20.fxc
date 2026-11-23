@@ -42,7 +42,7 @@ struct VS_OUTPUT
 	float3 vProjPosForRefract	: TEXCOORD4;
 	float4 vNoiseTexCoord		: TEXCOORD5;
 	
-#if !defined( _X360 ) && !defined( SHADER_MODEL_VS_3_0 )
+#if !defined( SHADER_MODEL_VS_3_0 )
 	float fog					: FOG;
 #endif
 };
@@ -108,7 +108,7 @@ VS_OUTPUT main( const VS_INPUT i )
 	o.vProjPosition.xyzw = vProjPosition.xyzw;
 	o.vWorldPosition.w = vProjPosition.z;
 	
-#if !defined( _X360 ) && !defined( SHADER_MODEL_VS_3_0 )
+#if !defined( SHADER_MODEL_VS_3_0 )
 	o.fog = CalcFixedFunctionFog( vWorldPosition, FOGTYPE_RANGE );
 #endif
 

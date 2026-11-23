@@ -9,7 +9,6 @@ import ks.math.compressed_vector;
 import ks.math.mathlib;
 import ks.math.vector;
 import ks.platform;
-import ks.simd;
 #include "basehandle.h"
 import std;
 #include "bspflags.h"
@@ -22,6 +21,9 @@ class ICollideable;
 class ITraceListData;
 class CPhysCollide;
 struct virtualmeshlist_t;
+struct studiohdr_t;
+class CCommand;
+class CAsyncOcclusionQuery;
 
 //-----------------------------------------------------------------------------
 // The standard trace filter... NOTE: Most normal traces inherit from CTraceFilter!!!
@@ -34,11 +36,55 @@ enum TraceType_t
 	TRACE_EVERYTHING_FILTER_PROPS,	// NOTE: This version will pass the IHandleEntity for props through the filter, unlike all other filters
 };
 
-class ITraceFilter
+//-----------------------------------------------------------------------------
+// A trace filter: any object with ShouldHitEntity( IHandleEntity *, int ) and GetTraceType().
+// Filters are plain classes (no common base); a derived filter's ShouldHitEntity hides its base's.
+template < class T >
+concept TraceFilterObject = requires( T &t, IHandleEntity *e, int m )
+{
+	{ t.ShouldHitEntity( e, m ) } -> std::convertible_to< bool >;
+	{ t.GetTraceType() } -> std::convertible_to< TraceType_t >;
+};
+
+//-----------------------------------------------------------------------------
+// What the trace functions take: the filter's trace type and its ShouldHitEntity as a non-owning
+// std::function_ref. Pass a pointer to a filter object (its ShouldHitEntity is the one of the pointer's
+// static type, so pass the filter as its own type, never through a base pointer; null hits everything),
+// or a trace type and a callable lvalue. The filter must outlive the view.
+//   auto hit = [&]( IHandleEntity *pEnt, int contentsMask ) { return ...; };
+//   enginetrace->TraceRay( ray, mask, TraceFilterView( TRACE_EVERYTHING, hit ), &tr );
+//-----------------------------------------------------------------------------
+class TraceFilterView
 {
 public:
-	virtual bool ShouldHitEntity( IHandleEntity *pEntity, int contentsMask ) = 0;
-	virtual TraceType_t	GetTraceType() const = 0;
+	using HitFn = std::function_ref< bool( IHandleEntity *, int ) >;
+
+	TraceFilterView( std::nullptr_t ) {}
+
+	template < TraceFilterObject T >
+	TraceFilterView( T *pFilter )
+		: m_Hit( pFilter ? HitFn( std::cw< &T::ShouldHitEntity >, *pFilter ) : HitFn( std::cw< &TraceFilterView::HitEverything > ) ),
+		  m_Type( pFilter ? TraceType_t( pFilter->GetTraceType() ) : TRACE_EVERYTHING ),
+		  m_bFilters( pFilter != nullptr )
+	{
+	}
+
+	// A callable bool( IHandleEntity *, int ) and the trace type it stands for
+	template < class F > requires std::is_invocable_r_v< bool, F &, IHandleEntity *, int >
+	TraceFilterView( TraceType_t type, F &fn ) : m_Hit( fn ), m_Type( type ), m_bFilters( true ) {}
+
+	bool ShouldHitEntity( IHandleEntity *pEntity, int contentsMask ) const { return m_Hit( pEntity, contentsMask ); }
+	TraceType_t GetTraceType() const { return m_Type; }
+
+	// false for the null filter (which hits everything)
+	explicit operator bool() const { return m_bFilters; }
+
+private:
+	static bool HitEverything( IHandleEntity *, int ) { return true; }
+
+	HitFn			m_Hit{ std::cw< &TraceFilterView::HitEverything > };
+	TraceType_t		m_Type = TRACE_EVERYTHING;
+	bool			m_bFilters = false;
 };
 
 struct OcclusionTestResults_t
@@ -51,19 +97,19 @@ struct OcclusionTestResults_t
 //-----------------------------------------------------------------------------
 
 // This is the one most normal traces will inherit from
-class CTraceFilter : public ITraceFilter
+class CTraceFilter
 {
 public:
-	virtual TraceType_t	GetTraceType() const
+	TraceType_t	GetTraceType() const
 	{
 		return TRACE_EVERYTHING;
 	}
 };
 
-class CTraceFilterEntitiesOnly : public ITraceFilter
+class CTraceFilterEntitiesOnly
 {
 public:
-	virtual TraceType_t	GetTraceType() const
+	TraceType_t	GetTraceType() const
 	{
 		return TRACE_ENTITIES_ONLY;
 	}
@@ -73,27 +119,27 @@ public:
 //-----------------------------------------------------------------------------
 // Classes need not inherit from these
 //-----------------------------------------------------------------------------
-class CTraceFilterWorldOnly : public ITraceFilter
+class CTraceFilterWorldOnly
 {
 public:
 	bool ShouldHitEntity( IHandleEntity *pServerEntity, int contentsMask )
 	{
 		return false;
 	}
-	virtual TraceType_t	GetTraceType() const
+	TraceType_t	GetTraceType() const
 	{
 		return TRACE_WORLD_ONLY;
 	}
 };
 
-class CTraceFilterWorldAndPropsOnly : public ITraceFilter
+class CTraceFilterWorldAndPropsOnly
 {
 public:
 	bool ShouldHitEntity( IHandleEntity *pServerEntity, int contentsMask )
 	{
 		return false;
 	}
-	virtual TraceType_t	GetTraceType() const
+	TraceType_t	GetTraceType() const
 	{
 		return TRACE_EVERYTHING;
 	}
@@ -102,7 +148,7 @@ public:
 class CTraceFilterHitAll : public CTraceFilter
 {
 public:
-	virtual bool ShouldHitEntity( IHandleEntity *pServerEntity, int contentsMask )
+	bool ShouldHitEntity( IHandleEntity *pServerEntity, int contentsMask )
 	{ 
 		return true; 
 	}
@@ -113,16 +159,6 @@ enum DebugTraceCounterBehavior_t
 {
 	kTRACE_COUNTER_SET = 0,
 	kTRACE_COUNTER_INC,
-};
-
-//-----------------------------------------------------------------------------
-// Enumeration interface for EnumerateLinkEntities
-//-----------------------------------------------------------------------------
-class IEntityEnumerator
-{
-public:
-	// This gets called with each handle
-	virtual bool EnumEntity( IHandleEntity *pHandleEntity ) = 0; 
 };
 
 
@@ -182,13 +218,13 @@ protected:
 //-----------------------------------------------------------------------------
 // Interface the engine exposes to the game DLL
 //-----------------------------------------------------------------------------
-inline constexpr const char *INTERFACEVERSION_ENGINETRACE_SERVER = "EngineTraceServer004";
-inline constexpr const char *INTERFACEVERSION_ENGINETRACE_CLIENT = "EngineTraceClient004";
 class IEngineTrace
 {
 public:
 	enum class kind_t : unsigned char { server, client };
 	explicit IEngineTrace( kind_t kind ) : m_kind( kind ) {}
+	IEngineTrace( const IEngineTrace & ) = delete;
+	IEngineTrace &operator=( const IEngineTrace & ) = delete;
 
 	// Returns the contents mask + entity at a particular world-space position
 	int		GetPointContents( const Vector &vecAbsPosition, int contentsMask = MASK_ALL, IHandleEntity** ppEntity = nullptr );
@@ -210,25 +246,32 @@ public:
 	void	ClipRayToCollideable( const Ray_t &ray, unsigned int fMask, ICollideable *pCollide, trace_t *pTrace );
 
 	// A version that simply accepts a ray (can work as a traceline or tracehull)
-	void	TraceRay( const Ray_t &ray, unsigned int fMask, ITraceFilter *pTraceFilter, trace_t *pTrace );
+	void	TraceRay( const Ray_t &ray, unsigned int fMask, TraceFilterView pTraceFilter, trace_t *pTrace );
 
 	// A version that sets up the leaf and entity lists and allows you to pass those in for collision.
 	void	SetupLeafAndEntityListRay( const Ray_t &ray, ITraceListData *pTraceData );
 	void    SetupLeafAndEntityListBox( const Vector &vecBoxMin, const Vector &vecBoxMax, ITraceListData *pTraceData );
-	void	TraceRayAgainstLeafAndEntityList( const Ray_t &ray, ITraceListData *pTraceData, unsigned int fMask, ITraceFilter *pTraceFilter, trace_t *pTrace );
+	void	TraceRayAgainstLeafAndEntityList( const Ray_t &ray, ITraceListData *pTraceData, unsigned int fMask, TraceFilterView pTraceFilter, trace_t *pTrace );
 
 	// A version that sweeps a collideable through the world
 	// abs start + abs end represents the collision origins you want to sweep the collideable through
 	// vecAngles represents the collision angles of the collideable during the sweep
 	void	SweepCollideable( ICollideable *pCollide, const Vector &vecAbsStart, const Vector &vecAbsEnd, 
-		const QAngle &vecAngles, unsigned int fMask, ITraceFilter *pTraceFilter, trace_t *pTrace );
+		const QAngle &vecAngles, unsigned int fMask, TraceFilterView pTraceFilter, trace_t *pTrace );
 
 	// Enumerates over all entities along a ray
 	// If triggers == true, it enumerates all triggers along a ray
-	void	EnumerateEntities( const Ray_t &ray, bool triggers, IEntityEnumerator *pEnumerator );
+	// pEnumerator: any object with bool EnumEntity( IHandleEntity * )
+	template < class T > requires requires( T &t, IHandleEntity *e ) { { t.EnumEntity( e ) } -> std::convertible_to< bool >; }
+	void	EnumerateEntities( const Ray_t &ray, bool triggers, T *pEnumerator )
+	{ EnumerateEntities( ray, triggers, std::function_ref< bool( IHandleEntity * ) >( [pEnumerator]( IHandleEntity *e ) { return pEnumerator->EnumEntity( e ); } ) ); }
+	void	EnumerateEntities( const Ray_t &ray, bool triggers, std::function_ref< bool( IHandleEntity * ) > fn );
 
 	// Same thing, but enumerate entitys within a box
-	void	EnumerateEntities( const Vector &vecAbsMins, const Vector &vecAbsMaxs, IEntityEnumerator *pEnumerator );
+	template < class T > requires requires( T &t, IHandleEntity *e ) { { t.EnumEntity( e ) } -> std::convertible_to< bool >; }
+	void	EnumerateEntities( const Vector &vecAbsMins, const Vector &vecAbsMaxs, T *pEnumerator )
+	{ EnumerateEntities( vecAbsMins, vecAbsMaxs, std::function_ref< bool( IHandleEntity * ) >( [pEnumerator]( IHandleEntity *e ) { return pEnumerator->EnumEntity( e ); } ) ); }
+	void	EnumerateEntities( const Vector &vecAbsMins, const Vector &vecAbsMaxs, std::function_ref< bool( IHandleEntity * ) > fn );
 
 	// Convert a handle entity to a collideable.  Useful inside enumer
 	ICollideable *GetCollideable( IHandleEntity *pEntity );
@@ -282,6 +325,34 @@ public:
 	};
 
 	void FlushOcclusionQueries();
+
+	// Server / client specific parts, selected by m_kind
+	ICollideable *HandleEntityToCollideable( IHandleEntity *pHandleEntity );
+	ICollideable *GetWorldCollideable();
+	const char *GetDebugName( IHandleEntity *pHandleEntity );
+	void SetTraceEntity( ICollideable *pCollideable, trace_t *pTrace );
+	int SpatialPartitionMask() const;
+	int SpatialPartitionTriggerMask() const;
+
+	// Figure out point contents for entities at a particular position
+	int EntityContents( const Vector &vecAbsPosition );
+	bool ShouldPerformCustomRayTest( const Ray_t& ray, ICollideable *pCollideable ) const;
+	bool ClipRayToCustom( const Ray_t& ray, unsigned int fMask, ICollideable *pCollideable, trace_t* pTrace );
+	bool ClipRayToVPhysics( const Ray_t &ray, unsigned int fMask, ICollideable *pCollideable, studiohdr_t *pStudioHdr, trace_t *pTrace );
+	bool ClipRayToHitboxes( const Ray_t& ray, unsigned int fMask, ICollideable *pCollideable, trace_t* pTrace );
+	bool ClipRayToBSP( const Ray_t &ray, unsigned int fMask, ICollideable *pCollideable, trace_t *pTrace );
+	bool ClipRayToBBox( const Ray_t &ray, unsigned int fMask, ICollideable *pCollideable, trace_t *pTrace );
+	bool ClipRayToOBB( const Ray_t &ray, unsigned int fMask, ICollideable *pEntity, trace_t *pTrace );
+	bool ClipTraceToTrace( trace_t &clipTrace, trace_t *pFinalTrace );
+
+	enum { TRACE_STAT_COUNTER_TRACERAY = 0, TRACE_STAT_COUNTER_POINTCONTENTS, TRACE_STAT_COUNTER_ENUMERATE, NUM_TRACE_STAT_COUNTER };
+	int m_traceStatCounters[NUM_TRACE_STAT_COUNTER];
+	int m_nOcclusionTestsSuspended = 0;
+	// Note: occlusion key MUST be evenly distributed for this to work well. Fortunately, it's just player ids, they're distributed perfectly well
+	std::unordered_map< int, CAsyncOcclusionQuery* > m_OcclusionQueryMap; // std::hash<int> is the identity
+
+	friend void RayBench( const CCommand &args );
+	friend void RayBatchBench( const CCommand &args );
 
 protected:
 	kind_t m_kind;

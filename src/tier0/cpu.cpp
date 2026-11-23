@@ -1,12 +1,13 @@
 // SPDX-License-Identifier: LicenseRef-Valve-Source-1-SDK
 // Copyright (c) 1996-2005 Valve Corporation
 
+#include <cpuid.h>
+
 import ks.core.dbg;
 import ks.core.platform;
 import ks.core.types;
 import ks.core.wchartypes;
 import ks.platform;
-import ks.simd;
 
 // First include standard libraries
 import std;
@@ -33,45 +34,24 @@ struct CpuIdResult_t
 
 static bool cpuid( unsigned long function, CpuIdResult_t &out )
 {
-	unsigned long out_eax,out_ebx,out_ecx,out_edx;
-	asm("mov %%rbx, %%rsi\n\t"
-		"cpuid\n\t"
-		"xchg %%rsi, %%rbx"
-		: "=a" (out_eax),
-		  "=S" (out_ebx),
-		  "=c" (out_ecx),
-		  "=d" (out_edx)
-		: "a" (function)
-	);
-	out.eax = out_eax;
-	out.ebx = out_ebx;
-	out.ecx = out_ecx;
-	out.edx = out_edx;	
-
+	unsigned int a, b, c, d;
+	__cpuid( function, a, b, c, d );
+	out.eax = a;
+	out.ebx = b;
+	out.ecx = c;
+	out.edx = d;
 	return true;
 }
 
 
 static bool cpuidex( unsigned long function, unsigned long subfunction, CpuIdResult_t &out )
 {
-	unsigned long out_eax, out_ebx, out_ecx, out_edx;
-
-	asm( "mov %%rbx, %%rsi\n\t"
-		"cpuid\n\t"
-		"xchg %%rsi, %%rbx"
-		: "=a" ( out_eax ),
-		"=S" ( out_ebx ),
-		"=c" ( out_ecx ),
-		"=d" ( out_edx )
-		: "a" ( function ),
-		  "c" ( subfunction )
-		);
-
-	out.eax = out_eax;
-	out.ebx = out_ebx;
-	out.ecx = out_ecx;
-	out.edx = out_edx;
-
+	unsigned int a, b, c, d;
+	__cpuid_count( function, subfunction, a, b, c, d );
+	out.eax = a;
+	out.ebx = b;
+	out.ecx = c;
+	out.edx = d;
 	return true;
 }
 

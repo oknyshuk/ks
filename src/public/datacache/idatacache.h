@@ -4,12 +4,14 @@
 
 import std;
 import ks.core.basetypes;
+import ks.core.threadtools;
+import ks.core.tslist;
 import ks.core.types;
 import ks.core.vprof;
 import ks.math.ssequaternion;
 import ks.platform;
-import ks.simd;
 import ks.tier1.datamanager;
+import ks.tier1.fixed_pool;
 import ks.tier1.iappsystem;
 import ks.tier1.createinterface;
 import ks.tier1.interfaces;
@@ -166,6 +168,53 @@ enum DataCacheAddFlags_t
 
 
 
+class IDataCacheSection;
+class IDataCacheClient;
+
+//-----------------------------------------------------------------------------
+
+struct DataCacheItemData_t
+{
+	const void *		pItemData;
+	unsigned			size;
+	DataCacheClientID_t	clientId;
+	IDataCacheSection *	pSection;
+};
+
+//-------------------------------------
+
+inline constexpr auto DC_MAX_THREADS_FRAMELOCKED = 6;
+
+
+struct DataCacheItem_t : DataCacheItemData_t, public ks::pooled< DataCacheItem_t >
+{
+	DataCacheItem_t( const DataCacheItemData_t &data ) 
+	  : DataCacheItemData_t( data ),
+		hLRU( INVALID_MEMHANDLE )
+	{
+		std::memset( pNextFrameLocked, 0xff, sizeof(pNextFrameLocked) );
+	}
+
+	static DataCacheItem_t *CreateResource( const DataCacheItemData_t &data )	{ return new DataCacheItem_t(data); }
+	static unsigned int EstimatedSize( const DataCacheItemData_t &data )		{ return data.size; }
+	void DestroyResource();
+	DataCacheItem_t *GetData()													{ return this; }
+	unsigned int Size()															{ return size; }
+
+	memhandle_t		 hLRU;
+	DataCacheItem_t *pNextFrameLocked[DC_MAX_THREADS_FRAMELOCKED];
+
+	private:
+		static ks::fixed_pool_mt s_Allocator;
+		friend class ks::pooled< DataCacheItem_t >;
+};
+inline DataCacheItem_t *const DC_NO_NEXT_LOCKED = reinterpret_cast<DataCacheItem_t *>( static_cast<std::intptr_t>( -1 ) );
+
+
+//-------------------------------------
+
+typedef CDataManager<DataCacheItem_t, DataCacheItemData_t, DataCacheItem_t *, std::recursive_mutex> CDataCacheLRU;
+
 //-----------------------------------------------------------------------------
 // IDataCacheSection
 //
@@ -311,6 +360,75 @@ public:
 
 	// Batch oriented get/lock
 	void GetAndLockMultiple( void **ppData, int nCount, DataCacheHandle_t *pHandles );
+
+	IDataCacheSection( IDataCache *pSharedCache, IDataCacheClient *pClient, const char *pszName, bool bSupportFastFind = false );
+	~IDataCacheSection();
+	IDataCacheSection( const IDataCacheSection & ) = delete;
+	IDataCacheSection &operator=( const IDataCacheSection & ) = delete;
+
+	IDataCacheClient *GetClient()	{ return m_pClient; }
+	const DataCacheLimits_t &GetLimits();
+
+	inline unsigned GetNumBytes()			{ return m_status.nBytes; }
+	inline unsigned GetNumItems()			{ return m_status.nItems; }
+
+	inline unsigned GetNumBytesLocked()		{ return m_status.nBytesLocked; }
+	inline unsigned GetNumItemsLocked()		{ return m_status.nItemsLocked; }
+
+	inline unsigned GetNumBytesUnlocked()	{ return m_status.nBytes - m_status.nBytesLocked; }
+	inline unsigned GetNumItemsUnlocked()	{ return m_status.nItems - m_status.nItemsLocked; }
+
+	unsigned PurgeItems( unsigned nItems );
+
+	int			m_nFrameUnlockCounter;
+
+private:
+	friend void DataCacheItem_t::DestroyResource();
+
+	// A section is either an LRU only (DoFind scans it) or, with fast find, also tracks its items by
+	// client id so that clients can look them up efficiently (a true cache, not just an LRU).
+	void OnAdd( DataCacheClientID_t clientId, DataCacheHandle_t hCacheItem );
+	DataCacheHandle_t DoFind( DataCacheClientID_t clientId );
+	DataCacheHandle_t DoFindScan( DataCacheClientID_t clientId );
+	void OnRemove( DataCacheClientID_t clientId );
+
+	memhandle_t GetFirstUnlockedItem();
+	memhandle_t GetFirstLockedItem();
+	memhandle_t GetNextItem( memhandle_t );
+	DataCacheItem_t *AccessItem( memhandle_t hCurrent );
+	bool DiscardItem( memhandle_t hItem, DataCacheNotificationType_t type );
+	bool DiscardItemData( DataCacheItem_t *pItem, DataCacheNotificationType_t type );
+	void NoteAdd( int size );
+	void NoteRemove( int size );
+	void NoteLock( int size );
+	void NoteUnlock( int size );
+	void NoteSizeChanged( int oldSize, int newSize );
+
+	// for debugging only, under user cvar enabling, causes datacache stress flushing
+	void ForceFlushDebug( bool bFlush );
+
+	struct FrameLock_t
+	{
+		int				m_iLock;
+		DataCacheItem_t *m_pFirst;
+		int				m_iThread;
+	};
+	//typedef CThreadLocal<FrameLock_t *> CThreadFrameLock;
+
+	CDataCacheLRU &		m_LRU;
+	FrameLock_t *       m_FrameLocks[MAX_THREADS_SUPPORTED];
+	DataCacheStatus_t	m_status;
+	DataCacheLimits_t	m_limits;
+	IDataCacheClient *	m_pClient;
+	bool				m_bFastFind;
+	std::unordered_map<DataCacheClientID_t, DataCacheHandle_t> m_Handles;	// fast find sections only
+	unsigned			m_options;
+	IDataCache *		m_pSharedCache;
+	char				szName[DC_MAX_CLIENT_NAME + 1];
+	CTSSimpleList<FrameLock_t> m_FreeFrameLocks;
+
+protected:
+	std::recursive_mutex &	m_mutex;
 };
 
 
@@ -393,15 +511,12 @@ class IDataCache
 {
 public:
 	//--------------------------------------------------------
-	// App system protocol. Not an IAppSystem: CAppSystemGroup drives it by kind (see AppSystemRef).
+	// Lifetime: the startup code calls Connect, Init, Shutdown, Disconnect in a fixed order.
 	//--------------------------------------------------------
-	bool Connect( CreateInterfaceFn factory );
+	bool Connect();
 	void Disconnect();
-	void *QueryInterface( const char *pInterfaceName );
 	InitReturnVal_t Init();
 	void Shutdown();
-	const AppSystemInfo_t *GetDependencies() { return nullptr; }
-	void Reconnect( CreateInterfaceFn factory, const char *pInterfaceName ) { ReconnectInterface( factory, pInterfaceName ); }
 
 	//--------------------------------------------------------
 	// Purpose: Controls cache size.
@@ -454,7 +569,111 @@ public:
 
 	int GetSectionCount();
 	const char *GetSectionName( int iIndex );
+
+	IDataCache();
+	IDataCache( const IDataCache & ) = delete;
+	IDataCache &operator=( const IDataCache & ) = delete;
+
+	void EnsureCapacity( unsigned nBytes );
+
+	inline unsigned GetNumBytes()			{ return m_status.nBytes; }
+	inline unsigned GetNumItems()			{ return m_status.nItems; }
+
+	inline unsigned GetNumBytesLocked()		{ return m_status.nBytesLocked; }
+	inline unsigned GetNumItemsLocked()		{ return m_status.nItemsLocked; }
+
+	inline unsigned GetNumBytesUnlocked()	{ return m_status.nBytes - m_status.nBytesLocked; }
+	inline unsigned GetNumItemsUnlocked()	{ return m_status.nItems - m_status.nItemsLocked; }
+
+private:
+	//-----------------------------------------------------
+
+	friend class IDataCacheSection;
+
+	//-----------------------------------------------------
+
+	DataCacheItem_t *AccessItem( memhandle_t hCurrent );
+
+	bool IsInFlush()						{ return m_bInFlush; }
+	int FindSectionIndex( const char *pszSection );
+
+	// Utilities used by the data cache report
+	void OutputItemReport( memhandle_t hItem, void *pXboxData = nullptr );
+	static bool SortMemhandlesBySizeLessFunc( const memhandle_t& lhs, const memhandle_t& rhs );
+
+	//-----------------------------------------------------
+
+	CDataCacheLRU					m_LRU;
+	DataCacheStatus_t				m_status;
+	std::vector< IDataCacheSection * >	m_Sections;
+	bool							m_bInFlush;
+	std::recursive_mutex &				m_mutex;
 };
+
+inline DataCacheItem_t *IDataCache::AccessItem( memhandle_t hCurrent ) 
+{ 
+	return m_LRU.GetResource_NoLockNoLRUTouch( hCurrent ); 
+}
+
+//-----------------------------------------------------------------------------
+
+inline DataCacheItem_t *IDataCacheSection::AccessItem( memhandle_t hCurrent ) 
+{ 
+	return m_pSharedCache->AccessItem( hCurrent ); 
+}
+
+// Note: if status updates are moved out of a mutexed section, will need to change these to use interlocked instructions
+
+inline void IDataCacheSection::NoteSizeChanged( int oldSize, int newSize )
+{
+	int nBytes = ( newSize - oldSize );
+
+	m_status.nBytes += nBytes;
+	m_status.nBytesLocked += nBytes;
+	std::atomic_ref<unsigned>( m_pSharedCache->m_status.nBytes ).fetch_add( nBytes );
+	std::atomic_ref<unsigned>( m_pSharedCache->m_status.nBytesLocked ).fetch_add( nBytes );
+}
+
+inline void IDataCacheSection::NoteAdd( int size )
+{
+	m_status.nBytes += size;
+	m_status.nItems++;
+
+	std::atomic_ref<unsigned>( m_pSharedCache->m_status.nBytes ).fetch_add( size );
+	++std::atomic_ref<unsigned>( m_pSharedCache->m_status.nItems );
+}
+
+inline void IDataCacheSection::NoteRemove( int size )
+{
+	m_status.nBytes -= size;
+	m_status.nItems--;
+
+	std::atomic_ref<unsigned>( m_pSharedCache->m_status.nBytes ).fetch_add( -size );
+	--std::atomic_ref<unsigned>( m_pSharedCache->m_status.nItems );
+}
+
+inline void IDataCacheSection::NoteLock( int size )
+{
+	m_status.nBytesLocked += size;
+	m_status.nItemsLocked++;
+
+	std::atomic_ref<unsigned>( m_pSharedCache->m_status.nBytesLocked ).fetch_add( size );
+	++std::atomic_ref<unsigned>( m_pSharedCache->m_status.nItemsLocked );
+}
+
+inline void IDataCacheSection::NoteUnlock( int size )
+{
+	m_status.nBytesLocked -= size;
+	m_status.nItemsLocked--;
+
+	std::atomic_ref<unsigned>( m_pSharedCache->m_status.nBytesLocked ).fetch_add( -size );
+	--std::atomic_ref<unsigned>( m_pSharedCache->m_status.nItemsLocked );
+
+	// something has been unlocked, assume cached pointers are now invalid
+	m_nFrameUnlockCounter++;
+}
+
+//-----------------------------------------------------------------------------
 
 //-----------------------------------------------------------------------------
 // Helper class to support usage pattern similar to CDataManager
@@ -584,12 +803,12 @@ public:
 	}
 
 
-protected:
-
 	~CManagedDataCacheClient()
 	{
 		Shutdown();
 	}
+	CManagedDataCacheClient( const CManagedDataCacheClient& ) = delete;
+	CManagedDataCacheClient& operator=( const CManagedDataCacheClient& ) = delete;
 
 	IDataCacheSection *GetCacheSection()
 	{

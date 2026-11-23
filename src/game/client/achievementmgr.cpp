@@ -20,6 +20,8 @@ module;
 #include "bone_setup.h"
 #include "ai_activity.h"
 module ks.client;
+import :gamesystem_kinds;
+import :achievementmgr;
 
 import std;
 import ks.core.dbg;
@@ -29,7 +31,6 @@ import ks.core.types;
 import ks.core.vprof;
 import ks.game.cstrike15.cs_achievementdefs;
 import ks.platform;
-import ks.simd;
 import ks.tier1.convar;
 import ks.tier1.cvar;
 import ks.tier1.iconvar;
@@ -41,22 +42,39 @@ import ks.tier1.reflect_wirevar;
 import ks.tier1.registry;
 import ks.tier1.strtools;
 import ks.tier1.vector_ops;
-import :particlemgr;
-import :props;
-import :baseanimatedtextureproxy;
-import :iinput;
-import :baseentity;
-import :sharedvar;
-import :util;
-import :cstrike15.cs_player;
-import :cstrike15.cs_shareddefs;
+import :animating;
+import :brush;
+import :clientmode;
+import :combat_character;
+import :core_types;
+import :cstrike15.gamerules;
+import :cstrike15.hud;
+import :cstrike15.player;
+import :cstrike15.stats;
+import :cstrike15.weapons;
+import :effects;
+import :entity;
+import :entity_core;
+import :entity_handle;
+import :entity_list;
+import :env_lighting;
+import :flex;
+import :game_system;
+import :gamerules;
+import :hud_core;
+import :particles;
+import :player;
+import :reflect_fields;
+import :render;
+import :shared_defs;
+import :vscript_glue;
+import :weapon_info;
 import :precache;
 import ks.game.shareddefs;
 import :achievements_and_stats_interface;
 import :cstrike15.cs_player_shared;
 import ks.game.gamemovement;
 import ks.game.mapentities_shared;
-import :noopanimcontroller;
 import ks.tier1.map_ops;
 import ks.game.ai_activity;
 import ks.game.entity_cast;
@@ -107,6 +125,7 @@ static int AchievementOrderCompare( CBaseAchievement * const *ach1, CBaseAchieve
 //-----------------------------------------------------------------------------
 CAchievementMgr::CAchievementMgr() : CAutoGameSystemPerFrame( "CAchievementMgr" )
 {
+	m_kind = GameSystemKindIds::kind_of< CAchievementMgr >;
 	for ( int i = 0; i < MAX_SPLITSCREEN_PLAYERS; ++i )
 	{
 		m_flLastClassChangeTime[i] = 0;
@@ -143,14 +162,13 @@ void CAchievementMgr::ResetProfileInfo()
 //-----------------------------------------------------------------------------
 // Purpose: Initializer
 //-----------------------------------------------------------------------------
-bool CAchievementMgr::Init()
+bool CAchievementMgr::Init_Impl()
 {
 	// We can be created on either client (for multiplayer games) or server
 	// (for single player), so register ourselves with the engine so UI has a uniform place 
 	// to go get the pointer to us
 
 	// register ourselves
-	engine->SetAchievementMgr( GetInstanceInterface() );
 
 	// register for events
 	ListenForGameEvent( "player_death" );
@@ -176,18 +194,17 @@ bool CAchievementMgr::Init()
 // Purpose: Called at init time after all systems are init'd.  We have to
 //			do this in PostInit because the game directory is not available earlier.
 //-----------------------------------------------------------------------------
-void CAchievementMgr::PostInit()
+void CAchievementMgr::PostInit_Impl()
 {
 	// get current game dir
 	const char *pGameDir = COM_GetModDirectory();
 
-	CBaseAchievementHelper *pAchievementHelper = CBaseAchievementHelper::s_pFirst;
-	while ( pAchievementHelper )
+	for ( achievementCreateFunc pfnCreate : CBaseAchievementHelper::All() | std::views::reverse )
 	{
 		for ( int i = 0; i < MAX_SPLITSCREEN_PLAYERS; ++i )
 		{
 			// create and initialize all achievements and insert them in our maps
-			CBaseAchievement *pAchievement = pAchievementHelper->m_pfnCreate();
+			CBaseAchievement *pAchievement = pfnCreate();
 			pAchievement->m_pAchievementMgr = this;
 			pAchievement->Init();
 			pAchievement->CalcProgressMsgIncrement();
@@ -203,22 +220,20 @@ void CAchievementMgr::PostInit()
 				{
 					// We don't insert achievements with asset awards on the PC.
 					// IDs are unique; a duplicate would be dropped (and deleted) here
-					auto [it, bInserted] = m_mapAchievement[i].emplace( pAchievement->GetAchievementID(), std::unique_ptr< CBaseAchievement >( pAchievement ) );
+					auto [it, bInserted] = m_mapAchievement[i].emplace( pAchievement->GetAchievementID(), std::unique_ptr< CBaseAchievement, CBaseAchievement::Delete >( pAchievement ) );
 					contract_assert( bInserted );
 				}
 				else
 				{
-					delete pAchievement;
+					CBaseAchievement::Delete{}( pAchievement );
 				}
 			}
 			else
 			{
 				// achievement is not for this game, don't use it
-				delete pAchievement;
+				CBaseAchievement::Delete{}( pAchievement );
 			}
 		}
-
-		pAchievementHelper = pAchievementHelper->m_pNext;
 	}
 	for ( int i = 0; i < MAX_SPLITSCREEN_PLAYERS; ++i )
 	{
@@ -252,7 +267,7 @@ void CAchievementMgr::PostInit()
 //-----------------------------------------------------------------------------
 // Purpose: Shuts down the achievement manager.
 //-----------------------------------------------------------------------------
-void CAchievementMgr::Shutdown()
+void CAchievementMgr::Shutdown_Impl()
 {
 	SaveGlobalState();
 
@@ -317,7 +332,7 @@ void CAchievementMgr::SetAchievementThink( CBaseAchievement *pAchievement, float
 //-----------------------------------------------------------------------------
 // Purpose: called on level init
 //-----------------------------------------------------------------------------
-void CAchievementMgr::LevelInitPreEntity()
+void CAchievementMgr::LevelInitPreEntity_Impl()
 {
 	m_bCheatsEverOn = false;
 
@@ -395,7 +410,7 @@ void CAchievementMgr::LevelInitPreEntity()
 //-----------------------------------------------------------------------------
 // Purpose: called on level shutdown
 //-----------------------------------------------------------------------------
-void CAchievementMgr::LevelShutdownPreEntity()
+void CAchievementMgr::LevelShutdownPreEntity_Impl()
 {
 	for ( int i = 0; i < MAX_SPLITSCREEN_PLAYERS; ++i )
 	{
@@ -908,7 +923,8 @@ void CAchievementMgr::PrintAchievementStatus()
 
 		if ( pAchievement->IsAchieved() )
 		{
-			CCSBaseAchievement* pCSAchievement = dynamic_cast<CCSBaseAchievement*>(pAchievement);
+			CCSBaseAchievement* pCSAchievement = pAchievement->GetKind() >= CBaseAchievement::Kind::CSBase
+				? static_cast<CCSBaseAchievement*>(pAchievement) : nullptr;
 
 			// Assign the award date text
 			char dateBuffer[32] = "";
@@ -1154,10 +1170,10 @@ void CAchievementMgr::OnMapEvent( const char *pchEventName, int nUserSlot )
 // Input  : index - 
 // Output : IBaseAchievement*
 //-----------------------------------------------------------------------------
-IAchievement* CAchievementMgr::GetAchievementByIndex( int index, int nUserSlot )
+CBaseAchievement* CAchievementMgr::GetAchievementByIndex( int index, int nUserSlot )
 {
 	contract_assert( ks::is_valid_index( m_vecAchievement[nUserSlot], index ) );
-	return (IAchievement*)m_vecAchievement[nUserSlot][index];
+	return m_vecAchievement[nUserSlot][index];
 }
 
 //-----------------------------------------------------------------------------
@@ -1165,10 +1181,10 @@ IAchievement* CAchievementMgr::GetAchievementByIndex( int index, int nUserSlot )
 // Input  : orderIndex - 
 // Output : IBaseAchievement*
 //-----------------------------------------------------------------------------
-IAchievement* CAchievementMgr::GetAchievementByDisplayOrder( int orderIndex, int nUserSlot )
+CBaseAchievement* CAchievementMgr::GetAchievementByDisplayOrder( int orderIndex, int nUserSlot )
 {
 	contract_assert( ks::is_valid_index( m_vecAchievementInOrder[nUserSlot], orderIndex ) );
-	return (IAchievement*)m_vecAchievementInOrder[nUserSlot][orderIndex];
+	return m_vecAchievementInOrder[nUserSlot][orderIndex];
 }
 
 //-----------------------------------------------------------------------------
@@ -1176,10 +1192,10 @@ IAchievement* CAchievementMgr::GetAchievementByDisplayOrder( int orderIndex, int
 // Input  : orderIndex - 
 // Output : IBaseAchievement*
 //-----------------------------------------------------------------------------
-IAchievement* CAchievementMgr::GetAwardByDisplayOrder( int orderIndex, int nUserSlot )
+CBaseAchievement* CAchievementMgr::GetAwardByDisplayOrder( int orderIndex, int nUserSlot )
 {
 	contract_assert( ks::is_valid_index( m_vecAwardInOrder[nUserSlot], orderIndex ) );
-	return (IAchievement*)m_vecAwardInOrder[nUserSlot][orderIndex];
+	return m_vecAwardInOrder[nUserSlot][orderIndex];
 }
 
 //-----------------------------------------------------------------------------
@@ -1272,7 +1288,7 @@ bool MsgFunc_AchievementEvent( const ks::net::CCSUsrMsg_AchievementEvent &msg )
 //-----------------------------------------------------------------------------
 const char *GetModelName( CBaseEntity *pBaseEntity )
 {
-	CBaseAnimating *pBaseAnimating = dynamic_cast<CBaseAnimating *>( pBaseEntity );
+	CBaseAnimating *pBaseAnimating = entity_cast<CBaseAnimating>( pBaseEntity );
 	if ( pBaseAnimating )
 	{
 		CStudioHdr *pStudioHdr = pBaseAnimating->GetModelPtr();
@@ -1317,7 +1333,7 @@ void CAchievementMgr::ClearAchievementData( int nUserSlot )
 //-----------------------------------------------------------------------------
 // Purpose: Do per-frame handling
 //-----------------------------------------------------------------------------
-void CAchievementMgr::Update( float frametime )
+void CAchievementMgr::Update_Impl( float frametime )
 {
 	if ( !sv_cheats )
 	{
@@ -3114,7 +3130,7 @@ CAmmoDef::CAmmoDef(void)
 	std::memset( m_AmmoType, 0, sizeof( m_AmmoType ) );
 }
 
-CAmmoDef::~CAmmoDef( void )
+CAmmoDef::~CAmmoDef() noexcept
 {
 	for ( int i = 1; i < MAX_AMMO_TYPES; i++ )
 	{
@@ -3126,18 +3142,7 @@ class CBaseEntity;
 
 using namespace ::ks::reflect;
 
-class CAnimatedEntityTextureProxy : public CBaseAnimatedTextureProxy
-{
-public:
-	CAnimatedEntityTextureProxy() {}
-	virtual ~CAnimatedEntityTextureProxy() {}
 
-	virtual float GetAnimationStartTime( void* pBaseEntity );
-	virtual void AnimationWrapped( void* pC_BaseEntity );
-
-};
-
-EXPOSE_MATERIAL_PROXY( CAnimatedEntityTextureProxy, AnimatedEntityTexture );
 
 float CAnimatedEntityTextureProxy::GetAnimationStartTime( void* pArg )
 {
@@ -3170,22 +3175,7 @@ class CBaseEntity;
 
 using namespace ::ks::reflect;
 
-class CAnimatedOffsetTextureProxy : public CBaseAnimatedTextureProxy
-{
-public:
-	CAnimatedOffsetTextureProxy() : m_flFrameOffset( 0.0f ) {}
 
-	virtual ~CAnimatedOffsetTextureProxy() {}
-
-	virtual float GetAnimationStartTime( void* pBaseEntity );
-	virtual void OnBind( void *pBaseEntity );
-
-protected:
-
-	float	m_flFrameOffset;
-};
-
-EXPOSE_MATERIAL_PROXY( CAnimatedOffsetTextureProxy, AnimatedOffsetTexture );
 
 //-----------------------------------------------------------------------------
 // Purpose: 
@@ -3201,7 +3191,7 @@ float CAnimatedOffsetTextureProxy::GetAnimationStartTime( void* pArg )
 // Purpose: 
 // Input  : *pBaseEntity - 
 //-----------------------------------------------------------------------------
-void CAnimatedOffsetTextureProxy::OnBind( void *pBaseEntity )
+void CAnimatedOffsetTextureProxy::OnBind_Impl( void *pBaseEntity )
 {
 	CBaseEntity* pEntity = (CBaseEntity*)pBaseEntity;
 	
@@ -3211,18 +3201,10 @@ void CAnimatedOffsetTextureProxy::OnBind( void *pBaseEntity )
 	}
 
 	// Call into the base class
-	CBaseAnimatedTextureProxy::OnBind( pBaseEntity );
+	CBaseAnimatedTextureProxy::OnBind_Impl( pBaseEntity );
 }
 
-class CAnimatedTextureProxy : public CBaseAnimatedTextureProxy
-{
-public:
-	CAnimatedTextureProxy() {}
-	virtual ~CAnimatedTextureProxy() {}
-	virtual float GetAnimationStartTime( void* pBaseEntity );
-};
 
-EXPOSE_MATERIAL_PROXY( CAnimatedTextureProxy, AnimatedTexture );
 
 float CAnimatedTextureProxy::GetAnimationStartTime( void* pBaseEntity )
 {
@@ -3235,18 +3217,8 @@ using namespace ::ks::reflect;
 //			it's working on matches the desired texture to work on.
 //			This assumes that some other proxy will be switching out the textures.
 
-class CAnimateSpecificTexture : public CBaseAnimatedTextureProxy
-{
-private:
-	std::string m_OnlyAnimateOnTexture;
-public:
-	virtual float GetAnimationStartTime( void* pBaseEntity ) { return 0; }
-	virtual bool Init( IMaterial *pMaterial, KeyValues *pKeyValues );
-	virtual void OnBind( void *pC_BaseEntity );
-	virtual void Release( void ) { delete this; }
-};
 
-bool CAnimateSpecificTexture::Init( IMaterial *pMaterial, KeyValues *pKeyValues )
+bool CAnimateSpecificTexture::Init_Impl( IMaterial *pMaterial, KeyValues *pKeyValues )
 {
 	char const* pszAnimateOnTexture = pKeyValues->GetString( "onlyAnimateOnTexture" );
 	if( !pszAnimateOnTexture )
@@ -3254,19 +3226,18 @@ bool CAnimateSpecificTexture::Init( IMaterial *pMaterial, KeyValues *pKeyValues 
 
 	m_OnlyAnimateOnTexture.assign( ks::nz( pszAnimateOnTexture ) );
 
-	return CBaseAnimatedTextureProxy::Init( pMaterial, pKeyValues );
+	return CBaseAnimatedTextureProxy::Init_Impl( pMaterial, pKeyValues );
 }
 
-void CAnimateSpecificTexture::OnBind( void *pC_BaseEntity )
+void CAnimateSpecificTexture::OnBind_Impl( void *pC_BaseEntity )
 {
 	if( FStrEq( m_AnimatedTextureVar->GetTextureValue()->GetName(), m_OnlyAnimateOnTexture.c_str() ) )
 	{
-		CBaseAnimatedTextureProxy::OnBind( pC_BaseEntity );
+		CBaseAnimatedTextureProxy::OnBind_Impl( pC_BaseEntity );
 	}
 	//else do nothing
 }
 
-EXPOSE_MATERIAL_PROXY( CAnimateSpecificTexture, AnimateSpecificTexture );
 
 class CBaseEntity;
 struct animevent_t;
@@ -3418,7 +3389,7 @@ void SetActivityForSequence( CStudioHdr *pstudiohdr, int i )
 
 void IndexModelSequences( CStudioHdr *pstudiohdr )
 {
-	CVProfScope _( "IndexModelSequences", 2, IsServerDll() ? VPROF_BUDGETGROUP_SERVER_ANIM : VPROF_BUDGETGROUP_CLIENT_ANIMATION, false, BUDGETFLAG_ALL );
+	CVProfScope _( "IndexModelSequences", 2, VPROF_BUDGETGROUP_CLIENT_ANIMATION, false, BUDGETFLAG_ALL );
 	int i;
 
 	if (! pstudiohdr)
@@ -4492,3 +4463,4 @@ int GetHitboxSetCount( CStudioHdr *pstudiohdr )
 
 #undef iabs
 #undef REGISTER_ANIMTAG
+

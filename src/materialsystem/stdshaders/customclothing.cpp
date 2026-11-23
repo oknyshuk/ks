@@ -8,7 +8,6 @@ import ks.math.compressed_vector;
 import ks.math.mathlib;
 import ks.math.vector;
 import ks.platform;
-import ks.simd;
 import ks.tier1.interfaces;
 import ks.tier1.strtools;
 #include "BaseVSShader.h"
@@ -23,6 +22,7 @@ import std;
 #include "white_ps20.inc"
 
 #include "shaderlib/commandbuilder.h"
+#include "shader_classes.h"
 
 static const float kDefaultColor[3] = { 0.5f, 0.5f, 0.5f };
 
@@ -216,7 +216,7 @@ BEGIN_VS_SHADER( CustomClothing, "Help for CustomClothing" )
 		}
 	}
 
-	inline void DrawCustomClothing( IMaterialVar **params, IShaderShadow* pShaderShadow, IShaderDynamicAPI* pShaderAPI, int vertexCompression )
+	void CShader::DrawCustomClothing( IMaterialVar **params, IShaderShadow* pShaderShadow, IShaderDynamicAPI* pShaderAPI, int vertexCompression )
 	{
 		SHADOW_STATE
 		{
@@ -574,8 +574,7 @@ BEGIN_VS_SHADER( CustomClothing, "Help for CustomClothing" )
 		DrawCustomClothing( params, pShaderShadow, pShaderAPI, vertexCompression );
 	}
 
-	void ExecuteFastPath( int *dynVSIdx, int *dynPSIdx,  IMaterialVar** params, IShaderDynamicAPI * pShaderAPI, 
-		VertexCompressionType_t vertexCompression, CBasePerMaterialContextData **pContextDataPtr, BOOL bCSMEnabled )
+	void CShader::ExecuteFastPath_Impl( int *dynVSIdx, int *dynPSIdx, IMaterialVar** params, IShaderDynamicAPI * pShaderAPI, VertexCompressionType_t vertexCompression, CBasePerMaterialContextData **pContextDataPtr, BOOL bCSMEnabled )
 	{
 
 		//only intended for csm shadow depth pass
@@ -593,7 +592,7 @@ BEGIN_VS_SHADER( CustomClothing, "Help for CustomClothing" )
 		}
 	}
 
-	bool IsTranslucent( IMaterialVar **params ) const
+	bool CShader::IsTranslucent_Impl( IMaterialVar **params ) const
 	{
 		return false;
 	}

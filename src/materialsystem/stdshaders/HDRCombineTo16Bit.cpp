@@ -2,11 +2,11 @@
 // Copyright (c) 1996-2004 Valve Corporation
 
 import ks.platform;
-import ks.simd;
 #include "BaseVSShader.h"
 #include "HDRCombineTo16Bit_ps20.inc"
 #include "HDRCombineTo16Bit_ps20b.inc"
 #include "HDRCombineTo16Bit_vs20.inc"
+#include "shader_classes.h"
 import std;
 
 BEGIN_VS_SHADER_FLAGS( HDRCombineTo16Bit, "Help for HDRCombineTo16Bit", SHADER_NOT_EDITABLE )

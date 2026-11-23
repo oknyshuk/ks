@@ -8,7 +8,6 @@ import ks.core.memalloc;
 import ks.core.types;
 import ks.core.wchartypes;
 import ks.platform;
-import ks.simd;
 import ks.tier1.characterset;
 import ks.tier1.strtools;
 #include "quakedef.h"
@@ -17,6 +16,7 @@ import ks.tier1.strtools;
 #include "common.h"
 #include "mem_fgets.h"
 import std;
+import std.compat;
 constexpr auto MSGFILE_NAME = 0;
 constexpr auto MSGFILE_TEXT = 1;
 constexpr auto MAX_MESSAGES = 600; // I don't know if this table will balloon like every other feature in Half-Life

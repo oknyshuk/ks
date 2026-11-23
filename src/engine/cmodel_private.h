@@ -518,7 +518,7 @@ struct collideable_handleentity_t
 	ICollideable *pCollideable;
 };
 
-class CTraceListData : public IPartitionEnumerator, public ITraceListData
+class CTraceListData : public ITraceListData
 {
 public:
 
@@ -557,7 +557,7 @@ public:
 
 	Vector	m_mins;
 	Vector	m_maxs;
-	class CEngineTrace *m_pEngineTrace;
+	class IEngineTrace *m_pEngineTrace;
 	bool	m_bFoundNonSolidLeaf;
 };
 

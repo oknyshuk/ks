@@ -8,7 +8,6 @@ import std;
 import ks.core.color;
 import ks.core.logging;
 import ks.platform;
-import ks.simd;
 import ks.tier1.keyvalues;
 #include "sound.h"
 #include "soundservice.h"
@@ -22,6 +21,7 @@ import ks.tier1.keyvalues;
 
 #include "sos_op.h"
 #include "sos_op_delta.h"
+#include "sos_op_kinds.h"
 
 extern Color OpColor;
 extern Color ConnectColor;
@@ -38,7 +38,7 @@ SOS_REGISTER_OUTPUT_FLOAT( CSosOperatorDelta, m_flOutput, SO_SINGLE, "output" );
 
 SOS_END_OPERATOR_CONSTRUCTOR( CSosOperatorDelta, "math_delta"  )
 
-void CSosOperatorDelta::SetDefaults( void *pVoidMem ) const
+void CSosOperatorDelta::SetDefaults_Impl( void *pVoidMem ) const
 {
 	CSosOperatorDelta_t *pStructMem = (CSosOperatorDelta_t *)pVoidMem;
 
@@ -49,7 +49,7 @@ void CSosOperatorDelta::SetDefaults( void *pVoidMem ) const
 
 }
 
-void CSosOperatorDelta::Execute( void *pVoidMem, channel_t *pChannel, CScratchPad *pScratchPad, CSosOperatorStack *pStack, int nOpIndex ) const
+void CSosOperatorDelta::Execute_Impl( void *pVoidMem, channel_t *pChannel, CScratchPad *pScratchPad, CSosOperatorStack *pStack, int nOpIndex ) const
 {
 	CSosOperatorDelta_t *pStructMem = (CSosOperatorDelta_t *)pVoidMem;
 
@@ -59,18 +59,18 @@ void CSosOperatorDelta::Execute( void *pVoidMem, channel_t *pChannel, CScratchPa
 	pStructMem->m_flLastInput = pStructMem->m_flInput[0];
 
 }
-void CSosOperatorDelta::Print( void *pVoidMem, CSosOperatorStack *pStack, int nOpIndex, int nLevel ) const
+void CSosOperatorDelta::Print_Impl( void *pVoidMem, CSosOperatorStack *pStack, int nOpIndex, int nLevel ) const
 {
 	//	CSosOperatorDelta_t *pStructMem = (CSosOperatorDelta_t *)pVoidMem;
 	PrintBaseParams( pVoidMem, pStack, nOpIndex, nLevel );
 
 }
-void CSosOperatorDelta::OpHelp( ) const
+void CSosOperatorDelta::OpHelp_Impl( ) const
 {
 
 }
 
-void CSosOperatorDelta::ParseKV( CSosOperatorStack *pStack, void *pVoidMem, KeyValues *pOpKeys ) const
+void CSosOperatorDelta::ParseKV_Impl( CSosOperatorStack *pStack, void *pVoidMem, KeyValues *pOpKeys ) const
 {
 	CSosOperatorDelta_t *pStructMem = (CSosOperatorDelta_t *)pVoidMem;
 	KeyValues *pParams = pOpKeys->GetFirstSubKey();

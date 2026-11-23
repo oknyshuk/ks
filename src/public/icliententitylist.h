@@ -4,7 +4,6 @@
 
 import std;
 import ks.platform;
-import ks.simd;
 
 class IClientEntity;
 class ClientClass;
@@ -25,31 +24,31 @@ struct EntityCacheInfo_t
 //-----------------------------------------------------------------------------
 // Purpose: Exposes IClientEntity's to engine
 //-----------------------------------------------------------------------------
+// Stateless: the methods are defined by the client (classmap.cpp) and run on its CClientEntityList.
 class IClientEntityList
 {
 public:
 	// Get IClientNetworkable interface for specified entity
-	virtual IClientNetworkable*	GetClientNetworkable( int entnum ) = 0;
-	virtual IClientNetworkable*	GetClientNetworkableFromHandle( CBaseHandle hEnt ) = 0;
-	virtual IClientUnknown*		GetClientUnknownFromHandle( CBaseHandle hEnt ) = 0;
+	[[gnu::weak]] IClientNetworkable*	GetClientNetworkable( int entnum );
+	[[gnu::weak]] IClientNetworkable*	GetClientNetworkableFromHandle( CBaseHandle hEnt );
+	[[gnu::weak]] IClientUnknown*		GetClientUnknownFromHandle( CBaseHandle hEnt );
 
 	// NOTE: This function is only a convenience wrapper.
 	// It returns GetClientNetworkable( entnum )->GetIClientEntity().
-	virtual IClientEntity*		GetClientEntity( int entnum ) = 0;
-	virtual IClientEntity*		GetClientEntityFromHandle( CBaseHandle hEnt ) = 0;
+	[[gnu::weak]] IClientEntity*		GetClientEntity( int entnum );
+	[[gnu::weak]] IClientEntity*		GetClientEntityFromHandle( CBaseHandle hEnt );
 
 	// Returns number of entities currently in use
-	virtual int					NumberOfEntities( bool bIncludeNonNetworkable ) = 0;
+	[[gnu::weak]] int					NumberOfEntities( bool bIncludeNonNetworkable );
 
 	// Returns highest index actually used
-	virtual int					GetHighestEntityIndex( void ) = 0;
+	[[gnu::weak]] int					GetHighestEntityIndex( void );
 
 	// Sizes entity list to specified size
-	virtual void				SetMaxEntities( int maxents ) = 0;
-	virtual int					GetMaxEntities( ) = 0;
-	virtual EntityCacheInfo_t	*GetClientNetworkableArray() = 0;
+	[[gnu::weak]] void				SetMaxEntities( int maxents );
+	[[gnu::weak]] int					GetMaxEntities( );
+	[[gnu::weak]] EntityCacheInfo_t	*GetClientNetworkableArray();
 };
 
 extern IClientEntityList *entitylist;
 
-inline constexpr const char *VCLIENTENTITYLIST_INTERFACE_VERSION = "VClientEntityList003";

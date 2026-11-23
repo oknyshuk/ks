@@ -8,7 +8,6 @@ import ks.core.color;
 import ks.core.dbg;
 import ks.core.logging;
 import ks.platform;
-import ks.simd;
 import ks.tier1.interfaces;
 import ks.tier1.keyvalues;
 import ks.tier1.strtools;
@@ -26,6 +25,7 @@ import ks.tier1.strtools;
 #include "snd_dma.h"
 #include "sos_op.h"
 #include "sos_op_entry_time.h"
+#include "sos_op_kinds.h"
 
 extern Color OpColor;
 extern Color ConnectColor;
@@ -43,7 +43,7 @@ SOS_REGISTER_OUTPUT_FLOAT( CSosOperatorEntryTime, m_flOutputStopElapsed, SO_SING
 SOS_REGISTER_OUTPUT_FLOAT( CSosOperatorEntryTime, m_flOutputSoundDuration, SO_SINGLE, "output_sound_duration" );
 SOS_END_OPERATOR_CONSTRUCTOR( CSosOperatorEntryTime, "get_entry_time"  )
 
-void CSosOperatorEntryTime::SetDefaults( void *pVoidMem ) const
+void CSosOperatorEntryTime::SetDefaults_Impl( void *pVoidMem ) const
 {
 	CSosOperatorEntryTime_t *pStructMem = (CSosOperatorEntryTime_t *)pVoidMem;
 	SOS_INIT_OUTPUT_VAR( m_flOutputSoundDuration, SO_SINGLE, 0.0 )
@@ -55,7 +55,7 @@ void CSosOperatorEntryTime::SetDefaults( void *pVoidMem ) const
 
 }
 
-void CSosOperatorEntryTime::Execute( void *pVoidMem, channel_t *pChannel, CScratchPad *pScratchPad, CSosOperatorStack *pStack, int nOpIndex ) const
+void CSosOperatorEntryTime::Execute_Impl( void *pVoidMem, channel_t *pChannel, CScratchPad *pScratchPad, CSosOperatorStack *pStack, int nOpIndex ) const
 {
 	CSosOperatorEntryTime_t *pStructMem = (CSosOperatorEntryTime_t *)pVoidMem;
 
@@ -91,18 +91,18 @@ void CSosOperatorEntryTime::Execute( void *pVoidMem, channel_t *pChannel, CScrat
 	pStructMem->m_flOutputStopElapsed[0] = pStack->GetElapsedStopTime( );
 
 }
-void CSosOperatorEntryTime::Print( void *pVoidMem, CSosOperatorStack *pStack, int nOpIndex, int nLevel ) const
+void CSosOperatorEntryTime::Print_Impl( void *pVoidMem, CSosOperatorStack *pStack, int nOpIndex, int nLevel ) const
 {
 	//	CSosOperatorEntryTime_t *pStructMem = (CSosOperatorEntryTime_t *)pVoidMem;
 	PrintBaseParams( pVoidMem, pStack, nOpIndex, nLevel );
 
 }
-void CSosOperatorEntryTime::OpHelp( ) const
+void CSosOperatorEntryTime::OpHelp_Impl( ) const
 {
 
 }
 
-void CSosOperatorEntryTime::ParseKV( CSosOperatorStack *pStack, void *pVoidMem, KeyValues *pOpKeys ) const
+void CSosOperatorEntryTime::ParseKV_Impl( CSosOperatorStack *pStack, void *pVoidMem, KeyValues *pOpKeys ) const
 {
 	CSosOperatorEntryTime_t *pStructMem = (CSosOperatorEntryTime_t *)pVoidMem;
 	KeyValues *pParams = pOpKeys->GetFirstSubKey();

@@ -19,7 +19,6 @@ import ks.core.types;
 import ks.core.vprof;
 import ks.core.wchartypes;
 import ks.platform;
-import ks.simd;
 import ks.tier1.byte_reader;
 import ks.tier1.byte_writer;
 import ks.tier1.filename_table;
@@ -37,18 +36,11 @@ import ks.tier1.uniqueid;
 //			Mixers are never re-used, so they can track instance data like
 //			sample position, fractional sample, stream cache, faders, etc.
 //-----------------------------------------------------------------------------
-enum class AudioMixerKind : unsigned char
-{
-	WavePCM,		// 8/16 bit mono/stereo PCM (snd_wave_mixer.cpp)
-	WaveADPCM,		// snd_wave_mixer_adpcm.cpp
-	Sentence,		// snd_sentence_mixer.cpp
-};
-
 class CAudioMixer
 {
 public:
-	// The mixers are a closed set (AudioMixerKind): every call below switches on the kind of the
-	// mixer and calls the member of the same name of its class (snd_wave_mixer.cpp).
+	// The mixers are a closed set (AudioMixerKinds, snd_audio_mixer_kinds.h): every call below
+	// dispatches on the kind to the M_Impl of the mixer's class (snd_wave_mixer.cpp).
 
 	// Destroys a mixer of any kind
 	static void Delete( CAudioMixer *pMixer );
@@ -96,11 +88,28 @@ public:
 	int GetPositionForSave();
 	void SetPositionFromSaved( int savedPosition );
 
+	// the implementations; every mixer class defines them
+	int MixDataToDevice_Impl( channel_t *pChannel, int sampleCount, int outputRate, int outputOffset ) = delete;
+	int SkipSamples_Impl( channel_t *pChannel, int sampleCount, int outputRate, int outputOffset ) = delete;
+	bool ShouldContinueMixing_Impl( void ) = delete;
+	CAudioSource * GetSource_Impl( void ) = delete;
+	int GetSamplePosition_Impl( void ) = delete;
+	float ModifyPitch_Impl( float pitch ) = delete;
+	float GetVolumeScale_Impl( void ) = delete;
+	bool IsSetSampleStartSupported_Impl(  ) const = delete;
+	void SetSampleStart_Impl( int newPosition ) = delete;
+	void SetSampleEnd_Impl( int newEndPosition ) = delete;
+	void SetStartupDelaySamples_Impl( int delaySamples ) = delete;
+	int GetMixSampleSize_Impl(  ) = delete;
+	bool IsReadyToMix_Impl(  ) = delete;
+	int GetPositionForSave_Impl(  ) = delete;
+	void SetPositionFromSaved_Impl( int savedPosition ) = delete;
+
 protected:
-	explicit CAudioMixer( AudioMixerKind kind ) : m_Kind( kind ) {}
+	explicit CAudioMixer( std::uint16_t kind ) : m_Kind( kind ) {}
 	~CAudioMixer( void ) {}
 
-	AudioMixerKind m_Kind;
+	std::uint16_t m_Kind;
 };
 
 inline int CalcSampleSize( int bitsPerSample, int channels ) 
@@ -112,22 +121,22 @@ inline int CalcSampleSize( int bitsPerSample, int channels )
 
 class CSentence;
 class CSfxTable;
-class CAudioSourceCachedInfo : public IBaseCacheInfo
+class CAudioSourceCachedInfo
 {
 public:
 	CAudioSourceCachedInfo();
 	CAudioSourceCachedInfo( const CAudioSourceCachedInfo& src );
 
-	virtual ~CAudioSourceCachedInfo();
+	~CAudioSourceCachedInfo();
 
 	CAudioSourceCachedInfo& operator =( const CAudioSourceCachedInfo& src );
 
 	void	Clear();
 	void	RemoveData();
 
-	virtual void Save( ks::byte_writer& buf );
-	virtual void Restore( ks::byte_reader& buf );
-	virtual void Rebuild( char const *filename );
+	void Save( ks::byte_writer& buf );
+	void Restore( ks::byte_reader& buf );
+	void Rebuild( char const *filename );
 
 	// A hack, but will work okay
 	static int s_CurrentType;
@@ -633,13 +642,6 @@ struct CAudioSourceCachedInfoHandle_t
 // Purpose: A source is an abstraction for a stream, cached file, or procedural
 //			source of audio.
 //-----------------------------------------------------------------------------
-enum class AudioSourceKind : unsigned char
-{
-	MemWave,		// a wave file in memory (snd_wave_source.cpp)
-	StreamWave,		// a streamed wave file (snd_wave_source.cpp)
-	Voice,			// a voice channel (voice_sound_engine_interface.cpp)
-};
-
 class CAudioSource
 {
 public:
@@ -647,7 +649,7 @@ public:
 	{
 		AUDIO_SOURCE_UNK = 0,
 		AUDIO_SOURCE_WAV,
-		AUDIO_SOURCE_MP3,
+		AUDIO_SOURCE_RETIRED_MP3, // kept so the values after it still match existing sound caches
 		AUDIO_SOURCE_VOICE,
 
 		AUDIO_SOURCE_MAXTYPE,
@@ -661,8 +663,8 @@ public:
 		AUDIO_ERROR_LOADING,
 	};
 
-	// The sources are a closed set (AudioSourceKind): every call below switches on the kind of the
-	// source and calls the member of the same name of its class (snd_wave_source.cpp).
+	// The sources are a closed set (AudioSourceKinds, snd_wave_source.h): every call below
+	// dispatches on the kind to the M_Impl of the source's class (snd_wave_source.cpp).
 
 	// Destroys a source of any kind
 	static void Delete( CAudioSource *pSource );
@@ -746,11 +748,50 @@ public:
 	void				UpdateSamples( char *pData, int sampleCount );
 	int					GetLoopingInfo( int *pLoopBlock, int *pNumLeadingSamples, int *pNumTrailingSamples );
 
+	// the implementations; every source class defines them (the last three only the streamed one)
+	CAudioMixer * CreateMixer_Impl( int initialStreamPosition, int skipInitialSamples, bool bUpdateDelayForChoreo, SoundError &soundError ) = delete;
+	int GetType_Impl( void ) = delete;
+	void GetCacheData_Impl( CAudioSourceCachedInfo *info ) = delete;
+	int GetOutputData_Impl( void **pData, int64 samplePosition, int sampleCount, char copyBuf[AUDIOSOURCE_COPYBUF_SIZE] ) = delete;
+	int SampleRate_Impl( void ) = delete;
+	bool IsVoiceSource_Impl(  ) = delete;
+	bool IsPlayerVoice_Impl(  ) = delete;
+	int SampleSize_Impl( void ) = delete;
+	int SampleCount_Impl( void ) = delete;
+	int Format_Impl( void ) = delete;
+	int DataSize_Impl( void ) = delete;
+	bool IsLooped_Impl( void ) = delete;
+	bool IsStereoWav_Impl( void ) = delete;
+	bool IsStreaming_Impl( void ) = delete;
+	int GetCacheStatus_Impl( void ) = delete;
+	void CacheLoad_Impl( void ) = delete;
+	void CacheUnload_Impl( void ) = delete;
+	CSentence * GetSentence_Impl( void ) = delete;
+	int GetQuality_Impl( void ) = delete;
+	int ZeroCrossingBefore_Impl( int sample ) = delete;
+	int ZeroCrossingAfter_Impl( int sample ) = delete;
+	void ReferenceAdd_Impl( CAudioMixer *pMixer ) = delete;
+	void ReferenceRemove_Impl( CAudioMixer *pMixer ) = delete;
+	bool CanDelete_Impl( void ) = delete;
+	void Prefetch_Impl(  ) = delete;
+	bool IsAsyncLoad_Impl(  ) = delete;
+	void CheckAudioSourceCache_Impl(  ) = delete;
+	char const * GetFileName_Impl( char *pBuf, std::size_t bufLen ) = delete;
+	void SetPlayOnce_Impl( bool isPlayOnce ) = delete;
+	bool IsPlayOnce_Impl(  ) = delete;
+	void SetSentenceWord_Impl( bool bIsWord ) = delete;
+	bool IsSentenceWord_Impl(  ) = delete;
+	int SampleToStreamPosition_Impl( int samplePosition ) = delete;
+	int StreamToSamplePosition_Impl( int streamPosition ) = delete;
+	int64 UpdateLoopingSamplePosition_Impl( int64 samplePosition ) = delete;
+	void UpdateSamples_Impl( char *pData, int sampleCount ) = delete;
+	int GetLoopingInfo_Impl( int *pLoopBlock, int *pNumLeadingSamples, int *pNumTrailingSamples ) = delete;
+
 protected:
-	explicit CAudioSource( AudioSourceKind kind ) : m_Kind( kind ) {}
+	explicit CAudioSource( std::uint16_t kind ) : m_Kind( kind ) {}
 	~CAudioSource( void ) {}
 
-	AudioSourceKind m_Kind;
+	std::uint16_t m_Kind;
 };
 
 // Fast method for determining duration of .wav/.mp3, exposed to server as well

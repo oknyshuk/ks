@@ -3,16 +3,18 @@
 
 #pragma once
 
+// The translation unit that uses DECLARE_HUDELEMENT imports :hud_kinds.
+
 #define DECLARE_HUDELEMENT( className )											\
 	static CHudElement *Create_##className( void )							\
 		{																		\
-			return new className( #className );									\
+			className *p = new className( #className ); p->m_HudKind = HudKinds::kind_of< className >; return p;									\
 		};																		\
 	static CHudElementHelper g_##className##_Helper( Create_##className, 50 );
 #define DECLARE_HUDELEMENT_DEPTH( className, depth )							\
 	static CHudElement *Create_##className( void )							\
 		{																		\
-			return new className( #className );									\
+			className *p = new className( #className ); p->m_HudKind = HudKinds::kind_of< className >; return p;									\
 		};																		\
 	static CHudElementHelper g_##className##_Helper( Create_##className, depth );
 #define GET_HUDELEMENT( className )												\

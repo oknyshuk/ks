@@ -30,6 +30,7 @@
 #include <eiface.h>
 #include <client_class.h>
 import std;
+import std.compat;
 import ks.core.basetypes;
 import ks.core.cmdline;
 import ks.core.color;
@@ -41,7 +42,6 @@ import ks.core.types;
 import ks.core.vprof;
 import ks.core.wchartypes;
 import ks.platform;
-import ks.simd;
 import ks.tier1.bitbuf;
 import ks.tier1.byte_reader;
 import ks.tier1.checksum_crc;
@@ -205,7 +205,7 @@ ConVar			sv_mmqueue_reservation( "sv_mmqueue_reservation", "", FCVAR_DEVELOPMENT
 ConVar			sv_mmqueue_reservation_timeout( "sv_mmqueue_reservation_timeout", "21", FCVAR_DEVELOPMENTONLY, "Time in seconds before mmqueue reservation expires.", true, 5.0f, true, 180.0f );
 ConVar			sv_mmqueue_reservation_extended_timeout( "sv_mmqueue_reservation_extended_timeout", "21", FCVAR_DEVELOPMENTONLY, "Extended time in seconds before mmqueue reservation expires.", true, 5.0f, true, 180.0f );
 
-extern CNetworkStringTableContainer *networkStringTableContainerServer;
+extern INetworkStringTableContainer *networkStringTableContainerServer;
 extern ConVar sv_stressbots;
 
 int g_CurGameServerID = 1;
@@ -276,10 +276,16 @@ CBaseServer::CBaseServer( server_kind_t kind )
 
 	m_GameDataVersion = 0;
 	m_nMatchId = 0;
+
+	if ( kind == server_kind_t::game )
+		game_Construct();
 }
 
 CBaseServer::~CBaseServer()
 {
+	if ( m_server_kind == server_kind_t::game )
+		game_Destruct();
+
 	ClearBaselineHandles();
 }
 
@@ -421,10 +427,9 @@ Initializes a CSVClient for a new net connection.  This will only be called
 once for a player each game, not once for each level change.
 ================
 */
-IClient *CBaseServer::ConnectClientBase ( const ns_address &adr, int protocol, int challenge, int authProtocol, 
+CBaseClient *CBaseServer::ConnectClientBase ( const ns_address &adr, int protocol, int challenge, int authProtocol, 
 							    const char *name, const char *password, const char *hashedCDkey, int cdKeyLen,
-								const SplitPlayerConnects_t &splitScreenClients, bool isClientLowViolence, CrossPlayPlatform_t clientPlatform,
-								const byte *pbEncryptionKey, int nEncryptionKeyIndex )
+								const SplitPlayerConnects_t &splitScreenClients, bool isClientLowViolence, CrossPlayPlatform_t clientPlatform )
 {
 
 	ns_address_render sAdr( adr );
@@ -634,8 +639,7 @@ IClient *CBaseServer::ConnectClientBase ( const ns_address &adr, int protocol, i
 	pchClientConnectionName = serverGameClients->ClientNameHandler( client->m_PlayerUID.ConvertToUint64(), pchClientConnectionName );
 
 	// create network channel
-	// Encryption keys for the client must have been received previously
-	INetChannel * netchan = NET_CreateNetChannel( m_Socket, &adr, pchClientConnectionName, client, pbEncryptionKey, false );
+	INetChannel * netchan = NET_CreateNetChannel( m_Socket, &adr, pchClientConnectionName, client, challenge, false );
 
 	if ( !netchan )
 	{
@@ -643,9 +647,6 @@ IClient *CBaseServer::ConnectClientBase ( const ns_address &adr, int protocol, i
 		return nullptr;
 	}
 
-	// setup netchannl settings
-	netchan->SetChallengeNr( challenge );
-	
 	COM_TimestampedLog( "CBaseServer::ConnectClient:  client->Connect" );
 
 	// make sure client is reset and clear
@@ -668,7 +669,7 @@ IClient *CBaseServer::ConnectClientBase ( const ns_address &adr, int protocol, i
 	client->m_pLastSnapshot = nullptr;
 	
 	// Tell client connection worked, now use netchannels
-	NET_OutOfBandPrintf ( m_Socket, adr, "%c.%08X.0000.0000.0000.0000.", S2C_CONNECTION, nEncryptionKeyIndex );
+	NET_OutOfBandPrintf ( m_Socket, adr, "%c", S2C_CONNECTION );
 
 	// Set up client structure.
 	if ( authProtocol == PROTOCOL_HASHEDCDKEY )
@@ -744,7 +745,6 @@ bool CBaseServer::ValidChallenge( const ns_address & adr, int challengeNr )
 
 bool CBaseServer::ProcessConnectionlessPacket(netpacket_t * packet)
 {
-	ks::ScratchArena<> scratch;
 	// NOTE: msg is copy-constructed from packet->message, so reading
 	// from "msg" will not advance read-pointer in "packet->message"!!!
 	// ... and vice-versa, hence passing "packet" to a nested function
@@ -888,98 +888,9 @@ bool CBaseServer::ProcessConnectionlessPacket(netpacket_t * packet)
 									}
 								}
 
-								//
-								// Get client certificate
-								//
-								const byte *pbNetEncryptPrivateKey = nullptr;
-								int cbNetEncryptPrivateKey = 0;
-								bool bNetEncryptPrivateKey = NET_CryptGetNetworkCertificate( k_ENetworkCertificate_PrivateKey, &pbNetEncryptPrivateKey, &cbNetEncryptPrivateKey );
-								
-								// Read whether the client would like to use encryption key?
-								byte *pbClientPlainKey = nullptr;
-								int nEncryptionKeyIndex = msg.ReadLong();
-
-								// Peek into client-supplied speculative accountid
-								static bool s_bExternalCryptKeys = ( CommandLine()->CheckParm( "-externalnetworkcryptkey" ) != nullptr );
-								AccountID_t unAccountIDfor3rdParties = 0;
-								if ( s_bExternalCryptKeys && std::ssize( splitScreenPlayers ) )
-								{
-									const ks::net::CMsg_CVars& convars = splitScreenPlayers[ 0 ]->convars;
-									for ( int i = 0; i < convars.cvars.size(); ++i )
-									{
-										const char *cvname = NetMsgGetCVarUsingDictionary( convars.cvars[ i ] );
-										const char *value = convars.cvars[ i ].value->c_str();
-
-										if ( stricmp( cvname, "accountid" ) )
-											continue;
-
-										if ( unAccountIDfor3rdParties )
-										{
-											unAccountIDfor3rdParties = 0;
-											break;
-										}
-
-										unAccountIDfor3rdParties = V_atoi( value );
-									}
-								}
-
-								// Community-servers feature to manage encryption keys in their secure clients
-								if ( s_bExternalCryptKeys )
-								{
-									bool bClientWantsToUseCryptKey = ( nEncryptionKeyIndex != 0 );
-									bNetEncryptPrivateKey = g_pServerPluginHandler->BNetworkCryptKeyCheckRequired( packet->from.GetIP(), packet->from.GetPort(),
-										unAccountIDfor3rdParties, bClientWantsToUseCryptKey );
-								}
-
-								if ( nEncryptionKeyIndex )
-								{
-									int numEncryptedBytes = msg.ReadLong();
-									if ( ( numEncryptedBytes > 0 ) && ( numEncryptedBytes <= 256 ) )
-									{
-										byte *pbEncryptedKey = ( byte * ) scratch.AllocBytes( numEncryptedBytes );
-										msg.ReadBytes( pbEncryptedKey, numEncryptedBytes );
-
-										// Community-servers feature to manage encryption keys in their secure clients
-										if ( s_bExternalCryptKeys )
-										{
-											// Client can send whatever gibberish they want, plugins manage the encryption keys
-											byte chPlainKey[ 1024 ] = {};
-											if ( g_pServerPluginHandler->BNetworkCryptKeyValidate( packet->from.GetIP(), packet->from.GetPort(), unAccountIDfor3rdParties,
-												nEncryptionKeyIndex, numEncryptedBytes, pbEncryptedKey, chPlainKey ) )
-											{
-												pbClientPlainKey = ( byte * ) scratch.AllocBytes( NET_CRYPT_KEY_LENGTH );
-												V_memcpy( pbClientPlainKey, chPlainKey, NET_CRYPT_KEY_LENGTH );
-											}
-										}
-										else
-										{
-											//
-											// Server will send the certificate and its signature down to the client
-											//
-											byte chPlainKey[ 1024 ] = {};
-											if ( bNetEncryptPrivateKey && NET_CryptVerifyClientSessionKey( serverGameDLL->IsValveDS(),
-												pbNetEncryptPrivateKey, cbNetEncryptPrivateKey,
-												pbEncryptedKey, numEncryptedBytes,
-												chPlainKey, std::size( chPlainKey ) ) )
-											{
-												pbClientPlainKey = ( byte * ) scratch.AllocBytes( NET_CRYPT_KEY_LENGTH );
-												V_memcpy( pbClientPlainKey, chPlainKey, NET_CRYPT_KEY_LENGTH );
-											}
-										}
-									}
-								}
-
-								if ( ( this == &sv ) && bNetEncryptPrivateKey && !pbClientPlainKey )
-								{
-									DevMsg( "Rejecting connection request from %s, no certificate.\n", ns_address_render( packet->from ).String() );
-									RejectConnection( packet->from, "Invalid certificate\n" );
-									break;
-								}
-
 								msg.ReadString( cdkey, sizeof(cdkey) );
 								ConnectClient( packet->from, protocol, 
-									challengeNr, authProtocol, name, password, cdkey, std::strlen(cdkey), splitScreenPlayers, isClientLowViolence, clientPlatform,
-									pbClientPlainKey, nEncryptionKeyIndex );
+									challengeNr, authProtocol, name, password, cdkey, std::strlen(cdkey), splitScreenPlayers, isClientLowViolence, clientPlatform );
 							}
 							break;
 		
@@ -1329,25 +1240,6 @@ void CBaseServer::ReplyChallenge( const ns_address &adr, bf_read &inmsg )
 		msg.WriteByte( 0 );
 
 		msg.WriteByte( serverGameDLL->IsValveDS() ? 1 : 0 );
-		
-		//
-		// Server will send the certificate and its signature down to the client
-		//
-		const byte *pbNetEncryptPublic = nullptr;
-		int cbNetEncryptPublic = 0;
-		const byte *pbNetEncryptSignature = nullptr;
-		int cbNetEncryptSignature = 0;
-		bool bServerRequiresEncryptedChannels = ( ( this == &sv ) &&
-			NET_CryptGetNetworkCertificate( k_ENetworkCertificate_PublicKey, &pbNetEncryptPublic, &cbNetEncryptPublic ) &&
-			NET_CryptGetNetworkCertificate( k_ENetworkCertificate_Signature, &pbNetEncryptSignature, &cbNetEncryptSignature ) );
-		msg.WriteByte( bServerRequiresEncryptedChannels ? 1 : 0 );
-		if ( bServerRequiresEncryptedChannels )
-		{
-			msg.WriteLong( cbNetEncryptPublic );
-			msg.WriteBytes( pbNetEncryptPublic, cbNetEncryptPublic );
-			msg.WriteLong( cbNetEncryptSignature );
-			msg.WriteBytes( pbNetEncryptSignature, cbNetEncryptSignature );
-		}
 	}
 	else
 	{
@@ -1907,7 +1799,7 @@ void CBaseServer::CheckTimeouts (void)
 	
 	for ( i = 0 ; i < std::ssize( m_Clients ) ; ++i )
 	{
-		IClient	*cl = m_Clients[ i ];
+		CBaseClient	*cl = m_Clients[ i ];
 		
 		if ( cl->IsFakeClient() || !cl->IsConnected() )
 			continue;
@@ -1924,8 +1816,8 @@ void CBaseServer::CheckTimeouts (void)
 			{
 				if ( static_cast< CBaseClient * >( cl )->m_client_kind == CBaseClient::client_kind_t::game )
 				{
-					CGameClient *pGameClient = static_cast< CGameClient * >( cl );
-					serverGameDLL->OnEngineClientNetworkEvent( pGameClient->edict, pGameClient->m_PlayerUID.ConvertToUint64(), INetChannelInfo::k_ENetworkEventType_TimedOut, nullptr );
+					CBaseClient *pGameClient = cl;
+					serverGameDLL->OnEngineClientNetworkEvent( pGameClient->edict, pGameClient->m_PlayerUID.ConvertToUint64(), INetChannel::k_ENetworkEventType_TimedOut, nullptr );
 				}
 			}
 			cl->Disconnect( CFmtStr( "%s timed out", cl->GetClientName() ) );
@@ -2107,7 +1999,7 @@ float CBaseServer::GetFinalTickTime() const
 	return (m_nTickCount + (host_frameticks - host_currentframetick)) * m_flTickInterval;
 }
 
-void CBaseServer::DisconnectClient(IClient *client, const char *reason )
+void CBaseServer::DisconnectClient(CBaseClient *client, const char *reason )
 {
 	client->Disconnect( reason );
 }
@@ -2498,7 +2390,7 @@ CBaseClient *CBaseServer::CreateFakeClient(const char *name)
 	INetChannel *netchan = nullptr;
 	if ( sv_stressbots.GetBool() )
 	{
-		netchan = NET_CreateNetChannel( m_Socket, &adr, ns_address_render( adr ).String(), fakeclient, nullptr, true );
+		netchan = NET_CreateNetChannel( m_Socket, &adr, ns_address_render( adr ).String(), fakeclient, 0, true );
 	}
 
 	// a NULL netchannel signals a fakeclient
@@ -2539,6 +2431,10 @@ void CBaseServer::ShutdownBase( void )
 
 	if ( !IsActive() )
 		return;
+
+#ifndef DEDICATED
+	g_pFullFileSystem->PauseWhitelistFileTracking( false );
+#endif
 
 	m_State = ss_dead;
 
@@ -3008,8 +2904,8 @@ CBaseClient *CBaseServer::CreateSplitClient( const ks::net::CMsg_CVars& vecUserI
 	}
 
 	INetChannel *netchan = nullptr;
-	// [ NET ENCRYPT ] Split clients don't configure an encryption key because the master channel will network
-	netchan = NET_CreateNetChannel( m_Socket, &adr, ns_address_render( adr ).String(), pSplitClient, nullptr, true );
+	// No address: the split channel never sends, its data is merged into the master channel
+	netchan = NET_CreateNetChannel( m_Socket, &adr, ns_address_render( adr ).String(), pSplitClient, 0, true );
 
 	m_nUserid = GetNextUserID();
 
@@ -3078,6 +2974,12 @@ ConVar sv_hosting_lobby( "sv_hosting_lobby", "0", FCVAR_DEVELOPMENTONLY | FCVAR_
 
 void CBaseServer::UpdateReservedState()
 {
+	if ( m_server_kind == server_kind_t::game && m_bUpdateHibernationStateDeferred )
+	{
+		m_bUpdateHibernationStateDeferred = false;
+		UpdateHibernationState();
+	}
+
 	if ( ( m_flReservationExpiryTime && !IsReserved() ) ||
 		 ( m_flReservationExpiryTime < net_time ) )
 	{

@@ -14,7 +14,6 @@ import ks.math.vector;
 import ks.math.vector2d;
 import ks.math.vmatrix;
 import ks.platform;
-import ks.simd;
 import ks.tier1.convar;
 #include "const.h"
 #include "materialsystem/imesh.h"
@@ -36,7 +35,7 @@ import ks.tier1.convar;
 import std;
 #include "decal_private.h"
 #include "disp_defs.h"
-#include "disp.h"
+#include "idispinfo.h"
 #include "gl_model_private.h"
 #include "gl_matsysiface.h"
 #include "gl_cvars.h"
@@ -65,7 +64,7 @@ static ks::chain_pool< CDispDecalFragment,		DispDecalFragmentHandle_t >		s_DispD
 // threaded shadow clipping. It is NOT safe to Allocate and free shadow decal fragments from multiple threads.
 static std::recursive_mutex s_ShadowFragmentAllocLock;
 
-void CDispInfo::GetIntersectingSurfaces( GetIntersectingSurfaces_Struct *pStruct )
+void IDispInfo::GetIntersectingSurfaces( GetIntersectingSurfaces_Struct *pStruct )
 {
 	if ( !std::ssize( m_Verts ) || !m_nIndices )
 		return;
@@ -121,9 +120,9 @@ void CDispInfo::GetIntersectingSurfaces( GetIntersectingSurfaces_Struct *pStruct
 
 
 // ----------------------------------------------------------------------------- //
-// CDispInfo implementation of IDispInfo.
+// IDispInfo implementation of IDispInfo.
 // ----------------------------------------------------------------------------- //
-void CDispInfo::RenderWireframeInLightmapPage( int pageId )
+void IDispInfo::RenderWireframeInLightmapPage( int pageId )
 {
 #ifndef DEDICATED
     // render displacement as wireframe into lightmap pages
@@ -139,34 +138,34 @@ void CDispInfo::RenderWireframeInLightmapPage( int pageId )
 }
 
 
-void CDispInfo::GetBoundingBox( Vector& bbMin, Vector& bbMax )
+void IDispInfo::GetBoundingBox( Vector& bbMin, Vector& bbMax )
 {
 	bbMin = m_BBoxMin;
 	bbMax = m_BBoxMax;
 }
 
 
-void CDispInfo::SetParent( SurfaceHandle_t surfID )
+void IDispInfo::SetParent( SurfaceHandle_t surfID )
 {
 	m_ParentSurfID = surfID;
 }
 
 
 // returns surfID
-SurfaceHandle_t CDispInfo::GetParent( void )
+SurfaceHandle_t IDispInfo::GetParent( void )
 {
 	return m_ParentSurfID;
 }
 
 
-unsigned int CDispInfo::ComputeDynamicLightMask( dlight_t *pLights )
+unsigned int IDispInfo::ComputeDynamicLightMask( dlight_t *pLights )
 {
 	int lightMask = 0;
 
 #ifndef DEDICATED
 	if( !IS_SURF_VALID( m_ParentSurfID ) )
 	{
-		contract_assert( !"CDispInfo::ComputeDynamicLightMask: no parent surface" );
+		contract_assert( !"IDispInfo::ComputeDynamicLightMask: no parent surface" );
 		return 0;
 	}
 
@@ -193,12 +192,12 @@ unsigned int CDispInfo::ComputeDynamicLightMask( dlight_t *pLights )
 	return lightMask;
 }
 
-void CDispInfo::AddDynamicLights( dlight_t *pLights, unsigned int mask )
+void IDispInfo::AddDynamicLights( dlight_t *pLights, unsigned int mask )
 {
 #ifndef DEDICATED
 	if( !IS_SURF_VALID( m_ParentSurfID ) )
 	{
-		contract_assert( !"CDispInfo::AddDynamicLights: no parent surface" );
+		contract_assert( !"IDispInfo::AddDynamicLights: no parent surface" );
 		return;
 	}
 
@@ -230,7 +229,7 @@ void CDispInfo::AddDynamicLights( dlight_t *pLights, unsigned int mask )
 //-----------------------------------------------------------------------------
 // Allocates fragments...
 //-----------------------------------------------------------------------------
-CDispDecalFragment* CDispInfo::AllocateDispDecalFragment( DispDecalHandle_t h, int nVerts )
+CDispDecalFragment* IDispInfo::AllocateDispDecalFragment( DispDecalHandle_t h, int nVerts )
 {
 	DispDecalFragmentHandle_t f = s_DispDecalFragments.alloc();
 	s_DispDecalFragments.push_front( s_DispDecals[h].m_FirstFragment, f );
@@ -247,7 +246,7 @@ CDispDecalFragment* CDispInfo::AllocateDispDecalFragment( DispDecalHandle_t h, i
 //-----------------------------------------------------------------------------
 // Clears decal fragment lists
 //-----------------------------------------------------------------------------
-void CDispInfo::ClearDecalFragments( DispDecalHandle_t h )
+void IDispInfo::ClearDecalFragments( DispDecalHandle_t h )
 {
 	// Iterate over all fragments associated with each shadow decal
 	CDispDecal& decal = s_DispDecals[h];
@@ -261,7 +260,7 @@ void CDispInfo::ClearDecalFragments( DispDecalHandle_t h )
 	decal.m_nVerts = 0;
 }
 
-void CDispInfo::ClearAllDecalFragments()
+void IDispInfo::ClearAllDecalFragments()
 {
 	// Iterate over all shadow decals on the displacement
 	DispDecalHandle_t h = m_FirstDecal;
@@ -275,7 +274,7 @@ void CDispInfo::ClearAllDecalFragments()
 // ----------------------------------------------------------------------------- //
 // Add/remove decals
 // ----------------------------------------------------------------------------- //
-DispDecalHandle_t CDispInfo::NotifyAddDecal( decal_t *pDecal, float flSize )
+DispDecalHandle_t IDispInfo::NotifyAddDecal( decal_t *pDecal, float flSize )
 {
 	// Create a new decal, link it in
 	DispDecalHandle_t h = DISP_DECAL_HANDLE_INVALID;
@@ -323,7 +322,7 @@ DispDecalHandle_t CDispInfo::NotifyAddDecal( decal_t *pDecal, float flSize )
 	return h;
 }
 
-void CDispInfo::NotifyRemoveDecal( DispDecalHandle_t h )
+void IDispInfo::NotifyRemoveDecal( DispDecalHandle_t h )
 {
 	// Any fragments we got we don't need
 	ClearDecalFragments(h);
@@ -336,7 +335,7 @@ void CDispInfo::NotifyRemoveDecal( DispDecalHandle_t h )
 //-----------------------------------------------------------------------------
 // Allocates fragments...
 //-----------------------------------------------------------------------------
-CDispShadowFragment* CDispInfo::AllocateShadowDecalFragment( DispShadowHandle_t h, int nCount )
+CDispShadowFragment* IDispInfo::AllocateShadowDecalFragment( DispShadowHandle_t h, int nCount )
 {
 	s_ShadowFragmentAllocLock.lock();
 	DispShadowFragmentHandle_t f = s_DispShadowFragments.alloc();
@@ -352,7 +351,7 @@ CDispShadowFragment* CDispInfo::AllocateShadowDecalFragment( DispShadowHandle_t 
 //-----------------------------------------------------------------------------
 // Clears shadow decal fragment lists
 //-----------------------------------------------------------------------------
-void CDispInfo::ClearShadowDecalFragments( DispShadowHandle_t h )
+void IDispInfo::ClearShadowDecalFragments( DispShadowHandle_t h )
 {
 	// Iterate over all fragments associated with each shadow decal
 	CDispShadowDecal& decal = s_DispShadowDecals[h];
@@ -366,7 +365,7 @@ void CDispInfo::ClearShadowDecalFragments( DispShadowHandle_t h )
 	decal.m_nVerts = 0;
 }
 
-void CDispInfo::ClearAllShadowDecalFragments()
+void IDispInfo::ClearAllShadowDecalFragments()
 {
 	// Iterate over all shadow decals on the displacement
 	DispShadowHandle_t h = m_FirstShadowDecal;
@@ -381,7 +380,7 @@ void CDispInfo::ClearAllShadowDecalFragments()
 // ----------------------------------------------------------------------------- //
 // Add/remove shadow decals
 // ----------------------------------------------------------------------------- //
-DispShadowHandle_t CDispInfo::AddShadowDecal( ShadowHandle_t shadowHandle )
+DispShadowHandle_t IDispInfo::AddShadowDecal( ShadowHandle_t shadowHandle )
 {
 	// Create a new shadow decal, link it in
 	DispShadowHandle_t h = s_DispShadowDecals.alloc();
@@ -396,7 +395,7 @@ DispShadowHandle_t CDispInfo::AddShadowDecal( ShadowHandle_t shadowHandle )
 	return h;
 }
 
-void CDispInfo::RemoveShadowDecal( DispShadowHandle_t h )
+void IDispInfo::RemoveShadowDecal( DispShadowHandle_t h )
 {
 	// Any fragments we got we don't need
 	ClearShadowDecalFragments(h);
@@ -409,7 +408,7 @@ void CDispInfo::RemoveShadowDecal( DispShadowHandle_t h )
 // ----------------------------------------------------------------------------- //
 // This little beastie generate decal fragments
 // ----------------------------------------------------------------------------- //
-void CDispInfo::GenerateDecalFragments_R( CVertIndex const &nodeIndex, 
+void IDispInfo::GenerateDecalFragments_R( CVertIndex const &nodeIndex, 
 	int iNodeBitIndex, unsigned short decalHandle, CDispDecalBase *pDispDecal, int iLevel )
 {
 	// Get the node info for this node...
@@ -452,7 +451,7 @@ void CDispInfo::GenerateDecalFragments_R( CVertIndex const &nodeIndex,
 	}
 }
 
-void CDispInfo::GenerateDecalFragments( CVertIndex const &nodeIndex, 
+void IDispInfo::GenerateDecalFragments( CVertIndex const &nodeIndex, 
 	int iNodeBitIndex, unsigned short decalHandle, CDispDecalBase *pDispDecal )
 {
 	GenerateDecalFragments_R( nodeIndex, iNodeBitIndex, decalHandle, pDispDecal, 0 );
@@ -462,7 +461,7 @@ void CDispInfo::GenerateDecalFragments( CVertIndex const &nodeIndex,
 // ----------------------------------------------------------------------------- //
 // Compute shadow fragments for a particular shadow
 // ----------------------------------------------------------------------------- //
-bool CDispInfo::ComputeShadowFragments( DispShadowHandle_t h, int& vertexCount, int& indexCount )
+bool IDispInfo::ComputeShadowFragments( DispShadowHandle_t h, int& vertexCount, int& indexCount )
 {
 #ifndef DEDICATED
 	CDispShadowDecal* pShadowDecal = &s_DispShadowDecals[h];
@@ -521,7 +520,7 @@ struct VisitedNodeData_t
 // ----------------------------------------------------------------------------- //
 // Hierarchical node culling using AABB tree
 // ----------------------------------------------------------------------------- //
-void CDispInfo::FindNodesInShadowFrustum( const Frustum_t& frustum, unsigned short* pNodeArray, int* pNumNodes, int iNodeBit, int iLevel )
+void IDispInfo::FindNodesInShadowFrustum( const Frustum_t& frustum, unsigned short* pNodeArray, int* pNumNodes, int iNodeBit, int iLevel )
 {
 	VisitedNodeData_t nodeList[85];
 	nodeList[0].iNodeBit = 0;
@@ -575,7 +574,7 @@ void CDispInfo::FindNodesInShadowFrustum( const Frustum_t& frustum, unsigned sho
 // ----------------------------------------------------------------------------- //
 // Takes an array of node indices and adds all of their tris to a decal
 // ----------------------------------------------------------------------------- //
-void CDispInfo::AddNodeTrisToDecal( CDispShadowDecal *pDispDecal, unsigned short decalHandle, unsigned short* pNodeIndices, int nNumIndices )
+void IDispInfo::AddNodeTrisToDecal( CDispShadowDecal *pDispDecal, unsigned short decalHandle, unsigned short* pNodeIndices, int nNumIndices )
 {
 	for ( int j = 0; j < nNumIndices; ++j )
 	{
@@ -592,13 +591,13 @@ void CDispInfo::AddNodeTrisToDecal( CDispShadowDecal *pDispDecal, unsigned short
 // Generate vertex lists
 //-----------------------------------------------------------------------------
 
-bool CDispInfo::GetTag()
+bool IDispInfo::GetTag()
 {
 	return m_Tag == m_pDispArray->m_CurTag;
 }
 
 
-void CDispInfo::SetTag()
+void IDispInfo::SetTag()
 {
 	m_Tag = m_pDispArray->m_CurTag;
 }
@@ -608,14 +607,14 @@ void CDispInfo::SetTag()
 //-----------------------------------------------------------------------------
 
 void DispInfo_BuildPrimLists( int nSortGroup, SurfaceHandle_t *pList, int listCount, bool bDepthOnly,
-	CDispInfo *visibleDisps[MAX_MAP_DISPINFO], int &nVisibleDisps )
+	IDispInfo *visibleDisps[MAX_MAP_DISPINFO], int &nVisibleDisps )
 {
 	CVProfScope _( "DispInfo_BuildPrimLists", 1, VPROF_BUDGETGROUP_OTHER_UNACCOUNTED, false, 0 );
 
 	nVisibleDisps = 0;
 	for( int i = 0; i < listCount; i++ )
 	{
-		CDispInfo *pDisp = static_cast<CDispInfo*>( pList[i]->pDispInfo );
+		IDispInfo *pDisp = pList[i]->pDispInfo;
 		if( !pDisp->Render( pDisp->m_pMesh, false ) )
 			continue;
 
@@ -628,7 +627,7 @@ void DispInfo_BuildPrimLists( int nSortGroup, SurfaceHandle_t *pList, int listCo
 }
 
 void DispInfo_GetVisibleDispsAndAddOverlayFragmentsToRenderList( int nSortGroup, SurfaceHandle_t *pList, int listCount,
-	CDispInfo *visibleDisps[MAX_MAP_DISPINFO], int &nVisibleDisps )
+	IDispInfo *visibleDisps[MAX_MAP_DISPINFO], int &nVisibleDisps )
 {
 	CVProfScope _( "DispInfo_GetVisibleDispsAndAddOverlayFragmentsToRenderList", 1, VPROF_BUDGETGROUP_OTHER_UNACCOUNTED, false, 0 );
 
@@ -636,7 +635,7 @@ void DispInfo_GetVisibleDispsAndAddOverlayFragmentsToRenderList( int nSortGroup,
 #ifndef DEDICATED
 	for( int i = 0; i < listCount; i++ )
 	{
-		CDispInfo *pDisp = static_cast<CDispInfo*>( pList[i]->pDispInfo );
+		IDispInfo *pDisp = pList[i]->pDispInfo;
 
 		// Add it to the list of visible displacements.
 		if( nVisibleDisps < MAX_MAP_DISPINFO )
@@ -780,7 +779,7 @@ void DecalDispSurfacesInit( void )
 //-----------------------------------------------------------------------------
 // Purpose: Batch up visible displacement decals and build them if necessary.
 //-----------------------------------------------------------------------------
-void DispInfo_BatchDecals( CDispInfo **pVisibleDisps, int nVisibleDisps )
+void DispInfo_BatchDecals( IDispInfo **pVisibleDisps, int nVisibleDisps )
 {
 #ifndef DEDICATED
 
@@ -797,7 +796,7 @@ void DispInfo_BatchDecals( CDispInfo **pVisibleDisps, int nVisibleDisps )
 	for( int iDisp = 0; iDisp < nVisibleDisps; ++iDisp )
 	{
 		// Get the current visible displacement and see if it has any decals.
-		CDispInfo *pDisp = pVisibleDisps[iDisp];
+		IDispInfo *pDisp = pVisibleDisps[iDisp];
 		if( pDisp->m_FirstDecal == DISP_DECAL_HANDLE_INVALID )
 			continue;
 
@@ -1109,7 +1108,7 @@ void DispInfo_DrawDecalsGroup( IMatRenderContext *pRenderContext, int iGroup, in
 #endif
 }
 
-void DispInfo_DrawDecals( IMatRenderContext *pRenderContext, CDispInfo **visibleDisps, int nVisibleDisps )
+void DispInfo_DrawDecals( IMatRenderContext *pRenderContext, IDispInfo **visibleDisps, int nVisibleDisps )
 {
 #ifndef DEDICATED
 	CVProfScope _( "DispInfo_DrawDecals", 1, VPROF_BUDGETGROUP_OTHER_UNACCOUNTED, false, 0 );
@@ -1222,7 +1221,7 @@ HDISPINFOARRAY DispInfo_CreateArray( int nElements )
 	pRet->m_nDispInfos = nElements;
 	if ( nElements )
 	{
-		pRet->m_pDispInfos = new CDispInfo[nElements];
+		pRet->m_pDispInfos = new IDispInfo[nElements];
 	}
 	else
 	{
@@ -1231,13 +1230,13 @@ HDISPINFOARRAY DispInfo_CreateArray( int nElements )
 	for( int i=0; i < nElements; i++ )
 		pRet->m_pDispInfos[i].m_pDispArray = pRet;
 
-	return (HDISPINFOARRAY)pRet;
+	return pRet;
 }
 
 
 void DispInfo_DeleteArray( HDISPINFOARRAY hArray )
 {
-	CDispArray *pArray = static_cast<CDispArray*>( hArray );
+	CDispArray *pArray = hArray;
 	if( !pArray )
 		return;
 
@@ -1248,7 +1247,7 @@ void DispInfo_DeleteArray( HDISPINFOARRAY hArray )
 
 IDispInfo* DispInfo_IndexArray( HDISPINFOARRAY hArray, int iElement )
 {
-	CDispArray *pArray = static_cast<CDispArray*>( hArray );
+	CDispArray *pArray = hArray;
 	if( !pArray )
 		return nullptr;
 
@@ -1258,11 +1257,11 @@ IDispInfo* DispInfo_IndexArray( HDISPINFOARRAY hArray, int iElement )
 
 int DispInfo_ComputeIndex( HDISPINFOARRAY hArray, IDispInfo* pInfo )
 {
-	CDispArray *pArray = static_cast<CDispArray*>( hArray );
+	CDispArray *pArray = hArray;
 	if( !pArray )
 	return 0;
 
-	int iElement = size_cast< int >( ((intp)pInfo - (intp)(pArray->m_pDispInfos)) / sizeof(CDispInfo) );
+	int iElement = size_cast< int >( pInfo - pArray->m_pDispInfos );
 
 	contract_assert( iElement >= 0 && iElement < pArray->m_nDispInfos );
 	return iElement;
@@ -1270,7 +1269,7 @@ int DispInfo_ComputeIndex( HDISPINFOARRAY hArray, IDispInfo* pInfo )
 
 void DispInfo_ClearAllTags( HDISPINFOARRAY hArray )
 {
-	CDispArray *pArray = static_cast<CDispArray*>( hArray );
+	CDispArray *pArray = hArray;
 	if( !pArray )
 		return;
 
@@ -1299,7 +1298,7 @@ static void DispInfo_DrawChainNormals( IMatRenderContext *pRenderContext, Surfac
 
 	for ( int i = 0; i < listCount; i++ )
 	{
-		CDispInfo *pDisp = static_cast<CDispInfo*>( pList[i]->pDispInfo );
+		IDispInfo *pDisp = pList[i]->pDispInfo;
 		
 		int nVerts = pDisp->NumVerts();
 
@@ -1357,7 +1356,7 @@ void DispInfo_RenderListDebug( IMatRenderContext *pRenderContext, SurfaceHandle_
 	{
 		for( int i = 0; i < listCount; i++ )
 		{
-			CDispInfo *pDisp = static_cast<CDispInfo*>( pList[i]->pDispInfo );
+			IDispInfo *pDisp = pList[i]->pDispInfo;
 			pDisp->Render( pDisp->m_pMesh, true );
 		}
 	}
@@ -1381,7 +1380,7 @@ void DispInfo_RenderListWorld( IMatRenderContext *pRenderContext, int nSortGroup
 	g_bDispOrthoRender = bOrtho;
 
 	// Build up the CPrimLists for all the displacements.
-	CDispInfo *visibleDisps[MAX_MAP_DISPINFO];
+	IDispInfo *visibleDisps[MAX_MAP_DISPINFO];
 	int nVisibleDisps;
 
 	DispInfo_BuildPrimLists( nSortGroup, pList, listCount, DepthMode != DEPTH_MODE_NORMAL, visibleDisps, nVisibleDisps );
@@ -1403,7 +1402,7 @@ void DispInfo_RenderListDecalsAndOverlays( IMatRenderContext *pRenderContext, in
 	g_bDispOrthoRender = bOrtho;
 
 	// Build up the CPrimLists for all the displacements.
-	CDispInfo *visibleDisps[MAX_MAP_DISPINFO];
+	IDispInfo *visibleDisps[MAX_MAP_DISPINFO];
 	int nVisibleDisps;
 
 	DispInfo_GetVisibleDispsAndAddOverlayFragmentsToRenderList( nSortGroup, pList, listCount, visibleDisps, nVisibleDisps );

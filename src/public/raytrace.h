@@ -246,11 +246,8 @@ public:
 // allowing the callback to stop processing if desired.
 // UNDONE: This is not currently SIMD - it really only supports single rays
 // Also for efficiency FourRays really needs some kind of active mask for the cases where rays get unbundled
-class ITransparentTriangleCallback
-{
-public:
-	virtual bool VisitTriangle_ShouldContinue( const TriIntersectData_t &triangle, const FourRays &rays, bi32x4 *hitMask, fltx4 *b0, fltx4 *b1, fltx4 *b2, int32 hitID ) = 0;
-};
+// Returns whether to continue (VisitTriangle_ShouldContinue).
+using ITransparentTriangleCallback = std::function_ref< bool( const TriIntersectData_t &triangle, const FourRays &rays, bi32x4 *hitMask, fltx4 *b0, fltx4 *b1, fltx4 *b2, int32 hitID ) >;
 
 enum RTECullMode_t
 {

@@ -143,19 +143,6 @@
 			</select>
 		</div>
 		<div class="setting-row">
-			<span class="setting-label">Max Players</span>
-			<select id="maxplayers">
-				<option value="2">2</option>
-				<option value="4">4</option>
-				<option value="8">8</option>
-				<option value="10" selected>10</option>
-				<option value="16">16</option>
-				<option value="24">24</option>
-				<option value="32">32</option>
-				<option value="64">64</option>
-			</select>
-		</div>
-		<div class="setting-row">
 			<span class="setting-label">Server Name</span>
 			<input type="text" id="hostname" value="Counter-Strike: Global Offensive" />
 		</div>

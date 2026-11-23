@@ -5,7 +5,6 @@ import std;
 import ks.core.platform;
 import ks.core.types;
 import ks.platform;
-import ks.simd;
 import ks.tier1.playerid;
 import ks.tier1.strtools;
 

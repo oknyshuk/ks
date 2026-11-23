@@ -7,7 +7,6 @@ import ks.core.dbg;
 import ks.core.platform;
 import ks.core.wchartypes;
 import ks.platform;
-import ks.simd;
 import ks.tier1.createinterface;
 import std;
 

@@ -14,7 +14,6 @@ import ks.math.mathlib;
 import ks.math.transform;
 import ks.math.vector;
 import ks.platform;
-import ks.simd;
 import ks.tier1.commandbuffer;
 import ks.tier1.hierarchicalbitvec;
 import ks.tier1.keyvalues;
@@ -368,16 +367,16 @@ protected:
 	Vector m_vSimOrigin;
 	QAngle m_vSimAngles;
 
-	matrix3x4a_t *m_pParticles SERIALIZE_ARRAY_SIZE( GetParticleArrayCount() );
-	VectorAligned *m_pPos0 SERIALIZE_ARRAY_SIZE( m_nNodeCount );
-	VectorAligned *m_pPos1 SERIALIZE_ARRAY_SIZE( m_nNodeCount );
-	FeAabb_t *m_pAabb SERIALIZE_ARRAY_SIZE( m_pFeModel->GetDynamicNodeCount() - 1 );
+	matrix3x4a_t *m_pParticles; // array size: GetParticleArrayCount()
+	VectorAligned *m_pPos0; // array size: m_nNodeCount
+	VectorAligned *m_pPos1; // array size: m_nNodeCount
+	FeAabb_t *m_pAabb; // array size: m_pFeModel->GetDynamicNodeCount() - 1
 
 	int16 *m_pModelBoneToCtrl;
 	int16 *m_pCtrlToModelBone;
 
 	CHierarchicalBitVector m_StickyBuffer; // sticky particles
-	CParticleGlue *m_pParticleGlue SERIALIZE_ARRAY_SIZE( m_pFeModel->GetDynamicNodeCount() );
+	CParticleGlue *m_pParticleGlue; // array size: m_pFeModel->GetDynamicNodeCount()
 
 	enum StateEnum_t
 	{

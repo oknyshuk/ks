@@ -6,7 +6,6 @@
 
 import std;
 import ks.platform;
-import ks.simd;
 import ks.tier1.convar_serverbounded;
 
 extern ConVar_ServerBounded *cl_rate;

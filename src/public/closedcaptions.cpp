@@ -1,29 +1,11 @@
 // SPDX-License-Identifier: LicenseRef-Valve-Source-1-SDK
 // Copyright (c) 1996-2005 Valve Corporation
 
-#if defined(CLIENT_DLL)
-#include "rocketui/rmlui.h"
-#elif defined(GAME_DLL)
-#endif
 import std;
 import ks.core.dbg;
 import ks.platform;
-import ks.simd;
 import ks.tier1.interfaces;
 import ks.tier1.keyvalues;
-#if defined(CLIENT_DLL)
-#include "const.h"
-#include "string_t.h"
-#elif defined(GAME_DLL)
-#include "string_t.h"
-#include "vphysics_interface.h"
-#include "const.h"
-#include "edict.h"
-#include "eiface.h"
-#include "iserverentity.h"
-#include "dt_send.h"
-#include "datamap.h"
-#endif
 #include "closedcaptions.h"
 #include "filesystem.h"
 

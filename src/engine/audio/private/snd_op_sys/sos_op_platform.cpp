@@ -7,7 +7,6 @@ import std;
 import ks.core.color;
 import ks.core.logging;
 import ks.platform;
-import ks.simd;
 import ks.tier1.keyvalues;
 import ks.tier1.strtools;
 
@@ -23,6 +22,7 @@ import ks.tier1.strtools;
 
 #include "sos_op.h"
 #include "sos_op_platform.h"
+#include "sos_op_kinds.h"
 
 extern Color OpColor;
 extern Color ConnectColor;
@@ -37,29 +37,29 @@ SOS_BEGIN_OPERATOR_CONSTRUCTOR( CSosOperatorPlatform, "sys_platform" )
 SOS_REGISTER_OUTPUT_FLOAT( CSosOperatorPlatform, m_flOutput, SO_SINGLE, "output" )
 SOS_END_OPERATOR_CONSTRUCTOR( CSosOperatorPlatform, "sys_platform"  )
 
-void CSosOperatorPlatform::SetDefaults( void *pVoidMem ) const
+void CSosOperatorPlatform::SetDefaults_Impl( void *pVoidMem ) const
 {
 	CSosOperatorPlatform_t *pStructMem = (CSosOperatorPlatform_t *)pVoidMem;
 
 	SOS_INIT_OUTPUT_VAR( m_flOutput, SO_SINGLE, 0.0 )
 }
 
-void CSosOperatorPlatform::Execute( void *pVoidMem, channel_t *pChannel, CScratchPad *pScratchPad, CSosOperatorStack *pStack, int nOpIndex ) const
+void CSosOperatorPlatform::Execute_Impl( void *pVoidMem, channel_t *pChannel, CScratchPad *pScratchPad, CSosOperatorStack *pStack, int nOpIndex ) const
 {
 //	CSosOperatorPlatform_t *pStructMem = (CSosOperatorPlatform_t *)pVoidMem;
 
 }
 
-void CSosOperatorPlatform::Print( void *pVoidMem, CSosOperatorStack *pStack, int nOpIndex, int nLevel ) const
+void CSosOperatorPlatform::Print_Impl( void *pVoidMem, CSosOperatorStack *pStack, int nOpIndex, int nLevel ) const
 {
 	//	CSosOperatorPlatform_t *pStructMem = (CSosOperatorPlatform_t *)pVoidMem;
 	PrintBaseParams( pVoidMem, pStack, nOpIndex, nLevel );
 }
-void CSosOperatorPlatform::OpHelp( ) const
+void CSosOperatorPlatform::OpHelp_Impl( ) const
 {
 }
 
-void CSosOperatorPlatform::ParseKV( CSosOperatorStack *pStack, void *pVoidMem, KeyValues *pOpKeys ) const
+void CSosOperatorPlatform::ParseKV_Impl( CSosOperatorStack *pStack, void *pVoidMem, KeyValues *pOpKeys ) const
 {
 	extern IVEngineClient *engineClient;
 	CSosOperatorPlatform_t *pStructMem = (CSosOperatorPlatform_t *)pVoidMem;

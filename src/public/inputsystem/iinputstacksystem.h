@@ -8,7 +8,6 @@
 
 import std;
 import ks.platform;
-import ks.simd;
 import ks.tier1.iappsystem;
 import ks.tier1.createinterface;
 import ks.tier1.interfaces;
@@ -33,19 +32,18 @@ inline constexpr auto INPUT_CONTEXT_HANDLE_INVALID = ( (InputContextHandle_t)0 )
 /// Therefore, I'm going to stick with only dealing with cursor control, 
 /// which is necessary for Jen's new gameUI system to interoperate with VGui.
 ///-----------------------------------------------------------------------------
+struct InputContext_t;
+
 class IInputStackSystem
 {
 public:
 	//--------------------------------------------------------
-	// App system protocol. Not an IAppSystem: CAppSystemGroup drives it by kind (see AppSystemRef).
+	// Lifetime: the startup code calls Connect, Init, Shutdown, Disconnect in a fixed order.
 	//--------------------------------------------------------
-	bool Connect( CreateInterfaceFn factory );
+	bool Connect();
 	void Disconnect();
-	void *QueryInterface( const char *pInterfaceName );
 	InitReturnVal_t Init();
 	void Shutdown();
-	const AppSystemInfo_t *GetDependencies();
-	void Reconnect( CreateInterfaceFn factory, const char *pInterfaceName ) { ReconnectInterface( factory, pInterfaceName ); }
 
 	/// Allocates an input context, pushing it on top of the input stack, 
 	/// thereby giving it top priority
@@ -78,6 +76,15 @@ public:
 
 	/// Returns true if the specified context is the topmost enabled context
 	bool IsTopmostEnabledContext( InputContextHandle_t hContext ) const;
+	IInputStackSystem() = default;
+	IInputStackSystem( const IInputStackSystem & ) = delete;
+	IInputStackSystem &operator=( const IInputStackSystem & ) = delete;
+
+private:
+	// Updates the cursor based on the current state of the input stack
+	void UpdateCursorState();
+
+	std::vector< InputContext_t * > m_ContextStack;
 };
 
 extern IInputStackSystem *g_pInputStackSystem;;

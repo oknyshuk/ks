@@ -8,7 +8,6 @@
 import ks.core.dbg;
 import ks.core.platform;
 import ks.platform;
-import ks.simd;
 import ks.tier1.convar;
 import ks.tier1.createinterface;
 import ks.tier1.interfaces;
@@ -19,6 +18,7 @@ import ks.tier1.vector_ops;
 import std;
 #include "filesystem_init.h"
 #include "host.h"
+#include "modelloader.h"
 
 inline constexpr const char *ADDONLIST_FILENAME = "addonlist.txt";
 inline constexpr const char *ADDONS_DIRNAME = "addons";

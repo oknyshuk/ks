@@ -4,7 +4,6 @@
 
 import ks.core.types;
 import ks.platform;
-import ks.simd;
 import ks.tier1.convar;
 #include "savegame_version.h"
 import std;

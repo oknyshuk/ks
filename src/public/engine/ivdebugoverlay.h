@@ -16,11 +16,9 @@ import ks.math.compressed_vector;
 import ks.math.mathlib;
 import ks.math.vector;
 import ks.platform;
-import ks.simd;
 import ks.tier1.convar;
 
 
-inline constexpr const char *VDEBUG_OVERLAY_INTERFACE_VERSION = "VDebugOverlay004";
 
 // When used as a duration by a server-side NDebugOverlay:: call, 
 // causes the overlay to persist until the next server update.

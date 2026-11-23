@@ -14,7 +14,6 @@ import ks.math.ssemath;
 import ks.math.vector;
 import ks.math.vector4d;
 import ks.platform;
-import ks.simd;
 import ks.tier1.convar;
 import ks.tier1.exprevaluator;
 import ks.tier1.iconvar;
@@ -29,6 +28,7 @@ import ks.tier1.interfaces;
 #include "materialsystem/imaterial.h"
 #include "optimize.h"
 import std;
+import std.compat;
 #include "studiorendercontext.h"
 
 //#define PROFILE_STUDIO VPROF

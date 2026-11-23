@@ -3,7 +3,6 @@
 
 module;
 #include <stdarg.h>
-#include <string.h>
 #include "engine/ivmodelinfo.h"
 #include "client_class.h"
 #include "declare_class.h"
@@ -20,21 +19,45 @@ module;
 #include "gametypes.h"
 module ks.client;
 
+import ks.tier1.closed_set;
+import :cstrike15.cs_gamestats;
+import :hud_kinds;
+
+
+import :entity_kinds;
 import std;
+import std.compat;
 import ks.platform;
-import ks.simd;
 import ks.tier1.reflect_wirevar;
-import :props;
-import :baseanimatedtextureproxy;
-import :iinput;
-import :sharedvar;
-import :util;
-import :cstrike15.cs_player;
-import :cstrike15.cs_shareddefs;
-import :particlemgr;
+import :animating;
+import :brush;
+import :clientmode;
+import :combat_character;
+import :core_types;
+import :cstrike15.gamerules;
+import :cstrike15.hud;
+import :cstrike15.player;
+import :cstrike15.stats;
+import :cstrike15.weapons;
+import :effects;
+import :entity;
+import :entity_core;
+import :entity_handle;
+import :entity_list;
+import :env_lighting;
+import :flex;
+import :game_system;
+import :gamerules;
+import :hud_core;
+import :particles;
+import :player;
+import :reflect_fields;
+import :render;
+import :shared_defs;
+import :vscript_glue;
+import :weapon_info;
 import :precache;
 import :achievements_and_stats_interface;
-import :baseentity;
 import ks.game.gamemovement;
 import ks.core.basetypes;
 import ks.core.platform;
@@ -53,7 +76,6 @@ import ks.tier1.createinterface;
 import ks.tier1.interfaces;
 import ks.tier1.registry;
 import ks.tier1.vector_ops;
-import :noopanimcontroller;
 import :cstrike15.cs_player_shared;
 import :econ.econ_item_schema_minimal;
 import ks.game.mapentities_shared;
@@ -617,9 +639,9 @@ CHostageCarriableProp::CHostageCarriableProp()
 }
 
 //-----------------------------------------------------------------------------
-void CHostageCarriableProp::OnDataChanged( DataUpdateType_t updateType )
+void CHostageCarriableProp::OnDataChanged_Impl( DataUpdateType_t updateType )
 {
-	BaseClass::OnDataChanged( updateType );
+	BaseClass::OnDataChanged_Impl( updateType );
 
 	if ( updateType == DATA_UPDATE_CREATED )
 	{
@@ -637,7 +659,7 @@ void CHostageCarriableProp::OnDataChanged( DataUpdateType_t updateType )
 //-----------------------------------------------------------------------------
 // Should this object cast shadows?
 //-----------------------------------------------------------------------------
-ShadowType_t CHostageCarriableProp::ShadowCastType()
+ShadowType_t CHostageCarriableProp::ShadowCastType_Impl()
 {
 	if ( IsEffectActive( /*EF_NODRAW |*/ EF_NOSHADOW ) )
 		return SHADOWS_NONE;
@@ -651,7 +673,7 @@ ShadowType_t CHostageCarriableProp::ShadowCastType()
 //-----------------------------------------------------------------------------
 // Purpose: Returns whether object should render.
 //-----------------------------------------------------------------------------
-bool CHostageCarriableProp::ShouldDraw( void )
+bool CHostageCarriableProp::ShouldDraw_Impl( void )
 {
 	CBaseEntity *pOwner = GetFollowedEntity();
 
@@ -672,12 +694,12 @@ bool CHostageCarriableProp::ShouldDraw( void )
 		return pViewedPlayer->ShouldDrawLocalPlayer();
 	}
 
-	return BaseClass::ShouldDraw();
+	return BaseClass::ShouldDraw_Impl();
 }
 
-void CHostageCarriableProp::ClientThink()
+void CHostageCarriableProp::ClientThink_Impl()
 {
-	BaseClass::ClientThink();
+	BaseClass::ClientThink_Impl();
 
 	int a = GetRenderAlpha();
 
@@ -700,25 +722,6 @@ IMPLEMENT_REFLECT_CLIENTCLASS( CHostageCarriableProp, DT_HostageCarriableProp, C
 
 //-----------------------------------------------------------------------------
 //-----------------------------------------------------------------------------
-class CLowViolenceHostageDeathModel : public CBaseAnimating
-{
-public:
-	DECLARE_CLASS( CLowViolenceHostageDeathModel, CBaseAnimating );
-	
-	CLowViolenceHostageDeathModel();
-	~CLowViolenceHostageDeathModel();
-
-	bool SetupLowViolenceModel( CCHostage *pHostage );
-
-	// fading out
-	void ClientThink( void );
-
-private:
-
-	void Interp_Copy( VarMapping_t *pDest, CBaseEntity *pSourceEntity, VarMapping_t *pSrc );
-
-	float m_flFadeOutStart;
-};
 
 //-----------------------------------------------------------------------------
 CLowViolenceHostageDeathModel::CLowViolenceHostageDeathModel()
@@ -726,7 +729,7 @@ CLowViolenceHostageDeathModel::CLowViolenceHostageDeathModel()
 }
 
 //-----------------------------------------------------------------------------
-CLowViolenceHostageDeathModel::~CLowViolenceHostageDeathModel()
+CLowViolenceHostageDeathModel::~CLowViolenceHostageDeathModel() noexcept
 {
 }
 
@@ -745,7 +748,7 @@ void CLowViolenceHostageDeathModel::Interp_Copy( VarMapping_t *pDest, CBaseEntit
 	int c = std::ssize( pDest->m_Entries );
 	for ( int i = 0; i < c; i++ )
 	{
-		pDest->m_Entries[ i ].watcher->Copy( pSrc->m_Entries[i].watcher );
+		pDest->m_Entries[ i ].watcher.Copy( pSrc->m_Entries[i].watcher );
 	}
 }
 
@@ -802,7 +805,7 @@ bool CLowViolenceHostageDeathModel::SetupLowViolenceModel( CCHostage *pHostage )
 }
 
 //-----------------------------------------------------------------------------
-void CLowViolenceHostageDeathModel::ClientThink( void )
+void CLowViolenceHostageDeathModel::ClientThink_Impl( void )
 {
 	if ( m_flFadeOutStart > gpGlobals->curtime )
 	{
@@ -860,7 +863,7 @@ void CCHostage::RecvProxy_Jumped( const CRecvProxyData *pData, void *pStruct, vo
 }
 
 //-----------------------------------------------------------------------------
-IMPLEMENT_REFLECT_CLIENTCLASS( CCHostage, DT_CHostage, CCHostage )
+IMPLEMENT_REFLECT_CLIENTCLASS( CCHostage, DT_CHostage, CHostage )
 
 //-----------------------------------------------------------------------------
 // Purpose: 
@@ -881,7 +884,7 @@ CCHostage::CCHostage()
 	}
 
 	// set the model so the PlayerAnimState uses the Hostage activities/sequences
-	SetModelName( HOSTAGE_ANIM_MODEL );
+	SetModelName( MAKE_STRING( HOSTAGE_ANIM_MODEL ) );
 
 	m_PlayerAnimState = CreateHostageAnimState( this, this, LEGANIM_9WAY, false );
 	
@@ -903,7 +906,7 @@ CCHostage::CCHostage()
 //-----------------------------------------------------------------------------
 // Purpose: 
 //-----------------------------------------------------------------------------
-CCHostage::~CCHostage()
+CCHostage::~CCHostage() noexcept
 {
 	ks::erase_first( g_Hostages, this );
 	m_PlayerAnimState->Release();
@@ -912,7 +915,7 @@ CCHostage::~CCHostage()
 }
 
 //-----------------------------------------------------------------------------
-void CCHostage::Spawn( void )
+void CCHostage::Spawn_Impl( void )
 {
 	m_leader = INVALID_EHANDLE;
 	m_blinkTimer.Invalidate();
@@ -936,7 +939,7 @@ const char * CCHostage::GetCustomHostageNameForMap( const char *szMapName )
 }
 
 //-----------------------------------------------------------------------------
-bool CCHostage::ShouldDraw( void )
+bool CCHostage::ShouldDraw_Impl( void )
 {
 	if ( m_createdLowViolenceRagdoll )
 		return false;
@@ -959,17 +962,17 @@ bool CCHostage::ShouldDraw( void )
 		}
 	}
 
-	return BaseClass::ShouldDraw();
+	return BaseClass::ShouldDraw_Impl();
 }
 
 //-----------------------------------------------------------------------------
-CBaseAnimating * CCHostage::BecomeRagdollOnClient()
+CBaseAnimating * CCHostage::BecomeRagdollOnClient_Impl()
 {
 	if ( g_RagdollLVManager.IsLowViolence() )
 	{
 		// We can't just play the low-violence anim ourselves, since we're about to be deleted by the server.
 		// So, let's create another entity that can play the anim and stick around.
-		CLowViolenceHostageDeathModel *pLowViolenceModel = new CLowViolenceHostageDeathModel();
+		CLowViolenceHostageDeathModel *pLowViolenceModel = NewEntity< CLowViolenceHostageDeathModel >(  );
 		m_createdLowViolenceRagdoll = pLowViolenceModel->SetupLowViolenceModel( this );
 		if ( m_createdLowViolenceRagdoll )
 		{
@@ -992,7 +995,7 @@ CBaseAnimating * CCHostage::BecomeRagdollOnClient()
 		}
 	}
 
-	CBaseAnimating *pRagdoll = BaseClass::BecomeRagdollOnClient();
+	CBaseAnimating *pRagdoll = BaseClass::BecomeRagdollOnClient_Impl();
 	if ( pRagdoll && pRagdoll != this )
 	{
 		g_HostageRagdolls.push_back( pRagdoll );
@@ -1052,18 +1055,18 @@ void CCHostage::Initialize( )
 }
 
 //-----------------------------------------------------------------------------
-CWeaponCSBase* CCHostage::CSAnim_GetActiveWeapon()
+CWeaponCSBase* CCHostage::CSAnim_GetActiveWeapon_Impl()
 {
 	return nullptr;
 }
 
 //-----------------------------------------------------------------------------
-bool CCHostage::CSAnim_CanMove()
+bool CCHostage::CSAnim_CanMove_Impl()
 {
 	return true;
 }
 
-void CCHostage::EstimateAbsVelocity( Vector& vel )
+void CCHostage::EstimateAbsVelocity_Impl( Vector& vel )
 {
 	vel = m_vel;
 }
@@ -1155,7 +1158,7 @@ void CCHostage::LookAround( void )
 }
 
 //-----------------------------------------------------------------------------
-void CCHostage::UpdateClientSideAnimation()
+void CCHostage::UpdateClientSideAnimation_Impl()
 {
 	if (IsDormant())
 	{
@@ -1182,13 +1185,13 @@ void CCHostage::UpdateClientSideAnimation()
 	LookAround();
 	UpdateLookAt( pStudioHdr );
 
-	BaseClass::UpdateClientSideAnimation();
+	BaseClass::UpdateClientSideAnimation_Impl();
 }
 
 //-----------------------------------------------------------------------------
-void CCHostage::ClientThink()
+void CCHostage::ClientThink_Impl()
 {
-	CBaseCombatCharacter::ClientThink();
+	CBaseCombatCharacter::ClientThink_Impl();
 
 	int a = 255;
 
@@ -1241,7 +1244,7 @@ void CCHostage::SetClientSideHolidayHatAddon( bool bEnable )
 	if ( bEnable && !m_hHolidayHatAddon.Get() )
 	{
 		// Create the hat
-		CBreakableProp *pEnt = new CBreakableProp;
+		CBreakableProp *pEnt = NewEntity< CBreakableProp >(  );
 		pEnt->InitializeAsClientEntity( "models/player/holiday/santahat.mdl", false );
 		pEnt->FollowEntity( this );
 		pEnt->SetLocalOrigin( Vector( 0, 0, 0 ) );
@@ -1280,7 +1283,7 @@ void CCHostage::SetClientSideHoldayHatAddonForAllHostagesAndTheirRagdolls( bool 
 			if ( bEnable && !g_HostageRagdolls[k+1].Get() )
 			{
 				// Create the hat
-				CBreakableProp *pEnt = new CBreakableProp;
+				CBreakableProp *pEnt = NewEntity< CBreakableProp >(  );
 				pEnt->InitializeAsClientEntity( "models/player/holiday/santahat.mdl", false );
 				pEnt->FollowEntity( g_HostageRagdolls[k].Get() );
 				pEnt->SetLocalOrigin( Vector( 0, 0, 0 ) );
@@ -1305,17 +1308,17 @@ bool CCHostage::WasRecentlyKilledOrRescued( void )
 }
 
 //-----------------------------------------------------------------------------
-void CCHostage::OnPreDataChanged( DataUpdateType_t updateType )
+void CCHostage::OnPreDataChanged_Impl( DataUpdateType_t updateType )
 {
-	BaseClass::OnPreDataChanged( updateType );
+	BaseClass::OnPreDataChanged_Impl( updateType );
 
 	m_OldLifestate = m_lifeState;
 }
 
 //-----------------------------------------------------------------------------
-void CCHostage::OnDataChanged( DataUpdateType_t updateType )
+void CCHostage::OnDataChanged_Impl( DataUpdateType_t updateType )
 {
-	BaseClass::OnDataChanged( updateType );
+	BaseClass::OnDataChanged_Impl( updateType );
 
 	if ( m_OldLifestate != m_lifeState )
 	{
@@ -1325,13 +1328,13 @@ void CCHostage::OnDataChanged( DataUpdateType_t updateType )
 }
 
 //-----------------------------------------------------------------------------
-void CCHostage::ImpactTrace( trace_t *pTrace, int iDamageType, const char *pCustomImpactName )
+void CCHostage::ImpactTrace_Impl( trace_t *pTrace, int iDamageType, const char *pCustomImpactName )
 {
 	static ConVar *violence_hblood = cvar->FindVar( "violence_hblood" );
 	if ( violence_hblood && !violence_hblood->GetBool() )
 		return;
 
-	BaseClass::ImpactTrace( pTrace, iDamageType, pCustomImpactName );
+	BaseClass::ImpactTrace_Impl( pTrace, iDamageType, pCustomImpactName );
 }
 
 CCSPlayer *CCHostage::GetLeader( void ) const
@@ -1357,17 +1360,17 @@ CHudChat::CHudChat( const char *pElementName ) : BaseClass( pElementName )
 	
 }
 
-void CHudChat::CreateChatInputLine( void )
+void CHudChat::CreateChatInputLine_Impl( void )
 {
 }
 
-void CHudChat::CreateChatLines( void )
+void CHudChat::CreateChatLines_Impl( void )
 {
 }
 
-void CHudChat::Init( void )
+void CHudChat::Init_Impl( void )
 {
-	BaseClass::Init();
+	BaseClass::Init_Impl();
 }
 
 //-----------------------------------------------------------------------------
@@ -1375,7 +1378,7 @@ void CHudChat::Init( void )
 // Input  : *fmt - 
 //			... - 
 //-----------------------------------------------------------------------------
-void CHudChat::ChatPrintf(int iPlayerIndex, int iFilter, const char* fmt, ...)
+void CHudChat::ChatPrintfV_Impl(int iPlayerIndex, int iFilter, const char* fmt, va_list marker)
 {
 
 	if (CDemoPlaybackParameters_t const* pParameters = engine->GetDemoPlaybackParameters())
@@ -1384,12 +1387,9 @@ void CHudChat::ChatPrintf(int iPlayerIndex, int iFilter, const char* fmt, ...)
 			return; // cannot print potentially personal details
 	}
 
-	va_list marker;
 	char msg[4096];
 
-	__builtin_va_start(marker, fmt);
 	V_vsnprintf(msg, sizeof(msg), fmt, marker);
-	__builtin_va_end(marker);
 
 	// Strip any trailing '\n'
 	if (strlen(msg) > 0 && msg[strlen(msg) - 1] == '\n')
@@ -1427,7 +1427,7 @@ void CHudChat::ChatPrintf(int iPlayerIndex, int iFilter, const char* fmt, ...)
 //-----------------------------------------------------------------------------
 // Purpose: Overrides base reset to not cancel chat at round restart
 //-----------------------------------------------------------------------------
-void CHudChat::Reset( void )
+void CHudChat::Reset_Impl( void )
 {
 }
 
@@ -1466,7 +1466,7 @@ bool CHudChat::MsgFunc_RadioText( const ks::net::CCSUsrMsg_RadioText &msg )
 // Purpose: Reads in a player's Chat text from the server
 //-----------------------------------------------------------------------------
 extern const char* Helper_GetLocalPlayerAssassinationQuestLocToken( const CEconQuestDefinition *pQuest );
-bool CHudChat::MsgFunc_SayText2( const ks::net::CCSUsrMsg_SayText2 &msg )
+bool CHudChat::MsgFunc_SayText2_Impl( const ks::net::CCSUsrMsg_SayText2 &msg )
 {
 	// Got message during connection
 	if ( !GetCSResources() )
@@ -1543,7 +1543,7 @@ bool CHudChat::MsgFunc_SayText2( const ks::net::CCSUsrMsg_SayText2 &msg )
 //-----------------------------------------------------------------------------
 // Purpose: 
 //-----------------------------------------------------------------------------
-int CHudChat::GetChatInputOffset( void )
+int CHudChat::GetChatInputOffset_Impl( void )
 {
 	return m_iFontHeight;
 }
@@ -1585,7 +1585,7 @@ bool CHudChat::MsgFunc_RawAudio( const ks::net::CCSUsrMsg_RawAudio &msg )
 }
 
 //-----------------------------------------------------------------------------
-Color CHudChat::GetClientColor( int clientIndex )
+Color CHudChat::GetClientColor_Impl( int clientIndex )
 {
 	if ( clientIndex == 0 ) // console msg
 	{
@@ -1607,7 +1607,7 @@ Color CHudChat::GetClientColor( int clientIndex )
 //-----------------------------------------------------------------------------
 // Purpose: 
 //-----------------------------------------------------------------------------
-Color CHudChat::GetTextColorForClient( TextColor colorNum, int clientIndex )
+Color CHudChat::GetTextColorForClient_Impl( TextColor colorNum, int clientIndex )
 {
 	Color c;
 	switch ( colorNum )
@@ -1631,9 +1631,9 @@ Color CHudChat::GetTextColorForClient( TextColor colorNum, int clientIndex )
 	return Color( c[0], c[1], c[2], 255 );
 }
 
-int CHudChat::GetFilterForString( const char *pString )
+int CHudChat::GetFilterForString_Impl( const char *pString )
 {
-	int iFilter = BaseClass::GetFilterForString( pString );
+	int iFilter = BaseClass::GetFilterForString_Impl( pString );
 
 	if ( iFilter == CHAT_FILTER_NONE )
 	{
@@ -1675,9 +1675,9 @@ CHudWeaponSelection::CHudWeaponSelection( const char *pElementName ) : CBaseHudW
 //-----------------------------------------------------------------------------
 // Purpose: sets up display for showing weapon pickup
 //-----------------------------------------------------------------------------
-void CHudWeaponSelection::OnWeaponPickup( CBaseCombatWeapon *pWeapon )
+void CHudWeaponSelection::OnWeaponPickup_Impl( CBaseCombatWeapon *pWeapon )
 {
-	CWeaponCSBase* pCSWeapon = dynamic_cast<CWeaponCSBase*>( pWeapon );
+	CWeaponCSBase* pCSWeapon = entity_cast<CWeaponCSBase>( pWeapon );
 	CCSPlayer *pPlayer = GetHudPlayer();
 
 	if ( pCSWeapon && !pCSWeapon->IsMarkedForDeletion() && pPlayer )
@@ -1692,9 +1692,9 @@ void CHudWeaponSelection::OnWeaponPickup( CBaseCombatWeapon *pWeapon )
 //-----------------------------------------------------------------------------
 // Purpose: sets up display for showing weapon drop
 //-----------------------------------------------------------------------------
-void CHudWeaponSelection::OnWeaponDrop( CBaseCombatWeapon *pWeapon )
+void CHudWeaponSelection::OnWeaponDrop_Impl( CBaseCombatWeapon *pWeapon )
 {
-	CWeaponCSBase* pCSWeapon = dynamic_cast<CWeaponCSBase*>( pWeapon );
+	CWeaponCSBase* pCSWeapon = entity_cast<CWeaponCSBase>( pWeapon );
 	CCSPlayer *pPlayer = GetHudPlayer();
 
 	if ( pCSWeapon && pPlayer )
@@ -1708,9 +1708,9 @@ void CHudWeaponSelection::OnWeaponDrop( CBaseCombatWeapon *pWeapon )
 //-----------------------------------------------------------------------------
 // Purpose: sets up display for showing weapon pickup
 //-----------------------------------------------------------------------------
-void CHudWeaponSelection::OnWeaponSwitch( CBaseCombatWeapon *pWeapon )
+void CHudWeaponSelection::OnWeaponSwitch_Impl( CBaseCombatWeapon *pWeapon )
 {
-	CWeaponCSBase* pCSWeapon = dynamic_cast<CWeaponCSBase*>( pWeapon );
+	CWeaponCSBase* pCSWeapon = entity_cast<CWeaponCSBase>( pWeapon );
 	CCSPlayer *pPlayer = CCSPlayer::GetLocalCSPlayer();
 
 	if ( pCSWeapon && pPlayer )
@@ -1724,16 +1724,16 @@ void CHudWeaponSelection::OnWeaponSwitch( CBaseCombatWeapon *pWeapon )
 //-----------------------------------------------------------------------------
 // Purpose: returns true if the CHudMenu should take slot1, etc commands
 //-----------------------------------------------------------------------------
-bool CHudWeaponSelection::IsHudMenuTakingInput()
+bool CHudWeaponSelection::IsHudMenuTakingInput_Impl()
 {
-	return CBaseHudWeaponSelection::IsHudMenuTakingInput();
+	return CBaseHudWeaponSelection::IsHudMenuTakingInput_Impl();
 }
 
 //-----------------------------------------------------------------------------
 // Purpose: returns true if the weapon selection hud should be hidden because
 //          the CHudMenu is open
 //-----------------------------------------------------------------------------
-bool CHudWeaponSelection::IsHudMenuPreventingWeaponSelection()
+bool CHudWeaponSelection::IsHudMenuPreventingWeaponSelection_Impl()
 {
 	return false;
 }
@@ -1741,7 +1741,7 @@ bool CHudWeaponSelection::IsHudMenuPreventingWeaponSelection()
 //-----------------------------------------------------------------------------
 // Purpose: returns true if the panel should draw
 //-----------------------------------------------------------------------------
-bool CHudWeaponSelection::ShouldDraw()
+bool CHudWeaponSelection::ShouldDraw_Impl()
 {
 	CBasePlayer *pPlayer = CBasePlayer::GetLocalPlayer();
 	if ( !pPlayer )
@@ -1753,7 +1753,7 @@ bool CHudWeaponSelection::ShouldDraw()
 		return false;
 	}
 
-	bool bret = CBaseHudWeaponSelection::ShouldDraw();
+	bool bret = CBaseHudWeaponSelection::ShouldDraw_Impl();
 	if ( !bret )
 		return false;
 
@@ -1763,9 +1763,9 @@ bool CHudWeaponSelection::ShouldDraw()
 //-----------------------------------------------------------------------------
 // Purpose: 
 //-----------------------------------------------------------------------------
-void CHudWeaponSelection::LevelInit()
+void CHudWeaponSelection::LevelInit_Impl()
 {
-	CHudElement::LevelInit();
+	CHudElement::LevelInit_Impl();
 	
 	m_iMaxSlots = clamp( m_iMaxSlots, 0, MAX_WEAPON_SLOTS );
 }
@@ -1778,19 +1778,19 @@ void CHudWeaponSelection::LevelInit()
 //-----------------------------------------------------------------------------
 // Purpose: Opens weapon selection control
 //-----------------------------------------------------------------------------
-void CHudWeaponSelection::OpenSelection( void )
+void CHudWeaponSelection::OpenSelection_Impl( void )
 {
 
-	CBaseHudWeaponSelection::OpenSelection();
+	CBaseHudWeaponSelection::OpenSelection_Impl();
 	GetClientMode()->GetViewportAnimationController()->StartAnimationSequence("OpenWeaponSelectionMenu");
 }
 
 //-----------------------------------------------------------------------------
 // Purpose: Closes weapon selection control
 //-----------------------------------------------------------------------------
-void CHudWeaponSelection::HideSelection( void )
+void CHudWeaponSelection::HideSelection_Impl( void )
 {
-	CBaseHudWeaponSelection::HideSelection();
+	CBaseHudWeaponSelection::HideSelection_Impl();
 	GetClientMode()->GetViewportAnimationController()->StartAnimationSequence("CloseWeaponSelectionMenu");
 }
 
@@ -1817,7 +1817,7 @@ CBaseCombatWeapon *CHudWeaponSelection::FindNextWeaponInWeaponSelection(int iCur
 		if (selectionMode != WEAPON_SELECTION_NORMAL)
 		{
 			// skip over weapon types we arent including in this list
-			CWeaponCSBase* pCSWeapon = dynamic_cast< CWeaponCSBase * >( pWeapon );
+			CWeaponCSBase* pCSWeapon = entity_cast<CWeaponCSBase>( pWeapon );
 			if (!pCSWeapon)
 				continue;
 			bool isGrenade = pCSWeapon->IsKindOf( WEAPONTYPE_GRENADE );
@@ -1972,44 +1972,44 @@ void CHudWeaponSelection::SetSelectedWeapon( CBaseCombatWeapon *pWeapon )
 }
 
 // Switch to knife
-void CHudWeaponSelection::UserCmd_Slot3( void )
+void CHudWeaponSelection::UserCmd_Slot3_Impl( void )
 {
 	//SelectSpecificWeapon( WEAPON_KNIFE );
 	CycleToNextWeapon( WEAPON_SELECTION_MELEE );
 }
 
 // Switch to breach charges
-void CHudWeaponSelection::UserCmd_Slot5( void )
+void CHudWeaponSelection::UserCmd_Slot5_Impl( void )
 {
 	CycleToNextWeapon( WEAPON_SELECTION_ITEMSLOT );
 }
 
 // Switch to hegrenade
-void CHudWeaponSelection::UserCmd_Slot6( void )
+void CHudWeaponSelection::UserCmd_Slot6_Impl( void )
 {
 	SelectSpecificWeapon( WEAPON_HEGRENADE );
 }
 
 // Switch to flashbang
-void CHudWeaponSelection::UserCmd_Slot7( void )
+void CHudWeaponSelection::UserCmd_Slot7_Impl( void )
 {
 	SelectSpecificWeapon( WEAPON_FLASHBANG );
 }
 
 // Switch to smoke grenade
-void CHudWeaponSelection::UserCmd_Slot8( void )
+void CHudWeaponSelection::UserCmd_Slot8_Impl( void )
 {
 	SelectSpecificWeapon( WEAPON_SMOKEGRENADE );
 }
 
 // Switch to decoy
-void CHudWeaponSelection::UserCmd_Slot9( void )
+void CHudWeaponSelection::UserCmd_Slot9_Impl( void )
 {
 	SelectSpecificWeapon( WEAPON_DECOY );
 }
 
 // Switch to molotov
-void CHudWeaponSelection::UserCmd_Slot10( void )
+void CHudWeaponSelection::UserCmd_Slot10_Impl( void )
 {
 	CCSPlayer *pPlayer = CCSPlayer::GetLocalCSPlayer();
 
@@ -2023,13 +2023,13 @@ void CHudWeaponSelection::UserCmd_Slot10( void )
 }
 
 // Switch to taser
-void CHudWeaponSelection::UserCmd_Slot11( void )
+void CHudWeaponSelection::UserCmd_Slot11_Impl( void )
 {
 	SelectSpecificWeapon( WEAPON_TASER );
 }
 
 // Cycle grenades
-void CHudWeaponSelection::UserCmd_Slot4( void )
+void CHudWeaponSelection::UserCmd_Slot4_Impl( void )
 {
 	CycleToNextWeapon( WEAPON_SELECTION_GRENADE );
 }
@@ -2174,7 +2174,7 @@ void CHudWeaponSelection::CycleToPrevWeapon( void )
 //-----------------------------------------------------------------------------
 // Purpose: Switches the last weapon the player was using
 //-----------------------------------------------------------------------------
-void CHudWeaponSelection::SwitchToLastWeapon( void )
+void CHudWeaponSelection::SwitchToLastWeapon_Impl( void )
 {
 	// Get the player's last weapon
 	CBasePlayer *player = CBasePlayer::GetLocalPlayer();
@@ -2277,7 +2277,7 @@ CBaseCombatWeapon *CHudWeaponSelection::GetWeaponInSlotForTarget( CBasePlayer *p
 //-----------------------------------------------------------------------------
 // Purpose: Player has chosen to draw the currently selected weapon
 //-----------------------------------------------------------------------------
-void CHudWeaponSelection::SelectWeapon( void )
+void CHudWeaponSelection::SelectWeapon_Impl( void )
 {
 	if ( !GetSelectedWeapon() )
 	{
@@ -2327,7 +2327,7 @@ void CHudWeaponSelection::SelectWeapon( void )
 //-----------------------------------------------------------------------------
 // Purpose: Abort selecting a weapon
 //-----------------------------------------------------------------------------
-void CHudWeaponSelection::CancelWeaponSelection()
+void CHudWeaponSelection::CancelWeaponSelection_Impl()
 {
 	CBasePlayer *player = CBasePlayer::GetLocalPlayer();
 	if ( !player )
@@ -2418,7 +2418,7 @@ void CHudWeaponSelection::SelectWeaponSlot( int iSlot )
 			pPlayer->EmitSound( "Player.WeaponSelectionMoveSlot" );
 }
 
-bool CHudWeaponSelection::IsWeaponSelectable()
+bool CHudWeaponSelection::IsWeaponSelectable_Impl()
 {
 	if (IsInSelectionMode())
 		return true;
@@ -2441,7 +2441,7 @@ public:
 static CCSInput g_Input;
 
 // Expose this interface
-IInput *input = ( IInput * )&g_Input;
+CInput *input = ( CInput * )&g_Input;
 
 using namespace ::ks::reflect;
 
@@ -2578,7 +2578,6 @@ bool CCSPlayerInventory::MoveItemToBackpack( globalindex_t iGlobalIndex )
 //-----------------------------------------------------------------------------
 void CCSPlayerInventory::InventoryReceived( EItemRequestResult eResult, int iItems )
 {
-	BaseClass::InventoryReceived( eResult, iItems );
 }
 
 //-----------------------------------------------------------------------------
@@ -2593,7 +2592,7 @@ void CCSPlayerInventory::DumpInventoryToConsole( bool bRoot )
 //-----------------------------------------------------------------------------
 bool CCSPlayerInventory::ItemShouldBeIncluded( int iItemPosition )
 {
-	return BaseClass::ItemShouldBeIncluded( iItemPosition );
+	return true;
 }
 
 class CBaseLesson;
@@ -2662,7 +2661,7 @@ bool CScriptedIconLesson::Mod_ProcessElementAction( int iAction, bool bNot, cons
 		}
 		case LESSON_ACTION_HAS_DEFUSER:
 			{
-				CCSPlayer *pPlayer = dynamic_cast< CCSPlayer* >( pVar );
+				CCSPlayer *pPlayer = entity_cast<CCSPlayer>( pVar );
 
 				if ( !pPlayer )
 				{
@@ -2691,7 +2690,7 @@ bool CScriptedIconLesson::Mod_ProcessElementAction( int iAction, bool bNot, cons
 
 		case LESSON_ACTION_HAS_ANY_ITEMS:
 			{
-				CCSPlayer *pPlayer = dynamic_cast< CCSPlayer* >( pVar );
+				CCSPlayer *pPlayer = entity_cast<CCSPlayer>( pVar );
 
 				if ( !pPlayer )
 				{
@@ -2727,7 +2726,7 @@ bool CScriptedIconLesson::Mod_ProcessElementAction( int iAction, bool bNot, cons
 			}
 		case LESSON_ACTION_HAS_MULTIPLE_ITEMS:
 			{
-				CCSPlayer *pPlayer = dynamic_cast< CCSPlayer* >( pVar );
+				CCSPlayer *pPlayer = entity_cast<CCSPlayer>( pVar );
 
 				if ( !pPlayer )
 				{
@@ -2758,7 +2757,7 @@ bool CScriptedIconLesson::Mod_ProcessElementAction( int iAction, bool bNot, cons
 			}
 		case LESSON_ACTION_HAS_MULTIPLE_WEAPONS:
 			{
-				CCSPlayer *pPlayer = dynamic_cast< CCSPlayer* >( pVar );
+				CCSPlayer *pPlayer = entity_cast<CCSPlayer>( pVar );
 
 				if ( !pPlayer )
 				{
@@ -2790,7 +2789,7 @@ bool CScriptedIconLesson::Mod_ProcessElementAction( int iAction, bool bNot, cons
 			}
 		case LESSON_ACTION_HAS_BUYMENU_OPEN:
 			{
-				CCSPlayer *pPlayer = dynamic_cast< CCSPlayer* >( pVar );
+				CCSPlayer *pPlayer = entity_cast<CCSPlayer>( pVar );
 				if ( !pPlayer )
 				{
 					if ( gameinstructor_verbose.GetInt() > 0 && ShouldShowSpew() )

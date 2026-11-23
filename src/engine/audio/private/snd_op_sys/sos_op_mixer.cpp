@@ -8,7 +8,6 @@ import ks.core.color;
 import ks.core.logging;
 import ks.core.platform;
 import ks.platform;
-import ks.simd;
 import ks.tier1.keyvalues;
 import ks.tier1.strtools;
 
@@ -25,6 +24,7 @@ import ks.tier1.strtools;
 
 #include "sos_op.h"
 #include "sos_op_mixer.h"
+#include "sos_op_kinds.h"
 
 #include "snd_mixgroups.h"
 
@@ -43,7 +43,7 @@ SOS_REGISTER_OUTPUT_FLOAT( CSosOperatorMixGroup, m_flOutputLevel, SO_SINGLE, "ou
 SOS_REGISTER_OUTPUT_FLOAT( CSosOperatorMixGroup, m_flOutputDSP, SO_SINGLE, "output_dsp" );
 SOS_END_OPERATOR_CONSTRUCTOR( CSosOperatorMixGroup, "get_soundmixer"  )
 
-void CSosOperatorMixGroup::SetDefaults( void *pVoidMem ) const
+void CSosOperatorMixGroup::SetDefaults_Impl( void *pVoidMem ) const
 {
 	CSosOperatorMixGroup_t *pStructMem = (CSosOperatorMixGroup_t *)pVoidMem;
 
@@ -54,7 +54,7 @@ void CSosOperatorMixGroup::SetDefaults( void *pVoidMem ) const
 	SOS_INIT_OUTPUT_VAR( m_flOutputDSP, SO_SINGLE, 1.0 )
 
 }
-void CSosOperatorMixGroup::Execute( void *pVoidMem, channel_t *pChannel, CScratchPad *pScratchPad, CSosOperatorStack *pStack, int nOpIndex ) const
+void CSosOperatorMixGroup::Execute_Impl( void *pVoidMem, channel_t *pChannel, CScratchPad *pScratchPad, CSosOperatorStack *pStack, int nOpIndex ) const
 {
 	CSosOperatorMixGroup_t *pStructMem = (CSosOperatorMixGroup_t *)pVoidMem;
 
@@ -95,18 +95,18 @@ void CSosOperatorMixGroup::Execute( void *pVoidMem, channel_t *pChannel, CScratc
 	pChannel->last_mixgroupid = pStructMem->m_nMixGroupIndex;
 }
 
-void CSosOperatorMixGroup::Print( void *pVoidMem, CSosOperatorStack *pStack, int nOpIndex, int nLevel ) const
+void CSosOperatorMixGroup::Print_Impl( void *pVoidMem, CSosOperatorStack *pStack, int nOpIndex, int nLevel ) const
 {
 	PrintBaseParams( pVoidMem, pStack, nOpIndex, nLevel );
 	CSosOperatorMixGroup_t *pStructMem = (CSosOperatorMixGroup_t *)pVoidMem;
 	Log_Msg( LOG_SND_OPERATORS, OpColor, "%*smixgroup: %s\n", nLevel, "    ", MXR_GetGroupnameFromId( pStructMem->m_nMixGroupIndex ));
 
 }
-void CSosOperatorMixGroup::OpHelp( ) const
+void CSosOperatorMixGroup::OpHelp_Impl( ) const
 {
 
 }
-void CSosOperatorMixGroup::ParseKV( CSosOperatorStack *pStack, void *pVoidMem, KeyValues *pOpKeys ) const
+void CSosOperatorMixGroup::ParseKV_Impl( CSosOperatorStack *pStack, void *pVoidMem, KeyValues *pOpKeys ) const
 {
 	CSosOperatorMixGroup_t *pStructMem = (CSosOperatorMixGroup_t *)pVoidMem;
 	bool bHasMixGroupIndex = false;

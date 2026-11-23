@@ -55,7 +55,10 @@ enum MatrixAxisType_t
 	return (0.5f * rroot) * (3.f - (x * rroot) * rroot);
 }
 
-// DirectXMath's scalar sin/cos, ported bit-exact so this widely included header doesn't pull it in.
+// Scalar sin/cos polynomials ported bit-exact from Microsoft DirectXMath's
+// XMScalarSinCosEst / XMScalarCosEst (Fast*) and XMScalarSinCos (Math*).
+// Copyright (c) Microsoft Corporation. Licensed under the MIT License.
+// https://github.com/microsoft/DirectXMath
 namespace math_scalar
 {
 	inline constexpr float kPi       = 3.141592654f;

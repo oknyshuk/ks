@@ -6,8 +6,8 @@
 #include "matchsystem.h"
 #include "playermanager.h"
 
-static CMatchSystem s_MatchSystem;
-CMatchSystem *g_pMatchSystem = &s_MatchSystem;
+static IMatchSystem s_MatchSystem;
+IMatchSystem *g_pMatchSystem = &s_MatchSystem;
 
 bool IsValidXNKID( XNKID xnkid )
 {
@@ -19,24 +19,23 @@ bool IsValidXNKID( XNKID xnkid )
 	return false;
 }
 
-CMatchSystem::CMatchSystem()
+IMatchSystem::IMatchSystem()
 {
 }
 
-CMatchSystem::~CMatchSystem()
+IMatchSystem::~IMatchSystem()
 {
 }
 
-IPlayerManager * CMatchSystem::GetPlayerManager()
+IPlayerManager * IMatchSystem::GetPlayerManager()
 {
 	return g_pPlayerManager;
 }
 
-IMatchVoice * CMatchSystem::GetMatchVoice()
+IMatchVoice * IMatchSystem::GetMatchVoice()
 {
 	return g_pMatchVoice;
 }
 
 //-----------------------------------------------------------------------------
-#include "facade/imatchsystem.inl"
 import ks.core.platform;

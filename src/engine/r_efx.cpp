@@ -11,7 +11,6 @@
 #include "cl_main.h"
 #include "decal.h"
 #include "client.h"
-#include "facade/ivefx.inl"
 import ks.core.basetypes;
 import ks.math.compressed_vector;
 import ks.math.mathlib;
@@ -20,17 +19,17 @@ import ks.math.vector;
 import ks.tier1.createinterface;
 
 // Effects API object.
-static CVEfx efx;
+static IVEfx efx;
 
 // Engine internal accessor to effects api ( see cl_parsetent.cpp, etc. )
-CVEfx *g_pEfx = &efx;
+IVEfx *g_pEfx = &efx;
  
 extern	CClientState	cl;
 
 //-----------------------------------------------------------------------------
 // Purpose: 
 //-----------------------------------------------------------------------------
-int CVEfx::Draw_DecalIndexFromName( char *name )
+int IVEfx::Draw_DecalIndexFromName( char *name )
 {
 	bool found = false;
 	return ::Draw_DecalIndexFromName( name, &found );
@@ -39,7 +38,7 @@ int CVEfx::Draw_DecalIndexFromName( char *name )
 //-----------------------------------------------------------------------------
 // Retrieve decal texture name from decal by index
 //-----------------------------------------------------------------------------
-const char *CVEfx::Draw_DecalNameFromIndex( int nIndex )
+const char *IVEfx::Draw_DecalNameFromIndex( int nIndex )
 {
 	return ::Draw_DecalNameFromIndex( nIndex );
 }
@@ -53,13 +52,13 @@ const char *CVEfx::Draw_DecalNameFromIndex( int nIndex )
 //			position - 
 //			flags - 
 //-----------------------------------------------------------------------------
-void CVEfx::DecalShoot( int textureIndex, int entity, const model_t *model, const Vector& model_origin, const QAngle& model_angles, const Vector& position, const Vector *saxis, int flags, const Vector *pNormal, int nAdditionalDecalFlags )
+void IVEfx::DecalShoot( int textureIndex, int entity, const model_t *model, const Vector& model_origin, const QAngle& model_angles, const Vector& position, const Vector *saxis, int flags, const Vector *pNormal, int nAdditionalDecalFlags )
 {
 	color32 white = {255,255,255,255};
 	DecalColorShoot( textureIndex, entity, model, model_origin, model_angles, position, saxis, flags, white, pNormal, nAdditionalDecalFlags );
 }
 
-void CVEfx::DecalColorShoot( int textureIndex, int entity, const model_t *model, const Vector& model_origin, const QAngle& model_angles, 
+void IVEfx::DecalColorShoot( int textureIndex, int entity, const model_t *model, const Vector& model_origin, const QAngle& model_angles, 
 	const Vector& position, const Vector *saxis, int flags, const color32 &rgbaColor, const Vector *pNormal, int nAdditionalDecalFlags )
 {
 	Vector localPosition = position;
@@ -84,7 +83,7 @@ void CVEfx::DecalColorShoot( int textureIndex, int entity, const model_t *model,
 //			flags - 
 //			&rgbaColor - 
 //-----------------------------------------------------------------------------
-void CVEfx::PlayerDecalShoot( IMaterial *material, void *userdata, int entity, const model_t *model, const Vector& model_origin, const QAngle& model_angles, 
+void IVEfx::PlayerDecalShoot( IMaterial *material, void *userdata, int entity, const model_t *model, const Vector& model_origin, const QAngle& model_angles, 
 	const Vector& position, const Vector *saxis, int flags, const color32 &rgbaColor, int nAdditionalDecalFlags )
 {
 	Vector localPosition = position;
@@ -103,12 +102,12 @@ void CVEfx::PlayerDecalShoot( IMaterial *material, void *userdata, int entity, c
 // Input  : key - 
 // Output : dlight_t
 //-----------------------------------------------------------------------------
-dlight_t *CVEfx::CL_AllocDlight( int key )
+dlight_t *IVEfx::CL_AllocDlight( int key )
 {
 	return ::CL_AllocDlight( key );
 }
 
-int CVEfx::CL_GetActiveDLights( dlight_t *pList[MAX_DLIGHTS] )
+int IVEfx::CL_GetActiveDLights( dlight_t *pList[MAX_DLIGHTS] )
 {
 	int nOut = 0;
 	if ( g_bActiveDlights )
@@ -130,14 +129,14 @@ int CVEfx::CL_GetActiveDLights( dlight_t *pList[MAX_DLIGHTS] )
 // Input  : key - 
 // Output : dlight_t
 //-----------------------------------------------------------------------------
-dlight_t *CVEfx::CL_AllocElight( int key )
+dlight_t *IVEfx::CL_AllocElight( int key )
 {
 	return ::CL_AllocElight( key );
 }
 
 
 // Given an elight key, find it. Does not search ordinary dlights. May return NULL.
-dlight_t *CVEfx::GetElightByKey( int key )
+dlight_t *IVEfx::GetElightByKey( int key )
 {
 	if ( g_bActiveElights )
 	{
@@ -165,5 +164,6 @@ dlight_t *CVEfx::GetElightByKey( int key )
 }
 
 // Expose it to the client .dll
-static CVEfx s_Singleton_CVEfx;
-static InterfaceReg s_Reg_CVEfx_IVEfx( []() -> void * { return static_cast<IVEfx *>( &s_Singleton_CVEfx ); }, VENGINE_EFFECTS_INTERFACE_VERSION );;
+static IVEfx s_Singleton_CVEfx;
+#include "engine_entry.h"
+IVEfx &ks::eng::efx() { return s_Singleton_CVEfx; }

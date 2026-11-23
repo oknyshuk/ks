@@ -9,13 +9,14 @@
 #include "materialsystem/ishaderapi.h"
 #include "materialsystem/imaterialsystemhardwareconfig.h"
 #include "shaderlib/baseshader_declarations.h"
+#include "shaderlib/ShaderDLL.h"
 import ks.core.basetypes;
 
 //-----------------------------------------------------------------------------
 // Forward declarations
 //-----------------------------------------------------------------------------
 class IMaterialVar;
-class CPerInstanceContextData;
+using CPerInstanceContextData = CBasePerInstanceContextData;
 
 
 
@@ -27,30 +28,41 @@ class CPerInstanceContextData;
 class CBaseShader : public IShader
 {
 public:
-	// constructor
-	CBaseShader();
+	// The shader interface's implementations (see IShader); a shader declares its own M_Impl to
+	// override one. The ones without a useful default are defined by every shader (SHADER_INIT &
+	// co., cshader.h).
+	char const* GetName_Impl() const { return ""; }
+	int GetFlags_Impl() const { return 0; }
+	char const* GetFallbackShader_Impl( IMaterialVar** params ) const { return 0; }
+	int GetParamCount_Impl( ) const;
+	const ShaderParamInfo_t& GetParamInfo_Impl( int paramIndex ) const;
+	void OnInitShaderParams_Impl( IMaterialVar** ppParams, const char *pMaterialName ) {}
+	void OnInitShaderInstance_Impl( IMaterialVar **params, IShaderSystem *pShaderInit, const char *pMaterialName ) {}
+	void OnDrawElements_Impl( IMaterialVar **params, IShaderShadow* pShaderShadow, IShaderDynamicAPI* pShaderAPI, VertexCompressionType_t vertexCompression, CBasePerMaterialContextData **pContextDataPtr ) {}
+	int ComputeModulationFlags_Impl( IMaterialVar** params, IShaderDynamicAPI* pShaderAPI );
+	bool NeedsPowerOfTwoFrameBufferTexture_Impl( IMaterialVar **params, bool bCheckSpecificToThisFrame ) const;
+	bool NeedsFullFrameBufferTexture_Impl( IMaterialVar **params, bool bCheckSpecificToThisFrame ) const;
+	bool IsTranslucent_Impl( IMaterialVar **params ) const;
+	void ExecuteFastPath_Impl( int * vsDynIndex, int *psDynIndex, IMaterialVar** params,
+		IShaderDynamicAPI * pShaderAPI, VertexCompressionType_t vertexCompression, CBasePerMaterialContextData **pContextDataPtr,
+		BOOL bCSMEnabled )
+	{
+		*vsDynIndex = -1;
+		*psDynIndex = -1;
+	}
+	void SetPPParams_Impl( IMaterialVar **params ) { s_ppParams = params; }
+	void SetModulationFlags_Impl( int modulationFlags ) { s_nModulationFlags = modulationFlags; }
 
-	// Methods inherited from IShader
-	virtual char const* GetFallbackShader( IMaterialVar** params ) const { return 0; }
-	virtual int GetParamCount( ) const;
-	virtual const ShaderParamInfo_t& GetParamInfo( int paramIndex ) const;
-
-	virtual void InitShaderParams( IMaterialVar** ppParams, const char *pMaterialName );
-	virtual void InitShaderInstance( IMaterialVar** ppParams, IShaderInit *pShaderInit, const char *pMaterialName, const char *pTextureGroupName );
-	virtual void DrawElements( IMaterialVar **params, int nModulationFlags, IShaderShadow* pShaderShadow, IShaderDynamicAPI* pShaderAPI,
-								VertexCompressionType_t vertexCompression, CBasePerMaterialContextData **pContext, CBasePerInstanceContextData** pInstanceDataPtr );
-
-	virtual int ComputeModulationFlags( IMaterialVar** params, IShaderDynamicAPI* pShaderAPI );
-	virtual bool NeedsPowerOfTwoFrameBufferTexture( IMaterialVar **params, bool bCheckSpecificToThisFrame = true ) const;
-	virtual bool NeedsFullFrameBufferTexture( IMaterialVar **params, bool bCheckSpecificToThisFrame = true ) const;
-	virtual bool IsTranslucent( IMaterialVar **params ) const;
+	// The framing IShader puts around the shader's OnInitShaderParams / OnInitShaderInstance /
+	// OnDrawElements.
+	void BeginInitShaderParams( IMaterialVar** ppParams );
+	void EndInitShaderParams();
+	void BeginInitShaderInstance( IMaterialVar** ppParams, IShaderSystem *pShaderInit, const char *pTextureGroupName );
+	void EndInitShaderInstance();
+	void BeginDrawElements( IMaterialVar **ppParams, int nModulationFlags, IShaderShadow* pShaderShadow, IShaderDynamicAPI* pShaderAPI, CBasePerInstanceContextData** pInstanceDataPtr );
+	void EndDrawElements();
 
 public:
-	// These functions must be implemented by the shader
-	virtual void OnInitShaderParams( IMaterialVar** ppParams, const char *pMaterialName ) {}
-	virtual void OnInitShaderInstance( IMaterialVar** ppParams, IShaderInit *pShaderInit, const char *pMaterialName ) = 0;
-	virtual void OnDrawElements( IMaterialVar **params, IShaderShadow* pShaderShadow, IShaderDynamicAPI* pShaderAPI, VertexCompressionType_t vertexCompression, CBasePerMaterialContextData **pContextDataPtr ) = 0;
-
 	// Sets the default shadow state
 	void SetInitialShadowState( );
  
@@ -152,8 +164,6 @@ public:
 	void ApplyColor2Factor( float *pColorOut, bool isLinearSpace = false ) const;		// (*pColorOut) *= COLOR2
 	
 	static inline IMaterialVar **GetPPParams();
-	void SetPPParams( IMaterialVar **params ) { s_ppParams = params; }
-	void SetModulationFlags( int modulationFlags ) { s_nModulationFlags = modulationFlags; }
 
 private:
 	// This is a per-instance state which is handled completely by the system
@@ -167,7 +177,7 @@ protected:
 	static const char *s_pTextureGroupName; // Current material's texture group name.
 	static IShaderShadow *s_pShaderShadow;
 	static IShaderDynamicAPI *s_pShaderAPI;
-	static IShaderInit *s_pShaderInit;
+	static IShaderSystem *s_pShaderInit;
 private:
 	static int s_nPassCount;
 	static int s_nModulationFlags;

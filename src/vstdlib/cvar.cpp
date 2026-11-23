@@ -8,7 +8,6 @@ import ks.core.scratcharena;
 import ks.core.threadtools;
 import ks.core.vprof;
 import ks.platform;
-import ks.simd;
 import ks.tier1.byte_reader;
 import ks.tier1.convar;
 import ks.tier1.cvar;
@@ -16,7 +15,6 @@ import ks.tier1.fmtstr;
 import ks.tier1.iappsystem;
 import ks.tier1.iconvar;
 import ks.tier1.icvar;
-import ks.tier1.createinterface;
 import ks.tier1.interfaces;
 import ks.tier1.keyvalues;
 import ks.tier1.kvpacker;
@@ -27,7 +25,6 @@ import ks.tier1.tier1;
 import ks.tier1.timeutils;
 import ks.tier1.uniqueid;
 import ks.tier1.vector_ops;
-import ks.vstdlib.cvar;
 import std;
 
 
@@ -46,19 +43,12 @@ static FnConVarsLinkable_t s_fnLinkable = DefaultAreConVarsLinkable;
 
 
 //-----------------------------------------------------------------------------
-// Factor for CVars 
+// The one cvar system
 //-----------------------------------------------------------------------------
 static ICvar s_Cvar;
-static InterfaceReg s_Reg_ICvar( []() -> void * { return static_cast<ICvar *>( &s_Cvar ); }, CVAR_INTERFACE_VERSION );;
-
-
-//-----------------------------------------------------------------------------
-// Returns a CVar dictionary for tool usage
-//-----------------------------------------------------------------------------
-CreateInterfaceFn VStdLib_GetICVarFactory()
-{
-	return Sys_GetFactoryThis();
-}
+// Null until Connect(): a ConVarRef made by a static initializer must not search the (not yet constructed) system.
+ICvar *cvar = nullptr;
+ICvar *g_pCVar = nullptr;
 
 
 //-----------------------------------------------------------------------------
@@ -76,19 +66,18 @@ ICvar::ICvar() : m_TempConsoleBuffer( 1024 )
 //-----------------------------------------------------------------------------
 // App system protocol
 //-----------------------------------------------------------------------------
-bool ICvar::Connect( CreateInterfaceFn factory )
+bool ICvar::Connect()
 {
-	ConnectTier1Libraries( &factory, 1 );
-
+	cvar = g_pCVar = &s_Cvar;
 	ConVar_Register();
 	return true;
 }
 
 void ICvar::Disconnect()
 {
+	cvar = g_pCVar = nullptr;
 	ConVar_Unregister();
 	s_fnLinkable = DefaultAreConVarsLinkable;
-	DisconnectTier1Libraries();
 
 	contract_assert( m_SplitScreenAddedConVarsMap.empty() );
 }
@@ -100,15 +89,6 @@ InitReturnVal_t ICvar::Init()
 
 void ICvar::Shutdown()
 {
-}
-
-void *ICvar::QueryInterface( const char *pInterfaceName )
-{
-	// We implement the ICvar interface
-	if ( !V_strcmp( pInterfaceName, CVAR_INTERFACE_VERSION ) )
-		return (ICvar*)this;
-
-	return nullptr;
 }
 
 

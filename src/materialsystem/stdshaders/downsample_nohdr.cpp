@@ -2,7 +2,6 @@
 // Copyright (c) 1996-2005 Valve Corporation
 
 import ks.platform;
-import ks.simd;
 import ks.tier1.convar;
 import ks.tier1.iconvar;
 #include "BaseVSShader.h"
@@ -10,6 +9,7 @@ import std;
 
 #include "Downsample_nohdr_ps20.inc"
 #include "Downsample_nohdr_ps20b.inc"
+#include "shader_classes.h"
 
 static ConVar r_bloomtintr( "r_bloomtintr", "0.3", FCVAR_MATERIAL_SYSTEM_THREAD );
 static ConVar r_bloomtintg( "r_bloomtintg", "0.59", FCVAR_MATERIAL_SYSTEM_THREAD );
@@ -66,7 +66,7 @@ BEGIN_VS_SHADER_FLAGS( Downsample_nohdr, "Help for Downsample_nohdr", SHADER_NOT
 
 			pShaderShadow->SetVertexShader( "Downsample_vs20", 0 );
 			
-			if( g_pHardwareConfig->SupportsPixelShaders_2_b() || g_pHardwareConfig->ShouldAlwaysUseShaderModel2bShaders() )
+			if( g_pHardwareConfig->SupportsPixelShaders_2_b() )
 			{
 				DECLARE_STATIC_PIXEL_SHADER( downsample_nohdr_ps20b );
 				SET_STATIC_PIXEL_SHADER_COMBO( BLOOMTYPE, params[BLOOMTYPE]->GetIntValue() );
@@ -124,7 +124,7 @@ BEGIN_VS_SHADER_FLAGS( Downsample_nohdr, "Help for Downsample_nohdr", SHADER_NOT
 			vPsConst1[1] = params[BLOOMSATURATION]->GetFloatValue();
 			pShaderAPI->SetPixelShaderConstant( 1, vPsConst1, 1 );
 
-			if( g_pHardwareConfig->SupportsPixelShaders_2_b() || g_pHardwareConfig->ShouldAlwaysUseShaderModel2bShaders() )
+			if( g_pHardwareConfig->SupportsPixelShaders_2_b() )
 			{
 				int floatBackBuffer = ( ( g_pHardwareConfig->GetHDRType() == HDR_TYPE_FLOAT ) && !false ) ? 1 : 0;
 

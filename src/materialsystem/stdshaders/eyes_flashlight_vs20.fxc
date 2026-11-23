@@ -59,7 +59,7 @@ struct VS_INPUT
 struct VS_OUTPUT
 {
     float4 projPos				: POSITION;			// Projection-space position
-#if !defined( _X360 ) && !defined( SHADER_MODEL_VS_3_0 )
+#if !defined( SHADER_MODEL_VS_3_0 )
 	float  fog					: FOG;				// Fixed-function fog factor
 #endif
 	float4 spotTexCoord			: TEXCOORD0;		// Spotlight texture coordinates
@@ -110,7 +110,7 @@ VS_OUTPUT main( const VS_INPUT v )
 	o.projPosXYZ = projPos.xyz;
 	o.worldPos   = worldPos.xyz;
 
-#if !defined( _X360 ) && !defined( SHADER_MODEL_VS_3_0 )
+#if !defined( SHADER_MODEL_VS_3_0 )
 	o.fog = CalcFixedFunctionFog( worldPos, g_FogType );
 #endif
 

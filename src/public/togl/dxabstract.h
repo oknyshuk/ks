@@ -6,7 +6,6 @@ import ks.core.basetypes;
 import ks.core.platform;
 import ks.core.types;
 import ks.platform;
-import ks.simd;
 #include "togl/rendermechanism.h"
 #include "togl/dxabstract_types.h"
 
@@ -53,12 +52,6 @@ typedef ID3DXMatrixStack* LPD3DXMATRIXSTACK;
 // ------------------------------------------------------------------------------------------------------------------------------ //
 // D3DX
 // ------------------------------------------------------------------------------------------------------------------------------ //
-struct ID3DXInclude
-{
-	virtual HRESULT Open(D3DXINCLUDE_TYPE IncludeType, LPCSTR pFileName, LPCVOID pParentData, LPCVOID *ppData, UINT *pBytes);
-	virtual HRESULT Close(LPCVOID pData);
-};
-typedef ID3DXInclude* LPD3DXINCLUDE;
 
 
 struct  ID3DXBuffer : public IUnknown

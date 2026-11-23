@@ -3,12 +3,12 @@
 
 import ks.core.basetypes;
 import ks.platform;
-import ks.simd;
 import ks.tier1.convar;
 import ks.tier1.iconvar;
 import ks.tier1.interfaces;
 #include "BaseVSShader.h"
 #include "phong_dx9_helper.h"
+#include "shader_context_kinds.h"
 import std;
 #include "phong_vs20.inc"
 #include "phong_ps20b.inc"
@@ -228,11 +228,8 @@ void InitPhong_DX9( CBaseVSShader *pShader, IMaterialVar** params, VertexLitGene
 //-----------------------------------------------------------------------------
 // Draws the shader
 //-----------------------------------------------------------------------------
-class CPhong_DX9_Context : public CBasePerMaterialContextData
-{
-public:
-	CCommandBufferBuilder< CFixedCommandStorageBuffer< 800 > > m_SemiStaticCmdsOut;
-};
+CPhong_DX9_Context::CPhong_DX9_Context() : CBasePerMaterialContextData( ShaderContextKinds::kind_of< CPhong_DX9_Context > )
+{}
 
 struct PhongShaderInfo_t
 {
@@ -1240,3 +1237,5 @@ void DrawPhong_DX9_ExecuteFastPath( int *vsDynIndex, int *psDynIndex,
 
 	pShaderAPI->EndPerfEvent();
 }
+
+

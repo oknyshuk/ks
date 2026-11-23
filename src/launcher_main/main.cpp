@@ -5,18 +5,16 @@
 // this executable, so there is nothing to locate or load: call straight into the launcher.
 
 import ks.platform;
-import ks.simd;
-import ks.tier1.createinterface;
-import ks.tier1.interfaces;
-#include "game_entry.h"
+
+// Both game sides are linked into this executable; they define the entry points of game_entry.h.
 import ks.server;
 import ks.client;
 
-// Both game sides are linked into this executable.
-static void *ServerFactory( const char *pName, int *pReturnCode ) { return ks::server::create_interface( pName, pReturnCode ); }
-static void *ClientFactory( const char *pName, int *pReturnCode ) { return ks::client::create_interface( pName, pReturnCode ); }
-CreateInterfaceFn ServerGameFactory() { return &ServerFactory; }
-CreateInterfaceFn ClientGameFactory() { return &ClientFactory; }
+// srceng is not a dedicated server: the engine never calls these.
+#include "idedicatedexports.h"
+void DedicatedExports_Sys_Printf( const char * ) {}
+void DedicatedExports_RunServer() {}
+bool DedicatedExports_IsGuiDedicatedServer() { return false; }
 
 extern "C" int LauncherMain( int argc, char **argv );
 

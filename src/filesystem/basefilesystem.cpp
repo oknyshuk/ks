@@ -15,7 +15,6 @@ import ks.core.types;
 import ks.core.vprof;
 import ks.core.wchartypes;
 import ks.platform;
-import ks.simd;
 import ks.tier1.byte_reader;
 import ks.tier1.checksum_crc;
 import ks.tier1.checksum_md5;
@@ -41,7 +40,9 @@ import ks.tier1.timeutils;
 import ks.tier1.uniqueid;
 import ks.tier1.vector_ops;
 import ks.vstdlib.jobthread;
-#include "basefilesystem.h"
+#include "filesystem_impl.h"
+#include "packfile.h"
+#include "bspfile.h"
 import std;
 #include "tier2/tier2.h"
 #include "zip_utils.h"
@@ -207,8 +208,8 @@ static char const * V_FormatFilenameForSymlinking( char (&tempSymlinkBuffer)[MAX
 #define CHECK_DOUBLE_SLASHES( x ) contract_assert( V_CheckDoubleSlashes(x) == false );
 
 
-static CBaseFileSystem *g_pBaseFileSystem;
-CBaseFileSystem *BaseFileSystem()
+static IFileSystem *g_pBaseFileSystem;
+IFileSystem *BaseFileSystem()
 {
 	return g_pBaseFileSystem;
 }
@@ -239,18 +240,18 @@ struct FileOpenDuplicateTime_t
 std::vector< FileOpenDuplicateTime_t* > g_FileOpenDuplicateTimes;	// Used to debug approximate time spent reading files duplicate times
 std::recursive_mutex g_FileOpenDuplicateTimesMutex;
 
-std::string_view	CBaseFileSystem::m_GamePathID;
-std::string_view	CBaseFileSystem::m_BSPPathID;
-bool		CBaseFileSystem::m_bFoundXboxImageInCache;
-bool		CBaseFileSystem::m_bLaunchedFromXboxHDD;		
-bool		CBaseFileSystem::m_bDVDHosted;	
-bool		CBaseFileSystem::m_bAllowXboxInstall;			
-bool		CBaseFileSystem::m_bSearchPathsPatchedAfterInstall;
+std::string_view	IFileSystem::m_GamePathID;
+std::string_view	IFileSystem::m_BSPPathID;
+bool		IFileSystem::m_bFoundXboxImageInCache;
+bool		IFileSystem::m_bLaunchedFromXboxHDD;		
+bool		IFileSystem::m_bDVDHosted;	
+bool		IFileSystem::m_bAllowXboxInstall;			
+bool		IFileSystem::m_bSearchPathsPatchedAfterInstall;
 
-std::vector< FileNameHandle_t > CBaseFileSystem::m_ExcludeFilePaths;
+std::vector< FileNameHandle_t > IFileSystem::m_ExcludeFilePaths;
 
-std::flat_multiset< DLCContent_t, CDLCLess > CBaseFileSystem::m_DLCContents;
-std::vector< DLCCorrupt_t > CBaseFileSystem::m_CorruptDLC;
+std::flat_multiset< DLCContent_t, CDLCLess > IFileSystem::m_DLCContents;
+std::vector< DLCCorrupt_t > IFileSystem::m_CorruptDLC;
 
 class CStoreIDEntry
 {
@@ -299,35 +300,10 @@ static CStoreIDEntry* FindPrevFileByStoreID( ks::idict< std::vector< CStoreIDEnt
 // IIOStats implementation
 //-----------------------------------------------------------------------------
 
-class CIoStats : public IIoStats
-{
-public:
-	CIoStats();
-	~CIoStats();
 
-	void OnFileSeek( int nTimeInMs );
-	void OnFileRead( int nTimeInMs, int nBytesRead );
-	void OnFileOpen( const char * pFileName );
-	int GetNumberOfFileSeeks();
-	int GetTimeInFileSeek();
-	int GetNumberOfFileReads();
-	int GetTimeInFileReads();
-	int GetFileReadTotalSize();
-	int GetNumberOfFileOpens();
-	void Reset();
+static IIoStats s_IoStats;
 
-private:
-	std::atomic<int> m_nNumberOfFileSeeks;
-	std::atomic<int> m_nTimeInFileSeek;
-	std::atomic<int> m_nNumberOfFileReads;
-	std::atomic<int> m_nTimeInFileRead;
-	std::atomic<int> m_nFileReadTotalSize;
-	std::atomic<int> m_nNumberOfFileOpens;
-};
-
-static CIoStats s_IoStats;
-
-CIoStats::CIoStats()
+IIoStats::IIoStats()
 :
 m_nNumberOfFileSeeks( 0 ),
 m_nTimeInFileSeek( 0 ),
@@ -339,60 +315,60 @@ m_nNumberOfFileOpens( 0 )
 	// Do nothing...
 }
 
-CIoStats::~CIoStats()
+IIoStats::~IIoStats()
 {
 	// Do nothing...
 }
 
-void CIoStats::OnFileSeek( int nTimeInMs )
+void IIoStats::OnFileSeek( int nTimeInMs )
 {
 	++m_nNumberOfFileSeeks;
 	m_nTimeInFileSeek += nTimeInMs;
 }
 
-void CIoStats::OnFileRead( int nTimeInMs, int nBytesRead )
+void IIoStats::OnFileRead( int nTimeInMs, int nBytesRead )
 {
 	++m_nNumberOfFileReads;
 	m_nTimeInFileRead += nTimeInMs;
 	m_nFileReadTotalSize += nBytesRead;
 }
 
-void CIoStats::OnFileOpen( const char * pFileName )
+void IIoStats::OnFileOpen( const char * pFileName )
 {
 	++m_nNumberOfFileOpens;
 }
 
-int CIoStats::GetNumberOfFileSeeks()
+int IIoStats::GetNumberOfFileSeeks()
 {
 	return m_nNumberOfFileSeeks;
 }
 
-int CIoStats::GetTimeInFileSeek()
+int IIoStats::GetTimeInFileSeek()
 {
 	return m_nTimeInFileSeek;
 }
 
-int CIoStats::GetNumberOfFileReads()
+int IIoStats::GetNumberOfFileReads()
 {
 	return m_nNumberOfFileReads;
 }
 
-int CIoStats::GetTimeInFileReads()
+int IIoStats::GetTimeInFileReads()
 {
 	return m_nTimeInFileRead;
 }
 
-int CIoStats::GetFileReadTotalSize()
+int IIoStats::GetFileReadTotalSize()
 {
 	return m_nFileReadTotalSize;
 }
 
-int CIoStats::GetNumberOfFileOpens()
+int IIoStats::GetNumberOfFileOpens()
 {
 	return m_nNumberOfFileOpens;
 }
 
-void CIoStats::Reset()
+void IIoStats::Reset()
 {
 	m_nNumberOfFileSeeks = 0;
 	m_nTimeInFileSeek = 0;
@@ -406,7 +382,7 @@ void CIoStats::Reset()
 // constructor
 //-----------------------------------------------------------------------------
 
-CBaseFileSystem::CBaseFileSystem()
+IFileSystem::IFileSystem()
 	: m_FileTracker( this ), m_FileWhitelist( nullptr ),m_FileTracker2( this )
 {
 	g_pBaseFileSystem = this;
@@ -435,7 +411,7 @@ CBaseFileSystem::CBaseFileSystem()
 //-----------------------------------------------------------------------------
 // Purpose: 
 //-----------------------------------------------------------------------------
-CBaseFileSystem::~CBaseFileSystem()
+IFileSystem::~IFileSystem()
 {
 	m_PathIDInfos.clear();
 
@@ -445,35 +421,19 @@ CBaseFileSystem::~CBaseFileSystem()
 
 
 //-----------------------------------------------------------------------------
-// App system protocol (the tier 2 sequence: tier 1 and tier 2 libraries, then the cvars)
+// Lifetime
 //-----------------------------------------------------------------------------
-bool CBaseFileSystem::Connect( CreateInterfaceFn factory )
+bool IFileSystem::Connect()
 {
-	ConnectTier1Libraries( &factory, 1 );
-	ConnectTier2Libraries( &factory, 1 );
 	return true;
 }
 
-void CBaseFileSystem::Disconnect()
+void IFileSystem::Disconnect()
 {
-	DisconnectTier2Libraries();
-	DisconnectTier1Libraries();
-}
-
-void *CBaseFileSystem::QueryInterface( const char *pInterfaceName )
-{
-	if (!V_strncmp(	pInterfaceName, FILESYSTEM_INTERFACE_VERSION, V_strlen(FILESYSTEM_INTERFACE_VERSION) + 1))
-		return (IFileSystem*)this;
-
-	// We also implement the IMatSystemSurface interface
-	if (!V_strncmp(	pInterfaceName, BASEFILESYSTEM_INTERFACE_VERSION, V_strlen(BASEFILESYSTEM_INTERFACE_VERSION) + 1))
-		return (IBaseFileSystem*)this;
-
-	return nullptr;
 }
 
 
-InitReturnVal_t CBaseFileSystem::Init()
+InitReturnVal_t IFileSystem::Init()
 {
 	m_FileTracker2.InitAsyncThread();
 
@@ -515,7 +475,7 @@ InitReturnVal_t CBaseFileSystem::Init()
 	return INIT_OK;
 }
 
-void CBaseFileSystem::Shutdown()
+void IFileSystem::Shutdown()
 {
 	ShutdownAsync();
 	m_FileTracker2.ShutdownAsync();
@@ -571,7 +531,7 @@ void CBaseFileSystem::Shutdown()
 	}
 }
 
-void CBaseFileSystem::BuildExcludeList()
+void IFileSystem::BuildExcludeList()
 {
 	// xbox only
 	return;
@@ -580,7 +540,7 @@ void CBaseFileSystem::BuildExcludeList()
 //-----------------------------------------------------------------------------
 // Computes a full write path
 //-----------------------------------------------------------------------------
-inline void CBaseFileSystem::ComputeFullWritePath( char* pDest, int maxlen, const char *pRelativePath, const char *pWritePathID )
+inline void IFileSystem::ComputeFullWritePath( char* pDest, int maxlen, const char *pRelativePath, const char *pWritePathID )
 {
 	V_strncpy( pDest, GetWritePath( pRelativePath, pWritePathID ), maxlen );
 	V_strncat( pDest, pRelativePath, maxlen, COPY_ALL_CHARACTERS );
@@ -588,7 +548,7 @@ inline void CBaseFileSystem::ComputeFullWritePath( char* pDest, int maxlen, cons
 }
 
 
-void CBaseFileSystem::InstallDirtyDiskReportFunc( FSDirtyDiskReportFunc_t func )
+void IFileSystem::InstallDirtyDiskReportFunc( FSDirtyDiskReportFunc_t func )
 {
 	m_DirtyDiskReportFunc = func;
 }
@@ -598,7 +558,7 @@ void CBaseFileSystem::InstallDirtyDiskReportFunc( FSDirtyDiskReportFunc_t func )
 // Purpose: 
 // Input  : *fullpath - 
 //-----------------------------------------------------------------------------
-void CBaseFileSystem::LogAccessToFile( char const *accesstype, char const *fullpath, char const *options )
+void IFileSystem::LogAccessToFile( char const *accesstype, char const *fullpath, char const *options )
 {
 	static std::recursive_mutex logAccessMutex;
 	std::scoped_lock lock( logAccessMutex );
@@ -625,7 +585,7 @@ void CBaseFileSystem::LogAccessToFile( char const *accesstype, char const *fullp
 //			*options - 
 // Output : FILE
 //-----------------------------------------------------------------------------
-std::FILE *CBaseFileSystem::Trace_FOpen( const char *filename, const char *options, unsigned flags, int64 *size, CFileLoadInfo *pInfo )
+std::FILE *IFileSystem::Trace_FOpen( const char *filename, const char *options, unsigned flags, int64 *size, CFileLoadInfo *pInfo )
 {
 	if ( !m_NonexistingFilesExtensions.empty() )
 	{
@@ -669,7 +629,7 @@ std::FILE *CBaseFileSystem::Trace_FOpen( const char *filename, const char *optio
 	return fp;
 }
 
-void CBaseFileSystem::GetFileNameForHandle( FileHandle_t handle, char *buf, std::size_t buflen )
+void IFileSystem::GetFileNameForHandle( FileHandle_t handle, char *buf, std::size_t buflen )
 {
 	V_strncpy( buf, "Unknown", buflen );
 	/*
@@ -709,7 +669,7 @@ void CBaseFileSystem::GetFileNameForHandle( FileHandle_t handle, char *buf, std:
 // Purpose: 
 // Input  : *fp - 
 //-----------------------------------------------------------------------------
-void CBaseFileSystem::Trace_FClose( std::FILE *fp )
+void IFileSystem::Trace_FClose( std::FILE *fp )
 {
 	if ( fp )
 	{
@@ -745,7 +705,7 @@ void CBaseFileSystem::Trace_FClose( std::FILE *fp )
 }
 
 
-void CBaseFileSystem::Trace_FRead( int size, std::FILE* fp )
+void IFileSystem::Trace_FRead( int size, std::FILE* fp )
 {
 	if ( !fp || m_fwLevel < FILESYSTEM_WARNING_REPORTALLACCESSES_READ )
 		return;
@@ -770,7 +730,7 @@ void CBaseFileSystem::Trace_FRead( int size, std::FILE* fp )
 	}
 }
 
-void CBaseFileSystem::Trace_FWrite( int size, std::FILE* fp )
+void IFileSystem::Trace_FWrite( int size, std::FILE* fp )
 {
 	if ( !fp || m_fwLevel < FILESYSTEM_WARNING_REPORTALLACCESSES_READWRITE )
 		return;
@@ -797,7 +757,7 @@ void CBaseFileSystem::Trace_FWrite( int size, std::FILE* fp )
 //-----------------------------------------------------------------------------
 // Purpose: 
 //-----------------------------------------------------------------------------
-void CBaseFileSystem::Trace_DumpUnclosedFiles( void )
+void IFileSystem::Trace_DumpUnclosedFiles( void )
 {
 	std::scoped_lock lock( m_OpenedFilesMutex );
 	for ( int i = 0 ; i < std::ssize( m_OpenedFiles ); i++ )
@@ -814,7 +774,7 @@ void CBaseFileSystem::Trace_DumpUnclosedFiles( void )
 //-----------------------------------------------------------------------------
 // Purpose: 
 //-----------------------------------------------------------------------------
-void CBaseFileSystem::PrintOpenedFiles( void )
+void IFileSystem::PrintOpenedFiles( void )
 {
 	FileWarningLevel_t saveLevel = m_fwLevel;
 	m_fwLevel = FILESYSTEM_WARNING_REPORTUNCLOSED;
@@ -822,7 +782,7 @@ void CBaseFileSystem::PrintOpenedFiles( void )
 	m_fwLevel = saveLevel;
 }
 
-void CBaseFileSystem::AddVPKFile( char const *pBasename, SearchPathAdd_t addType )
+void IFileSystem::AddVPKFile( char const *pBasename, SearchPathAdd_t addType )
 {
 	// Ensure that the passed in file name has a .vpk extension. Otherwise the check
 	// for already having the .vpk file will always fail and the same file may get
@@ -848,7 +808,7 @@ void CBaseFileSystem::AddVPKFile( char const *pBasename, SearchPathAdd_t addType
 	}
 	char pszFName[MAX_PATH];
 	CPackedStore *pNew = new CPackedStore( nameBuf, pszFName, this ); 
-	pNew->RegisterFileTracker( (IThreadedFileMD5Processor *)&m_FileTracker2 );
+	pNew->RegisterFileTracker( &m_FileTracker2 );
 	if ( pNew->IsEmpty() )
 	{
 		delete pNew;
@@ -874,7 +834,7 @@ void CBaseFileSystem::AddVPKFile( char const *pBasename, SearchPathAdd_t addType
 	}
 }
 
-void CBaseFileSystem::RemoveVPKFile( char const *pBasename )
+void IFileSystem::RemoveVPKFile( char const *pBasename )
 {
 	char nameBuf[MAX_PATH];
 	V_MakeAbsolutePath( nameBuf, sizeof( nameBuf ), pBasename );
@@ -892,7 +852,7 @@ void CBaseFileSystem::RemoveVPKFile( char const *pBasename )
 	}
 }
 
-void CBaseFileSystem::GetVPKFileNames( std::vector< std::string > &destVector )
+void IFileSystem::GetVPKFileNames( std::vector< std::string > &destVector )
 {
 	for( int i = 0; i < std::ssize( m_VPKFiles ); i++ )
 	{
@@ -904,11 +864,11 @@ void CBaseFileSystem::GetVPKFileNames( std::vector< std::string > &destVector )
 // Purpose: Adds the specified pack file to the list
 // Output : Returns true on success, false on failure.
 //-----------------------------------------------------------------------------
-bool CBaseFileSystem::AddPackFile( const char *pFileName, const char *pathID )
+bool IFileSystem::AddPackFile( const char *pFileName, const char *pathID )
 {
 	CHECK_DOUBLE_SLASHES( pFileName );
 
-	AsyncFinishAll();
+	AsyncFinishAll( std::numeric_limits<int>::min() );
 	return AddPackFileFromPath( "", pFileName, true, pathID );
 }
 
@@ -916,7 +876,7 @@ bool CBaseFileSystem::AddPackFile( const char *pFileName, const char *pathID )
 // Purpose: Adds a pack file from the specified path
 // Output : Returns true on success, false on failure.
 //-----------------------------------------------------------------------------
-bool CBaseFileSystem::AddPackFileFromPath( const char *pPath, const char *pakfile, bool bCheckForAppendedPack, const char *pathID )
+bool IFileSystem::AddPackFileFromPath( const char *pPath, const char *pakfile, bool bCheckForAppendedPack, const char *pathID )
 {
 	char fullpath[ MAX_PATH ];
 	std::snprintf( fullpath, sizeof(fullpath), "%s%s", pPath, pakfile );
@@ -1474,7 +1434,7 @@ bool CPackFile::GetStringFromKVPool( unsigned int key, char *pOutBuff, int bufle
 //-----------------------------------------------------------------------------
 //
 //-----------------------------------------------------------------------------
-CPackFile::CPackFile( CBaseFileSystem* fs, void *pSection )
+CPackFile::CPackFile( IFileSystem* fs, void *pSection )
  : m_PackFiles(), m_KVStringPool(), m_iRefs( 1 )
 {
 	m_FileLength = 0;
@@ -1523,7 +1483,7 @@ CPackFile::~CPackFile()
 //-----------------------------------------------------------------------------
 inline constexpr const char *PACK_NAME_FORMAT = "zip%i.zip";
 
-void CBaseFileSystem::AddPackFiles( const char *pPath, std::string_view pathID, SearchPathAdd_t addType, int iForceInsertIndex )
+void IFileSystem::AddPackFiles( const char *pPath, std::string_view pathID, SearchPathAdd_t addType, int iForceInsertIndex )
 {
 	contract_assert( ThreadInMainThread() );
 
@@ -1644,9 +1604,9 @@ void CBaseFileSystem::AddPackFiles( const char *pPath, std::string_view pathID, 
 //-----------------------------------------------------------------------------
 // Purpose: Wipe all map (.bsp) pak file search paths
 //-----------------------------------------------------------------------------
-void CBaseFileSystem::RemoveAllMapSearchPaths( void )
+void IFileSystem::RemoveAllMapSearchPaths( void )
 {
-	AsyncFinishAll();
+	AsyncFinishAll( std::numeric_limits<int>::min() );
 
 	int c = std::ssize( m_SearchPaths );
 	for ( int i = c - 1; i >= 0; i-- )
@@ -1663,7 +1623,7 @@ void CBaseFileSystem::RemoveAllMapSearchPaths( void )
 //-----------------------------------------------------------------------------
 // Purpose: 
 //-----------------------------------------------------------------------------
-void CBaseFileSystem::AddMapPackFile( const char *pPath, const char *pPathID, SearchPathAdd_t addType )
+void IFileSystem::AddMapPackFile( const char *pPath, const char *pPathID, SearchPathAdd_t addType )
 {
 	char tempPathID[MAX_PATH];
 	ParsePathID( pPath, pPathID, tempPathID );
@@ -1855,7 +1815,7 @@ void CBaseFileSystem::AddMapPackFile( const char *pPath, const char *pPathID, Se
 }
 
 
-void CBaseFileSystem::BeginMapAccess() 
+void IFileSystem::BeginMapAccess() 
 {
 
 	if ( m_iMapLoad++ == 0 )
@@ -1888,7 +1848,7 @@ void CBaseFileSystem::BeginMapAccess()
 }
 
 
-void CBaseFileSystem::EndMapAccess() 
+void IFileSystem::EndMapAccess() 
 {
 	if ( m_iMapLoad-- == 1 )
 	{
@@ -1919,7 +1879,7 @@ void CBaseFileSystem::EndMapAccess()
 }
 
 
-void CBaseFileSystem::PrintSearchPaths( void )
+void IFileSystem::PrintSearchPaths( void )
 {
 	int i;
 	Msg( "---------------\n" );
@@ -1954,9 +1914,9 @@ void CBaseFileSystem::PrintSearchPaths( void )
 //  path and then the paks if they exist for the path
 // Input  : *pPath - 
 //-----------------------------------------------------------------------------
-void CBaseFileSystem::AddSearchPathInternal( const char *pPath, const char *pathID, SearchPathAdd_t addType, bool bAddPackFiles, int iForceInsertIndex )
+void IFileSystem::AddSearchPathInternal( const char *pPath, const char *pathID, SearchPathAdd_t addType, bool bAddPackFiles, int iForceInsertIndex )
 {
-	AsyncFinishAll();
+	AsyncFinishAll( std::numeric_limits<int>::min() );
 
 	contract_assert( ThreadInMainThread() );
 
@@ -2059,7 +2019,7 @@ void CBaseFileSystem::AddSearchPathInternal( const char *pPath, const char *path
 //-----------------------------------------------------------------------------
 // Create the search path.
 //-----------------------------------------------------------------------------
-void CBaseFileSystem::AddSearchPath( const char *pPath, const char *pathID, SearchPathAdd_t addType )
+void IFileSystem::AddSearchPath( const char *pPath, const char *pathID, SearchPathAdd_t addType )
 {
 	char tempSymlinkBuffer[MAX_PATH];
 	pPath = V_FormatFilenameForSymlinking( tempSymlinkBuffer, pPath );
@@ -2195,7 +2155,7 @@ void CBaseFileSystem::AddSearchPath( const char *pPath, const char *pathID, Sear
 // cache based paths. The reboot causes a normal search path build out using
 // the proper paths.
 //-----------------------------------------------------------------------------
-bool CBaseFileSystem::FixupSearchPathsAfterInstall()
+bool IFileSystem::FixupSearchPathsAfterInstall()
 {
 
 	return m_bSearchPathsPatchedAfterInstall;
@@ -2205,7 +2165,7 @@ bool CBaseFileSystem::FixupSearchPathsAfterInstall()
 // ConCommands can just blindly call this to ensure user's request to flush
 // data picks up any intended changes they may have done locally.
 //-----------------------------------------------------------------------------
-void CBaseFileSystem::SyncDvdDevCache()
+void IFileSystem::SyncDvdDevCache()
 {
 	// xbox dvddev only
 	return;
@@ -2219,7 +2179,7 @@ void CBaseFileSystem::SyncDvdDevCache()
 // Pack search paths include the pack name, so that callers can still form absolute paths
 // and that absolute path can be sent to the filesystem, and mounted as a file inside a pack.
 //-----------------------------------------------------------------------------
-int CBaseFileSystem::GetSearchPath( const char *pathID, bool bGetPackFiles, char *pPath, int nMaxLen )
+int IFileSystem::GetSearchPath( const char *pathID, bool bGetPackFiles, char *pPath, int nMaxLen )
 {
 	std::scoped_lock lock( m_SearchPathsMutex );
 
@@ -2277,7 +2237,7 @@ int CBaseFileSystem::GetSearchPath( const char *pathID, bool bGetPackFiles, char
 //-----------------------------------------------------------------------------
 // Returns the search path IDs, each path is separated by ;s. Returns the length of the string returned
 //-----------------------------------------------------------------------------
-int CBaseFileSystem::GetSearchPathID( char *pPath, int nMaxLen )
+int IFileSystem::GetSearchPathID( char *pPath, int nMaxLen )
 {
 	std::scoped_lock lock( m_SearchPathsMutex );
 
@@ -2307,12 +2267,12 @@ int CBaseFileSystem::GetSearchPathID( char *pPath, int nMaxLen )
 // Input  : *pPath - 
 // Output : Returns true on success, false on failure.
 //-----------------------------------------------------------------------------
-bool CBaseFileSystem::RemoveSearchPath( const char *pPath, const char *pathID )
+bool IFileSystem::RemoveSearchPath( const char *pPath, const char *pathID )
 {
 	char tempSymlinkBuffer[MAX_PATH];
 	pPath = V_FormatFilenameForSymlinking( tempSymlinkBuffer, pPath );
 
-	AsyncFinishAll();
+	AsyncFinishAll( std::numeric_limits<int>::min() );
 
 	char newPath[ MAX_FILEPATH ];
 	newPath[ 0 ] = 0;
@@ -2395,9 +2355,9 @@ bool CBaseFileSystem::RemoveSearchPath( const char *pPath, const char *pathID )
 // Purpose: Removes all search paths for a given pathID, such as all "GAME" paths.
 // Input  : pathID - 
 //-----------------------------------------------------------------------------
-void CBaseFileSystem::RemoveSearchPaths( const char *pathID )
+void IFileSystem::RemoveSearchPaths( const char *pathID )
 {
-	AsyncFinishAll();
+	AsyncFinishAll( std::numeric_limits<int>::min() );
 
 	int nCount = std::ssize( m_SearchPaths );
 	for (int i = nCount - 1; i >= 0; i--)
@@ -2413,7 +2373,7 @@ void CBaseFileSystem::RemoveSearchPaths( const char *pathID )
 //-----------------------------------------------------------------------------
 // Purpose:
 //-----------------------------------------------------------------------------
-CBaseFileSystem::CSearchPath *CBaseFileSystem::FindWritePath( const char *pFilename, const char *pathID )
+IFileSystem::CSearchPath *IFileSystem::FindWritePath( const char *pFilename, const char *pathID )
 {
 	std::string_view lookup = PathIDSymbol( pathID );
 
@@ -2446,7 +2406,7 @@ CBaseFileSystem::CSearchPath *CBaseFileSystem::FindWritePath( const char *pFilen
 //-----------------------------------------------------------------------------
 // Purpose: Finds a search path that should be used for writing to, given a pathID.
 //-----------------------------------------------------------------------------
-const char *CBaseFileSystem::GetWritePath( const char *pFilename, const char *pathID )
+const char *IFileSystem::GetWritePath( const char *pFilename, const char *pathID )
 {
 	CSearchPath *pSearchPath = nullptr;
 	if ( pathID && pathID[ 0 ] != '\0' )
@@ -2480,7 +2440,7 @@ const char *CBaseFileSystem::GetWritePath( const char *pFilename, const char *pa
 // Reads the rest of an open file into memory
 //-----------------------------------------------------------------------------
 
-std::optional< std::vector< std::byte > > CBaseFileSystem::ReadToVector( FileHandle_t fp, int nMaxBytes )
+std::optional< std::vector< std::byte > > IFileSystem::ReadToVector( FileHandle_t fp, int nMaxBytes )
 {
 	SetBufferSize( fp, 0 );
 
@@ -2514,7 +2474,7 @@ std::optional< std::vector< std::byte > > CBaseFileSystem::ReadToVector( FileHan
 // If you change this implementation, copy it into CBaseVMPIFileSystem::ReadFile
 // in vmpi_filesystem.cpp
 //-----------------------------------------------------------------------------
-std::optional< std::vector< std::byte > > CBaseFileSystem::ReadFile( const char *pFileName, const char *pPath, int nMaxBytes, int nStartingByte )
+std::optional< std::vector< std::byte > > IFileSystem::ReadFile( const char *pFileName, const char *pPath, int nMaxBytes, int nStartingByte )
 {
 	CHECK_DOUBLE_SLASHES( pFileName );
 
@@ -2537,7 +2497,7 @@ std::optional< std::vector< std::byte > > CBaseFileSystem::ReadFile( const char 
 //-----------------------------------------------------------------------------
 //
 //-----------------------------------------------------------------------------
-int CBaseFileSystem::ReadFileEx( const char *pFileName, const char *pPath, void **ppBuf, bool bNullTerminate, bool bOptimalAlloc, int nMaxBytes, int nStartingByte, FSAllocFunc_t pfnAlloc )
+int IFileSystem::ReadFileEx( const char *pFileName, const char *pPath, void **ppBuf, bool bNullTerminate, bool bOptimalAlloc, int nMaxBytes, int nStartingByte, FSAllocFunc_t pfnAlloc )
 {
 	FileHandle_t fp = Open( pFileName, "rb", pPath );
 	if ( !fp )
@@ -2608,7 +2568,7 @@ int CBaseFileSystem::ReadFileEx( const char *pFileName, const char *pPath, void 
 // If you change this implementation, copy it into CBaseVMPIFileSystem::WriteFile
 // in vmpi_filesystem.cpp
 //-----------------------------------------------------------------------------
-bool CBaseFileSystem::WriteFile( const char *pFileName, const char *pPath, std::span< const std::byte > data )
+bool IFileSystem::WriteFile( const char *pFileName, const char *pPath, std::span< const std::byte > data )
 {
 	CHECK_DOUBLE_SLASHES( pFileName );
 
@@ -2623,7 +2583,7 @@ bool CBaseFileSystem::WriteFile( const char *pFileName, const char *pPath, std::
 }
 
 
-bool CBaseFileSystem::UnzipFile( const char *pFileName, const char *pPath, const char *pDestination )
+bool IFileSystem::UnzipFile( const char *pFileName, const char *pPath, const char *pDestination )
 {
 	Error( " need to hook up zip for linux" );
 
@@ -2634,7 +2594,7 @@ bool CBaseFileSystem::UnzipFile( const char *pFileName, const char *pPath, const
 //-----------------------------------------------------------------------------
 // Purpose: 
 //-----------------------------------------------------------------------------
-void CBaseFileSystem::RemoveAllSearchPaths( void )
+void IFileSystem::RemoveAllSearchPaths( void )
 {
 	std::scoped_lock lock( m_SearchPathsMutex );
 	// Sergiy: AaronS said it is a good idea to destroy these paths in reverse order
@@ -2654,7 +2614,7 @@ void CBaseFileSystem::RemoveAllSearchPaths( void )
 }
 
 
-void CBaseFileSystem::LogFileAccess( const char *pFullFileName )
+void IFileSystem::LogFileAccess( const char *pFullFileName )
 {
 	if( !m_pLogFile )
 	{
@@ -2686,7 +2646,7 @@ void CBaseFileSystem::LogFileAccess( const char *pFullFileName )
 class CFileOpenInfo
 {
 public:
-	CFileOpenInfo( CBaseFileSystem *pFileSystem, const char *pFileName, const CBaseFileSystem::CSearchPath *path, const char *pOptions, int flags, char **ppszResolvedFilename, bool bTrackCRCs ) : 
+	CFileOpenInfo( IFileSystem *pFileSystem, const char *pFileName, const IFileSystem::CSearchPath *path, const char *pOptions, int flags, char **ppszResolvedFilename, bool bTrackCRCs ) : 
 		m_pFileSystem( pFileSystem ), m_pFileName( pFileName ), m_pPath( path ), m_pOptions( pOptions ), m_Flags( flags ), m_ppszResolvedFilename( ppszResolvedFilename ), m_bTrackCRCs( bTrackCRCs )
 	{
 		// Multiple threads can access the whitelist simultaneously. 
@@ -2731,7 +2691,7 @@ public:
 	void HandleFileCRCTracking( const char *pRelativeFileName, bool bIsAbsolutePath )
 	{
 
-		if ( m_pFileSystem->m_WhitelistFileTrackingEnabled == 0 || !m_bTrackCRCs )
+		if ( m_pFileSystem->m_WhitelistFileTrackingEnabled == 0 || m_pFileSystem->m_bWhitelistTrackingPaused || !m_bTrackCRCs )
 			return;
 		
 		if ( m_pFileHandle )
@@ -2771,7 +2731,7 @@ public:
 	}
 
 public:
-	CBaseFileSystem *m_pFileSystem;
+	IFileSystem *m_pFileSystem;
 	CWhitelistSpecs *m_pWhitelist;
 
 	// These are output parameters.
@@ -2783,7 +2743,7 @@ public:
 	CPackedStore *m_pVPKFile;
 
 	const char *m_pFileName;
-	const CBaseFileSystem::CSearchPath *m_pPath;
+	const IFileSystem::CSearchPath *m_pPath;
 	const char *m_pOptions;
 	int m_Flags;
 	bool m_bTrackCRCs;
@@ -2796,7 +2756,7 @@ public:
 };
 
 
-bool CBaseFileSystem::HandleOpenFromZipFile( CFileOpenInfo &openInfo )
+bool IFileSystem::HandleOpenFromZipFile( CFileOpenInfo &openInfo )
 {
 	// an absolute path can encode a zip pack file (i.e. caller wants to open the file from within the pack file)
 	// format must strictly be ????.zip\????
@@ -2840,7 +2800,7 @@ bool CBaseFileSystem::HandleOpenFromZipFile( CFileOpenInfo &openInfo )
 	}
 }
 
-void CBaseFileSystem::HandleOpenFromPackFile( CPackFile *pPackFile, CFileOpenInfo &openInfo )
+void IFileSystem::HandleOpenFromPackFile( CPackFile *pPackFile, CFileOpenInfo &openInfo )
 {
 	openInfo.m_pFileHandle = pPackFile->OpenFile( openInfo.m_pFileName, openInfo.m_pOptions );
 	openInfo.m_pPackFile = pPackFile;
@@ -2857,7 +2817,7 @@ void CBaseFileSystem::HandleOpenFromPackFile( CPackFile *pPackFile, CFileOpenInf
 		openInfo.HandleFileCRCTracking( openInfo.m_pFileName, false );
 }
 
-void CBaseFileSystem::HandleOpenRegularFile( CFileOpenInfo &openInfo, bool bIsAbsolutePath )
+void IFileSystem::HandleOpenRegularFile( CFileOpenInfo &openInfo, bool bIsAbsolutePath )
 {
 	// Setup the parameters for the call (like whether the file is allowed to come off disk).
 	CFileLoadInfo fileLoadInfo;
@@ -2906,7 +2866,7 @@ void CBaseFileSystem::HandleOpenRegularFile( CFileOpenInfo &openInfo, bool bIsAb
 //			*filetime - 
 // Output : FileHandle_t
 //-----------------------------------------------------------------------------
-FileHandle_t CBaseFileSystem::FindFile( 
+FileHandle_t IFileSystem::FindFile( 
 	const CSearchPath *path, 
 	const char *pFileName, 
 	const char *pOptions, 
@@ -2914,7 +2874,7 @@ FileHandle_t CBaseFileSystem::FindFile(
 	char **ppszResolvedFilename, 
 	bool bTrackCRCs )
 {
-	CVProfScope _( "CBaseFileSystem::FindFile", 1, VPROF_BUDGETGROUP_OTHER_UNACCOUNTED, false, 0 );
+	CVProfScope _( "IFileSystem::FindFile", 1, VPROF_BUDGETGROUP_OTHER_UNACCOUNTED, false, 0 );
 
 	char tempSymlinkBuffer[MAX_PATH];
 	pFileName = V_FormatFilenameForSymlinking( tempSymlinkBuffer, pFileName );
@@ -2974,7 +2934,7 @@ FileHandle_t CBaseFileSystem::FindFile(
 }
 
 
-FileHandle_t CBaseFileSystem::FindFileInSearchPaths( 
+FileHandle_t IFileSystem::FindFileInSearchPaths( 
 	const char *pFileName, 
 	const char *pOptions, 
 	const char *pathID, 
@@ -3001,9 +2961,9 @@ FileHandle_t CBaseFileSystem::FindFileInSearchPaths(
 //-----------------------------------------------------------------------------
 // Purpose: 
 //-----------------------------------------------------------------------------
-FileHandle_t CBaseFileSystem::OpenForRead( const char *pFileName, const char *pOptions, unsigned flags, const char *pathID, char **ppszResolvedFilename )
+FileHandle_t IFileSystem::OpenForRead( const char *pFileName, const char *pOptions, unsigned flags, const char *pathID, char **ppszResolvedFilename )
 {
-	CVProfScope _( "CBaseFileSystem::OpenForRead", 1, VPROF_BUDGETGROUP_OTHER_UNACCOUNTED, false, 0 );
+	CVProfScope _( "IFileSystem::OpenForRead", 1, VPROF_BUDGETGROUP_OTHER_UNACCOUNTED, false, 0 );
 	return FindFileInSearchPaths( pFileName, pOptions, pathID, flags, ppszResolvedFilename, true );
 }
 
@@ -3011,7 +2971,7 @@ FileHandle_t CBaseFileSystem::OpenForRead( const char *pFileName, const char *pO
 //-----------------------------------------------------------------------------
 // Purpose: 
 //-----------------------------------------------------------------------------
-FileHandle_t CBaseFileSystem::OpenForWrite( const char *pFileName, const char *pOptions, const char *pathID )
+FileHandle_t IFileSystem::OpenForWrite( const char *pFileName, const char *pOptions, const char *pathID )
 {
 	char tempPathID[MAX_PATH];
 	ParsePathID( pFileName, pathID, tempPathID );
@@ -3049,7 +3009,7 @@ FileHandle_t CBaseFileSystem::OpenForWrite( const char *pFileName, const char *p
 // This looks for UNC-type filename specifiers, which should be used instead of 
 // passing in path ID. So if it finds //mod/cfg/config.cfg, it translates
 // pFilename to "cfg/config.cfg" and pPathID to "mod" (mod is placed in tempPathID).
-void CBaseFileSystem::ParsePathID( const char* &pFilename, const char* &pPathID, char tempPathID[MAX_PATH] )
+void IFileSystem::ParsePathID( const char* &pFilename, const char* &pPathID, char tempPathID[MAX_PATH] )
 {
 	tempPathID[0] = 0;
 	
@@ -3101,7 +3061,7 @@ void CBaseFileSystem::ParsePathID( const char* &pFilename, const char* &pPathID,
 //-----------------------------------------------------------------------------
 // Purpose: 
 //-----------------------------------------------------------------------------
-FileHandle_t CBaseFileSystem::Open( const char *pFileName, const char *pOptions, const char *pathID )
+FileHandle_t IFileSystem::Open( const char *pFileName, const char *pOptions, const char *pathID )
 {
 	return OpenEx( pFileName, pOptions, 0, pathID );
 }
@@ -3109,9 +3069,9 @@ FileHandle_t CBaseFileSystem::Open( const char *pFileName, const char *pOptions,
 //-----------------------------------------------------------------------------
 // Purpose: 
 //-----------------------------------------------------------------------------
-FileHandle_t CBaseFileSystem::OpenEx( const char *pFileName, const char *pOptions, unsigned flags, const char *pathID, char **ppszResolvedFilename )
+FileHandle_t IFileSystem::OpenEx( const char *pFileName, const char *pOptions, unsigned flags, const char *pathID, char **ppszResolvedFilename )
 {
-	CVProfScope _( "CBaseFileSystem::Open", 0, VPROF_BUDGETGROUP_OTHER_FILESYSTEM, false, BUDGETFLAG_OTHER );
+	CVProfScope _( "IFileSystem::Open", 0, VPROF_BUDGETGROUP_OTHER_FILESYSTEM, false, BUDGETFLAG_OTHER );
 
 	if ( !pFileName )
 		return (FileHandle_t)0;
@@ -3249,9 +3209,9 @@ FileHandle_t CBaseFileSystem::OpenEx( const char *pFileName, const char *pOption
 //-----------------------------------------------------------------------------
 // Purpose: 
 //-----------------------------------------------------------------------------
-void CBaseFileSystem::Close( FileHandle_t file )
+void IFileSystem::Close( FileHandle_t file )
 {
-	CVProfScope _( "CBaseFileSystem::Close", 0, VPROF_BUDGETGROUP_OTHER_FILESYSTEM, false, BUDGETFLAG_OTHER );
+	CVProfScope _( "IFileSystem::Close", 0, VPROF_BUDGETGROUP_OTHER_FILESYSTEM, false, BUDGETFLAG_OTHER );
 	if ( !file )
 	{
 		FileSystemWarning( FILESYSTEM_WARNING, "FS:  Tried to Close NULL file handle!\n" );
@@ -3318,9 +3278,9 @@ void CBaseFileSystem::Close( FileHandle_t file )
 //-----------------------------------------------------------------------------
 // Purpose: 
 //-----------------------------------------------------------------------------
-void CBaseFileSystem::Seek( FileHandle_t file, int pos, FileSystemSeek_t whence )
+void IFileSystem::Seek( FileHandle_t file, int pos, FileSystemSeek_t whence )
 {
-	CVProfScope _( "CBaseFileSystem::Seek", 0, VPROF_BUDGETGROUP_OTHER_FILESYSTEM, false, BUDGETFLAG_OTHER );
+	CVProfScope _( "IFileSystem::Seek", 0, VPROF_BUDGETGROUP_OTHER_FILESYSTEM, false, BUDGETFLAG_OTHER );
 	CFileHandle *fh = ( CFileHandle *)file;
 	if ( !fh )
 	{
@@ -3338,9 +3298,9 @@ void CBaseFileSystem::Seek( FileHandle_t file, int pos, FileSystemSeek_t whence 
 // Input  : file - 
 // Output : unsigned int
 //-----------------------------------------------------------------------------
-unsigned int CBaseFileSystem::Tell( FileHandle_t file )
+unsigned int IFileSystem::Tell( FileHandle_t file )
 {
-	CVProfScope _( "CBaseFileSystem::Tell", 0, VPROF_BUDGETGROUP_OTHER_FILESYSTEM, false, BUDGETFLAG_OTHER );
+	CVProfScope _( "IFileSystem::Tell", 0, VPROF_BUDGETGROUP_OTHER_FILESYSTEM, false, BUDGETFLAG_OTHER );
 
 	if ( !file )
 	{
@@ -3358,9 +3318,9 @@ unsigned int CBaseFileSystem::Tell( FileHandle_t file )
 // Input  : file - 
 // Output : unsigned int
 //-----------------------------------------------------------------------------
-unsigned int CBaseFileSystem::Size( FileHandle_t file )
+unsigned int IFileSystem::Size( FileHandle_t file )
 {
-	CVProfScope _( "CBaseFileSystem::Size", 0, VPROF_BUDGETGROUP_OTHER_FILESYSTEM, false, BUDGETFLAG_OTHER );
+	CVProfScope _( "IFileSystem::Size", 0, VPROF_BUDGETGROUP_OTHER_FILESYSTEM, false, BUDGETFLAG_OTHER );
 
 	if ( !file )
 	{
@@ -3378,9 +3338,9 @@ unsigned int CBaseFileSystem::Size( FileHandle_t file )
 // Input  : file - 
 // Output : unsigned int
 //-----------------------------------------------------------------------------
-unsigned int CBaseFileSystem::Size( const char* pFileName, const char *pPathID )
+unsigned int IFileSystem::Size( const char* pFileName, const char *pPathID )
 {
-	CVProfScope _( "CBaseFileSystem::Size", 0, VPROF_BUDGETGROUP_OTHER_FILESYSTEM, false, BUDGETFLAG_OTHER );
+	CVProfScope _( "IFileSystem::Size", 0, VPROF_BUDGETGROUP_OTHER_FILESYSTEM, false, BUDGETFLAG_OTHER );
 	CHECK_DOUBLE_SLASHES( pFileName );
 	
 	// handle the case where no name passed...
@@ -3435,7 +3395,7 @@ unsigned int CBaseFileSystem::Size( const char* pFileName, const char *pPathID )
 //			*pFileName - 
 // Output : long
 //-----------------------------------------------------------------------------
-long CBaseFileSystem::FastFileTime( const CSearchPath *path, const char *pFileName )
+long IFileSystem::FastFileTime( const CSearchPath *path, const char *pFileName )
 {
 	ks::platform::file_info buf;
 	
@@ -3515,7 +3475,7 @@ long CBaseFileSystem::FastFileTime( const CSearchPath *path, const char *pFileNa
 	return ( 0L );
 }
 
-int CBaseFileSystem::FastFindFile( const CSearchPath *path, const char *pFileName )
+int IFileSystem::FastFindFile( const CSearchPath *path, const char *pFileName )
 {
 	ks::platform::file_info buf;
 	
@@ -3596,7 +3556,7 @@ int CBaseFileSystem::FastFindFile( const CSearchPath *path, const char *pFileNam
 //-----------------------------------------------------------------------------
 // Purpose: 
 //-----------------------------------------------------------------------------
-bool CBaseFileSystem::EndOfFile( FileHandle_t file )
+bool IFileSystem::EndOfFile( FileHandle_t file )
 {
 	if ( !file )
 	{
@@ -3610,7 +3570,7 @@ bool CBaseFileSystem::EndOfFile( FileHandle_t file )
 //-----------------------------------------------------------------------------
 // Purpose: 
 //-----------------------------------------------------------------------------
-int CBaseFileSystem::Read( void *pOutput, int size, FileHandle_t file )
+int IFileSystem::Read( void *pOutput, int size, FileHandle_t file )
 {
 	return ReadEx( pOutput, size, size, file );
 }
@@ -3618,9 +3578,9 @@ int CBaseFileSystem::Read( void *pOutput, int size, FileHandle_t file )
 //-----------------------------------------------------------------------------
 // Purpose: 
 //-----------------------------------------------------------------------------
-int CBaseFileSystem::ReadEx( void *pOutput, int destSize, int size, FileHandle_t file )
+int IFileSystem::ReadEx( void *pOutput, int destSize, int size, FileHandle_t file )
 {
-	CVProfScope _( "CBaseFileSystem::Read", 0, VPROF_BUDGETGROUP_OTHER_FILESYSTEM, false, BUDGETFLAG_OTHER );
+	CVProfScope _( "IFileSystem::Read", 0, VPROF_BUDGETGROUP_OTHER_FILESYSTEM, false, BUDGETFLAG_OTHER );
 	NoteIO();
 	if ( !file )
 	{
@@ -3648,7 +3608,7 @@ int CBaseFileSystem::ReadEx( void *pOutput, int destSize, int size, FileHandle_t
 //			*pPathID - 
 // Output : Returns true on success, false on failure.
 //-----------------------------------------------------------------------------
-bool CBaseFileSystem::LoadKeyValues( KeyValues& head, KeyValuesPreloadType_t type, char const *filename, char const *pPathID /*= 0*/ )
+bool IFileSystem::LoadKeyValues( KeyValues& head, KeyValuesPreloadType_t type, char const *filename, char const *pPathID /*= 0*/ )
 {
 	bool bret = true;
 
@@ -3672,7 +3632,7 @@ bool CBaseFileSystem::LoadKeyValues( KeyValues& head, KeyValuesPreloadType_t typ
 //			*pPathID - 
 // Output : KeyValues
 //-----------------------------------------------------------------------------
-KeyValues *CBaseFileSystem::LoadKeyValues( KeyValuesPreloadType_t type, char const *filename, char const *pPathID /*= 0*/ )
+KeyValues *IFileSystem::LoadKeyValues( KeyValuesPreloadType_t type, char const *filename, char const *pPathID /*= 0*/ )
 {
 	KeyValues *kv = new KeyValues( filename );
 	if ( kv )
@@ -3691,7 +3651,7 @@ KeyValues *CBaseFileSystem::LoadKeyValues( KeyValuesPreloadType_t type, char con
 //			bufsize - 
 // Output : Returns true on success, false on failure.
 //-----------------------------------------------------------------------------
-bool CBaseFileSystem::LookupKeyValuesRootKeyName( char const *filename, char const *pPathID, char *rootName, std::size_t bufsize )
+bool IFileSystem::LookupKeyValuesRootKeyName( char const *filename, char const *pPathID, char *rootName, std::size_t bufsize )
 {
 	if ( FileExists( filename, pPathID ) )
 	{
@@ -3740,7 +3700,7 @@ bool CBaseFileSystem::LookupKeyValuesRootKeyName( char const *filename, char con
 //-----------------------------------------------------------------------------
 // Purpose: 
 //-----------------------------------------------------------------------------
-void CBaseFileSystem::SetupPreloadData()
+void IFileSystem::SetupPreloadData()
 {
 	int i;
 
@@ -3757,7 +3717,7 @@ void CBaseFileSystem::SetupPreloadData()
 //-----------------------------------------------------------------------------
 // Purpose: 
 //-----------------------------------------------------------------------------
-void CBaseFileSystem::DiscardPreloadData()
+void IFileSystem::DiscardPreloadData()
 {
 	int i;
 	for( i = 0; i < std::ssize( m_SearchPaths ); i++ )
@@ -3773,9 +3733,9 @@ void CBaseFileSystem::DiscardPreloadData()
 //-----------------------------------------------------------------------------
 // Purpose: 
 //-----------------------------------------------------------------------------
-int CBaseFileSystem::Write( void const* pInput, int size, FileHandle_t file )
+int IFileSystem::Write( void const* pInput, int size, FileHandle_t file )
 {
-	CVProfScope _( "CBaseFileSystem::Write", 0, VPROF_BUDGETGROUP_OTHER_FILESYSTEM, false, BUDGETFLAG_OTHER );
+	CVProfScope _( "IFileSystem::Write", 0, VPROF_BUDGETGROUP_OTHER_FILESYSTEM, false, BUDGETFLAG_OTHER );
 
 
 	CFileHandle *fh = ( CFileHandle *)file;
@@ -3791,9 +3751,9 @@ int CBaseFileSystem::Write( void const* pInput, int size, FileHandle_t file )
 //-----------------------------------------------------------------------------
 // Purpose: 
 //-----------------------------------------------------------------------------
-int CBaseFileSystem::FVPrintf( FileHandle_t file, const char *pFormat, std::va_list args )
+int IFileSystem::FVPrintf( FileHandle_t file, const char *pFormat, std::va_list args )
 {
-	CVProfScope _( "CBaseFileSystem::FPrintf", 0, VPROF_BUDGETGROUP_OTHER_FILESYSTEM, false, BUDGETFLAG_OTHER );
+	CVProfScope _( "IFileSystem::FPrintf", 0, VPROF_BUDGETGROUP_OTHER_FILESYSTEM, false, BUDGETFLAG_OTHER );
 	CFileHandle *fh = ( CFileHandle *)file;
 	if ( !fh )
 	{
@@ -3821,7 +3781,7 @@ int CBaseFileSystem::FVPrintf( FileHandle_t file, const char *pFormat, std::va_l
 //-----------------------------------------------------------------------------
 // Purpose: 
 //-----------------------------------------------------------------------------
-void CBaseFileSystem::SetBufferSize( FileHandle_t file, unsigned nBytes )
+void IFileSystem::SetBufferSize( FileHandle_t file, unsigned nBytes )
 {
 	CFileHandle *fh = ( CFileHandle *)file;
 	if ( !fh )
@@ -3835,7 +3795,7 @@ void CBaseFileSystem::SetBufferSize( FileHandle_t file, unsigned nBytes )
 //-----------------------------------------------------------------------------
 // Purpose: 
 //-----------------------------------------------------------------------------
-bool CBaseFileSystem::IsOk( FileHandle_t file )
+bool IFileSystem::IsOk( FileHandle_t file )
 {
 	CFileHandle *fh = ( CFileHandle *)file;
 	if ( !fh )
@@ -3850,9 +3810,9 @@ bool CBaseFileSystem::IsOk( FileHandle_t file )
 //-----------------------------------------------------------------------------
 // Purpose: 
 //-----------------------------------------------------------------------------
-void CBaseFileSystem::Flush( FileHandle_t file )
+void IFileSystem::Flush( FileHandle_t file )
 {
-	CVProfScope _( "CBaseFileSystem::Flush", 0, VPROF_BUDGETGROUP_OTHER_FILESYSTEM, false, BUDGETFLAG_OTHER );
+	CVProfScope _( "IFileSystem::Flush", 0, VPROF_BUDGETGROUP_OTHER_FILESYSTEM, false, BUDGETFLAG_OTHER );
 	CFileHandle *fh = ( CFileHandle *)file;
 	if ( !fh )
 	{
@@ -3864,7 +3824,7 @@ void CBaseFileSystem::Flush( FileHandle_t file )
 
 }
 
-bool CBaseFileSystem::Precache( const char *pFileName, const char *pPathID)
+bool IFileSystem::Precache( const char *pFileName, const char *pPathID)
 {
 	CHECK_DOUBLE_SLASHES( pFileName );
 
@@ -3891,9 +3851,9 @@ bool CBaseFileSystem::Precache( const char *pFileName, const char *pPathID)
 //-----------------------------------------------------------------------------
 // Purpose: 
 //-----------------------------------------------------------------------------
-char *CBaseFileSystem::ReadLine( char *pOutput, int maxChars, FileHandle_t file )
+char *IFileSystem::ReadLine( char *pOutput, int maxChars, FileHandle_t file )
 {
-	CVProfScope _( "CBaseFileSystem::ReadLine", 0, VPROF_BUDGETGROUP_OTHER_FILESYSTEM, false, BUDGETFLAG_OTHER );
+	CVProfScope _( "IFileSystem::ReadLine", 0, VPROF_BUDGETGROUP_OTHER_FILESYSTEM, false, BUDGETFLAG_OTHER );
 	CFileHandle *fh = ( CFileHandle *)file;
 	if ( !fh )
 	{
@@ -3949,9 +3909,9 @@ char *CBaseFileSystem::ReadLine( char *pOutput, int maxChars, FileHandle_t file 
 // Input  : *pFileName - 
 // Output : long
 //-----------------------------------------------------------------------------
-long CBaseFileSystem::GetFileTime( const char *pFileName, const char *pPathID )
+long IFileSystem::GetFileTime( const char *pFileName, const char *pPathID )
 {
-	CVProfScope _( "CBaseFileSystem::GetFileTime", 0, VPROF_BUDGETGROUP_OTHER_FILESYSTEM, false, BUDGETFLAG_OTHER );
+	CVProfScope _( "IFileSystem::GetFileTime", 0, VPROF_BUDGETGROUP_OTHER_FILESYSTEM, false, BUDGETFLAG_OTHER );
 
 	CHECK_DOUBLE_SLASHES( pFileName );
 
@@ -3989,9 +3949,9 @@ long CBaseFileSystem::GetFileTime( const char *pFileName, const char *pPathID )
 	return 0L;
 }
 
-long CBaseFileSystem::GetPathTime( const char *pFileName, const char *pPathID )
+long IFileSystem::GetPathTime( const char *pFileName, const char *pPathID )
 {
-	CVProfScope _( "CBaseFileSystem::GetFileTime", 0, VPROF_BUDGETGROUP_OTHER_FILESYSTEM, false, BUDGETFLAG_OTHER );
+	CVProfScope _( "IFileSystem::GetFileTime", 0, VPROF_BUDGETGROUP_OTHER_FILESYSTEM, false, BUDGETFLAG_OTHER );
 
 	CSearchPathsIterator iter( this, &pFileName, pPathID );
 
@@ -4029,7 +3989,7 @@ long CBaseFileSystem::GetPathTime( const char *pFileName, const char *pPathID )
 }
 
 
-bool CBaseFileSystem::ShouldGameReloadFile( const char *pFilename )
+bool IFileSystem::ShouldGameReloadFile( const char *pFilename )
 {
 
 	if ( V_IsAbsolutePath( pFilename ) )
@@ -4101,14 +4061,14 @@ bool CBaseFileSystem::ShouldGameReloadFile( const char *pFilename )
 }
 
 
-void CBaseFileSystem::MarkAllCRCsUnverified()
+void IFileSystem::MarkAllCRCsUnverified()
 {
 
 	m_FileTracker2.MarkAllCRCsUnverified();
 }
 
 
-void CBaseFileSystem::CacheFileCRCs( const char *pPathname, ECacheCRCType eType, IFileList *pFilter )
+void IFileSystem::CacheFileCRCs( const char *pPathname, ECacheCRCType eType, IFileList *pFilter )
 {
 
 	// Get a list of the unique search path names (mod, game, platform, etc).
@@ -4125,7 +4085,7 @@ void CBaseFileSystem::CacheFileCRCs( const char *pPathname, ECacheCRCType eType,
 }
 
 
-void CBaseFileSystem::CacheFileCRCs_R( const char *pPathname, ECacheCRCType eType, IFileList *pFilter, std::set< std::string, ks::iless > &searchPathNames )
+void IFileSystem::CacheFileCRCs_R( const char *pPathname, ECacheCRCType eType, IFileList *pFilter, std::set< std::string, ks::iless > &searchPathNames )
 {
 
 	char searchStr[MAX_PATH];
@@ -4214,18 +4174,18 @@ void CBaseFileSystem::CacheFileCRCs_R( const char *pPathname, ECacheCRCType eTyp
 }
 
 
-EFileCRCStatus CBaseFileSystem::CheckCachedFileHash( const char *pPathID, const char *pRelativeFilename, int nFileFraction, FileHash_t *pFileHash )
+EFileCRCStatus IFileSystem::CheckCachedFileHash( const char *pPathID, const char *pRelativeFilename, int nFileFraction, FileHash_t *pFileHash )
 {
 	return m_FileTracker2.CheckCachedFileHash( pPathID, pRelativeFilename, nFileFraction, pFileHash );
 }
 
 
-void CBaseFileSystem::EnableWhitelistFileTracking( bool bEnable, bool bCacheAllVPKHashes, bool bRecalculateAndCheckHashes )
+void IFileSystem::EnableWhitelistFileTracking( bool bEnable, bool bCacheAllVPKHashes, bool bRecalculateAndCheckHashes )
 {
 
 	if ( m_WhitelistFileTrackingEnabled != -1 )
 	{
-		Error( "CBaseFileSystem::EnableWhitelistFileTracking called more than once." );
+		Error( "IFileSystem::EnableWhitelistFileTracking called more than once." );
 	}
 	
 	m_WhitelistFileTrackingEnabled = bEnable;
@@ -4236,7 +4196,7 @@ void CBaseFileSystem::EnableWhitelistFileTracking( bool bEnable, bool bCacheAllV
 }
 
 
-void CBaseFileSystem::CacheAllVPKFileHashes( bool bCacheAllVPKHashes, bool bRecalculateAndCheckHashes )
+void IFileSystem::CacheAllVPKFileHashes( bool bCacheAllVPKHashes, bool bRecalculateAndCheckHashes )
 {
 	for( int i = 0 ; i < std::ssize( m_VPKFiles ); i++ )
 	{
@@ -4315,7 +4275,7 @@ void CBaseFileSystem::CacheAllVPKFileHashes( bool bCacheAllVPKHashes, bool bReca
 }
 
 
-bool CBaseFileSystem::CheckVPKFileHash( int PackFileID, int nPackFileNumber, int nFileFraction, MD5Value_t &md5Value )
+bool IFileSystem::CheckVPKFileHash( int PackFileID, int nPackFileNumber, int nFileFraction, MD5Value_t &md5Value )
 {
 	for( int i = 0 ; i < std::ssize( m_VPKFiles ); i++ )
 	{
@@ -4354,7 +4314,7 @@ bool CBaseFileSystem::CheckVPKFileHash( int PackFileID, int nPackFileNumber, int
 }
 
 
-void CBaseFileSystem::RegisterFileWhitelist( IFileList *pWantCRCList, IFileList *pAllowFromDiskList, IFileList **pFilesToReload )
+void IFileSystem::RegisterFileWhitelist( IFileList *pWantCRCList, IFileList *pAllowFromDiskList, IFileList **pFilesToReload )
 {
 
 	CWhitelistSpecs *pOldList = m_FileWhitelist.GetInMainThread();
@@ -4379,20 +4339,20 @@ void CBaseFileSystem::RegisterFileWhitelist( IFileList *pWantCRCList, IFileList 
 }
 
 
-int CBaseFileSystem::GetUnverifiedFileHashes( CUnverifiedFileHash *pFiles, int nMaxFiles )
+int IFileSystem::GetUnverifiedFileHashes( CUnverifiedFileHash *pFiles, int nMaxFiles )
 {
 	return m_FileTracker2.GetUnverifiedFileHashes( pFiles, nMaxFiles );
 }
 
 
 
-int CBaseFileSystem::GetWhitelistSpewFlags()
+int IFileSystem::GetWhitelistSpewFlags()
 {
 	return m_WhitelistSpewFlags;
 }
 
 
-void CBaseFileSystem::SetWhitelistSpewFlags( int flags )
+void IFileSystem::SetWhitelistSpewFlags( int flags )
 {
 	m_WhitelistSpewFlags = flags;
 }
@@ -4404,7 +4364,7 @@ void CBaseFileSystem::SetWhitelistSpewFlags( int flags )
 //			maxCharsIncludingTerminator - 
 //			fileTime - 
 //-----------------------------------------------------------------------------
-void CBaseFileSystem::FileTimeToString( char *pString, int maxCharsIncludingTerminator, long fileTime )
+void IFileSystem::FileTimeToString( char *pString, int maxCharsIncludingTerminator, long fileTime )
 {
 	{
 		std::time_t time = fileTime;
@@ -4426,9 +4386,9 @@ void CBaseFileSystem::FileTimeToString( char *pString, int maxCharsIncludingTerm
 // Input  : *pFileName - 
 // Output : Returns true on success, false on failure.
 //-----------------------------------------------------------------------------
-bool CBaseFileSystem::FileExists( const char *pFileName, const char *pPathID )
+bool IFileSystem::FileExists( const char *pFileName, const char *pPathID )
 {
-	CVProfScope _( "CBaseFileSystem::FileExists", 0, VPROF_BUDGETGROUP_OTHER_FILESYSTEM, false, BUDGETFLAG_OTHER );
+	CVProfScope _( "IFileSystem::FileExists", 0, VPROF_BUDGETGROUP_OTHER_FILESYSTEM, false, BUDGETFLAG_OTHER );
 	NoteIO();
 
 	CHECK_DOUBLE_SLASHES( pFileName );
@@ -4445,7 +4405,7 @@ bool CBaseFileSystem::FileExists( const char *pFileName, const char *pPathID )
 	return false;
 }
 
-bool CBaseFileSystem::IsFileWritable( char const *pFileName, char const *pPathID /*=0*/ )
+bool IFileSystem::IsFileWritable( char const *pFileName, char const *pPathID /*=0*/ )
 {
 	CHECK_DOUBLE_SLASHES( pFileName );
 
@@ -4491,7 +4451,7 @@ bool CBaseFileSystem::IsFileWritable( char const *pFileName, char const *pPathID
 }
 
 
-bool CBaseFileSystem::SetFileWritable( char const *pFileName, bool writable, const char *pPathID /*= 0*/ )
+bool IFileSystem::SetFileWritable( char const *pFileName, bool writable, const char *pPathID /*= 0*/ )
 {
 	CHECK_DOUBLE_SLASHES( pFileName );
 
@@ -4532,7 +4492,7 @@ bool CBaseFileSystem::SetFileWritable( char const *pFileName, bool writable, con
 // Input  : *pFileName - 
 // Output : Returns true on success, false on failure.
 //-----------------------------------------------------------------------------
-bool CBaseFileSystem::IsDirectory( const char *pFileName, const char *pathID )
+bool IFileSystem::IsDirectory( const char *pFileName, const char *pathID )
 {
 	CHECK_DOUBLE_SLASHES( pFileName );
 
@@ -4609,7 +4569,7 @@ bool CBaseFileSystem::IsDirectory( const char *pFileName, const char *pathID )
 // Purpose: 
 // Input  : *path - 
 //-----------------------------------------------------------------------------
-void CBaseFileSystem::CreateDirHierarchy( const char *pRelativePath, const char *pathID )
+void IFileSystem::CreateDirHierarchy( const char *pRelativePath, const char *pathID )
 {	
 	CHECK_DOUBLE_SLASHES( pRelativePath );
 
@@ -4654,7 +4614,7 @@ void CBaseFileSystem::CreateDirHierarchy( const char *pRelativePath, const char 
 // Purpose: Given an absolute path, do a find first find next on it and build
 // a list of files.  Physical file system only
 //-----------------------------------------------------------------------------
-void CBaseFileSystem::FindFileAbsoluteListHelper( std::vector< std::string > &outAbsolutePathNames, FindData_t &findData, const char *pAbsoluteFindName )
+void IFileSystem::FindFileAbsoluteListHelper( std::vector< std::string > &outAbsolutePathNames, FindData_t &findData, const char *pAbsoluteFindName )
 {
 	// TODO: figure out what PS3 does without VPKs
 	bool bFixed = false;
@@ -4686,10 +4646,10 @@ void CBaseFileSystem::FindFileAbsoluteListHelper( std::vector< std::string > &ou
 // for the file, works in pack files (zip and vpk) too.  Lets you search for 
 // something like sound/sound.cache and get a list of every sound cache
 //-----------------------------------------------------------------------------
-void CBaseFileSystem::FindFileAbsoluteList( std::vector< std::string > &outAbsolutePathNames, const char *pWildCard, const char *pPathID )
+void IFileSystem::FindFileAbsoluteList( std::vector< std::string > &outAbsolutePathNames, const char *pWildCard, const char *pPathID )
 {
 	// TODO: figure out what PS3 does without VPKs
-	CVProfScope _( "CBaseFileSystem::FindFileAbsoluteList", 0, VPROF_BUDGETGROUP_OTHER_FILESYSTEM, false, BUDGETFLAG_OTHER );
+	CVProfScope _( "IFileSystem::FindFileAbsoluteList", 0, VPROF_BUDGETGROUP_OTHER_FILESYSTEM, false, BUDGETFLAG_OTHER );
 
 	outAbsolutePathNames.clear(); outAbsolutePathNames.shrink_to_fit();
 
@@ -4767,7 +4727,7 @@ void CBaseFileSystem::FindFileAbsoluteList( std::vector< std::string > &outAbsol
 //			*pHandle - 
 // Output : const char
 //-----------------------------------------------------------------------------
-const char *CBaseFileSystem::FindFirstEx( const char *pWildCard, const char *pPathID, FileFindHandle_t *pHandle )
+const char *IFileSystem::FindFirstEx( const char *pWildCard, const char *pPathID, FileFindHandle_t *pHandle )
 {
 	CHECK_DOUBLE_SLASHES( pWildCard );
 
@@ -4775,9 +4735,9 @@ const char *CBaseFileSystem::FindFirstEx( const char *pWildCard, const char *pPa
 }
 
 
-const char *CBaseFileSystem::FindFirstHelper( const char *pWildCard, const char *pPathID, FileFindHandle_t *pHandle, int *pFoundStoreID )
+const char *IFileSystem::FindFirstHelper( const char *pWildCard, const char *pPathID, FileFindHandle_t *pHandle, int *pFoundStoreID )
 {
-	CVProfScope _( "CBaseFileSystem::FindFirst", 0, VPROF_BUDGETGROUP_OTHER_FILESYSTEM, false, BUDGETFLAG_OTHER );
+	CVProfScope _( "IFileSystem::FindFirst", 0, VPROF_BUDGETGROUP_OTHER_FILESYSTEM, false, BUDGETFLAG_OTHER );
  	contract_assert( pWildCard );
  	contract_assert( pHandle );
 
@@ -4895,14 +4855,14 @@ const char *CBaseFileSystem::FindFirstHelper( const char *pWildCard, const char 
 	return nullptr;
 }
 
-const char *CBaseFileSystem::FindFirst( const char *pWildCard, FileFindHandle_t *pHandle )
+const char *IFileSystem::FindFirst( const char *pWildCard, FileFindHandle_t *pHandle )
 {
 	return FindFirstEx( pWildCard, nullptr, pHandle );
 }
 
 
 // Get the next file, trucking through the path. . don't check for duplicates.
-bool CBaseFileSystem::FindNextFileHelper( FindData_t *pFindData, int *pFoundStoreID )
+bool IFileSystem::FindNextFileHelper( FindData_t *pFindData, int *pFoundStoreID )
 {
 	// PAK files???
 
@@ -4989,9 +4949,9 @@ bool CBaseFileSystem::FindNextFileHelper( FindData_t *pFindData, int *pFoundStor
 // Input  : handle - 
 // Output : const char
 //-----------------------------------------------------------------------------
-const char *CBaseFileSystem::FindNext( FileFindHandle_t handle )
+const char *IFileSystem::FindNext( FileFindHandle_t handle )
 {
-	CVProfScope _( "CBaseFileSystem::FindNext", 0, VPROF_BUDGETGROUP_OTHER_FILESYSTEM, false, BUDGETFLAG_OTHER );
+	CVProfScope _( "IFileSystem::FindNext", 0, VPROF_BUDGETGROUP_OTHER_FILESYSTEM, false, BUDGETFLAG_OTHER );
 	FindData_t *pFindData = &m_FindData[handle];
 
 	while( 1 )
@@ -5015,7 +4975,7 @@ const char *CBaseFileSystem::FindNext( FileFindHandle_t handle )
 // Input  : handle - 
 // Output : Returns true on success, false on failure.
 //-----------------------------------------------------------------------------
-bool CBaseFileSystem::FindIsDirectory( FileFindHandle_t handle )
+bool IFileSystem::FindIsDirectory( FileFindHandle_t handle )
 {
 	FindData_t *pFindData = &m_FindData[handle];
 	return !!( pFindData->findData.dwFileAttributes & FILE_ATTRIBUTE_DIRECTORY );
@@ -5025,7 +4985,7 @@ bool CBaseFileSystem::FindIsDirectory( FileFindHandle_t handle )
 // Purpose: 
 // Input  : handle - 
 //-----------------------------------------------------------------------------
-void CBaseFileSystem::FindClose( FileFindHandle_t handle )
+void IFileSystem::FindClose( FileFindHandle_t handle )
 {
 	if ( ( handle < 0 ) || ( !m_FindData.contains( handle ) ) )
 		return;
@@ -5049,7 +5009,7 @@ void CBaseFileSystem::FindClose( FileFindHandle_t handle )
 // Purpose: 
 // Input  : *pFileName - 
 //-----------------------------------------------------------------------------
-void CBaseFileSystem::GetLocalCopy( const char *pFileName )
+void IFileSystem::GetLocalCopy( const char *pFileName )
 {
 	// do nothing. . everything is local.
 }
@@ -5058,7 +5018,7 @@ void CBaseFileSystem::GetLocalCopy( const char *pFileName )
 // Purpose: 
 // Input  : *pFileName - 
 //-----------------------------------------------------------------------------
-CPackedStoreFileHandle CBaseFileSystem::FindFileInVPKs( const char *pFileName )
+CPackedStoreFileHandle IFileSystem::FindFileInVPKs( const char *pFileName )
 {
 	CPackedStoreFileHandle retVal;
 
@@ -5081,7 +5041,7 @@ CPackedStoreFileHandle CBaseFileSystem::FindFileInVPKs( const char *pFileName )
 // A pack absolute path can be sent back in for opening, and the file will be properly
 // detected as pack based and mounted inside the pack.
 //-----------------------------------------------------------------------------
-const char *CBaseFileSystem::RelativePathToFullPath( const char *pFileName, const char *pPathID, char *pFullPath, int fullPathBufferSize, PathTypeFilter_t pathFilter, PathTypeQuery_t *pPathType )
+const char *IFileSystem::RelativePathToFullPath( const char *pFileName, const char *pPathID, char *pFullPath, int fullPathBufferSize, PathTypeFilter_t pathFilter, PathTypeQuery_t *pPathType )
 {
 	CHECK_DOUBLE_SLASHES( pFileName );
 
@@ -5178,7 +5138,7 @@ const char *CBaseFileSystem::RelativePathToFullPath( const char *pFileName, cons
 }
 
 
-const char *CBaseFileSystem::GetLocalPath( const char *pFileName, char *pLocalPath, int localPathBufferSize )
+const char *IFileSystem::GetLocalPath( const char *pFileName, char *pLocalPath, int localPathBufferSize )
 {
 	CHECK_DOUBLE_SLASHES( pFileName );
 
@@ -5189,7 +5149,7 @@ const char *CBaseFileSystem::GetLocalPath( const char *pFileName, char *pLocalPa
 //-----------------------------------------------------------------------------
 // Returns true on success, otherwise false if it can't be resolved
 //-----------------------------------------------------------------------------
-bool CBaseFileSystem::FullPathToRelativePathEx( const char *pFullPath, const char *pPathId, char *pRelative, int nMaxLen )
+bool IFileSystem::FullPathToRelativePathEx( const char *pFullPath, const char *pPathId, char *pRelative, int nMaxLen )
 {
 	CHECK_DOUBLE_SLASHES( pFullPath );
 
@@ -5237,7 +5197,7 @@ bool CBaseFileSystem::FullPathToRelativePathEx( const char *pFullPath, const cha
 //-----------------------------------------------------------------------------
 // Obsolete version
 //-----------------------------------------------------------------------------
-bool CBaseFileSystem::FullPathToRelativePath( const char *pFullPath, char *pRelative, int nMaxLen )
+bool IFileSystem::FullPathToRelativePath( const char *pFullPath, char *pRelative, int nMaxLen )
 {
 	return FullPathToRelativePathEx( pFullPath, nullptr, pRelative, nMaxLen );
 }
@@ -5246,7 +5206,7 @@ bool CBaseFileSystem::FullPathToRelativePath( const char *pFullPath, char *pRela
 //-----------------------------------------------------------------------------
 // Deletes a file
 //-----------------------------------------------------------------------------
-void CBaseFileSystem::RemoveFile( char const* pRelativePath, const char *pathID )
+void IFileSystem::RemoveFile( char const* pRelativePath, const char *pathID )
 {
 	CHECK_DOUBLE_SLASHES( pRelativePath );
 
@@ -5276,7 +5236,7 @@ void CBaseFileSystem::RemoveFile( char const* pRelativePath, const char *pathID 
 //-----------------------------------------------------------------------------
 // Renames a file
 //-----------------------------------------------------------------------------
-bool CBaseFileSystem::RenameFile( char const *pOldPath, char const *pNewPath, const char *pathID )
+bool IFileSystem::RenameFile( char const *pOldPath, char const *pNewPath, const char *pathID )
 {
 	contract_assert( pOldPath && pNewPath );
 
@@ -5338,7 +5298,7 @@ bool CBaseFileSystem::RenameFile( char const *pOldPath, char const *pNewPath, co
 // Purpose: 
 // Input  : **ppdir - 
 //-----------------------------------------------------------------------------
-bool CBaseFileSystem::GetCurrentDirectory( char* pDirectory, int maxlen )
+bool IFileSystem::GetCurrentDirectory( char* pDirectory, int maxlen )
 {
 	if ( !ks::platform::current_directory( pDirectory, maxlen ) )
 		return false;
@@ -5360,7 +5320,7 @@ bool CBaseFileSystem::GetCurrentDirectory( char* pDirectory, int maxlen )
 // Purpose: 
 // Input  : pfnWarning - warning function callback
 //-----------------------------------------------------------------------------
-void CBaseFileSystem::SetWarningFunc( void (*pfnWarning)( const char *fmt, ... ) )
+void IFileSystem::SetWarningFunc( void (*pfnWarning)( const char *fmt, ... ) )
 {
 	m_pfnWarning = pfnWarning;
 }
@@ -5369,12 +5329,12 @@ void CBaseFileSystem::SetWarningFunc( void (*pfnWarning)( const char *fmt, ... )
 // Purpose: 
 // Input  : level - 
 //-----------------------------------------------------------------------------
-void CBaseFileSystem::SetWarningLevel( FileWarningLevel_t level )
+void IFileSystem::SetWarningLevel( FileWarningLevel_t level )
 {
 	m_fwLevel = level;
 }
 
-const FileSystemStatistics *CBaseFileSystem::GetFilesystemStatistics()
+const FileSystemStatistics *IFileSystem::GetFilesystemStatistics()
 {
 	return &m_Stats;
 }
@@ -5382,7 +5342,7 @@ const FileSystemStatistics *CBaseFileSystem::GetFilesystemStatistics()
 //-----------------------------------------------------------------------------
 // Purpose: Get VPK file IO stats for OGS reporting
 //-----------------------------------------------------------------------------
-void CBaseFileSystem::GetVPKFileStatisticsKV( KeyValues *pKV )
+void IFileSystem::GetVPKFileStatisticsKV( KeyValues *pKV )
 {
 	if ( pKV && !V_strcmp( pKV->GetName(), "ForceVpkOnlyExtensions" ) )
 	{
@@ -5407,7 +5367,7 @@ void CBaseFileSystem::GetVPKFileStatisticsKV( KeyValues *pKV )
 //			*fmt - 
 //			... - 
 //-----------------------------------------------------------------------------
-void CBaseFileSystem::FileSystemWarning( FileWarningLevel_t level, const char *fmt, ... )
+void IFileSystem::FileSystemWarning( FileWarningLevel_t level, const char *fmt, ... )
 {
 
 	if ( level > m_fwLevel )
@@ -5438,7 +5398,7 @@ void CBaseFileSystem::FileSystemWarning( FileWarningLevel_t level, const char *f
 //-----------------------------------------------------------------------------
 // Purpose: 
 //-----------------------------------------------------------------------------
-CBaseFileSystem::CSearchPath::CSearchPath( void )
+IFileSystem::CSearchPath::CSearchPath( void )
 {
 	m_Path = g_PathIDTable.intern( "" );
 	m_pDebugPath = "";
@@ -5452,7 +5412,7 @@ CBaseFileSystem::CSearchPath::CSearchPath( void )
 //-----------------------------------------------------------------------------
 // Purpose: 
 //-----------------------------------------------------------------------------
-CBaseFileSystem::CSearchPath *CBaseFileSystem::CSearchPathsIterator::GetFirst()
+IFileSystem::CSearchPath *IFileSystem::CSearchPathsIterator::GetFirst()
 {
 	if ( !m_SearchPaths.empty() )
 	{
@@ -5468,7 +5428,7 @@ CBaseFileSystem::CSearchPath *CBaseFileSystem::CSearchPathsIterator::GetFirst()
 //-----------------------------------------------------------------------------
 // Purpose: 
 //-----------------------------------------------------------------------------
-CBaseFileSystem::CSearchPath *CBaseFileSystem::CSearchPathsIterator::GetNext()
+IFileSystem::CSearchPath *IFileSystem::CSearchPathsIterator::GetNext()
 {
 	CSearchPath *pSearchPath = nullptr;
 
@@ -5487,7 +5447,7 @@ CBaseFileSystem::CSearchPath *CBaseFileSystem::CSearchPathsIterator::GetNext()
 			continue;
 		}
 
-		if ( CBaseFileSystem::FilterByPathID( pSearchPath, m_pathID ) )
+		if ( IFileSystem::FilterByPathID( pSearchPath, m_pathID ) )
 			continue;
 
 		if ( !m_visits.MarkVisit( *pSearchPath ) )
@@ -5505,7 +5465,7 @@ CBaseFileSystem::CSearchPath *CBaseFileSystem::CSearchPathsIterator::GetNext()
 //-----------------------------------------------------------------------------
 // Purpose: Load/unload a DLL
 //-----------------------------------------------------------------------------
-CSysModule *CBaseFileSystem::LoadModule( const char *pFileName, const char *pPathID, bool bValidatedDllOnly )
+CSysModule *IFileSystem::LoadModule( const char *pFileName, const char *pPathID, bool bValidatedDllOnly )
 {
 	CHECK_DOUBLE_SLASHES( pFileName );
 
@@ -5566,7 +5526,7 @@ CSysModule *CBaseFileSystem::LoadModule( const char *pFileName, const char *pPat
 //-----------------------------------------------------------------------------
 // Purpose: 
 //-----------------------------------------------------------------------------
-void CBaseFileSystem::UnloadModule( CSysModule *pModule )
+void IFileSystem::UnloadModule( CSysModule *pModule )
 {
 	Sys_UnloadModule( pModule );
 }
@@ -5574,7 +5534,7 @@ void CBaseFileSystem::UnloadModule( CSysModule *pModule )
 //-----------------------------------------------------------------------------
 // Purpose: Adds a filesystem logging function
 //-----------------------------------------------------------------------------
-void CBaseFileSystem::AddLoggingFunc( FileSystemLoggingFunc_t logFunc )
+void IFileSystem::AddLoggingFunc( FileSystemLoggingFunc_t logFunc )
 {
 	contract_assert( !ks::is_valid_index( m_LogFuncs, ks::find_index( m_LogFuncs, logFunc ) ) );
 	m_LogFuncs.push_back( logFunc );
@@ -5583,7 +5543,7 @@ void CBaseFileSystem::AddLoggingFunc( FileSystemLoggingFunc_t logFunc )
 //-----------------------------------------------------------------------------
 // Purpose: Removes a filesystem logging function
 //-----------------------------------------------------------------------------
-void CBaseFileSystem::RemoveLoggingFunc( FileSystemLoggingFunc_t logFunc )
+void IFileSystem::RemoveLoggingFunc( FileSystemLoggingFunc_t logFunc )
 {
 	ks::erase_first( m_LogFuncs, logFunc );
 }
@@ -5611,12 +5571,12 @@ static void AddSeperatorAndFixPath( char *str )
 // Input  : *pFileName - 
 // Output : FileNameHandle_t
 //-----------------------------------------------------------------------------
-FileNameHandle_t CBaseFileSystem::FindOrAddFileName( char const *pFileName )
+FileNameHandle_t IFileSystem::FindOrAddFileName( char const *pFileName )
 {
 	return m_FileNames.find_or_add( pFileName );
 }
 
-FileNameHandle_t CBaseFileSystem::FindFileName( char const *pFileName )
+FileNameHandle_t IFileSystem::FindFileName( char const *pFileName )
 {
 	return m_FileNames.find( pFileName );
 }
@@ -5626,21 +5586,21 @@ FileNameHandle_t CBaseFileSystem::FindFileName( char const *pFileName )
 // Input  : handle - 
 // Output : char const
 //-----------------------------------------------------------------------------
-bool CBaseFileSystem::String( const FileNameHandle_t& handle, char *buf, int buflen )
+bool IFileSystem::String( const FileNameHandle_t& handle, char *buf, int buflen )
 {
 	return m_FileNames.string( handle, buf, buflen );
 }
 
-int	CBaseFileSystem::GetPathIndex( const FileNameHandle_t &handle )
+int	IFileSystem::GetPathIndex( const FileNameHandle_t &handle )
 {
 	return m_FileNames.path_index( handle );
 }
 
-CBaseFileSystem::CPathIDInfo* CBaseFileSystem::FindOrAddPathIDInfo( std::string_view id, int bByRequestOnly )
+IFileSystem::CPathIDInfo* IFileSystem::FindOrAddPathIDInfo( std::string_view id, int bByRequestOnly )
 {
 	for ( int i=0; i < std::ssize( m_PathIDInfos ); i++ )
 	{
-		CBaseFileSystem::CPathIDInfo *pInfo = m_PathIDInfos[i].get();
+		IFileSystem::CPathIDInfo *pInfo = m_PathIDInfos[i].get();
 		if ( pInfo->GetPathID().data() == id.data() )
 		{
 			if ( bByRequestOnly != -1 )
@@ -5652,25 +5612,25 @@ CBaseFileSystem::CPathIDInfo* CBaseFileSystem::FindOrAddPathIDInfo( std::string_
 	}
 
 	// Add a new one.
-	CBaseFileSystem::CPathIDInfo *pInfo = m_PathIDInfos.emplace_back( std::make_unique< CBaseFileSystem::CPathIDInfo >() ).get();
+	IFileSystem::CPathIDInfo *pInfo = m_PathIDInfos.emplace_back( std::make_unique< IFileSystem::CPathIDInfo >() ).get();
 	pInfo->SetPathID( id );
 	pInfo->m_bByRequestOnly = (bByRequestOnly == 1);
 	return pInfo;
 }
 		
 
-void CBaseFileSystem::MarkPathIDByRequestOnly( const char *pPathID, bool bRequestOnly )
+void IFileSystem::MarkPathIDByRequestOnly( const char *pPathID, bool bRequestOnly )
 {
 	FindOrAddPathIDInfo( PathIDSymbol( pPathID ), bRequestOnly );
 }
 
-bool CBaseFileSystem::IsFileInReadOnlySearchPath(const char *pPath, const char *pathID)
+bool IFileSystem::IsFileInReadOnlySearchPath(const char *pPath, const char *pathID)
 {
 	//TODO: implementme!
 	return false;
 }
 
-bool CBaseFileSystem::GetFileTypeForFullPath( char const *pFullPath, wchar_t *buf, std::size_t bufSizeInBytes )
+bool IFileSystem::GetFileTypeForFullPath( char const *pFullPath, wchar_t *buf, std::size_t bufSizeInBytes )
 {
 	{
 		char ext[32];
@@ -5686,13 +5646,13 @@ bool CBaseFileSystem::GetFileTypeForFullPath( char const *pFullPath, wchar_t *bu
 // This is a DVDDEV misery that needs to convolve loose filenames that exceed the 42 character limit.
 // This is not for files inside zip files or in any other context.
 //-----------------------------------------------------------------------------
-bool CBaseFileSystem::FixupFATXFilename( const char *pFilename, char *pOutFilename, int nOutSize )
+bool IFileSystem::FixupFATXFilename( const char *pFilename, char *pOutFilename, int nOutSize )
 {
 	// xbox dvdev mode only
 	return false;
 }
 
-bool CBaseFileSystem::GetStringFromKVPool( CRC32_t poolKey, unsigned int key, char *pOutBuff, int buflen )
+bool IFileSystem::GetStringFromKVPool( CRC32_t poolKey, unsigned int key, char *pOutBuff, int buflen )
 {
 	// xbox only
 	contract_assert( 0 );
@@ -5704,7 +5664,7 @@ bool CBaseFileSystem::GetStringFromKVPool( CRC32_t poolKey, unsigned int key, ch
 // Input  : base file system handle
 // Output : 
 //-----------------------------------------------------------------------------
-CFileHandle::CFileHandle( CBaseFileSystem* fs )
+CFileHandle::CFileHandle( IFileSystem* fs )
 {
 	Init( fs );
 }
@@ -5729,7 +5689,7 @@ CFileHandle::~CFileHandle()
 	m_nMagic = FREE_MAGIC;
 }
 
-void CFileHandle::Init( CBaseFileSystem *fs )
+void CFileHandle::Init( IFileSystem *fs )
 {
 	m_nMagic = MAGIC;
 	m_pFile = nullptr;
@@ -5946,35 +5906,35 @@ static bool IsDlcNumericSupported( int iDLC )
 	return false;
 }
 
-bool CBaseFileSystem::DiscoverDLC( int iController )
+bool IFileSystem::DiscoverDLC( int iController )
 {
 	return false;
 }
 
 // Returns the number of DLC components found
-int CBaseFileSystem::IsAnyDLCPresent( bool *pbDLCSearchPathMounted )
+int IFileSystem::IsAnyDLCPresent( bool *pbDLCSearchPathMounted )
 {
 	return 0;
 }
 
-bool CBaseFileSystem::GetAnyDLCInfo( int iDLC, unsigned int *pLicenseMask, wchar_t *pTitleBuff, int nOutTitleSize )
+bool IFileSystem::GetAnyDLCInfo( int iDLC, unsigned int *pLicenseMask, wchar_t *pTitleBuff, int nOutTitleSize )
 {
 	return false;
 }
 
-int CBaseFileSystem::IsAnyCorruptDLC()
+int IFileSystem::IsAnyCorruptDLC()
 {
 	return 0;
 
 	return std::ssize( m_CorruptDLC );
 }
 
-bool CBaseFileSystem::GetAnyCorruptDLCInfo( int iCorruptDLC, wchar_t *pTitleBuff, int nOutTitleSize )
+bool IFileSystem::GetAnyCorruptDLCInfo( int iCorruptDLC, wchar_t *pTitleBuff, int nOutTitleSize )
 {
 	return false;
 }
 
-bool CBaseFileSystem::IsSpecificDLCPresent( unsigned int nDLCPackage )
+bool IFileSystem::IsSpecificDLCPresent( unsigned int nDLCPackage )
 {
 	for ( const DLCContent_t &dlc : m_DLCContents )
 	{
@@ -5987,31 +5947,31 @@ bool CBaseFileSystem::IsSpecificDLCPresent( unsigned int nDLCPackage )
 	return false;
 }
 
-bool CBaseFileSystem::AddDLCSearchPaths()
+bool IFileSystem::AddDLCSearchPaths()
 {
 	return false;
 }
 
-void CBaseFileSystem::PrintDLCInfo()
+void IFileSystem::PrintDLCInfo()
 {
 }
 
-bool CBaseFileSystem::AddXLSPUpdateSearchPath( const void *pData, int nSize )
+bool IFileSystem::AddXLSPUpdateSearchPath( const void *pData, int nSize )
 {
 	contract_assert( 0 ); // should not be reached on pc
 	return false;
 }
 
-void CBaseFileSystem::MarkLocalizedPath( CSearchPath *sp )
+void IFileSystem::MarkLocalizedPath( CSearchPath *sp )
 {
 // game console only for now
 }
 class CIODelayAlarmThread : public CThread
 {
 public:
-	CIODelayAlarmThread( CBaseFileSystem *pFileSystem );
+	CIODelayAlarmThread( IFileSystem *pFileSystem );
 	void WakeUp( void );
-	CBaseFileSystem *m_pFileSystem;
+	IFileSystem *m_pFileSystem;
 	CThreadEvent m_hThreadEvent;
 
 	std::atomic<bool> m_bThreadShouldExit;
@@ -6019,7 +5979,7 @@ public:
 };
 
 
-CIODelayAlarmThread::CIODelayAlarmThread( CBaseFileSystem *pFileSystem ) :
+CIODelayAlarmThread::CIODelayAlarmThread( IFileSystem *pFileSystem ) :
 	CThread( [this] { return Run(); } )
 {
 	m_pFileSystem = pFileSystem;
@@ -6056,7 +6016,7 @@ int CIODelayAlarmThread::Run( void )
 }
 
 
-void CBaseFileSystem::SetIODelayAlarm( float flTime )
+void IFileSystem::SetIODelayAlarm( float flTime )
 {
 	m_flDelayLimit = flTime;
 	if ( m_flDelayLimit > 0. )
@@ -6071,7 +6031,7 @@ void CBaseFileSystem::SetIODelayAlarm( float flTime )
 	}
 }
 
-IIoStats *CBaseFileSystem::GetIoStats()
+IIoStats *IFileSystem::GetIoStats()
 {
 	return &s_IoStats;
 }
@@ -6150,7 +6110,11 @@ static void fs_fios_cancel_prefetches( const CCommand &args )
 }
 
 
-//-----------------------------------------------------------------------------
-// The IBaseFileSystem, IFileSystem, IIoStats and IThreadedFileMD5Processor members forward to their one implementation
-//-----------------------------------------------------------------------------
-#include "facade/ifilesystem.inl"
+int IFileSystem::FPrintf( FileHandle_t file, const char *pFormat, ... )
+{
+	std::va_list args;
+	__builtin_va_start( args, pFormat );
+	int len = FVPrintf( file, pFormat, args );
+	__builtin_va_end( args );
+	return len;
+}

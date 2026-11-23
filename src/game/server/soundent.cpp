@@ -2,8 +2,6 @@
 // Copyright (c) 1996-2006 Valve Corporation
 
 module;
-#include <math.h>
-#include <time.h>
 #include "declare_class.h"
 #include "eiface.h"
 #include "networkvar.h"
@@ -13,9 +11,6 @@ module;
 #include "vphysics_interface.h"
 #include "worldsize.h"
 #include "baseentity.h"
-#include "entity_dispatch.h"
-#include "entity_dispatch_list.h"
-#include "entity_kinds_dump.h"
 #include "reflect_datamap.h"
 #include "util.h"
 #include "edict.h"
@@ -32,7 +27,10 @@ module;
 #include "dt_recv.h"
 module ks.server;
 
+import ks.tier1.closed_set;
+
 import std;
+import std.compat;
 import ks.core.basetypes;
 import ks.core.dbg;
 import ks.core.types;
@@ -41,22 +39,39 @@ import ks.math.compressed_vector;
 import ks.math.mathlib;
 import ks.math.vector;
 import ks.platform;
-import ks.simd;
 import ks.tier1.exprevaluator;
 import ks.tier1.interfaces;
 import ks.tier1.reflect_wirevar;
-import :fish;
-import :vscript;
-import :sharedvar;
-import :baseentity;
+import :shared_defs;
+import :game_system;
+import :entity_handle;
+import :entity_io;
+import :physics;
+import :animating;
+import :flex;
+import :combat_character;
+import :breakable;
+import :brush;
+import :env;
+import :effects;
+import :tempent;
+import :logic;
 import :player;
-import :nav_4;
-import :entity_dispatch;
-import :entity_kind;
-import :entity_2;
+import :gamerules;
+import :nav;
+import :vscript_glue;
+import :weapon_info;
+import :entity_list;
+import :props;
+import :triggers;
+import :entity;
+import :sharedvar;
+import :sound;
+import :reflect_fields;
+import :phys_objects;
 import ks.game.shareddefs;
 import :cstrike15.bot.bot;
-import :entityutil;
+import :functors;
 import ks.game.gamemovement;
 import ks.game.mapentities_shared;
 import ks.core.tslist;
@@ -71,6 +86,9 @@ import ks.tier1.registry;
 import ks.tier1.strtools;
 import ks.tier1.vector_ops;
 import ks.tier1.keyvalues;
+import :soundent_ents;
+import :entity_kinds;
+import :gamesystem_kinds;
 
 class CBaseEntity;
 class CSound;
@@ -776,33 +794,6 @@ CSound*	CSoundEnt::GetLoudestSoundOfType( int iType, const Vector &vecEarPositio
 //-----------------------------------------------------------------------------
 // Purpose: Inserts an AI sound into the world sound list.
 //-----------------------------------------------------------------------------
-class CAISound : public CPointEntity
-{
-public:
-	CAISound()
-	{
-		// Initialize these new keyvalues appropriately
-		// in order to support legacy instances of ai_sound.
-		m_iSoundContext = 0x00000000;
-		m_iVolume = 0;
-		m_flDuration = 0.3;
-	}
-
-	DECLARE_CLASS( CAISound, CPointEntity );
-
-	DECLARE_DATADESC();
-
-	// data
-	[[= ks::reflect::Key{ .name = "soundtype" } ]] int			m_iSoundType;
-	[[= ks::reflect::Key{ .name = "soundcontext" } ]] int			m_iSoundContext;
-	[[= ks::reflect::Key{ .name = "volume" } ]] int			m_iVolume;
-	[[= ks::reflect::Key{ .name = "duration" } ]] float		m_flDuration;
-	[[= ks::reflect::Key{ .name = "locationproxy" } ]] string_t	m_iszProxyEntityName;
-
-	// Input handlers
-	[[= ks::reflect::Input{ .name = "InsertSound", .type = FIELD_INTEGER } ]] void InputInsertSound( inputdata_t &inputdata );
-	[[= ks::reflect::Input{ .name = "EmitAISound", .type = FIELD_VOID } ]] void InputEmitAISound( inputdata_t &inputdata );
-};
 
 LINK_ENTITY_TO_CLASS( ai_sound, CAISound );
 
@@ -923,35 +914,10 @@ class CBasePlayer;
 
 using namespace ::ks::reflect;
 
-static ConVar soundpatch_captionlength( side_registry(), "soundpatch_captionlength", "2.0", FCVAR_REPLICATED, "How long looping soundpatch captions should display for." );
+ConVar soundpatch_captionlength( side_registry(), "soundpatch_captionlength", "2.0", FCVAR_REPLICATED, "How long looping soundpatch captions should display for." );
 
 // Envelope
 // This is a class that controls a ramp for a sound (pitch / volume / etc)
-class CSoundEnvelope
-{
-public:
-	DECLARE_SIMPLE_DATADESC();
-
-	CSoundEnvelope()
-	{
-		m_current = 0.0f;
-		m_target = 0.0f;
-		m_rate = 0.0f;
-		m_forceupdate = false;
-	}
-
-	void SetTarget( float target, float deltaTime );
-	void SetValue( float value );
-	bool ShouldUpdate( void );
-	void Update( float time );
-	inline float	Value( void ) { return m_current; }
-
-private:
-	float	m_current;
-	float	m_target;
-	float	m_rate;
-	bool	m_forceupdate;
-};
 
 IMPLEMENT_REFLECT_DATAMAP_SIMPLE( CSoundEnvelope )
 
@@ -1025,175 +991,11 @@ void CSoundEnvelope::Update( float deltaTime )
 	m_current = Approach( m_target, m_current, m_rate * deltaTime );
 }
 
-class CCopyRecipientFilter : public IRecipientFilter
-{
-public:
-	DECLARE_SIMPLE_DATADESC();
-
-	CCopyRecipientFilter() : m_Flags(0) {}
-
-	void Init( IRecipientFilter *pSrc )
-	{
-		m_Flags = FLAG_ACTIVE;
-		if ( pSrc->IsReliable() )
-		{
-			m_Flags |= FLAG_RELIABLE;
-		}
-
-		if ( pSrc->IsInitMessage() )
-		{
-			m_Flags |= FLAG_INIT_MESSAGE;
-		}
-
-		for ( int i = 0; i < pSrc->GetRecipientCount(); i++ )
-		{
-			int index = pSrc->GetRecipientIndex( i );
-			
-			if ( index >= 0 )
-				m_Recipients.push_back( index );
-		}
-	}
-
-	bool IsActive() const 
-	{
-		return (m_Flags & FLAG_ACTIVE) != 0;
-	}
-
-	virtual bool IsReliable( void ) const
-	{
-		return (m_Flags & FLAG_RELIABLE) != 0;
-	}
-
-	virtual int	GetRecipientCount( void ) const
-	{
-		return std::ssize( m_Recipients );
-	}
-
-	virtual int	GetRecipientIndex( int slot ) const
-	{
-		return m_Recipients[ slot ];
-	}
-
-	virtual bool IsInitMessage( void ) const
-	{
-		return (m_Flags & FLAG_INIT_MESSAGE) != 0;
-	}
-
-	virtual bool AddRecipient( CBasePlayer *player )
-	{
-		contract_assert( player );
-
-		int index = player->entindex();
-
-		if ( index < 0 )
-			return false;
-
-		// Already in list
-		if ( ks::find_index( m_Recipients, index ) != -1 )
-			return false;
-
-		m_Recipients.push_back( index );
-		return true;
-	}
-
-private:
-	enum
-	{
-		FLAG_ACTIVE = 0x1,
-		FLAG_RELIABLE = 0x2,
-		FLAG_INIT_MESSAGE = 0x4,
-	};
-
-	int m_Flags;
-	std::vector< int > m_Recipients;
-};
 
 IMPLEMENT_REFLECT_DATAMAP_SIMPLE( CCopyRecipientFilter )
 
 // This is the a basic sound controller, a "patch"
 // It has envelopes for pitch and volume and can manage state changes to those
-class CSoundPatch : public ks::pooled< CSoundPatch >
-{
-public:
-	DECLARE_SIMPLE_DATADESC();
-
-	static int g_SoundPatchCount;
-	CSoundPatch()
-	{
-		g_SoundPatchCount++;
-		m_iszSoundName = NULL_STRING;
-		m_iszSoundScriptName = NULL_STRING;
-		m_flCloseCaptionDuration = soundpatch_captionlength.GetFloat();
-		m_soundOrigin.Init();
-		m_soundEntityIndex = -1;
-		m_guid = -1;
-
-		m_hSoundScriptHash = SOUNDEMITTER_INVALID_HASH;
-		m_nSoundEntryVersion = 1;
-	}
-	~CSoundPatch()
-	{
-		g_SoundPatchCount--;
-	}
-
-	void	Init( IRecipientFilter *pFilter, CBaseEntity *pEnt, int channel, const char *pSoundName, 
-				soundlevel_t iSoundLevel, const Vector *pSoundOrigin, float scriptVolume = 1.0f );
-	void	ChangePitch( float pitchTarget, float deltaTime );
-	void	ChangeVolume( float volumeTarget, float deltaTime );
-	void	FadeOut( float deltaTime, bool destroyOnFadeout );
-	float	GetPitch( void );
-	float	GetVolume( void );
-	string_t GetName() { return m_iszSoundName; };
-
-	string_t GetScriptName() { return m_iszSoundScriptName; }
-	// UNDONE: Don't call this, use the controller to shut down
-	void	Shutdown( void );
-	bool	Update( float time, float deltaTime );
-	void	Reset( void );
-	void	StartSound( float flStartTime = 0 );
-	void	ResumeSound( void );
-	int		IsPlaying( void ) { return m_isPlaying; }
-	float	GetShutdownTime( void ) const { return m_shutdownTime; } // TERROR: debugging
-	void	AddPlayerPost( CBasePlayer *pPlayer );
-	void	SetCloseCaptionDuration( float flDuration ) { m_flCloseCaptionDuration = flDuration; }
-
-	void	SetBaseFlags( int iFlags ) { m_baseFlags = iFlags; }
-	
-	// Returns the ent index
-	int		EntIndex() const;
-
-private:
-	// SoundPatches take volumes between 0 & 1, and use that to multiply the sounds.txt specified volume.
-	// This function is an internal method of accessing the real volume passed into the engine (i.e. post multiply)
-	float	GetVolumeForEngine( void );
-
-private:
-	CSoundEnvelope	m_pitch;
-	CSoundEnvelope	m_volume;
-
-	int				m_guid;
-	soundlevel_t	m_soundlevel;
-	float			m_shutdownTime;
-	string_t		m_iszSoundName;
-	string_t		m_iszSoundScriptName;
-	HSOUNDSCRIPTHASH m_hSoundScriptHash;
-	int             m_nSoundEntryVersion;
-	EHANDLE			m_hEnt;
-	int				m_entityChannel;
-	int				m_soundEntityIndex;
-	Vector			m_soundOrigin;
-	int				m_flags;
-	int				m_baseFlags;
-	int				m_isPlaying;
-	float			m_flScriptVolume;	// Volume for this sound in sounds.txt
-	CCopyRecipientFilter m_Filter;
-
-	float			m_flCloseCaptionDuration;
-
-	private:
-		static ks::fixed_pool s_Allocator;
-		friend class ks::pooled< CSoundPatch >;
-};
 
 int CSoundPatch::g_SoundPatchCount = 0;
 
@@ -1443,7 +1245,7 @@ bool CSoundPatch::Update( float time, float deltaTime )
 		if( EntIndex() == 0 )
 			ep.m_pOrigin = &m_soundOrigin;
 
-		CBaseEntity::EmitSound( m_Filter, EntIndex(), ep );
+		CBaseEntity::EmitSound( m_Filter.AsFilter(), EntIndex(), ep );
 
 		m_flags = 0;
 	}
@@ -1500,9 +1302,9 @@ void CSoundPatch::StartSound( float flStartTime )
 
 //#ifdef CLIENT_DLL
 		{
-			CBaseEntity::EmitSound( m_Filter, EntIndex(), ep );
+			CBaseEntity::EmitSound( m_Filter.AsFilter(), EntIndex(), ep );
 		}
-		CBaseEntity::EmitCloseCaption( m_Filter, EntIndex(), STRING( m_iszSoundScriptName ), ep.m_UtlVecSoundOrigin, m_flCloseCaptionDuration, true );
+		CBaseEntity::EmitCloseCaption( m_Filter.AsFilter(), EntIndex(), STRING( m_iszSoundScriptName ), ep.m_UtlVecSoundOrigin, m_flCloseCaptionDuration, true );
 	}
 	m_isPlaying = true;
 }
@@ -1531,7 +1333,7 @@ void CSoundPatch::ResumeSound( void )
 			if( EntIndex() == 0 )
 				ep.m_pOrigin = &m_soundOrigin;
 
-			CBaseEntity::EmitSound( m_Filter, EntIndex(), ep );
+			CBaseEntity::EmitSound( m_Filter.AsFilter(), EntIndex(), ep );
 		}
 		else
 		{
@@ -1576,30 +1378,11 @@ void CSoundPatch::AddPlayerPost( CBasePlayer *pPlayer )
 // This is an entry in the command queue.  It's used to queue up various pitch and volume changes
 // so you can define an envelope without writing timing code in an entity.  Existing queued commands
 // can be deleted later if the envelope changes dynamically.
-struct SoundCommand_t : public ks::pooled< SoundCommand_t >
-{
-	SoundCommand_t( void ) { std::memset( this, 0, sizeof(*this) ); }
-	SoundCommand_t( CSoundPatch *pSound, float executeTime, soundcommands_t command, float deltaTime, float value ) : m_pPatch(pSound), m_time(executeTime), m_deltaTime(deltaTime), m_command(command), m_value(value) {}
-
-	CSoundPatch		*m_pPatch;
-	float			m_time;
-	float			m_deltaTime;
-	soundcommands_t	m_command;
-	float			m_value;
-	
-	SoundCommand_t	*m_pNext;
-
-	DECLARE_SIMPLE_DATADESC();
-	private:
-		static ks::fixed_pool s_Allocator;
-		friend class ks::pooled< SoundCommand_t >;
-};
 
 ks::fixed_pool SoundCommand_t::s_Allocator( sizeof(SoundCommand_t), 32, ks::fixed_pool::grow::fast, "SoundCommand_t pool", alignof(SoundCommand_t) );
 
 IMPLEMENT_REFLECT_DATAMAP_SIMPLE( SoundCommand_t )
 
-typedef std::unique_ptr< SoundCommand_t > SOUNDCOMMANDPTR;
 
 bool SoundCommandLessFunc( const SOUNDCOMMANDPTR &lhs, const SOUNDCOMMANDPTR &rhs )	
 { 
@@ -1608,87 +1391,11 @@ bool SoundCommandLessFunc( const SOUNDCOMMANDPTR &lhs, const SOUNDCOMMANDPTR &rh
 }
 
 // This implements the sound controller
-class CSoundControllerImp : public CSoundEnvelopeController, public CAutoGameSystemPerFrame
-{
-	//-----------------------------------------------------------------------------
-	// internal functions, private to this file
-	//-----------------------------------------------------------------------------
-public:
-	CSoundControllerImp( void ) : CAutoGameSystemPerFrame( "CSoundControllerImp" )
-	{
-	}
-
-	void ProcessCommand( SoundCommand_t *pCmd );
-	void RemoveFromList( CSoundPatch *pSound );
-
-	virtual void	OnRestore();
-
-	//-----------------------------------------------------------------------------
-	// external interface functions (from CSoundEnvelopeController)
-	//-----------------------------------------------------------------------------
-public:
-
-	// Start this sound playing, or reset if already playing with new volume/pitch
-	void			Play( CSoundPatch *pSound, float volume, float pitch, float flStartTime = 0 );
-	void			CommandAdd( CSoundPatch *pSound, float executeDeltaTime, soundcommands_t command, float commandTime, float commandValue );
-	
-	void			SystemReset( void );
-	void			SystemUpdate( void );
-	void			CommandClear( CSoundPatch *pSound );
-	void			Shutdown( CSoundPatch *pSound );
-
-	CSoundPatch		*SoundCreate( IRecipientFilter& filter, int nEntIndex, const char *pSoundName );
-
-	CSoundPatch		*SoundCreate( IRecipientFilter& filter, int nEntIndex, int channel, const char *pSoundName, 
-						float attenuation, float scriptVolume = 1.0f );
-
-	CSoundPatch		*SoundCreate( IRecipientFilter& filter, int nEntIndex, int channel, const char *pSoundName, 
-						float attenuation, const Vector *pSoundOrigin, float scriptVolume = 1.0f );
-
-	CSoundPatch		*SoundCreate( IRecipientFilter& filter, int nEntIndex, int channel, const char *pSoundName, 
-						soundlevel_t soundlevel );
-
-	CSoundPatch		*SoundCreate( IRecipientFilter& filter, int nEntIndex, const EmitSound_t &es );
-
-	void			SoundDestroy( CSoundPatch *pSound );
-	void			SoundChangePitch( CSoundPatch *pSound, float pitchTarget, float deltaTime );
-	void			SoundChangeVolume( CSoundPatch *pSound, float volumeTarget, float deltaTime );
-	void			SoundFadeOut( CSoundPatch *pSound, float deltaTime, bool destroyOnFadeout );
-	float			SoundGetPitch( CSoundPatch *pSound );
-	float			SoundGetVolume( CSoundPatch *pSound );
-
-	string_t		SoundGetName( CSoundPatch *pSound ) { return pSound->GetName(); }
-	string_t		SoundGetScriptName( CSoundPatch *pSound ) { return pSound->GetScriptName(); }
-	void			SoundSetCloseCaptionDuration( CSoundPatch *pSound, float flDuration ) { pSound->SetCloseCaptionDuration(flDuration); }
-
-	float			SoundPlayEnvelope( CSoundPatch *pSound, soundcommands_t soundCommand, envelopePoint_t *points, int numPoints );
-	float			SoundPlayEnvelope( CSoundPatch *pSound, soundcommands_t soundCommand, envelopeDescription_t *envelope );
-
-	void			CheckLoopingSoundsForPlayer( CBasePlayer *pPlayer );
-
-	// Inserts the command into the list, sorted by time
-	void			CommandInsert( SOUNDCOMMANDPTR pCommand );
-
-	virtual void PreClientUpdate()
-	{
-		SystemUpdate();
-	}
-
-	virtual void LevelShutdownPreEntity() 
-	{
-		SystemReset();
-	}
-	
-private:
-	std::vector< CSoundPatch * >			m_soundList;
-	std::vector< SOUNDCOMMANDPTR >		m_commandList;	// heap by SoundCommandLessFunc (ks::heap_*)
-	float				m_flLastTime;
-};
 
 // Execute a command from the list
 // currently only 3 commands 
 // UNDONE: Add start command?
-void CSoundControllerImp::ProcessCommand( SoundCommand_t *pCmd )
+void CSoundEnvelopeController::ProcessCommand( SoundCommand_t *pCmd )
 {
 	switch( pCmd->m_command )
 	{
@@ -1716,7 +1423,7 @@ void CSoundControllerImp::ProcessCommand( SoundCommand_t *pCmd )
 // Purpose: Remove this sound from the sound list & shutdown (not in external interface)
 // Input  : *pSound - patch to remove
 //-----------------------------------------------------------------------------
-void CSoundControllerImp::RemoveFromList( CSoundPatch *pSound )
+void CSoundEnvelopeController::RemoveFromList( CSoundPatch *pSound )
 {
 	ks::erase_first( m_soundList, pSound );
 	pSound->Shutdown();
@@ -1725,7 +1432,7 @@ void CSoundControllerImp::RemoveFromList( CSoundPatch *pSound )
 //-----------------------------------------------------------------------------
 // Start this sound playing, or reset if already playing with new volume/pitch
 //-----------------------------------------------------------------------------
-void CSoundControllerImp::Play( CSoundPatch *pSound, float volume, float pitch, float flStartTime )
+void CSoundEnvelopeController::Play( CSoundPatch *pSound, float volume, float pitch, float flStartTime )
 {
 	// reset the vars
 	pSound->Reset();
@@ -1748,7 +1455,7 @@ void CSoundControllerImp::Play( CSoundPatch *pSound, float volume, float pitch, 
 //-----------------------------------------------------------------------------
 // Inserts the command into the list, sorted by time
 //-----------------------------------------------------------------------------
-void CSoundControllerImp::CommandInsert( SOUNDCOMMANDPTR pCommand )
+void CSoundEnvelopeController::CommandInsert( SOUNDCOMMANDPTR pCommand )
 {
 	ks::heap_push( m_commandList, std::move( pCommand ), SoundCommandLessFunc );
 }
@@ -1762,13 +1469,13 @@ void CSoundControllerImp::CommandInsert( SOUNDCOMMANDPTR pCommand )
 //			value - 
 // Output : 	void
 //-----------------------------------------------------------------------------
-void CSoundControllerImp::CommandAdd( CSoundPatch *pSound, float executeDeltaTime, soundcommands_t command, float commandTime, float commandValue )
+void CSoundEnvelopeController::CommandAdd( CSoundPatch *pSound, float executeDeltaTime, soundcommands_t command, float commandTime, float commandValue )
 {
 	CommandInsert( std::make_unique< SoundCommand_t >( pSound, g_pEffects->Time() + executeDeltaTime, command, commandTime, commandValue ) );
 }
 
 // Reset the whole system (level change, etc.)
-void CSoundControllerImp::SystemReset( void )
+void CSoundEnvelopeController::SystemReset( void )
 {
 	for ( int i = std::ssize( m_soundList )-1; i >=0; i-- )
 	{
@@ -1788,9 +1495,9 @@ void CSoundControllerImp::SystemReset( void )
 //-----------------------------------------------------------------------------
 // Purpose: Update the active sounds, dequeue any events and move the ramps
 //-----------------------------------------------------------------------------
-void CSoundControllerImp::SystemUpdate( void )
+void CSoundEnvelopeController::SystemUpdate( void )
 {
-	CVProfScope _( "CSoundControllerImp::SystemUpdate", 1, VPROF_BUDGETGROUP_OTHER_UNACCOUNTED, false, 0 );
+	CVProfScope _( "CSoundEnvelopeController::SystemUpdate", 1, VPROF_BUDGETGROUP_OTHER_UNACCOUNTED, false, 0 );
 	float time = g_pEffects->Time();
 	float deltaTime = time - m_flLastTime;
 	
@@ -1801,7 +1508,7 @@ void CSoundControllerImp::SystemUpdate( void )
 	m_flLastTime = time;
 
 	{
-		CVProfScope _( "CSoundControllerImp::SystemUpdate:processcommandlist", 1, VPROF_BUDGETGROUP_OTHER_UNACCOUNTED, false, 0 );
+		CVProfScope _( "CSoundEnvelopeController::SystemUpdate:processcommandlist", 1, VPROF_BUDGETGROUP_OTHER_UNACCOUNTED, false, 0 );
 		while ( !m_commandList.empty() )
 		{
 			// Commands are sorted by time.
@@ -1822,7 +1529,7 @@ void CSoundControllerImp::SystemUpdate( void )
 	// NOTE: Because this loop goes from the end to the beginning
 	// we can fast remove inside it without breaking the indexing
 	{
-		CVProfScope _( "CSoundControllerImp::SystemUpdate:removesounds", 1, VPROF_BUDGETGROUP_OTHER_UNACCOUNTED, false, 0 );
+		CVProfScope _( "CSoundEnvelopeController::SystemUpdate:removesounds", 1, VPROF_BUDGETGROUP_OTHER_UNACCOUNTED, false, 0 );
 		for ( int i = std::ssize( m_soundList )-1; i >=0; i-- )
 		{
 			CSoundPatch *pNode = m_soundList[i];
@@ -1836,7 +1543,7 @@ void CSoundControllerImp::SystemUpdate( void )
 }
 
 // Remove any envelope commands from the list (dynamically changing envelope)
-void CSoundControllerImp::CommandClear( CSoundPatch *pSound )
+void CSoundEnvelopeController::CommandClear( CSoundPatch *pSound )
 {
 	for ( int i = std::ssize( m_commandList )-1; i >= 0; i-- )
 	{
@@ -1851,7 +1558,7 @@ void CSoundControllerImp::CommandClear( CSoundPatch *pSound )
 // Purpose: immediately stop playing this sound 
 // Input  : *pSound - Patch to shut down
 //-----------------------------------------------------------------------------
-void CSoundControllerImp::Shutdown( CSoundPatch *pSound )
+void CSoundEnvelopeController::ShutdownSound( CSoundPatch *pSound )
 {
 	if ( !pSound )
 		return;
@@ -1861,7 +1568,7 @@ void CSoundControllerImp::Shutdown( CSoundPatch *pSound )
 	RemoveFromList( pSound );
 }
 
-CSoundPatch *CSoundControllerImp::SoundCreate( IRecipientFilter& filter, int nEntIndex, const char *pSoundName )
+CSoundPatch *CSoundEnvelopeController::SoundCreate( IRecipientFilter& filter, int nEntIndex, const char *pSoundName )
 {
 	CSoundPatch *pSound = new CSoundPatch;
 
@@ -1872,7 +1579,7 @@ CSoundPatch *CSoundControllerImp::SoundCreate( IRecipientFilter& filter, int nEn
 	return pSound;
 }
 
-CSoundPatch *CSoundControllerImp::SoundCreate( IRecipientFilter& filter, int nEntIndex, int channel, 
+CSoundPatch *CSoundEnvelopeController::SoundCreate( IRecipientFilter& filter, int nEntIndex, int channel, 
 			const char *pSoundName, float attenuation, float scriptVolume )
 {
 	CSoundPatch *pSound = new CSoundPatch;
@@ -1882,7 +1589,7 @@ CSoundPatch *CSoundControllerImp::SoundCreate( IRecipientFilter& filter, int nEn
 	return pSound;
 }
 
-CSoundPatch *CSoundControllerImp::SoundCreate( IRecipientFilter& filter, int nEntIndex, int channel, 
+CSoundPatch *CSoundEnvelopeController::SoundCreate( IRecipientFilter& filter, int nEntIndex, int channel, 
 			const char *pSoundName, float attenuation, const Vector *pSoundOrigin, float scriptVolume )
 {
 	CSoundPatch *pSound = new CSoundPatch;
@@ -1891,7 +1598,7 @@ CSoundPatch *CSoundControllerImp::SoundCreate( IRecipientFilter& filter, int nEn
 
 	return pSound;
 }
-CSoundPatch *CSoundControllerImp::SoundCreate( IRecipientFilter& filter, int nEntIndex, int channel, 
+CSoundPatch *CSoundEnvelopeController::SoundCreate( IRecipientFilter& filter, int nEntIndex, int channel, 
 			const char *pSoundName, soundlevel_t soundlevel )
 {
 	CSoundPatch *pSound = new CSoundPatch;
@@ -1901,7 +1608,7 @@ CSoundPatch *CSoundControllerImp::SoundCreate( IRecipientFilter& filter, int nEn
 	return pSound;
 }
 
-CSoundPatch *CSoundControllerImp::SoundCreate( IRecipientFilter& filter, int nEntIndex, const EmitSound_t &es )
+CSoundPatch *CSoundEnvelopeController::SoundCreate( IRecipientFilter& filter, int nEntIndex, const EmitSound_t &es )
 {
 	CSoundPatch *pSound = new CSoundPatch;
 
@@ -1919,36 +1626,36 @@ CSoundPatch *CSoundControllerImp::SoundCreate( IRecipientFilter& filter, int nEn
 	return pSound;
 }
 
-void CSoundControllerImp::SoundDestroy( CSoundPatch	*pSound )
+void CSoundEnvelopeController::SoundDestroy( CSoundPatch	*pSound )
 {
 	if ( !pSound )
 		return;
 
-	Shutdown( pSound );
+	ShutdownSound( pSound );
 	delete pSound;
 }
 
-void CSoundControllerImp::SoundChangePitch( CSoundPatch *pSound, float pitchTarget, float deltaTime )
+void CSoundEnvelopeController::SoundChangePitch( CSoundPatch *pSound, float pitchTarget, float deltaTime )
 {
 	pSound->ChangePitch( pitchTarget, deltaTime );
 }
 
-void CSoundControllerImp::SoundChangeVolume( CSoundPatch *pSound, float volumeTarget, float deltaTime )
+void CSoundEnvelopeController::SoundChangeVolume( CSoundPatch *pSound, float volumeTarget, float deltaTime )
 {
 	pSound->ChangeVolume( volumeTarget, deltaTime );
 }
 
-float CSoundControllerImp::SoundGetPitch( CSoundPatch *pSound )
+float CSoundEnvelopeController::SoundGetPitch( CSoundPatch *pSound )
 {
 	return pSound->GetPitch();
 }
 
-float CSoundControllerImp::SoundGetVolume( CSoundPatch *pSound )
+float CSoundEnvelopeController::SoundGetVolume( CSoundPatch *pSound )
 {
 	return pSound->GetVolume();
 }
 
-void CSoundControllerImp::SoundFadeOut( CSoundPatch *pSound, float deltaTime, bool destroyOnFadeout )
+void CSoundEnvelopeController::SoundFadeOut( CSoundPatch *pSound, float deltaTime, bool destroyOnFadeout )
 {
 	if ( destroyOnFadeout && (deltaTime == 0.0f) )
 	{
@@ -1971,7 +1678,7 @@ void CSoundControllerImp::SoundFadeOut( CSoundPatch *pSound, float deltaTime, bo
 //			numPoints - Number of points provided
 // Output : float - Returns the total duration of the envelope
 //-----------------------------------------------------------------------------
-float CSoundControllerImp::SoundPlayEnvelope( CSoundPatch *pSound, soundcommands_t soundCommand, envelopePoint_t *points, int numPoints )
+float CSoundEnvelopeController::SoundPlayEnvelope( CSoundPatch *pSound, soundcommands_t soundCommand, envelopePoint_t *points, int numPoints )
 {
 	float	amplitude	= 0.0f;
 	float	duration	= 0.0f;
@@ -2025,7 +1732,7 @@ float CSoundControllerImp::SoundPlayEnvelope( CSoundPatch *pSound, soundcommands
 //			*envelope - The envelope description to be queued
 // Output : float - Returns the total duration of the envelope
 //-----------------------------------------------------------------------------
-float CSoundControllerImp::SoundPlayEnvelope( CSoundPatch *pSound, soundcommands_t soundCommand, envelopeDescription_t *envelope )
+float CSoundEnvelopeController::SoundPlayEnvelope( CSoundPatch *pSound, soundcommands_t soundCommand, envelopeDescription_t *envelope )
 {
 	return SoundPlayEnvelope( pSound, soundCommand, envelope->pPoints, envelope->nNumPoints );
 }
@@ -2035,7 +1742,7 @@ float CSoundControllerImp::SoundPlayEnvelope( CSoundPatch *pSound, soundcommands
 //			In singleplayer, the player's not ready to receive sounds then, so restart 
 //			and SoundPatches that are active and have no receivers.
 //-----------------------------------------------------------------------------
-void CSoundControllerImp::CheckLoopingSoundsForPlayer( CBasePlayer *pPlayer )
+void CSoundEnvelopeController::CheckLoopingSoundsForPlayer( CBasePlayer *pPlayer )
 {
 	for ( int i = std::ssize( m_soundList )-1; i >=0; i-- )
 	{
@@ -2047,7 +1754,7 @@ void CSoundControllerImp::CheckLoopingSoundsForPlayer( CBasePlayer *pPlayer )
 //-----------------------------------------------------------------------------
 // Purpose: Resumes saved soundpatches
 //-----------------------------------------------------------------------------
-void CSoundControllerImp::OnRestore()
+void CSoundEnvelopeController::OnRestore_Impl()
 {
 	for ( int i = std::ssize( m_soundList )-1; i >=0; i-- )
 	{
@@ -2062,7 +1769,7 @@ void CSoundControllerImp::OnRestore()
 //-----------------------------------------------------------------------------
 // Singleton accessors
 //-----------------------------------------------------------------------------
-static CSoundControllerImp g_Controller;
+static CSoundEnvelopeController g_Controller;
 CSoundEnvelopeController &CSoundEnvelopeController::GetController( void )
 {
 	return g_Controller;
@@ -2098,7 +1805,7 @@ void CEnvSoundscapeProxy::Activate_Impl()
 		CBaseEntity *pEntity = gEntList.FindEntityByName( nullptr, m_MainSoundscapeName );
 		if ( pEntity )
 		{
-			m_hProxySoundscape = dynamic_cast< CEnvSoundscape* >( pEntity );
+			m_hProxySoundscape = entity_cast<CEnvSoundscape>( pEntity );
 		}
 	}
 
@@ -2456,7 +2163,7 @@ void CEnvSoundscapeTriggerable::DelegateEndTouch( CBaseEntity *pEnt )
 	ks::erase_first( pPlayer->m_hTriggerSoundscapeList, this );
 	while ( !pPlayer->m_hTriggerSoundscapeList.empty() )
 	{
-		CEnvSoundscapeTriggerable *pSS = dynamic_cast< CEnvSoundscapeTriggerable* >( pPlayer->m_hTriggerSoundscapeList[0].Get() );
+		CEnvSoundscapeTriggerable *pSS = entity_cast<CEnvSoundscapeTriggerable>( pPlayer->m_hTriggerSoundscapeList[0].Get() );
 		if ( pSS )
 		{
 			// Make this one current.
@@ -2482,28 +2189,6 @@ void CEnvSoundscapeTriggerable::Think_Impl()
 // CTriggerSoundscape
 // ---------------------------------------------------------------------------------------------------- //
 
-class CTriggerSoundscape : public CBaseTrigger
-{
-public:
-	DECLARE_CLASS( CTriggerSoundscape, CBaseTrigger );
-	DECLARE_DATADESC();
-
-	CTriggerSoundscape();
-
-	void StartTouch_Impl( CBaseEntity *pOther );
-	void EndTouch_Impl( CBaseEntity *pOther );
-
-	void Spawn_Impl();
-	void Activate_Impl();
-
-	void PlayerUpdateThink();
-
-private:
-	CHandle<CEnvSoundscapeTriggerable> m_hSoundscape;
-	[[= ks::reflect::Key{ .name = "soundscape" } ]] string_t m_SoundscapeName;
-
-	std::vector< CBasePlayerHandle > m_spectators; // spectators in our volume
-};
 
 LINK_ENTITY_TO_CLASS( trigger_soundscape, CTriggerSoundscape );
 
@@ -2540,7 +2225,7 @@ void CTriggerSoundscape::Spawn_Impl()
 
 void CTriggerSoundscape::Activate_Impl()
 {
-	m_hSoundscape = dynamic_cast< CEnvSoundscapeTriggerable* >( gEntList.FindEntityByName( nullptr, m_SoundscapeName ) );
+	m_hSoundscape = entity_cast<CEnvSoundscapeTriggerable>( gEntList.FindEntityByName( nullptr, m_SoundscapeName ) );
 	BaseClass::Activate_Impl();
 }
 
@@ -2702,7 +2387,7 @@ void CSoundscapeSystem::PrintDebugInfo()
 	Msg( "----------------------------------\n\n" );
 }
 
-bool CSoundscapeSystem::Init()
+bool CSoundscapeSystem::Init_Impl()
 {
 	m_soundscapeCount = 0;
 
@@ -2754,7 +2439,7 @@ void CSoundscapeSystem::FlushSoundscapes( void )
 	m_soundscapes.ClearStrings();
 }
 
-void CSoundscapeSystem::Shutdown()
+void CSoundscapeSystem::Shutdown_Impl()
 {
 	FlushSoundscapes();
 	m_soundscapeEntities.clear();
@@ -2762,13 +2447,13 @@ void CSoundscapeSystem::Shutdown()
 
 }
 
-void CSoundscapeSystem::LevelInitPreEntity()
+void CSoundscapeSystem::LevelInitPreEntity_Impl()
 {
 	g_SoundscapeSystem.Shutdown();
 	g_SoundscapeSystem.Init();
 }
 
-void CSoundscapeSystem::LevelInitPostEntity()
+void CSoundscapeSystem::LevelInitPostEntity_Impl()
 {
 	std::vector< bbox_t > clusterbounds;
 	int clusterCount = engine->GetClusterCount();
@@ -2859,7 +2544,7 @@ void CSoundscapeSystem::RemoveSoundscapeEntity( CEnvSoundscape *pSoundscape )
 	pSoundscape->m_soundscapeEntityId = -1;
 }
 
-void CSoundscapeSystem::FrameUpdatePostEntityThink()
+void CSoundscapeSystem::FrameUpdatePostEntityThink_Impl()
 {
 	int total = std::ssize( m_soundscapeEntities );
 	if ( total > 0 )
@@ -3681,29 +3366,6 @@ using namespace ::ks::reflect;
 //-----------------------------------------------------------------------------
 // Purpose: Entity that particle performance measuring
 //-----------------------------------------------------------------------------
-class CParticlePerformanceMonitor : public CPointEntity
-{
-	[[= ks::reflect::NetTable{ .name = "DT_ParticlePerformanceMonitor" } ]]
-	static constexpr bool ks_class = true;
-
-	DECLARE_CLASS( CParticlePerformanceMonitor, CPointEntity );
-public:
-	DECLARE_DATADESC();
-	DECLARE_SERVERCLASS();
-
-	void	Spawn_Impl( void );
-	int		UpdateTransmitState_Impl( void );
-
-	// Inputs
-	[[= ks::reflect::Input{ .name = "TurnOnDisplay", .type = FIELD_VOID } ]] void	InputTurnOnDisplay( inputdata_t &inputdata );
-	[[= ks::reflect::Input{ .name = "TurnOffDisplay", .type = FIELD_VOID } ]] void	InputTurnOffDisplay( inputdata_t &inputdata );
-	[[= ks::reflect::Input{ .name = "StartMeasuring", .type = FIELD_VOID } ]] void	InputStartMeasuring( inputdata_t &inputdata );
-	[[= ks::reflect::Input{ .name = "StopMeasuring", .type = FIELD_VOID } ]] void	InputStopMeasuring( inputdata_t &inputdata );
-
-private:
-	CNetworkVar( bool, m_bDisplayPerf, [[= ks::reflect::Net{ .bits = 1, .flags = SPROP_UNSIGNED } ]] );
-	CNetworkVar( bool, m_bMeasurePerf, [[= ks::reflect::Net{ .bits = 1, .flags = SPROP_UNSIGNED } ]] );
-};
 
 LINK_ENTITY_TO_CLASS( env_particle_performance_monitor, CParticlePerformanceMonitor );
 
@@ -4005,4 +3667,24 @@ void CSteamJet::InputTurnOff(inputdata_t &data)
 	m_bEmit = false;
 }
 
-KS_ENTITY_ABSTRACT_KIND( CSpatialEntity )
+
+CAISound::~CAISound() = default;
+CTriggerSoundscape::~CTriggerSoundscape() = default;
+CParticlePerformanceMonitor::~CParticlePerformanceMonitor() = default;
+
+CSoundEnvelopeController::~CSoundEnvelopeController() = default;
+
+
+CSoundEnvelope::~CSoundEnvelope() = default;
+CCopyRecipientFilter::~CCopyRecipientFilter() = default;
+
+CSoundEnvelopeController::CSoundEnvelopeController( void) : CAutoGameSystemPerFrame( "CSoundControllerImp" )
+{
+	m_kind = GameSystemKindIds::kind_of< CSoundEnvelopeController >;
+}
+
+CSoundscapeSystem::CSoundscapeSystem( char const *name) : CAutoGameSystemPerFrame( name )
+{
+	m_kind = GameSystemKindIds::kind_of< CSoundscapeSystem >;
+}
+

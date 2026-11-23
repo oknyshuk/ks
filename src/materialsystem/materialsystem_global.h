@@ -4,7 +4,6 @@
 
 import ks.core.types;
 import ks.platform;
-import ks.simd;
 import ks.tier1.interfaces;
 #include "imaterialsysteminternal.h"
 import std;
@@ -15,15 +14,15 @@ import std;
 //-----------------------------------------------------------------------------
 // Forward declarations
 //-----------------------------------------------------------------------------
-class ITextureInternal;
+class ITexture;
 class IShaderAPI;
 class IHardwareConfigInternal;
-class IShaderUtil;
+class IMaterialSystem;
 class IShaderShadow;
 class IShaderDeviceMgr;
 class IShaderDevice;
-class IShaderSystemInternal;
-class IMaterialInternal;
+class IShaderSystem;
+class IMaterial;
 class IColorCorrectionSystem;
 class IMaterialVar;
 
@@ -58,12 +57,12 @@ extern IShaderDeviceMgr* g_pShaderDeviceMgr;
 extern IShaderDevice*	g_pShaderDevice;
 extern IShaderShadow* g_pShaderShadow;
 
-extern IMaterialInternal *g_pErrorMaterial;
+extern IMaterial *g_pErrorMaterial;
 
-IShaderSystemInternal* ShaderSystem();
-inline IShaderSystemInternal* ShaderSystem()
+IShaderSystem* ShaderSystem();
+inline IShaderSystem* ShaderSystem()
 {
-	extern IShaderSystemInternal *g_pShaderSystem;
+	extern IShaderSystem *g_pShaderSystem;
 	return g_pShaderSystem;
 }
 
@@ -77,15 +76,15 @@ inline IHardwareConfigInternal *HardwareConfig()
 //-----------------------------------------------------------------------------
 // Accessor to get at the material system
 //-----------------------------------------------------------------------------
-inline IMaterialSystemInternal* MaterialSystem()
+inline IMaterialSystem* MaterialSystem()
 {
-	extern IMaterialSystemInternal *g_pInternalMaterialSystem;
+	extern IMaterialSystem *g_pInternalMaterialSystem;
 	return g_pInternalMaterialSystem;
 }
 
-inline IShaderUtil* ShaderUtil()
+inline IMaterialSystem* ShaderUtil()
 {
-	extern IShaderUtil *g_pShaderUtil;
+	extern IMaterialSystem *g_pShaderUtil;
 	return g_pShaderUtil;
 }
 

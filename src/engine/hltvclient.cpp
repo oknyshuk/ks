@@ -8,7 +8,6 @@ import ks.core.dbg;
 import ks.core.vprof;
 import ks.core.wchartypes;
 import ks.platform;
-import ks.simd;
 import ks.tier1.bitbuf;
 import ks.tier1.convar;
 import ks.tier1.fmtstr;
@@ -16,7 +15,7 @@ import ks.tier1.iconvar;
 import ks.tier1.ns_address;
 import ks.tier1.playerid;
 import ks.tier1.strtools;
-#include "hltvclient.h"
+#include "baseclient.h"
 #include "netmessages.h"
 #include "hltvserver.h"
 #include "framesnapshot.h"
@@ -37,8 +36,7 @@ extern ConVar replay_debug;
 // Construction/Destruction
 //////////////////////////////////////////////////////////////////////
 
-CHLTVClient::CHLTVClient(int slot, CBaseServer *pServer)
-	: CBaseClient( client_kind_t::hltv )
+void CBaseClient::hltv_Init( int slot, CBaseServer *pServer )
 {
 	Clear();
 
@@ -62,12 +60,7 @@ CHLTVClient::CHLTVClient(int slot, CBaseServer *pServer)
 	}
 }
 
-CHLTVClient::~CHLTVClient()
-{
-
-}
-
-bool CHLTVClient::SendSignonData( void )
+bool CBaseClient::hltv_SendSignonData( void )
 {
 	// check class table CRCs
 	if ( m_nSendtableCRC != SendTable_GetCRC() )
@@ -86,7 +79,7 @@ bool CHLTVClient::SendSignonData( void )
 	 return CBaseClient::SendSignonDataBase();
 }
 
-bool CHLTVClient::ProcessSignonStateMsg(int state, int spawncount)
+bool CBaseClient::hltv_ProcessSignonStateMsg(int state, int spawncount)
 {
 	if ( !CBaseClient::ProcessSignonStateMsgBase( state, spawncount ) )
 		return false;
@@ -105,7 +98,7 @@ bool CHLTVClient::ProcessSignonStateMsg(int state, int spawncount)
 	return true;
 }
 
-bool CHLTVClient::CLCMsg_ClientInfo( const ks::net::CCLCMsg_ClientInfo& msg )
+bool CBaseClient::hltv_CLCMsg_ClientInfo( const ks::net::CCLCMsg_ClientInfo& msg )
 {
 	if ( !CBaseClient::CLCMsg_ClientInfoBase( msg ) )
 		return false;
@@ -113,83 +106,83 @@ bool CHLTVClient::CLCMsg_ClientInfo( const ks::net::CCLCMsg_ClientInfo& msg )
 	return true;
 }
 
-bool CHLTVClient::CLCMsg_Move( const ks::net::CCLCMsg_Move& msg )
+bool CBaseClient::hltv_CLCMsg_Move( const ks::net::CCLCMsg_Move& msg )
 {
 	// HLTV clients can't move
 	return true;
 }
 
-bool CHLTVClient::CLCMsg_ListenEvents( const ks::net::CCLCMsg_ListenEvents& msg )
+bool CBaseClient::hltv_CLCMsg_ListenEvents( const ks::net::CCLCMsg_ListenEvents& msg )
 {
 	// HLTV clients can't subscribe to events, we just send them
 	return true;
 }
 
-bool CHLTVClient::CLCMsg_RespondCvarValue( const ks::net::CCLCMsg_RespondCvarValue& msg )
+bool CBaseClient::hltv_CLCMsg_RespondCvarValue( const ks::net::CCLCMsg_RespondCvarValue& msg )
 {
 	return true;
 }
 
-bool CHLTVClient::CLCMsg_FileCRCCheck( const ks::net::CCLCMsg_FileCRCCheck& msg )
+bool CBaseClient::hltv_CLCMsg_FileCRCCheck( const ks::net::CCLCMsg_FileCRCCheck& msg )
 {
 	return true;
 }
 
-bool CHLTVClient::CLCMsg_VoiceData(const ks::net::CCLCMsg_VoiceData& msg)
+bool CBaseClient::hltv_CLCMsg_VoiceData(const ks::net::CCLCMsg_VoiceData& msg)
 {
 	// HLTV clients can't speak
 	return true;
 }
 
-void CHLTVClient::ConnectionClosing(const char *reason)
+void CBaseClient::hltv_ConnectionClosing(const char *reason)
 {
 	Disconnect ( (reason!=nullptr)?reason:"Connection closing" );	
 }
 
-void CHLTVClient::ConnectionCrashed(const char *reason)
+void CBaseClient::hltv_ConnectionCrashed(const char *reason)
 {
 	Disconnect ( (reason!=nullptr)?reason:"Connection lost" );	
 }
 
-void CHLTVClient::PacketStart(int incoming_sequence, int outgoing_acknowledged)
+void CBaseClient::hltv_PacketStart(int incoming_sequence, int outgoing_acknowledged)
 {
 	// During connection, only respond if client sends a packet
 	m_bReceivedPacket = true; 
 }
 
-void CHLTVClient::PacketEnd()
+void CBaseClient::hltv_PacketEnd()
 {
 	
 }
 
-void CHLTVClient::FileRequested(const char *fileName, unsigned int transferID, bool bIsReplayDemoFile /* = false */ )
+void CBaseClient::hltv_FileRequested(const char *fileName, unsigned int transferID, bool bIsReplayDemoFile /* = false */ )
 {
 	DevMsg( "CHLTVClient::FileRequested: %s.\n", fileName );
 	m_NetChannel->DenyFile( fileName, transferID, bIsReplayDemoFile );
 }
 
-void CHLTVClient::FileDenied(const char *fileName, unsigned int transferID, bool bIsReplayDemoFile /* = false */ )
+void CBaseClient::hltv_FileDenied(const char *fileName, unsigned int transferID, bool bIsReplayDemoFile /* = false */ )
 {
 	DevMsg( "CHLTVClient::FileDenied: %s.\n", fileName );
 }
 
-void CHLTVClient::FileReceived( const char *fileName, unsigned int transferID, bool bIsReplayDemoFile /* = false */ )
+void CBaseClient::hltv_FileReceived( const char *fileName, unsigned int transferID, bool bIsReplayDemoFile /* = false */ )
 {
 	DevMsg( "CHLTVClient::FileReceived: %s.\n", fileName );
 }
 
-void CHLTVClient::FileSent( const char *fileName, unsigned int transferID, bool bIsReplayDemoFile /* = false */ )
+void CBaseClient::hltv_FileSent( const char *fileName, unsigned int transferID, bool bIsReplayDemoFile /* = false */ )
 {
 	DevMsg( "CHLTVClient::FileSent: %s.\n", fileName );
 }
 
-CClientFrame *CHLTVClient::GetDeltaFrame( int nTick )
+CClientFrame *CBaseClient::hltv_GetDeltaFrame( int nTick )
 {
 	return m_pHLTV->GetDeltaFrame( nTick );
 }
 
 
-bool CHLTVClient::ExecuteStringCommand( const char *pCommandString )
+bool CBaseClient::hltv_ExecuteStringCommand( const char *pCommandString )
 {
 	// first let the baseclass handle it
 	if ( CBaseClient::ExecuteStringCommandBase( pCommandString ) )
@@ -315,7 +308,7 @@ bool CHLTVClient::ExecuteStringCommand( const char *pCommandString )
 	return true;
 }
 
-bool CHLTVClient::ShouldSendMessages( void )
+bool CBaseClient::hltv_ShouldSendMessages( void )
 {
 	if ( !IsActive() )
 	{
@@ -352,7 +345,7 @@ bool CHLTVClient::ShouldSendMessages( void )
 	return bSendMessage;
 }
 
-void CHLTVClient::SpawnPlayer( void )
+void CBaseClient::hltv_SpawnPlayer( void )
 {
 	// set view entity
 
@@ -370,7 +363,7 @@ void CHLTVClient::SpawnPlayer( void )
 }
 
 
-void CHLTVClient::SetRate(int nRate, bool bForce )
+void CBaseClient::hltv_SetRate(int nRate, bool bForce )
 {
 	if ( !bForce )
 	{
@@ -389,13 +382,13 @@ void CHLTVClient::SetRate(int nRate, bool bForce )
 	CBaseClient::SetRateBase( nRate, bForce );
 }
 
-void CHLTVClient::SetUpdateRate( float fUpdateRate, bool bForce)
+void CBaseClient::hltv_SetUpdateRate( float fUpdateRate, bool bForce)
 {
 	// for HLTV clients ignore update rate settings, speed is tv_snapshotrate
 	m_fSnapshotInterval = 1.0f / m_pHLTV->GetSnapshotRate();
 }
 
-bool CHLTVClient::NETMsg_SetConVar(const ks::net::CNETMsg_SetConVar& msg)
+bool CBaseClient::hltv_NETMsg_SetConVar(const ks::net::CNETMsg_SetConVar& msg)
 {
 	if ( !CBaseClient::NETMsg_SetConVarBase( msg ) )
 		return false;
@@ -474,7 +467,7 @@ bool CHLTVClient::NETMsg_SetConVar(const ks::net::CNETMsg_SetConVar& msg)
 	return true;
 }
 
-void CHLTVClient::UpdateUserSettings()
+void CBaseClient::hltv_UpdateUserSettings()
 {
 	// set voice loopback
 	m_bNoChat = m_ConVars->GetInt( "tv_nochat", 0 ) != 0;
@@ -482,7 +475,7 @@ void CHLTVClient::UpdateUserSettings()
 	CBaseClient::UpdateUserSettingsBase();
 }
 
-bool CHLTVClient::SendSnapshot( CClientFrame * pFrame )
+bool CBaseClient::hltv_SendSnapshot( CClientFrame * pFrame )
 {
 	CVProfScope _( "CHLTVClient::SendSnapshot", 0, "HLTV", false, BUDGETFLAG_OTHER );
 

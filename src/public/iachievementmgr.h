@@ -5,7 +5,6 @@
 import std;
 import ks.core.types;
 import ks.platform;
-import ks.simd;
 import ks.tier1.fmtstr;
 import ks.tier1.interfaces;
 
@@ -38,52 +37,6 @@ struct UIProfileInfo
 //=============================================================================
 // HPE_END
 //=============================================================================
-
-class IAchievement
-{
-public:
-	virtual int GetAchievementID() = 0;
-	virtual const char *GetName() = 0;
-	virtual int GetFlags() = 0;
-	virtual int GetGoal() = 0;
-	virtual int GetCount() = 0;
-	virtual bool IsAchieved() = 0;
-	virtual bool IsAvailable() = 0;
-	virtual int GetPointValue() = 0;
-	virtual bool ShouldSaveWithGame() = 0;
-	virtual bool ShouldHideUntilAchieved() = 0;
-	virtual bool ShouldShowOnHUD() = 0;
-	virtual void SetShowOnHUD( bool bShow ) = 0;
-	virtual const char *GetIconPath() = 0;
-	virtual int GetDisplayOrder() = 0;
-	virtual int GetNumComponents() = 0;
-	virtual const char *GetComponentDisplayString( int iComponent ) = 0;
-	virtual uint64 GetComponentBits() = 0;
-};
-
-
-class IAchievementMgr
-{
-public:
-	virtual IAchievement* GetAchievementByIndex( int index, int nPlayerSlot ) = 0;
-	virtual IAchievement* GetAchievementByDisplayOrder( int orderIndex, int nPlayerSlot ) = 0;
-	virtual IAchievement* GetAwardByDisplayOrder( int orderIndex, int nPlayerSlot ) = 0;
-	virtual IAchievement* GetAchievementByID ( int id, int nPlayerSlot ) = 0;
-	virtual int GetAchievementCount( bool bAssets = false ) = 0;
-	virtual void InitializeAchievements( ) = 0;
-	virtual void AwardAchievement( int nAchievementID, int nPlayerSlot ) = 0;
-	virtual void OnMapEvent( const char *pchEventName, int nPlayerSlot ) = 0;
-	virtual void SaveGlobalStateIfDirty( ) = 0;
-	virtual bool HasAchieved( const char *pchName, int nPlayerSlot ) = 0;
-	virtual const std::vector< int >& GetAchievedDuringCurrentGame( int nPlayerSlot ) = 0;
-	virtual bool WereCheatsEverOn() = 0;
-
-	virtual UIProfileInfo* GetUIProfileInfo() = 0;
-	virtual void ResetProfileInfo() = 0;
-	virtual void SendWriteProfileEvent() = 0;
-	virtual void SendResetProfileEvent() = 0;
-	virtual bool GetWriteProfileResult() = 0;
-};
 
 // flags for IAchievement::GetFlags
 

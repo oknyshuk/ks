@@ -8,14 +8,18 @@ import std;
 import ks.core.basetypes;
 import ks.core.types;
 import ks.platform;
-import ks.simd;
 import ks.tier1.iappsystem;
 import ks.tier1.createinterface;
 import ks.tier1.interfaces;
+import ks.core.threadtools;
+import ks.core.tslist;
 import ks.tier1.keyvalues;
+import ks.tier1.map_ops;
+import ks.tier1.slot_pool;
 
 #include "filesystem.h"
 #include "string_t.h"
+#include "datacache/idatacache.h"
 
 //-----------------------------------------------------------------------------
 // Forward declarations
@@ -27,6 +31,9 @@ struct virtualmodel_t;
 struct vertexFileHeader_t;
 class IDataCacheSection;
 class IVTFTexture;
+class CMDLCacheData;
+struct studiodata_t;
+struct TCombinedStudioData;
 
 namespace OptimizedModel
 {
@@ -230,183 +237,444 @@ typedef void (*CombinedModelLoadedCallback)( void *pUserData, MDLHandle_t OldHan
 
 
 //-----------------------------------------------------------------------------
-// The main MDL cacher 
-//----------------------------------------------------------------------------- 
+// The main MDL cacher (also serves studiorender's vertex data cache)
+//-----------------------------------------------------------------------------
 class IMDLCache
 {
+public:	// implementation types (also used by mdlcache.cpp's file-local callbacks)
+	struct AsyncInfo_t
+	{
+		AsyncInfo_t() : hControl( nullptr ), hModel( MDLHANDLE_INVALID ), type( MDLCACHE_NONE ), iAnimBlock( 0 ) {}
+
+		FSAsyncControl_t	hControl;
+		MDLHandle_t			hModel;
+		MDLCacheDataType_t	type;
+		int					iAnimBlock;
+	};
+
+	struct ModelParts_t
+	{
+		enum BufferType_t
+		{
+			BUFFER_MDL = 0,
+			BUFFER_VTX = 1,
+			BUFFER_VVD = 2,
+			BUFFER_PHY = 3,
+			BUFFER_MAXPARTS,
+		};
+
+		ModelParts_t()
+		{
+			nLoadedParts = 0;
+			nExpectedParts = 0;
+			hMDL = MDLHANDLE_INVALID;
+		}
+
+		// thread safe, only one thread will get a positive result
+		bool DoFinalProcessing()
+		{
+			// indicates that all buffers have arrived
+			// when all parts are present, returns true ( guaranteed once ), and marked as completed
+			int expected = nExpectedParts;
+			return nLoadedParts.compare_exchange_strong( expected, nExpectedParts | 0x80000000 );
+		}
+
+		struct Buffer_t
+		{
+			void	*pData = nullptr;
+			int		nSize = 0;
+		};
+
+		Buffer_t		Buffers[BUFFER_MAXPARTS];
+		MDLHandle_t		hMDL;
+
+		// bit flags
+		std::atomic<int>	nLoadedParts;
+		int				nExpectedParts;
+	};
+
+	struct AsyncHardwareLoad_t
+	{
+		ModelParts_t	*m_pModelParts;
+	};
+
+	// Models by MDLHandle_t. Handles are slot indices, handed to other DLLs and folded into cache ids, so they stay
+	// stable until the model's last reference goes; freed handles are reused most-recent first.
+	class CMDLHandleTable
+	{
+	public:
+		studiodata_t *&operator[]( MDLHandle_t h )				{ return m_Slots[h].pData; }
+		studiodata_t *operator[]( MDLHandle_t h ) const			{ return m_Slots[h].pData; }
+		studiodata_t *&Element( MDLHandle_t h )					{ return m_Slots[h].pData; }
+
+		bool IsValidIndex( MDLHandle_t h ) const				{ return h < m_Slots.size() && m_Slots[h].bUsed; }
+		int Count() const										{ return (int)m_ByName.size(); }
+		const char *GetElementName( MDLHandle_t h ) const		{ return m_Slots[h].name.c_str(); }
+
+		MDLHandle_t Find( const char *pName ) const
+		{
+			auto it = m_ByName.find( pName );
+			return it == m_ByName.end() ? MDLHANDLE_INVALID : it->second;
+		}
+
+		MDLHandle_t Insert( const char *pName, studiodata_t *pData )
+		{
+			MDLHandle_t h;
+			if ( !m_Free.empty() )
+			{
+				h = m_Free.back();
+				m_Free.pop_back();
+			}
+			else
+			{
+				h = (MDLHandle_t)m_Slots.size();
+				m_Slots.emplace_back();
+			}
+			m_Slots[h] = { pName, pData, true };
+			m_ByName.emplace( m_Slots[h].name, h );
+			return h;
+		}
+
+		void RemoveAt( MDLHandle_t h )
+		{
+			m_ByName.erase( m_Slots[h].name );
+			m_Slots[h] = {};
+			m_Free.push_back( h );
+		}
+
+		void Purge()
+		{
+			m_Slots.clear();
+			m_Free.clear();
+			m_ByName.clear();
+		}
+
+		// Handles in name order.
+		auto Handles() const									{ return std::views::values( m_ByName ); }
+
+	private:
+		struct Slot
+		{
+			std::string name;
+			studiodata_t *pData = nullptr;
+			bool bUsed = false;
+		};
+		std::vector< Slot > m_Slots;
+		std::vector< MDLHandle_t > m_Free;
+		ks::idict< MDLHandle_t > m_ByName;
+	};
+
+
+	// Swaps out models based on GPU level (PC-only)
+	class CModelSwapper
+	{
+	public:
+		CModelSwapper();
+		~CModelSwapper() { Cleanup(); }
+
+		void LoadSubstitutionFile( const char *pSubstitutionDefinitionFile );
+		void Cleanup() { m_ModelLookup.clear(); }
+		const char *TranslateModelName( const char *pOriginalModelName );
+
+		// We explicitly set and get the cached GPU level because
+		// if it changes mid-level, bad things can happen to the model swapping logic.
+		// Specifically, we'll try and re-load mesh data from the wrong models and
+		// likely crash and/or corrupt memory.
+		void LatchEffectiveGPULevel();
+		int GetEffectiveGPULevel();
+
+	private:
+		struct ModelSubstitution_t
+		{
+			std::string substituteModelName;
+			int nMaxGPULevel;
+		};
+
+		// original model name -> its substitute
+		ks::ihash_map< ModelSubstitution_t > m_ModelLookup;
+		int m_nMaxExtensionLength;
+		int m_nGPULevel;
+	};
+
+
 public:
+
+public:
+	IMDLCache();
+	IMDLCache( const IMDLCache & ) = delete;
+	IMDLCache &operator=( const IMDLCache & ) = delete;
+
 	//--------------------------------------------------------
-	// App system protocol. Not an IAppSystem: CAppSystemGroup drives it by kind (see AppSystemRef).
+	// Lifetime: the startup code calls Connect, Init, Shutdown, Disconnect in a fixed order.
 	//--------------------------------------------------------
-	bool Connect( CreateInterfaceFn factory );
+	bool Connect();
 	void Disconnect();
-	void *QueryInterface( const char *pInterfaceName );
 	InitReturnVal_t Init();
 	void Shutdown();
-	const AppSystemInfo_t *GetDependencies() { return nullptr; }
-	void Reconnect( CreateInterfaceFn factory, const char *pInterfaceName ) { ReconnectInterface( factory, pInterfaceName ); }
 
-	// Used to install callbacks for when data is loaded + unloaded
-	// Returns the prior notify
-	void SetCacheNotify( IMDLCacheNotify *pNotify );
+	// Studio render data (studiorender)
+	bool VerifyHeaders( studiohdr_t *pStudioHdr );
+	vertexFileHeader_t *CacheVertexData( studiohdr_t *pStudioHdr );
 
-	// NOTE: This assumes the "GAME" path if you don't use
-	// the UNC method of specifying files. This will also increment
-	// the reference count of the MDL
 	MDLHandle_t FindMDL( const char *pMDLRelativePath );
-
-	// Reference counting
 	int AddRef( MDLHandle_t handle );
 	int Release( MDLHandle_t handle );
 	int GetRef( MDLHandle_t handle );
+	void MarkAsLoaded(MDLHandle_t handle);
 
-	// Gets at the various data associated with a MDL
 	studiohdr_t *GetStudioHdr( MDLHandle_t handle );
 	studiohwdata_t *GetHardwareData( MDLHandle_t handle );
-	vcollide_t *GetVCollide( MDLHandle_t handle );
+	vcollide_t *GetVCollide( MDLHandle_t handle ) { return GetVCollideEx( handle, true); }
+	vcollide_t *GetVCollideEx( MDLHandle_t handle, bool synchronousLoad = true );
 	unsigned char *GetAnimBlock( MDLHandle_t handle, int nBlock, bool preloadIfMissing );
 	bool HasAnimBlockBeenPreloaded( MDLHandle_t handle, int nBlock );
 	virtualmodel_t *GetVirtualModel( MDLHandle_t handle );
+	virtualmodel_t *GetVirtualModelFast( const studiohdr_t *pStudioHdr, MDLHandle_t handle );
 	int GetAutoplayList( MDLHandle_t handle, unsigned short **pOut );
-	vertexFileHeader_t *GetVertexData( MDLHandle_t handle );
-
-	// Brings all data associated with an MDL into memory
 	void TouchAllData( MDLHandle_t handle );
-
-	// Gets/sets user data associated with the MDL
 	void SetUserData( MDLHandle_t handle, void* pData );
 	void *GetUserData( MDLHandle_t handle );
-
-	// Is this MDL using the error model?
 	bool IsErrorModel( MDLHandle_t handle );
 	bool IsOverBudget( MDLHandle_t handle );
-
-	// Flushes the cache, force a full discard
+	void SetCacheNotify( IMDLCacheNotify *pNotify );
+	vertexFileHeader_t *GetVertexData( MDLHandle_t handle );
 	void Flush( MDLCacheFlush_t nFlushFlags = MDLCACHE_FLUSH_ALL );
-
-	// Flushes a particular model out of memory
 	void Flush( MDLHandle_t handle, int nFlushFlags = MDLCACHE_FLUSH_ALL );
-
-	// Returns the name of the model (its relative path)
 	const char *GetModelName( MDLHandle_t handle );
 
-	IDataCacheSection *GetCacheSection( MDLCacheDataType_t type );
+	IDataCacheSection *GetCacheSection( MDLCacheDataType_t type )
+	{
+		switch ( type )
+		{
+		case MDLCACHE_STUDIOHWDATA:
+		case MDLCACHE_VERTEXES:
+			// meshes and vertexes are isolated to their own section
+			return m_pMeshCacheSection;
 
-	// faster access when you already have the studiohdr
-	virtualmodel_t *GetVirtualModelFast( const studiohdr_t *pStudioHdr, MDLHandle_t handle );
+		case MDLCACHE_ANIMBLOCK:
+			// anim blocks have their own section
+			return m_pAnimBlocksCacheSection;
 
-	// all cache entries that subsequently allocated or successfully checked 
-	// are considered "locked" and will not be freed when additional memory is needed
+		default:
+			// everybody else
+			return m_pModelCacheSection;
+		}
+	}
+
+	void *AllocData( MDLCacheDataType_t type, int size );
+	void FreeData( MDLCacheDataType_t type, void *pData );
+	void CacheData( DataCacheHandle_t *c, void *pData, int size, const char *name, MDLCacheDataType_t type, DataCacheClientID_t id = (DataCacheClientID_t)-1 );
+	void *CheckData( DataCacheHandle_t c, MDLCacheDataType_t type );
+	void *CheckDataNoTouch( DataCacheHandle_t c, MDLCacheDataType_t type );
+	void UncacheData( DataCacheHandle_t c, MDLCacheDataType_t type, bool bLockedOk = false );
+
+	void DisableAsync();
+
 	void BeginLock();
-
-	// reset all protected blocks to normal
 	void EndLock();
-
-	// returns a pointer to a counter that is incremented every time the cache has been out of the locked state (EVIL)
+	void BeginCoarseLock();
+	void EndCoarseLock();
 	int *GetFrameUnlockCounterPtrOLD();
+	int *GetFrameUnlockCounterPtr( MDLCacheDataType_t type );
 
-	// Finish all pending async operations
 	void FinishPendingLoads();
 
-	vcollide_t *GetVCollideEx( MDLHandle_t handle, bool synchronousLoad = true );
+	// Task switch
+	void ReleaseMaterialSystemObjects( int nChangeFlags );
+	void RestoreMaterialSystemObjects( int nChangeFlags );
 	bool GetVCollideSize( MDLHandle_t handle, int *pVCollideSize );
-
-	bool GetAsyncLoad( MDLCacheDataType_t type );
-	bool SetAsyncLoad( MDLCacheDataType_t type, bool bAsync );
 
 	void BeginMapLoad();
 	void EndMapLoad();
-	void MarkAsLoaded( MDLHandle_t handle );
 
 	void InitPreloadData( bool rebuild );
 	void ShutdownPreloadData();
 
 	bool IsDataLoaded( MDLHandle_t handle, MDLCacheDataType_t type );
 
-	int *GetFrameUnlockCounterPtr( MDLCacheDataType_t type );
-
 	studiohdr_t *LockStudioHdr( MDLHandle_t handle );
 	void UnlockStudioHdr( MDLHandle_t handle );
 
-	bool PreloadModel( MDLHandle_t handle );
+	void UnloadQueuedHardwareData( );
 
-	// Hammer uses this. If a model has an error loading in GetStudioHdr, then it is flagged
-	// as an error model and any further attempts to load it will just get the error model.
-	// That is, until you call this function. Then it will load the correct model.
+	bool PreloadModel( MDLHandle_t handle );
 	void ResetErrorModelStatus( MDLHandle_t handle );
 
 	void MarkFrame();
 
-	// Locking for things that we can lock over longer intervals than
-	// resources locked by BeginLock/EndLock
-	void BeginCoarseLock();
-	void EndCoarseLock();
+	// Queued loading
+	void ProcessQueuedData( ModelParts_t *pModelParts );
 
-	void ReloadVCollide( MDLHandle_t handle );
+	// combined models
+	MDLHandle_t	CreateCombinedModel( const char *pszModelName );
+	bool		CreateCombinedModel( MDLHandle_t handle );
+	bool		SetCombineModels( MDLHandle_t handle, const std::vector< SCombinerModelInput_t > &vecModelsToCombine );
+	bool		FinishCombinedModel( MDLHandle_t handle, CombinedModelLoadedCallback pFunc, void *pUserData = nullptr );
+	bool		IsCombinedPlaceholder( MDLHandle_t handle );
+	bool		IsCombinedModel( MDLHandle_t handle );
+	int			GetNumCombinedSubModels( MDLHandle_t handle );
+	void		GetCombinedSubModelFilename( MDLHandle_t handle, int nSubModelIndex, char *pszResult, int nResultSize );
+	KeyValues	*GetCombinedMaterialKV( MDLHandle_t handle, int nAtlasGroup = 0 );	
+	void		UpdateCombiner( );
+	void		*GetCombinedInternalAsset( ECombinedAsset AssetType, const char *pszAssetID = nullptr, int *nSize = nullptr );
+	void		SetCombinerFlags( unsigned nFlags );
+	void		ClearCombinerFlags( unsigned nFlags );
+	void		DebugCombinerInfo( );
 
 	bool ReleaseAnimBlockAllocator();
 
 	bool RestoreHardwareData( MDLHandle_t handle, FSAsyncControl_t *pAsyncVTXControl, FSAsyncControl_t *pAsyncVVDControl );
-
-	void DisableVCollideLoad();
-	void EnableVCollideLoad();
-
-	void DisableFileNotFoundWarnings();
-	void EnableFileNotFoundWarnings();
-
 	bool ProcessPendingHardwareRestore();
 
-	void UnloadQueuedHardwareData( );
+	void OnAsyncHardwareDataComplete( ModelParts_t::BufferType_t bufferType, ModelParts_t *pContext, void *pData, int nNumReadBytes, FSAsyncStatus_t asyncStatus );
 
-	void DumpDictionaryState( );
+	void DumpDictionaryState();
 
-	// ========================
+public:	// implementation
+	// Inits, shuts downs studiodata_t
+	void InitStudioData( MDLHandle_t handle );
+	void ShutdownStudioData( MDLHandle_t handle, bool bImmediate );
+
+	// Returns the *actual* name of the model (could be an error model if the requested model didn't load)
+	const char *GetActualModelName( MDLHandle_t handle );
+
+	// Attempts to load a MDL file, validates that it's ok.
+	bool ReadMDLFile( MDLHandle_t handle, const char *pMDLFileName, CMDLCacheData &cacheData );
+
+	void FlushImmediate( studiodata_t *pStudioData, MDLCacheFlush_t nFlushFlags = MDLCACHE_FLUSH_ALL );
+	void Flush( studiodata_t *pStudioData, MDLCacheFlush_t nFlushFlags = MDLCACHE_FLUSH_ALL );
+
+	// Unserializes the VCollide file associated w/ models (the vphysics representation)
+	void UnserializeVCollide( MDLHandle_t handle, bool bUseAsync, bool synchronousLoad );
+	
+	void LoadPhysics2Collision( MDLHandle_t handle, bool synchronousLoad );
+
+	// Destroys the VCollide associated w/ models
+	void DestroyVCollide( studiodata_t *pStudioData );
+
+	// Unserializes the MDL
+	studiohdr_t *UnserializeMDL( MDLHandle_t handle, CMDLCacheData &cacheData );
+
+	// Unserializes an animation block from disk
+	unsigned char *UnserializeAnimBlock( MDLHandle_t handle, bool bUseAsync, int nBlock );
+
+	// Allocates/frees the anim blocks
+	void AllocateAnimBlocks( studiodata_t *pStudioData, int nCount );
+	void FreeAnimBlocks( studiodata_t *pStudioData );
+
+	// Allocates/frees the model
+	void AllocateVirtualModel( MDLHandle_t handle );
+	void FreeVirtualModel( studiodata_t *pStudioData );
+
+	// Purpose: Pulls all submodels/.ani file models into the cache
+	void UnserializeAllVirtualModelsAndAnimBlocks( MDLHandle_t handle );
+
+	// Loads/unloads the static meshes
+	bool UnserializeHardwareData( MDLHandle_t handle, bool bUseAsync ); // returns false if not ready
+	void UnloadHardwareData( studiodata_t *pStudioData );
+
+	// Allocates/frees autoplay sequence list
+	void AllocateAutoplaySequences( studiodata_t *pStudioData, int nCount );
+	void FreeAutoplaySequences( studiodata_t *pStudioData );
+
+	FSAsyncStatus_t LoadData( const char *pszFilename, const char *pszPathID, bool bAsync, FSAsyncControl_t *pControl, MDLHandle_t hModel ) { return LoadData( pszFilename, pszPathID, nullptr, 0, 0, bAsync, pControl, hModel ); }
+	FSAsyncStatus_t LoadData( const char *pszFilename, const char *pszPathID, void *pDest, int nBytes, int nOffset, bool bAsync, FSAsyncControl_t *pControl, MDLHandle_t hModel );
+	vertexFileHeader_t *LoadVertexData( studiohdr_t *pStudioHdr );
+	vertexFileHeader_t *BuildAndCacheVertexData( studiohdr_t *pStudioHdr, CMDLCacheData &cacheData );
+	bool BuildHardwareData( MDLHandle_t handle, studiodata_t *pStudioData, studiohdr_t *pStudioHdr, CMDLCacheData &cacheData );
+	void ConvertFlexData( studiohdr_t *pStudioHdr );
+
+	int ProcessPendingAsync( intp iAsync );
+	void ProcessPendingAsyncs( MDLCacheDataType_t type = MDLCACHE_NONE );
+	bool ClearAsync( MDLHandle_t handle, MDLCacheDataType_t type, int iAnimBlock, bool bAbort = false );
+
+	const char *GetVTXExtension();
+
+	bool HandleCacheNotification( const DataCacheNotification_t &notification  );
+	bool GetItemName( DataCacheClientID_t clientId, const void *pItem, char *pDest, unsigned nMaxLen  );
+
+	// Owner side of the cache sections: the data cache calls back into HandleCacheNotification and GetItemName
+	IDataCacheClient m_CacheClient;
+
+	bool GetAsyncLoad( MDLCacheDataType_t type );
+	bool SetAsyncLoad( MDLCacheDataType_t type, bool bAsync );
+
+	// Attempts to read the platform native file
+	std::optional< std::vector< std::byte > > ReadFileNative( char *pFileName, const char *pPath, int nMaxBytes = 0 );
+
+	// Creates a thin cache entry (to be used for model decals) from fat vertex data
+	vertexFileHeader_t * CreateThinVertexes( vertexFileHeader_t * originalData, const studiohdr_t * pStudioHdr, int * cacheLength );
+
+	// Creates a null cache entry (showing that vertex data has been loaded, turned into VBs/IBs, and discarded)
+	vertexFileHeader_t * CreateNullVertexes( vertexFileHeader_t * originalData, const studiohdr_t * pStudioHdr, int * cacheLength );
+
+	// Processes raw data (from an I/O source) into the cache. Sets the cache state as expected for bad data.
+	bool ProcessDataIntoCache( MDLHandle_t handle, CMDLCacheData &cacheData, int iAnimBlock = 0 );
+
+	void BreakFrameLock( bool bModels = true, bool bMesh = true, bool bAnimBlock = true );
+	void RestoreFrameLock();
+
+	void ReloadVCollide( MDLHandle_t handle );
+
+	void DisableVCollideLoad( void ) {m_bDisableVCollideLoad = true;}
+	void EnableVCollideLoad( void )  {m_bDisableVCollideLoad = false;}
+
+	void DisableFileNotFoundWarnings( void ) {m_bFileNotFoundAllowed = true;}
+	void EnableFileNotFoundWarnings( void ) {m_bFileNotFoundAllowed = false;}
+
 	// combined models
+	TCombinedStudioData	*GetCombinedData( MDLHandle_t handle );
+	void				CheckCombinerFlagChanges( int nNewFlags );
+	void				InitCombiner( );
+	void				ShutdownCombiner( );
+	void				CombinerThread( );
+	static uintp		StaticCombinerThread( void *pParam );
+	bool				UnserializeCombinedHardwareData( MDLHandle_t handle );
+	void				FreeCombinedGeneratedData( studiodata_t *pStudioData );
 
-	// This will create a combined model by the name specified in pszModelName and return back a temporary model handle.
-	// May return MDLHANDLE_INVALID if the name is a duplicate of an existing model
-	MDLHandle_t	CreateCombinedModel( const char *pszModelName );
+private:
+	IDataCacheSection *m_pModelCacheSection;
+	IDataCacheSection *m_pMeshCacheSection;
+	IDataCacheSection *m_pAnimBlocksCacheSection;
 
-	// This will create a combined model in replace of an existing model handle.  The handle should be valid to use during the entire process.
-	// Returns true if the handle is acceptable to use for the combining process.
-	bool		CreateCombinedModel( MDLHandle_t handle );
+	int m_nModelCacheFrameLocks;
+	int m_nMeshCacheFrameLocks;
+	int m_nAnimBlockCacheFrameLocks;
 
-	// Sets the models for the combining process
-	bool		SetCombineModels( MDLHandle_t handle, const std::vector< SCombinerModelInput_t > &vecModelsToCombine );
+	CMDLHandleTable m_MDLDict;
 
-	// Indicates that you are done with the setup of the combining process.  You must specify a callback function and optionally
-	// a user pointer that will be supplied to you in the callback
-	bool		FinishCombinedModel( MDLHandle_t handle, CombinedModelLoadedCallback pFunc, void *pUserData = nullptr );
+	IMDLCacheNotify *m_pCacheNotify;
 
-	// Lets you query a model handle to see if it is a placeholder returned by CreateCombinedModel()
-	bool		IsCombinedPlaceholder( MDLHandle_t handle );
+	// Submission order; elements never move, so pointers taken under m_AsyncMutex outlive the lock.
+	ks::linked_slot_pool< AsyncInfo_t, intp > m_PendingAsyncs;
 
-	// Lets you query a model handle to see if it is a combined model
-	bool		IsCombinedModel( MDLHandle_t handle );
+	std::recursive_mutex m_QueuedLoadingMutex;
+	std::recursive_mutex m_AsyncMutex;
 
-	// Returns the number of models contained in the combined model.  Includes primary and all secondary models
-	int			GetNumCombinedSubModels( MDLHandle_t handle );
+	CTSQueue< studiodata_t * > m_UnloadHandles;
 
-	// Gets the file name for a sub model
-	void		GetCombinedSubModelFilename( MDLHandle_t handle, int nSubModelIndex, char *pszResult, int nResultSize );
+	// combined functionality
+	CTSQueue< TCombinedStudioData * >		m_CombinerToBeCombined;
+	bool									m_bCombinerReady;
+	unsigned								m_nCombinerFlags;
+	std::atomic<bool>						m_bCombinerShutdown;
+	ThreadHandle_t							m_hCombinerThread;
+	CThreadEvent							m_CombinerEvent;
+	CThreadEvent							m_CombinerShutdownEvent;
+	std::atomic< TCombinedStudioData * >	m_pToBeCombined;
+	std::atomic< TCombinedStudioData * >	m_pCombinedCompleted;
 
-	// Returns the KV of the material set for the model.  You are responsible for calling deleteThis() on the result.
-	KeyValues	*GetCombinedMaterialKV( MDLHandle_t handle, int nAtlasGroup = 0 );	
+	bool m_bLostVideoMemory : 1;
+	bool m_bConnected : 1;
+	bool m_bInitialized : 1;
+	bool m_bDisableVCollideLoad : 1;
+	bool m_bFileNotFoundAllowed : 1;
 
-	// Internal engine use function to help drive the combining process.
-	void		UpdateCombiner( );	// should be called from main thread after rendering has completed
+	CModelSwapper m_ModelSwapper;
 
-	// Internal engine function to help get access to specific combined assets
-	void		*GetCombinedInternalAsset( ECombinedAsset AssetType, const char *pszAssetID = nullptr, int *nSize = nullptr );
+	CTSQueue< AsyncHardwareLoad_t >	m_QueuedAsyncHardwareLoads;
 
-	// Set Combiner Flags
-	void		SetCombinerFlags( unsigned nFlags );
-
-	// Clear Combiner Flags
-	void		ClearCombinerFlags( unsigned nFlags );
-
-	// Dump out resident combiner info
-	void		DebugCombinerInfo( );
+	friend class CMDLCacheData; // Needs to access ReadFileNative
 };
 
 extern IMDLCache *g_pMDLCache;;

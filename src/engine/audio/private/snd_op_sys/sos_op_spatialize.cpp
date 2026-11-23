@@ -12,7 +12,6 @@ import ks.math.compressed_vector;
 import ks.math.mathlib;
 import ks.math.vector;
 import ks.platform;
-import ks.simd;
 import ks.tier1.keyvalues;
 #include "sound.h"
 #include "soundservice.h"
@@ -32,6 +31,7 @@ import ks.tier1.keyvalues;
 
 #include "sos_op.h"
 #include "sos_op_spatialize.h"
+#include "sos_op_kinds.h"
 
 #include "snd_dma.h"
 #include "../../cl_splitscreen.h"
@@ -57,7 +57,7 @@ SOS_REGISTER_INPUT_FLOAT( CSosOperatorSpatializeSpeakers, m_flInputDistance, SO_
 SOS_REGISTER_INPUT_FLOAT( CSosOperatorSpatializeSpeakers, m_flInputPosition, SO_VEC3, "input_position" )
 SOS_END_OPERATOR_CONSTRUCTOR( CSosOperatorSpatializeSpeakers, "calc_spatialize_speakers"  )
 
-void CSosOperatorSpatializeSpeakers::SetDefaults( void *pVoidMem ) const
+void CSosOperatorSpatializeSpeakers::SetDefaults_Impl( void *pVoidMem ) const
 {
 	CSosOperatorSpatializeSpeakers_t *pStructMem = (CSosOperatorSpatializeSpeakers_t *)pVoidMem;
 
@@ -72,7 +72,7 @@ void CSosOperatorSpatializeSpeakers::SetDefaults( void *pVoidMem ) const
 	SOS_INIT_OUTPUT_VAR( m_flOutput, SO_SPEAKERS, 0.0 )
 }
 
-void CSosOperatorSpatializeSpeakers::Execute( void *pVoidMem, channel_t *pChannel, CScratchPad *pScratchPad, CSosOperatorStack *pStack, int nOpIndex ) const
+void CSosOperatorSpatializeSpeakers::Execute_Impl( void *pVoidMem, channel_t *pChannel, CScratchPad *pScratchPad, CSosOperatorStack *pStack, int nOpIndex ) const
 {
 	CSosOperatorSpatializeSpeakers_t *pStructMem = (CSosOperatorSpatializeSpeakers_t *)pVoidMem;
 
@@ -173,19 +173,19 @@ void CSosOperatorSpatializeSpeakers::Execute( void *pVoidMem, channel_t *pChanne
 
 }
 
-void CSosOperatorSpatializeSpeakers::Print( void *pVoidMem, CSosOperatorStack *pStack, int nOpIndex, int nLevel ) const
+void CSosOperatorSpatializeSpeakers::Print_Impl( void *pVoidMem, CSosOperatorStack *pStack, int nOpIndex, int nLevel ) const
 {
 	// CSosOperatorSpatializeSpeakers_t *pStructMem = (CSosOperatorSpatializeSpeakers_t *)pVoidMem;
 	PrintBaseParams( pVoidMem, pStack, nOpIndex, nLevel );
 
 }
-void CSosOperatorSpatializeSpeakers::OpHelp( ) const
+void CSosOperatorSpatializeSpeakers::OpHelp_Impl( ) const
 {
 
 }
 
 
-void CSosOperatorSpatializeSpeakers::ParseKV( CSosOperatorStack *pStack, void *pVoidMem, KeyValues *pOpKeys ) const
+void CSosOperatorSpatializeSpeakers::ParseKV_Impl( CSosOperatorStack *pStack, void *pVoidMem, KeyValues *pOpKeys ) const
 {
 	CSosOperatorSpatializeSpeakers_t *pStructMem = (CSosOperatorSpatializeSpeakers_t *)pVoidMem;
 

@@ -6,7 +6,6 @@ import ks.math.compressed_vector;
 import ks.math.mathlib;
 import ks.math.vector;
 import ks.platform;
-import ks.simd;
 import ks.tier1.strtools;
 #include "shaderlib/BaseShader.h"
 #include "shaderlib/ShaderDLL.h"
@@ -25,28 +24,6 @@ import std;
 //-----------------------------------------------------------------------------
 // Storage buffer used for instance command buffers
 //-----------------------------------------------------------------------------
-class CPerInstanceContextData : public CBasePerInstanceContextData
-{
-public:
-	CPerInstanceContextData() : m_pCommandBuffer( nullptr ), m_nSize( 0 ) {}
-	virtual ~CPerInstanceContextData()
-	{ 
-		if ( m_pCommandBuffer )
-		{
-			delete[] m_pCommandBuffer; 
-		}
-	}
-
-	virtual unsigned char* GetInstanceCommandBuffer()
-	{
-		return m_pCommandBuffer;
-	}
-
-	unsigned char *m_pCommandBuffer;
-	int m_nSize;
-};
-
-
 //-----------------------------------------------------------------------------
 // Globals
 //-----------------------------------------------------------------------------
@@ -54,7 +31,7 @@ const char *CBaseShader::s_pTextureGroupName = nullptr;
 IMaterialVar **CBaseShader::s_ppParams = nullptr;
 IShaderShadow *CBaseShader::s_pShaderShadow;
 IShaderDynamicAPI *CBaseShader::s_pShaderAPI;
-IShaderInit *CBaseShader::s_pShaderInit;
+IShaderSystem *CBaseShader::s_pShaderInit;
 int CBaseShader::s_nModulationFlags;
 int CBaseShader::s_nPassCount = 0;
 CPerInstanceContextData** CBaseShader::s_pInstanceDataPtr = nullptr;
@@ -66,10 +43,6 @@ bool g_shaderConfigDumpEnable = false; //true;		//DO NOT CHECK IN ENABLED FIXME
 //-----------------------------------------------------------------------------
 // constructor
 //-----------------------------------------------------------------------------
-CBaseShader::CBaseShader()
-{
-	GetShaderDLL()->InsertShader( this );
-}
 
 
 //-----------------------------------------------------------------------------
@@ -99,12 +72,12 @@ static ShaderParamInfo_t s_StandardParams[NUM_SHADER_MATERIAL_VARS] =
 // Gets the standard shader parameter names
 // FIXME: Turn this into one function?
 //-----------------------------------------------------------------------------
-int CBaseShader::GetParamCount( ) const
+int CBaseShader::GetParamCount_Impl( ) const
 { 
 	return NUM_SHADER_MATERIAL_VARS; 
 }
 
-const ShaderParamInfo_t &CBaseShader::GetParamInfo( int nParamIndex ) const
+const ShaderParamInfo_t &CBaseShader::GetParamInfo_Impl( int nParamIndex ) const
 {
 	contract_assert( nParamIndex < NUM_SHADER_MATERIAL_VARS );
 	return s_StandardParams[nParamIndex];
@@ -114,19 +87,20 @@ const ShaderParamInfo_t &CBaseShader::GetParamInfo( int nParamIndex ) const
 //-----------------------------------------------------------------------------
 // Necessary to snag ahold of some important data for the helper methods
 //-----------------------------------------------------------------------------
-void CBaseShader::InitShaderParams( IMaterialVar** ppParams, const char *pMaterialName )
+void CBaseShader::BeginInitShaderParams( IMaterialVar** ppParams )
 {
 	// Re-entrancy check
 	contract_assert( !s_ppParams );
 
 	s_ppParams = ppParams;
+}
 
-	OnInitShaderParams( ppParams, pMaterialName );
-
+void CBaseShader::EndInitShaderParams()
+{
 	s_ppParams = nullptr;
 }
 
-void CBaseShader::InitShaderInstance( IMaterialVar** ppParams, IShaderInit *pShaderInit, const char *pMaterialName, const char *pTextureGroupName )
+void CBaseShader::BeginInitShaderInstance( IMaterialVar** ppParams, IShaderSystem *pShaderInit, const char *pTextureGroupName )
 {
 	// Re-entrancy check
 	contract_assert( !s_ppParams );
@@ -134,18 +108,18 @@ void CBaseShader::InitShaderInstance( IMaterialVar** ppParams, IShaderInit *pSha
 	s_ppParams = ppParams;
 	s_pShaderInit = pShaderInit;
 	s_pTextureGroupName = pTextureGroupName;
+}
 
-	OnInitShaderInstance( ppParams, pShaderInit, pMaterialName );
-
+void CBaseShader::EndInitShaderInstance()
+{
 	s_pTextureGroupName = nullptr;
 	s_ppParams = nullptr;
 	s_pShaderInit = nullptr;
 }
 
-void CBaseShader::DrawElements( IMaterialVar **ppParams, int nModulationFlags,
-	IShaderShadow* pShaderShadow, IShaderDynamicAPI* pShaderAPI, VertexCompressionType_t vertexCompression, CBasePerMaterialContextData **pContextDataPtr, CBasePerInstanceContextData** pInstanceDataPtr )
+void CBaseShader::BeginDrawElements( IMaterialVar **ppParams, int nModulationFlags,
+	IShaderShadow* pShaderShadow, IShaderDynamicAPI* pShaderAPI, CBasePerInstanceContextData** pInstanceDataPtr )
 {
-	CVProfScope _( "CBaseShader::DrawElements", 1, VPROF_BUDGETGROUP_OTHER_UNACCOUNTED, false, 0 );
 	// Re-entrancy check
 	contract_assert( !s_ppParams );
 
@@ -161,9 +135,10 @@ void CBaseShader::DrawElements( IMaterialVar **ppParams, int nModulationFlags,
 		// Set up the shadow state
 		SetInitialShadowState( );
 	}
+}
 
-	OnDrawElements( ppParams, pShaderShadow, pShaderAPI, vertexCompression, pContextDataPtr );
-
+void CBaseShader::EndDrawElements()
+{
 	s_pInstanceDataPtr = nullptr;
 	s_nPassCount = 0;
 	s_nModulationFlags = 0;
@@ -658,7 +633,7 @@ bool CBaseShader::IsAlphaModulating()
 //-----------------------------------------------------------------------------
 // FIXME: Figure out a better way to do this?
 //-----------------------------------------------------------------------------
-int CBaseShader::ComputeModulationFlags( IMaterialVar** params, IShaderDynamicAPI* pShaderAPI )
+int CBaseShader::ComputeModulationFlags_Impl( IMaterialVar** params, IShaderDynamicAPI* pShaderAPI )
 {
  	s_pShaderAPI = pShaderAPI;
 
@@ -700,7 +675,7 @@ int CBaseShader::ComputeModulationFlags( IMaterialVar** params, IShaderDynamicAP
 //-----------------------------------------------------------------------------
 // 
 //-----------------------------------------------------------------------------
-bool CBaseShader::NeedsPowerOfTwoFrameBufferTexture( IMaterialVar **params, bool bCheckSpecificToThisFrame ) const 
+bool CBaseShader::NeedsPowerOfTwoFrameBufferTexture_Impl( IMaterialVar **params, bool bCheckSpecificToThisFrame ) const 
 { 
 	return CShader_IsFlag2Set( params, MATERIAL_VAR2_NEEDS_POWER_OF_TWO_FRAME_BUFFER_TEXTURE ); 
 }
@@ -708,7 +683,7 @@ bool CBaseShader::NeedsPowerOfTwoFrameBufferTexture( IMaterialVar **params, bool
 //-----------------------------------------------------------------------------
 // 
 //-----------------------------------------------------------------------------
-bool CBaseShader::NeedsFullFrameBufferTexture( IMaterialVar **params, bool bCheckSpecificToThisFrame ) const 
+bool CBaseShader::NeedsFullFrameBufferTexture_Impl( IMaterialVar **params, bool bCheckSpecificToThisFrame ) const 
 { 
 	return CShader_IsFlag2Set( params, MATERIAL_VAR2_NEEDS_FULL_FRAME_BUFFER_TEXTURE ); 
 }
@@ -716,7 +691,7 @@ bool CBaseShader::NeedsFullFrameBufferTexture( IMaterialVar **params, bool bChec
 //-----------------------------------------------------------------------------
 // 
 //-----------------------------------------------------------------------------
-bool CBaseShader::IsTranslucent( IMaterialVar **params ) const
+bool CBaseShader::IsTranslucent_Impl( IMaterialVar **params ) const
 {
 	return IS_FLAG_SET( MATERIAL_VAR_TRANSLUCENT );
 }

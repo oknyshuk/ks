@@ -11,13 +11,12 @@ typedef void *FileNameHandle_t;
 struct StartSoundParams_t;
 
 import ks.platform;
-import ks.simd;
 import ks.tier1.filename_table;
 #include "cdll_int.h"
 import std;
 
 //-----------------------------------------------------------------------------
-// Purpose: Services required by the audio system to function, this facade
+// Purpose: Services required by the audio system to function, this interface
 //			defines the bridge between the audio code and higher level
 //			systems.
 //

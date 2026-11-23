@@ -2,6 +2,7 @@
 // Copyright 2022 Joshua Ashton and Josh Dowell (Slartibarty)
 
 
+#include "vjolt_jolt.h"
 #include <Jolt/Jolt.h>
 #include <Jolt/RegisterTypes.h>
 #include <Jolt/Core/JobSystemWithBarrier.h>
@@ -35,7 +36,6 @@ import ks.math.vector;
 import ks.math.vector4d;
 import ks.math.vmatrix;
 import ks.platform;
-import ks.simd;
 #include "bspfile.h"
 #include "cmodel.h"
 #include "vcollide_parse.h"
@@ -44,6 +44,7 @@ import ks.simd;
 #include "vphysics/performance.h"
 #include "vphysics/vehicles.h"
 #include "vjolt_util.h"
+#include "../adapters/jolt/jolt_adapter.h"
 
 #include "vjolt_layers.h"
 #include "vjolt_collide.h"
@@ -57,7 +58,7 @@ import ks.simd;
 // Josh: The surfacePlane in fluidparams_t is specified in world-space, but we need to translate
 // that to the pFluidObject's local-space so we can handle the fluid object moving
 // for eg. func_water_analog.
-static cplane_t PlaneToLocalSpace( JoltPhysicsObject* pFluidObject, Vector4D worldSurfacePlane )
+static cplane_t PlaneToLocalSpace( IPhysicsObject* pFluidObject, Vector4D worldSurfacePlane )
 {
 	const cplane_t worldPlane = { worldSurfacePlane.AsVector3D(), worldSurfacePlane[3] };
 
@@ -71,7 +72,7 @@ static cplane_t PlaneToLocalSpace( JoltPhysicsObject* pFluidObject, Vector4D wor
 
 //-------------------------------------------------------------------------------------------------
 
-JoltPhysicsFluidController::JoltPhysicsFluidController( JPH::PhysicsSystem *pPhysicsSystem, JoltPhysicsObject *pFluidObject, const fluidparams_t *pParams )
+IPhysicsFluidController::IPhysicsFluidController( JPH::PhysicsSystem *pPhysicsSystem, IPhysicsObject *pFluidObject, const fluidparams_t *pParams )
 	: m_pPhysicsSystem( pPhysicsSystem )
 	, m_pFluidObject( pFluidObject )
 	, m_Params( *pParams )
@@ -82,7 +83,7 @@ JoltPhysicsFluidController::JoltPhysicsFluidController( JPH::PhysicsSystem *pPhy
 	m_pFluidObject->AddListener( this );
 }
 
-JoltPhysicsFluidController::~JoltPhysicsFluidController()
+IPhysicsFluidController::~IPhysicsFluidController()
 {
 	ClearCachedObjectsInShape();
 
@@ -96,19 +97,19 @@ JoltPhysicsFluidController::~JoltPhysicsFluidController()
 
 //-------------------------------------------------------------------------------------------------
 
-void JoltPhysicsFluidController::SetGameData( void *pGameData )
+void IPhysicsFluidController::SetGameData( void *pGameData )
 {
 	m_Params.pGameData = pGameData;
 }
 
-void *JoltPhysicsFluidController::GetGameData() const
+void *IPhysicsFluidController::GetGameData() const
 {
 	return m_Params.pGameData;
 }
 
 //-------------------------------------------------------------------------------------------------
 
-void JoltPhysicsFluidController::GetSurfacePlane( Vector *pNormal, float *pDist ) const
+void IPhysicsFluidController::GetSurfacePlane( Vector *pNormal, float *pDist ) const
 {
 	const cplane_t worldPlane = GetSurfacePlane();
 
@@ -119,26 +120,26 @@ void JoltPhysicsFluidController::GetSurfacePlane( Vector *pNormal, float *pDist 
 		*pDist = worldPlane.dist;
 }
 
-float JoltPhysicsFluidController::GetDensity() const
+float IPhysicsFluidController::GetDensity() const
 {
 	// TODO(Josh): We know the material density, but what units should this be in?
 	return 1.0f;
 }
 
-void JoltPhysicsFluidController::WakeAllSleepingObjects()
+void IPhysicsFluidController::WakeAllSleepingObjects()
 {
-	for ( JoltPhysicsObject *pObject : m_ObjectsInShape )
+	for ( IPhysicsObject *pObject : m_ObjectsInShape )
 		pObject->Wake();
 }
 
-int JoltPhysicsFluidController::GetContents() const
+int IPhysicsFluidController::GetContents() const
 {
 	return m_Params.contents;
 }
 
 //-------------------------------------------------------------------------------------------------
 
-void JoltPhysicsFluidController::OnJoltPhysicsObjectDestroyed( JoltPhysicsObject *pObject )
+void IPhysicsFluidController::OnJoltPhysicsObjectDestroyed( IPhysicsObject *pObject )
 {
 	if ( pObject == m_pFluidObject )
 		m_pFluidObject = nullptr;
@@ -154,10 +155,10 @@ static JPH::Vec3 ProjectPoint( const JPH::Plane &plane, JPH::Vec3Arg point )
 }
 
 // Applies buoyancy to any body that intersects with the water shape
-class SourceFluidCollector : public JPH::CollideShapeCollector
+class SourceFluidCollector
 {
 public:
-	SourceFluidCollector( JPH::PhysicsSystem *inSystem, std::vector<JoltPhysicsObject *> &objectsInShape, const JPH::Plane &inSurface, float inDeltaTime, const fluidparams_t &params, float flDensity )
+	SourceFluidCollector( JPH::PhysicsSystem *inSystem, std::vector<IPhysicsObject *> &objectsInShape, const JPH::Plane &inSurface, float inDeltaTime, const fluidparams_t &params, float flDensity )
 		: m_pPhysicsSystem	( inSystem )
 		, m_ObjectsInShape	( objectsInShape )
 		, m_Surface			( inSurface )
@@ -165,13 +166,13 @@ public:
 		, m_Params			( params )
 		, m_flDensity		( flDensity ) {}
 
-	void AddHit( const ResultType &inResult ) override
+	void AddHit( JPH::CollideShapeCollector &, const JPH::CollideShapeResult &inResult )
 	{
 		const JPH::BodyID inBodyID = inResult.mBodyID2;
 
 		JPH::BodyLockWrite lock( m_pPhysicsSystem->GetBodyLockInterface(), inBodyID );
 		JPH::Body &body = lock.GetBody();
-		JoltPhysicsObject *pObject = reinterpret_cast<JoltPhysicsObject *>( body.GetUserData() );
+		IPhysicsObject *pObject = reinterpret_cast<IPhysicsObject *>( body.GetUserData() );
 
 		// Don't do fluid simulation for these.
 		if ( pObject->GetShadowController() || !( pObject->GetCallbackFlags() & CALLBACK_DO_FLUID_SIMULATION ) )
@@ -199,14 +200,14 @@ public:
 
 private:
 	JPH::PhysicsSystem *				m_pPhysicsSystem;
-	std::vector<JoltPhysicsObject *>	&m_ObjectsInShape;
+	std::vector<IPhysicsObject *>	&m_ObjectsInShape;
 	JPH::Plane							m_Surface;
 	float								m_DeltaTime;
 	const fluidparams_t					&m_Params;
 	float								m_flDensity;
 };
 
-void JoltPhysicsFluidController::OnPreSimulate( float deltaTime )
+void IPhysicsFluidController::OnPreSimulate( float deltaTime )
 {
 	// Clear out our last list of items
 	ClearCachedObjectsInShape();
@@ -223,6 +224,7 @@ void JoltPhysicsFluidController::OnPreSimulate( float deltaTime )
 	const float flDensity = m_pFluidObject->GetMaterialDensity();
 
 	SourceFluidCollector collector( m_pPhysicsSystem, m_ObjectsInShape, surface, deltaTime, m_Params, flDensity );
+	ks::jolt::CollideShapeCollector joltCollector( collector );
 
 	// Apply buoyancy to all bodies that intersect with the water
 	JPH::CollideShapeSettings collideSettings;
@@ -239,16 +241,16 @@ void JoltPhysicsFluidController::OnPreSimulate( float deltaTime )
 	const JPH::Shape *pShape = m_pFluidObject->GetCollide()->ToShape();
 
 	m_pPhysicsSystem->GetNarrowPhaseQueryNoLock().CollideShape(
-		pShape, JPH::Vec3::sReplicate( 1.0f ), queryTransform, collideSettings, JPH::Vec3::sZero(), collector,
+		pShape, JPH::Vec3::sReplicate( 1.0f ), queryTransform, collideSettings, JPH::Vec3::sZero(), joltCollector,
 		JPH::SpecifiedBroadPhaseLayerFilter( Layers::BroadPhase( Layers::MOVING ) ), JPH::SpecifiedObjectLayerFilter( Layers::MOVING ), body_filter );
 
-	for ( JoltPhysicsObject *pObject : m_ObjectsInShape )
+	for ( IPhysicsObject *pObject : m_ObjectsInShape )
 		pObject->AddListener( this );
 }
 
 //-------------------------------------------------------------------------------------------------
 
-cplane_t JoltPhysicsFluidController::GetSurfacePlane() const
+cplane_t IPhysicsFluidController::GetSurfacePlane() const
 {
 	if ( !m_pFluidObject )
 		return cplane_t{};
@@ -262,15 +264,14 @@ cplane_t JoltPhysicsFluidController::GetSurfacePlane() const
 	return worldPlane;
 }
 
-void JoltPhysicsFluidController::ClearCachedObjectsInShape()
+void IPhysicsFluidController::ClearCachedObjectsInShape()
 {
 	// TODO(Josh):  This could maybe be made more efficient by having two vectors
 	// and only updating the listeners on the ones we need to, then std::move-ing.
-	for ( JoltPhysicsObject *pObject : m_ObjectsInShape )
+	for ( IPhysicsObject *pObject : m_ObjectsInShape )
 		pObject->RemoveListener( this );
 
 	m_ObjectsInShape.clear();
 }
 
 //-------------------------------------------------------------------------------------------------
-#include "facade/iphysicsfluidcontroller.inl"

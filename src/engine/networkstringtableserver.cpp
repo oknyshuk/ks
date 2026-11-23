@@ -7,11 +7,12 @@
 #include "LocalNetworkBackdoor.h"
 import ks.tier1.createinterface;
 
-static CNetworkStringTableContainer s_NetworkStringTableServer;
-CNetworkStringTableContainer *networkStringTableContainerServer = &s_NetworkStringTableServer;
+static INetworkStringTableContainer s_NetworkStringTableServer;
+INetworkStringTableContainer *networkStringTableContainerServer = &s_NetworkStringTableServer;
 
 // Expose interface
-static InterfaceReg s_Reg_CNetworkStringTableContainer_INetworkStringTableContainer( []() -> void * { return static_cast<INetworkStringTableContainer *>( &s_NetworkStringTableServer ); }, INTERFACENAME_NETWORKSTRINGTABLESERVER );;
+#include "engine_entry.h"
+INetworkStringTableContainer &ks::eng::string_tables_server() { return s_NetworkStringTableServer; }
 
 //-----------------------------------------------------------------------------
 // Purpose: 

@@ -3,9 +3,7 @@
 
 import ks.math.mathlib;
 import ks.platform;
-import ks.simd;
 import ks.tier1.convar;
-import ks.tier1.createinterface;
 import ks.tier1.interfaces;
 import ks.tier1.tier1;
 #include "shaderlib/ShaderDLL.h"
@@ -18,34 +16,9 @@ import ks.tier1.tier1;
 import std;
 #include "tier2/tier2.h"
 
-//-----------------------------------------------------------------------------
-// The standard implementation of CShaderDLL
-//-----------------------------------------------------------------------------
-class CShaderDLL
-{
-public:
-	CShaderDLL();
-
-	// methods of IShaderDLL
-	bool Connect( CreateInterfaceFn factory );
-	void Disconnect();
-
-	// methods of IShaderDLLInternal
-	int ShaderCount() const;
-	IShader *GetShader( int nShader );
-	int ShaderComboSemanticsCount() const;
-	const ShaderComboSemantics_t *GetComboSemantics( int n );
-	bool Connect( CreateInterfaceFn factory, bool bIsMaterialSystem );
-	void Disconnect( bool bIsMaterialSystem );
-	void InsertShader( IShader *pShader );
-
-	void AddShaderComboInformation( const ShaderComboSemantics_t *pSemantics );
-
-private:
-	std::vector< IShader * >	m_ShaderList;
-	std::vector< const ShaderComboSemantics_t * > m_ShaderComboSemantics;
-};
-
+// Defined by the material system (cmaterialsystem.cpp, shadersystem.cpp)
+extern MaterialSystem_Config_t g_config;
+extern IShaderSystem *g_pShaderSystem;
 
 //-----------------------------------------------------------------------------
 // Global interfaces/structures
@@ -61,50 +34,32 @@ IShaderSystem* g_pSLShaderSystem;
 
 
 // Pattern necessary because shaders register themselves in global constructors
-static CShaderDLL *s_pShaderDLL;
+static IShaderDLLInternal *s_pShaderDLL;
 
 
 //-----------------------------------------------------------------------------
 // Global accessor
 //-----------------------------------------------------------------------------
-// IShaderDLL and IShaderDLLInternal are stateless facades; their members, defined below, forward to the
-// one CShaderDLL.
-static IShaderDLL s_ShaderDLLFacade;
-static IShaderDLLInternal s_ShaderDLLInternalFacade;
-
-static CShaderDLL &ShaderDLLImpl()
+IShaderDLLInternal *GetShaderDLLInternal()
 {
 	// Pattern necessary because shaders register themselves in global constructors
 	if ( !s_pShaderDLL )
 	{
-		s_pShaderDLL = new CShaderDLL;
+		s_pShaderDLL = new IShaderDLLInternal;
 	}
 
-	return *s_pShaderDLL;
+	return s_pShaderDLL;
 }
 
 IShaderDLL *GetShaderDLL()
 {
-	return &s_ShaderDLLFacade;
+	return GetShaderDLLInternal();
 }
-
-IShaderDLLInternal *GetShaderDLLInternal()
-{
-	return &s_ShaderDLLInternalFacade;
-}
-
-#include "facade/ishaderdll.inl"
-#include "facade/ishaderdllinternal.inl"
-
-//-----------------------------------------------------------------------------
-// Singleton interface
-//-----------------------------------------------------------------------------
-static InterfaceReg s_Reg__InstantiateInterfaceFn_GetShaderDLLInternal( (InstantiateInterfaceFn)GetShaderDLLInternal, SHADER_DLL_INTERFACE_VERSION );;
 
 //-----------------------------------------------------------------------------
 // Connect, disconnect...
 //-----------------------------------------------------------------------------
-CShaderDLL::CShaderDLL()
+IShaderDLL::IShaderDLL()
 {
 	MathLib_Init( 2.2f, 2.2f, 0.0f, 2.0f );
 }
@@ -113,27 +68,25 @@ CShaderDLL::CShaderDLL()
 //-----------------------------------------------------------------------------
 // Connect, disconnect...
 //-----------------------------------------------------------------------------
-bool CShaderDLL::Connect( CreateInterfaceFn factory, bool bIsMaterialSystem )
+bool IShaderDLLInternal::Connect( bool bIsMaterialSystem )
 {
-	g_pHardwareConfig =  (IMaterialSystemHardwareConfig*)factory( MATERIALSYSTEM_HARDWARECONFIG_INTERFACE_VERSION, nullptr );
-	g_pConfig = (const MaterialSystem_Config_t*)factory( MATERIALSYSTEM_CONFIG_VERSION, nullptr );
-	g_pSLShaderSystem =  (IShaderSystem*)factory( SHADERSYSTEM_INTERFACE_VERSION, nullptr );
+	g_pHardwareConfig = g_pMaterialSystemHardwareConfig;
+	g_pConfig = &g_config;
+	g_pSLShaderSystem = g_pShaderSystem;
 
 	if ( !bIsMaterialSystem )
 	{
-		ConnectTier1Libraries( &factory, 1 );
-  		InitShaderLibCVars( factory );
+		InitShaderLibCVars();
 	}
 
 	return ( g_pConfig != nullptr ) && (g_pHardwareConfig != nullptr) && ( g_pSLShaderSystem != nullptr );
 }
 
-void CShaderDLL::Disconnect( bool bIsMaterialSystem )
+void IShaderDLLInternal::Disconnect( bool bIsMaterialSystem )
 {
 	if ( !bIsMaterialSystem )
 	{
 		ConVar_Unregister();
-		DisconnectTier1Libraries();
 	}
 
 	g_pHardwareConfig = nullptr;
@@ -141,26 +94,15 @@ void CShaderDLL::Disconnect( bool bIsMaterialSystem )
 	g_pSLShaderSystem = nullptr;
 }
 
-bool CShaderDLL::Connect( CreateInterfaceFn factory )
-{
-	return Connect( factory, false );
-}
-
-void CShaderDLL::Disconnect()
-{
-	Disconnect( false );
-}
-
-
 //-----------------------------------------------------------------------------
 // Iterates over all shaders
 //-----------------------------------------------------------------------------
-int CShaderDLL::ShaderCount() const
+int IShaderDLLInternal::ShaderCount() const
 {
 	return std::ssize( m_ShaderList );
 }
 
-IShader *CShaderDLL::GetShader( int nShader ) 
+IShader *IShaderDLLInternal::GetShader( int nShader ) 
 {
 	if ( ( nShader < 0 ) || ( nShader >= std::ssize( m_ShaderList ) ) )
 		return nullptr;
@@ -172,7 +114,7 @@ IShader *CShaderDLL::GetShader( int nShader )
 //-----------------------------------------------------------------------------
 // Adds to the shader lists
 //-----------------------------------------------------------------------------
-void CShaderDLL::InsertShader( IShader *pShader )
+void IShaderDLL::InsertShader( IShader *pShader )
 {
 	contract_assert( pShader );
 	m_ShaderList.push_back( pShader );
@@ -181,12 +123,12 @@ void CShaderDLL::InsertShader( IShader *pShader )
 //-----------------------------------------------------------------------------
 // Iterates over all shader semantics
 //-----------------------------------------------------------------------------
-int CShaderDLL::ShaderComboSemanticsCount() const
+int IShaderDLLInternal::ShaderComboSemanticsCount() const
 {
 	return std::ssize( m_ShaderComboSemantics );
 }
 
-const ShaderComboSemantics_t *CShaderDLL::GetComboSemantics( int n ) 
+const ShaderComboSemantics_t *IShaderDLLInternal::GetComboSemantics( int n ) 
 {
 	if ( ( n < 0 ) || ( n >= std::ssize( m_ShaderComboSemantics ) ) )
 		return nullptr;
@@ -197,7 +139,7 @@ const ShaderComboSemantics_t *CShaderDLL::GetComboSemantics( int n )
 //-----------------------------------------------------------------------------
 // Adds to the shader combo semantics list
 //-----------------------------------------------------------------------------
-void CShaderDLL::AddShaderComboInformation( const ShaderComboSemantics_t *pSemantics )
+void IShaderDLL::AddShaderComboInformation( const ShaderComboSemantics_t *pSemantics )
 {
 	m_ShaderComboSemantics.push_back( pSemantics );
 }

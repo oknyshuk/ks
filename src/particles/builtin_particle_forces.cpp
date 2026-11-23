@@ -25,33 +25,20 @@ import ks.tier1.interfaces;
 #include "../common/blobulator/physics/physparticlecache_inl.h"
 #include "../common/blobulator/physics/phystiler.h"
 #endif
+#include "particle_operator_kinds.h"
 
-class C_OP_RandomForce : public CParticleOperatorInstance
+uint32 C_OP_RandomForce::GetWrittenAttributes_Impl( void ) const
 {
-	DECLARE_PARTICLE_OPERATOR( C_OP_RandomForce );
+	return 0;
+}
 
-	uint32 GetWrittenAttributes( void ) const
-	{
-		return 0;
-	}
-
-	uint32 GetReadAttributes( void ) const
-	{
-		return 0;
-	}
+uint32 C_OP_RandomForce::GetReadAttributes_Impl( void ) const
+{
+	return 0;
+}
 
 
-	void AddForces( FourVectors *pAccumulatedForces, 
-							CParticleCollection *pParticles,
-							int nBlocks,
-							float flStrength,
-							void *pContext ) const;
-
-	Vector m_MinForce;
-	Vector m_MaxForce;
-};
-
-void C_OP_RandomForce::AddForces( FourVectors *pAccumulatedForces, 
+void C_OP_RandomForce::AddForces_Impl( FourVectors *pAccumulatedForces, 
 								  CParticleCollection *pParticles,
 								  int nBlocks,
 								  float flStrength,					  
@@ -82,31 +69,16 @@ BEGIN_PARTICLE_OPERATOR_UNPACK( C_OP_RandomForce )
 	DMXELEMENT_UNPACK_FIELD( "max force", "0 0 0", Vector, m_MaxForce )
 END_PARTICLE_OPERATOR_UNPACK( C_OP_RandomForce )
 
-class C_OP_ParentVortices : public CParticleOperatorInstance
+uint32 C_OP_ParentVortices::GetWrittenAttributes_Impl( void ) const
 {
-	DECLARE_PARTICLE_OPERATOR( C_OP_ParentVortices );
+	return 0;
+}
 
-	uint32 GetWrittenAttributes( void ) const
-	{
-		return 0;
-	}
+uint32 C_OP_ParentVortices::GetReadAttributes_Impl( void ) const
+{
+	return PARTICLE_ATTRIBUTE_XYZ_MASK;
+}
 
-	uint32 GetReadAttributes( void ) const
-	{
-		return PARTICLE_ATTRIBUTE_XYZ_MASK;
-	}
-
-
-	void AddForces( FourVectors *pAccumulatedForces, 
-							CParticleCollection *pParticles,
-							int nBlocks,
-							float flStrength,
-							void *pContext ) const;
-
-	float m_flForceScale;
-	Vector m_vecTwistAxis;
-	bool m_bFlipBasedOnYaw;
-};
 
 struct VortexParticle_t
 {
@@ -116,7 +88,7 @@ struct VortexParticle_t
 	fltx4 m_fl4Strength;
 };
 
-void C_OP_ParentVortices::AddForces( FourVectors *pAccumulatedForces, 
+void C_OP_ParentVortices::AddForces_Impl( FourVectors *pAccumulatedForces, 
 									  CParticleCollection *pParticles,
 									  int nBlocks,
 									  float flStrength,
@@ -194,33 +166,18 @@ BEGIN_PARTICLE_OPERATOR_UNPACK( C_OP_ParentVortices )
 	DMXELEMENT_UNPACK_FIELD( "flip twist axis with yaw","0", bool, m_bFlipBasedOnYaw )
 END_PARTICLE_OPERATOR_UNPACK( C_OP_ParentVortices )
 
-class C_OP_TwistAroundAxis : public CParticleOperatorInstance
+uint32 C_OP_TwistAroundAxis::GetWrittenAttributes_Impl( void ) const
 {
-	DECLARE_PARTICLE_OPERATOR( C_OP_TwistAroundAxis );
+	return 0;
+}
 
-	uint32 GetWrittenAttributes( void ) const
-	{
-		return 0;
-	}
-
-	uint32 GetReadAttributes( void ) const
-	{
-		return PARTICLE_ATTRIBUTE_XYZ_MASK;
-	}
+uint32 C_OP_TwistAroundAxis::GetReadAttributes_Impl( void ) const
+{
+	return PARTICLE_ATTRIBUTE_XYZ_MASK;
+}
 
 
-	void AddForces( FourVectors *pAccumulatedForces, 
-							CParticleCollection *pParticles,
-							int nBlocks,
-							float flStrength,
-							void *pContext ) const;
-
-	float m_fForceAmount;
-	Vector m_TwistAxis;
-	bool m_bLocalSpace;
-};
-
-void C_OP_TwistAroundAxis::AddForces( FourVectors *pAccumulatedForces, 
+void C_OP_TwistAroundAxis::AddForces_Impl( FourVectors *pAccumulatedForces, 
 									  CParticleCollection *pParticles,
 									  int nBlocks,
 									  float flStrength,
@@ -268,39 +225,23 @@ BEGIN_PARTICLE_OPERATOR_UNPACK( C_OP_TwistAroundAxis )
 	DMXELEMENT_UNPACK_FIELD( "object local space axis 0/1","0", bool, m_bLocalSpace )
 END_PARTICLE_OPERATOR_UNPACK( C_OP_TwistAroundAxis )
 
-class C_OP_AttractToControlPoint : public CParticleOperatorInstance
+uint32 C_OP_AttractToControlPoint::GetWrittenAttributes_Impl( void ) const
 {
-	DECLARE_PARTICLE_OPERATOR( C_OP_AttractToControlPoint );
+	return 0;
+}
 
-	uint32 GetWrittenAttributes( void ) const
-	{
-		return 0;
-	}
+uint32 C_OP_AttractToControlPoint::GetReadAttributes_Impl( void ) const
+{
+	return 0;
+}
 
-	uint32 GetReadAttributes( void ) const
-	{
-		return 0;
-	}
-
-
-	uint64 GetReadControlPointMask() const
-	{
-		return 1ULL << m_nControlPointNumber;
-	}
+uint64 C_OP_AttractToControlPoint::GetReadControlPointMask_Impl() const
+{
+	return 1ULL << m_nControlPointNumber;
+}
 
 
-	void AddForces( FourVectors *pAccumulatedForces, 
-							CParticleCollection *pParticles,
-							int nBlocks,
-							float flStrength,
-							void *pContext ) const;
-
-	float m_fForceAmount;
-	float m_fFalloffPower;
-	int m_nControlPointNumber;
-};
-
-void C_OP_AttractToControlPoint::AddForces( FourVectors *pAccumulatedForces, 
+void C_OP_AttractToControlPoint::AddForces_Impl( FourVectors *pAccumulatedForces, 
 											CParticleCollection *pParticles,
 											int nBlocks,
 											float flStrength,
@@ -341,45 +282,23 @@ BEGIN_PARTICLE_OPERATOR_UNPACK( C_OP_AttractToControlPoint )
 	DMXELEMENT_UNPACK_FIELD( "control point number", "0", int, m_nControlPointNumber )
 END_PARTICLE_OPERATOR_UNPACK( C_OP_AttractToControlPoint )
 
-class C_OP_ForceBasedOnDistanceToPlane : public CParticleOperatorInstance
+uint32 C_OP_ForceBasedOnDistanceToPlane::GetWrittenAttributes_Impl( void ) const
 {
-	DECLARE_PARTICLE_OPERATOR( C_OP_ForceBasedOnDistanceToPlane );
+	return 0;
+}
 
-	uint32 GetWrittenAttributes( void ) const
-	{
-		return 0;
-	}
+uint32 C_OP_ForceBasedOnDistanceToPlane::GetReadAttributes_Impl( void ) const
+{
+	return 0;
+}
 
-	uint32 GetReadAttributes( void ) const
-	{
-		return 0;
-	}
-
-
-	uint64 GetReadControlPointMask() const
-	{
-		return 1ULL << m_nControlPointNumber;
-	}
+uint64 C_OP_ForceBasedOnDistanceToPlane::GetReadControlPointMask_Impl() const
+{
+	return 1ULL << m_nControlPointNumber;
+}
 
 
-	void AddForces( FourVectors *pAccumulatedForces, 
-							CParticleCollection *pParticles,
-							int nBlocks,
-							float flStrength,
-							void *pContext ) const;
-
-	float m_flMinDist;
-	Vector m_vecForceAtMinDist;
-	float m_flMaxDist;
-	Vector m_vecForceAtMaxDist;
-
-	Vector m_vecPlaneNormal;
-	int m_nControlPointNumber;
-
-	float m_flExponent;
-};
-
-void C_OP_ForceBasedOnDistanceToPlane::AddForces( FourVectors *pAccumulatedForces, 
+void C_OP_ForceBasedOnDistanceToPlane::AddForces_Impl( FourVectors *pAccumulatedForces, 
 												  CParticleCollection *pParticles,
 												  int nBlocks,
 												  float flStrength,
@@ -741,34 +660,18 @@ END_PARTICLE_OPERATOR_UNPACK( C_OP_LennardJonesForce )
 
 #endif
 
-class C_OP_TimeVaryingForce : public CParticleOperatorInstance
+uint32 C_OP_TimeVaryingForce::GetWrittenAttributes_Impl( void ) const
 {
-	DECLARE_PARTICLE_OPERATOR( C_OP_TimeVaryingForce );
+	return 0;
+}
 
-	uint32 GetWrittenAttributes( void ) const
-	{
-		return 0;
-	}
-
-	uint32 GetReadAttributes( void ) const
-	{
-		return PARTICLE_ATTRIBUTE_CREATION_TIME_MASK;
-	}
+uint32 C_OP_TimeVaryingForce::GetReadAttributes_Impl( void ) const
+{
+	return PARTICLE_ATTRIBUTE_CREATION_TIME_MASK;
+}
 
 
-	void AddForces( FourVectors *pAccumulatedForces, 
-							CParticleCollection *pParticles,
-							int nBlocks,
-							float flStrength,
-							void *pContext ) const;
-
-	float m_flStartLerpTime;
-	Vector m_StartingForce;
-	float m_flEndLerpTime;
-	Vector m_EndingForce;
-};
-
-void C_OP_TimeVaryingForce::AddForces( FourVectors *pAccumulatedForces, 
+void C_OP_TimeVaryingForce::AddForces_Impl( FourVectors *pAccumulatedForces, 
 								  CParticleCollection *pParticles,
 								  int nBlocks,
 								  float flStrength,					  
@@ -806,34 +709,18 @@ BEGIN_PARTICLE_OPERATOR_UNPACK( C_OP_TimeVaryingForce )
 END_PARTICLE_OPERATOR_UNPACK( C_OP_TimeVaryingForce )
 
 
-class C_OP_TurbulenceForce : public CParticleOperatorInstance
+uint32 C_OP_TurbulenceForce::GetWrittenAttributes_Impl( void ) const
 {
-	DECLARE_PARTICLE_OPERATOR( C_OP_TurbulenceForce );
+	return 0;
+}
 
-	uint32 GetWrittenAttributes( void ) const
-	{
-		return 0;
-	}
-
-	uint32 GetReadAttributes( void ) const
-	{
-		return PARTICLE_ATTRIBUTE_XYZ_MASK;
-	}
+uint32 C_OP_TurbulenceForce::GetReadAttributes_Impl( void ) const
+{
+	return PARTICLE_ATTRIBUTE_XYZ_MASK;
+}
 
 
-	void AddForces( FourVectors *pAccumulatedForces, 
-							CParticleCollection *pParticles,
-							int nBlocks,
-							float flStrength,
-							void *pContext ) const;
-
-	float m_flNoiseCoordScale[4];
-	Vector m_vecNoiseAmount[4];
-
-
-};
-
-void C_OP_TurbulenceForce::AddForces( FourVectors *pAccumulatedForces, 
+void C_OP_TurbulenceForce::AddForces_Impl( FourVectors *pAccumulatedForces, 
 								  CParticleCollection *pParticles,
 								  int nBlocks,
 								  float flStrength,					  
@@ -891,5 +778,3 @@ void AddBuiltInParticleForceGenerators( void )
 }
 
 
-#define KS_PARTICLE_OP_GROUP Forces
-#include "particle_operator_dispatch.inl"

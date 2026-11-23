@@ -153,8 +153,8 @@ bool CVolumeCuller::CheckBox( const Vector &mins, const Vector &maxs ) const
 			return false;
 	}
 
-	fltx4 vMins4 = LoadUnalignedSIMD( &mins.x );
-	fltx4 vMaxs4 = LoadUnalignedSIMD( &maxs.x );
+	fltx4 vMins4 = LoadVector3SIMD( mins );
+	fltx4 vMaxs4 = LoadVector3SIMD( maxs );
 
 	// Converts from 3D interval to center/diagonal form.
 	fltx4 vCenter4 = MulSIMD( AddSIMD( vMaxs4, vMins4 ), Four_PointFives );

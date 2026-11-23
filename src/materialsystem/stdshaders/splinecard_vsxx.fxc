@@ -114,7 +114,7 @@ VS_OUTPUT main( const VS_INPUT v )
 	#endif
 #endif
 
-	#if !defined( _X360 ) && !defined( SHADER_MODEL_VS_3_0 )
+	#if !defined( SHADER_MODEL_VS_3_0 )
 	{
 		o.fog = CalcFixedFunctionFog( posrad.xyz, 0 );
 	}

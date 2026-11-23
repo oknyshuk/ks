@@ -12,7 +12,6 @@ import ks.math.compressed_vector;
 import ks.math.mathlib;
 import ks.math.vector2d;
 import ks.platform;
-import ks.simd;
 import ks.tier1.convar;
 import ks.tier1.iconvar;
 import ks.tier1.interfaces;
@@ -24,13 +23,14 @@ import ks.tier1.strtools;
 #include "materialsystem/itexture.h"
 #include "materialsystem/imesh.h"
 import std;
+import std.compat;
 #include "materialsystem_global.h"
 #include "IHardwareConfigInternal.h"
 #include "pixelwriter.h"
 #include "itextureinternal.h"
 #include "texturemanager.h"
 #include "imaterialsysteminternal.h"
-#include "imatrendercontextinternal.h"
+#include "cmatrendercontext.h"
 #include "studio.h"
 #include "renderparm.h"
 #include "tier2/renderutils.h"
@@ -50,48 +50,9 @@ constexpr auto MIN_SEGMENT_GAP_SIZE = 12;
 
 
 //-----------------------------------------------------------------------------
-// Used to compile the morph data into a vertex texture
-//-----------------------------------------------------------------------------
-class CVertexMorphDict
-{
-public:
-	CVertexMorphDict();
-
-	// Adds a morph to the dictionary
-	void AddMorph( const MorphVertexInfo_t &info );
-
-	// Sets up, cleans up the morph information
-	void Setup( );
-	void CleanUp();
-
-	// Gets at morph info
-	int MorphCount() const;
-	int GetMorphTargetId( int nMorphTargetIndex ) const;
-	int GetMorphVertexCount( int nMorphTargetIndex ) const;
-	const MorphVertexInfo_t &GetMorphVertexInfo( int nMorphTargetIndex, int nIndex ) const;
-
-	// Sorts deltas by destination vertex
-	void SortDeltas();
-
-private:
-	// A list of all vertices affecting a particular morph target; sorted by vertex by SortDeltas
-	struct MorphVertexList_t
-	{
-		int m_nMorphTargetId;
-		std::vector< MorphVertexInfo_t > m_MorphInfo;
-	};
-
-	// For each morph, store all target vertex indices 
-	// List of all morphs affecting all vertices, used for constructing the morph only
-	// Sorted by m_nMorphTargetId; morph target indices are positions in it.
-	std::vector< MorphVertexList_t > m_MorphLists;
-};
-
-
-//-----------------------------------------------------------------------------
 // Dictionary of morphs affecting a particular vertex
 //-----------------------------------------------------------------------------
-CVertexMorphDict::CVertexMorphDict() : m_MorphLists()
+IMorph::CVertexMorphDict::CVertexMorphDict() : m_MorphLists()
 {
 }
 
@@ -99,7 +60,7 @@ CVertexMorphDict::CVertexMorphDict() : m_MorphLists()
 //-----------------------------------------------------------------------------
 // Adds a morph to the dictionary
 //-----------------------------------------------------------------------------
-void CVertexMorphDict::AddMorph( const MorphVertexInfo_t &info )
+void IMorph::CVertexMorphDict::AddMorph( const MorphVertexInfo_t &info )
 {
 	contract_assert( info.m_nVertexId != 65535 );
 
@@ -116,12 +77,12 @@ void CVertexMorphDict::AddMorph( const MorphVertexInfo_t &info )
 //-----------------------------------------------------------------------------
 // Sets up, cleans up the morph information
 //-----------------------------------------------------------------------------
-void CVertexMorphDict::Setup(  )
+void IMorph::CVertexMorphDict::Setup(  )
 {
 	m_MorphLists.clear(); m_MorphLists.shrink_to_fit();
 }
 
-void CVertexMorphDict::CleanUp(  )
+void IMorph::CVertexMorphDict::CleanUp(  )
 {
 }
 
@@ -129,12 +90,12 @@ void CVertexMorphDict::CleanUp(  )
 //-----------------------------------------------------------------------------
 // Gets at the dictionary elemenst
 //-----------------------------------------------------------------------------
-int CVertexMorphDict::MorphCount() const
+int IMorph::CVertexMorphDict::MorphCount() const
 {
 	return std::ssize( m_MorphLists );
 }
 
-int CVertexMorphDict::GetMorphTargetId( int i ) const
+int IMorph::CVertexMorphDict::GetMorphTargetId( int i ) const
 {
 	if ( i >= std::ssize( m_MorphLists ) )
 		return -1;
@@ -142,12 +103,12 @@ int CVertexMorphDict::GetMorphTargetId( int i ) const
 	return m_MorphLists[i].m_nMorphTargetId;
 }
 
-int CVertexMorphDict::GetMorphVertexCount( int nMorphTarget ) const
+int IMorph::CVertexMorphDict::GetMorphVertexCount( int nMorphTarget ) const
 {
 	return std::ssize( m_MorphLists[nMorphTarget].m_MorphInfo );
 }
 
-const MorphVertexInfo_t &CVertexMorphDict::GetMorphVertexInfo( int nMorphTarget, int j ) const
+const MorphVertexInfo_t &IMorph::CVertexMorphDict::GetMorphVertexInfo( int nMorphTarget, int j ) const
 {
 	return m_MorphLists[nMorphTarget].m_MorphInfo[j];
 }
@@ -156,7 +117,7 @@ const MorphVertexInfo_t &CVertexMorphDict::GetMorphVertexInfo( int nMorphTarget,
 //-----------------------------------------------------------------------------
 // Sorts deltas by destination vertex
 //-----------------------------------------------------------------------------
-void CVertexMorphDict::SortDeltas()
+void IMorph::CVertexMorphDict::SortDeltas()
 {
 	int nMorphTargetCount = std::ssize( m_MorphLists );
 	for ( int i = 0; i < nMorphTargetCount; ++i )
@@ -166,176 +127,6 @@ void CVertexMorphDict::SortDeltas()
 }
 
 
-//-----------------------------------------------------------------------------
-//
-// Morph data class 
-//
-//-----------------------------------------------------------------------------
-class CMorph : public IMorphInternal
-{
-public:
-	friend class IMorph;
-	friend class IMorphInternal;
-	// Constructor, destructor
-	CMorph();
-	~CMorph();
-
-	// Inherited from IMorph
-	void Lock( float flFloatToFixedScale );
-	void AddMorph( const MorphVertexInfo_t &info );
-	void Unlock(  );
-
-	// Inherited from IMorphInternal
-	void Init( MorphFormat_t format, const char *pDebugName );
-	bool Bind( IMorphMgrRenderContext *pRenderContext );
-	MorphFormat_t GetMorphFormat() const;
-
-	// Other public methods
-	bool RenderMorphWeights( IMatRenderContext *pRenderContext, int nRenderId, int nWeightCount, const MorphWeight_t* pWeights );
-	void AccumulateMorph( int nRenderId );
-
-private:
-	// A list of all morphs affecting a particular vertex
-	// Assume that consecutive morphs are stored under each other in V coordinates
-	// both in the src texture and destination texture (which is the morph accumulation texture).
-	struct MorphSegment_t
-	{
-		unsigned int m_nFirstSrc;
-		unsigned short m_nFirstDest;
-		unsigned short m_nCount;
-	};
-
-	struct MorphQuad_t
-	{
-		unsigned int m_nFirstSrc;
-		unsigned short m_nFirstDest;
-		unsigned short m_nCount;
-		unsigned short m_nQuadIndex;
-	};
-
-	enum MorphTextureId_t
-	{
-		MORPH_TEXTURE_POS_NORMAL_DELTA = 0,
-		MORPH_TEXTURE_SPEED_SIDE_MAP,
-
-		MORPH_TEXTURE_COUNT
-	};
-
-	typedef void (CMorph::*MorphPixelWriter_t)( CPixelWriter &pixelWriter, int x, int y, const MorphVertexInfo_t &info );
-
-	typedef std::vector< MorphSegment_t > MorphSegmentList_t;
-	typedef std::vector< MorphQuad_t > MorphQuadList_t;
-
-public:
-	// Called by m_Regenerator
-	void RegenerateTextureBits( ITexture *pTexture, IVTFTexture *pVTFTexture, Rect_t *pRect );
-
-private:
-	ITextureRegenerator m_Regenerator{ *this };
-
-	// Packs all morph data in the dictionary into a vertex texture layout
-	void PackMorphData( );
-
-	// Builds the list of segments to render, returns total # of src texels to read from
-	void BuildSegmentList( std::vector< MorphSegmentList_t > &morphSegments );
-
-	// Builds the list of quads to render
-	void BuildQuadList( const std::vector< MorphSegmentList_t > &morphSegments );
-
-	// Computes the vertex texture width
-	void ComputeTextureDimensions( const std::vector< MorphSegmentList_t > &morphSegments );
-
-	// Writes a morph delta into the texture
-	void WriteDeltaPositionNormalToTexture( CPixelWriter &pixelWriter, int x, int y, const MorphVertexInfo_t &info );
-	void WriteSideSpeedToTexture( CPixelWriter &pixelWriter, int x, int y, const MorphVertexInfo_t &info );
-
-	// Computes the morph target 4tuple count
-	int Get4TupleCount( MorphFormat_t format ) const;
-
-	// Cleans up vertex textures
-	void CleanUp( );
-
-	// Is the morph locked?
-	bool IsLocked() const;
-
-	// Creates a material for use to do the morph accumulation
-	void CreateAccumulatorMaterial( int nMaterialIndex );
-
-	// Renders to the morph accumulator texture
-	void RenderMorphQuads( IMatRenderContext *pRenderContext, int nRenderId, int nTotalQuadCount, int nWeightCount, int *pWeightLookup, const MorphWeight_t* pWeights );
-
-	// Displays static morph data statistics
-	void DisplayMorphStats();
-
-	// Dynamic stat data
-	void ClearMorphStats();
-	void AccumulateMorphStats( int nActiveMorphCount, int nQuadsRendered, int nTexelsRendered );
-	void ReportMorphStats( );
-	void HandleMorphStats( int nActiveMorphCount, int nQuadsRendered, int nTexelsRendered );
-
-	// Computes morph texture size in bytes
-	int ComputeMorphTextureSizeInBytes( ) const;
-
-	// Counts the total number of vertices to place in the static mesh
-	int CountStaticMeshVertices() const;
-
-	// Determines mesh vertex format
-	VertexFormat_t ComputeVertexFormat( IMaterial * pMaterial ) const;
-
-	// Builds the list of quads to render
-	void CreateStaticMesh();
-
-	// Builds a list of non-zero morph targets
-	int BuildNonZeroMorphList( int *pWeightIndices, int nWeightCount, const MorphWeight_t* pWeights );
-
-	// Determines the total number of deltas
-	int DetermineTotalDeltaCount( const std::vector< MorphSegmentList_t > &morphSegments ) const;
-
-	// Binds the morph weight texture
-	void BindMorphWeight( int nRenderId );
-
-private:
-	// Used when constructing the morph targets
-	CVertexMorphDict m_MorphDict;
-	bool m_bLocked;
-
-	// The morph format
-	MorphFormat_t m_Format;
-
-	// The compiled vertex textures
-	ITextureInternal *m_pMorphTexture[MORPH_TEXTURE_COUNT];
-	
-	// The compiled vertex streams
-	IMesh* m_pMorphBuffer;
-
-	// Describes all morph line segments required to draw a particular morph
-	std::vector< MorphQuadList_t > m_MorphQuads;
-	std::vector< int > m_MorphTargetIdToQuadIndex;
-
-	// Caches off the morph weights when in the middle of performing morph accumulation
-	int m_nMaxMorphTargetCount;
-	MorphWeight_t *m_pRenderMorphWeight;
-
-	CMaterialReference m_MorphAccumulationMaterial;
-
-	// Float->fixed scale
-	float m_flFloatToFixedScale;
-
-	// Morph input texture size
-	int m_nTextureWidth;
-	int m_nTextureHeight;
-
-#ifdef _DEBUG
-	std::string m_pDebugName;
-#endif
-
-	// Used to unique-ify morph texture names
-	static int s_nUniqueId;
-};
-
-
-#include "facade/imorph.inl"
-#include "facade/imorphinternal.inl"
 
 //-----------------------------------------------------------------------------
 // Render context for morphing. Only is used to determine
@@ -350,125 +141,33 @@ public:
 	};
 
 	CMorphMgrRenderContext();
-	int GetRenderId( CMorph* pMorph );
+	int GetRenderId( IMorph* pMorph );
 
 public:
 	int m_nMorphCount;
-	CMorph *m_pMorphsToAccumulate[MAX_MODEL_MORPHS];
+	IMorph *m_pMorphsToAccumulate[MAX_MODEL_MORPHS];
 
-};
-
-
-//-----------------------------------------------------------------------------
-// Morph manager class
-//-----------------------------------------------------------------------------
-class CMorphMgr
-{
-public:
-	CMorphMgr();
-
-	// Methods of IMorphMgr
-	bool ShouldAllocateScratchTextures();
-	void AllocateScratchTextures();
-	void FreeScratchTextures();
-	void AllocateMaterials();
-	void FreeMaterials();
-	ITextureInternal *MorphAccumulator();
-	ITextureInternal *MorphWeights();
-	IMorphInternal *CreateMorph();
-	void DestroyMorph( IMorphInternal *pMorphData );
-	int MaxHWMorphBatchCount() const;
-	void BeginMorphAccumulation( IMorphMgrRenderContext *pIRenderContext );
-	void EndMorphAccumulation( IMorphMgrRenderContext *pIRenderContext );
-	void AccumulateMorph( IMorphMgrRenderContext *pIRenderContext, IMorph* pMorph, int nMorphCount, const MorphWeight_t* pWeights );
-	void AdvanceFrame();
-	bool GetMorphAccumulatorTexCoord( IMorphMgrRenderContext *pRenderContext, Vector2D *pTexCoord, IMorph *pMorph, int nVertex );
-	IMorphMgrRenderContext *AllocateRenderContext();
-	void FreeRenderContext( IMorphMgrRenderContext *pRenderContext );
-
-	// Other public methods
-public:
-	// Computes texel offsets for the upper corner of the morph accumulator for a particular block
-	void ComputeAccumulatorSubrect( int *pXOffset, int *pYOffset, int *pWidth, int *pHeight, int nMorphAccumBlockId );
-	void GetAccumulatorSubrectDimensions( int *pWidth, int *pHeight );
-	int GetAccumulator4TupleCount() const;
-
-	// Computes texel offsets for the upper corner of the morph weight texture for a particular block
-	void ComputeWeightSubrect( int *pXOffset, int *pYOffset, int *pWidth, int *pHeight, int nMorphAccumBlockId );
-
-	// Used to compute stats of memory used
-	void RegisterMorphSizeInBytes( int nSizeInBytes );
-	int GetTotalMemoryUsage() const;
-
-	// Are we using the constant register method?
-	bool IsUsingConstantRegisters() const { return m_bUsingConstantRegisters; }
-
-private:
-	// Displays 32bit float texture data
-	void Display32FTextureData( float *pBuf, int nTexelID, int *pSubRect, ITexture *pTexture, int n4TupleCount );
-
-	// A debugging utility to display the morph accumulator
-	void DebugMorphAccumulator( IMatRenderContext *pRenderContext );
-
-	// A debugging utility to display the morph weights
-	void DebugMorphWeights( IMatRenderContext *pRenderContext );
-
-	// Draws the morph accumulator + morph weights
-	void DrawMorphTempTexture( IMatRenderContext *pRenderContext, IMaterial *pMaterial, ITexture *pTexture );
-
-private:
-	enum
-	{
-		MAX_MORPH_ACCUMULATOR_VERTICES = 32768,
-		MORPH_ACCUMULATOR_4TUPLES = 2,	// 1 for pos + wrinkle, 1 for normal
-	};
-
-	int m_nAccumulatorWidth;
-	int m_nAccumulatorHeight;
-	int m_nSubrectVerticalCount;
-	int m_nWeightWidth;
-	int m_nWeightHeight;
-	int m_nFrameCount;
-	int m_nTotalMorphSizeInBytes;
-	IMaterial *m_pPrevMaterial;
-	void *m_pPrevProxy;
-	int m_nPrevBoneCount;
-	MaterialHeightClipMode_t m_nPrevClipMode;
-	bool m_bPrevClippingEnabled;
-	bool m_bUsingConstantRegisters;
-	bool m_bFlashlightMode;
-
-	ITextureInternal *m_pMorphAccumTexture;
-	ITextureInternal *m_pMorphWeightTexture;
-	IMaterial *m_pVisualizeMorphAccum;
-	IMaterial *m_pVisualizeMorphWeight;
-	IMaterial *m_pRenderMorphWeight; 
 };
 
 
 //-----------------------------------------------------------------------------
 // Singleton
 //-----------------------------------------------------------------------------
-static CMorphMgr s_MorphMgr;
-
-// IMorphMgr is a stateless facade; its members, defined below, forward to s_MorphMgr.
-static IMorphMgr s_MorphMgrFacade;
-IMorphMgr *g_pMorphMgr = &s_MorphMgrFacade;
-static CMorphMgr &MorphMgrImpl() { return s_MorphMgr; }
-#include "facade/imorphmgr.inl"
+static IMorphMgr s_MorphMgr;
+IMorphMgr *g_pMorphMgr = &s_MorphMgr;
 
 
 
 //-----------------------------------------------------------------------------
 // Globals
 //-----------------------------------------------------------------------------
-int CMorph::s_nUniqueId = 0;
+int IMorph::s_nUniqueId = 0;
 
 
 //-----------------------------------------------------------------------------
 // Constructor, destructor
 //-----------------------------------------------------------------------------
-CMorph::CMorph()
+IMorph::IMorph()
 {
 	std::memset( m_pMorphTexture, 0, sizeof(m_pMorphTexture) );
 	m_pMorphBuffer = nullptr;
@@ -481,7 +180,7 @@ CMorph::CMorph()
 	m_nMaxMorphTargetCount = 0;
 }
 
-CMorph::~CMorph()
+IMorph::~IMorph()
 {
 	CleanUp();
 }
@@ -490,7 +189,7 @@ CMorph::~CMorph()
 //-----------------------------------------------------------------------------
 // Initialization
 //-----------------------------------------------------------------------------
-void CMorph::Init( MorphFormat_t format, const char *pDebugName )
+void IMorph::Init( MorphFormat_t format, const char *pDebugName )
 {
 	m_Format = format;
 
@@ -503,7 +202,7 @@ void CMorph::Init( MorphFormat_t format, const char *pDebugName )
 //-----------------------------------------------------------------------------
 // Returns the morph format
 //-----------------------------------------------------------------------------
-MorphFormat_t CMorph::GetMorphFormat() const
+MorphFormat_t IMorph::GetMorphFormat() const
 {
 	return m_Format;
 }
@@ -512,7 +211,7 @@ MorphFormat_t CMorph::GetMorphFormat() const
 //-----------------------------------------------------------------------------
 // Binds morph accumulator, morph weights
 //-----------------------------------------------------------------------------
-bool CMorph::Bind( IMorphMgrRenderContext *pIRenderContext )
+bool IMorph::Bind( IMorphMgrRenderContext *pIRenderContext )
 {
 	CMorphMgrRenderContext *pMorphRenderContext = static_cast< CMorphMgrRenderContext* >( pIRenderContext );
 	int nRenderId = pMorphRenderContext->GetRenderId( this );
@@ -531,7 +230,7 @@ bool CMorph::Bind( IMorphMgrRenderContext *pIRenderContext )
 	return true;
 }
 
-void CMorph::BindMorphWeight( int nRenderId )
+void IMorph::BindMorphWeight( int nRenderId )
 {
 	int nXOffset, nYOffset, nWidth, nHeight;
 	s_MorphMgr.ComputeWeightSubrect( &nXOffset, &nYOffset, &nWidth, &nHeight, nRenderId );
@@ -546,7 +245,7 @@ void CMorph::BindMorphWeight( int nRenderId )
 //-----------------------------------------------------------------------------
 // Computes morph texture size in bytes
 //-----------------------------------------------------------------------------
-int CMorph::ComputeMorphTextureSizeInBytes( ) const
+int IMorph::ComputeMorphTextureSizeInBytes( ) const
 {
 	int nSize = 0;
 
@@ -571,7 +270,7 @@ int CMorph::ComputeMorphTextureSizeInBytes( ) const
 //-----------------------------------------------------------------------------
 // Cleans up vertex textures
 //-----------------------------------------------------------------------------
-void CMorph::CleanUp( )
+void IMorph::CleanUp( )
 {
 	CMatRenderContextPtr pRenderContext( g_pMaterialSystem );
 
@@ -615,7 +314,7 @@ void CMorph::CleanUp( )
 //-----------------------------------------------------------------------------
 // Is the morph locked?
 //-----------------------------------------------------------------------------
-bool CMorph::IsLocked() const
+bool IMorph::IsLocked() const
 {
 	return m_bLocked;
 }
@@ -624,7 +323,7 @@ bool CMorph::IsLocked() const
 //-----------------------------------------------------------------------------
 // Locks the morph data
 //-----------------------------------------------------------------------------
-void CMorph::Lock( float flFloatToFixedScale )
+void IMorph::Lock( float flFloatToFixedScale )
 {
 	contract_assert( !IsLocked() );
 	m_bLocked = true;
@@ -639,7 +338,7 @@ void CMorph::Lock( float flFloatToFixedScale )
 //-----------------------------------------------------------------------------
 // Adds morph data to the morph dictionary
 //-----------------------------------------------------------------------------
-void CMorph::AddMorph( const MorphVertexInfo_t &info )
+void IMorph::AddMorph( const MorphVertexInfo_t &info )
 {
 	contract_assert( IsLocked() );
 	m_MorphDict.AddMorph( info );
@@ -649,7 +348,7 @@ void CMorph::AddMorph( const MorphVertexInfo_t &info )
 //-----------------------------------------------------------------------------
 // Unlocks the morph data, builds the vertex textures
 //-----------------------------------------------------------------------------
-void CMorph::Unlock( )
+void IMorph::Unlock( )
 {
 	contract_assert( IsLocked() );
 
@@ -673,7 +372,7 @@ void CMorph::Unlock( )
 //-----------------------------------------------------------------------------
 // Creates a material for use to do the morph accumulation
 //-----------------------------------------------------------------------------
-void CMorph::CreateAccumulatorMaterial( int nMaterialIndex )
+void IMorph::CreateAccumulatorMaterial( int nMaterialIndex )
 {
 	// NOTE: Delta scale is a little tricky. The numbers are store in fixed-point 16 bit.
 	// The pixel shader will interpret 65536 as 1.0, and 0 as 0.0. In the pixel shader,
@@ -707,7 +406,7 @@ void CMorph::CreateAccumulatorMaterial( int nMaterialIndex )
 //-----------------------------------------------------------------------------
 // Computes the morph target field count
 //-----------------------------------------------------------------------------
-int CMorph::Get4TupleCount( MorphFormat_t format ) const
+int IMorph::Get4TupleCount( MorphFormat_t format ) const
 {
 	int nSize = 0;
 	if ( format & ( MORPH_POSITION | MORPH_WRINKLE ) )
@@ -725,7 +424,7 @@ int CMorph::Get4TupleCount( MorphFormat_t format ) const
 //-----------------------------------------------------------------------------
 // Determines the total number of deltas
 //-----------------------------------------------------------------------------
-int CMorph::DetermineTotalDeltaCount( const std::vector< MorphSegmentList_t > &morphSegments ) const
+int IMorph::DetermineTotalDeltaCount( const std::vector< MorphSegmentList_t > &morphSegments ) const
 {
 	int nDeltaCount = 0;
 	int nMorphCount = std::ssize( morphSegments );
@@ -745,7 +444,7 @@ int CMorph::DetermineTotalDeltaCount( const std::vector< MorphSegmentList_t > &m
 //-----------------------------------------------------------------------------
 // Computes the texture width
 //-----------------------------------------------------------------------------
-void CMorph::ComputeTextureDimensions( const std::vector< MorphSegmentList_t > &morphSegments )
+void IMorph::ComputeTextureDimensions( const std::vector< MorphSegmentList_t > &morphSegments )
 {
 	int nTotalDeltas = DetermineTotalDeltaCount( morphSegments );
 	m_nTextureHeight = std::ceil( std::sqrt( (float)nTotalDeltas ) );
@@ -778,7 +477,7 @@ void CMorph::ComputeTextureDimensions( const std::vector< MorphSegmentList_t > &
 //-----------------------------------------------------------------------------
 // Displays morph data statistics
 //-----------------------------------------------------------------------------
-void CMorph::DisplayMorphStats()
+void IMorph::DisplayMorphStats()
 {
 	ITexture *pDest = g_pMorphMgr->MorphAccumulator( );
 	int nDestTextureHeight = pDest->GetActualHeight();
@@ -865,7 +564,7 @@ void CMorph::DisplayMorphStats()
 //-----------------------------------------------------------------------------
 // Packs all morph data in the dictionary into a vertex texture layout
 //-----------------------------------------------------------------------------
-void CMorph::PackMorphData( )
+void IMorph::PackMorphData( )
 {
 	std::vector< MorphSegmentList_t > morphSegments;
 		  
@@ -886,7 +585,7 @@ void CMorph::PackMorphData( )
 			m_nTextureWidth * nTotal4Tuples, m_nTextureHeight, IMAGE_FORMAT_RGBA16161616, 
 			TEXTUREFLAGS_NOMIP | TEXTUREFLAGS_NOLOD | TEXTUREFLAGS_NODEBUGOVERRIDE |
 			TEXTUREFLAGS_SINGLECOPY | TEXTUREFLAGS_CLAMPS | TEXTUREFLAGS_CLAMPT | TEXTUREFLAGS_POINTSAMPLE );
-		m_pMorphTexture[MORPH_TEXTURE_POS_NORMAL_DELTA] = static_cast<ITextureInternal*>( pTexture );
+		m_pMorphTexture[MORPH_TEXTURE_POS_NORMAL_DELTA] = static_cast<ITexture*>( pTexture );
 	}
 
 	if ( m_Format & ( MORPH_SIDE | MORPH_SPEED ) )
@@ -897,7 +596,7 @@ void CMorph::PackMorphData( )
 			m_nTextureWidth, m_nTextureHeight, IMAGE_FORMAT_RGBA8888, 
 			TEXTUREFLAGS_NOMIP | TEXTUREFLAGS_NOLOD | TEXTUREFLAGS_NODEBUGOVERRIDE |
 			TEXTUREFLAGS_SINGLECOPY | TEXTUREFLAGS_CLAMPS | TEXTUREFLAGS_CLAMPT | TEXTUREFLAGS_POINTSAMPLE );
-		m_pMorphTexture[MORPH_TEXTURE_SPEED_SIDE_MAP] = static_cast<ITextureInternal*>( pTexture );
+		m_pMorphTexture[MORPH_TEXTURE_SPEED_SIDE_MAP] = static_cast<ITexture*>( pTexture );
 	}
 
 	for ( int i = 0; i < MORPH_TEXTURE_COUNT; ++i )
@@ -920,7 +619,7 @@ void CMorph::PackMorphData( )
 //-----------------------------------------------------------------------------
 // Writes a morph delta into the texture
 //-----------------------------------------------------------------------------
-void CMorph::WriteDeltaPositionNormalToTexture( CPixelWriter &pixelWriter, int x, int y, const MorphVertexInfo_t &info )
+void IMorph::WriteDeltaPositionNormalToTexture( CPixelWriter &pixelWriter, int x, int y, const MorphVertexInfo_t &info )
 {
 	// NOTE: 0 = -max range, 32767 = 0, 65534, 65535 = maxrange. 
 	// This way we can encode +/- maxrange and 0 exactly
@@ -964,7 +663,7 @@ void CMorph::WriteDeltaPositionNormalToTexture( CPixelWriter &pixelWriter, int x
 	}
 }
 
-void CMorph::WriteSideSpeedToTexture( CPixelWriter &pixelWriter, int x, int y, const MorphVertexInfo_t &info )
+void IMorph::WriteSideSpeedToTexture( CPixelWriter &pixelWriter, int x, int y, const MorphVertexInfo_t &info )
 {
 	contract_assert( m_Format & ( MORPH_SPEED | MORPH_SIDE ) );
 
@@ -989,7 +688,7 @@ void CMorph::WriteSideSpeedToTexture( CPixelWriter &pixelWriter, int x, int y, c
 //-----------------------------------------------------------------------------
 // Builds the list of segments to render
 //-----------------------------------------------------------------------------
-void CMorph::BuildSegmentList( std::vector< MorphSegmentList_t > &morphSegments )
+void IMorph::BuildSegmentList( std::vector< MorphSegmentList_t > &morphSegments )
 {
 	// Find the dimensions of the destination texture
 	int nDestTextureWidth, nDestTextureHeight;
@@ -1076,7 +775,7 @@ void CMorph::BuildSegmentList( std::vector< MorphSegmentList_t > &morphSegments 
 //-----------------------------------------------------------------------------
 // Builds the list of quads to render
 //-----------------------------------------------------------------------------
-void CMorph::BuildQuadList( const std::vector< MorphSegmentList_t > &morphSegments )
+void IMorph::BuildQuadList( const std::vector< MorphSegmentList_t > &morphSegments )
 {
 	m_MorphQuads.clear();
 
@@ -1124,7 +823,7 @@ void CMorph::BuildQuadList( const std::vector< MorphSegmentList_t > &morphSegmen
 //-----------------------------------------------------------------------------
 // Counts the total number of vertices to place in the static mesh
 //-----------------------------------------------------------------------------
-int CMorph::CountStaticMeshVertices() const
+int IMorph::CountStaticMeshVertices() const
 {
 	// FIXME: I'm doing the simple thing here of 4 verts per segment.
 	// I believe I should be able to share any edge that isn't on the edges of the texture
@@ -1143,7 +842,7 @@ int CMorph::CountStaticMeshVertices() const
 //-----------------------------------------------------------------------------
 // Determines mesh vertex format
 //-----------------------------------------------------------------------------
-VertexFormat_t CMorph::ComputeVertexFormat( IMaterial * pMaterial ) const
+VertexFormat_t IMorph::ComputeVertexFormat( IMaterial * pMaterial ) const
 {
 	// We believe this material's vertex format is reliable (unlike many others as of June 07)
 	VertexFormat_t vertexFormat = pMaterial->GetVertexFormat();
@@ -1157,7 +856,7 @@ VertexFormat_t CMorph::ComputeVertexFormat( IMaterial * pMaterial ) const
 //-----------------------------------------------------------------------------
 // Builds the list of segments to render
 //-----------------------------------------------------------------------------
-void CMorph::CreateStaticMesh()
+void IMorph::CreateStaticMesh()
 {
 	CMatRenderContextPtr pRenderContext( g_pMaterialSystem );
 	m_MorphAccumulationMaterial->Refresh();
@@ -1229,7 +928,7 @@ void CMorph::CreateStaticMesh()
 //-----------------------------------------------------------------------------
 // Inherited from ITextureRegenerator
 //-----------------------------------------------------------------------------
-void CMorph::RegenerateTextureBits( ITexture *pTexture, IVTFTexture *pVTFTexture, Rect_t *pRect )
+void IMorph::RegenerateTextureBits( ITexture *pTexture, IVTFTexture *pVTFTexture, Rect_t *pRect )
 {
 	contract_assert( pVTFTexture->FrameCount() == 1 && pVTFTexture->FaceCount() == 1 );
 	contract_assert( pVTFTexture->Height() == m_nTextureHeight );
@@ -1243,8 +942,8 @@ void CMorph::RegenerateTextureBits( ITexture *pTexture, IVTFTexture *pVTFTexture
 	contract_assert( nTextureType < MORPH_TEXTURE_COUNT );
 	MorphPixelWriter_t pWriteFuncs[MORPH_TEXTURE_COUNT] = 
 	{
-		&CMorph::WriteDeltaPositionNormalToTexture,
-		&CMorph::WriteSideSpeedToTexture,
+		&IMorph::WriteDeltaPositionNormalToTexture,
+		&IMorph::WriteSideSpeedToTexture,
 	};
 
 	MorphPixelWriter_t writeFunc = pWriteFuncs[nTextureType];
@@ -1314,7 +1013,7 @@ static int s_nTotalMorphCount = 0;
 static int s_nTotalQuadCount = 0;
 static int s_nTotalTexelCount = 0;
 
-void CMorph::ClearMorphStats()
+void IMorph::ClearMorphStats()
 {
 	s_ActiveMorphHisto.clear(); s_ActiveMorphHisto.shrink_to_fit();
 	s_RenderedQuadHisto.clear(); s_RenderedQuadHisto.shrink_to_fit();
@@ -1326,7 +1025,7 @@ void CMorph::ClearMorphStats()
 	s_nTotalTexelCount = 0;
 }
 
-void CMorph::AccumulateMorphStats( int nActiveMorphCount, int nQuadsRendered, int nTexelsRendered )
+void IMorph::AccumulateMorphStats( int nActiveMorphCount, int nQuadsRendered, int nTexelsRendered )
 {
 	while ( nActiveMorphCount >= std::ssize( s_ActiveMorphHisto ) )
 	{
@@ -1350,7 +1049,7 @@ void CMorph::AccumulateMorphStats( int nActiveMorphCount, int nQuadsRendered, in
 	s_nTotalTexelCount += nTexelsRendered;
 }
 
-void CMorph::ReportMorphStats( )
+void IMorph::ReportMorphStats( )
 {
 	Msg( "Morph stats:\n" );
 	if ( s_nStatMorphCount == 0 )
@@ -1387,7 +1086,7 @@ void CMorph::ReportMorphStats( )
 	Msg( "\n" );
 }
 
-void CMorph::HandleMorphStats( int nActiveMorphCount, int nQuadsRendered, int nTexelsRendered )
+void IMorph::HandleMorphStats( int nActiveMorphCount, int nQuadsRendered, int nTexelsRendered )
 {
 	static bool s_bLastMorphStats = false;
 	bool bDoStats = mat_morphstats.GetInt() != 0;
@@ -1415,7 +1114,7 @@ void CMorph::HandleMorphStats( int nActiveMorphCount, int nQuadsRendered, int nT
 //-----------------------------------------------------------------------------
 // Renders to the morph accumulator texture
 //-----------------------------------------------------------------------------
-void CMorph::RenderMorphQuads( IMatRenderContext *pRenderContext, int nRenderId, int nTotalQuadCount, int nWeightCount, int *pWeightLookup, const MorphWeight_t* pWeights )
+void IMorph::RenderMorphQuads( IMatRenderContext *pRenderContext, int nRenderId, int nTotalQuadCount, int nWeightCount, int *pWeightLookup, const MorphWeight_t* pWeights )
 {
 	if ( s_MorphMgr.IsUsingConstantRegisters() )
 	{
@@ -1485,7 +1184,7 @@ static inline bool IsMorphWeightZero( const MorphWeight_t &weight )
 //-----------------------------------------------------------------------------
 // Builds a list of non-zero morph targets
 //-----------------------------------------------------------------------------
-int CMorph::BuildNonZeroMorphList( int *pWeightIndices, int nWeightCount, const MorphWeight_t* pWeights )
+int IMorph::BuildNonZeroMorphList( int *pWeightIndices, int nWeightCount, const MorphWeight_t* pWeights )
 {
 	int nWeightIndexCount = 0;
 	for ( int i = 0; i < m_nMaxMorphTargetCount; ++i )
@@ -1510,10 +1209,10 @@ int CMorph::BuildNonZeroMorphList( int *pWeightIndices, int nWeightCount, const 
 //-----------------------------------------------------------------------------
 // Renders to the morph weight texture
 //-----------------------------------------------------------------------------
-bool CMorph::RenderMorphWeights( IMatRenderContext *pRenderContext, int nRenderId, int nWeightCount, const MorphWeight_t* pWeights )
+bool IMorph::RenderMorphWeights( IMatRenderContext *pRenderContext, int nRenderId, int nWeightCount, const MorphWeight_t* pWeights )
 {
 	ks::ScratchArena<> scratch;
-	CVProfScope _( "CMorph::RenderMorphWeights", 0, "HW Morphing", false, BUDGETFLAG_OTHER );
+	CVProfScope _( "IMorph::RenderMorphWeights", 0, "HW Morphing", false, BUDGETFLAG_OTHER );
 	if ( m_nMaxMorphTargetCount == 0 )
 		return false;
 
@@ -1570,10 +1269,10 @@ bool CMorph::RenderMorphWeights( IMatRenderContext *pRenderContext, int nRenderI
 //-----------------------------------------------------------------------------
 // This will generate an accumulated morph target based on the passed-in weights
 //-----------------------------------------------------------------------------
-void CMorph::AccumulateMorph( int nRenderId )
+void IMorph::AccumulateMorph( int nRenderId )
 {
 	ks::ScratchArena<> scratch;
-	CVProfScope _( "CMorph::AccumulateMorph", 0, "HW Morphing", false, BUDGETFLAG_OTHER );
+	CVProfScope _( "IMorph::AccumulateMorph", 0, "HW Morphing", false, BUDGETFLAG_OTHER );
 
 	// Build a non-zero weight list and a total quad count
 	int *pTargets = scratch.Alloc<int>( m_nMaxMorphTargetCount );
@@ -1617,7 +1316,7 @@ CMorphMgrRenderContext::CMorphMgrRenderContext()
 
 }
 
-int CMorphMgrRenderContext::GetRenderId( CMorph* pMorph )
+int CMorphMgrRenderContext::GetRenderId( IMorph* pMorph )
 {
 	// FIXME: This could be done without all these comparisons, at the cost of memory + complexity.
 	// NOTE: m_nMorphCount <= 4.
@@ -1640,7 +1339,7 @@ int CMorphMgrRenderContext::GetRenderId( CMorph* pMorph )
 //-----------------------------------------------------------------------------
 // Constructor
 //-----------------------------------------------------------------------------
-CMorphMgr::CMorphMgr()
+IMorphMgr::IMorphMgr()
 {
 	m_pMorphAccumTexture = nullptr;
 	m_pMorphWeightTexture = nullptr;
@@ -1656,16 +1355,16 @@ CMorphMgr::CMorphMgr()
 //-----------------------------------------------------------------------------
 // Should we allocate textures?
 //-----------------------------------------------------------------------------
-bool CMorphMgr::ShouldAllocateScratchTextures()
+bool IMorphMgr::ShouldAllocateScratchTextures()
 {
-	return g_pMaterialSystemHardwareConfig->ActualHasFastVertexTextures() && !IsOpenGL();
+	return g_pMaterialSystemHardwareConfig->ActualHasFastVertexTextures();
 }
 
 
 //-----------------------------------------------------------------------------
 // Allocates scratch textures used in hw morphing
 //-----------------------------------------------------------------------------
-void CMorphMgr::AllocateScratchTextures()
+void IMorphMgr::AllocateScratchTextures()
 {
 	// Debug using 32323232F because we can read that back reasonably.
 #if defined(_DEBUG)
@@ -1716,7 +1415,7 @@ void CMorphMgr::AllocateScratchTextures()
 	}
 }
 
-void CMorphMgr::FreeScratchTextures()
+void IMorphMgr::FreeScratchTextures()
 {
 	if ( m_pMorphAccumTexture )
 	{
@@ -1737,7 +1436,7 @@ void CMorphMgr::FreeScratchTextures()
 //-----------------------------------------------------------------------------
 // Allocates, frees materials used in hw morphing
 //-----------------------------------------------------------------------------
-void CMorphMgr::AllocateMaterials()
+void IMorphMgr::AllocateMaterials()
 {
 	KeyValues *pVMTKeyValues = new KeyValues( "debugmorphaccumulator" );
 	pVMTKeyValues->SetString( "$basetexture", "_rt_MorphAccumulator" );
@@ -1762,7 +1461,7 @@ void CMorphMgr::AllocateMaterials()
 }
 
 
-void CMorphMgr::FreeMaterials()
+void IMorphMgr::FreeMaterials()
 {
 	if ( m_pVisualizeMorphAccum )
 	{
@@ -1790,12 +1489,12 @@ void CMorphMgr::FreeMaterials()
 //-----------------------------------------------------------------------------
 // Morph render context
 //-----------------------------------------------------------------------------
-IMorphMgrRenderContext *CMorphMgr::AllocateRenderContext()
+IMorphMgrRenderContext *IMorphMgr::AllocateRenderContext()
 {
 	return new CMorphMgrRenderContext;
 }
 
-void CMorphMgr::FreeRenderContext( IMorphMgrRenderContext *pRenderContext )
+void IMorphMgr::FreeRenderContext( IMorphMgrRenderContext *pRenderContext )
 {
 	delete static_cast< CMorphMgrRenderContext* >( pRenderContext );
 }
@@ -1804,12 +1503,12 @@ void CMorphMgr::FreeRenderContext( IMorphMgrRenderContext *pRenderContext )
 //-----------------------------------------------------------------------------
 // Returns the morph accumulation texture
 //-----------------------------------------------------------------------------
-ITextureInternal *CMorphMgr::MorphAccumulator()
+ITexture *IMorphMgr::MorphAccumulator()
 {
 	return m_pMorphAccumTexture;
 }
 
-ITextureInternal *CMorphMgr::MorphWeights()
+ITexture *IMorphMgr::MorphWeights()
 {
 	return m_pMorphWeightTexture;
 }
@@ -1818,16 +1517,16 @@ ITextureInternal *CMorphMgr::MorphWeights()
 //-----------------------------------------------------------------------------
 // Class factory
 //-----------------------------------------------------------------------------
-IMorphInternal *CMorphMgr::CreateMorph()
+IMorph *IMorphMgr::CreateMorph()
 {
-	return new CMorph;
+	return new IMorph;
 }
 
-void CMorphMgr::DestroyMorph( IMorphInternal *pMorphData )
+void IMorphMgr::DestroyMorph( IMorph *pMorphData )
 {
 	if ( pMorphData )
 	{
-		delete static_cast< CMorph*>( pMorphData );
+		delete pMorphData;
 	}
 }
 
@@ -1835,7 +1534,7 @@ void CMorphMgr::DestroyMorph( IMorphInternal *pMorphData )
 //-----------------------------------------------------------------------------
 // Advances the frame (for debugging)
 //-----------------------------------------------------------------------------
-void CMorphMgr::AdvanceFrame()
+void IMorphMgr::AdvanceFrame()
 {
 	++m_nFrameCount;
 }
@@ -1844,7 +1543,7 @@ void CMorphMgr::AdvanceFrame()
 //-----------------------------------------------------------------------------
 // Computes texel offsets for the upper corner of the morph weight texture for a particular block
 //-----------------------------------------------------------------------------
-void CMorphMgr::ComputeWeightSubrect( int *pXOffset, int *pYOffset, int *pWidth, int *pHeight, int nMorphAccumBlockId )
+void IMorphMgr::ComputeWeightSubrect( int *pXOffset, int *pYOffset, int *pWidth, int *pHeight, int nMorphAccumBlockId )
 {
 	*pXOffset = nMorphAccumBlockId / m_nSubrectVerticalCount;
 	*pYOffset = nMorphAccumBlockId - m_nSubrectVerticalCount * (*pXOffset);
@@ -1858,7 +1557,7 @@ void CMorphMgr::ComputeWeightSubrect( int *pXOffset, int *pYOffset, int *pWidth,
 //-----------------------------------------------------------------------------
 // Computes texel offsets for the upper corner of the morph accumulator for a particular block
 //-----------------------------------------------------------------------------
-void CMorphMgr::ComputeAccumulatorSubrect( int *pXOffset, int *pYOffset, int *pWidth, int *pHeight, int nMorphAccumBlockId )
+void IMorphMgr::ComputeAccumulatorSubrect( int *pXOffset, int *pYOffset, int *pWidth, int *pHeight, int nMorphAccumBlockId )
 {
 	*pXOffset = nMorphAccumBlockId / m_nSubrectVerticalCount;
 	*pYOffset = nMorphAccumBlockId - m_nSubrectVerticalCount * (*pXOffset);
@@ -1868,13 +1567,13 @@ void CMorphMgr::ComputeAccumulatorSubrect( int *pXOffset, int *pYOffset, int *pW
 	*pHeight = m_nAccumulatorHeight;
 }
 
-void CMorphMgr::GetAccumulatorSubrectDimensions( int *pWidth, int *pHeight )
+void IMorphMgr::GetAccumulatorSubrectDimensions( int *pWidth, int *pHeight )
 {
 	*pWidth = m_nAccumulatorWidth;
 	*pHeight = m_nAccumulatorHeight;
 }
 
-int CMorphMgr::GetAccumulator4TupleCount() const
+int IMorphMgr::GetAccumulator4TupleCount() const
 {
 	return MORPH_ACCUMULATOR_4TUPLES;
 }
@@ -1890,13 +1589,13 @@ static void mat_reporthwmorphmemory( const CCommand &args )
 	ConMsg( "Total HW Morph memory used: %dk\n", s_MorphMgr.GetTotalMemoryUsage() /1024 );
 }
 
-void CMorphMgr::RegisterMorphSizeInBytes( int nSizeInBytes )
+void IMorphMgr::RegisterMorphSizeInBytes( int nSizeInBytes )
 {
 	m_nTotalMorphSizeInBytes += nSizeInBytes;
 	contract_assert( m_nTotalMorphSizeInBytes >= 0 );
 }
 
-int CMorphMgr::GetTotalMemoryUsage() const
+int IMorphMgr::GetTotalMemoryUsage() const
 {
 	int nSize = 0;
 	if ( m_pMorphAccumTexture )
@@ -1917,7 +1616,7 @@ int CMorphMgr::GetTotalMemoryUsage() const
 //-----------------------------------------------------------------------------
 // Displays 32bit float texture data
 //-----------------------------------------------------------------------------
-void CMorphMgr::Display32FTextureData( float *pBuf, int nTexelID, int *pSubRect, ITexture *pTexture, int n4TupleCount )
+void IMorphMgr::Display32FTextureData( float *pBuf, int nTexelID, int *pSubRect, ITexture *pTexture, int n4TupleCount )
 {
 	int nColumn = nTexelID / pSubRect[3];
 	int nRow = nTexelID - nColumn * pSubRect[3];
@@ -1939,7 +1638,7 @@ void CMorphMgr::Display32FTextureData( float *pBuf, int nTexelID, int *pSubRect,
 //-----------------------------------------------------------------------------
 // A debugging utility to display the morph accumulator
 //-----------------------------------------------------------------------------
-void CMorphMgr::DebugMorphAccumulator( IMatRenderContext *pRenderContext )
+void IMorphMgr::DebugMorphAccumulator( IMatRenderContext *pRenderContext )
 {
 	static bool s_bDebug = false;
 	if ( !s_bDebug )
@@ -1982,7 +1681,7 @@ void CMorphMgr::DebugMorphAccumulator( IMatRenderContext *pRenderContext )
 //-----------------------------------------------------------------------------
 // A debugging utility to display the morph weights
 //-----------------------------------------------------------------------------
-void CMorphMgr::DebugMorphWeights( IMatRenderContext *pRenderContext )
+void IMorphMgr::DebugMorphWeights( IMatRenderContext *pRenderContext )
 {
 	static bool s_bDebug = false;
 	if ( !s_bDebug )
@@ -2030,9 +1729,9 @@ ConVar mat_drawmorphaccumulator( "mat_drawmorphaccumulator", "0", FCVAR_CHEAT );
 ConVar mat_drawmorphweights( "mat_drawmorphweights", "0", FCVAR_CHEAT );
 #endif
 
-void CMorphMgr::DrawMorphTempTexture( IMatRenderContext *pRenderContext, IMaterial *pMaterial, ITexture *pTexture )
+void IMorphMgr::DrawMorphTempTexture( IMatRenderContext *pRenderContext, IMaterial *pMaterial, ITexture *pTexture )
 {
-	pMaterial = ((IMaterialInternal *)pMaterial)->GetRealTimeVersion(); //always work with the real time version of materials internally.
+	pMaterial = ((IMaterial *)pMaterial); //always work with the real time version of materials internally.
 
 	static int s_nLastFrameCount = -1;
 	static int s_nX = 0, s_nY = 0;
@@ -2062,7 +1761,7 @@ void CMorphMgr::DrawMorphTempTexture( IMatRenderContext *pRenderContext, IMateri
 //-----------------------------------------------------------------------------
 // Starts, ends morph accumulation.
 //-----------------------------------------------------------------------------
-int CMorphMgr::MaxHWMorphBatchCount() const
+int IMorphMgr::MaxHWMorphBatchCount() const
 {
 	return CMorphMgrRenderContext::MAX_MODEL_MORPHS;
 }
@@ -2071,10 +1770,10 @@ int CMorphMgr::MaxHWMorphBatchCount() const
 //-----------------------------------------------------------------------------
 // Returns the texcoord associated with a morph
 //-----------------------------------------------------------------------------
-bool CMorphMgr::GetMorphAccumulatorTexCoord( IMorphMgrRenderContext *pRenderContext, Vector2D *pTexCoord, IMorph *pMorph, int nVertex )
+bool IMorphMgr::GetMorphAccumulatorTexCoord( IMorphMgrRenderContext *pRenderContext, Vector2D *pTexCoord, IMorph *pMorph, int nVertex )
 {
 	CMorphMgrRenderContext *pMorphRenderContext = static_cast< CMorphMgrRenderContext* >( pRenderContext );
-	int nRenderId = pMorphRenderContext->GetRenderId( static_cast<CMorph*>( pMorph ) );
+	int nRenderId = pMorphRenderContext->GetRenderId( pMorph );
 	if ( nRenderId < 0 )
 	{
 		pTexCoord->Init();
@@ -2108,16 +1807,16 @@ bool CMorphMgr::GetMorphAccumulatorTexCoord( IMorphMgrRenderContext *pRenderCont
 //-----------------------------------------------------------------------------
 // Starts, ends morph accumulation.
 //-----------------------------------------------------------------------------
-void CMorphMgr::BeginMorphAccumulation( IMorphMgrRenderContext *pIRenderContext )
+void IMorphMgr::BeginMorphAccumulation( IMorphMgrRenderContext *pIRenderContext )
 {
-	CVProfScope _( "CMorph::BeginMorphAccumulation", 0, "HW Morphing", false, BUDGETFLAG_OTHER );
+	CVProfScope _( "IMorph::BeginMorphAccumulation", 0, "HW Morphing", false, BUDGETFLAG_OTHER );
 
 	// Set up the render context
 	CMorphMgrRenderContext *pMorphRenderContext = static_cast< CMorphMgrRenderContext* >( pIRenderContext );
 	pMorphRenderContext->m_nMorphCount = 0;
 
 	CMatRenderContextPtr pRenderContext( g_pMaterialSystem );
-	IMatRenderContextInternal *pRenderContextInternal = static_cast<IMatRenderContextInternal*>( (IMatRenderContext*)pRenderContext );
+	IMatRenderContext *pRenderContextInternal = static_cast<IMatRenderContext*>( (IMatRenderContext*)pRenderContext );
 
 	// Cache off the current material and other render state
 	// NOTE: We always have to do this because pushing the morph accumulator
@@ -2151,9 +1850,9 @@ void CMorphMgr::BeginMorphAccumulation( IMorphMgrRenderContext *pIRenderContext 
 	 
 }
 
-void CMorphMgr::EndMorphAccumulation( IMorphMgrRenderContext *pIRenderContext )
+void IMorphMgr::EndMorphAccumulation( IMorphMgrRenderContext *pIRenderContext )
 {
-	CVProfScope _( "CMorph::EndMorphAccumulation", 0, "HW Morphing", false, BUDGETFLAG_OTHER );
+	CVProfScope _( "IMorph::EndMorphAccumulation", 0, "HW Morphing", false, BUDGETFLAG_OTHER );
 
 	CMorphMgrRenderContext *pMorphRenderContext = static_cast< CMorphMgrRenderContext* >( pIRenderContext );
 	VProfIncrementCounter<"HW Morph Count">( pMorphRenderContext->m_nMorphCount );
@@ -2218,7 +1917,7 @@ void CMorphMgr::EndMorphAccumulation( IMorphMgrRenderContext *pIRenderContext )
 //-----------------------------------------------------------------------------
 // Accumulates a morph target into the morph texture
 //-----------------------------------------------------------------------------
-void CMorphMgr::AccumulateMorph( IMorphMgrRenderContext *pIRenderContext, IMorph* pMorph, int nMorphCount, const MorphWeight_t* pWeights )
+void IMorphMgr::AccumulateMorph( IMorphMgrRenderContext *pIRenderContext, IMorph* pMorph, int nMorphCount, const MorphWeight_t* pWeights )
 {
 	CMorphMgrRenderContext *pMorphRenderContext = static_cast< CMorphMgrRenderContext* >( pIRenderContext );
 
@@ -2232,7 +1931,7 @@ void CMorphMgr::AccumulateMorph( IMorphMgrRenderContext *pIRenderContext, IMorph
 
 	CMatRenderContextPtr pRenderContext( g_pMaterialSystem );
 	
-	CMorph *pMorphInternal = static_cast<CMorph*>( pMorph );
+	IMorph *pMorphInternal = pMorph;
 	if ( !m_bUsingConstantRegisters )
 	{
 		pRenderContext->Bind( m_pRenderMorphWeight );

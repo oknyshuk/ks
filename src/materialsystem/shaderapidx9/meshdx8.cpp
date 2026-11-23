@@ -17,7 +17,6 @@ import ks.math.vector;
 import ks.math.vector2d;
 import ks.math.vector4d;
 import ks.platform;
-import ks.simd;
 import ks.tier1.convar;
 import ks.tier1.exprevaluator;
 import ks.tier1.iconvar;
@@ -33,15 +32,6 @@ import ks.tier1.vector_ops;
 
 import std;
 
-// fixme - stick this in a header file.
-#if defined( _DEBUG )
-// define this if you want to range check all indices when drawing
-#define CHECK_INDICES
-#endif
-#ifdef CHECK_INDICES
-#define CHECK_INDICES_MAX_NUM_STREAMS 2
-#endif
-
 #include "dynamicib.h"
 #include "dynamicvb.h"
 #include "shaderapi/ishaderapi.h"
@@ -54,23 +44,13 @@ import std;
 #include "shaderdevicedx8.h"
 #include "../cmatqueuedmesh.h"
 
-
 static constexpr auto kTextureGroupDynamicIndexBufferGlobal = ks::Concat( "TexGroup_global_", TEXTURE_GROUP_DYNAMIC_INDEX_BUFFER );
-
-//-----------------------------------------------------------------------------
 
 void FailedLock( const char *pszMsg )
 {
 	Warning( "%s", pszMsg );
 	g_pMemAlloc->OutOfMemory();
 }
-
-constexpr auto MAX_DX8_STREAMS = 16;
-
-constexpr auto VERTEX_FORMAT_INVALID = 0xFFFFFFFFFFFFFFFFull;
-
-// this is hooked into the engines convar
-extern ConVar mat_debugalttab;
 
 //#define DRAW_SELECTION 1
 static bool g_bDrawSelection = true;	// only used in DRAW_SELECTION 
@@ -88,945 +68,66 @@ int CVertexBuffer::s_BufferCount = 0;
 int CIndexBuffer::s_BufferCount = 0;
 #endif
 
+//-----------------------------------------------------------------------------
+// Dispatch over the closed sets of buffers and meshes (mesh_kinds.h)
+//-----------------------------------------------------------------------------
+#include "mesh_kinds.h"
+#include "../imesh_dispatch.h"
 
-//-----------------------------------------------------------------------------
-// Important enumerations
-//-----------------------------------------------------------------------------
-enum
+void CMeshBase::BeginPass()
 {
-	VERTEX_BUFFER_SIZE = 32768,
-	MAX_QUAD_INDICES = 16384,
-	MAX_TESS_DIVISIONS_PER_SIDE = 16,	// We can put any arbitrary number here, but we should tie it to the max that HW tessellators can do
-};
-
-
-//-----------------------------------------------------------------------------
-//
-// Code related to vertex buffers start here
-//
-//-----------------------------------------------------------------------------
-class CVertexBufferDx8 : public CVertexBufferBase
+	VertexBufferKinds::dispatch< ^^CMeshBase::BeginPass_Impl >( this, IVertexBuffer::m_Kind );
+}
+void CMeshBase::RenderPass( const unsigned char *pInstanceCommandBuffer )
 {
-	friend class IVertexBuffer;
-	typedef CVertexBufferBase BaseClass;
-
-	// Methods of IVertexBuffer
-public:
-	int VertexCount() const;
-	VertexFormat_t GetVertexFormat() const;
-	bool IsDynamic() const;
-	void BeginCastBuffer( VertexFormat_t format );
-	void EndCastBuffer( );
-	int GetRoomRemaining() const;
-	bool Lock( int nVertexCount, bool bAppend, VertexDesc_t &desc );
-	void Unlock( int nVertexCount, VertexDesc_t &desc );
-
-public:
-	// constructor
-	CVertexBufferDx8( ShaderBufferType_t type, VertexFormat_t fmt, int nVertexCount, const char *pBudgetGroupName );
-	~CVertexBufferDx8();
-
-	// Allocates, deallocates the index buffer
-	bool Allocate( );
-	void Free();
-
-	// Returns the vertex size
-	int VertexSize() const;
-
-	// Only used by dynamic buffers, indicates the next lock should perform a discard.
-	void Flush();
-
-	// Returns the D3D buffer
-	IDirect3DVertexBuffer9* GetDx9Buffer();
-
-	// Used to measure how much static buffer memory is touched each frame 
-	void HandlePerFrameTextureStats( int nFrame );
-
-protected:
-	IDirect3DVertexBuffer9 *m_pVertexBuffer;
-	VertexFormat_t m_VertexFormat;
-	int m_nVertexCount;
-	int m_nBufferSize;
-	int m_nFirstUnwrittenOffset;	// Used only for dynamic buffers, indicates where it's safe to write (nooverwrite)
-
-	// Is it locked?
-	bool m_bIsLocked : 1;
-	bool m_bIsDynamic : 1;
-	bool m_bFlush : 1;				// Used only for dynamic buffers, indicates to discard the next time
-
-	int m_nVProfFrame;
-	int	*m_pFrameCounter;
-	int	*m_pGlobalCounter;
-
-#ifdef _DEBUG
-	static int s_nBufferCount;
-#endif
-};
-
-
-//-----------------------------------------------------------------------------
-//
-// Code related to index buffers start here
-//
-//-----------------------------------------------------------------------------
-class CIndexBufferDx8 : public CIndexBufferBase
+	VertexBufferKinds::dispatch< ^^CMeshBase::RenderPass_Impl >( this, IVertexBuffer::m_Kind, pInstanceCommandBuffer );
+}
+void CMeshBase::DrawPrims( const unsigned char *pInstanceCommandBuffer )
 {
-	friend class IIndexBuffer;
-	typedef CIndexBufferBase BaseClass;
-
-	// Methods of IIndexBuffer
-public:
-	int IndexCount( ) const;
-	MaterialIndexFormat_t IndexFormat() const;
-	int GetRoomRemaining() const;
-	bool Lock( int nIndexCount, bool bAppend, IndexDesc_t &desc );
-	void Unlock( int nIndexCount, IndexDesc_t &desc );
-	void BeginCastBuffer( MaterialIndexFormat_t format );
-	void EndCastBuffer( );
-	bool IsDynamic() const;
-	void ModifyBegin( bool bReadOnly, int nFirstIndex, int nIndexCount, IndexDesc_t& desc ) { contract_assert( 0 ); }
-	void ModifyEnd( IndexDesc_t& desc ) { contract_assert( 0 ); }
-
-public:
-	// constructor
-	CIndexBufferDx8( ShaderBufferType_t bufferType, MaterialIndexFormat_t fmt, int nIndexCount, const char *pBudgetGroupName );
-	~CIndexBufferDx8();
-
-	// Allocates, deallocates the index buffer
-	bool Allocate( );
-	void Free();
-
-	// Returns the index size
-	int IndexSize() const;
-
-	// Only used by dynamic buffers, indicates the next lock should perform a discard.
-	void Flush();
-
-	// Returns the D3D buffer
-	IDirect3DIndexBuffer9* GetDx9Buffer();
-
-	// Used to measure how much static buffer memory is touched each frame 
-	void HandlePerFrameTextureStats( int nFrame );
-
-	void SetIndexStreamState( int nFirstVertexIdx );
-
-	bool IsExternal() const { return false; }
-
-#ifdef CHECK_INDICES
-	unsigned short GetShadowIndex( int i ) const;
-#endif
-
-	IDirect3DIndexBuffer9 *m_pIndexBuffer;
-
-private:
-	
-	MaterialIndexFormat_t m_IndexFormat;
-	int m_nIndexCount;
-	int m_nBufferSize;
-	int m_nFirstUnwrittenOffset;	// Used only for dynamic buffers, indicates where it's safe to write (nooverwrite)
-
-	// Is it locked?
-	bool m_bIsLocked : 1;
-	bool m_bIsDynamic : 1;
-	bool m_bFlush : 1;				// Used only for dynamic buffers, indicates to discard the next time
-
-#ifdef CHECK_INDICES
-	unsigned char *m_pShadowIndices;
-	void *m_pLockIndexBuffer;
-	int m_nLockIndexBufferSize;
-	int m_nLockIndexOffset;
-#endif
-
-	int m_nVProfFrame;
-
-#ifdef _DEBUG
-	static int s_nBufferCount;
-#endif
-
-	friend class CExternalIndexBufferDx8;
-};
-
-
-//-----------------------------------------------------------------------------
-//
-// Backward compat mesh code; will go away soon
-//
-//-----------------------------------------------------------------------------
-class CBaseMeshDX8 : public CMeshBase
+	VertexBufferKinds::dispatch< ^^CMeshBase::DrawPrims_Impl >( this, IVertexBuffer::m_Kind, pInstanceCommandBuffer );
+}
+bool CMeshBase::HasColorMesh() const
 {
-	friend class IVertexBuffer;
-	friend class IIndexBuffer;
-	friend class IMesh;
-	friend class CMeshBase;
-public:
-	// constructor, destructor
-	explicit CBaseMeshDX8( MeshKind kind );
-	~CBaseMeshDX8();
-
-	// FIXME: Make this work! Unsupported methods of IIndexBuffer + IVertexBuffer
-	bool Lock( int nMaxIndexCount, bool bAppend, IndexDesc_t& desc ) { contract_assert( 0 ); return false; }
-	void Unlock( int nWrittenIndexCount, IndexDesc_t& desc ) { contract_assert( 0 ); }
-	void ModifyBegin( bool bReadOnly, int nFirstIndex, int nIndexCount, IndexDesc_t& desc ) { contract_assert( 0 ); }
-	void ModifyEnd( IndexDesc_t& desc ) { contract_assert( 0 ); }
-	void Spew( int nIndexCount, const IndexDesc_t & desc ) { contract_assert( 0 ); }
-	void ValidateData( int nIndexCount, const IndexDesc_t &desc ) { contract_assert( 0 ); }
-	bool Lock( int nVertexCount, bool bAppend, VertexDesc_t &desc ) { contract_assert( 0 ); return false; }
-	void Unlock( int nVertexCount, VertexDesc_t &desc ) { contract_assert( 0 ); }
-	void Spew( int nVertexCount, const VertexDesc_t &desc ) { contract_assert( 0 ); }
-	void ValidateData( int nVertexCount, const VertexDesc_t & desc ) { contract_assert( 0 ); }
-
-	// Locks mesh for modifying
-	void ModifyBeginEx( bool bReadOnly, int nFirstVertex, int nVertexCount, int nFirstIndex, int nIndexCount, MeshDesc_t& desc );
-	void ModifyBegin( int nFirstVertex, int nVertexCount, int nFirstIndex, int nIndexCount, MeshDesc_t& desc );
-	void ModifyEnd( MeshDesc_t& desc );
-
-	// Sets/gets the vertex format
-	// Dispatch on the kind of mesh (below the classes); SetVertexFormat_Base is what a mesh that does not
-	// override it, and the ones that extend it, do
-	void SetVertexFormat( VertexFormat_t format, bool bHasVertexOverride, bool bHasIndexOverride );
-	void SetVertexFormat_Base( VertexFormat_t format, bool bHasVertexOverride, bool bHasIndexOverride );
-	VertexFormat_t GetVertexFormat() const;
-
-	// Sets/gets the morph format
-	// Am I using morph data?
-	bool IsUsingVertexID() const 
-	{ 
-		return ShaderAPI()->GetBoundMaterial()->IsUsingVertexID();
-	}
-
-	bool IsExternal() const { return false; }
-
-	// Sets the material
-	void SetMaterial( IMaterial* pMaterial );
-
-	// returns the # of vertices (static meshes only)
-	int VertexCount() const { return 0; }
-
-	void SetColorMesh( IMesh *pColorMesh, int nVertexOffsetInBytes )
-	{
-		contract_assert( 0 );
-	}
-
-	void GetColorMesh( const IVertexBuffer** pMesh, int *pMeshVertexOffsetInBytes ) const;
-
-	void SetFlexMesh( IMesh *pMesh, int nVertexOffsetInBytes )
-	{
-		contract_assert( pMesh == nullptr && nVertexOffsetInBytes == 0 );
-	}
-
-	void DisableFlexMesh( )
-	{
-		contract_assert( 0 );
-	}
-
-	void MarkAsDrawn() {}
-
-	bool HasColorMesh( ) const { return false; }
-	bool HasFlexMesh( ) const { return false; }
-	VertexStreamSpec_t *GetVertexStreamSpec() const { return nullptr; }
-	
-	// Draws the mesh
-	void DrawMesh( const Vector4D *pVecDiffuseModulation );
-
-	// Begins a pass
-	void BeginPass( );
-
-	// Spews the mesh data
-	void Spew( int nVertexCount, int nIndexCount, const MeshDesc_t & desc );
-
-	// Call this in debug mode to make sure our data is good.
-	void ValidateData( int nVertexCount, int nIndexCount, const MeshDesc_t & desc );
-
-	void HandleLateCreation( );
-
-	void Draw( CPrimList *pLists, int nLists );
-
-	// Copy verts and/or indices to a mesh builder. This only works for temp meshes!
-	void CopyToMeshBuilder( 
-		int iStartVert,		// Which vertices to copy.
-		int nVerts, 
-		int iStartIndex,	// Which indices to copy.
-		int nIndices, 
-		int indexOffset,	// This is added to each index.
-		CMeshBuilder &builder );
-
-	// returns the primitive type
-	MaterialPrimitiveType_t GetPrimitiveType() const;
-
-	// Returns the number of indices in a mesh..
-	int IndexCount( ) const;
-
-	// FIXME: Make this work!
-	MaterialIndexFormat_t IndexFormat() const { return MATERIAL_INDEX_FORMAT_16BIT; }
-
-	// NOTE: For dynamic index buffers only!
-	// Casts the memory of the dynamic index buffer to the appropriate type
-	void BeginCastBuffer( MaterialIndexFormat_t format ) { contract_assert( 0 ); }
-	void BeginCastBuffer( VertexFormat_t format ) { contract_assert( 0 ); }
-	void EndCastBuffer( ) { contract_assert( 0 ); }
-	int GetRoomRemaining() const { contract_assert( 0 ); return 0; }
-
-	// returns a static vertex buffer...
-	CVertexBuffer *GetVertexBuffer();
-	CIndexBuffer *GetIndexBuffer();
-
-	// Do I need to reset the vertex format?
-	bool NeedsVertexFormatReset( VertexFormat_t fmt ) const;
-
-	// Do I have enough room?
-	bool HasEnoughRoom( int nVertexCount, int nIndexCount ) const;
-
-	// Operation to do pre-lock
-	void PreLock() {}
-
-	unsigned int ComputeMemoryUsed();
-
-	bool m_bMeshLocked;
-
-protected:
-	bool DebugTrace() const;
-	
-	// The vertex format we're using...
-	VertexFormat_t m_VertexFormat;
-	
-};
-
-//-----------------------------------------------------------------------------
-// Implementation of the mesh
-//-----------------------------------------------------------------------------
-class CMeshDX8 : public CBaseMeshDX8
+	return VertexBufferKinds::dispatch< ^^CMeshBase::HasColorMesh_Impl >( this, IVertexBuffer::m_Kind );
+}
+bool CMeshBase::HasFlexMesh() const
 {
-	friend class IVertexBuffer;
-	friend class IIndexBuffer;
-	friend class IMesh;
-	friend class CMeshBase;
-public:
-	// The index buffer versions of these are the ones of CBaseMeshDX8
-	using CBaseMeshDX8::Lock;
-	using CBaseMeshDX8::Unlock;
-	using CBaseMeshDX8::ModifyBegin;
-	using CBaseMeshDX8::ModifyEnd;
-	// constructor
-	CMeshDX8( const char *pTextureGroupName, MeshKind kind = MeshKind::StaticMesh );
-	~CMeshDX8();
-
-	// Locks/unlocks the mesh
-	void LockMesh( int nVertexCount, int nIndexCount, MeshDesc_t& desc, MeshBuffersAllocationSettings_t *pSettings = 0 );
-	void UnlockMesh( int nVertexCount, int nIndexCount, MeshDesc_t& desc );
-
-	// Locks mesh for modifying
-	void ModifyBeginEx( bool bReadOnly, int nFirstVertex, int nVertexCount, int nFirstIndex, int nIndexCount, MeshDesc_t& desc );
-	void ModifyBegin( int nFirstVertex, int nVertexCount, int nFirstIndex, int nIndexCount, MeshDesc_t& desc );
-	void ModifyEnd( MeshDesc_t& desc );
-
-	// returns the # of vertices (static meshes only)
-	int VertexCount() const;
-
-	// returns the # of indices 
-	int IndexCount( ) const;
-
-	// Sets up the vertex and index buffers
-	void UseIndexBuffer( CIndexBuffer* pBuffer );
-	void UseVertexBuffer( CVertexBuffer* pBuffer );
-
-	// returns a static vertex buffer...
-	CVertexBuffer *GetVertexBuffer() { return m_pVertexBuffer; }
-	CIndexBuffer *GetIndexBuffer() { return m_pIndexBuffer; }
-
-	void SetColorMesh( IMesh *pColorMesh, int nVertexOffsetInBytes );
-	void GetColorMesh( const IVertexBuffer** pMesh, int *pMeshVertexOffsetInBytes ) const;
-	void SetFlexMesh( IMesh *pMesh, int nVertexOffsetInBytes );
-	void DisableFlexMesh();
-
-	void HandleLateCreation( );
-
-	bool HasColorMesh( ) const;
-	bool HasFlexMesh( ) const;
-	
-	VertexStreamSpec_t *GetVertexStreamSpec() const;
-	void SetVertexStreamSpec( VertexStreamSpec_t *pStreamSpec );
-
-	void * AccessRawHardwareDataStream( uint8 nRawStreamIndex, uint32 numBytes, uint32 uiFlags, void *pvContext );
-
-	// Draws the mesh
-	void Draw( int nFirstIndex, int nIndexCount );
-	void DrawModulated( const Vector4D &diffuseModulation, int nFirstIndex, int nIndexCount );
-	void Draw( CPrimList *pLists, int nLists );
-	void DrawInternal( const Vector4D *pDiffuseModulation, CPrimList *pLists, int nLists );
-
-	void DrawPrims( const unsigned char *pInstanceCommandBuffer );
-	
-	// Draws a single pass
-	void RenderPass( const unsigned char *pInstanceCommandBuffer );
-	void RenderPassForInstances( const unsigned char *pInstanceCommandBuffer );
-
-	// Sets the primitive type
-	void SetPrimitiveType( MaterialPrimitiveType_t type );
-	MaterialPrimitiveType_t GetPrimitiveType() const;
-
-	// Is it using tessellation
-	TessellationMode_t GetTessellationType() const { return TESSELLATION_MODE_DISABLED; }
-
-	// Is it using vertexID for morphs or subdivision surfaces?
-	bool IsUsingVertexID() const;
-
-	bool IsDynamic() const { return false; }
-
-protected:
-	// Sets the render state.
-	bool SetRenderState( int nVertexOffsetInBytes, int nFirstVertexIdx, int nIDOffsetBytes = 0, VertexFormat_t vertexFormat = VERTEX_FORMAT_INVALID );
-
-	// Locks/ unlocks the vertex buffer
-	bool Lock( int nVertexCount, bool bAppend, VertexDesc_t &desc );
-	void Unlock( int nVertexCount, VertexDesc_t &desc );
-
-	// Locks/unlocks the index buffer
-	// Pass in nFirstIndex=-1 to lock wherever the index buffer is. Pass in a value 
-	// >= 0 to specify where to lock.
-	int  Lock( bool bReadOnly, int nFirstIndex, int nIndexCount, IndexDesc_t &pIndices, MeshBuffersAllocationSettings_t *pSettings = 0 );
-	void Unlock( int nIndexCount, IndexDesc_t &desc );
-
-	// computes how many primitives we've got
-	int NumPrimitives( int nVertexCount, int nIndexCount ) const;
-	int NumPrimitives( MaterialPrimitiveType_t type, int nIndexCount ) const;
-
-	// Debugging output...
-	void SpewMaterialVerts( );
-
-	// Stream source setting methods
-	void SetVertexIDStreamState( int nIDOffsetBytes );
-	void SetTessellationStreamState( int nVertOffsetInBytes, int iSubdivLevel );
-	void SetColorStreamState_Internal( CVertexBuffer *pColorVB, int nVertOffset );
-	inline void SetColorStreamState( );
-	void SetCustomStreamsState( );
-	void SetVertexStreamState( int nVertOffsetInBytes, bool bIsRenderingInstances );
-	void SetIndexStreamState( int firstVertexIdx );
-
-	void CheckIndices( CPrimList *pPrim, int numPrimitives );
-	void CheckIndices( int nFirstIndex, int numPrimitives );
-
-	// The vertex and index buffers
-	CVertexBuffer* m_pVertexBuffer;
-	CIndexBuffer* m_pIndexBuffer;
-
-	// The current color mesh (to be bound to stream 1)
-	// The vertex offset allows use of a global, shared color mesh VB
-	CMeshDX8 *	m_pColorMesh;
-	int			m_nColorMeshVertOffsetInBytes;
-
-	VertexFormat_t m_fmtStreamSpec;
-	std::unique_ptr< VertexStreamSpec_t[] > m_pVertexStreamSpec;
-	CVertexBuffer *m_pVbTexCoord1;
-	LPDIRECT3DVERTEXBUFFER m_arrRawHardwareDataStreams[1];
-
-	CVertexBuffer *m_pFlexVertexBuffer;
-
-	bool   m_bHasRawHardwareDataStreams;
-	bool   m_bHasFlexVerts;
-	int	   m_nFlexVertOffsetInBytes;
-	int m_flexVertCount;
-
-	// Primitive type
-	MaterialPrimitiveType_t m_Type;
-
-	// Primitive mode
-	D3DPRIMITIVETYPE m_Mode;
-
-	// Number of primitives
-	unsigned int m_NumIndices;
-	unsigned short m_NumVertices;
-
-	// Is it locked?
-	bool m_IsVBLocked;
-	bool m_IsIBLocked;
-
-	// Used in rendering sub-parts of the mesh
-	static CPrimList *s_pPrims;
-	static int s_nPrims;
-	static unsigned int s_FirstVertex; // Gets reset during CMeshDX8::DrawInternal
-	static unsigned int s_NumVertices;
-	int	m_FirstIndex;
-
-#if defined( RECORDING ) || defined( CHECK_INDICES )
-	void *m_LockIndexBuffer;
-	int	m_LockIndexBufferSize;
-#endif
-	const char *m_pTextureGroupName;
-
-	friend class CMeshMgr; // MESHFIXME
-	friend void CheckIndices( D3DPRIMITIVETYPE nMode, int nFirstVertex, int nVertexCount, int nBaseIndex, int nFirstIndex, int numPrimitives );
-};
-
-
-//-----------------------------------------------------------------------------
-// A little extra stuff for the dynamic version
-//-----------------------------------------------------------------------------
-class CDynamicMeshDX8 : public CMeshDX8
+	return VertexBufferKinds::dispatch< ^^CMeshBase::HasFlexMesh_Impl >( this, IVertexBuffer::m_Kind );
+}
+bool CMeshBase::IsUsingVertexID() const
 {
-	friend class IVertexBuffer;
-	friend class IIndexBuffer;
-	friend class IMesh;
-	friend class CMeshBase;
-public:
-	using CMeshDX8::Draw;
-	// constructor, destructor
-	CDynamicMeshDX8();
-	~CDynamicMeshDX8();
-
-	// Initializes the dynamic mesh
-	void Init( int nBufferId );
-
-	// Sets the vertex format
-	void SetVertexFormat( VertexFormat_t format, bool bHasVertexOverride, bool bHasIndexOverride );
-
-	// Resets the state in case of a task switch
-	void Reset();
-
-	// Do I have enough room in the buffer?
-	bool HasEnoughRoom( int nVertexCount, int nIndexCount ) const;
-
-	// returns the # of indices
-	int IndexCount( ) const;
-
-	// Locks the mesh
-	void LockMesh( int nVertexCount, int nIndexCount, MeshDesc_t& desc, MeshBuffersAllocationSettings_t *pSettings = 0 );
-
-	// Unlocks the mesh
-	void UnlockMesh( int nVertexCount, int nIndexCount, MeshDesc_t& desc );
-
-	// Override vertex + index buffer
-	void OverrideVertexBuffer( CVertexBuffer *pStaticVertexBuffer );
-	void OverrideIndexBuffer( CIndexBuffer *pStaticIndexBuffer );
-
-	// Do I need to reset the vertex format?
-	bool NeedsVertexFormatReset(VertexFormat_t fmt) const;
-
-	// Draws it						   
-	void Draw( int nFirstIndex, int nIndexCount );
-	void DrawModulated( const Vector4D &diffuseModulation, int nFirstIndex, int nIndexCount );
-	void MarkAsDrawn() { m_HasDrawn = true; }
-	// Simply draws what's been buffered up immediately, without state change 
-	void DrawSinglePassImmediately();
-
-	// Operation to do pre-lock
-	void PreLock();
-
-	bool IsDynamic() const { return true; }
-
-private:
-	// Resets buffering state
-	void ResetVertexAndIndexCounts();
-
-	void DrawInternal( const Vector4D *pVecDiffuseModulation, int nFirstIndex, int nIndexCount );
-
-	// Buffer Id
-	int m_nBufferId;
-
-	// total queued vertices
-	int m_TotalVertices;
-	int	m_TotalIndices;
-
-	// the first vertex and index since the last draw
-	int m_nFirstVertex;
-	int m_FirstIndex;
-
-	// Have we drawn since the last lock?
-	bool m_HasDrawn;
-
-	// Any overrides?
-	bool m_VertexOverride;
-	bool m_IndexOverride;
-};
-
-
-//-----------------------------------------------------------------------------
-// A mesh that stores temporary vertex data in the correct format (for modification)
-//-----------------------------------------------------------------------------
-class CTempMeshDX8 : public CBaseMeshDX8
+	return VertexBufferKinds::dispatch< ^^CMeshBase::IsUsingVertexID_Impl >( this, IVertexBuffer::m_Kind );
+}
+VertexStreamSpec_t *CMeshBase::GetVertexStreamSpec() const
 {
-	friend class IVertexBuffer;
-	friend class IIndexBuffer;
-	friend class IMesh;
-	friend class CMeshBase;
-public:
-	using CBaseMeshDX8::Draw;
-	using CBaseMeshDX8::ModifyBegin;
-	using CBaseMeshDX8::ModifyEnd;
-	// constructor, destructor
-	CTempMeshDX8( bool isDynamic );
-	~CTempMeshDX8();
+	return VertexBufferKinds::dispatch< ^^CMeshBase::GetVertexStreamSpec_Impl >( this, IVertexBuffer::m_Kind );
+}
 
-	// Sets the material
-	void SetVertexFormat( VertexFormat_t format, bool bHasVertexOverride, bool bHasIndexOverride );
-
-	// Locks/unlocks the mesh
-	void LockMesh( int nVertexCount, int nIndexCount, MeshDesc_t &desc, MeshBuffersAllocationSettings_t *pSettings = 0 );
-	void UnlockMesh( int nVertexCount, int nIndexCount, MeshDesc_t &desc );
-
-	// Locks mesh for modifying
-	void ModifyBeginEx( bool bReadOnly, int nFirstVertex, int nVertexCount, int nFirstIndex, int nIndexCount, MeshDesc_t& desc );
-	void ModifyBegin( int nFirstVertex, int nVertexCount, int nFirstIndex, int nIndexCount, MeshDesc_t& desc );
-	void ModifyEnd( MeshDesc_t& desc );
-
-	// Number of indices + vertices
-	int VertexCount() const;
-	int IndexCount() const;
-	bool IsDynamic() const;
-
-	// Sets the primitive type
-	void SetPrimitiveType( MaterialPrimitiveType_t type );
-	MaterialPrimitiveType_t GetPrimitiveType() const;
-
-	// Using tessellation for subd surfaces?
-	TessellationMode_t GetTessellationType() const { return TESSELLATION_MODE_DISABLED; }
-
-	// Begins a pass
-	void BeginPass( );
-
-	void DrawPrims( const unsigned char *pInstanceCommandBuffer ) {}
-
-	// Draws a single pass
-	void RenderPass( const unsigned char *pInstanceCommandBuffer );
-
-	void HandleLateCreation() 
-	{ 
-		contract_assert( !"TBD - CTempMeshDX8::HandleLateCreation()" ); 
-	}
-
-	// Draws the entire beast
-	void Draw( int nFirstIndex, int nIndexCount );
-	void DrawModulated( const Vector4D &diffuseModulation, int nFirstIndex, int nIndexCount );
-
-	void CopyToMeshBuilder( 
-		int iStartVert,		// Which vertices to copy.
-		int nVerts, 
-		int iStartIndex,	// Which indices to copy.
-		int nIndices, 
-		int indexOffset,	// This is added to each index.
-		CMeshBuilder &builder );
-private:
-	// Selection mode 
-	void TestSelection( );
-	void ClipTriangle( D3DXVECTOR3 **ppVert, float zNear, D3DXMATRIX &proj );
-	void DrawInternal( const Vector4D *pVecDiffuseModulation, int nFirstIndex, int nIndexCount );
-
-	CDynamicMeshDX8 *GetDynamicMesh();
-
-	ks::aligned_vector< unsigned char, 32 > m_VertexData;
-	std::vector< unsigned short > m_IndexData;
-
-	unsigned short m_VertexSize;
-	MaterialPrimitiveType_t m_Type;
-	int m_LockedVerts;
-	int m_LockedIndices;
-	bool m_IsDynamic;
-
-	// Used in rendering sub-parts of the mesh
-	static unsigned int s_NumIndices;
-	static unsigned int s_FirstIndex;
-
-};
-
-
-//-----------------------------------------------------------------------------
-// The kind of mesh decides who implements what: the functions of CMeshBase and the ones of
-// CBaseMeshDX8 that the meshes below it override are called on the mesh implementation.
-//-----------------------------------------------------------------------------
 void CBaseMeshDX8::SetVertexFormat( VertexFormat_t format, bool bHasVertexOverride, bool bHasIndexOverride )
 {
-	switch ( Kind() )
-	{
-	case MeshKind::StaticMesh:	SetVertexFormat_Base( format, bHasVertexOverride, bHasIndexOverride ); return;
-	case MeshKind::DynamicMesh:	static_cast<CDynamicMeshDX8 *>( this )->SetVertexFormat( format, bHasVertexOverride, bHasIndexOverride ); return;
-	case MeshKind::TempMesh:	static_cast<CTempMeshDX8 *>( this )->SetVertexFormat( format, bHasVertexOverride, bHasIndexOverride ); return;
-	default: break;
-	}
-	std::unreachable();
+	VertexBufferKinds::dispatch< ^^CBaseMeshDX8::SetVertexFormat_Impl >( this, IVertexBuffer::m_Kind, format, bHasVertexOverride, bHasIndexOverride );
 }
-
 CVertexBuffer *CBaseMeshDX8::GetVertexBuffer()
 {
-	switch ( Kind() )
-	{
-	case MeshKind::StaticMesh:
-	case MeshKind::DynamicMesh:	return static_cast<CMeshDX8 *>( this )->GetVertexBuffer();
-	case MeshKind::TempMesh:	return nullptr;
-	default: break;
-	}
-	std::unreachable();
+	return VertexBufferKinds::dispatch< ^^CBaseMeshDX8::GetVertexBuffer_Impl >( this, IVertexBuffer::m_Kind );
 }
-
 CIndexBuffer *CBaseMeshDX8::GetIndexBuffer()
 {
-	switch ( Kind() )
-	{
-	case MeshKind::StaticMesh:
-	case MeshKind::DynamicMesh:	return static_cast<CMeshDX8 *>( this )->GetIndexBuffer();
-	case MeshKind::TempMesh:	return nullptr;
-	default: break;
-	}
-	std::unreachable();
+	return VertexBufferKinds::dispatch< ^^CBaseMeshDX8::GetIndexBuffer_Impl >( this, IVertexBuffer::m_Kind );
 }
-
 void CBaseMeshDX8::GetColorMesh( const IVertexBuffer** pMesh, int *pMeshVertexOffsetInBytes ) const
 {
-	switch ( Kind() )
-	{
-	case MeshKind::StaticMesh:
-	case MeshKind::DynamicMesh:	static_cast<const CMeshDX8 *>( this )->GetColorMesh( pMesh, pMeshVertexOffsetInBytes ); return;
-	case MeshKind::TempMesh:	*pMesh = 0; *pMeshVertexOffsetInBytes = 0; return;
-	default: break;
-	}
-	std::unreachable();
+	VertexBufferKinds::dispatch< ^^CBaseMeshDX8::GetColorMesh_Impl >( this, IVertexBuffer::m_Kind, pMesh, pMeshVertexOffsetInBytes );
 }
-
-#include "meshdispatch.inl"
-#include "meshbase_dispatch.inl"
-
-//-----------------------------------------------------------------------------
-// Implementation of the mesh manager
-//-----------------------------------------------------------------------------
-class CMeshMgr
-{
-public:
-	// constructor, destructor
-	CMeshMgr();
-	~CMeshMgr();
-
-	// Initialize, shutdown
-	void Init();
-	void Shutdown();
-
-	// Task switch...
-	void ReleaseBuffers();
-	void RestoreBuffers();
-
-	// Releases all dynamic vertex buffers
-	void DestroyVertexBuffers();
-
-	// Flushes the vertex buffers
-	void DiscardVertexBuffers();
-
-	// Creates, destroys static meshes
-	IMesh *CreateStaticMesh( VertexFormat_t vertexFormat, const char *pTextureBudgetGroup, IMaterial *pMaterial = nullptr, VertexStreamSpec_t *pStreamSpec = nullptr );
-	void DestroyStaticMesh( IMesh *pMesh );
-
-	// Gets at the dynamic mesh	(spoofs it though)
-	IMesh *GetDynamicMesh( IMaterial *pMaterial, VertexFormat_t vertexFormat, int nHWSkinBoneCount, bool buffered,
-		IMesh *pVertexOverride, IMesh *pIndexOverride );
-
-// -----------------------------------------------------------
-// ------------ New Vertex/Index Buffer interface ----------------------------
-	// Do we need support for bForceTempMesh and bSoftwareVertexShader?
-	// I don't think we use bSoftwareVertexShader anymore. .need to look into bForceTempMesh.
-	IVertexBuffer *CreateVertexBuffer( ShaderBufferType_t type, VertexFormat_t fmt, int nVertexCount, const char *pBudgetGroup );
-	IIndexBuffer *CreateIndexBuffer( ShaderBufferType_t bufferType, MaterialIndexFormat_t fmt, int nIndexCount, const char *pBudgetGroup );
-	void DestroyVertexBuffer( IVertexBuffer * );
-	void DestroyIndexBuffer( IIndexBuffer * );
-	// Do we need to specify the stream here in the case of locking multiple dynamic VBs on different streams?
-	IVertexBuffer *GetDynamicVertexBuffer( int streamID, VertexFormat_t vertexFormat, bool bBuffered = true );
-	IIndexBuffer *GetDynamicIndexBuffer( );
-	void BindVertexBuffer( int streamID, IVertexBuffer *pVertexBuffer, int nOffsetInBytes, int nFirstVertex, int nVertexCount, VertexFormat_t fmt, int nRepetitions = 1 );
-	void BindIndexBuffer( IIndexBuffer *pIndexBuffer, int nOffsetInBytes );
-	void Draw( MaterialPrimitiveType_t primitiveType, int nFirstIndex, int nIndexCount );
-// ------------ End ----------------------------
-	void RenderPassWithVertexAndIndexBuffers( const unsigned char *pInstanceCommandBuffer );
-
-	VertexFormat_t GetCurrentVertexFormat( void ) const { return m_CurrentVertexFormat; }
-
-	// Gets at the *actual* dynamic mesh
-	IMesh*	GetActualDynamicMesh( VertexFormat_t vertexFormat );
-	IMesh	*GetFlexMesh();
-
-	// Computes vertex format from a list of ingredients
-	VertexFormat_t ComputeVertexFormat( unsigned int flags, 
-				int numTexCoords, int *pTexCoordDimensions, int numBoneWeights,
-				int userDataSize ) const;
-
-	// Use fat vertices (for tools)
-	void UseFatVertices( bool bUseFat );
-
-	// Returns the number of vertices we can render using the dynamic mesh
-	void GetMaxToRender( IMesh *pMesh, bool bMaxUntilFlush, int *pMaxVerts, int *pMaxIndices );
-	int GetMaxVerticesToRender( IMaterial *pMaterial );
-	int GetMaxIndicesToRender( );
-
-	// Returns a vertex buffer appropriate for the flags
-	CVertexBuffer *FindOrCreateVertexBuffer( int nDynamicBufferId, VertexFormat_t fmt );
-	CIndexBuffer *GetDynamicIndexBufferInternal();
-
-	// Is the mesh dynamic?
-	bool IsDynamicMesh( IMesh *pMesh ) const;
-
-	// Is the vertex buffer dynamic?
-	bool IsDynamicVertexBuffer( IVertexBuffer *pVertexBuffer ) const;
-
-	// Is the index buffer dynamic?
-	bool IsDynamicIndexBuffer( IIndexBuffer *pIndexBuffer ) const;
-
-	// Returns the vertex size 
-	int VertexFormatSize( VertexFormat_t vertexFormat ) const
-	{
-		return CVertexBufferBase::VertexFormatSize( vertexFormat );
-	}
-
-	// Computes the vertex buffer pointers 
-	void ComputeVertexDescription( unsigned char *pBuffer, 
-		VertexFormat_t vertexFormat, MeshDesc_t &desc ) const;
-
-	// Returns the number of buffers...
-	int BufferCount() const
-	{
-#ifdef _DEBUG
-		return CVertexBuffer::BufferCount() + CIndexBuffer::BufferCount();
-#else
-		return 0;
-#endif
-	}
-
-	CVertexBuffer *GetVertexIDBuffer();
-	CVertexBuffer *GetEmptyColorBuffer();
-
-	CIndexBuffer *GetPreTessPatchIndexBuffer( int iSubdivLevel );
-	CVertexBuffer *GetPreTessPatchVertexBuffer( int iSubdivLevel );
-
-	// Helper to determine the number of indices for a particular patch subdiv level
-	static int GetNumIndicesForSubdivisionLevel( int iSubdivLevel );
-
-	IVertexBuffer *GetDynamicVertexBuffer( IMaterial *pMaterial, bool buffered = true );
-	void MarkUnusedVertexFields( unsigned int nFlags, int nTexCoordCount, bool *pUnusedTexCoords );
-	void DrawInstances( int nInstanceCount, const MeshInstanceData_t *pInstances );
-
-
-	int UnusedVertexFields() const { return m_nUnusedVertexFields; }
-	int UnusedTextureCoords() const { return m_nUnusedTextureCoords; }
-
-	void RenderPassForInstances( const unsigned char *pInstanceCommandBuffer );
-	void DrawInstancedPrims( const unsigned char *pInstanceCommandBuffer );
-
-	IDirect3DVertexBuffer9 *GetZeroVertexBuffer() const { return m_pZeroVertexBuffer; }
-
-	// Mesh builder used to modify vertex data
-	CMeshBuilder m_ModifyBuilder;
-
-private:
-	void SetVertexIDStreamState( int nIDOffsetBytes );
-	void SetTessellationStreamState( int nVertOffsetInBytes, int iSubdivLevel );
-	void SetColorStreamState( );
-	void SetCustomStreamsState( );
-	void SetVertexStreamState( int nVertOffsetInBytes, int nVertexStride );
-	void SetIndexStreamState( int firstVertexIdx );
-	bool SetRenderState( int nVertexOffsetInBytes, int nFirstVertexIdx, VertexFormat_t vertexFormat, int nVertexStride );
-
-	struct VertexBufferLookup_t
-	{
-		CVertexBuffer*	m_pBuffer;
-		int				m_VertexSize;
-	};
-
-	void CopyStaticMeshIndexBufferToTempMeshIndexBuffer( CTempMeshDX8 *pDstIndexMesh, CMeshDX8 *pSrcIndexMesh );
-
-	// Cleans up the class
-	void CleanUp();
-
-	// Creates, destroys the vertexID buffer
-	void CreateVertexIDBuffer();
-	void DestroyVertexIDBuffer();
-
-	// Creates, destroys the empty color buffer
-	void CreateEmptyColorBuffer();
-	void DestroyEmptyColorBuffer();
-
-	void CreateZeroVertexBuffer();
-	void DestroyZeroVertexBuffer();
-
-	// Fills a vertexID buffer
-	void FillVertexIDBuffer( CVertexBuffer *pVertexIDBuffer, int nCount );
-	void FillEmptyColorBuffer( CVertexBuffer *pEmptyColorBuffer, int nCount );
-
-	// struct for our patch vertices
-	struct PreTessPatchVertex_t
-	{
-		Vector2D m_vPatchUV;
-		Vector4D m_vBasisU;
-		Vector4D m_vBasisV;
-	};
-
-	// Creates, destroys the pre-tessellated patch buffers
-	void CreatePreTessPatchIndexBuffers();
-	void CreatePreTessPatchVertexBuffers();
-	void DestroyPreTessPatchIndexBuffers();
-	void DestroyPreTessPatchVertexBuffers();
-
-	// Fills a pre-tessellated patch IB / VB
-	void FillPreTessPatchIB( CIndexBuffer* pIndexBuffer, int iSubdivLevel, int nIndexCount );
-	void FillPreTessPatchVB( CVertexBuffer* pVertexBuffer, int iSubdivLevel, int nVertexCount );
-
-	// The dynamic index buffer
-	CIndexBuffer *m_pDynamicIndexBuffer;
-
-	// A static vertexID buffer
-	CVertexBuffer *m_pVertexIDBuffer;
-
-	// Used when we don't have a static color buffer
-	CVertexBuffer *m_pEmptyColorBuffer;
-
-	// Static pre-tessellated patch index/vertex buffers.
-	CIndexBuffer  *m_pPreTessPatchIndexBuffer[ MAX_TESS_DIVISIONS_PER_SIDE ];
-	CVertexBuffer *m_pPreTessPatchVertexBuffer[ MAX_TESS_DIVISIONS_PER_SIDE ];
-
-	// The dynamic vertex buffers
-	std::vector< VertexBufferLookup_t >	m_DynamicVertexBuffers;
-
-	// The current dynamic mesh
-	CDynamicMeshDX8 m_DynamicMesh;
-	CDynamicMeshDX8 m_DynamicFlexMesh;
-
-	// The current dynamic vertex buffer
-	CVertexBufferDx8 m_DynamicVertexBuffer;
-
-	// The current dynamic index buffer
-	CIndexBufferDx8 m_DynamicIndexBuffer;
-
-	// The dynamic mesh temp version (for shaders that modify vertex data)
-	CTempMeshDX8 m_DynamicTempMesh;
-
-	// Using fat vertices?
-	bool m_bUseFatVertices;
-
-	CVertexBufferDx8 *m_pCurrentVertexBuffer;
-	VertexFormat_t m_CurrentVertexFormat;
-	int m_pVertexBufferOffset[MAX_DX8_STREAMS];
-	int m_pCurrentVertexStride[MAX_DX8_STREAMS];
-	int m_pFirstVertex[MAX_DX8_STREAMS];
-	int m_pVertexCount[MAX_DX8_STREAMS];
-	CIndexBufferBase *m_pCurrentIndexBuffer;
-	int m_nIndexBufferOffset;
-	MaterialPrimitiveType_t m_PrimitiveType;
-	int m_nFirstIndex;
-	int m_nNumIndices;
-
-	unsigned int m_nUnusedVertexFields;
-	unsigned int m_nUnusedTextureCoords;
-
-	// 4096 byte static VB containing all-zeros
-	IDirect3DVertexBuffer9 *m_pZeroVertexBuffer;
-
-};
 
 //-----------------------------------------------------------------------------
 // Singleton...
 //-----------------------------------------------------------------------------
-static CMeshMgr g_MeshMgr;
-
-// IMeshMgr is a stateless facade that forwards to the one mesh manager.
-static IMeshMgr s_MeshMgrFacade;
-static CMeshMgr &MeshMgrImpl() { return g_MeshMgr; }
-#include "imeshdx8_facade.inl"
+static IMeshMgr g_MeshMgr;
 
 IMeshMgr* MeshMgr()
 {
-	return &s_MeshMgrFacade;
+	return &g_MeshMgr;
 }
 
 //-----------------------------------------------------------------------------
@@ -1140,7 +241,7 @@ int CIndexBufferDx8::s_nBufferCount = 0;
 // Constructor, destructor
 //-----------------------------------------------------------------------------
 CIndexBufferDx8::CIndexBufferDx8( ShaderBufferType_t bufferType, MaterialIndexFormat_t fmt, int nIndexCount, const char *pBudgetGroupName ) :
-	BaseClass( pBudgetGroupName )
+	BaseClass( IndexBufferKinds::kind_of< CIndexBufferDx8 >, pBudgetGroupName )
 {
 //	Debugger();
 	
@@ -1283,13 +384,13 @@ void CIndexBufferDx8::Free()
 //-----------------------------------------------------------------------------
 // Index buffer information
 //-----------------------------------------------------------------------------
-int CIndexBufferDx8::IndexCount( ) const
+int CIndexBufferDx8::IndexCount_Impl( ) const
 {
 	contract_assert( !m_bIsDynamic );
 	return m_nIndexCount;
 }
 
-MaterialIndexFormat_t CIndexBufferDx8::IndexFormat() const
+MaterialIndexFormat_t CIndexBufferDx8::IndexFormat_Impl() const
 {
 	contract_assert( !m_bIsDynamic );
 	return m_IndexFormat;
@@ -1299,7 +400,7 @@ MaterialIndexFormat_t CIndexBufferDx8::IndexFormat() const
 //-----------------------------------------------------------------------------
 // Returns true if the buffer is dynamic
 //-----------------------------------------------------------------------------
-bool CIndexBufferDx8::IsDynamic() const
+bool CIndexBufferDx8::IsDynamic_Impl() const
 {
 	return m_bIsDynamic;
 }
@@ -1353,19 +454,19 @@ void CIndexBufferDx8::HandlePerFrameTextureStats( int nFrame )
 //-----------------------------------------------------------------------------
 // Casts a dynamic buffer to be a particular index type
 //-----------------------------------------------------------------------------
-void CIndexBufferDx8::BeginCastBuffer( MaterialIndexFormat_t format )
+void CIndexBufferDx8::IndexBeginCastBuffer_Impl( MaterialIndexFormat_t format )
 {
 	// NOTE: This should have no effect under Dx9, since we can't recast index buffers.
 	contract_assert( format != MATERIAL_INDEX_FORMAT_UNKNOWN );
 	contract_assert( m_bIsDynamic && ( m_IndexFormat == format ) );
 }
 
-void CIndexBufferDx8::EndCastBuffer( )
+void CIndexBufferDx8::EndCastBuffer_Impl( )
 {
 	// NOTE: This should have no effect under Dx9, since we can't recast index buffers.
 }
 
-int CIndexBufferDx8::GetRoomRemaining() const
+int CIndexBufferDx8::GetRoomRemaining_Impl() const
 { 
 	return ( m_nBufferSize - m_nFirstUnwrittenOffset ) / IndexSize();
 }
@@ -1374,7 +475,7 @@ int CIndexBufferDx8::GetRoomRemaining() const
 //-----------------------------------------------------------------------------
 // Locks/unlocks the index buffer
 //-----------------------------------------------------------------------------
-bool CIndexBufferDx8::Lock( int nMaxIndexCount, bool bAppend, IndexDesc_t &desc )
+bool CIndexBufferDx8::IndexLock_Impl( int nMaxIndexCount, bool bAppend, IndexDesc_t &desc )
 {
 	contract_assert( !m_bIsLocked && ( nMaxIndexCount != 0 ) && ( nMaxIndexCount <= m_nIndexCount ) );
 	contract_assert( m_IndexFormat != MATERIAL_INDEX_FORMAT_UNKNOWN );
@@ -1497,7 +598,7 @@ indexBufferLockFailed:
 	return false;
 }
 
-void CIndexBufferDx8::Unlock( int nWrittenIndexCount, IndexDesc_t &desc )
+void CIndexBufferDx8::IndexUnlock_Impl( int nWrittenIndexCount, IndexDesc_t &desc )
 {
 	contract_assert( nWrittenIndexCount <= m_nIndexCount );
 
@@ -1553,7 +654,7 @@ int CVertexBufferDx8::s_nBufferCount = 0;
 // constructor
 //-----------------------------------------------------------------------------
 CVertexBufferDx8::CVertexBufferDx8( ShaderBufferType_t type, VertexFormat_t fmt, int nVertexCount, const char *pBudgetGroupName ) : 
-	BaseClass( pBudgetGroupName )
+	BaseClass( VertexBufferKinds::kind_of< CVertexBufferDx8 >, pBudgetGroupName )
 {
 //	Debugger();
 	contract_assert( nVertexCount != 0 );
@@ -1686,13 +787,13 @@ void CVertexBufferDx8::Free()
 //-----------------------------------------------------------------------------
 // Vertex buffer information
 //-----------------------------------------------------------------------------
-int CVertexBufferDx8::VertexCount() const
+int CVertexBufferDx8::VertexCount_Impl() const
 {
 	contract_assert( !m_bIsDynamic );
 	return m_nVertexCount;
 }
 
-VertexFormat_t CVertexBufferDx8::GetVertexFormat() const
+VertexFormat_t CVertexBufferDx8::GetVertexFormat_Impl() const
 {
 	contract_assert( !m_bIsDynamic );
 	return m_VertexFormat;
@@ -1702,7 +803,7 @@ VertexFormat_t CVertexBufferDx8::GetVertexFormat() const
 //-----------------------------------------------------------------------------
 // Returns true if the buffer is dynamic
 //-----------------------------------------------------------------------------
-bool CVertexBufferDx8::IsDynamic() const
+bool CVertexBufferDx8::IsDynamic_Impl() const
 {
 	return m_bIsDynamic;
 }
@@ -1730,7 +831,7 @@ IDirect3DVertexBuffer9* CVertexBufferDx8::GetDx9Buffer()
 //-----------------------------------------------------------------------------
 // Casts a dynamic buffer to be a particular vertex type
 //-----------------------------------------------------------------------------
-void CVertexBufferDx8::BeginCastBuffer( VertexFormat_t format )
+void CVertexBufferDx8::BeginCastBuffer_Impl( VertexFormat_t format )
 {
 	contract_assert( format != MATERIAL_INDEX_FORMAT_UNKNOWN );
 	contract_assert( m_bIsDynamic && ( m_VertexFormat == 0 || m_VertexFormat == format ) );
@@ -1754,7 +855,7 @@ void CVertexBufferDx8::BeginCastBuffer( VertexFormat_t format )
 	}
 }
 
-void CVertexBufferDx8::EndCastBuffer( )
+void CVertexBufferDx8::EndCastBuffer_Impl( )
 {
 	contract_assert( m_bIsDynamic && m_VertexFormat != 0 );
 	if ( !m_bIsDynamic )
@@ -1767,7 +868,7 @@ void CVertexBufferDx8::EndCastBuffer( )
 //-----------------------------------------------------------------------------
 // Returns the number of vertices we can still write into the buffer
 //-----------------------------------------------------------------------------
-int CVertexBufferDx8::GetRoomRemaining() const
+int CVertexBufferDx8::GetRoomRemaining_Impl() const
 { 
 	return ( m_nBufferSize - m_nFirstUnwrittenOffset ) / VertexSize();
 }
@@ -1776,7 +877,7 @@ int CVertexBufferDx8::GetRoomRemaining() const
 //-----------------------------------------------------------------------------
 // Locks/unlocks the vertex buffer mesh
 //-----------------------------------------------------------------------------
-bool CVertexBufferDx8::Lock( int nMaxVertexCount, bool bAppend, VertexDesc_t &desc )
+bool CVertexBufferDx8::Lock_Impl( int nMaxVertexCount, bool bAppend, VertexDesc_t &desc )
 {
 	contract_assert( !m_bIsLocked && ( nMaxVertexCount != 0 ) && ( nMaxVertexCount <= m_nVertexCount ) );
 	contract_assert( m_VertexFormat != VERTEX_FORMAT_UNKNOWN );
@@ -1890,7 +991,7 @@ vertexBufferLockFailed:
 }
 
 
-void CVertexBufferDx8::Unlock( int nWrittenVertexCount, VertexDesc_t &desc )
+void CVertexBufferDx8::Unlock_Impl( int nWrittenVertexCount, VertexDesc_t &desc )
 {
 	contract_assert( nWrittenVertexCount <= m_nVertexCount );
 
@@ -1985,7 +1086,7 @@ inline D3DXVECTOR3 &TangentT( MeshDesc_t const &desc, int vert )
 // constructor, destructor
 //-----------------------------------------------------------------------------
 
-CBaseMeshDX8::CBaseMeshDX8( MeshKind kind ) : CMeshBase( kind ), m_VertexFormat(0)
+CBaseMeshDX8::CBaseMeshDX8( std::uint16_t vertexBufferKind, std::uint16_t indexBufferKind ) : CMeshBase( vertexBufferKind, indexBufferKind ), m_VertexFormat(0)
 {
 	m_bMeshLocked = false;
 }
@@ -2012,12 +1113,12 @@ void CBaseMeshDX8::SetMaterial( IMaterial *pMaterial )
 //-----------------------------------------------------------------------------
 // Sets, gets the vertex format
 //-----------------------------------------------------------------------------
-void CBaseMeshDX8::SetVertexFormat_Base( VertexFormat_t format, bool bHasVertexOverride, bool bHasIndexOverride )
+void CBaseMeshDX8::SetVertexFormat_Impl( VertexFormat_t format, bool bHasVertexOverride, bool bHasIndexOverride )
 {
 	m_VertexFormat = format;
 }
 
-VertexFormat_t CBaseMeshDX8::GetVertexFormat() const
+VertexFormat_t CBaseMeshDX8::GetVertexFormat_Impl() const
 {
 	return m_VertexFormat;
 }
@@ -2044,7 +1145,7 @@ bool CBaseMeshDX8::HasEnoughRoom( int nVertexCount, int nIndexCount ) const
 //-----------------------------------------------------------------------------
 // Estimate the memory used
 //-----------------------------------------------------------------------------
-unsigned int CBaseMeshDX8::ComputeMemoryUsed()
+unsigned int CBaseMeshDX8::ComputeMemoryUsed_Impl()
 {
 	unsigned size = 0;
 
@@ -2065,19 +1166,19 @@ unsigned int CBaseMeshDX8::ComputeMemoryUsed()
 //-----------------------------------------------------------------------------
 // Locks mesh for modifying
 //-----------------------------------------------------------------------------
-void CBaseMeshDX8::ModifyBeginEx( bool bReadOnly, int nFirstVertex, int nVertexCount, int nFirstIndex, int nIndexCount, MeshDesc_t& desc )
+void CBaseMeshDX8::ModifyBeginEx_Impl( bool bReadOnly, int nFirstVertex, int nVertexCount, int nFirstIndex, int nIndexCount, MeshDesc_t& desc )
 {
 	// for the time being, disallow for most cases
 	contract_assert( 0 );
 }
 
-void CBaseMeshDX8::ModifyBegin( int nFirstVertex, int nVertexCount, int nFirstIndex, int nIndexCount, MeshDesc_t& desc )
+void CBaseMeshDX8::MeshModifyBegin_Impl( int nFirstVertex, int nVertexCount, int nFirstIndex, int nIndexCount, MeshDesc_t& desc )
 {
 	// for the time being, disallow for most cases
 	contract_assert( 0 );
 }
 
-void CBaseMeshDX8::ModifyEnd( MeshDesc_t& desc )
+void CBaseMeshDX8::MeshModifyEnd_Impl( MeshDesc_t& desc )
 {
 	// for the time being, disallow for most cases
 	contract_assert( 0 );
@@ -2087,7 +1188,7 @@ void CBaseMeshDX8::ModifyEnd( MeshDesc_t& desc )
 //-----------------------------------------------------------------------------
 // Begins a pass
 //-----------------------------------------------------------------------------
-void CBaseMeshDX8::BeginPass( )
+void CBaseMeshDX8::BeginPass_Impl( )
 {
 }
 
@@ -2111,17 +1212,17 @@ inline void CBaseMeshDX8::DrawMesh( const Vector4D *pVecDiffuseModulation )
 		instance.m_DiffuseModulation = *pVecDiffuseModulation;
 
 		Vector4D matModulation;
-		IMaterialInternal *pMaterial = ShaderAPI()->GetBoundMaterial();
-		pMaterial->GetColorModulation( &matModulation[0], &matModulation[1], &matModulation[2] );
-		matModulation[3] = pMaterial->GetAlphaModulation();
+		IMaterial *pMaterial = ShaderAPI()->GetBoundMaterial();
+		pMaterial->GetColorModulationImmediate( &matModulation[0], &matModulation[1], &matModulation[2] );
+		matModulation[3] = pMaterial->GetAlphaModulationImmediate();
 
 		instance.m_DiffuseModulation *= matModulation;
 	}
 	else
 	{
-		IMaterialInternal *pMaterial = ShaderAPI()->GetBoundMaterial();
-		pMaterial->GetColorModulation( &instance.m_DiffuseModulation[0], &instance.m_DiffuseModulation[1], &instance.m_DiffuseModulation[2] );
-		instance.m_DiffuseModulation[3] = pMaterial->GetAlphaModulation();
+		IMaterial *pMaterial = ShaderAPI()->GetBoundMaterial();
+		pMaterial->GetColorModulationImmediate( &instance.m_DiffuseModulation[0], &instance.m_DiffuseModulation[1], &instance.m_DiffuseModulation[2] );
+		instance.m_DiffuseModulation[3] = pMaterial->GetAlphaModulationImmediate();
 	}
 
 
@@ -2142,7 +1243,7 @@ inline void CBaseMeshDX8::DrawMesh( const Vector4D *pVecDiffuseModulation )
 //-----------------------------------------------------------------------------
 // Spews the mesh data
 //-----------------------------------------------------------------------------
-void CBaseMeshDX8::Spew( int nVertexCount, int nIndexCount, const MeshDesc_t &spewDesc )
+void CBaseMeshDX8::MeshSpew_Impl( int nVertexCount, int nIndexCount, const MeshDesc_t &spewDesc )
 {
 	// This has regressed.
 	int i;
@@ -2254,18 +1355,18 @@ void CBaseMeshDX8::Spew( int nVertexCount, int nIndexCount, const MeshDesc_t &sp
 	sprintf(temp,"\n");
 }
 
-void CBaseMeshDX8::ValidateData( int nVertexCount, int nIndexCount, const MeshDesc_t &spewDesc )
+void CBaseMeshDX8::MeshValidateData_Impl( int nVertexCount, int nIndexCount, const MeshDesc_t &spewDesc )
 {
 }
 
-void CBaseMeshDX8::Draw( CPrimList *pLists, int nLists )
+void CBaseMeshDX8::Draw_Impl( CPrimList *pLists, int nLists )
 {
-	contract_assert( !"CBaseMeshDX8::Draw(CPrimList, int): should never get here." );
+	contract_assert( !"CBaseMeshDX8::Draw_Impl(CPrimList, int): should never get here." );
 }
 
 
 // Copy verts and/or indices to a mesh builder. This only works for temp meshes!
-void CBaseMeshDX8::CopyToMeshBuilder( 
+void CBaseMeshDX8::CopyToMeshBuilder_Impl( 
 	int iStartVert,		// Which vertices to copy.
 	int nVerts, 
 	int iStartIndex,	// Which indices to copy.
@@ -2324,7 +1425,12 @@ inline D3DPRIMITIVETYPE ComputeMode( MaterialPrimitiveType_t type )
 //-----------------------------------------------------------------------------
 // constructor
 //-----------------------------------------------------------------------------
-CMeshDX8::CMeshDX8( const char *pTextureGroupName, MeshKind kind ) : CBaseMeshDX8( kind ), m_NumVertices(0), m_NumIndices(0), m_pVertexBuffer(0),
+CMeshDX8::CMeshDX8( const char *pTextureGroupName )
+	: CMeshDX8( pTextureGroupName, VertexBufferKinds::kind_of< CMeshDX8 >, IndexBufferKinds::kind_of< CMeshDX8 > )
+{
+}
+
+CMeshDX8::CMeshDX8( const char *pTextureGroupName, std::uint16_t vertexBufferKind, std::uint16_t indexBufferKind ) : CBaseMeshDX8( vertexBufferKind, indexBufferKind ), m_NumVertices(0), m_NumIndices(0), m_pVertexBuffer(0),
 	m_pColorMesh( 0 ), m_nColorMeshVertOffsetInBytes( 0 ),
 	m_fmtStreamSpec( 0 ), m_pVbTexCoord1( 0 ),
 	m_pIndexBuffer(0), m_Type(MATERIAL_TRIANGLES), m_IsVBLocked(false),
@@ -2363,7 +1469,7 @@ CMeshDX8::~CMeshDX8()
 	}
 }
 
-void CMeshDX8::SetFlexMesh( IMesh *pMesh, int nVertexOffsetInBytes )
+void CMeshDX8::SetFlexMesh_Impl( IMesh *pMesh, int nVertexOffsetInBytes )
 {
 	if ( !ShaderUtil()->OnSetFlexMesh( this, pMesh, nVertexOffsetInBytes ) )
 		return;
@@ -2388,17 +1494,17 @@ void CMeshDX8::SetFlexMesh( IMesh *pMesh, int nVertexOffsetInBytes )
 	}
 }
 
-void CMeshDX8::DisableFlexMesh( )
+void CMeshDX8::DisableFlexMesh_Impl( )
 {
-	CMeshDX8::SetFlexMesh( nullptr, 0 );
+	CMeshDX8::SetFlexMesh_Impl( nullptr, 0 );
 }
 
-bool CMeshDX8::HasFlexMesh( ) const
+bool CMeshDX8::HasFlexMesh_Impl( ) const
 {
 	return m_bHasFlexVerts;
 }
 
-void CMeshDX8::SetColorMesh( IMesh *pColorMesh, int nVertexOffsetInBytes )
+void CMeshDX8::SetColorMesh_Impl( IMesh *pColorMesh, int nVertexOffsetInBytes )
 {
 	if ( !ShaderUtil()->OnSetColorMesh( this, pColorMesh, nVertexOffsetInBytes ) )
 		return;
@@ -2440,18 +1546,18 @@ void CMeshDX8::HandleLateCreation( )
 }
 
 
-bool CMeshDX8::HasColorMesh( ) const
+bool CMeshDX8::HasColorMesh_Impl( ) const
 {
 	return (m_pColorMesh != nullptr);
 }
 
-void CMeshDX8::GetColorMesh( const IVertexBuffer** pMesh, int *pMeshVertexOffsetInBytes ) const
+void CMeshDX8::GetColorMesh_Impl( const IVertexBuffer** pMesh, int *pMeshVertexOffsetInBytes ) const
 {
 	*pMesh = m_pColorMesh;
 	*pMeshVertexOffsetInBytes = m_nColorMeshVertOffsetInBytes;
 }
 
-VertexStreamSpec_t *CMeshDX8::GetVertexStreamSpec() const
+VertexStreamSpec_t *CMeshDX8::GetVertexStreamSpec_Impl() const
 {
 	return m_pVertexStreamSpec.get();
 }
@@ -2481,7 +1587,7 @@ void CMeshDX8::SetVertexStreamSpec( VertexStreamSpec_t *pStreamSpec )
 //-----------------------------------------------------------------------------
 // Locks/ unlocks the vertex buffer
 //-----------------------------------------------------------------------------
-bool CMeshDX8::Lock( int nVertexCount, bool bAppend, VertexDesc_t &desc )
+bool CMeshDX8::Lock_Impl( int nVertexCount, bool bAppend, VertexDesc_t &desc )
 {
 	contract_assert( !m_IsVBLocked );
 
@@ -2570,7 +1676,7 @@ bool CMeshDX8::Lock( int nVertexCount, bool bAppend, VertexDesc_t &desc )
 	return true;
 }
 
-void CMeshDX8::Unlock( int nVertexCount, VertexDesc_t& desc )
+void CMeshDX8::Unlock_Impl( int nVertexCount, VertexDesc_t& desc )
 {
 	// NOTE: This can happen if another application finishes
 	// initializing during the construction of a mesh
@@ -2588,7 +1694,7 @@ void CMeshDX8::Unlock( int nVertexCount, VertexDesc_t& desc )
 //-----------------------------------------------------------------------------
 // Locks/unlocks the index buffer
 //-----------------------------------------------------------------------------
-int CMeshDX8::Lock( bool bReadOnly, int nFirstIndex, int nIndexCount, IndexDesc_t &desc, MeshBuffersAllocationSettings_t *pSettings )
+int CMeshDX8::LockIndices( bool bReadOnly, int nFirstIndex, int nIndexCount, IndexDesc_t &desc, MeshBuffersAllocationSettings_t *pSettings )
 {
 	contract_assert( !m_IsIBLocked );
 
@@ -2643,7 +1749,7 @@ int CMeshDX8::Lock( bool bReadOnly, int nFirstIndex, int nIndexCount, IndexDesc_
 }
 
 
-void CMeshDX8::Unlock( int nIndexCount, IndexDesc_t &desc )
+void CMeshDX8::IndexUnlock_Impl( int nIndexCount, IndexDesc_t &desc )
 {
 	// NOTE: This can happen if another application finishes
 	// initializing during the construction of a mesh
@@ -2666,16 +1772,16 @@ void CMeshDX8::Unlock( int nIndexCount, IndexDesc_t &desc )
 //-----------------------------------------------------------------------------
 // Locks/unlocks the entire mesh
 //-----------------------------------------------------------------------------
-void CMeshDX8::LockMesh( int nVertexCount, int nIndexCount, MeshDesc_t& desc, MeshBuffersAllocationSettings_t *pSettings )
+void CMeshDX8::LockMesh_Impl( int nVertexCount, int nIndexCount, MeshDesc_t& desc, MeshBuffersAllocationSettings_t *pSettings )
 {
 	ShaderUtil()->SyncMatrices();
 
 	g_ShaderMutex.lock();
 	CVProfScope _( "CMeshDX8::LockMesh", 1, VPROF_BUDGETGROUP_OTHER_UNACCOUNTED, false, 0 );		
-	Lock( nVertexCount, false, *static_cast<VertexDesc_t*>( &desc ) );
+	Lock_Impl( nVertexCount, false, *static_cast<VertexDesc_t*>( &desc ) );
 	if ( m_Type != MATERIAL_POINTS )
 	{
-		Lock( false, -1, nIndexCount, *static_cast<IndexDesc_t*>( &desc ), pSettings );
+		LockIndices( false, -1, nIndexCount, *static_cast<IndexDesc_t*>( &desc ), pSettings );
 	}
 	else
 	{
@@ -2687,16 +1793,16 @@ void CMeshDX8::LockMesh( int nVertexCount, int nIndexCount, MeshDesc_t& desc, Me
 }
 
 
-void CMeshDX8::UnlockMesh( int nVertexCount, int nIndexCount, MeshDesc_t& desc )
+void CMeshDX8::UnlockMesh_Impl( int nVertexCount, int nIndexCount, MeshDesc_t& desc )
 {
 	CVProfScope _( "CMeshDX8::UnlockMesh", 1, VPROF_BUDGETGROUP_OTHER_UNACCOUNTED, false, 0 );
 
 	contract_assert( CBaseMeshDX8::m_bMeshLocked );
 
-	Unlock( nVertexCount, *static_cast<VertexDesc_t*>( &desc ) );
+	Unlock_Impl( nVertexCount, *static_cast<VertexDesc_t*>( &desc ) );
 	if ( m_Type != MATERIAL_POINTS )
 	{
-		Unlock( nIndexCount, *static_cast<IndexDesc_t*>( &desc ) );
+		IndexUnlock_Impl( nIndexCount, *static_cast<IndexDesc_t*>( &desc ) );
 	}
 																	    
 	// The actual # we wrote
@@ -2711,7 +1817,7 @@ void CMeshDX8::UnlockMesh( int nVertexCount, int nIndexCount, MeshDesc_t& desc )
 //-----------------------------------------------------------------------------
 // Locks mesh for modifying
 //-----------------------------------------------------------------------------
-void CMeshDX8::ModifyBeginEx( bool bReadOnly, int nFirstVertex, int nVertexCount, int nFirstIndex, int nIndexCount, MeshDesc_t& desc )
+void CMeshDX8::ModifyBeginEx_Impl( bool bReadOnly, int nFirstVertex, int nVertexCount, int nFirstIndex, int nIndexCount, MeshDesc_t& desc )
 {
 	CVProfScope _( "CMeshDX8::ModifyBegin", 1, VPROF_BUDGETGROUP_OTHER_UNACCOUNTED, false, 0 );
 
@@ -2738,26 +1844,26 @@ void CMeshDX8::ModifyBeginEx( bool bReadOnly, int nFirstVertex, int nVertexCount
 
 	desc.m_nFirstVertex = nFirstVertex;
 
-	Lock( bReadOnly, nFirstIndex, nIndexCount, *static_cast<IndexDesc_t*>( &desc ) );
+	LockIndices( bReadOnly, nFirstIndex, nIndexCount, *static_cast<IndexDesc_t*>( &desc ) );
 }
 
-void CMeshDX8::ModifyBegin( int nFirstVertex, int nVertexCount, int nFirstIndex, int nIndexCount, MeshDesc_t& desc )
+void CMeshDX8::MeshModifyBegin_Impl( int nFirstVertex, int nVertexCount, int nFirstIndex, int nIndexCount, MeshDesc_t& desc )
 {
 	ModifyBeginEx( false, nFirstVertex, nVertexCount, nFirstIndex, nIndexCount, desc );
 }
 
-void CMeshDX8::ModifyEnd( MeshDesc_t& desc )
+void CMeshDX8::MeshModifyEnd_Impl( MeshDesc_t& desc )
 {
 	CVProfScope _( "CMeshDX8::ModifyEnd", 1, VPROF_BUDGETGROUP_OTHER_UNACCOUNTED, false, 0 );
-	Unlock( 0, *static_cast<IndexDesc_t*>( &desc ) );
-	Unlock( 0, *static_cast<VertexDesc_t*>( &desc ) );
+	IndexUnlock_Impl( 0, *static_cast<IndexDesc_t*>( &desc ) );
+	Unlock_Impl( 0, *static_cast<VertexDesc_t*>( &desc ) );
 }
 
 
 //-----------------------------------------------------------------------------
 // returns the # of vertices (static meshes only)
 //-----------------------------------------------------------------------------
-int CMeshDX8::VertexCount() const
+int CMeshDX8::VertexCount_Impl() const
 {
 	return m_pVertexBuffer ? m_pVertexBuffer->VertexCount() : 0;
 }
@@ -2766,7 +1872,7 @@ int CMeshDX8::VertexCount() const
 //-----------------------------------------------------------------------------
 // returns the # of indices 
 //-----------------------------------------------------------------------------
-int CMeshDX8::IndexCount( ) const
+int CMeshDX8::IndexCount_Impl( ) const
 {
 	return m_pIndexBuffer ? m_pIndexBuffer->IndexCount() : 0;
 }
@@ -2789,7 +1895,7 @@ void CMeshDX8::UseVertexBuffer( CVertexBuffer* pBuffer )
 //-----------------------------------------------------------------------------
 // Sets the primitive type
 //-----------------------------------------------------------------------------
-void CMeshDX8::SetPrimitiveType( MaterialPrimitiveType_t type )
+void CMeshDX8::SetPrimitiveType_Impl( MaterialPrimitiveType_t type )
 {
 	contract_assert( type != MATERIAL_INSTANCED_QUADS );
 	if ( !ShaderUtil()->OnSetPrimitiveType( this, type ) )
@@ -2806,7 +1912,7 @@ MaterialPrimitiveType_t CMeshDX8::GetPrimitiveType( ) const
 	return m_Type;
 }
 
-bool CMeshDX8::IsUsingVertexID() const
+bool CMeshDX8::IsUsingVertexID_Impl() const
 {
 	return ( g_pHardwareConfigDx8->ActualHasFastVertexTextures() &&
 			 ShaderAPI()->GetBoundMaterial()->IsUsingVertexID() &&
@@ -2928,7 +2034,7 @@ static bool IsValidVertexFormat_Internal( VertexFormat_t meshFormat, IMaterial* 
 	if ( materialFormat == VERTEX_FORMAT_INVALID )
 	{
 		contract_assert( pMaterial );
-		materialFormat = static_cast<IMaterialInternal*>( pMaterial )->GetVertexUsage() & ~( VERTEX_COLOR_STREAM_1 | VERTEX_FORMAT_USE_EXACT_FORMAT );
+		materialFormat = static_cast<IMaterial*>( pMaterial )->GetVertexUsage() & ~( VERTEX_COLOR_STREAM_1 | VERTEX_FORMAT_USE_EXACT_FORMAT );
 
 		// Blat out unused fields
 		materialFormat &= ~g_MeshMgr.UnusedVertexFields();
@@ -3019,7 +2125,7 @@ static inline bool IsValidVertexFormat( VertexFormat_t meshFormat, IMaterial* pM
 //-----------------------------------------------------------------------------
 void CMeshDX8::SetVertexIDStreamState( int nIDOffsetBytes )
 {
-	// FIXME: this method duplicates the code in CMeshMgr::SetVertexIDStreamState
+	// FIXME: this method duplicates the code in IMeshMgr::SetVertexIDStreamState
 
 
 	bool bUsingVertexID = IsUsingVertexID();
@@ -3063,7 +2169,7 @@ void CMeshDX8::SetVertexIDStreamState( int nIDOffsetBytes )
 
 void CMeshDX8::SetTessellationStreamState( int nVertOffsetInBytes, int iSubdivLevel )
 {
-	// NOTE: do we need this method in CMeshMgr::SetTessellationStreamState
+	// NOTE: do we need this method in IMeshMgr::SetTessellationStreamState
 
 
 	bool bUsingPreTessPatches = ( GetTessellationType() > 0 );
@@ -3147,7 +2253,7 @@ void CMeshDX8::SetCustomStreamsState()
 	}
 }
 
-void *CMeshDX8::AccessRawHardwareDataStream( uint8 nRawStreamIndex, uint32 numBytes, uint32 uiFlags, void *pvContext )
+void *CMeshDX8::AccessRawHardwareDataStream_Impl( uint8 nRawStreamIndex, uint32 numBytes, uint32 uiFlags, void *pvContext )
 {
 	return nullptr;
 }
@@ -3219,7 +2325,7 @@ void CMeshDX8::SetVertexStreamState( int nVertOffsetInBytes, bool bIsRenderingIn
 		}
 				
 		// Set a 4kb all-zero static VB into the flex/wrinkle stream with a stride of 0 bytes, so the vertex shader always reads valid floating point values (otherwise it can get NaN's/Inf's, and under OpenGL this is bad on NVidia)
-		D3DSetStreamSource( VertexStreamSpec_t::STREAM_FLEXDELTA, g_MeshMgr.GetZeroVertexBuffer(), 0, IsOpenGL() ? 4 : 0 );
+		D3DSetStreamSource( VertexStreamSpec_t::STREAM_FLEXDELTA, g_MeshMgr.GetZeroVertexBuffer(), 0, 0 );
 		//D3DSetStreamSource( VertexStreamSpec_t::STREAM_FLEXDELTA, m_pVertexBuffer->GetInterface(), nVertOffsetInBytes, m_pVertexBuffer->VertexSize() );
 		
 		// cFlexScale.x masks flex in vertex shader
@@ -3320,11 +2426,11 @@ bool CMeshDX8::SetRenderState( int nVertexOffsetInBytes, int nFirstVertexIdx, in
 //-----------------------------------------------------------------------------
 // Draws the static mesh
 //-----------------------------------------------------------------------------
-void CMeshDX8::DrawModulated( const Vector4D &diffuseModulation, int nFirstIndex, int nIndexCount )
+void CMeshDX8::DrawModulated_Impl( const Vector4D &diffuseModulation, int nFirstIndex, int nIndexCount )
 {
 	if ( !ShaderUtil()->OnDrawMeshModulated( this, diffuseModulation, nFirstIndex, nIndexCount ) )
 	{
-		IMesh::MarkAsDrawn();
+		MarkAsDrawn();
 		return;
 	}
 
@@ -3342,11 +2448,11 @@ void CMeshDX8::DrawModulated( const Vector4D &diffuseModulation, int nFirstIndex
 	DrawInternal( &diffuseModulation, &primList, 1 );
 }
 
-void CMeshDX8::Draw( int nFirstIndex, int nIndexCount )
+void CMeshDX8::Draw_Impl( int nFirstIndex, int nIndexCount )
 {
 	if ( !ShaderUtil()->OnDrawMesh( this, nFirstIndex, nIndexCount ) )
 	{
-		IMesh::MarkAsDrawn();
+		MarkAsDrawn();
 		return;
 	}
 
@@ -3364,11 +2470,11 @@ void CMeshDX8::Draw( int nFirstIndex, int nIndexCount )
 	DrawInternal( nullptr, &primList, 1 );
 }
 
-void CMeshDX8::Draw( CPrimList *pLists, int nLists )
+void CMeshDX8::Draw_Impl( CPrimList *pLists, int nLists )
 {
 	if ( !ShaderUtil()->OnDrawMesh( this, pLists, nLists ) )
 	{
-		IMesh::MarkAsDrawn();
+		MarkAsDrawn();
 		return;
 	}
 
@@ -3481,7 +2587,7 @@ void CMeshDX8::CheckIndices( CPrimList *pPrim, int numPrimitives )
 }
 #endif // CHECK_INDICES
 
-void CMeshDX8::DrawPrims( const unsigned char *pInstanceCommandBuffer )
+void CMeshDX8::DrawPrims_Impl( const unsigned char *pInstanceCommandBuffer )
 {
 	// Set up the "per-instance" render state for non-instanced draw calls
 	ShaderAPI()->ExecuteInstanceCommandBuffer( pInstanceCommandBuffer, 0, false );
@@ -3506,7 +2612,7 @@ void CMeshDX8::DrawPrims( const unsigned char *pInstanceCommandBuffer )
 	}
 }
 
-void CMeshDX8::RenderPass( const unsigned char *pInstanceCommandBuffer )
+void CMeshDX8::RenderPass_Impl( const unsigned char *pInstanceCommandBuffer )
 {
 	CVProfScope _( "CMeshDX8::RenderPass", 1, VPROF_BUDGETGROUP_OTHER_UNACCOUNTED, false, 0 );
 
@@ -3602,7 +2708,7 @@ void CMeshDX8::RenderPass( const unsigned char *pInstanceCommandBuffer )
 //-----------------------------------------------------------------------------
 // constructor, destructor
 //-----------------------------------------------------------------------------
-CDynamicMeshDX8::CDynamicMeshDX8() : CMeshDX8( "CDynamicMeshDX8", MeshKind::DynamicMesh )
+CDynamicMeshDX8::CDynamicMeshDX8() : CMeshDX8( "CDynamicMeshDX8", VertexBufferKinds::kind_of< CDynamicMeshDX8 >, IndexBufferKinds::kind_of< CDynamicMeshDX8 > )
 {
 	m_nBufferId = 0;
 	ResetVertexAndIndexCounts();
@@ -3650,7 +2756,7 @@ void CDynamicMeshDX8::Reset()
 //-----------------------------------------------------------------------------
 // Sets the vertex format associated with the dynamic mesh
 //-----------------------------------------------------------------------------
-void CDynamicMeshDX8::SetVertexFormat( VertexFormat_t format, bool bHasVertexOverride, bool bHasIndexOverride )
+void CDynamicMeshDX8::SetVertexFormat_Impl( VertexFormat_t format, bool bHasVertexOverride, bool bHasIndexOverride )
 {
 	if ( g_pShaderDeviceDx8->IsDeactivated())
 		return;
@@ -3724,7 +2830,7 @@ bool CDynamicMeshDX8::HasEnoughRoom( int nVertexCount, int nIndexCount ) const
 //-----------------------------------------------------------------------------
 // returns the number of indices in the mesh
 //-----------------------------------------------------------------------------
-int CDynamicMeshDX8::IndexCount( ) const
+int CDynamicMeshDX8::IndexCount_Impl( ) const
 {
 	return m_TotalIndices;
 }
@@ -3746,7 +2852,7 @@ void CDynamicMeshDX8::PreLock()
 //-----------------------------------------------------------------------------
 // Locks/unlocks the entire mesh
 //-----------------------------------------------------------------------------
-void CDynamicMeshDX8::LockMesh( int nVertexCount, int nIndexCount, MeshDesc_t& desc, MeshBuffersAllocationSettings_t *pSettings )
+void CDynamicMeshDX8::LockMesh_Impl( int nVertexCount, int nIndexCount, MeshDesc_t& desc, MeshBuffersAllocationSettings_t *pSettings )
 {
 	ShaderUtil()->SyncMatrices();
 
@@ -3765,7 +2871,7 @@ void CDynamicMeshDX8::LockMesh( int nVertexCount, int nIndexCount, MeshDesc_t& d
 		nIndexCount = 0;
 	}
 
-	Lock( nVertexCount, false, *static_cast<VertexDesc_t*>( &desc ) );
+	Lock_Impl( nVertexCount, false, *static_cast<VertexDesc_t*>( &desc ) );
 	if (m_nFirstVertex < 0)
 	{
 		m_nFirstVertex = desc.m_nFirstVertex;
@@ -3780,7 +2886,7 @@ void CDynamicMeshDX8::LockMesh( int nVertexCount, int nIndexCount, MeshDesc_t& d
 	// Don't add indices for points; DrawIndexedPrimitive not supported for them.
 	if ( m_Type != MATERIAL_POINTS && m_Type != MATERIAL_INSTANCED_QUADS )
 	{
-		int nFirstIndex = Lock( false, -1, nIndexCount, *static_cast<IndexDesc_t*>( &desc ), pSettings );
+		int nFirstIndex = LockIndices( false, -1, nIndexCount, *static_cast<IndexDesc_t*>( &desc ), pSettings );
 		if (m_FirstIndex < 0)
 		{
 			m_FirstIndex = nFirstIndex;
@@ -3800,7 +2906,7 @@ void CDynamicMeshDX8::LockMesh( int nVertexCount, int nIndexCount, MeshDesc_t& d
 //-----------------------------------------------------------------------------
 // Unlocks the mesh
 //-----------------------------------------------------------------------------
-void CDynamicMeshDX8::UnlockMesh( int nVertexCount, int nIndexCount, MeshDesc_t& desc )
+void CDynamicMeshDX8::UnlockMesh_Impl( int nVertexCount, int nIndexCount, MeshDesc_t& desc )
 {
 	m_TotalVertices += nVertexCount;
 	m_TotalIndices += nIndexCount;
@@ -3810,7 +2916,7 @@ void CDynamicMeshDX8::UnlockMesh( int nVertexCount, int nIndexCount, MeshDesc_t&
 //		Spew( nVertexCount, nIndexCount, desc );
 //	}
 
-	CMeshDX8::UnlockMesh( nVertexCount, nIndexCount, desc );
+	CMeshDX8::UnlockMesh_Impl( nVertexCount, nIndexCount, desc );
 
 	// This is handled in the CMeshDX8::UnlockMesh above.
 	//CBaseMeshDX8::m_bMeshLocked = false;
@@ -3918,12 +3024,12 @@ void CDynamicMeshDX8::DrawInternal( const Vector4D *pVecDiffuseModulation, int n
 	}
 }
 
-void CDynamicMeshDX8::DrawModulated( const Vector4D &vecDiffuseModulation, int nFirstIndex, int nIndexCount )
+void CDynamicMeshDX8::DrawModulated_Impl( const Vector4D &vecDiffuseModulation, int nFirstIndex, int nIndexCount )
 {
 	DrawInternal( &vecDiffuseModulation, nFirstIndex, nIndexCount );
 }
 
-void CDynamicMeshDX8::Draw( int nFirstIndex, int nIndexCount )
+void CDynamicMeshDX8::Draw_Impl( int nFirstIndex, int nIndexCount )
 {
 	DrawInternal( nullptr, nFirstIndex, nIndexCount );
 }
@@ -3971,7 +3077,7 @@ unsigned int CTempMeshDX8::s_FirstIndex;
 //-----------------------------------------------------------------------------
 // constructor, destructor
 //-----------------------------------------------------------------------------
-CTempMeshDX8::CTempMeshDX8( bool isDynamic ) : CBaseMeshDX8( MeshKind::TempMesh ), m_VertexSize(0xFFFF), m_IsDynamic(isDynamic)
+CTempMeshDX8::CTempMeshDX8( bool isDynamic ) : CBaseMeshDX8( VertexBufferKinds::kind_of< CTempMeshDX8 >, IndexBufferKinds::kind_of< CTempMeshDX8 > ), m_VertexSize(0xFFFF), m_IsDynamic(isDynamic)
 {
 }
 
@@ -3982,7 +3088,7 @@ CTempMeshDX8::~CTempMeshDX8()
 //-----------------------------------------------------------------------------
 // Is the temp mesh dynamic?
 //-----------------------------------------------------------------------------
-bool CTempMeshDX8::IsDynamic() const
+bool CTempMeshDX8::IsDynamic_Impl() const
 {
 	return m_IsDynamic;
 }
@@ -3991,16 +3097,16 @@ bool CTempMeshDX8::IsDynamic() const
 //-----------------------------------------------------------------------------
 // Sets the vertex format
 //-----------------------------------------------------------------------------
-void CTempMeshDX8::SetVertexFormat( VertexFormat_t format, bool bHasVertexOverride, bool bHasIndexOverride )
+void CTempMeshDX8::SetVertexFormat_Impl( VertexFormat_t format, bool bHasVertexOverride, bool bHasIndexOverride )
 {
-	CBaseMeshDX8::SetVertexFormat_Base(format, bHasVertexOverride, bHasIndexOverride);
+	CBaseMeshDX8::SetVertexFormat_Impl(format, bHasVertexOverride, bHasIndexOverride);
 	m_VertexSize = g_MeshMgr.VertexFormatSize( format );
 }
 
 //-----------------------------------------------------------------------------
 // returns the # of vertices (static meshes only)
 //-----------------------------------------------------------------------------
-int CTempMeshDX8::VertexCount() const
+int CTempMeshDX8::VertexCount_Impl() const
 {
 	return m_VertexSize ? std::ssize( m_VertexData ) / m_VertexSize : 0;
 }
@@ -4008,12 +3114,12 @@ int CTempMeshDX8::VertexCount() const
 //-----------------------------------------------------------------------------
 // returns the # of indices 
 //-----------------------------------------------------------------------------
-int CTempMeshDX8::IndexCount( ) const
+int CTempMeshDX8::IndexCount_Impl( ) const
 {
 	return std::ssize( m_IndexData );
 }
 
-void CTempMeshDX8::ModifyBeginEx( bool bReadOnly, int nFirstVertex, int nVertexCount, int nFirstIndex, int nIndexCount, MeshDesc_t& desc )
+void CTempMeshDX8::ModifyBeginEx_Impl( bool bReadOnly, int nFirstVertex, int nVertexCount, int nFirstIndex, int nIndexCount, MeshDesc_t& desc )
 {
 
 	m_LockedVerts = nVertexCount;
@@ -4052,19 +3158,19 @@ void CTempMeshDX8::ModifyBeginEx( bool bReadOnly, int nFirstVertex, int nVertexC
 
 }
 
-void CTempMeshDX8::ModifyBegin( int nFirstVertex, int nVertexCount, int nFirstIndex, int nIndexCount, MeshDesc_t& desc )
+void CTempMeshDX8::MeshModifyBegin_Impl( int nFirstVertex, int nVertexCount, int nFirstIndex, int nIndexCount, MeshDesc_t& desc )
 {
 	ModifyBeginEx( false, nFirstVertex, nVertexCount, nFirstIndex, nIndexCount, desc );
 }
 
-void CTempMeshDX8::ModifyEnd( MeshDesc_t& desc )
+void CTempMeshDX8::MeshModifyEnd_Impl( MeshDesc_t& desc )
 {
 }
 
 //-----------------------------------------------------------------------------
 // Locks/unlocks the mesh
 //-----------------------------------------------------------------------------
-void CTempMeshDX8::LockMesh( int nVertexCount, int nIndexCount, MeshDesc_t& desc, MeshBuffersAllocationSettings_t *pSettings )
+void CTempMeshDX8::LockMesh_Impl( int nVertexCount, int nIndexCount, MeshDesc_t& desc, MeshBuffersAllocationSettings_t *pSettings )
 {
 	ShaderUtil()->SyncMatrices();
 
@@ -4109,7 +3215,7 @@ void CTempMeshDX8::LockMesh( int nVertexCount, int nIndexCount, MeshDesc_t& desc
 	CBaseMeshDX8::m_bMeshLocked = true;
 }
 
-void CTempMeshDX8::UnlockMesh( int nVertexCount, int nIndexCount, MeshDesc_t& desc )
+void CTempMeshDX8::UnlockMesh_Impl( int nVertexCount, int nIndexCount, MeshDesc_t& desc )
 {
 
 	// Remove unused vertices and indices
@@ -4133,7 +3239,7 @@ void CTempMeshDX8::UnlockMesh( int nVertexCount, int nIndexCount, MeshDesc_t& de
 //-----------------------------------------------------------------------------
 // Sets the primitive type
 //-----------------------------------------------------------------------------
-void CTempMeshDX8::SetPrimitiveType( MaterialPrimitiveType_t type )
+void CTempMeshDX8::SetPrimitiveType_Impl( MaterialPrimitiveType_t type )
 {
 	// FIXME: Support MATERIAL_INSTANCED_QUADS for CTempMeshDX8 (X360 only)
 	contract_assert( ( type != MATERIAL_INSTANCED_QUADS ) /* || false */ );
@@ -4193,18 +3299,18 @@ void CTempMeshDX8::DrawInternal( const Vector4D *pVecDiffuseModulation, int nFir
 	}
 }
 
-void CTempMeshDX8::Draw( int nFirstIndex, int nIndexCount )
+void CTempMeshDX8::Draw_Impl( int nFirstIndex, int nIndexCount )
 {
 	DrawInternal( nullptr, nFirstIndex, nIndexCount );
 }
 
-void CTempMeshDX8::DrawModulated( const Vector4D &vecDiffuseModulation, int nFirstIndex, int nIndexCount )
+void CTempMeshDX8::DrawModulated_Impl( const Vector4D &vecDiffuseModulation, int nFirstIndex, int nIndexCount )
 {
 	DrawInternal( &vecDiffuseModulation, nFirstIndex, nIndexCount );
 }
 
 
-void CTempMeshDX8::CopyToMeshBuilder( 
+void CTempMeshDX8::CopyToMeshBuilder_Impl( 
 	int iStartVert,		// Which vertices to copy.
 	int nVerts, 
 	int iStartIndex,	// Which indices to copy.
@@ -4500,7 +3606,7 @@ void CTempMeshDX8::TestSelection()
 //-----------------------------------------------------------------------------
 // Begins a render pass
 //-----------------------------------------------------------------------------
-void CTempMeshDX8::BeginPass( )
+void CTempMeshDX8::BeginPass_Impl( )
 {
 
 	CMeshBuilder* pMeshBuilder = &g_MeshMgr.m_ModifyBuilder;
@@ -4544,7 +3650,7 @@ void CTempMeshDX8::BeginPass( )
 //-----------------------------------------------------------------------------
 // Draws a single pass
 //-----------------------------------------------------------------------------
-void CTempMeshDX8::RenderPass( const unsigned char *pInstanceCommandBuffer )
+void CTempMeshDX8::RenderPass_Impl( const unsigned char *pInstanceCommandBuffer )
 {
 
 	// Done building the mesh
@@ -4564,7 +3670,7 @@ void CTempMeshDX8::RenderPass( const unsigned char *pInstanceCommandBuffer )
 //-----------------------------------------------------------------------------
 // Constructor, destructor
 //-----------------------------------------------------------------------------
-CMeshMgr::CMeshMgr() : 
+IMeshMgr::IMeshMgr() : 
 	m_pDynamicIndexBuffer(0), 
 	m_DynamicTempMesh(true), 
 	m_pVertexIDBuffer(0),
@@ -4588,7 +3694,7 @@ CMeshMgr::CMeshMgr() :
 	m_pZeroVertexBuffer = nullptr;
 }
 
-CMeshMgr::~CMeshMgr()
+IMeshMgr::~IMeshMgr()
 {
 }
 
@@ -4596,7 +3702,7 @@ CMeshMgr::~CMeshMgr()
 //-----------------------------------------------------------------------------
 // Initialize, shutdown
 //-----------------------------------------------------------------------------
-void CMeshMgr::Init()
+void IMeshMgr::Init()
 {
 
 	m_DynamicMesh.Init( 0 );
@@ -4624,7 +3730,7 @@ void CMeshMgr::Init()
 	g_VBAllocTracker->TrackMeshAllocations( nullptr );
 }
 
-void CMeshMgr::Shutdown()
+void IMeshMgr::Shutdown()
 {
 	CleanUp();
 }
@@ -4633,11 +3739,11 @@ void CMeshMgr::Shutdown()
 //-----------------------------------------------------------------------------
 // Task switch...
 //-----------------------------------------------------------------------------
-void CMeshMgr::ReleaseBuffers()
+void IMeshMgr::ReleaseBuffers()
 {
 	if ( mat_debugalttab.GetBool() )
 	{
-		Warning( "mat_debugalttab: CMeshMgr::ReleaseBuffers\n" );
+		Warning( "mat_debugalttab: IMeshMgr::ReleaseBuffers\n" );
 	}
 
 	CleanUp();
@@ -4645,11 +3751,11 @@ void CMeshMgr::ReleaseBuffers()
 	m_DynamicFlexMesh.Reset( );
 }
 
-void CMeshMgr::RestoreBuffers()
+void IMeshMgr::RestoreBuffers()
 {
 	if ( mat_debugalttab.GetBool() )
 	{
-		Warning( "mat_debugalttab: CMeshMgr::RestoreBuffers\n" );
+		Warning( "mat_debugalttab: IMeshMgr::RestoreBuffers\n" );
 	}
 	Init();
 }
@@ -4658,7 +3764,7 @@ void CMeshMgr::RestoreBuffers()
 //-----------------------------------------------------------------------------
 // Cleans up vertex and index buffers
 //-----------------------------------------------------------------------------
-void CMeshMgr::CleanUp()
+void IMeshMgr::CleanUp()
 {
 	if ( m_pDynamicIndexBuffer )
 	{
@@ -4683,7 +3789,7 @@ void CMeshMgr::CleanUp()
 //-----------------------------------------------------------------------------
 // Fills a vertexID buffer
 //-----------------------------------------------------------------------------
-void CMeshMgr::FillVertexIDBuffer( CVertexBuffer *pVertexIDBuffer, int nCount )
+void IMeshMgr::FillVertexIDBuffer( CVertexBuffer *pVertexIDBuffer, int nCount )
 {
 
 	// Fill the buffer with the values 0->(nCount-1)
@@ -4696,13 +3802,13 @@ void CMeshMgr::FillVertexIDBuffer( CVertexBuffer *pVertexIDBuffer, int nCount )
 	pVertexIDBuffer->Unlock( nCount );
 }
 
-void CMeshMgr::CreateZeroVertexBuffer()
+void IMeshMgr::CreateZeroVertexBuffer()
 {
 	if ( !m_pZeroVertexBuffer )
 	{
 		// In GL glVertexAttribPointer() doesn't support strides of 0, so we need to allocate a dummy vertex buffer large enough to handle 16-bit indices with a stride of 4 byte per vertex, plus a bit more for safety (in case basevertexindex is > 0).
 		// We could also try just disabling any vertex attribs that fetch from stream 2 and need 0's, but AMD reports this could hit a slow path in the driver. Argh.
-		uint nBufSize = IsOpenGL() ? ( 65536 * 2 * 4 ) : 4096;
+		uint nBufSize = 4096;
 		HRESULT hr = Dx9Device()->CreateVertexBuffer( nBufSize, D3DUSAGE_WRITEONLY, 0, D3DPOOL_DEFAULT, &m_pZeroVertexBuffer, nullptr );
 		if ( !FAILED( hr ) )
 		{
@@ -4717,7 +3823,7 @@ void CMeshMgr::CreateZeroVertexBuffer()
 	}
 }
 
-void CMeshMgr::DestroyZeroVertexBuffer()
+void IMeshMgr::DestroyZeroVertexBuffer()
 {
 	if ( m_pZeroVertexBuffer )
 	{
@@ -4729,7 +3835,7 @@ void CMeshMgr::DestroyZeroVertexBuffer()
 //-----------------------------------------------------------------------------
 // Creates, destroys the vertexID buffer
 //-----------------------------------------------------------------------------
-void CMeshMgr::CreateVertexIDBuffer()
+void IMeshMgr::CreateVertexIDBuffer()
 {
 
 	DestroyVertexIDBuffer();
@@ -4745,7 +3851,7 @@ void CMeshMgr::CreateVertexIDBuffer()
 	g_VBAllocTracker->TrackMeshAllocations( nullptr );
 }
 
-void CMeshMgr::DestroyVertexIDBuffer()
+void IMeshMgr::DestroyVertexIDBuffer()
 {
 	if ( m_pVertexIDBuffer )
 	{
@@ -4754,7 +3860,7 @@ void CMeshMgr::DestroyVertexIDBuffer()
 	}
 }
 
-CVertexBuffer *CMeshMgr::GetVertexIDBuffer( )
+CVertexBuffer *IMeshMgr::GetVertexIDBuffer( )
 {
 	return m_pVertexIDBuffer;
 }
@@ -4763,7 +3869,7 @@ CVertexBuffer *CMeshMgr::GetVertexIDBuffer( )
 // Helper to get the number of vertices to draw with respect to the subdivison
 // amount requested.
 //--------------------------------------------------------------------------------------
-int CMeshMgr::GetNumIndicesForSubdivisionLevel( int iSubdivLevel )
+int IMeshMgr::GetNumIndicesForSubdivisionLevel( int iSubdivLevel )
 {
     return ( ( ( iSubdivLevel + 1 ) * 2 + 2 ) * iSubdivLevel ) - 2;
 }
@@ -4771,7 +3877,7 @@ int CMeshMgr::GetNumIndicesForSubdivisionLevel( int iSubdivLevel )
 //--------------------------------------------------------------------------------------
 // Create an index buffer for a patch of a certain size
 //--------------------------------------------------------------------------------------
-void CMeshMgr::FillPreTessPatchIB( CIndexBuffer* pIndexBuffer, int iSubdivLevel, int nIndexCount )
+void IMeshMgr::FillPreTessPatchIB( CIndexBuffer* pIndexBuffer, int iSubdivLevel, int nIndexCount )
 {
 
 	// Fill the buffer with the values 0->(nCount-1)
@@ -4810,7 +3916,7 @@ void CMeshMgr::FillPreTessPatchIB( CIndexBuffer* pIndexBuffer, int iSubdivLevel,
 // Create an vertex buffer for a patch of a certain size.
 // This patch will contain precalculated UVs and bernstein polynomial coefficients.
 //--------------------------------------------------------------------------------------
-void CMeshMgr::FillPreTessPatchVB( CVertexBuffer* pVertexBuffer, int iSubdivLevel, int nVertexCount )
+void IMeshMgr::FillPreTessPatchVB( CVertexBuffer* pVertexBuffer, int iSubdivLevel, int nVertexCount )
 {
 
 	// Fill the buffer with the values 0->(nCount-1)
@@ -4859,7 +3965,7 @@ void CMeshMgr::FillPreTessPatchVB( CVertexBuffer* pVertexBuffer, int iSubdivLeve
 //-----------------------------------------------------------------------------
 // Fills a vertexID buffer
 //-----------------------------------------------------------------------------
-void CMeshMgr::FillEmptyColorBuffer( CVertexBuffer *pEmptyColorBuffer, int nCount )
+void IMeshMgr::FillEmptyColorBuffer( CVertexBuffer *pEmptyColorBuffer, int nCount )
 {
 	// Fill the buffer with the values 0->(nCount-1)
 	int nBaseVertexIndex = 0;
@@ -4871,7 +3977,7 @@ void CMeshMgr::FillEmptyColorBuffer( CVertexBuffer *pEmptyColorBuffer, int nCoun
 //-----------------------------------------------------------------------------
 // Creates, destroys a fake color mesh
 //-----------------------------------------------------------------------------
-void CMeshMgr::CreateEmptyColorBuffer()
+void IMeshMgr::CreateEmptyColorBuffer()
 {
 	DestroyEmptyColorBuffer();
 
@@ -4884,7 +3990,7 @@ void CMeshMgr::CreateEmptyColorBuffer()
 	g_VBAllocTracker->TrackMeshAllocations( nullptr );
 }
 
-void CMeshMgr::DestroyEmptyColorBuffer()
+void IMeshMgr::DestroyEmptyColorBuffer()
 {
 	if ( m_pEmptyColorBuffer )
 	{
@@ -4893,7 +3999,7 @@ void CMeshMgr::DestroyEmptyColorBuffer()
 	}
 }
 
-CVertexBuffer *CMeshMgr::GetEmptyColorBuffer( )
+CVertexBuffer *IMeshMgr::GetEmptyColorBuffer( )
 {
 	return m_pEmptyColorBuffer;
 }
@@ -4901,7 +4007,7 @@ CVertexBuffer *CMeshMgr::GetEmptyColorBuffer( )
 //-----------------------------------------------------------------------------
 // Create pre-tessellated patch index buffers
 //-----------------------------------------------------------------------------
-void CMeshMgr::CreatePreTessPatchIndexBuffers()
+void IMeshMgr::CreatePreTessPatchIndexBuffers()
 {
 	// Don't do instanced tessellation on console platforms (360 or ps3)
 
@@ -4923,7 +4029,7 @@ void CMeshMgr::CreatePreTessPatchIndexBuffers()
 //-----------------------------------------------------------------------------
 // Create pre-tessellated patch vertex buffers
 //-----------------------------------------------------------------------------
-void CMeshMgr::CreatePreTessPatchVertexBuffers()
+void IMeshMgr::CreatePreTessPatchVertexBuffers()
 {
 	// Don't do instanced tessellation on console platforms (360 or ps3)
 
@@ -4951,7 +4057,7 @@ void CMeshMgr::CreatePreTessPatchVertexBuffers()
 //-----------------------------------------------------------------------------
 // Destroy pre-tessellated patch index / vertex buffers
 //-----------------------------------------------------------------------------
-void CMeshMgr::DestroyPreTessPatchIndexBuffers()
+void IMeshMgr::DestroyPreTessPatchIndexBuffers()
 {
 	for ( int i = 0; i < MAX_TESS_DIVISIONS_PER_SIDE; ++i )
 	{
@@ -4962,7 +4068,7 @@ void CMeshMgr::DestroyPreTessPatchIndexBuffers()
 		}
 	}
 }
-void CMeshMgr::DestroyPreTessPatchVertexBuffers()
+void IMeshMgr::DestroyPreTessPatchVertexBuffers()
 {
 	for ( int i = 0; i < MAX_TESS_DIVISIONS_PER_SIDE; ++i )
 	{
@@ -4974,14 +4080,14 @@ void CMeshMgr::DestroyPreTessPatchVertexBuffers()
 	}
 }
 
-CIndexBuffer *CMeshMgr::GetPreTessPatchIndexBuffer( int iSubdivLevel )
+CIndexBuffer *IMeshMgr::GetPreTessPatchIndexBuffer( int iSubdivLevel )
 {
 	contract_assert( iSubdivLevel > -1 && iSubdivLevel < MAX_TESS_DIVISIONS_PER_SIDE );
 	contract_assert( m_pPreTessPatchIndexBuffer[ iSubdivLevel ] );
 	return m_pPreTessPatchIndexBuffer[ iSubdivLevel ];
 }
 
-CVertexBuffer *CMeshMgr::GetPreTessPatchVertexBuffer( int iSubdivLevel )
+CVertexBuffer *IMeshMgr::GetPreTessPatchVertexBuffer( int iSubdivLevel )
 {
 	contract_assert( iSubdivLevel > -1 && iSubdivLevel < MAX_TESS_DIVISIONS_PER_SIDE );
 	contract_assert( m_pPreTessPatchVertexBuffer[ iSubdivLevel ] );
@@ -4991,7 +4097,7 @@ CVertexBuffer *CMeshMgr::GetPreTessPatchVertexBuffer( int iSubdivLevel )
 //-----------------------------------------------------------------------------
 // Unused vertex fields
 //-----------------------------------------------------------------------------
-void CMeshMgr::MarkUnusedVertexFields( unsigned int nFlags, int nTexCoordCount, bool *pUnusedTexCoords )
+void IMeshMgr::MarkUnusedVertexFields( unsigned int nFlags, int nTexCoordCount, bool *pUnusedTexCoords )
 {
 	m_nUnusedVertexFields = nFlags;
 	m_nUnusedTextureCoords = 0;
@@ -5008,7 +4114,7 @@ void CMeshMgr::MarkUnusedVertexFields( unsigned int nFlags, int nTexCoordCount, 
 //-----------------------------------------------------------------------------
 // Draws instanced meshes
 //-----------------------------------------------------------------------------
-void CMeshMgr::DrawInstances( int nInstanceCount, const MeshInstanceData_t *pInstanceData )
+void IMeshMgr::DrawInstances( int nInstanceCount, const MeshInstanceData_t *pInstanceData )
 {
 	if ( nInstanceCount == 0 )
 		return;
@@ -5077,17 +4183,17 @@ void CMeshMgr::DrawInstances( int nInstanceCount, const MeshInstanceData_t *pIns
 //-----------------------------------------------------------------------------
 // Is the mesh dynamic?
 //-----------------------------------------------------------------------------
-bool CMeshMgr::IsDynamicMesh( IMesh* pMesh ) const
+bool IMeshMgr::IsDynamicMesh( IMesh* pMesh ) const
 {
 	return ( pMesh == &m_DynamicMesh ) || ( pMesh == &m_DynamicFlexMesh );
 }
 
-bool CMeshMgr::IsDynamicVertexBuffer( IVertexBuffer *pVertexBuffer ) const
+bool IMeshMgr::IsDynamicVertexBuffer( IVertexBuffer *pVertexBuffer ) const
 {
 	return ( pVertexBuffer == &m_DynamicVertexBuffer );
 }
 
-bool CMeshMgr::IsDynamicIndexBuffer( IIndexBuffer *pIndexBuffer ) const
+bool IMeshMgr::IsDynamicIndexBuffer( IIndexBuffer *pIndexBuffer ) const
 {
 	return ( pIndexBuffer == &m_DynamicIndexBuffer );
 }
@@ -5095,9 +4201,9 @@ bool CMeshMgr::IsDynamicIndexBuffer( IIndexBuffer *pIndexBuffer ) const
 //-----------------------------------------------------------------------------
 // Discards the dynamic vertex and index buffer
 //-----------------------------------------------------------------------------
-void CMeshMgr::DiscardVertexBuffers()
+void IMeshMgr::DiscardVertexBuffers()
 {
-	CVProfScope _( "CMeshMgr::DiscardVertexBuffers", 0, VPROF_BUDGETGROUP_SWAP_BUFFERS, false, BUDGETFLAG_OTHER );
+	CVProfScope _( "IMeshMgr::DiscardVertexBuffers", 0, VPROF_BUDGETGROUP_SWAP_BUFFERS, false, BUDGETFLAG_OTHER );
 	// This shouldn't be necessary, but it seems to be on GeForce 2
 	// It helps when running WC and the engine simultaneously.
 	ResetMeshRenderState();
@@ -5117,7 +4223,7 @@ void CMeshMgr::DiscardVertexBuffers()
 //-----------------------------------------------------------------------------
 // Releases all dynamic vertex buffers
 //-----------------------------------------------------------------------------
-void CMeshMgr::DestroyVertexBuffers()
+void IMeshMgr::DestroyVertexBuffers()
 {
 	g_bUsingVertexID = false;
 	g_nLastVertexIDOffset = -1;
@@ -5159,7 +4265,7 @@ void CMeshMgr::DestroyVertexBuffers()
 //-----------------------------------------------------------------------------
 // Creates, destroys static meshes
 //-----------------------------------------------------------------------------
-IMesh* CMeshMgr::CreateStaticMesh( VertexFormat_t format, const char *pTextureBudgetGroup, IMaterial * pMaterial, VertexStreamSpec_t *pStreamSpec )
+IMesh* IMeshMgr::CreateStaticMesh( VertexFormat_t format, const char *pTextureBudgetGroup, IMaterial * pMaterial, VertexStreamSpec_t *pStreamSpec )
 {
 	// FIXME: Use a fixed-size allocator
 	CMeshDX8* pNewMesh = new CMeshDX8( pTextureBudgetGroup );
@@ -5175,17 +4281,10 @@ IMesh* CMeshMgr::CreateStaticMesh( VertexFormat_t format, const char *pTextureBu
 // Meshes are destroyed as what they were created as
 static void DeleteMesh( IMesh *pMesh )
 {
-	switch ( pMesh->Kind() )
-	{
-	case MeshKind::StaticMesh:	delete static_cast<CMeshDX8 *>( pMesh ); return;
-	case MeshKind::DynamicMesh:	delete static_cast<CDynamicMeshDX8 *>( pMesh ); return;
-	case MeshKind::TempMesh:	delete static_cast<CTempMeshDX8 *>( pMesh ); return;
-	default: break;
-	}
-	std::unreachable();
+	VertexBufferKinds::visit( pMesh->IVertexBuffer::Kind(), [&]< class T >() { delete static_cast< T * >( static_cast< IVertexBuffer * >( pMesh ) ); } );
 }
 
-void CMeshMgr::DestroyStaticMesh( IMesh* pMesh )
+void IMeshMgr::DestroyStaticMesh( IMesh* pMesh )
 {
 	// Don't destroy the dynamic mesh!
 	contract_assert( !IsDynamicMesh( pMesh ) );
@@ -5198,7 +4297,7 @@ void CMeshMgr::DestroyStaticMesh( IMesh* pMesh )
 //-----------------------------------------------------------------------------
 // Gets at the *real* dynamic mesh
 //-----------------------------------------------------------------------------
-IMesh* CMeshMgr::GetActualDynamicMesh( VertexFormat_t format )
+IMesh* IMeshMgr::GetActualDynamicMesh( VertexFormat_t format )
 {
 	m_DynamicMesh.SetVertexFormat( format, false, false );
 	return &m_DynamicMesh;
@@ -5207,10 +4306,10 @@ IMesh* CMeshMgr::GetActualDynamicMesh( VertexFormat_t format )
 //-----------------------------------------------------------------------------
 // Copy a static mesh index buffer to a dynamic mesh index buffer
 //-----------------------------------------------------------------------------
-void CMeshMgr::CopyStaticMeshIndexBufferToTempMeshIndexBuffer( CTempMeshDX8 *pDstIndexMesh,
+void IMeshMgr::CopyStaticMeshIndexBufferToTempMeshIndexBuffer( CTempMeshDX8 *pDstIndexMesh,
 															   CMeshDX8 *pSrcIndexMesh )
 {
-	contract_assert( !pSrcIndexMesh->IsDynamic() );
+	contract_assert( !pSrcIndexMesh->IsDynamic_Impl() );
 	int nIndexCount = pSrcIndexMesh->IndexCount();
 	
 	CMeshBuilder dstMeshBuilder;
@@ -5229,7 +4328,7 @@ void CMeshMgr::CopyStaticMeshIndexBufferToTempMeshIndexBuffer( CTempMeshDX8 *pDs
 }
 
 
-IMesh *CMeshMgr::GetFlexMesh()
+IMesh *IMeshMgr::GetFlexMesh()
 {
 	if ( g_pMaterialSystemHardwareConfig->GetDXSupportLevel() >= 92 )
 	{
@@ -5247,12 +4346,11 @@ IMesh *CMeshMgr::GetFlexMesh()
 //-----------------------------------------------------------------------------
 // Gets at the dynamic mesh
 //-----------------------------------------------------------------------------
-IMesh* CMeshMgr::GetDynamicMesh( IMaterial* pMaterial, VertexFormat_t vertexFormat, int nHWSkinBoneCount,
+IMesh* IMeshMgr::GetDynamicMesh( IMaterial* pMaterial, VertexFormat_t vertexFormat, int nHWSkinBoneCount,
 	bool buffered, IMesh* pVertexOverride, IMesh* pIndexOverride )
 {
-	contract_assert( (pMaterial == nullptr) || ((IMaterialInternal *)pMaterial)->IsRealTimeVersion() );
 
-	IMaterialInternal* pMatInternal = static_cast<IMaterialInternal*>(pMaterial);
+	IMaterial* pMatInternal = static_cast<IMaterial*>(pMaterial);
 
 	bool needTempMesh = ShaderAPI()->IsInSelectionMode();
 
@@ -5340,7 +4438,7 @@ IMesh* CMeshMgr::GetDynamicMesh( IMaterial* pMaterial, VertexFormat_t vertexForm
 //-----------------------------------------------------------------------------
 // Used to construct vertex data
 //-----------------------------------------------------------------------------
-void CMeshMgr::ComputeVertexDescription( unsigned char* pBuffer, 
+void IMeshMgr::ComputeVertexDescription( unsigned char* pBuffer, 
 	VertexFormat_t vertexFormat, MeshDesc_t& desc ) const
 {
 	ComputeVertexDesc< false >( pBuffer, vertexFormat, (VertexDesc_t &)desc );
@@ -5350,7 +4448,7 @@ void CMeshMgr::ComputeVertexDescription( unsigned char* pBuffer,
 //-----------------------------------------------------------------------------
 // Computes the vertex format
 //-----------------------------------------------------------------------------
-VertexFormat_t CMeshMgr::ComputeVertexFormat( unsigned int flags, 
+VertexFormat_t IMeshMgr::ComputeVertexFormat( unsigned int flags, 
 			int nTexCoordArraySize, int* pTexCoordDimensions, int numBoneWeights,
 			int userDataSize ) const
 {
@@ -5399,7 +4497,7 @@ VertexFormat_t CMeshMgr::ComputeVertexFormat( unsigned int flags,
 //-----------------------------------------------------------------------------
 // Use fat vertices (for tools)
 //-----------------------------------------------------------------------------
-void CMeshMgr::UseFatVertices( bool bUseFat )
+void IMeshMgr::UseFatVertices( bool bUseFat )
 {
 	m_bUseFatVertices = bUseFat;
 }
@@ -5408,7 +4506,7 @@ void CMeshMgr::UseFatVertices( bool bUseFat )
 //-----------------------------------------------------------------------------
 // Returns the number of vertices we can render using the dynamic mesh
 //-----------------------------------------------------------------------------
-void CMeshMgr::GetMaxToRender( IMesh *pMesh, bool bMaxUntilFlush, int *pMaxVerts, int *pMaxIndices )
+void IMeshMgr::GetMaxToRender( IMesh *pMesh, bool bMaxUntilFlush, int *pMaxVerts, int *pMaxIndices )
 {
 	CBaseMeshDX8 *pBaseMesh = static_cast<CBaseMeshDX8*>( pMesh );
 	if ( !pBaseMesh )
@@ -5463,9 +4561,8 @@ void CMeshMgr::GetMaxToRender( IMesh *pMesh, bool bMaxUntilFlush, int *pMaxVerts
 	}
 }
 
-int CMeshMgr::GetMaxVerticesToRender( IMaterial *pMaterial )
+int IMeshMgr::GetMaxVerticesToRender( IMaterial *pMaterial )
 {
-	contract_assert( (pMaterial == nullptr) || ((IMaterialInternal *)pMaterial)->IsRealTimeVersion() );
 	// Be conservative, assume no compression (in here, we don't know if the caller will used a compressed VB or not)
 	// FIXME: allow the caller to specify which compression type should be used to compute size from the vertex format
 	//        (this can vary between multiple VBs/Meshes using the same material)
@@ -5484,7 +4581,7 @@ int CMeshMgr::GetMaxVerticesToRender( IMaterial *pMaterial )
 	return nMaxVerts;
 }
 
-int CMeshMgr::GetMaxIndicesToRender( )
+int IMeshMgr::GetMaxIndicesToRender( )
 {
 	return INDEX_BUFFER_SIZE;
 }
@@ -5492,7 +4589,7 @@ int CMeshMgr::GetMaxIndicesToRender( )
 //-----------------------------------------------------------------------------
 // Returns a vertex buffer appropriate for the flags
 //-----------------------------------------------------------------------------
-CVertexBuffer *CMeshMgr::FindOrCreateVertexBuffer( int nDynamicBufferId, VertexFormat_t vertexFormat )
+CVertexBuffer *IMeshMgr::FindOrCreateVertexBuffer( int nDynamicBufferId, VertexFormat_t vertexFormat )
 {
 	int vertexSize = VertexFormatSize( vertexFormat );
 
@@ -5500,7 +4597,7 @@ CVertexBuffer *CMeshMgr::FindOrCreateVertexBuffer( int nDynamicBufferId, VertexF
 	{
 		// Track VB allocations (override any prior allocator string set higher up on the callstack)
 		g_VBAllocTracker->TrackMeshAllocations( nullptr );
-		g_VBAllocTracker->TrackMeshAllocations( "CMeshMgr::FindOrCreateVertexBuffer (dynamic VB)" );
+		g_VBAllocTracker->TrackMeshAllocations( "IMeshMgr::FindOrCreateVertexBuffer (dynamic VB)" );
 
 		// create the single 1MB dynamic vb that will be shared amongst all consumers
 		// the correct thing is to use the largest expected vertex format size of max elements, but this
@@ -5537,13 +4634,13 @@ CVertexBuffer *CMeshMgr::FindOrCreateVertexBuffer( int nDynamicBufferId, VertexF
 	return m_DynamicVertexBuffers[nDynamicBufferId].m_pBuffer;
 }
 
-CIndexBuffer *CMeshMgr::GetDynamicIndexBufferInternal()
+CIndexBuffer *IMeshMgr::GetDynamicIndexBufferInternal()
 {
 	return m_pDynamicIndexBuffer;
 }
 
 
-IVertexBuffer *CMeshMgr::GetDynamicVertexBuffer( IMaterial *pMaterial, bool buffered )
+IVertexBuffer *IMeshMgr::GetDynamicVertexBuffer( IMaterial *pMaterial, bool buffered )
 {
 	contract_assert( 0 );
 	return nullptr;
@@ -5552,7 +4649,7 @@ IVertexBuffer *CMeshMgr::GetDynamicVertexBuffer( IMaterial *pMaterial, bool buff
 
 
 //-----------------------------------------------------------------------------
-IVertexBuffer *CMeshMgr::CreateVertexBuffer( ShaderBufferType_t type, VertexFormat_t fmt, int nVertexCount, const char *pBudgetGroup )
+IVertexBuffer *IMeshMgr::CreateVertexBuffer( ShaderBufferType_t type, VertexFormat_t fmt, int nVertexCount, const char *pBudgetGroup )
 {
 	// FIXME: Use a fixed-size allocator
 	CVertexBufferDx8 *pNewVertexBuffer = new CVertexBufferDx8( type, fmt, nVertexCount, pBudgetGroup );
@@ -5563,7 +4660,7 @@ IVertexBuffer *CMeshMgr::CreateVertexBuffer( ShaderBufferType_t type, VertexForm
 	return pNewVertexBuffer;
 }
 
-IIndexBuffer *CMeshMgr::CreateIndexBuffer( ShaderBufferType_t bufferType, MaterialIndexFormat_t fmt, int nIndexCount, const char *pBudgetGroup )
+IIndexBuffer *IMeshMgr::CreateIndexBuffer( ShaderBufferType_t bufferType, MaterialIndexFormat_t fmt, int nIndexCount, const char *pBudgetGroup )
 {
 	switch( bufferType )
 	{
@@ -5583,22 +4680,22 @@ IIndexBuffer *CMeshMgr::CreateIndexBuffer( ShaderBufferType_t bufferType, Materi
 	}
 }
 
-void CMeshMgr::DestroyVertexBuffer( IVertexBuffer *pVertexBuffer )
+void IMeshMgr::DestroyVertexBuffer( IVertexBuffer *pVertexBuffer )
 {
 	if ( pVertexBuffer && !IsDynamicVertexBuffer( pVertexBuffer ) )
 	{
-		if ( pVertexBuffer->Kind() == MeshKind::VertexBuffer )
+		if ( VertexBufferKinds::is_a< CVertexBufferDx8 >( pVertexBuffer->Kind() ) )
 			delete static_cast<CVertexBufferDx8 *>( pVertexBuffer );
 		else
 			DeleteMesh( static_cast<IMesh *>( pVertexBuffer ) );
 	}
 }
 
-void CMeshMgr::DestroyIndexBuffer( IIndexBuffer *pIndexBuffer )
+void IMeshMgr::DestroyIndexBuffer( IIndexBuffer *pIndexBuffer )
 {
 	if ( pIndexBuffer && !IsDynamicIndexBuffer( pIndexBuffer ) )
 	{
-		if ( pIndexBuffer->Kind() == MeshKind::IndexBuffer )
+		if ( IndexBufferKinds::is_a< CIndexBufferDx8 >( pIndexBuffer->Kind() ) )
 			delete static_cast<CIndexBufferDx8 *>( pIndexBuffer );
 		else
 			DeleteMesh( pIndexBuffer->GetMesh() );
@@ -5606,7 +4703,7 @@ void CMeshMgr::DestroyIndexBuffer( IIndexBuffer *pIndexBuffer )
 }
 
 // Do we need to specify the stream here in the case of locking multiple dynamic VBs on different streams?
-IVertexBuffer *CMeshMgr::GetDynamicVertexBuffer( int streamID, VertexFormat_t vertexFormat, bool bBuffered )
+IVertexBuffer *IMeshMgr::GetDynamicVertexBuffer( int streamID, VertexFormat_t vertexFormat, bool bBuffered )
 {
 	if ( CompressionType( vertexFormat ) != VERTEX_COMPRESSION_NONE )
 	{
@@ -5634,14 +4731,14 @@ IVertexBuffer *CMeshMgr::GetDynamicVertexBuffer( int streamID, VertexFormat_t ve
 	return pVertexBuffer;
 }
 
-IIndexBuffer *CMeshMgr::GetDynamicIndexBuffer()
+IIndexBuffer *IMeshMgr::GetDynamicIndexBuffer()
 {
 		ShaderAPI()->IsInSelectionMode();
 
 	return &m_DynamicIndexBuffer;
 }
 
-void CMeshMgr::SetVertexIDStreamState( int nIDOffsetBytes )
+void IMeshMgr::SetVertexIDStreamState( int nIDOffsetBytes )
 {
 
 	// MESHFIXME : This path is only used for the new index/vertex buffer interfaces.
@@ -5676,12 +4773,12 @@ void CMeshMgr::SetVertexIDStreamState( int nIDOffsetBytes )
 	}
 }
 
-void CMeshMgr::SetTessellationStreamState( int nVertOffsetInBytes, int iSubdivLevel )
+void IMeshMgr::SetTessellationStreamState( int nVertOffsetInBytes, int iSubdivLevel )
 {
 	// empty for now
 }
 
-void CMeshMgr::SetCustomStreamsState()
+void IMeshMgr::SetCustomStreamsState()
 {
 	if ( g_pLastStreamSpec )
 	{
@@ -5703,7 +4800,7 @@ void CMeshMgr::SetCustomStreamsState()
 	g_pLastStreamSpec = nullptr;
 }
 
-void CMeshMgr::SetColorStreamState()
+void IMeshMgr::SetColorStreamState()
 {
 	if ( g_pLastColorBuffer )
 	{
@@ -5718,7 +4815,7 @@ void CMeshMgr::SetColorStreamState()
 	g_nLastColorMeshVertOffsetInBytes = 0;
 }
 
-void CMeshMgr::SetVertexStreamState( int nVertOffsetInBytes, int nVertexStride )
+void IMeshMgr::SetVertexStreamState( int nVertOffsetInBytes, int nVertexStride )
 {
 	// Calls in here assume shader support...
 	// HACK...point stream 2 at the same VB which is bound to stream 0...
@@ -5727,7 +4824,7 @@ void CMeshMgr::SetVertexStreamState( int nVertOffsetInBytes, int nVertexStride )
 
 	// Set a 4kb all-zero static VB into the flex/wrinkle stream with a stride of 0 bytes, so the vertex shader always reads valid floating point values (otherwise it can get NaN's/Inf's, and under OpenGL this is bad on NVidia)
 	// togl requires non-zero strides, but on D3D9 we can set a stride of 0 for a little more efficiency.
-	D3DSetStreamSource( 2, g_MeshMgr.GetZeroVertexBuffer(), 0, IsOpenGL() ? 4 : 0 );
+	D3DSetStreamSource( 2, g_MeshMgr.GetZeroVertexBuffer(), 0, 0 );
 
 	// cFlexScale.x masks flex in vertex shader
 	float c[4] = { 0.0f, 0.0f, 0.0f, 0.0f };
@@ -5749,7 +4846,7 @@ void CMeshMgr::SetVertexStreamState( int nVertOffsetInBytes, int nVertexStride )
 	}
 }
 
-bool CMeshMgr::SetRenderState( int nVertexOffsetInBytes, int nFirstVertexIdx, VertexFormat_t vertexFormat, int nVertexStride )
+bool IMeshMgr::SetRenderState( int nVertexOffsetInBytes, int nFirstVertexIdx, VertexFormat_t vertexFormat, int nVertexStride )
 {
 	// Can't set the state if we're deactivated
 	if ( g_pShaderDeviceDx8->IsDeactivated() )
@@ -5772,7 +4869,7 @@ bool CMeshMgr::SetRenderState( int nVertexOffsetInBytes, int nFirstVertexIdx, Ve
 	return true;
 }
 
-void CMeshMgr::BindVertexBuffer( int nStreamID, IVertexBuffer *pVertexBuffer, int nOffsetInBytes, int nFirstVertex, int nVertexCount, VertexFormat_t fmt, int nRepetitions )
+void IMeshMgr::BindVertexBuffer( int nStreamID, IVertexBuffer *pVertexBuffer, int nOffsetInBytes, int nFirstVertex, int nVertexCount, VertexFormat_t fmt, int nRepetitions )
 {
 	// FIXME: Multiple stream support isn't implemented yet
 	contract_assert( nStreamID == 0 );
@@ -5786,13 +4883,13 @@ void CMeshMgr::BindVertexBuffer( int nStreamID, IVertexBuffer *pVertexBuffer, in
 	m_pVertexIDBuffer = nullptr;
 }
 
-void CMeshMgr::BindIndexBuffer( IIndexBuffer *pIndexBuffer, int nOffsetInBytes )
+void IMeshMgr::BindIndexBuffer( IIndexBuffer *pIndexBuffer, int nOffsetInBytes )
 {
 	m_pCurrentIndexBuffer = static_cast< CIndexBufferBase * >( pIndexBuffer );
 	m_nIndexBufferOffset = nOffsetInBytes;
 }
 
-void CMeshMgr::Draw( MaterialPrimitiveType_t primitiveType, int nFirstIndex, int nIndexCount )
+void IMeshMgr::Draw( MaterialPrimitiveType_t primitiveType, int nFirstIndex, int nIndexCount )
 {
 	// MESHFIXME : This path is only used for the new index/vertex buffer interfaces.
 	// make sure we aren't using a morph stream for this path.
@@ -5814,7 +4911,7 @@ void CMeshMgr::Draw( MaterialPrimitiveType_t primitiveType, int nFirstIndex, int
 // Actually does the dirty deed of rendering
 //-----------------------------------------------------------------------------
 
-void CMeshMgr::DrawInstancedPrims( const unsigned char *pInstanceCommandBuffer )
+void IMeshMgr::DrawInstancedPrims( const unsigned char *pInstanceCommandBuffer )
 {
 	for ( int i = 0; i < g_nInstanceCount; ++i )
 	{
@@ -5825,7 +4922,7 @@ void CMeshMgr::DrawInstancedPrims( const unsigned char *pInstanceCommandBuffer )
 
 		if ( !pVertexMesh || !pVertexMesh->m_pVertexBuffer )
 		{
-			Warning( "CMeshMgr::DrawInstancedPrims: Vertex buffer in not setup properly, mesh will not be rendered." );
+			Warning( "IMeshMgr::DrawInstancedPrims: Vertex buffer in not setup properly, mesh will not be rendered." );
 			continue;
 		}
 		pVertexMesh->HandleLateCreation();
@@ -5870,7 +4967,7 @@ void CMeshMgr::DrawInstancedPrims( const unsigned char *pInstanceCommandBuffer )
 		// Set vertex decl
 		VertexFormat_t nMeshFormat = pVertexMesh->GetVertexFormat();
 
-		IMaterialInternal *pMaterial = ShaderAPI()->GetBoundMaterial();
+		IMaterial *pMaterial = ShaderAPI()->GetBoundMaterial();
 		bool bUseColorMesh = ( pMaterial->GetVertexFormat() & VERTEX_COLOR_STREAM_1 ) != 0;
 		ShaderAPI()->SetVertexDecl( nMeshFormat, bUseColorMesh, false, false, false, nullptr );
 
@@ -5902,11 +4999,11 @@ void CMeshMgr::DrawInstancedPrims( const unsigned char *pInstanceCommandBuffer )
 	}
 }
 
-void CMeshMgr::RenderPassForInstances( const unsigned char *pInstanceCommandBuffer )
+void IMeshMgr::RenderPassForInstances( const unsigned char *pInstanceCommandBuffer )
 {
-	CVProfScope _( "CMeshMgr::RenderPassForInstances", 1, VPROF_BUDGETGROUP_OTHER_UNACCOUNTED, false, 0 );
+	CVProfScope _( "IMeshMgr::RenderPassForInstances", 1, VPROF_BUDGETGROUP_OTHER_UNACCOUNTED, false, 0 );
 
-	IMaterialInternal *pMaterial = ShaderAPI()->GetBoundMaterial();
+	IMaterial *pMaterial = ShaderAPI()->GetBoundMaterial();
 	bool bUsingVertexID = pMaterial->IsUsingVertexID();
 	bool bUseColorMesh = ( pMaterial->GetVertexFormat() & VERTEX_COLOR_STREAM_1 ) != 0;
 
@@ -6000,7 +5097,7 @@ void CMeshMgr::RenderPassForInstances( const unsigned char *pInstanceCommandBuff
 }
 
 
-void CMeshMgr::RenderPassWithVertexAndIndexBuffers( const unsigned char *pInstanceCommandBuffer )
+void IMeshMgr::RenderPassWithVertexAndIndexBuffers( const unsigned char *pInstanceCommandBuffer )
 {
 //	LOCK_SHADERAPI(); MESHFIXME
 	CVProfScope _( "CShaderAPIDX8::RenderPassWithVertexAndIndexBuffers", 1, VPROF_BUDGETGROUP_OTHER_UNACCOUNTED, false, 0 );
@@ -6031,7 +5128,7 @@ void CMeshMgr::RenderPassWithVertexAndIndexBuffers( const unsigned char *pInstan
 		{
 //			int numPrimitives = NumPrimitives( s_NumVertices, pPrim->m_NumIndices );
 
-//			Warning( "CMeshMgr::RenderPassWithVertexAndIndexBuffers: DrawIndexedPrimitive: m_nFirstIndex = %d numPrimitives = %d\n", ( int )( ( CDynamiCIndexBufferDx8 * )m_pCurrentIndexBuffer )->m_FirstIndex, ( int )( m_nNumIndices / 3 ) );
+//			Warning( "IMeshMgr::RenderPassWithVertexAndIndexBuffers: DrawIndexedPrimitive: m_nFirstIndex = %d numPrimitives = %d\n", ( int )( ( CDynamiCIndexBufferDx8 * )m_pCurrentIndexBuffer )->m_FirstIndex, ( int )( m_nNumIndices / 3 ) );
 			{
 				CVProfScope _( "Dx9Device()->DrawIndexedPrimitive", 1, VPROF_BUDGETGROUP_OTHER_UNACCOUNTED, false, 0 );
 //				VPROF_INCREMENT_COUNTER( "DrawIndexedPrimitive", 1 );
@@ -6091,7 +5188,7 @@ void CMeshMgr::RenderPassWithVertexAndIndexBuffers( const unsigned char *pInstan
 }
 
 //-----------------------------------------------------------------------------
-void CMeshMgr::SetIndexStreamState( int firstVertexIdx )
+void IMeshMgr::SetIndexStreamState( int firstVertexIdx )
 {
 	CIndexBufferDx8 *pIndexBuffer = static_cast< CIndexBufferDx8* >( m_pCurrentIndexBuffer );
 	IDirect3DIndexBuffer9 *pDx9Buffer = pIndexBuffer ? pIndexBuffer->GetDx9Buffer() : nullptr;

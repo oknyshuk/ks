@@ -3,9 +3,6 @@
 // Copyright (c) 2026-2026 oknyshuk
 
 module;
-#include <string.h>
-#include <stdlib.h>
-#include <math.h>
 #include <wchar.h>
 #include "cdll_int.h"
 #include "client_class.h"
@@ -45,23 +42,48 @@ module;
 #include "predictable_entity.h"
 module ks.client;
 
+import ks.tier1.closed_set;
+import :gamesystem_kinds;
+import :team;
+
+
+import :entity_kinds;
 import std;
+import std.compat;
 import ks.core.basetypes;
 import ks.platform;
-import ks.simd;
 import ks.tier1.reflect_wirevar;
 import ks.tier1.vector_ops;
-import :props;
-import :baseanimatedtextureproxy;
-import :iinput;
-import :sharedvar;
-import :util;
-import :particlemgr;
-import :cstrike15.cs_shareddefs;
+import :animating;
+import :brush;
+import :clientmode;
+import :combat_character;
+import :core_types;
+import :cstrike15.gamerules;
+import :cstrike15.hud;
+import :cstrike15.player;
+import :cstrike15.stats;
+import :cstrike15.weapons;
+import :effects;
+import :entity;
+import :entity_core;
+import :entity_handle;
+import :entity_list;
+import :env_lighting;
+import :flex;
+import :game_system;
+import :gamerules;
+import :hud_core;
+import :particles;
+import :player;
+import :reflect_fields;
+import :render;
+import :shared_defs;
+import :vscript_glue;
+import :weapon_info;
+import :cstrike15.cs_ammodef;
 import :precache;
-import :noopanimcontroller;
 import :achievements_and_stats_interface;
-import :baseentity;
 import :econ.econ_item_schema_minimal;
 import ks.game.gamemovement;
 import ks.tier1.convar;
@@ -91,7 +113,6 @@ import ks.core.numeric;
 import ks.tier1.checksum_md5;
 import ks.core.wchartypes;
 import ks.tier1.checksum_crc;
-import :cstrike15.cs_player;
 import ks.core.cmdline;
 import ks.core.random;
 import ks.core.scratcharena;
@@ -163,7 +184,7 @@ CTeam::CTeam()
 //-----------------------------------------------------------------------------
 // Purpose: 
 //-----------------------------------------------------------------------------
-CTeam::~CTeam()
+CTeam::~CTeam() noexcept
 {
 	ks::erase_first( g_Teams, this );
 }
@@ -173,9 +194,9 @@ void CTeam::RemoveAllPlayers()
 	m_aPlayers.clear();
 }
 
-void CTeam::PreDataUpdate( DataUpdateType_t updateType )
+void CTeam::PreDataUpdate_Impl( DataUpdateType_t updateType )
 {
-	BaseClass::PreDataUpdate( updateType );
+	BaseClass::PreDataUpdate_Impl( updateType );
 }
 
 //-----------------------------------------------------------------------------
@@ -186,7 +207,7 @@ CBasePlayer* CTeam::GetPlayer( int idx )
 	return (CBasePlayer*)cl_entitylist->GetEnt(m_aPlayers[idx]);
 }
 
-int CTeam::GetTeamNumber() const
+int CTeam::GetTeamNumber_Impl() const
 {
 	return m_iTeamNum;
 }
@@ -281,7 +302,7 @@ bool CTeam::ContainsPlayer( int iPlayerIndex )
 	return false;
 }
 
-void CTeam::ClientThink()
+void CTeam::ClientThink_Impl()
 {
 }
 
@@ -421,7 +442,7 @@ CTesla::CTesla()
 {
 }
 
-void CTesla::ReceiveMessage( int classID, bf_read &msg )
+void CTesla::ReceiveMessage_Impl( int classID, bf_read &msg )
 {
 	CTeslaInfo teslaInfo;
 
@@ -450,7 +471,7 @@ void CTesla::ReceiveMessage( int classID, bf_read &msg )
 	SetNextClientThink( CLIENT_THINK_ALWAYS );
 }
 
-void CTesla::ClientThink()
+void CTesla::ClientThink_Impl()
 {
 	for ( const CTeslaInfo &info : m_QueuedCommands )
 	{
@@ -469,27 +490,6 @@ using namespace ::ks::reflect;
 // the server decides to send B to the client too. At that point, without resending A's EHANDLE,
 // the client's EHANDLE should access B.
 
-	class CHandleTest : public CBaseEntity
-{
-	[[= ks::reflect::NetTable{ .name = "DT_HandleTest" } ]]
-	static constexpr bool ks_class = true;
-
-	public:
-		DECLARE_CLASS( CHandleTest, CBaseEntity );
-		DECLARE_CLIENTCLASS();
-		
-		CHandleTest()
-		{
-		}
-
-		virtual void OnDataChanged( DataUpdateType_t type )
-		{
-			Msg( "m_bSendHandle: %d, m_Handle.Get: 0x%p\n", m_bSendHandle, m_Handle.Get() );
-		}
-
-		[[= ks::reflect::Net{} ]] EHANDLE m_Handle;
-		[[= ks::reflect::Net{} ]] bool m_bSendHandle;
-	};
 
 IMPLEMENT_REFLECT_CLIENTCLASS( CHandleTest, DT_HandleTest, CHandleTest )
 
@@ -504,31 +504,7 @@ static CTest_ProxyToggle_Networkable *g_pTestObj = 0;
 // CTest_ProxyToggle_Networkable
 // ---------------------------------------------------------------------------------------- //
 
-namespace DT_ProxyToggle_ProxiedData { extern RecvTable g_RecvTable; }
 
-class CTest_ProxyToggle_Networkable : public CBaseEntity
-{
-	[[= ks::reflect::NetTable{ .name = "DT_ProxyToggle_ProxiedData", .base = false } ]]
-	[[= ks::reflect::NetTable{ .name = "DT_ProxyToggle" } ]]
-	[[= ks::reflect::SubTable<"blah", &DT_ProxyToggle_ProxiedData::g_RecvTable>{} ]]
-	static constexpr bool ks_class = true;
-
-public:
-	DECLARE_CLASS( CTest_ProxyToggle_Networkable, CBaseEntity );
-	DECLARE_CLIENTCLASS();
-
-			CTest_ProxyToggle_Networkable()
-			{
-				g_pTestObj = this;
-			}
-
-			~CTest_ProxyToggle_Networkable()
-			{
-				g_pTestObj = 0;
-			}
-
-	[[= ks::reflect::Net{ .table = "DT_ProxyToggle_ProxiedData" } ]] int		m_WithProxy;
-};
 
 // ---------------------------------------------------------------------------------------- //
 // Datatables.
@@ -570,33 +546,6 @@ using namespace ::ks::reflect;
 // -------------------------------------------------------------------------------- //
 // An entity used to test traceline
 // -------------------------------------------------------------------------------- //
-class CTestTraceline : public CBaseEntity
-{
-	[[= ks::reflect::NetTable{ .name = "DT_TestTraceline", .base = false } ]]
-	[[= ks::reflect::From<"m_clrRender", ks::reflect::Net{}, RecvProxy_Int32ToColor32>{} ]]
-	[[= ks::reflect::From<"m_vecNetworkOrigin", ks::reflect::Net{ .wire = "m_vecOrigin" }>{} ]]
-	[[= ks::reflect::From<"m_angNetworkAngles", ks::reflect::Net{ .wire = "m_angRotation", .index = 0 }>{} ]]
-	[[= ks::reflect::From<"m_angNetworkAngles", ks::reflect::Net{ .wire = "m_angRotation", .index = 1 }>{} ]]
-	[[= ks::reflect::From<"m_angNetworkAngles", ks::reflect::Net{ .wire = "m_angRotation", .index = 2 }>{} ]]
-	[[= ks::reflect::From<"m_hNetworkMoveParent", ks::reflect::Net{ .wire = "moveparent" }, RecvProxy_IntToMoveParent>{} ]]
-	static constexpr bool ks_class = true;
-
-public:
-	DECLARE_CLASS( CTestTraceline, CBaseEntity );
-	DECLARE_CLIENTCLASS();
-
-					CTestTraceline();
-	virtual			~CTestTraceline();
-
-// IClientEntity overrides.
-public:
-	virtual int			DrawModel( int flags, const RenderableInstance_t &instance );
-	virtual bool		ShouldDraw() { return true; }
-
-private:
-	void DrawCube( Vector& center, unsigned char* pColor );
-	IMaterial* m_pWireframe;
-};
 
 // Expose it to the engine.
 IMPLEMENT_CLIENTCLASS(CTestTraceline, DT_TestTraceline, CTestTraceline);
@@ -612,7 +561,7 @@ CTestTraceline::CTestTraceline()
 	m_pWireframe = materials->FindMaterial("debug/debugwireframevertexcolor", TEXTURE_GROUP_OTHER);
 }
 
-CTestTraceline::~CTestTraceline()
+CTestTraceline::~CTestTraceline() noexcept
 {
 }
 
@@ -694,7 +643,7 @@ void CTestTraceline::DrawCube( Vector& center, unsigned char* pColor )
 	}
 }
 
-int CTestTraceline::DrawModel( int flags, const RenderableInstance_t &instance )
+int CTestTraceline::DrawModel_Impl( int flags, const RenderableInstance_t &instance )
 {
 	trace_t tr;
 	Vector forward, right, up, endpos, hitpos;
@@ -744,20 +693,9 @@ int CTestTraceline::DrawModel( int flags, const RenderableInstance_t &instance )
 // this class routes messages through titles.txt for localisation
 //
 
-//-----------------------------------------------------------------------------
-// Purpose: Implements IHudTextMessage
-//-----------------------------------------------------------------------------
-class CHudTextMessage : public IHudTextMessage
-{
-public:
-	virtual char *LocaliseTextString( const char *msg, char *dst_buffer, int buffer_size );
-	virtual const char * const BufferedLocaliseTextString( const char *msg );
-	virtual const char *LookupString( const char *msg_name, int *msg_dest = nullptr );
-};
-
 // Singleton
 static CHudTextMessage g_HudTextMessage;
-IHudTextMessage *hudtextmessage = &g_HudTextMessage;
+CHudTextMessage *hudtextmessage = &g_HudTextMessage;
 
 //-----------------------------------------------------------------------------
 // Purpose:  Searches through the string for any msg names (indicated by a '#')
@@ -883,33 +821,17 @@ const char *CHudTextMessage::LookupString( const char *msg, int *msg_dest )
 // $textureScrollVar
 // $textureScrollRate
 // $textureScrollAngle
-class CTextureScrollMaterialProxy : public IMaterialProxy
-{
-public:
-	CTextureScrollMaterialProxy();
-	virtual ~CTextureScrollMaterialProxy();
-	virtual bool Init( IMaterial *pMaterial, KeyValues *pKeyValues );
-	virtual void OnBind( void *pC_BaseEntity );
-	virtual void Release( void ) { delete this; }
-	virtual IMaterial *GetMaterial();
-
-private:
-	IMaterialVar *m_pTextureScrollVar;
-	CFloatInput m_TextureScrollRate;
-	CFloatInput m_TextureScrollAngle;
-	CFloatInput m_TextureScale;
-};
 
 CTextureScrollMaterialProxy::CTextureScrollMaterialProxy()
 {
 	m_pTextureScrollVar = nullptr;
 }
 
-CTextureScrollMaterialProxy::~CTextureScrollMaterialProxy()
+CTextureScrollMaterialProxy::~CTextureScrollMaterialProxy() noexcept
 {
 }
 
-bool CTextureScrollMaterialProxy::Init( IMaterial *pMaterial, KeyValues *pKeyValues )
+bool CTextureScrollMaterialProxy::Init_Impl( IMaterial *pMaterial, KeyValues *pKeyValues )
 {
 	char const* pScrollVarName = pKeyValues->GetString( "textureScrollVar" );
 	if( !pScrollVarName )
@@ -927,7 +849,7 @@ bool CTextureScrollMaterialProxy::Init( IMaterial *pMaterial, KeyValues *pKeyVal
 	return true;
 }
 
-void CTextureScrollMaterialProxy::OnBind( void *pC_BaseEntity )
+void CTextureScrollMaterialProxy::OnBind_Impl( void *pC_BaseEntity )
 {
 	if( !m_pTextureScrollVar )
 	{
@@ -974,31 +896,24 @@ void CTextureScrollMaterialProxy::OnBind( void *pC_BaseEntity )
 	}
 }
 
-IMaterial *CTextureScrollMaterialProxy::GetMaterial()
+IMaterial *CTextureScrollMaterialProxy::GetMaterial_Impl()
 {
 	return m_pTextureScrollVar->GetOwningMaterial();
 }
 
-EXPOSE_MATERIAL_PROXY( CTextureScrollMaterialProxy, TextureScroll );
 
-class CTimeMaterialProxy : public CResultProxy
-{
-public:
-	virtual void OnBind( void *pC_BaseEntity );
-};					    
+					    
 
-void CTimeMaterialProxy::OnBind( void *pC_BaseEntity )
+void CTimeMaterialProxy::OnBind_Impl( void *pC_BaseEntity )
 {
 	SetFloatResult( gpGlobals->curtime );
 }
 
-EXPOSE_MATERIAL_PROXY( CTimeMaterialProxy, CurrentTime );
 
 class CBaseEntity;
 
 using namespace ::ks::reflect;
 
-EXPOSE_MATERIAL_PROXY( CBaseToggleTextureProxy, ToggleTexture );
 
 //-----------------------------------------------------------------------------
 // Constructor, destructor: 
@@ -1009,7 +924,7 @@ CBaseToggleTextureProxy::CBaseToggleTextureProxy()
 	Cleanup();
 }
 
-CBaseToggleTextureProxy::~CBaseToggleTextureProxy()
+CBaseToggleTextureProxy::~CBaseToggleTextureProxy() noexcept
 {
 	Cleanup();
 }
@@ -1023,7 +938,7 @@ CBaseEntity *CBaseToggleTextureProxy::BindArgToEntity( void *pArg )
 //-----------------------------------------------------------------------------
 // Initialization, shutdown
 //-----------------------------------------------------------------------------
-bool CBaseToggleTextureProxy::Init( IMaterial *pMaterial, KeyValues *pKeyValues )
+bool CBaseToggleTextureProxy::Init_Impl( IMaterial *pMaterial, KeyValues *pKeyValues )
 {
 	char const* pTextureVarName = pKeyValues->GetString( "toggleTextureVar" );
 	if( !pTextureVarName )
@@ -1055,7 +970,7 @@ void CBaseToggleTextureProxy::Cleanup()
 //-----------------------------------------------------------------------------
 // Does the dirty deed
 //-----------------------------------------------------------------------------
-void CBaseToggleTextureProxy::OnBind( void *pC_BaseEntity )
+void CBaseToggleTextureProxy::OnBind_Impl( void *pC_BaseEntity )
 {
 	contract_assert( m_TextureVar );
 
@@ -1093,7 +1008,7 @@ void CBaseToggleTextureProxy::OnBind( void *pC_BaseEntity )
 	m_TextureFrameNumVar->SetIntValue( intFrame );
 }
 
-IMaterial *CBaseToggleTextureProxy::GetMaterial()
+IMaterial *CBaseToggleTextureProxy::GetMaterial_Impl()
 {
 	return m_TextureFrameNumVar->GetOwningMaterial();
 }
@@ -1246,40 +1161,18 @@ IMPLEMENT_REFLECT_CLIENTCLASS( CBaseTrigger, DT_BaseTrigger, CBaseTrigger )
 //-----------------------------------------------------------------------------
 // Purpose: Disables auto movement on players that touch it
 //-----------------------------------------------------------------------------
-class CTriggerPlayerMovement : public CBaseTrigger
-{
-	[[= ks::reflect::NetTable{ .name = "DT_TriggerPlayerMovement" } ]]
-	static constexpr bool ks_class = true;
-
-public:
-	DECLARE_CLASS( CTriggerPlayerMovement, CBaseTrigger );
-	DECLARE_CLIENTCLASS();
-
-	CTriggerPlayerMovement();
-	~CTriggerPlayerMovement();
-
-	void StartTouch( CBaseEntity *pOther );
-	void EndTouch( CBaseEntity *pOther );
-
-protected:
-
-	virtual void UpdatePartitionListEntry();
-
-public:
-	CTriggerPlayerMovement	*m_pNext;
-};
 
 IMPLEMENT_REFLECT_CLIENTCLASS( CTriggerPlayerMovement, DT_TriggerPlayerMovement, CTriggerPlayerMovement )
 
-CEntityClassList< CTriggerPlayerMovement > g_TriggerPlayerMovementList;
 template<> CTriggerPlayerMovement *CEntityClassList<CTriggerPlayerMovement>::m_pClassList = nullptr;
+CEntityClassList< CTriggerPlayerMovement > g_TriggerPlayerMovementList;
 
 CTriggerPlayerMovement::CTriggerPlayerMovement()
 {
 	g_TriggerPlayerMovementList.Insert( this );
 }
 
-CTriggerPlayerMovement::~CTriggerPlayerMovement()
+CTriggerPlayerMovement::~CTriggerPlayerMovement() noexcept
 {
 	g_TriggerPlayerMovementList.Remove( this );
 }
@@ -1376,11 +1269,11 @@ void TouchTriggerPlayerMovement( CBaseEntity *pEntity )
 	helper.Run();
 }
 
-void CTriggerPlayerMovement::UpdatePartitionListEntry()
+void CTriggerPlayerMovement::UpdatePartitionListEntry_Impl()
 {
 	if ( !m_bClientSidePredicted )
 	{
-		BaseClass::UpdatePartitionListEntry();
+		BaseClass::UpdatePartitionListEntry_Impl();
 		return;
 	}
 
@@ -1390,7 +1283,7 @@ void CTriggerPlayerMovement::UpdatePartitionListEntry()
 		CollisionProp()->GetPartitionHandle() );
 }
 
-void CTriggerPlayerMovement::StartTouch( CBaseEntity *pOther )
+void CTriggerPlayerMovement::StartTouch_Impl( CBaseEntity *pOther )
 {	
 	CBasePlayer *pPlayer = ToBasePlayer( pOther );
 
@@ -1414,7 +1307,7 @@ void CTriggerPlayerMovement::StartTouch( CBaseEntity *pOther )
 	}
 }
 
-void CTriggerPlayerMovement::EndTouch( CBaseEntity *pOther )
+void CTriggerPlayerMovement::EndTouch_Impl( CBaseEntity *pOther )
 {
 	CBasePlayer *pPlayer = ToBasePlayer( pOther );
 	if ( !pPlayer )
@@ -1443,35 +1336,11 @@ IMPLEMENT_REFLECT_CLIENTCLASS( CBaseVPhysicsTrigger, DT_BaseVPhysicsTrigger, CBa
 // Sound operator trigger
 //
 
-class CTriggerSoundOperator : public CBaseTrigger
-{
-	[[= ks::reflect::NetTable{ .name = "DT_TriggerSoundOperator" } ]]
-	static constexpr bool ks_class = true;
-
-public:
-	DECLARE_CLASS( CTriggerSoundOperator, CBaseTrigger );
-	DECLARE_CLIENTCLASS();
-
-	CTriggerSoundOperator();
-	~CTriggerSoundOperator();
-
-	void StartTouch( CBaseEntity *pOther );
-	void EndTouch( CBaseEntity *pOther );
-
-protected:
-	virtual void UpdatePartitionListEntry();
-
-	[[= ks::reflect::Net{} ]] int m_nSoundOperator;
-	void UpdateSosVar( bool bTouchingNow );
-
-public:
-	CTriggerSoundOperator	*m_pNext;
-};
 
 IMPLEMENT_REFLECT_CLIENTCLASS( CTriggerSoundOperator, DT_TriggerSoundOperator, CTriggerSoundOperator )
 
-CEntityClassList< CTriggerSoundOperator > g_TriggerSoundOperators;
 template<> CTriggerSoundOperator *CEntityClassList<CTriggerSoundOperator>::m_pClassList = nullptr;
+CEntityClassList< CTriggerSoundOperator > g_TriggerSoundOperators;
 
 CTriggerSoundOperator::CTriggerSoundOperator()
 {
@@ -1479,7 +1348,7 @@ CTriggerSoundOperator::CTriggerSoundOperator()
 	m_nSoundOperator = 0;
 }
 
-CTriggerSoundOperator::~CTriggerSoundOperator()
+CTriggerSoundOperator::~CTriggerSoundOperator() noexcept
 {
 	g_TriggerSoundOperators.Remove( this );
 }
@@ -1509,11 +1378,11 @@ void UntouchAllTriggerSoundOperator( CBaseEntity *pEntity )
 	}
 }
 
-void CTriggerSoundOperator::UpdatePartitionListEntry()
+void CTriggerSoundOperator::UpdatePartitionListEntry_Impl()
 {
 	if ( !m_bClientSidePredicted )
 	{
-		BaseClass::UpdatePartitionListEntry();
+		BaseClass::UpdatePartitionListEntry_Impl();
 		return;
 	}
 
@@ -1523,7 +1392,7 @@ void CTriggerSoundOperator::UpdatePartitionListEntry()
 		CollisionProp()->GetPartitionHandle() );
 }
 
-void CTriggerSoundOperator::StartTouch( CBaseEntity *pOther )
+void CTriggerSoundOperator::StartTouch_Impl( CBaseEntity *pOther )
 {
 	CBasePlayer *pLocalPlayer = CBasePlayer::GetLocalPlayer();
 	if ( !pLocalPlayer || ( pOther != pLocalPlayer ) )
@@ -1532,7 +1401,7 @@ void CTriggerSoundOperator::StartTouch( CBaseEntity *pOther )
 	UpdateSosVar( true );
 }
 
-void CTriggerSoundOperator::EndTouch( CBaseEntity *pOther )
+void CTriggerSoundOperator::EndTouch_Impl( CBaseEntity *pOther )
 {
 	CBasePlayer *pLocalPlayer = CBasePlayer::GetLocalPlayer();
 	if ( !pLocalPlayer || ( pOther != pLocalPlayer ) )
@@ -1601,7 +1470,8 @@ CCenterPrint *GetCenterPrint()
 
 CUserMessageRegisterBase *CUserMessageRegisterBase::s_pHead = nullptr;
 
-CUserMessageRegisterBase::CUserMessageRegisterBase()
+CUserMessageRegisterBase::CUserMessageRegisterBase( void ( *pfnRegister )( CUserMessageRegisterBase *pSelf ) )
+	: m_pfnRegister( pfnRegister )
 {	
 	// Link it in.
 	m_pNext = s_pHead;
@@ -1972,7 +1842,7 @@ CUserMessages::CUserMessages()
 }
 
 //-----------------------------------------------------------------------------
-CUserMessages::~CUserMessages()
+CUserMessages::~CUserMessages() noexcept
 {
 	m_UserMessageBinderMap.clear();
 }
@@ -2513,66 +2383,7 @@ bool UTIL_EntityHasMatchingRootParent( CBaseEntity *pRootParent, CBaseEntity *pE
 //-----------------------------------------------------------------------------
 // Sweep an entity from the starting to the ending position 
 //-----------------------------------------------------------------------------
-class CTraceFilterEntity : public CTraceFilterSimple
-{
-	DECLARE_CLASS( CTraceFilterEntity, CTraceFilterSimple );
 
-public:
-	CTraceFilterEntity( CBaseEntity *pEntity, int nCollisionGroup ) 
-		: CTraceFilterSimple( pEntity, nCollisionGroup )
-	{
-		m_pRootParent = pEntity->GetRootMoveParent();
-		m_pEntity = pEntity;
-		m_checkHash = g_EntityCollisionHash->IsObjectInHash(pEntity);
-	}
-
-	bool ShouldHitEntity( IHandleEntity *pHandleEntity, int contentsMask )
-	{
-		CBaseEntity *pEntity = EntityFromEntityHandle( pHandleEntity );
-		if ( !pEntity )
-			return false;
-
-		// Check parents against each other
-		// NOTE: Don't let siblings/parents collide.
-		if ( UTIL_EntityHasMatchingRootParent( m_pRootParent, pEntity ) )
-			return false;
-
-		if ( m_checkHash )
-		{
-			if ( g_EntityCollisionHash->IsObjectPairInHash( m_pEntity, pEntity ) )
-				return false;
-		}
-
-		return BaseClass::ShouldHitEntity( pHandleEntity, contentsMask );
-	}
-
-private:
-
-	CBaseEntity *m_pRootParent;
-	CBaseEntity *m_pEntity;
-	bool		m_checkHash;
-};
-
-class CTraceFilterEntityIgnoreOther : public CTraceFilterEntity
-{
-	DECLARE_CLASS( CTraceFilterEntityIgnoreOther, CTraceFilterEntity );
-public:
-	CTraceFilterEntityIgnoreOther( CBaseEntity *pEntity, const IHandleEntity *pIgnore, int nCollisionGroup ) : 
-		CTraceFilterEntity( pEntity, nCollisionGroup ), m_pIgnoreOther( pIgnore )
-	{
-	}
-
-	bool ShouldHitEntity( IHandleEntity *pHandleEntity, int contentsMask )
-	{
-		if ( pHandleEntity == m_pIgnoreOther )
-			return false;
-
-		return BaseClass::ShouldHitEntity( pHandleEntity, contentsMask );
-	}
-
-private:
-	const IHandleEntity *m_pIgnoreOther;
-};
 
 //-----------------------------------------------------------------------------
 // Sweeps a particular entity through the world 
@@ -2606,7 +2417,7 @@ void UTIL_TraceEntity( CBaseEntity *pEntity, const Vector &vecAbsStart, const Ve
 }
 
 void UTIL_TraceEntity( CBaseEntity *pEntity, const Vector &vecAbsStart, const Vector &vecAbsEnd, 
-					  unsigned int mask, ITraceFilter *pFilter, trace_t *ptr )
+					  unsigned int mask, TraceFilterView pFilter, trace_t *ptr )
 {
 	ICollideable *pCollision;
 	pCollision = pEntity->GetCollideable();
@@ -2627,7 +2438,7 @@ void UTIL_TraceLineFilterEntity( CBaseEntity *pEntity, const Vector &vecAbsStart
 	UTIL_TraceLine( vecAbsStart, vecAbsEnd, mask, &traceFilter, ptr );
 }
 
-void UTIL_ClipTraceToPlayers( const Vector& vecAbsStart, const Vector& vecAbsEnd, unsigned int mask, ITraceFilter *filter, trace_t *tr )
+void UTIL_ClipTraceToPlayers( const Vector& vecAbsStart, const Vector& vecAbsEnd, unsigned int mask, TraceFilterView filter, trace_t *tr )
 {
 	trace_t playerTrace;
 	Ray_t ray;
@@ -2646,7 +2457,7 @@ void UTIL_ClipTraceToPlayers( const Vector& vecAbsStart, const Vector& vecAbsEnd
 		if ( player->IsDormant() )
 			continue;
 
-		if ( filter && filter->ShouldHitEntity( player, mask ) == false )
+		if ( filter && filter.ShouldHitEntity( player, mask ) == false )
 			continue;
 
 		float range = DistanceToRay( player->WorldSpaceCenter(), vecAbsStart, vecAbsEnd );
@@ -2847,7 +2658,7 @@ bool UTIL_IsSpaceEmpty( CBaseEntity *pMainEnt, const Vector &vMin, const Vector 
 	return bClear;
 }
 
-bool UTIL_IsSpaceEmpty( CBaseEntity *pMainEnt, const Vector &vMin, const Vector &vMax, unsigned int mask, ITraceFilter *pFilter )
+bool UTIL_IsSpaceEmpty( CBaseEntity *pMainEnt, const Vector &vMin, const Vector &vMax, unsigned int mask, TraceFilterView pFilter )
 {
 	Vector vHalfDims = ( vMax - vMin ) * 0.5f;
 	Vector vCenter = vMin + vHalfDims;
@@ -3525,7 +3336,7 @@ static bool EnginePointOutsideWorldFunc( const Vector &vTest, FindClosestPassabl
 	return enginetrace->PointOutsideWorld( vTest );
 }
 
-bool UTIL_FindClosestPassableSpace( const Vector &vOriginalCenter, const Vector &vExtents, const Vector &vIndecisivePush, ITraceFilter *pTraceFilter, unsigned int fMask, unsigned int iIterations, Vector &vCenterOut, int nAxisRestrictionFlags )
+bool UTIL_FindClosestPassableSpace( const Vector &vOriginalCenter, const Vector &vExtents, const Vector &vIndecisivePush, TraceFilterView pTraceFilter, unsigned int fMask, unsigned int iIterations, Vector &vCenterOut, int nAxisRestrictionFlags )
 {
 	FindClosestPassableSpace_TraceAdapter_t adapter;
 	adapter.pTraceFunc = EngineTraceFunc;
@@ -3976,38 +3787,6 @@ class IGameSystem;
 // Global startup and shutdown functions for game code in the DLL.
 //================================================================
 
-class CViewportClientSystem : public IGameSystem
-{
-public:
-	CViewportClientSystem()
-	{
-	}
-
-	virtual char const *Name() { return "CViewportClientSystem"; }
-	virtual bool IsPerFrame() { return false; }
-
-	// Init, shutdown
-	virtual bool Init()
-	{
-		for ( int hh = 0; hh < MAX_SPLITSCREEN_PLAYERS; ++hh )
-		{
-			ACTIVE_SPLITSCREEN_PLAYER_GUARD_UI( hh );
-			GetClientMode()->Layout();
-		}
-		return true;
-	}
-	virtual void PostInit() {}
-	virtual void Shutdown() {}
-	virtual void LevelInitPreEntity() {}
-	virtual void LevelInitPostEntity() {}
-	virtual void LevelShutdownPreEntity() {}
-	virtual void LevelShutdownPostEntity() {}
-	virtual void SafeRemoveIfDesired() {}
-
-	virtual void OnSave() {}
-	virtual void OnRestore() {}
-
-};
 
 static CViewportClientSystem g_ViewportClientSystem;
 
@@ -4015,3 +3794,69 @@ IGameSystem *ViewportClientSystem()
 {
 	return &g_ViewportClientSystem;
 }
+
+CTest_ProxyToggle_Networkable::CTest_ProxyToggle_Networkable()
+{
+				g_pTestObj = this;
+			}
+
+CTest_ProxyToggle_Networkable::~CTest_ProxyToggle_Networkable() noexcept
+{
+	g_pTestObj = 0;
+}
+
+CViewportClientSystem::CViewportClientSystem()
+{
+	m_kind = GameSystemKindIds::kind_of< CViewportClientSystem >;
+}
+
+CTraceFilterSkipTwoEntitiesAndCheckTeamMask::CTraceFilterSkipTwoEntitiesAndCheckTeamMask( const IHandleEntity *passentity, const IHandleEntity *passentity2, int collisionGroup)
+	:
+		CTraceFilterSkipTwoEntities( passentity, passentity2, collisionGroup )
+{
+}
+
+CTraceFilterEntity::CTraceFilterEntity( CBaseEntity *pEntity, int nCollisionGroup )
+	: CTraceFilterSimple( pEntity, nCollisionGroup )
+{
+	m_pRootParent = pEntity->GetRootMoveParent();
+	m_pEntity = pEntity;
+	m_checkHash = g_EntityCollisionHash->IsObjectInHash(pEntity);
+}
+
+CTraceFilterEntityIgnoreOther::CTraceFilterEntityIgnoreOther( CBaseEntity *pEntity, const IHandleEntity *pIgnore, int nCollisionGroup )
+	: 
+		CTraceFilterEntity( pEntity, nCollisionGroup ), m_pIgnoreOther( pIgnore )
+{
+}
+
+CTraceFilterGlow::CTraceFilterGlow( const IHandleEntity *passentity, int collisionGroup )
+	: CTraceFilterSimple(passentity, collisionGroup)
+{
+}
+
+CTraceFilterNoCombatCharacters::CTraceFilterNoCombatCharacters( const IHandleEntity *passentity, int collisionGroup)
+	: CTraceFilterSimple( passentity, collisionGroup )
+{
+}
+
+CTraceFilterNoNPCsOrPlayer::CTraceFilterNoNPCsOrPlayer( const IHandleEntity *passentity, int collisionGroup)
+	: CTraceFilterSimple( passentity, collisionGroup )
+{
+}
+
+CTraceFilterNoPlayers::CTraceFilterNoPlayers( const IHandleEntity *passentity, int collisionGroup)
+	: CTraceFilterSimple( passentity, collisionGroup )
+{
+}
+
+CTraceFilterOmitPlayers::CTraceFilterOmitPlayers( const IHandleEntity *passentity, int collisionGroup)
+	: CTraceFilterSimple( passentity, collisionGroup )
+{
+}
+
+CTraceFilterSkipNPCsAndPlayers::CTraceFilterSkipNPCsAndPlayers( const IHandleEntity *passentity, int collisionGroup )
+	: CTraceFilterSimple( passentity, collisionGroup )
+{
+}
+

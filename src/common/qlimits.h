@@ -15,7 +15,7 @@ inline constexpr auto MAX_QPATH = 96; // max length of a game pathname
 
 // Resource counts;
 // Must have this value in sync(-1) with const.h and effect_dispatch_data.cpp
-#define MAX_MODEL_INDEX_BITS	12   // sent as a short
+inline constexpr int MAX_MODEL_INDEX_BITS = 12; // sent as a short
 inline constexpr auto MAX_MODELS = (1<<MAX_MODEL_INDEX_BITS);
 
 inline constexpr auto MAX_GENERIC_INDEX_BITS = 9;

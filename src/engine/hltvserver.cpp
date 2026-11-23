@@ -12,6 +12,7 @@
 #include <PlayerState.h>
 #include <ihltvdirector.h>
 import std;
+import std.compat;
 import ks.core.basetypes;
 import ks.core.cmdline;
 import ks.core.dbg;
@@ -22,7 +23,6 @@ import ks.core.types;
 import ks.core.vprof;
 import ks.core.wchartypes;
 import ks.platform;
-import ks.simd;
 import ks.tier1.bit_ops;
 import ks.tier1.bitbuf;
 import ks.tier1.checksum_crc;
@@ -36,8 +36,8 @@ import ks.tier1.playerid;
 import ks.tier1.strtools;
 
 #include "hltvserver.h"
-#include "sv_client.h"
-#include "hltvclient.h"
+#include "baseclient.h"
+#include "baseclient.h"
 #include "server.h"
 #include "sv_main.h"
 #include "framesnapshot.h"
@@ -53,11 +53,21 @@ import ks.tier1.strtools;
 #include "serializedentity.h"
 #include "changeframelist.h"
 #include "ihltv.h"
-#include "facade/ihltvserver.inl"
+#include "cl_demo.h"
+CHLTVServer &IHLTVServer::self()
+{
+	// CHLTVServer is the only class derived from IHLTVServer
+	return static_cast< CHLTVServer & >( *this );
+}
+
+void IHLTVServer::StopRecording( const CGameInfo *pGameInfo )
+{
+	self().StopRecordingAndFreeFrames( false, pGameInfo );
+}
 
 extern ConVar tv_snapshotrate, tv_snapshotrate1;
 
-extern CNetworkStringTableContainer *networkStringTableContainerClient;
+extern INetworkStringTableContainer *networkStringTableContainerClient;
 
 //we do not want our snapshot frames to be mixed in with the default snapshot frames
 static const uint32 knHLTVSnapshotSet = CFrameSnapshotManager::knDefaultSnapshotSet + 1;
@@ -533,9 +543,8 @@ void CHLTVFrame::FreeBuffers( void )
 
 CHLTVServer::CHLTVServer( uint nInstanceIndex, float flSnapshotRate )
 	: CBaseServer( server_kind_t::hltv )
-	, IDemoPlayer( player_kind_t::hltv )
 	, m_DemoRecorder( this )
-	, m_ClientState( this )
+	, m_ClientState( CClientState::state_kind_t::hltv, this )
 	, m_nInstanceIndex( nInstanceIndex )
 	, m_flSnapshotRate( flSnapshotRate )
 {
@@ -594,7 +603,7 @@ void CHLTVServer::SetMaxClients( int number )
 	m_nMaxclients = clamp( number, 0, ABSOLUTE_PLAYER_LIMIT );
 }
 
-void CHLTVServer::StartMaster(CGameClient *client)
+void CHLTVServer::StartMaster(CBaseClient *client)
 {
 	m_nExternalTotalViewers = 0;
 	m_nExternalLinkedViewers = 0;
@@ -623,7 +632,7 @@ void CHLTVServer::StartMaster(CGameClient *client)
 	CPlayerState *player = static_cast<CPlayerState *>( serverGameClients->GetPlayerState( m_MasterClient->edict ) );
 	player->hltv = true;
 
-	m_Server = (CGameServer*)m_MasterClient->GetServer();
+	m_Server = (CBaseServer*)m_MasterClient->GetServer();
 
 	// set default user settings
 	m_MasterClient->m_ConVars->SetString( "name", tv_name.GetString() );
@@ -683,8 +692,6 @@ void CHLTVServer::StartMaster(CGameClient *client)
 	V_strncpy( m_szMapname, m_Server->m_szMapname, sizeof(m_szMapname) );
 	V_strncpy( m_szSkyname, m_Server->m_szSkyname, sizeof(m_szSkyname) );
 
-	NET_ListenSocket( m_Socket, true );	// activated HLTV TCP socket
-
 	m_MasterClient->ExecuteStringCommand( "spectate" ); // become a spectator
 
 	m_MasterClient->UpdateUserSettings(); // make sure UserInfo is correct
@@ -727,7 +734,7 @@ void CHLTVServer::StartDemo( const char *filename )
 
 }
 
-bool CHLTVServer::DispatchToRelay( CHLTVClient *pClient )
+bool CHLTVServer::DispatchToRelay( CBaseClient *pClient )
 {
 	if ( tv_dispatchmode.GetInt() <= DISPATCH_MODE_OFF )
 		return false; // don't redirect
@@ -882,28 +889,25 @@ void CHLTVServer::StartRelay()
 	m_nSpawnCount++;
 }
 
-int	CHLTVServer::GetHLTVSlot( void )
-{
-	return m_nPlayerSlot;
-}
 
-float CHLTVServer::GetOnlineTime( void )
+float IHLTVServer::GetOnlineTime()
 {
 	return std::max<std::common_type_t<int, double>>(0, net_time - m_flStartTime);
 }
 
-void CHLTVServer::GetLocalStats( int &proxies, int &slots, int &clients )
+void IHLTVServer::GetLocalStats( int &proxies, int &slots, int &clients )
 {
-	int numSlots = GetMaxClients();
+	auto &tv = self();
+	int numSlots = tv.GetMaxClients();
 	if ( tv_maxclients_relayreserved.GetInt() > 0 )
 		numSlots -= tv_maxclients_relayreserved.GetInt();
 	numSlots = std::max( 0, numSlots );
 
-	int numClients = GetNumClients();
+	int numClients = tv.GetNumClients();
 	if ( numClients > numSlots )
 		numSlots = numClients;
 
-	proxies = GetNumProxies();
+	proxies = tv.GetNumProxies();
 	clients = numClients;
 	slots = numSlots;
 }
@@ -925,33 +929,34 @@ void CHLTVServer::GetRelayStats( int &proxies, int &slots, int &clients )
 	}
 }
 
-void CHLTVServer::GetGlobalStats( int &proxies, int &slots, int &clients )
+void IHLTVServer::GetGlobalStats( int &proxies, int &slots, int &clients )
 {
+	auto &tv = self();
 	// the master proxy is the only one that really has all data to generate
 	// global stats
 	if ( IsMasterProxy() )
 	{
-		GetRelayStats( m_nGlobalProxies, m_nGlobalSlots, m_nGlobalClients );
+		tv.GetRelayStats( tv.m_nGlobalProxies, tv.m_nGlobalSlots, tv.m_nGlobalClients );
 
-		int numSlots = GetMaxClients();
+		int numSlots = tv.GetMaxClients();
 		if ( tv_maxclients_relayreserved.GetInt() > 0 )
 			numSlots -= tv_maxclients_relayreserved.GetInt();
 		numSlots = std::max( 0, numSlots );
 		
-		int numClients = GetNumClients();
+		int numClients = tv.GetNumClients();
 
 		if ( numClients > numSlots )
 			numSlots = numClients;
 
-		m_nGlobalSlots += numSlots;
-		m_nGlobalClients += numClients;
+		tv.m_nGlobalSlots += numSlots;
+		tv.m_nGlobalClients += numClients;
 	}
 
 	// if this is a relay proxies, global data comes via the 
 	// wire from the master proxy
-	proxies = m_nGlobalProxies;
-	slots = m_nGlobalSlots;
-	clients = m_nGlobalClients;
+	proxies = tv.m_nGlobalProxies;
+	slots = tv.m_nGlobalSlots;
+	clients = tv.m_nGlobalClients;
 }
 
 void CHLTVServer::GetExternalStats( int &numExternalTotalViewers, int &numExternalLinkedViewers )
@@ -971,15 +976,16 @@ void CHLTVServer::UpdateHltvExternalViewers( uint32 numTotalViewers, uint32 numL
 	m_nExternalLinkedViewers = numLinkedViewers;
 }
 
-const netadr_t *CHLTVServer::GetRelayAddress( void )
+const netadr_t *IHLTVServer::GetRelayAddress()
 {
+	auto &tv = self();
 	if ( IsMasterProxy() )
 	{
 		return &net_local_adr; // TODO wrong port
 	}
-	else if ( m_ClientState.m_NetChannel )
+	else if ( tv.m_ClientState.m_NetChannel )
 	{
-		const ns_address &adr = m_ClientState.m_NetChannel->GetRemoteAddress();
+		const ns_address &adr = tv.m_ClientState.m_NetChannel->GetRemoteAddress();
 		if ( adr.IsType<netadr_t>() )
 			return &adr.AsType<netadr_t>();
 	}
@@ -987,22 +993,14 @@ const netadr_t *CHLTVServer::GetRelayAddress( void )
 	return nullptr;
 }
 
-bool CHLTVServer::IsMasterProxy( void )
-{
-	return ( m_MasterClient != nullptr );
-}
 
 bool CHLTVServer::IsTVRelay()
 {
 	return !IsMasterProxy();
 }
 
-bool CHLTVServer::IsDemoPlayback( void )
-{
-	return false;
-}
 
-void CHLTVServer::BroadcastLocalTitle( CHLTVClient *client ) 
+void CHLTVServer::BroadcastLocalTitle( CBaseClient *client ) 
 {
 	IGameEvent *event = g_GameEventManager.CreateEvent( "hltv_title", true );
 
@@ -1066,7 +1064,7 @@ void CHLTVServer::BroadcastLocalChat( const char *pszChat, const char *pszGroup 
 
 	for ( int i = 0; i < std::ssize( m_Clients ); i++ )
 	{
-		CHLTVClient *cl = Client(i);
+		CBaseClient *cl = Client(i);
 
 		if ( !cl->IsActive() || !cl->IsSpawned() || cl->IsHLTV() )
 			continue;
@@ -1096,7 +1094,7 @@ void CHLTVServer::BroadcastEventLocal( IGameEvent *event, bool bReliable )
 
 	for ( int i = 0; i < std::ssize( m_Clients ); i++ )
 	{
-		CHLTVClient *cl = Client(i);
+		CBaseClient *cl = Client(i);
 
 		if ( !cl->IsActive() || !cl->IsSpawned() || cl->IsHLTV() )
 			continue;
@@ -1114,8 +1112,9 @@ void CHLTVServer::BroadcastEventLocal( IGameEvent *event, bool bReliable )
 		Msg("SourceTV broadcast local event: %s\n", event->GetName() );
 }
 
-void CHLTVServer::BroadcastEvent(IGameEvent *event)
+void IHLTVServer::BroadcastEvent( IGameEvent *event )
 {
+	auto &tv = self();
 	CSVCMsg_GameEvent_t eventMsg;
 
 	// create bit stream from KeyValues
@@ -1125,30 +1124,30 @@ void CHLTVServer::BroadcastEvent(IGameEvent *event)
 		return;
 	}
 
-	BroadcastMessage( eventMsg, true, true );
+	tv.BroadcastMessage( eventMsg, true, true );
 
-	if ( m_DemoRecorder.IsRecording() )
+	if ( tv.m_DemoRecorder.IsRecording() )
 	{
-		eventMsg.WriteToBuffer( m_DemoEventWriteBuffer );
+		eventMsg.WriteToBuffer( tv.m_DemoEventWriteBuffer );
 	}
 
 	if ( tv_debug.GetBool() )
 		Msg("SourceTV broadcast event: %s\n", event->GetName() );
 }
  
-bool CHLTVServer::IsRecording()
+bool IHLTVServer::IsRecording()
 {
-	return m_DemoRecorder.IsRecording();
+	return self().m_DemoRecorder.IsRecording();
 }
 
-const char* CHLTVServer::GetRecordingDemoFilename()
+const char* IHLTVServer::GetRecordingDemoFilename()
 {
-	return m_DemoRecorder.GetDemoFilename();
+	return self().m_DemoRecorder.GetDemoFilename();
 }
 
-void CHLTVServer::StartAutoRecording()
+void IHLTVServer::StartAutoRecording()
 {
-	return m_DemoRecorder.StartAutoRecording();
+	self().m_DemoRecorder.StartAutoRecording();
 }
 
 void CHLTVServer::FireGameEvent(IGameEvent *event)
@@ -1231,7 +1230,7 @@ void CHLTVServer::StopRecordingAndFreeFrames( bool bFreeFrames, const CGameInfo 
 
 CBaseClient *CHLTVServer::CreateNewClient(int slot )
 {
-	return new CHLTVClient( slot, this );
+	return new CBaseClient( CBaseClient::client_kind_t::hltv, slot, this );
 }
 
 void CHLTVServer::InstallStringTables( void )
@@ -1251,15 +1250,15 @@ void CHLTVServer::InstallStringTables( void )
 	for ( int i =0; i<numTables; i++)
 	{
 		// iterate through server tables
-		CNetworkStringTable *serverTable = 
-			(CNetworkStringTable*)m_Server->m_StringTables->GetTable( i );
+		INetworkStringTable *serverTable = 
+			m_Server->m_StringTables->GetTable( i );
 
 		if ( !serverTable )
 			continue;
 
 		// get matching client table
-		CNetworkStringTable *hltvTable = 
-			(CNetworkStringTable*)m_StringTables->CreateStringTable(
+		INetworkStringTable *hltvTable = 
+			m_StringTables->CreateStringTable(
 				serverTable->GetTableName(),
 				serverTable->GetMaxStrings(),
 				serverTable->GetUserDataSize(),
@@ -1293,8 +1292,8 @@ void CHLTVServer::UninstallStringTables( void )
 	for ( int i = 0; i < numTables; i++ )
 	{
 		// iterate through server tables
-		CNetworkStringTable *serverTable =
-			( CNetworkStringTable* )m_Server->m_StringTables->GetTable( i );
+		INetworkStringTable *serverTable =
+			m_Server->m_StringTables->GetTable( i );
 
 		if ( !serverTable )
 			continue;
@@ -1315,7 +1314,7 @@ void CHLTVServer::RestoreTick( int tick )
 	for ( int i =0; i<numTables; i++)
 	{
 			// iterate through server tables
-		CNetworkStringTable *pTable = (CNetworkStringTable*) m_StringTables->GetTable( i );
+		INetworkStringTable *pTable = m_StringTables->GetTable( i );
 		pTable->RestoreTick( tick );
 	}
 
@@ -2316,7 +2315,7 @@ void CHLTVServer::SendClientMessages( bool bSendSnapshots )
 	// build individual updates
 	for ( int i=0; i< std::ssize( m_Clients ); i++ )
 	{
-		CHLTVClient* client = Client(i);
+		CBaseClient* client = Client(i);
 		
 		// Update Host client send state...
 		if ( !client->ShouldSendMessages() )
@@ -2342,7 +2341,7 @@ void CHLTVServer::SendClientMessages( bool bSendSnapshots )
 }
 
 
-bool CHLTVServer::SendClientMessages( CHLTVClient *client )
+bool CHLTVServer::SendClientMessages( CBaseClient *client )
 {
 	// Update Host client send state...
 	if ( !client->ShouldSendMessages() )
@@ -2555,15 +2554,6 @@ bf_write *CHLTVServer::GetBuffer( int nBuffer )
 	return &m_HLTVFrame.m_Messages[nBuffer];
 }
 
-IServer *CHLTVServer::GetBaseServer()
-{
-	return (IServer*)this;
-}
-
-IHLTVDirector *CHLTVServer::GetDirector()
-{
-	return m_Director;
-}
 
 CClientFrame *CHLTVServer::GetDeltaFrame( int nTick )
 {
@@ -2903,8 +2893,8 @@ bool CHLTVServer::StartPlayback( const char *filename, bool bAsTimeDemo, CDemoPl
 		return false;
 	}
 	
-	// create a fake channel with a NULL address (no encryption)
-	m_ClientState.m_NetChannel = NET_CreateNetChannel( NS_CLIENT, nullptr, "DEMO", &m_ClientState, nullptr, false );
+	// create a fake channel with a NULL address
+	m_ClientState.m_NetChannel = NET_CreateNetChannel( NS_CLIENT, nullptr, "DEMO", &m_ClientState, 0, false );
 
 	if ( !m_ClientState.m_NetChannel )
 	{
@@ -3029,7 +3019,7 @@ void CHLTVServer::ReadCompleteDemoFile()
 					demoPacket.size = length;
 					demoPacket.message.StartReading( buffer,  length );
 
-					m_ClientState.m_NetChannel->ProcessPacket( &demoPacket, false );
+					m_ClientState.m_NetChannel->ProcessPayload( demoPacket.message );
 				}
 			}
 	
@@ -3174,19 +3164,17 @@ const char *CHLTVServer::GetHltvRelayPassword() const
 	return password;
 }
 
-IClient *CHLTVServer::ConnectClient ( const ns_address &adr, int protocol, int challenge, int authProtocol, 
+CBaseClient *CHLTVServer::ConnectClient ( const ns_address &adr, int protocol, int challenge, int authProtocol, 
 									 const char *name, const char *password, const char *hashedCDkey, int cdKeyLen,
-									const SplitPlayerConnects_t &splitScreenClients, bool isClientLowViolence, CrossPlayPlatform_t clientPlatform,
-									const byte *pbEncryptionKey, int nEncryptionKeyIndex )
+									const SplitPlayerConnects_t &splitScreenClients, bool isClientLowViolence, CrossPlayPlatform_t clientPlatform )
 {
-	IClient	*client = (CHLTVClient*)CBaseServer::ConnectClientBase( 
-		adr, protocol, challenge,authProtocol, name, password, hashedCDkey, cdKeyLen, splitScreenClients, isClientLowViolence, clientPlatform,
-		pbEncryptionKey, nEncryptionKeyIndex );
+	CBaseClient	*client = CBaseServer::ConnectClientBase( 
+		adr, protocol, challenge,authProtocol, name, password, hashedCDkey, cdKeyLen, splitScreenClients, isClientLowViolence, clientPlatform );
 
 	if ( client )
 	{
 		// remember password
-		CHLTVClient *pHltvClient = (CHLTVClient*)client;
+		CBaseClient *pHltvClient = client;
 		V_strncpy( pHltvClient->m_szPassword, password, sizeof(pHltvClient->m_szPassword) );
 	}
 
@@ -3395,11 +3383,11 @@ static void tv_status( const CCommand &args )
 		ConMsg( "# userid name uniqueid connected ping loss state rate adr\n" );
 		for ( int j = 0; j < hltv->GetClientCount(); j++ )
 		{
-			IClient	*client = hltv->GetClient( j );
+			CBaseClient	*client = hltv->GetClient( j );
 			if ( !client || !client->IsConnected() )
 				continue; // not connected yet, maybe challenging
 
-			extern void Host_Status_PrintClient( IClient *client, bool bShowAddress, void( *print ) ( const char *fmt, ... ) );
+			extern void Host_Status_PrintClient( CBaseClient *client, bool bShowAddress, void( *print ) ( const char *fmt, ... ) );
 			Host_Status_PrintClient( client, true, ConMsg );
 		}
 	}
@@ -3441,7 +3429,7 @@ static void sv_getinfo( const CCommand &args )
 		return;
 	}
 
-	IClient *pClient = psv->GetClient( nClientID );
+	CBaseClient *pClient = psv->GetClient( nClientID );
 	if ( !pClient || !pClient->IsConnected() )
 	{
 		ConMsg( "Client #%d is %s\n", nClientID, pClient ? "not connected" : "null" );
@@ -3624,7 +3612,7 @@ static void tv_clients( const CCommand &args )
 
 		for ( int i = 0; i < hltv->GetClientCount(); i++ )
 		{
-			CHLTVClient *client = hltv->Client( i );
+			CBaseClient *client = hltv->Client( i );
 			INetChannel *netchan = client->GetNetChannel();
 
 			if ( !netchan )
@@ -3764,7 +3752,7 @@ void EditDemo_f( const CCommand &args )
 	if ( hltv )
 	{
 		// set current demo player to client demo player
-		demoplayer = hltv;
+		g_pClientDemoPlayer->SetHltvSource( hltv );
 
 		//
 		// open the demo file
@@ -3788,3 +3776,154 @@ static int g_editdemo_CompletionFunc( const char *partial, char commands[ COMMAN
 }
 static ConCommand editdemo_command( "editdemo", EditDemo_f, "Edit a recorded demo file (.dem ).", 0, g_editdemo_CompletionFunc );
 #endif
+
+//-----------------------------------------------------------------------------
+// CBaseServer members whose implementation depends on the server kind
+//-----------------------------------------------------------------------------
+CHLTVServer *CBaseServer::as_hltv()
+{
+	// only CHLTVServer constructs a CBaseServer of kind hltv, so this is a downcast to the dynamic type
+	return m_server_kind == server_kind_t::hltv ? static_cast< CHLTVServer * >( this ) : nullptr;
+}
+
+void CBaseServer::Clear()
+{
+	if ( auto *tv = as_hltv() )
+		tv->Clear();
+	else
+		game_Clear();
+}
+
+CBaseClient * CBaseServer::ConnectClient( const ns_address &adr, int protocol, int challenge, int authProtocol, const char *name, const char *password, const char *hashedCDkey, int cdKeyLen, const SplitPlayerConnects_t &splitScreenClients, bool isClientLowViolence, CrossPlayPlatform_t clientPlatform )
+{
+	if ( auto *tv = as_hltv() )
+		return tv->ConnectClient( adr, protocol, challenge, authProtocol, name, password, hashedCDkey, cdKeyLen, splitScreenClients, isClientLowViolence, clientPlatform );
+	return ConnectClientBase( adr, protocol, challenge, authProtocol, name, password, hashedCDkey, cdKeyLen, splitScreenClients, isClientLowViolence, clientPlatform );
+}
+
+CBaseClient * CBaseServer::CreateNewClient( int slot )
+{
+	if ( auto *tv = as_hltv() )
+		return tv->CreateNewClient( slot );
+	return game_CreateNewClient( slot );
+}
+
+void CBaseServer::FillServerInfo( ks::net::CSVCMsg_ServerInfo &serverinfo )
+{
+	if ( auto *tv = as_hltv() )
+		tv->FillServerInfo( serverinfo );
+	else
+		FillServerInfoBase( serverinfo );
+}
+
+int CBaseServer::GetChallengeType( const ns_address &adr )
+{
+	if ( auto *tv = as_hltv() )
+		return tv->GetChallengeType( adr );
+	return GetChallengeTypeBase( adr );
+}
+
+bool CBaseServer::GetClassBaseline( ServerClass *pClass, SerializedEntityHandle_t *pHandle )
+{
+	if ( auto *tv = as_hltv() )
+		return tv->GetClassBaseline( pClass, pHandle );
+	return GetClassBaselineBase( pClass, pHandle );
+}
+
+const char * CBaseServer::GetName() const
+{
+	if ( auto *tv = const_cast< CBaseServer * >( this )->as_hltv() )
+		return tv->GetName();
+	return GetNameBase();
+}
+
+void CBaseServer::GetNetStats( float &avgIn, float &avgOut )
+{
+	if ( auto *tv = as_hltv() )
+		tv->GetNetStats( avgIn, avgOut );
+	else
+		GetNetStatsBase( avgIn, avgOut );
+}
+
+const char * CBaseServer::GetPassword() const
+{
+	if ( auto *tv = const_cast< CBaseServer * >( this )->as_hltv() )
+		return tv->GetPassword();
+	return GetPasswordBase();
+}
+
+bool CBaseServer::GetRedirectAddressForConnectClient( const ns_address &adr, const SplitPlayerConnects_t &splitScreenClients, ns_address *pNetAdrRedirect )
+{
+	if ( auto *tv = as_hltv() )
+		return tv->GetRedirectAddressForConnectClient( adr, splitScreenClients, pNetAdrRedirect );
+	return GetRedirectAddressForConnectClientBase( adr, splitScreenClients, pNetAdrRedirect );
+}
+
+void CBaseServer::Init( bool isDedicated )
+{
+	if ( auto *tv = as_hltv() )
+		tv->Init( isDedicated );
+	else
+		game_Init( isDedicated );
+}
+
+bool CBaseServer::IsHLTV() const
+{
+	if ( auto *tv = const_cast< CBaseServer * >( this )->as_hltv() )
+		return tv->IsHLTV();
+	return IsHLTVBase();
+}
+
+bool CBaseServer::IsMultiplayer() const
+{
+	if ( auto *tv = const_cast< CBaseServer * >( this )->as_hltv() )
+		return tv->IsMultiplayer();
+	return IsMultiplayerBase();
+}
+
+bool CBaseServer::IsPausable() const
+{
+	if ( auto *tv = const_cast< CBaseServer * >( this )->as_hltv() )
+		return IsPausableBase();
+	return game_IsPausable();
+}
+
+void CBaseServer::RemoveClientFromGame( CBaseClient *client )
+{
+	if ( auto *tv = as_hltv() )
+		RemoveClientFromGameBase( client );
+	else
+		game_RemoveClientFromGame( client );
+}
+
+void CBaseServer::SendClientMessages( bool bSendSnapshots )
+{
+	if ( auto *tv = as_hltv() )
+		tv->SendClientMessages( bSendSnapshots );
+	else
+		game_SendClientMessages( bSendSnapshots );
+}
+
+void CBaseServer::SetMaxClients( int number )
+{
+	if ( auto *tv = as_hltv() )
+		tv->SetMaxClients( number );
+	else
+		game_SetMaxClients( number );
+}
+
+void CBaseServer::Shutdown()
+{
+	if ( auto *tv = as_hltv() )
+		tv->Shutdown();
+	else
+		game_Shutdown();
+}
+
+void CBaseServer::UserInfoChanged( int nClientIndex )
+{
+	if ( auto *tv = as_hltv() )
+		tv->UserInfoChanged( nClientIndex );
+	else
+		UserInfoChangedBase( nClientIndex );
+}

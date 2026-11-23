@@ -5,7 +5,6 @@
 import ks.core.basetypes;
 import ks.core.platform;
 import ks.platform;
-import ks.simd;
 #include "dt_common.h"
 import std;
 

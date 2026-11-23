@@ -5,7 +5,7 @@
 
 #define IMPLEMENT_REFLECT_DATAMAP( className )                                                  \
 	datamap_t className::m_DataMap = { .dataClassName = #className };                                  \
-	datamap_t *className::GetDataDescMap( void )                                                   \
+	datamap_t *className::GetDataDescMap_Impl( void )                                                   \
 	{                                                                                             \
 		/* BaseClass is a private typedef in places, so this member is the one scope that can    \
 		   name it. See base_owner_matches: the reflective walk and the legacy chain must        \
@@ -77,7 +77,7 @@
 	}
 #define IMPLEMENT_REFLECT_DATAMAP_NO_BASE( className )                                             \
 	datamap_t className::m_DataMap = { .dataClassName = #className };                                  \
-	datamap_t *className::GetDataDescMap( void ) { return &m_DataMap; }                            \
+	datamap_t *className::GetDataDescMap_Impl( void ) { return &m_DataMap; }                            \
 	namespace className##_ReflectDataDescInit                                                     \
 	{                                                                                             \
 		static datamap_t &Map() { return [: ks::reflect::static_member_of(                         \

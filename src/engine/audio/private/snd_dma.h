@@ -8,7 +8,6 @@ import ks.math.compressed_vector;
 import ks.math.mathlib;
 import ks.math.vector;
 import ks.platform;
-import ks.simd;
 import ks.tier1.convar;
 #include "bspflags.h"
 #include "soundflags.h"

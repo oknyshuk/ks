@@ -6,30 +6,28 @@
 
 import std;
 import ks.platform;
-import ks.simd;
 #include "materialsystem/icustommaterial.h"
 
 class IMaterial;
 class CCustomMaterialOwner;
-class CCompositeTexture;
 
 // classes that want to have a custom material should derive from this
 class CCustomMaterialOwner
 {
 public:
-	virtual ~CCustomMaterialOwner()	{ ClearCustomMaterials( true ); }
+	~CCustomMaterialOwner()	{ ClearCustomMaterials( true ); }
 	CCustomMaterialOwner() = default;
 	CCustomMaterialOwner( const CCustomMaterialOwner & ) = delete;	// holds references; see DuplicateCustomMaterialsToOther
 	CCustomMaterialOwner &operator=( const CCustomMaterialOwner & ) = delete;
 	CCustomMaterialOwner( CCustomMaterialOwner && ) = default;
 	CCustomMaterialOwner &operator=( CCustomMaterialOwner && ) = default;
 	ICustomMaterial *GetCustomMaterial( int nIndex = 0 ) const; // returns NULL if the index is out of range
-	virtual void SetCustomMaterial( ICustomMaterial* pCustomMaterial, int nIndex = 0 );	// either replaces and existing material (releasing the old one), or adds one to the vector
+	void SetCustomMaterial( ICustomMaterial* pCustomMaterial, int nIndex = 0 );	// either replaces and existing material (releasing the old one), or adds one to the vector
 	bool IsCustomMaterialValid( int nIndex = 0 ) const;
 	int GetCustomMaterialCount() const { return std::ssize( m_ppCustomMaterials ); }
 	void ClearCustomMaterials( bool bPurge = false );
-	virtual void OnCustomMaterialsUpdated() {}
-	virtual void DuplicateCustomMaterialsToOther( CCustomMaterialOwner *pOther ) const;
+	void OnCustomMaterialsUpdated() {}
+	void DuplicateCustomMaterialsToOther( CCustomMaterialOwner *pOther ) const;
 
 private:
 	// Pointers to custom materials owned by the mat system for this entity. Index

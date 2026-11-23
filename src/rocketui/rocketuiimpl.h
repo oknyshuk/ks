@@ -21,8 +21,7 @@ import ks.tier1.interfaces;
 
 class DeviceCallbacks;
 
-class RocketUIImpl : public CTier3AppSystem<IRocketUI> {
-  typedef CTier3AppSystem<IRocketUI> BaseClass;
+class RocketUIImpl {
   friend class DeviceCallbacks;
 
 public:
@@ -80,30 +79,28 @@ protected:
 
   // IAppSystem
 public:
-  virtual bool Connect(CreateInterfaceFn factory);
-  virtual void Disconnect(void);
-  virtual void *QueryInterface(const char *pInterfaceName);
-  virtual InitReturnVal_t Init(void);
-  virtual void Shutdown(void);
-  virtual AppSystemTier_t GetTier(void) { return APP_SYSTEM_TIER3; }
+  bool Connect();
+  void Disconnect(void);
+  InitReturnVal_t Init(void);
+  void Shutdown(void);
 
   // IRocketUI Interface Methods
 public:
-  virtual void RunFrame(float time);
-  virtual bool ReloadDocuments();
-  virtual bool HandleInputEvent(const InputEvent_t &event);
-  virtual void SetInputHook(InputHookFn hookFunc) { m_pInputHook = hookFunc; }
-  virtual bool IsConsumingInput(void);
-  virtual Rml::ElementDocument *
+  void RunFrame(float time);
+  bool ReloadDocuments();
+  bool HandleInputEvent(const InputEvent_t &event);
+  void SetInputHook(InputHookFn hookFunc) { m_pInputHook = hookFunc; }
+  bool IsConsumingInput(void);
+  Rml::ElementDocument *
   LoadDocumentFile(RocketDesinationContext_t ctx, const char *filepath,
                    LoadDocumentFn loadDocumentFunc = nullptr,
                    UnloadDocumentFn unloadDocumentFunc = nullptr);
-  virtual void *RecordHUD();
-  virtual void *RecordMenu();
-  virtual void RenderHUDFrame(void *cmdList);
-  virtual void RenderMenuFrame(void *cmdList);
-  virtual Rml::Context *AccessHudContext();
-  virtual Rml::Context *AccessMenuContext();
+  void *RecordHUD();
+  void *RecordMenu();
+  void RenderHUDFrame(void *cmdList);
+  void RenderMenuFrame(void *cmdList);
+  Rml::Context *AccessHudContext();
+  Rml::Context *AccessMenuContext();
 
   void AddDeviceDependentObject(IShaderDeviceDependentObject *pObject);
   void RemoveDeviceDependentObject(IShaderDeviceDependentObject *pObject);
@@ -137,9 +134,9 @@ public:
   int m_iRefCount;
   RocketUIImpl *m_pRocketUI;
 
-  DeviceCallbacks(void) : m_iRefCount(1), m_pRocketUI(nullptr) {}
+  DeviceCallbacks(void) : IShaderDeviceDependentObject(this), m_iRefCount(1), m_pRocketUI(nullptr) {}
 
-  virtual void DeviceLost(void) {
+  void DeviceLost(void) {
     // Stop UI rendering until the device is reset. The renderer holds no
     // D3DPOOL_DEFAULT resources so this isn't required for Reset() to succeed,
     // but it cheaply enforces the "never touch a lost device" invariant.
@@ -147,14 +144,14 @@ public:
       m_pRocketUI->m_bDeviceActive = false;
   }
 
-  virtual void DeviceReset(void *pDevice, void *pPresentParameters,
+  void DeviceReset(void *pDevice, void *pPresentParameters,
                            void *pHWnd) {
     m_pRocketUI->SetRenderingDevice((IDirect3DDevice9 *)pDevice,
                                     (D3DPRESENT_PARAMETERS *)pPresentParameters,
                                     (HWND)pHWnd);
   }
 
-  virtual void ScreenSizeChanged(int width, int height) {
+  void ScreenSizeChanged(int width, int height) {
     m_pRocketUI->SetScreenSize(width, height);
   }
 };

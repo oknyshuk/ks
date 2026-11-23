@@ -12,7 +12,6 @@ import ks.math.vector2d;
 import ks.math.vmatrix;
 import ks.math.volumeculler;
 import ks.platform;
-import ks.simd;
 import ks.tier1.convar;
 import ks.tier1.exprevaluator;
 import ks.tier1.iconvar;
@@ -36,6 +35,7 @@ import ks.vstdlib.jobthread;
 #include "istudiorender.h"
 #include "materialsystem/imesh.h"
 import std;
+import std.compat;
 #include "host.h"
 #include "view.h"
 #include "client.h"
@@ -227,403 +227,382 @@ void Linefile_Draw( void );
 //-----------------------------------------------------------------------------
 // Purpose: Expose rendering interface to client .dll
 //-----------------------------------------------------------------------------
-class CVRenderView : public IVRenderView, public ISpatialLeafEnumerator
+void IVRenderView::TouchLight( dlight_t *light )
 {
-public:
-	void TouchLight( dlight_t *light )
+	int i;
+	
+	i = light - cl_dlights;
+	if (i >= 0 && i < MAX_DLIGHTS)
 	{
-		int i;
-		
-		i = light - cl_dlights;
-		if (i >= 0 && i < MAX_DLIGHTS)
-		{
-			r_dlightchanged |= (1 << i);
-		}
+		r_dlightchanged |= (1 << i);
 	}
+}
 
-	void DrawBrushModel( 
+void IVRenderView::DrawBrushModel( 
 		IClientEntity *baseentity, 
 		model_t *model, 
 		const Vector& origin, 
 		const QAngle& angles, 
 		bool bUnused )
-	{
-		R_DrawBrushModel( baseentity, model, origin, angles, DEPTH_MODE_NORMAL, true, true );
-	}
+{
+	R_DrawBrushModel( baseentity, model, origin, angles, DEPTH_MODE_NORMAL, true, true );
+}
 
-	void DrawBrushModelEx( IClientEntity *baseentity, model_t *model, const Vector& origin, const QAngle& angles, DrawBrushModelMode_t mode )
-	{
-		bool bDrawOpaque = ( mode != DBM_DRAW_TRANSLUCENT_ONLY );
-		bool bDrawTranslucent = ( mode != DBM_DRAW_OPAQUE_ONLY );
-		R_DrawBrushModel( baseentity, model, origin, angles, DEPTH_MODE_NORMAL, bDrawOpaque, bDrawTranslucent );
-	}
+void IVRenderView::DrawBrushModelEx( IClientEntity *baseentity, model_t *model, const Vector& origin, const QAngle& angles, DrawBrushModelMode_t mode )
+{
+	bool bDrawOpaque = ( mode != DBM_DRAW_TRANSLUCENT_ONLY );
+	bool bDrawTranslucent = ( mode != DBM_DRAW_OPAQUE_ONLY );
+	R_DrawBrushModel( baseentity, model, origin, angles, DEPTH_MODE_NORMAL, bDrawOpaque, bDrawTranslucent );
+}
 
-	void DrawBrushModelArray( IMatRenderContext* pRenderContext, int nCount, 
+void IVRenderView::DrawBrushModelArray( IMatRenderContext* pRenderContext, int nCount, 
 		const BrushArrayInstanceData_t *pInstanceData, int nModelTypeFlags )
-	{
+{
 #ifdef _DEBUG
-		for ( int i = 0; i < nCount; ++i )
-		{
-			contract_assert( pRenderContext->IsRenderData( pInstanceData[i].m_pBrushToWorld ) );
-		}
+	for ( int i = 0; i < nCount; ++i )
+	{
+		contract_assert( pRenderContext->IsRenderData( pInstanceData[i].m_pBrushToWorld ) );
+	}
 #endif
 
-		ICallQueue *pCallQueue = pRenderContext->GetCallQueue();
-		if ( !pCallQueue || r_brush_queue_mode.GetInt() == 0 )
+	ICallQueue *pCallQueue = pRenderContext->GetCallQueue();
+	if ( !pCallQueue || r_brush_queue_mode.GetInt() == 0 )
+	{
+		R_DrawBrushModelArray( pRenderContext, nCount, pInstanceData, nModelTypeFlags );
+	}
+	else
+	{
+		CMatRenderData< BrushArrayInstanceData_t > brushArrayData( pRenderContext );
+		if ( !pRenderContext->IsRenderData( pInstanceData ) )
 		{
-			R_DrawBrushModelArray( pRenderContext, nCount, pInstanceData, nModelTypeFlags );
+			pInstanceData = brushArrayData.Lock( nCount, pInstanceData );
 		}
-		else
-		{
-			CMatRenderData< BrushArrayInstanceData_t > brushArrayData( pRenderContext );
-			if ( !pRenderContext->IsRenderData( pInstanceData ) )
-			{
-				pInstanceData = brushArrayData.Lock( nCount, pInstanceData );
-			}
 
-			pCallQueue->QueueCall( static_cast<void (*)( int, const BrushArrayInstanceData_t *, int )>( R_DrawBrushModelArray ), nCount, pInstanceData, nModelTypeFlags );
-		}
+		pCallQueue->QueueCall( static_cast<void (*)( int, const BrushArrayInstanceData_t *, int )>( R_DrawBrushModelArray ), nCount, pInstanceData, nModelTypeFlags );
 	}
+}
 
-	// Draw brush model shadow
-	void DrawBrushModelShadow( IClientRenderable *pRenderable )
-	{
-		R_DrawBrushModelShadow( pRenderable );
-	}
+// Draw brush model shadow
+void IVRenderView::DrawBrushModelShadow( IClientRenderable *pRenderable )
+{
+	R_DrawBrushModelShadow( pRenderable );
+}
 
-	void DrawIdentityBrushModel( IWorldRenderList *pList, model_t *model )
-	{
-		R_DrawIdentityBrushModel( pList, model );
-	}
+void IVRenderView::DrawIdentityBrushModel( IWorldRenderList *pList, model_t *model )
+{
+	R_DrawIdentityBrushModel( pList, model );
+}
 
-	void Draw3DDebugOverlays( void )
-	{
-		DrawSavedModelDebugOverlays();
+void IVRenderView::Draw3DDebugOverlays( void )
+{
+	DrawSavedModelDebugOverlays();
 
+	SpatialPartition()->DrawDebugOverlays();
 
-		SpatialPartition()->DrawDebugOverlays();
+	CDebugOverlay::Draw3DOverlays();
 
-		CDebugOverlay::Draw3DOverlays();
+	// Render occlusion debugging info
+	OcclusionSystem()->DrawDebugOverlays();
+}
 
-		// Render occlusion debugging info
-		OcclusionSystem()->DrawDebugOverlays();
-	}
+static void CheckBlend()
+{
+	g_bIsBlendingOrModulating = ( r_blend != 1.0 ) || 
+		( r_colormod[0] != 1.0 ) || ( r_colormod[1] != 1.0 ) || ( r_colormod[2] != 1.0 );
 
-	[[gnu::always_inline]] inline void CheckBlend( void )
-	{
-		g_bIsBlendingOrModulating = ( r_blend != 1.0 ) || 
-			( r_colormod[0] != 1.0 ) || ( r_colormod[1] != 1.0 ) || ( r_colormod[2] != 1.0 );
+}
 
-	}
-	void SetBlend( float blend )
-	{
-		r_blend = blend;
-		CheckBlend();
-	}
+void IVRenderView::SetBlend( float blend )
+{
+	r_blend = blend;
+	CheckBlend();
+}
 
-	float GetBlend( void )
-	{
-		return r_blend;
-	}
+float IVRenderView::GetBlend( void )
+{
+	return r_blend;
+}
 
-	void SetColorModulation( float const* blend )
-	{
-		VectorCopy( blend, r_colormod );
-		CheckBlend();
-	}
+void IVRenderView::SetColorModulation( float const* blend )
+{
+	VectorCopy( blend, r_colormod );
+	CheckBlend();
+}
 
-	void GetColorModulation( float* blend )
-	{
-		VectorCopy( r_colormod, blend );
-	}
+void IVRenderView::GetColorModulation( float* blend )
+{
+	VectorCopy( r_colormod, blend );
+}
 
-	void SceneBegin( void )
-	{
-		g_EngineRenderer->DrawSceneBegin();
-	}
+void IVRenderView::SceneBegin( void )
+{
+	g_EngineRenderer->DrawSceneBegin();
+}
 
-	void SceneEnd( void )
-	{
-		g_EngineRenderer->DrawSceneEnd();
-	}
-	 
-	void GetVisibleFogVolume( const Vector& vEyePoint, const VisOverrideData_t *pVisOverrideData, VisibleFogVolumeInfo_t *pInfo )
-	{
-		R_GetVisibleFogVolume( vEyePoint, pVisOverrideData, pInfo );
-	}
-	
-	IWorldRenderList * CreateWorldList()
-	{
-		return g_EngineRenderer->CreateWorldList();
-	}
+void IVRenderView::SceneEnd( void )
+{
+	g_EngineRenderer->DrawSceneEnd();
+}
 
-	void BuildWorldLists_Epilogue( IWorldRenderList *pList, WorldListInfo_t* pInfo, bool bShadowDepth )
-	{
-		g_EngineRenderer->BuildWorldLists_Epilogue( pList, pInfo, bShadowDepth );
-	}
+ 
+void IVRenderView::GetVisibleFogVolume( const Vector& vEyePoint, const VisOverrideData_t *pVisOverrideData, VisibleFogVolumeInfo_t *pInfo )
+{
+	R_GetVisibleFogVolume( vEyePoint, pVisOverrideData, pInfo );
+}
 
-	void BuildWorldLists( IWorldRenderList *pList, WorldListInfo_t* pInfo, int iForceFViewLeaf, const VisOverrideData_t* pVisData, bool bShadowDepth, float *pReflectionWaterHeight )
-	{
-		g_EngineRenderer->BuildWorldLists( pList, pInfo, iForceFViewLeaf, pVisData, bShadowDepth, pReflectionWaterHeight );
-	}
+IWorldRenderList * IVRenderView::CreateWorldList()
+{
+	return g_EngineRenderer->CreateWorldList();
+}
 
-	void DrawWorldLists( IMatRenderContext *pRenderContext, IWorldRenderList *pList, unsigned long flags, float waterZAdjust )
-	{
-		g_EngineRenderer->DrawWorldLists( pRenderContext, pList, flags, waterZAdjust );
-	}
+void IVRenderView::BuildWorldLists_Epilogue( IWorldRenderList *pList, WorldListInfo_t* pInfo, bool bShadowDepth )
+{
+	g_EngineRenderer->BuildWorldLists_Epilogue( pList, pInfo, bShadowDepth );
+}
 
-	void GetWorldListIndicesInfo( WorldListIndicesInfo_t * pIndicesInfoOut, IWorldRenderList *pList, unsigned long nFlags )
-	{
-		return R_GetWorldListIndicesInfo( pIndicesInfoOut, pList, nFlags );
-	}
+void IVRenderView::BuildWorldLists( IWorldRenderList *pList, WorldListInfo_t* pInfo, int iForceFViewLeaf, const VisOverrideData_t* pVisData, bool bShadowDepth, float *pReflectionWaterHeight )
+{
+	g_EngineRenderer->BuildWorldLists( pList, pInfo, iForceFViewLeaf, pVisData, bShadowDepth, pReflectionWaterHeight );
+}
 
-	// Optimization for top view
-	void DrawTopView( bool enable )
-	{
-		R_DrawTopView( enable );
-	}
+void IVRenderView::DrawWorldLists( IMatRenderContext *pRenderContext, IWorldRenderList *pList, unsigned long flags, float waterZAdjust )
+{
+	g_EngineRenderer->DrawWorldLists( pRenderContext, pList, flags, waterZAdjust );
+}
 
-	void TopViewNoBackfaceCulling( bool bDisable )
-	{
-		R_TopViewNoBackfaceCulling( bDisable );
-	}
+void IVRenderView::GetWorldListIndicesInfo( WorldListIndicesInfo_t * pIndicesInfoOut, IWorldRenderList *pList, unsigned long nFlags )
+{
+	return R_GetWorldListIndicesInfo( pIndicesInfoOut, pList, nFlags );
+}
 
-	void TopViewNoVisCheck( bool bDisable )
-	{
-		R_TopViewNoVisCheck( bDisable );
-	}
+// Optimization for top view
+void IVRenderView::DrawTopView( bool enable )
+{
+	R_DrawTopView( enable );
+}
 
-	void TopViewBounds( Vector2D const& mins, Vector2D const& maxs )
-	{
-		R_TopViewBounds( mins, maxs );
-	}
+void IVRenderView::TopViewNoBackfaceCulling( bool bDisable )
+{
+	R_TopViewNoBackfaceCulling( bDisable );
+}
 
-	void SetTopViewVolumeCuller( const CVolumeCuller *pVolumeCuller )
-	{
-		R_SetTopViewVolumeCuller( pVolumeCuller );
-	}
+void IVRenderView::TopViewNoVisCheck( bool bDisable )
+{
+	R_TopViewNoVisCheck( bDisable );
+}
 
-	void DrawLights( void )
-	{
-		DrawLightSprites();
+void IVRenderView::TopViewBounds( Vector2D const& mins, Vector2D const& maxs )
+{
+	R_TopViewBounds( mins, maxs );
+}
+
+void IVRenderView::SetTopViewVolumeCuller( const CVolumeCuller *pVolumeCuller )
+{
+	R_SetTopViewVolumeCuller( pVolumeCuller );
+}
+
+void IVRenderView::DrawLights( void )
+{
+	DrawLightSprites();
 
 #ifdef USE_CONVARS
-		DrawLightDebuggingInfo();
+	DrawLightDebuggingInfo();
 #endif
-	}
+}
 
-	void DrawMaskEntities( void )
-	{
-		// UNDONE: Don't do this with masked brush models, they should probably be in a separate list
-		// R_DrawMaskEntities()
-	}
+void IVRenderView::DrawMaskEntities( void )
+{
+	// UNDONE: Don't do this with masked brush models, they should probably be in a separate list
+	// R_DrawMaskEntities()
+}
 
-	void DrawTranslucentSurfaces( IMatRenderContext *pRenderContext, IWorldRenderList *pList, int *pSortList, int sortCount, unsigned long flags )
-	{
-		Shader_DrawTranslucentSurfaces( pRenderContext, pList, pSortList, sortCount, flags );
-	}
+void IVRenderView::DrawTranslucentSurfaces( IMatRenderContext *pRenderContext, IWorldRenderList *pList, int *pSortList, int sortCount, unsigned long flags )
+{
+	Shader_DrawTranslucentSurfaces( pRenderContext, pList, pSortList, sortCount, flags );
+}
 
-	bool LeafContainsTranslucentSurfaces( IWorldRenderList *pList, int sortIndex, unsigned long flags )
-	{
-		return Shader_LeafContainsTranslucentSurfaces( pList, sortIndex, flags );
-	}
+bool IVRenderView::LeafContainsTranslucentSurfaces( IWorldRenderList *pList, int sortIndex, unsigned long flags )
+{
+	return Shader_LeafContainsTranslucentSurfaces( pList, sortIndex, flags );
+}
 
-	void DrawLineFile( void )
-	{
-		Linefile_Draw();
-	}
+void IVRenderView::DrawLineFile( void )
+{
+	Linefile_Draw();
+}
 
-	void DrawLightmaps( IWorldRenderList *pList, int pageId )
-	{
-		R_DrawLightmaps( pList, pageId );
-	}
+void IVRenderView::DrawLightmaps( IWorldRenderList *pList, int pageId )
+{
+	R_DrawLightmaps( pList, pageId );
+}
 
-	void ViewSetupVis( bool novis, int numorigins, const Vector origin[] )
-	{
-		g_EngineRenderer->ViewSetupVis( novis, numorigins, origin );
-	}
+void IVRenderView::ViewSetupVis( bool novis, int numorigins, const Vector origin[] )
+{
+	g_EngineRenderer->ViewSetupVis( novis, numorigins, origin );
+}
 
-	void ViewSetupVisEx( bool novis, int numorigins, const Vector origin[], unsigned int &returnFlags )
-	{
-		g_EngineRenderer->ViewSetupVisEx( novis, numorigins, origin, returnFlags );
-	}
+void IVRenderView::ViewSetupVisEx( bool novis, int numorigins, const Vector origin[], unsigned int &returnFlags )
+{
+	g_EngineRenderer->ViewSetupVisEx( novis, numorigins, origin, returnFlags );
+}
 
-	bool AreAnyLeavesVisible( int *leafList, int nLeaves )
-	{
-		return Map_AreAnyLeavesVisible( *host_state.worldbrush, leafList, nLeaves );
-	}
+bool IVRenderView::AreAnyLeavesVisible( int *leafList, int nLeaves )
+{
+	return Map_AreAnyLeavesVisible( *host_state.worldbrush, leafList, nLeaves );
+}
 
-	void ViewDrawFade( byte *color, IMaterial* pFadeMaterial, bool mapFullTextureToScreen )
-	{
-		CVProfScope _( "ViewDrawFade", 0, VPROF_BUDGETGROUP_WORLD_RENDERING, false, BUDGETFLAG_OTHER );
-		g_EngineRenderer->ViewDrawFade( color, pFadeMaterial, mapFullTextureToScreen );
-	}
+void IVRenderView::ViewDrawFade( byte *color, IMaterial* pFadeMaterial, bool mapFullTextureToScreen )
+{
+	CVProfScope _( "ViewDrawFade", 0, VPROF_BUDGETGROUP_WORLD_RENDERING, false, BUDGETFLAG_OTHER );
+	g_EngineRenderer->ViewDrawFade( color, pFadeMaterial, mapFullTextureToScreen );
+}
 
-	void OLD_SetProjectionMatrix( float fov, float zNear, float zFar )
-	{
-		// Here to preserve backwards compat
-	}
+void IVRenderView::OLD_SetProjectionMatrix( float fov, float zNear, float zFar )
+{
+	// Here to preserve backwards compat
+}
 
-	void OLD_SetOffCenterProjectionMatrix( float fov, float zNear, float zFar, float flAspectRatio,
+void IVRenderView::OLD_SetOffCenterProjectionMatrix( float fov, float zNear, float zFar, float flAspectRatio,
 		float flBottom, float flTop, float flLeft, float flRight )
-	{
-		// Here to preserve backwards compat
-	}
+{
+	// Here to preserve backwards compat
+}
 
-	void OLD_SetProjectionMatrixOrtho( float left, float top, float right, float bottom, float zNear, float zFar )
-	{
-		// Here to preserve backwards compat
-	}
+void IVRenderView::OLD_SetProjectionMatrixOrtho( float left, float top, float right, float bottom, float zNear, float zFar )
+{
+	// Here to preserve backwards compat
+}
 
-	colorVec GetLightAtPoint( Vector& pos )
-	{
-		return R_LightPoint( pos );
-	}
+colorVec IVRenderView::GetLightAtPoint( Vector& pos )
+{
+	return R_LightPoint( pos );
+}
 
-	int GetViewEntity( void )
-	{
-		return GetLocalClient().GetViewEntity();
-	}
+int IVRenderView::GetViewEntity( void )
+{
+	return GetLocalClient().GetViewEntity();
+}
 
-	bool IsViewEntity( int entindex )
+bool IVRenderView::IsViewEntity( int entindex )
+{
+	FOR_EACH_VALID_SPLITSCREEN_PLAYER( i )
 	{
-		FOR_EACH_VALID_SPLITSCREEN_PLAYER( i )
-		{
-			if ( GetLocalClient( i ).GetViewEntity() == entindex )
-				return true;
-		}
-		return false;
+		if ( GetLocalClient( i ).GetViewEntity() == entindex )
+			return true;
 	}
+	return false;
+}
 
-	float GetFieldOfView( void )
-	{
-		return g_EngineRenderer->GetFov();
-	}
+float IVRenderView::GetFieldOfView( void )
+{
+	return g_EngineRenderer->GetFov();
+}
 
-	unsigned char **GetAreaBits( void )
-	{
-		return GetBaseLocalClient().GetAreaBits_BackwardCompatibility();
-	}
+unsigned char **IVRenderView::GetAreaBits( void )
+{
+	return GetBaseLocalClient().GetAreaBits_BackwardCompatibility();
+}
 
-	void SetAreaState( 
+void IVRenderView::SetAreaState( 
 			unsigned char chAreaBits[MAX_AREA_STATE_BYTES],
 			unsigned char chAreaPortalBits[MAX_AREA_PORTAL_STATE_BYTES] )
-	{
-		*GetBaseLocalClient().GetAreaBits_BackwardCompatibility() = 0; // Clear the b/w compatibiltiy thing.
-		std::memcpy( GetBaseLocalClient().m_chAreaBits, chAreaBits, MAX_AREA_STATE_BYTES );
-		memcpy( GetBaseLocalClient().m_chAreaPortalBits, chAreaPortalBits, MAX_AREA_PORTAL_STATE_BYTES );
-		GetBaseLocalClient().m_bAreaBitsValid = true;
-	}
+{
+	*GetBaseLocalClient().GetAreaBits_BackwardCompatibility() = 0; // Clear the b/w compatibiltiy thing.
+	std::memcpy( GetBaseLocalClient().m_chAreaBits, chAreaBits, MAX_AREA_STATE_BYTES );
+	memcpy( GetBaseLocalClient().m_chAreaPortalBits, chAreaPortalBits, MAX_AREA_PORTAL_STATE_BYTES );
+	GetBaseLocalClient().m_bAreaBitsValid = true;
+}
 
-	// World fog for world rendering
-	void SetFogVolumeState( int fogVolume, bool useHeightFog )
-	{
-		R_SetFogVolumeState(fogVolume, useHeightFog );
-	}
+// World fog for world rendering
+void IVRenderView::SetFogVolumeState( int fogVolume, bool useHeightFog )
+{
+	R_SetFogVolumeState(fogVolume, useHeightFog );
+}
 
-	void InstallBrushSurfaceRenderer( IBrushRenderer* pBrushRenderer )
-	{
-		R_InstallBrushRenderOverride( pBrushRenderer );
-	}
+void IVRenderView::InstallBrushSurfaceRenderer( IBrushRenderer pBrushRenderer )
+{
+	R_InstallBrushRenderOverride( pBrushRenderer );
+}
 
-	struct BoxIntersectWaterContext_t
+bool IVRenderView::DoesBoxIntersectWaterVolume( const Vector &mins, const Vector &maxs, int leafWaterDataID )
+{
+	bool bFound = false;
+	g_pToolBSPTree->EnumerateLeavesInBox( mins, maxs, [&]( int leaf )
 	{
-		bool m_bFoundWaterLeaf;
-		int m_nLeafWaterDataID;
-	};
-	
-	bool EnumerateLeaf( int leaf, intp context )
-	{
-		BoxIntersectWaterContext_t *pSearchContext = ( BoxIntersectWaterContext_t * )context;
-		mleaf_t *pLeaf = &host_state.worldmodel->brush.pShared->leafs[leaf];
-		if( pLeaf->leafWaterDataID == pSearchContext->m_nLeafWaterDataID )
-		{
-			pSearchContext->m_bFoundWaterLeaf = true;
-			// found it . . stop enumeration
-			return false;
-		}
-		return true;
-	}
+		// stop enumerating once found
+		bFound = host_state.worldmodel->brush.pShared->leafs[leaf].leafWaterDataID == leafWaterDataID;
+		return !bFound;
+	} );
+	return bFound;
+}
 
-	bool DoesBoxIntersectWaterVolume( const Vector &mins, const Vector &maxs, int leafWaterDataID )
-	{
-		BoxIntersectWaterContext_t context;
-		context.m_bFoundWaterLeaf = false;
-		context.m_nLeafWaterDataID = leafWaterDataID;
-		g_pToolBSPTree->EnumerateLeavesInBox( mins, maxs, this, ( intp )&context );
-		return context.m_bFoundWaterLeaf;
-	}
+// Push, pop views
+void IVRenderView::Push3DView( IMatRenderContext *pRenderContext, const CViewSetup &view, int nFlags, ITexture* pRenderTarget, Frustum frustumPlanes )
+{
+	g_EngineRenderer->Push3DView( pRenderContext, view, nFlags, pRenderTarget, frustumPlanes, nullptr );
+}
 
-	// Push, pop views
-	void Push3DView( IMatRenderContext *pRenderContext, const CViewSetup &view, int nFlags, ITexture* pRenderTarget, Frustum frustumPlanes )
-	{
-		g_EngineRenderer->Push3DView( pRenderContext, view, nFlags, pRenderTarget, frustumPlanes, nullptr );
-	}
+void IVRenderView::Push2DView( IMatRenderContext *pRenderContext, const CViewSetup &view, int nFlags, ITexture* pRenderTarget, Frustum frustumPlanes )
+{
+	g_EngineRenderer->Push2DView( pRenderContext, view, nFlags, pRenderTarget, frustumPlanes );
+}
 
-	void Push2DView( IMatRenderContext *pRenderContext, const CViewSetup &view, int nFlags, ITexture* pRenderTarget, Frustum frustumPlanes )
-	{
-		g_EngineRenderer->Push2DView( pRenderContext, view, nFlags, pRenderTarget, frustumPlanes );
-	}
+void IVRenderView::PopView( IMatRenderContext *pRenderContext, Frustum frustumPlanes )
+{
+	g_EngineRenderer->PopView( pRenderContext, frustumPlanes );
+}
 
-	void PopView( IMatRenderContext *pRenderContext, Frustum frustumPlanes )
- 	{
-		g_EngineRenderer->PopView( pRenderContext, frustumPlanes );
-	}
+void IVRenderView::SetMainView( const Vector &vecOrigin, const QAngle &angles )
+{
+	g_EngineRenderer->SetMainView( vecOrigin, angles );
+}
 
-	void SetMainView( const Vector &vecOrigin, const QAngle &angles )
-	{
-		g_EngineRenderer->SetMainView( vecOrigin, angles );
-	}
+void IVRenderView::OverrideViewFrustum( Frustum custom )
+{
+	g_EngineRenderer->OverrideViewFrustum( custom );
+}
 
-	void OverrideViewFrustum( Frustum custom )
-	{
-		g_EngineRenderer->OverrideViewFrustum( custom );
-	}
-
-	void DrawBrushModelShadowDepth( 
+void IVRenderView::DrawBrushModelShadowDepth( 
 		IClientEntity *baseentity, 
 		model_t *model, 
 		const Vector& origin, 
 		const QAngle& angles, 
 		ERenderDepthMode_t DepthMode )
-	{
-		R_DrawBrushModel( baseentity, model, origin, angles, DEPTH_MODE_SHADOW, true, true );
-	}
+{
+	R_DrawBrushModel( baseentity, model, origin, angles, DEPTH_MODE_SHADOW, true, true );
+}
 
-	void UpdateBrushModelLightmap( model_t *model, IClientRenderable *pRenderable )
-	{
-		g_EngineRenderer->UpdateBrushModelLightmap( model, pRenderable );
-	}
-	
-	void BeginUpdateLightmaps( void )
-	{
-		g_EngineRenderer->BeginUpdateLightmaps();
-	}
+void IVRenderView::UpdateBrushModelLightmap( model_t *model, IClientRenderable *pRenderable )
+{
+	g_EngineRenderer->UpdateBrushModelLightmap( model, pRenderable );
+}
 
-	void EndUpdateLightmaps()
-	{
-		g_EngineRenderer->EndUpdateLightmaps();
-	}
+void IVRenderView::BeginUpdateLightmaps( void )
+{
+	g_EngineRenderer->BeginUpdateLightmaps();
+}
 
-	void Push3DView( IMatRenderContext *pRenderContext, const CViewSetup &view, int nFlags, ITexture* pRenderTarget, Frustum frustumPlanes, ITexture* pDepthTexture )
-	{
-		g_EngineRenderer->Push3DView( pRenderContext, view, nFlags, pRenderTarget, frustumPlanes, pDepthTexture );
-	}
+void IVRenderView::EndUpdateLightmaps()
+{
+	g_EngineRenderer->EndUpdateLightmaps();
+}
 
-	void GetMatricesForView( const CViewSetup &view, VMatrix *pWorldToView, VMatrix *pViewToProjection, VMatrix *pWorldToProjection, VMatrix *pWorldToPixels )
-	{
-		view.ComputeViewMatrices( pWorldToView, pViewToProjection, pWorldToProjection );
-		ComputeWorldToScreenMatrix( pWorldToPixels, *pWorldToProjection, view );
-	}
+void IVRenderView::Push3DView( IMatRenderContext *pRenderContext, const CViewSetup &view, int nFlags, ITexture* pRenderTarget, Frustum frustumPlanes, ITexture* pDepthTexture )
+{
+	g_EngineRenderer->Push3DView( pRenderContext, view, nFlags, pRenderTarget, frustumPlanes, pDepthTexture );
+}
 
-	bool DoesBrushModelNeedPowerOf2Framebuffer( const model_t *model )
-	{
-		return !!( model->flags & MODELFLAG_FRAMEBUFFER_TEXTURE );
-	}
-};
+void IVRenderView::GetMatricesForView( const CViewSetup &view, VMatrix *pWorldToView, VMatrix *pViewToProjection, VMatrix *pWorldToProjection, VMatrix *pWorldToPixels )
+{
+	view.ComputeViewMatrices( pWorldToView, pViewToProjection, pWorldToProjection );
+	ComputeWorldToScreenMatrix( pWorldToPixels, *pWorldToProjection, view );
+}
 
-#include "facade/ivrenderview.inl"
+bool IVRenderView::DoesBrushModelNeedPowerOf2Framebuffer( const model_t *model )
+{
+	return !!( model->flags & MODELFLAG_FRAMEBUFFER_TEXTURE );
+}
 
-
-static CVRenderView s_RenderView;
-static InterfaceReg s_Reg_CVRenderView_IVRenderView( []() -> void * { return static_cast<IVRenderView *>( &s_RenderView ); }, VENGINE_RENDERVIEW_INTERFACE_VERSION );;
+static IVRenderView s_RenderView;
+#include "engine_entry.h"
+IVRenderView &ks::eng::render_view() { return s_RenderView; }

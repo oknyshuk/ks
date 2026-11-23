@@ -8,6 +8,7 @@
 #include "bufferclearobeystencil_vs20.inc"
 #include "bufferclearobeystencil_ps20.inc"
 #include "bufferclearobeystencil_ps20b.inc"
+#include "shader_classes.h"
 
 DEFINE_FALLBACK_SHADER( BufferClearObeyStencil, BufferClearObeyStencil_DX9 )
 

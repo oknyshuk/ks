@@ -4,14 +4,15 @@
 import ks.core.basetypes;
 import ks.math.ssemath;
 import ks.platform;
-import ks.simd;
 import ks.tier1.convar;
 import ks.tier1.iconvar;
 #include "BaseVSShader.h"
 #include "motion_blur_vs20.inc"
 #include "motion_blur_ps20.inc"
 #include "motion_blur_ps20b.inc"
+#include "shader_classes.h"
 import std;
+import std.compat;
 
 ConVar mat_motion_blur_percent_of_screen_max( "mat_motion_blur_percent_of_screen_max", "4.0", FCVAR_MATERIAL_SYSTEM_THREAD );
 

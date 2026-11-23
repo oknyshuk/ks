@@ -9,7 +9,6 @@ import std;
 import ks.core.basetypes;
 import ks.core.wchartypes;
 import ks.platform;
-import ks.simd;
 import ks.tier1.checksum_crc;
 
 #define SCENE_IMAGE_ID			MAKEID( 'V','S','I','F' )

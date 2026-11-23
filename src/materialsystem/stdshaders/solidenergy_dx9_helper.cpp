@@ -3,6 +3,7 @@
 
 #include "BaseVSShader.h"
 #include "solidenergy_dx9_helper.h"
+#include "shader_context_kinds.h"
 
 // Auto generated inc files
 #include "solidenergy_vs20.inc"
@@ -88,11 +89,8 @@ void InitSolidEnergy( CBaseVSShader *pShader, IMaterialVar** params, SolidEnergy
 	SET_FLAGS2( MATERIAL_VAR2_SUPPORTS_HW_SKINNING );
 }
 
-class CSolidEnergy_DX9_Context : public CBasePerMaterialContextData
-{
-public:
-	CCommandBufferBuilder< CFixedCommandStorageBuffer< 800 > > m_SemiStaticCmdsOut;
-};
+CSolidEnergy_DX9_Context::CSolidEnergy_DX9_Context() : CBasePerMaterialContextData( ShaderContextKinds::kind_of< CSolidEnergy_DX9_Context > )
+{}
 
 void DrawSolidEnergy(  CBaseVSShader *pShader, IMaterialVar** params, IShaderDynamicAPI *pShaderAPI,
 					IShaderShadow* pShaderShadow, SolidEnergyVars_t &info, VertexCompressionType_t vertexCompression,

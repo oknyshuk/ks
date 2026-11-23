@@ -62,27 +62,6 @@ public:
 };	
 
 
-class CFSLoadModuleInfo	: public CFSSetupInfo
-{
-public:
-	CFSLoadModuleInfo();
-
-// Inputs.
-public:
-	// Full path to the file system DLL (gotten from FileSystem_GetFileSystemDLLName).
-	const char		*m_pFileSystemDLLName;
-
-	// Passed to IFileSystem::Connect.
-	CreateInterfaceFn	m_ConnectFactory;
-
-// Outputs (if it returns FS_OK).
-public:
-	// The filesystem you got from FileSystem_LoadFileSystemModule.
-	IFileSystem		*m_pFileSystem;
-	CSysModule		*m_pModule;
-};	
-
-
 class CFSSearchPathsInit
 {
 public:
@@ -122,10 +101,7 @@ void FileSystem_UseVProjectBinDir( bool bEnable );
 // Step 1: Ask filesystem_init for the name of the filesystem DLL to load
 FSReturnCode_t FileSystem_GetFileSystemDLLName( char *pFileSystemDLL, int nMaxLen );
 
-// Step 2: Use filesystem framework to load/connect/init that filesystem DLL
-// -or- just set up the environment and get back the gameinfo.txt path
-// The second method is used by the application framework, which wants to connect/init the filesystem itself
-FSReturnCode_t FileSystem_LoadFileSystemModule( CFSLoadModuleInfo &info );
+// Step 2: Set up the environment and get back the gameinfo.txt path
 FSReturnCode_t FileSystem_SetupEnvironment( CFSSetupInfo &info );
 
 // Step 3: Ask filesystem_init to set up the executable search path (FileSystem_SetBasePaths)
@@ -151,3 +127,14 @@ const char *FileSystem_GetLastErrorString();
 void Q_getwd( char *out, int outSize );
 
 KeyValues* ReadKeyValuesFile( const char *pFilename );
+
+
+//-----------------------------------------------------------------------------
+// Game info directory suggestion.
+// The application can install a function that detects the suggested game info directory.
+// The function copies the path into pchPathBuffer and returns true, or returns false for no suggestion.
+// It sets *pbBubbleDirectories to true to search up the directories for the game info file.
+// SetSuggestGameInfoDirFn returns the previous function, or nullptr.
+//-----------------------------------------------------------------------------
+typedef bool ( * SuggestGameInfoDirFn_t ) ( CFSSetupInfo const *pFsSetupInfo, char *pchPathBuffer, int nBufferLength, bool *pbBubbleDirectories );
+SuggestGameInfoDirFn_t SetSuggestGameInfoDirFn( SuggestGameInfoDirFn_t pfnNewFn );

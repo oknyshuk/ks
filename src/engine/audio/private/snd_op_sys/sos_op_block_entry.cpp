@@ -7,7 +7,6 @@ import std;
 import ks.core.color;
 import ks.core.logging;
 import ks.platform;
-import ks.simd;
 import ks.tier1.keyvalues;
 import ks.tier1.strtools;
 
@@ -24,6 +23,7 @@ import ks.tier1.strtools;
 #include "sos_op.h"
 #include "sos_entry_match_system.h"
 #include "sos_op_block_entry.h"
+#include "sos_op_kinds.h"
 
 extern Color OpColor;
 extern Color ConnectColor;
@@ -41,7 +41,7 @@ SOS_REGISTER_INPUT_FLOAT( CSosOperatorBlockEntry, m_flInputActive, SO_SINGLE, "i
 SOS_END_OPERATOR_CONSTRUCTOR( CSosOperatorBlockEntry, "sys_block_entries" )
 
 
-void CSosOperatorBlockEntry::StackShutdown( void *pVoidMem, CSosOperatorStack *pStack, int nOpIndex )
+void CSosOperatorBlockEntry::StackShutdown_Impl( void *pVoidMem, CSosOperatorStack *pStack, int nOpIndex )
 {
 	CSosOperatorBlockEntry_t *pStructMem = (CSosOperatorBlockEntry_t *)pVoidMem;
 
@@ -51,7 +51,7 @@ void CSosOperatorBlockEntry::StackShutdown( void *pVoidMem, CSosOperatorStack *p
 	}
 }
 
-void CSosOperatorBlockEntry::SetDefaults( void *pVoidMem ) const
+void CSosOperatorBlockEntry::SetDefaults_Impl( void *pVoidMem ) const
 {
 	CSosOperatorBlockEntry_t *pStructMem = (CSosOperatorBlockEntry_t *)pVoidMem;
 	V_strncpy( pStructMem->m_nMatchEntryName, "", sizeof(pStructMem->m_nMatchEntryName) );
@@ -68,7 +68,7 @@ void CSosOperatorBlockEntry::SetDefaults( void *pVoidMem ) const
 
 }
 
-void CSosOperatorBlockEntry::Execute( void *pVoidMem, channel_t *pChannel, CScratchPad *pScratchPad, CSosOperatorStack *pStack, int nOpIndex ) const
+void CSosOperatorBlockEntry::Execute_Impl( void *pVoidMem, channel_t *pChannel, CScratchPad *pScratchPad, CSosOperatorStack *pStack, int nOpIndex ) const
 {
 	//	THREAD_LOCK_SOUND();
 
@@ -120,7 +120,7 @@ void CSosOperatorBlockEntry::Execute( void *pVoidMem, channel_t *pChannel, CScra
 
 }
 
-void CSosOperatorBlockEntry::Print( void *pVoidMem, CSosOperatorStack *pStack, int nOpIndex, int nLevel ) const
+void CSosOperatorBlockEntry::Print_Impl( void *pVoidMem, CSosOperatorStack *pStack, int nOpIndex, int nLevel ) const
 {
 	CSosOperatorBlockEntry_t *pStructMem = (CSosOperatorBlockEntry_t *)pVoidMem;
 	PrintBaseParams( pVoidMem, pStack, nOpIndex, nLevel );
@@ -134,12 +134,12 @@ void CSosOperatorBlockEntry::Print( void *pVoidMem, CSosOperatorStack *pStack, i
 
 
 }
-void CSosOperatorBlockEntry::OpHelp( ) const
+void CSosOperatorBlockEntry::OpHelp_Impl( ) const
 {
 
 }
 
-void CSosOperatorBlockEntry::ParseKV( CSosOperatorStack *pStack, void *pVoidMem, KeyValues *pOpKeys ) const
+void CSosOperatorBlockEntry::ParseKV_Impl( CSosOperatorStack *pStack, void *pVoidMem, KeyValues *pOpKeys ) const
 {
 	CSosOperatorBlockEntry_t *pStructMem = (CSosOperatorBlockEntry_t *)pVoidMem;
 

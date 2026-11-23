@@ -3,10 +3,7 @@
 // Copyright (c) Valve Corporation
 
 module;
-#include <math.h>
 #include <stddef.h>
-#include <string.h>
-#include <time.h>
 #include "cdll_int.h"
 #include "edict.h"
 #include "engine/IEngineSound.h"
@@ -28,8 +25,14 @@ module;
 #include "vcollide_parse.h"
 #include "mathlib/softbodyenvironment.h"
 module ks.client;
+import :gamesystem_kinds;
+import :physics;
 
+
+import :entity_kinds;
+import ks.tier1.closed_set;
 import std;
+import std.compat;
 import ks.core.basetypes;
 import ks.core.scratcharena;
 import ks.core.threadtools;
@@ -40,7 +43,6 @@ import ks.math.ssemath;
 import ks.math.vector;
 import ks.math.vmatrix;
 import ks.platform;
-import ks.simd;
 import ks.tier1.convar;
 import ks.tier1.convar_serverbounded;
 import ks.tier1.iconvar;
@@ -50,26 +52,45 @@ import ks.tier1.interpolatedvar;
 import ks.tier1.reflect_wirevar;
 import ks.tier1.registry;
 import ks.tier1.vector_ops;
-import :props;
-import :baseanimatedtextureproxy;
-import :iinput;
-import :baseentity;
-import :sharedvar;
-import :util;
-import :particlemgr;
+import :animating;
+import :brush;
+import :clientmode;
+import :combat_character;
+import :core_types;
+import :cstrike15.gamerules;
+import :cstrike15.hud;
+import :cstrike15.player;
+import :cstrike15.stats;
+import :cstrike15.weapons;
+import :effects;
+import :entity;
+import :entity_core;
+import :entity_handle;
+import :entity_list;
+import :env_lighting;
+import :flex;
+import :game_system;
+import :gamerules;
+import :hud_core;
+import :particles;
+import :player;
+import :reflect_fields;
+import :render;
+import :shared_defs;
+import :vscript_glue;
+import :weapon_info;
+import :smoke;
 import :precache;
 import ks.game.shareddefs;
 import :achievements_and_stats_interface;
 import ks.game.gamemovement;
 import ks.game.mapentities_shared;
-import :noopanimcontroller;
 import ks.core.dbg;
 import ks.core.platform;
 import ks.game.vphysicsupdateai;
 import ks.tier1.fixed_pool;
 import ks.tier1.strtools;
 import ks.vstdlib.callqueue;
-import :cstrike15.cs_shareddefs;
 import :entitydatainstantiator;
 import :econ.econ_item_schema_minimal;
 import ks.tier1.keyvalues;
@@ -121,7 +142,7 @@ struct penetrateevent_t
 	float		timeStamp;
 };
 
-class CCollisionEvent : public IPhysicsCollisionEvent, public IPhysicsCollisionSolver, public IPhysicsObjectEvent
+class CCollisionEvent
 {
 public:
 	CCollisionEvent( void );
@@ -140,8 +161,8 @@ public:
 	void	FluidEndTouch( IPhysicsObject *pObject, IPhysicsFluidController *pFluid );
 	void	PostSimulationFrame() {}
 
-	virtual void ObjectEnterTrigger( IPhysicsObject *pTrigger, IPhysicsObject *pObject ) {}
-	virtual void ObjectLeaveTrigger( IPhysicsObject *pTrigger, IPhysicsObject *pObject ) {}
+	void ObjectEnterTrigger( IPhysicsObject *pTrigger, IPhysicsObject *pObject ) {}
+	void ObjectLeaveTrigger( IPhysicsObject *pTrigger, IPhysicsObject *pObject ) {}
 
 	float	DeltaTimeSinceLastFluid( CBaseEntity *pEntity );
 	void	FrameUpdate( void );
@@ -167,7 +188,7 @@ public:
 	bool ShouldFreezeContacts( IPhysicsObject **pObjectList, int objectCount )  { return true; }
 
 	// IPhysicsObjectEvent
-	virtual void ObjectWake( IPhysicsObject *pObject )
+	void ObjectWake( IPhysicsObject *pObject )
 	{
 		CBaseEntity *pEntity = static_cast<CBaseEntity *>(pObject->GetGameData());
 		if (pEntity && pEntity->HasDataObjectType(VPHYSICSWATCHER))
@@ -176,7 +197,7 @@ public:
 		}
 	}
 
-	virtual void ObjectSleep( IPhysicsObject *pObject )
+	void ObjectSleep( IPhysicsObject *pObject )
 	{
 		CBaseEntity *pEntity = static_cast<CBaseEntity *>(pObject->GetGameData());
 		if ( pEntity && pEntity->HasDataObjectType( VPHYSICSWATCHER ) )
@@ -225,6 +246,32 @@ private:
 
 CCollisionEvent g_Collisions;
 
+// Handles given to the physics environment; they dispatch to g_Collisions below.
+static IPhysicsCollisionEvent g_CollisionEventHandle( PhysicsEventSide::Client );
+static IPhysicsCollisionSolver g_CollisionSolverHandle( PhysicsEventSide::Client );
+
+extern "C++" {
+namespace ks_phys_client {
+	void PreCollision( vcollisionevent_t *e ) { g_Collisions.PreCollision( e ); }
+	void PostCollision( vcollisionevent_t *e ) { g_Collisions.PostCollision( e ); }
+	void Friction( IPhysicsObject *o, float energy, int sp, int sph, IPhysicsCollisionData *d ) { g_Collisions.Friction( o, energy, sp, sph, d ); }
+	void StartTouch( IPhysicsObject *a, IPhysicsObject *b, IPhysicsCollisionData *d ) { g_Collisions.StartTouch( a, b, d ); }
+	void EndTouch( IPhysicsObject *a, IPhysicsObject *b, IPhysicsCollisionData *d ) { g_Collisions.EndTouch( a, b, d ); }
+	void FluidStartTouch( IPhysicsObject *o, IPhysicsFluidController *f ) { g_Collisions.FluidStartTouch( o, f ); }
+	void FluidEndTouch( IPhysicsObject *o, IPhysicsFluidController *f ) { g_Collisions.FluidEndTouch( o, f ); }
+	void PostSimulationFrame() { g_Collisions.PostSimulationFrame(); }
+	void ObjectEnterTrigger( IPhysicsObject *t, IPhysicsObject *o ) { g_Collisions.ObjectEnterTrigger( t, o ); }
+	void ObjectLeaveTrigger( IPhysicsObject *t, IPhysicsObject *o ) { g_Collisions.ObjectLeaveTrigger( t, o ); }
+	int ShouldCollide( IPhysicsObject *a, IPhysicsObject *b, void *ga, void *gb ) { return g_Collisions.ShouldCollide( a, b, ga, gb ); }
+	int ShouldSolvePenetration( IPhysicsObject *a, IPhysicsObject *b, void *ga, void *gb, float dt ) { return g_Collisions.ShouldSolvePenetration( a, b, ga, gb, dt ); }
+	bool ShouldFreezeObject( IPhysicsObject *o ) { return g_Collisions.ShouldFreezeObject( o ); }
+	int AdditionalCollisionChecksThisTick( int n ) { return g_Collisions.AdditionalCollisionChecksThisTick( n ); }
+	bool ShouldFreezeContacts( IPhysicsObject **l, int n ) { return g_Collisions.ShouldFreezeContacts( l, n ); }
+	void ObjectWake( IPhysicsObject *o ) { g_Collisions.ObjectWake( o ); }
+	void ObjectSleep( IPhysicsObject *o ) { g_Collisions.ObjectSleep( o ); }
+}
+}
+
 bool PhysIsInCallback()
 {
 	if ( (physenv && physenv->IsInSimulation()) || g_Collisions.IsInCallback() )
@@ -235,12 +282,9 @@ bool PhysIsInCallback()
 
 bool PhysicsDLLInit( CreateInterfaceFn physicsFactory )
 {
-	if ((physics = (IPhysics *)physicsFactory( VPHYSICS_INTERFACE_VERSION, nullptr )) == nullptr ||
-		(physprops = (IPhysicsSurfaceProps *)physicsFactory( VPHYSICS_SURFACEPROPS_INTERFACE_VERSION, nullptr )) == nullptr ||
-		(physcollision = (IPhysicsCollision *)physicsFactory( VPHYSICS_COLLISION_INTERFACE_VERSION, nullptr )) == nullptr )
-	{
-		return false;
-	}
+	physics = &IPhysics::GetInstance();
+	physprops = &IPhysicsSurfaceProps::GetInstance();
+	physcollision = g_pPhysicsCollision;
 
 	PhysParseSurfaceData( physprops, filesystem );
 	return true;
@@ -271,8 +315,8 @@ void PhysicsLevelInit( void )
 	const float defaultPhysicsTick = 1.0f / 60.0f; // 60Hz to stay in sync with x360 framerate of 30Hz
 	physenv->SetSimulationTimestep( defaultPhysicsTick );
 
-	physenv->SetCollisionEventHandler( &g_Collisions );
-	physenv->SetCollisionSolver( &g_Collisions );
+	physenv->SetCollisionEventHandler( &g_CollisionEventHandle );
+	physenv->SetCollisionSolver( &g_CollisionSolverHandle );
 
 	CWorld *pWorld = GetClientWorldEntity();
 	g_PhysWorldObject = PhysCreateWorld_Shared( pWorld, modelinfo->GetVCollide(1), g_PhysDefaultObjectParams );
@@ -476,35 +520,6 @@ int CCollisionEvent::ShouldSolvePenetration( IPhysicsObject *pObj0, IPhysicsObje
 }
 
 // A class that implements an IClientSystem for physics
-class CPhysicsSystem : public CAutoGameSystemPerFrame
-{
-public:
-	explicit CPhysicsSystem( char const *name ) : CAutoGameSystemPerFrame( name )
-	{
-	}
-
-	// HACKHACK: PhysicsDLLInit() is called explicitly because it requires a parameter
-	virtual bool Init();
-	virtual void Shutdown();
-
-	// Level init, shutdown
-	virtual void LevelInitPreEntity();
-	virtual void LevelInitPostEntity();
-
-	// The level is shutdown in two parts
-	virtual void LevelShutdownPreEntity();
-	
-	virtual void LevelShutdownPostEntity();
-
-	void AddImpactSound( void *pGameData, IPhysicsObject *pObject, int surfaceProps, int surfacePropsHit, float volume, float speed );
-
-	virtual void Update( float frametime );
-
-	void PhysicsSimulate();
-
-private:
-	physicssound::soundlist_t m_impactSounds;
-};
 
 static CPhysicsSystem g_PhysicsSystem( "CPhysicsSystem" );
 // singleton to hook into the client system
@@ -514,29 +529,29 @@ IGameSystem *PhysicsGameSystem( void )
 }
 
 // HACKHACK: PhysicsDLLInit() is called explicitly because it requires a parameter
-bool CPhysicsSystem::Init()
+bool CPhysicsSystem::Init_Impl()
 {
 	return true;
 }
 
-void CPhysicsSystem::Shutdown()
+void CPhysicsSystem::Shutdown_Impl()
 {
 }
 
 // Level init, shutdown
-void CPhysicsSystem::LevelInitPreEntity( void )
+void CPhysicsSystem::LevelInitPreEntity_Impl( void )
 {
 	m_impactSounds.RemoveAll();
 	PrecachePhysicsSounds();
 }
 
-void CPhysicsSystem::LevelInitPostEntity( void )
+void CPhysicsSystem::LevelInitPostEntity_Impl( void )
 {
 	PhysicsLevelInit();
 }
 
 // The level is shutdown in two parts
-void CPhysicsSystem::LevelShutdownPreEntity()
+void CPhysicsSystem::LevelShutdownPreEntity_Impl()
 {
 	if ( physenv )
 	{
@@ -546,7 +561,7 @@ void CPhysicsSystem::LevelShutdownPreEntity()
 	}
 }
 
-void CPhysicsSystem::LevelShutdownPostEntity()
+void CPhysicsSystem::LevelShutdownPostEntity_Impl()
 {
 	g_Collisions.LevelShutdown();
 	if ( physenv )
@@ -569,7 +584,7 @@ void CPhysicsSystem::AddImpactSound( void *pGameData, IPhysicsObject *pObject, i
 	physicssound::AddImpactSound( m_impactSounds, pGameData, SOUND_FROM_WORLD, CHAN_STATIC, pObject, surfaceProps, surfacePropsHit, volume, speed );
 }
 
-void CPhysicsSystem::Update( float frametime )
+void CPhysicsSystem::Update_Impl( float frametime )
 {
 	// THIS WAS MOVED TO POST-ENTITY SIM
 	//PhysicsSimulate();
@@ -884,15 +899,20 @@ void CCollisionEvent::UpdateTouchEvents( void )
 	m_bBufferTouchEvents = true;
 	for ( int i = 0; i < std::ssize( m_touchEvents ); i++ )
 	{
-		const touchevent_t &event = m_touchEvents[i];
-		if ( event.touchType == TOUCH_START )
+		// Dispatch can append to m_touchEvents (buffering is on) and reallocate it, so don't hold a
+		// reference into it across the call: read the fields out first.
+		CBaseEntity *pEntity0 = m_touchEvents[i].pEntity0;
+		CBaseEntity *pEntity1 = m_touchEvents[i].pEntity1;
+		if ( m_touchEvents[i].touchType == TOUCH_START )
 		{
-			DispatchStartTouch( event.pEntity0, event.pEntity1, event.endPoint, event.normal );
+			const Vector endPoint = m_touchEvents[i].endPoint;
+			const Vector normal = m_touchEvents[i].normal;
+			DispatchStartTouch( pEntity0, pEntity1, endPoint, normal );
 		}
 		else
 		{
 			// TOUCH_END
-			DispatchEndTouch( event.pEntity0, event.pEntity1 );
+			DispatchEndTouch( pEntity0, pEntity1 );
 		}
 	}
 
@@ -1681,7 +1701,7 @@ void CBaseEntity::PhysicsParent( void )
 // Purpose: Not yet supported on client .dll
 // Input  : *pOther - 
 //-----------------------------------------------------------------------------
-void CBaseEntity::StartTouch( CBaseEntity *pOther )
+void CBaseEntity::StartTouch_Impl( CBaseEntity *pOther )
 {
 	// notify parent
 //	if ( m_pParent != NULL )
@@ -1706,7 +1726,7 @@ void CBaseEntity::Touch( CBaseEntity *pOther )
 // Purpose: Call end touch
 // Input  : *pOther - 
 //-----------------------------------------------------------------------------
-void CBaseEntity::EndTouch( CBaseEntity *pOther )
+void CBaseEntity::EndTouch_Impl( CBaseEntity *pOther )
 {
 	// notify parent
 //	if ( m_pParent != NULL )
@@ -1783,7 +1803,7 @@ void CBaseEntity::PhysicsDispatchThink( BASEPTR thinkFunc )
 		if ( time > thinkLimit )
 		{
 			{
-				Msg( "CLIENT:  %s(%s) thinking for %.02f ms!!!\n", GetClassname(), typeid(this).name(), time );				
+				Msg( "CLIENT:  %s(%s) thinking for %.02f ms!!!\n", GetClassname(), EntityKindIds::name_of( m_kind ).data(), time );				
 			}
 		}
 	}
@@ -1799,27 +1819,7 @@ using namespace ::ks::reflect;
 static ks::fixed_pool g_EdictTouchLinks( sizeof(touchlink_t), MAX_EDICTS, ks::fixed_pool::grow::none, "g_EdictTouchLinks", alignof(touchlink_t) );
 static ks::fixed_pool g_EntityGroundLinks( sizeof( groundlink_t ), MAX_EDICTS, ks::fixed_pool::grow::none, "g_EntityGroundLinks", alignof(groundlink_t) );
 
-struct watcher_t
-{
-	EHANDLE				hWatcher;
-	IWatcherCallback	*pWatcherCallback;
-};
 
-class CWatcherList
-{
-public:
-	void NotifyPositionChanged( CBaseEntity *pEntity );
-	void NotifyVPhysicsStateChanged( IPhysicsObject *pPhysics, CBaseEntity *pEntity, bool bAwake );
-
-	void AddToList( CBaseEntity *pWatcher );
-	void RemoveWatcher( CBaseEntity *pWatcher );
-
-private:
-	int GetCallbackObjects( IWatcherCallback **pList, int listMax );
-
-	std::vector<watcher_t>::iterator Find( CBaseEntity *pEntity );
-	std::vector<watcher_t> m_list;
-};
 
 int linksallocated = 0;
 int groundlinksallocated = 0;
@@ -1864,7 +1864,7 @@ CPortalTouchScope::CPortalTouchScope()
 	++m_nDepth;
 }
 
-CPortalTouchScope::~CPortalTouchScope()
+CPortalTouchScope::~CPortalTouchScope() noexcept
 {
 	contract_assert( m_nDepth >= 1 );
 	if ( --m_nDepth == 0 )
@@ -1877,110 +1877,6 @@ CPortalTouchScope::~CPortalTouchScope()
 // Purpose: System for hanging objects off of CBaseEntity, etc.
 //  Externalized data objects ( see sharreddefs.h for enum )
 //-----------------------------------------------------------------------------
-class CDataObjectAccessSystem : public CAutoGameSystem
-{
-public:
-
-	enum
-	{
-		MAX_ACCESSORS = 32,
-	};
-
-	CDataObjectAccessSystem()
-	{
-    	static_assert( (int)NUM_DATAOBJECT_TYPES <= (int)MAX_ACCESSORS );
-
-		V_memset( m_Accessors, 0, sizeof( m_Accessors ) );
-	}
-
-	virtual bool Init()
-	{
-		AddDataAccessor( TOUCHLINK, new CEntityDataInstantiator< touchlink_t > );
-		AddDataAccessor( GROUNDLINK, new CEntityDataInstantiator< groundlink_t > );
-		AddDataAccessor( STEPSIMULATION, new CEntityDataInstantiator< StepSimulationData > );
-		AddDataAccessor( MODELSCALE, new CEntityDataInstantiator< ModelScale > );
-		AddDataAccessor( POSITIONWATCHER, new CEntityDataInstantiator< CWatcherList > );
-		AddDataAccessor( PHYSICSPUSHLIST, new CEntityDataInstantiator< physicspushlist_t > );
-		AddDataAccessor( VPHYSICSUPDATEAI, new CEntityDataInstantiator< vphysicsupdateai_t > );
-		AddDataAccessor( VPHYSICSWATCHER, new CEntityDataInstantiator< CWatcherList > );
-		
-		return true;
-	}
-
-	virtual void Shutdown()
-	{
-		for ( int i = 0; i < MAX_ACCESSORS; i++ )
-		{
-			delete m_Accessors[ i ];
-			m_Accessors[ i ]  = 0;
-		}
-	}
-
-	void *GetDataObject( int type, const CBaseEntity *instance )
-	{
-		if ( !IsValidType( type ) )
-		{
-			contract_assert( !"Bogus type" );
-			return nullptr;
-		}
-		return m_Accessors[ type ]->GetDataObject( instance );
-	}
-
-	void *CreateDataObject( int type, CBaseEntity *instance )
-	{
-		if ( !IsValidType( type ) )
-		{
-			contract_assert( !"Bogus type" );
-			return nullptr;
-		}
-
-		return m_Accessors[ type ]->CreateDataObject( instance );
-	}
-
-	void DestroyDataObject( int type, CBaseEntity *instance )
-	{
-		if ( !IsValidType( type ) )
-		{
-			contract_assert( !"Bogus type" );
-			return;
-		}
-
-		m_Accessors[ type ]->DestroyDataObject( instance );
-	}
-
-private:
-
-	bool IsValidType( int type ) const
-	{
-		if ( type < 0 || type >= MAX_ACCESSORS )
-			return false;
-
-		if ( m_Accessors[ type ] == nullptr )
-			return false;
-		return true;
-	}
-
-	void AddDataAccessor( int type, IEntityDataInstantiator *instantiator )
-	{
-		if ( type < 0 || type >= MAX_ACCESSORS )
-		{
-			contract_assert( !"AddDataAccessor with out of range type!!!\n" );
-			return;
-		}
-
-		contract_assert( instantiator );
-
-		if ( m_Accessors[ type ] != nullptr )
-		{
-			contract_assert( !"AddDataAccessor, duplicate adds!!!\n" );
-			return;
-		}
-
-		m_Accessors[ type ] = instantiator;
-	}
-
-	IEntityDataInstantiator *m_Accessors[ MAX_ACCESSORS ];
-};
 
 static CDataObjectAccessSystem g_DataObjectAccessSystem;
 
@@ -2024,6 +1920,17 @@ void CBaseEntity::DestroyDataObject( int type )
 		return;
 	g_DataObjectAccessSystem.DestroyDataObject( type, this );
 	RemoveDataObjectType( type );
+}
+
+// the former virtuals of IPositionWatcher and IVPhysicsWatcher, dispatched over the entity kinds (entity_kinds.cppm)
+void IPositionWatcher::NotifyPositionChanged( CBaseEntity *pEntity )
+{
+	return PositionWatcherKinds::dispatch< ^^IPositionWatcher::NotifyPositionChanged_Impl >( this, m_mixinKind, pEntity );
+}
+
+void IVPhysicsWatcher::NotifyVPhysicsStateChanged( IPhysicsObject *pPhysics, CBaseEntity *pEntity, bool bAwake )
+{
+	return VPhysicsWatcherKinds::dispatch< ^^IVPhysicsWatcher::NotifyVPhysicsStateChanged_Impl >( this, m_mixinKind, pPhysics, pEntity, bAwake );
 }
 
 int CWatcherList::GetCallbackObjects( IWatcherCallback **pList, int listMax )
@@ -2099,7 +2006,7 @@ void CWatcherList::AddToList( CBaseEntity *pWatcher )
 		watcher_t watcher;
 		watcher.hWatcher = pWatcher;
 			// save this separately so we can use the EHANDLE to test for deletion
-		watcher.pWatcherCallback = dynamic_cast<IWatcherCallback *> (pWatcher);
+		watcher.pWatcherCallback = mixin_cast<IWatcherCallback>(pWatcher);
 
 		if ( watcher.pWatcherCallback )
 		{
@@ -2808,7 +2715,7 @@ void CBaseEntity::PhysicsImpact( CBaseEntity *other, trace_t &trace )
 // Purpose: Returns the mask of what is solid for the given entity
 // Output : unsigned int
 //-----------------------------------------------------------------------------
-unsigned int CBaseEntity::PhysicsSolidMaskForEntity( void ) const
+unsigned int CBaseEntity::PhysicsSolidMaskForEntity_Impl( void ) const
 {
 	return MASK_SOLID;
 }
@@ -3390,7 +3297,7 @@ void CBaseEntity::UpdateBaseVelocity( void )
 // Purpose: Runs a frame of physics for a specific edict (and all it's children)
 // Input  : *ent - the thinking edict
 //-----------------------------------------------------------------------------
-void CBaseEntity::PhysicsSimulate( void )
+void CBaseEntity::PhysicsSimulate_Impl( void )
 {
 	CVProfScope _( "CBaseEntity::PhysicsSimulate", 1, VPROF_BUDGETGROUP_OTHER_UNACCOUNTED, false, 0 );
 	// NOTE:  Players override PhysicsSimulate and drive through their CUserCmds at that point instead of
@@ -3776,18 +3683,18 @@ CStatueProp::CStatueProp()
 {
 }
 
-CStatueProp::~CStatueProp()
+CStatueProp::~CStatueProp() noexcept
 {
 }
 
-void CStatueProp::Spawn( void )
+void CStatueProp::Spawn_Impl( void )
 {
-	BaseClass::Spawn();
+	BaseClass::Spawn_Impl();
 
 	m_EntClientFlags |= ENTCLIENTFLAG_DONTUSEIK;
 }
 
-void CStatueProp::ComputeWorldSpaceSurroundingBox( Vector *pVecWorldMins, Vector *pVecWorldMaxs )
+void CStatueProp::ComputeWorldSpaceSurroundingBox_Impl( Vector *pVecWorldMins, Vector *pVecWorldMaxs )
 {
 	CBaseAnimating *pBaseAnimating = m_hInitBaseAnimating;
 
@@ -3797,9 +3704,9 @@ void CStatueProp::ComputeWorldSpaceSurroundingBox( Vector *pVecWorldMins, Vector
 	}
 }
 
-void CStatueProp::OnDataChanged( DataUpdateType_t updateType )
+void CStatueProp::OnDataChanged_Impl( DataUpdateType_t updateType )
 {
-	BaseClass::OnDataChanged( updateType );
+	BaseClass::OnDataChanged_Impl( updateType );
 
 	if ( m_bShatter )
 	{
@@ -3846,7 +3753,7 @@ const objectparams_t g_PhysDefaultObjectParams =
 	true,// enable collisions?
 };
 
-PRECACHE_REGISTER_BEGIN( GLOBAL, PhysFrictionEffect )
+PRECACHE_REGISTER_BEGIN( CLIENTGLOBAL, PhysFrictionEffect )
 	PRECACHE( PARTICLE_SYSTEM, "impact_physics_dust" )
 	PRECACHE( PARTICLE_SYSTEM, "impact_physics_sparks" )
 PRECACHE_REGISTER_END()
@@ -4781,7 +4688,7 @@ float PhysGetEntityMass( CBaseEntity *pEntity )
 CSoftbodyEnvironment g_SoftbodyEnvironment;
 static CSoftbodyProcess s_ClothSystemProcess;
 
-void CSoftbodyProcess::OnRestore()
+void CSoftbodyProcess::OnRestore_Impl()
 {
 	// ToDo: implement softbody reset-all 
 }
@@ -4791,7 +4698,7 @@ void CSoftbodyProcess::OnRestore()
 // Input  : 
 // Output :	
 //-----------------------------------------------------------------------------
-void CSoftbodyProcess::Update( float frametime )
+void CSoftbodyProcess::Update_Impl( float frametime )
 {
 	g_SoftbodyEnvironment.Step( frametime );
 }
@@ -4803,6 +4710,78 @@ static RnDebugDrawOptions_t s_SoftbodyDebugDrawOptions( RN_SOFTBODY_DRAW_EDGES |
 // Input  : 
 // Output :	
 //-----------------------------------------------------------------------------
-void CSoftbodyProcess::PostRender( )
+void CSoftbodyProcess::PostRender_Impl( )
 {
 }
+
+CDataObjectAccessSystem::CDataObjectAccessSystem()
+{
+	m_kind = GameSystemKindIds::kind_of< CDataObjectAccessSystem >;
+    	static_assert( (int)NUM_DATAOBJECT_TYPES <= (int)MAX_ACCESSORS );
+}
+
+// A store of type T, bound into a type-erased accessor.
+template < class T >
+static EntityDataAccessor MakeEntityDataAccessor()
+{
+	using Store = CEntityDataInstantiator< T >;
+	return {
+		new Store,
+		[]( void *p, const CBaseEntity *e ) -> void * { return static_cast< Store * >( p )->GetDataObject( e ); },
+		[]( void *p, const CBaseEntity *e ) -> void * { return static_cast< Store * >( p )->CreateDataObject( e ); },
+		[]( void *p, const CBaseEntity *e ) { static_cast< Store * >( p )->DestroyDataObject( e ); },
+		[]( void *p ) { delete static_cast< Store * >( p ); },
+	};
+}
+
+void CDataObjectAccessSystem::SetAccessor( int type, const EntityDataAccessor &accessor )
+{
+	if ( type < 0 || type >= MAX_ACCESSORS )
+	{
+		contract_assert( !"AddDataAccessor with out of range type!!!\n" );
+		accessor.pfnDelete( accessor.pStore );
+		return;
+	}
+
+	if ( m_Accessors[ type ].pStore != nullptr )
+	{
+		contract_assert( !"AddDataAccessor, duplicate adds!!!\n" );
+		accessor.pfnDelete( accessor.pStore );
+		return;
+	}
+
+	m_Accessors[ type ] = accessor;
+}
+
+bool CDataObjectAccessSystem::Init_Impl()
+{
+	SetAccessor( TOUCHLINK, MakeEntityDataAccessor< touchlink_t >() );
+	SetAccessor( GROUNDLINK, MakeEntityDataAccessor< groundlink_t >() );
+	SetAccessor( STEPSIMULATION, MakeEntityDataAccessor< StepSimulationData >() );
+	SetAccessor( MODELSCALE, MakeEntityDataAccessor< ModelScale >() );
+	SetAccessor( POSITIONWATCHER, MakeEntityDataAccessor< CWatcherList >() );
+	SetAccessor( PHYSICSPUSHLIST, MakeEntityDataAccessor< physicspushlist_t >() );
+	SetAccessor( VPHYSICSUPDATEAI, MakeEntityDataAccessor< vphysicsupdateai_t >() );
+	SetAccessor( VPHYSICSWATCHER, MakeEntityDataAccessor< CWatcherList >() );
+
+	return true;
+}
+
+void CDataObjectAccessSystem::Shutdown_Impl()
+{
+	for ( EntityDataAccessor &a : m_Accessors )
+	{
+		if ( a.pStore )
+			a.pfnDelete( a.pStore );
+		a = {};
+	}
+}
+
+CPhysicsSystem::CPhysicsSystem( char const *name ) : CAutoGameSystemPerFrame( name )
+{
+	m_kind = GameSystemKindIds::kind_of< CPhysicsSystem >;
+}
+
+CSoftbodyProcess::CSoftbodyProcess() : CAutoGameSystemPerFrame( "SoftbodyProcess" )
+{
+	m_kind = GameSystemKindIds::kind_of< CSoftbodyProcess >;}

@@ -97,40 +97,10 @@ private:
 	ks::small_vector< Rect_t, 1024 > m_dirtyRects; // preallocate 1024, seems to be a conservative count
 };
 
-class CPaintmapDataManager : public IPaintmapDataManager
-{
-public:
-	CPaintmapDataManager( void );
-	~CPaintmapDataManager( void );
 
-	void RemoveAllPaint( void );
-	void RemovePaint( const model_t *pModel );
-	void PaintAllSurfaces( BYTE color );
-
-	void BeginPaintmapsDataAllocation( int iPaintmapCount );
-
-	void AllocatePaintmapData( int iPaintmapID, int iCorrespondingLightMapWidth, int iCorrespondingLightMapHeight );
-
-	void DestroyPaintmapsData( void );
-
-	BYTE* GetPaintmapData( int paintmap );
-	
-	void GetPaintmapSize( int paintmap, int& width, int& height );
-
-	void OnRestorePaintmaps();
-
-	void UpdatePaintmapTextures();
-
-	void GetPaintmapDataRLE( std::vector< uint32 > &data ) const;
-	void LoadPaintmapDataRLE( const std::vector< uint32 > &data );
-
-	CPaintTextureData *m_pPaintTextureDataArray;
-	int m_iPaintmaps;
-	bool m_bShouldRegister;
-};
 
 //global paint atlas
-extern CPaintmapDataManager g_PaintManager;
+extern IPaintmapDataManager g_PaintManager;
 
 // Returns true if any paint changed
 bool ShootPaintSphere( const model_t *pModel, const Vector& vPosition, BYTE colorIndex, float flSphereRadius, float flPaintCoatPercent );

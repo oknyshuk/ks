@@ -4,7 +4,6 @@
 
 import ks.core.platform;
 import ks.platform;
-import ks.simd;
 #include "mm_framework.h"
 
 import std;
@@ -17,18 +16,6 @@ enum PacketTargetType
 
 bool IsValidXNKID( XNKID xnkid );
 
-class CMatchSystem : public IMatchSystem
-{
-public:
-	CMatchSystem();
-	~CMatchSystem();
 
-	//IMatchSystem
-public:
-	IPlayerManager * GetPlayerManager();
 
-	IMatchVoice * GetMatchVoice();
-
-};
-
-extern CMatchSystem *g_pMatchSystem;
+extern IMatchSystem *g_pMatchSystem;

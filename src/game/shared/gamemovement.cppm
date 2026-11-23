@@ -11,7 +11,6 @@ export module ks.game.gamemovement;
 import ks.math.compressed_vector;
 import ks.math.vector;
 import ks.platform;
-import ks.simd;
 import ks.tier1.convar;
 import ks.game.shareddefs;
 import ks.game.entitycore;
@@ -61,8 +60,8 @@ struct GameMovementServices
 	CEntityCore *( *TraceEntity )( const CGameTrace &tr ); // the entity a trace hit
 	bool ( *HitWorld )( const CGameTrace &tr );
 	CPlayerMoveCore *( *PlayerFromHandle )( const CBaseHandle &h );
-	ITraceFilter *( *LockTraceFilter )( const CBaseHandle &hPlayer, int collisionGroup );
-	void ( *UnlockTraceFilter )( ITraceFilter *pFilter );
+	TraceFilterView ( *LockTraceFilter )( const CBaseHandle &hPlayer, int collisionGroup );
+	void ( *UnlockTraceFilter )(); // releases the filter of the latest LockTraceFilter
 
 	// What movement does differently on each side.
 	void ( *CountTraces )( CPlayerMoveCore *player, int nTraces );
@@ -74,39 +73,117 @@ struct GameMovementServices
 	void ( *OriginChanged )( CPlayerMoveCore *player ); // a duck moved the origin outside prediction
 
 	MoveConVars cv;
+	MoveHelperSide side;
 };
 
-class CGameMovement : public IGameMovement
+class CGameMovement;
+
+// The side's overrides of the movement hooks. Each side (client, server) defines its own set
+// in extern "C++" blocks; the client's are weak so a dedicated server links.
+extern "C++" {
+	namespace ks_gm_client {
+		[[gnu::weak]] void Accelerate( CGameMovement &self, Vector& wishdir, float wishspeed, float accel );
+		[[gnu::weak]] void AirMove( CGameMovement &self );
+		[[gnu::weak]] bool CanAccelerate( CGameMovement &self );
+		[[gnu::weak]] bool CanUnduck( CGameMovement &self );
+		[[gnu::weak]] bool CheckJumpButton( CGameMovement &self );
+		[[gnu::weak]] void CheckParameters( CGameMovement &self );
+		[[gnu::weak]] float ClimbSpeed( CGameMovement &self );
+		[[gnu::weak]] void Duck( CGameMovement &self );
+		[[gnu::weak]] void FinishDuck( CGameMovement &self );
+		[[gnu::weak]] void FinishUnDuck( CGameMovement &self );
+		[[gnu::weak]] float LadderDistance( CGameMovement &self );
+		[[gnu::weak]] float LadderLateralMultiplier( CGameMovement &self );
+		[[gnu::weak]] unsigned int LadderMask( CGameMovement &self );
+		[[gnu::weak]] bool LadderMove( CGameMovement &self );
+		[[gnu::weak]] void OnJump( CGameMovement &self, float fImpulse );
+		[[gnu::weak]] bool OnLadder( CGameMovement &self, trace_t &trace );
+		[[gnu::weak]] void OnLand( CGameMovement &self, float fVelocity );
+		[[gnu::weak]] void PlayerMove( CGameMovement &self );
+		[[gnu::weak]] unsigned int PlayerSolidMask( CGameMovement &self, bool brushOnly, CPlayerMoveCore *testPlayer );
+		[[gnu::weak]] void ReduceTimers( CGameMovement &self );
+		[[gnu::weak]] void WalkMove( CGameMovement &self );
+	}
+	namespace ks_gm_server {
+		[[gnu::weak]] void Accelerate( CGameMovement &self, Vector& wishdir, float wishspeed, float accel );
+		[[gnu::weak]] void AirMove( CGameMovement &self );
+		[[gnu::weak]] bool CanAccelerate( CGameMovement &self );
+		[[gnu::weak]] bool CanUnduck( CGameMovement &self );
+		[[gnu::weak]] bool CheckJumpButton( CGameMovement &self );
+		[[gnu::weak]] void CheckParameters( CGameMovement &self );
+		[[gnu::weak]] float ClimbSpeed( CGameMovement &self );
+		[[gnu::weak]] void Duck( CGameMovement &self );
+		[[gnu::weak]] void FinishDuck( CGameMovement &self );
+		[[gnu::weak]] void FinishUnDuck( CGameMovement &self );
+		[[gnu::weak]] float LadderDistance( CGameMovement &self );
+		[[gnu::weak]] float LadderLateralMultiplier( CGameMovement &self );
+		[[gnu::weak]] unsigned int LadderMask( CGameMovement &self );
+		[[gnu::weak]] bool LadderMove( CGameMovement &self );
+		[[gnu::weak]] void OnJump( CGameMovement &self, float fImpulse );
+		[[gnu::weak]] bool OnLadder( CGameMovement &self, trace_t &trace );
+		[[gnu::weak]] void OnLand( CGameMovement &self, float fVelocity );
+		[[gnu::weak]] void PlayerMove( CGameMovement &self );
+		[[gnu::weak]] unsigned int PlayerSolidMask( CGameMovement &self, bool brushOnly, CPlayerMoveCore *testPlayer );
+		[[gnu::weak]] void ReduceTimers( CGameMovement &self );
+		[[gnu::weak]] void WalkMove( CGameMovement &self );
+	}
+}
+
+class CGameMovement
 {
 public:
 	DECLARE_CLASS_NOBASE( CGameMovement );
 	
 	explicit CGameMovement( const GameMovementServices &services );
-	virtual			~CGameMovement( void );
+	~CGameMovement( void );
 
-	virtual void	ProcessMovement( CPlayerMoveCore *pPlayer, CMoveData *pMove );
-	virtual void	Reset( void );
-	virtual void	StartTrackPredictionErrors( CPlayerMoveCore *pPlayer );
-	virtual void	FinishTrackPredictionErrors( CPlayerMoveCore *pPlayer );
-	virtual void	DiffPrint( char const *fmt, ... );
-	virtual const Vector&	GetPlayerMins( bool ducked ) const;
-	virtual const Vector&	GetPlayerMaxs( bool ducked ) const;
-	virtual const Vector&	GetPlayerViewOffset( bool ducked ) const;
-	virtual void SetupMovementBounds( CMoveData *pMove );
+	void	ProcessMovement( CPlayerMoveCore *pPlayer, CMoveData *pMove );
+	void	Reset( void );
+	void	StartTrackPredictionErrors( CPlayerMoveCore *pPlayer );
+	void	FinishTrackPredictionErrors( CPlayerMoveCore *pPlayer );
+	void	DiffPrint( char const *fmt, ... );
+	const Vector&	GetPlayerMins( bool ducked ) const;
+	const Vector&	GetPlayerMaxs( bool ducked ) const;
+	const Vector&	GetPlayerViewOffset( bool ducked ) const;
+	void SetupMovementBounds( CMoveData *pMove );
 
-	virtual bool		IsMovingPlayerStuck( void ) const;
-	virtual CPlayerMoveCore *GetMovingPlayer( void ) const;
-	virtual void		UnblockPusher( CPlayerMoveCore *pPlayer, CEntityCore *pPusher );
+	bool		IsMovingPlayerStuck( void ) const;
+	CPlayerMoveCore *GetMovingPlayer( void ) const;
+	void		UnblockPusher( CPlayerMoveCore *pPlayer, CEntityCore *pPusher );
 
 // For sanity checking getting stuck on CMoveData::SetAbsOrigin
-	virtual void			TracePlayerBBox( const Vector& start, const Vector& end, unsigned int fMask, int collisionGroup, trace_t& pm );
+	void			TracePlayerBBox( const Vector& start, const Vector& end, unsigned int fMask, int collisionGroup, trace_t& pm );
 
 	// wrapper around tracehull to allow tracelistdata optimizations
-	void			GameMovementTraceHull( const Vector& start, const Vector& end, const Vector &mins, const Vector &maxs, unsigned int fMask, ITraceFilter *pFilter, trace_t *pTrace );
+	void			GameMovementTraceHull( const Vector& start, const Vector& end, const Vector &mins, const Vector &maxs, unsigned int fMask, TraceFilterView pFilter, trace_t *pTrace );
 
-	virtual unsigned int PlayerSolidMask( bool brushOnly = false, CPlayerMoveCore *testPlayer = nullptr ) const;	///< returns the solid mask for the given player, so bots can have a more-restrictive set
+	unsigned int PlayerSolidMask( bool brushOnly = false, CPlayerMoveCore *testPlayer = nullptr ) const;	///< returns the solid mask for the given player, so bots can have a more-restrictive set
 	CPlayerMoveCore		*player;
 	CMoveData *GetMoveData() { return mv; }
+
+	// Calls the side's (Counter-Strike) version of the movement hooks it overrides
+	void Accelerate_dyn( Vector& wishdir, float wishspeed, float accel );
+	void AirMove_dyn(  );
+	bool CanAccelerate_dyn(  );
+	bool CanUnduck_dyn(  );
+	bool CheckJumpButton_dyn(  );
+	void CheckParameters_dyn(  );
+	float ClimbSpeed_dyn(  ) const;
+	void Duck_dyn(  );
+	void FinishDuck_dyn(  );
+	void FinishUnDuck_dyn(  );
+	float LadderDistance_dyn(  ) const;
+	float LadderLateralMultiplier_dyn(  ) const;
+	unsigned int LadderMask_dyn(  ) const;
+	bool LadderMove_dyn(  );
+	void OnJump_dyn( float fImpulse );
+	bool OnLadder_dyn( trace_t &trace );
+	void OnLand_dyn( float fVelocity );
+	void PlayerMove_dyn(  );
+	unsigned int PlayerSolidMask_dyn( bool brushOnly = false, CPlayerMoveCore *testPlayer = nullptr ) const;
+	void ReduceTimers_dyn(  );
+	void WalkMove_dyn(  );
+
 protected:
 	const GameMovementServices &m_Services;
 	const MoveConVars &cv;
@@ -142,52 +219,52 @@ protected:
 	// Does most of the player movement logic.
 	// Returns with origin, angles, and velocity modified in place.
 	// were contacted during the move.
-	virtual void	PlayerMove(	void );
+	void	PlayerMove(	void );
 
 	// Set ground data, etc.
 	void			FinishMove( void );
 
-	virtual float	CalcRoll( const QAngle &angles, const Vector &velocity, float rollangle, float rollspeed );
+	float	CalcRoll( const QAngle &angles, const Vector &velocity, float rollangle, float rollspeed );
 
 	// helper function for decaying punch angles over time with exponential and linear terms
 	void			DecayAngles(  QAngle& v, float fExp, float fLin, float dT );
 
-	virtual	void	DecayViewPunchAngle( void );
+	void	DecayViewPunchAngle( void );
 
-	virtual void	CheckWaterJump(void );
+	void	CheckWaterJump(void );
 
-	virtual void	WaterMove( void );
+	void	WaterMove( void );
 
-	virtual void	WaterJump( void );
+	void	WaterJump( void );
 
 	// Handles both ground friction and water friction
-	virtual void	Friction( void );
+	void	Friction( void );
 
-	virtual void	AirAccelerate( Vector& wishdir, float wishspeed, float accel );
+	void	AirAccelerate( Vector& wishdir, float wishspeed, float accel );
 
-	virtual void	AirMove( void );
+	void	AirMove( void );
 	
-	virtual bool	CanAccelerate();
-	virtual void	Accelerate( Vector& wishdir, float wishspeed, float accel);
+	bool	CanAccelerate();
+	void	Accelerate( Vector& wishdir, float wishspeed, float accel);
 
 	// Only used by players.  Moves along the ground when player is a MOVETYPE_WALK.
-	virtual void	WalkMove( void );
+	void	WalkMove( void );
 
 	// Try to keep a walking player on the ground when running down slopes etc
-	virtual void	StayOnGround( void );
+	void	StayOnGround( void );
 
 	// Handle MOVETYPE_WALK.
-	virtual void	FullWalkMove();
+	void	FullWalkMove();
 
 	// allow overridden versions to respond to jumping
-	virtual void	OnJump( float fImpulse ) {}
-	virtual void	OnLand( float fVelocity ) {}
+	void	OnJump( float fImpulse ) {}
+	void	OnLand( float fVelocity ) {}
 
 	// Implement this if you want to know when the player collides during OnPlayerMove
-	virtual void	OnTryPlayerMoveCollision( trace_t &tr ) {}
+	void	OnTryPlayerMoveCollision( trace_t &tr ) {}
 
-	virtual const Vector&	GetPlayerMins( void ) const; // uses local player
-	virtual const Vector&	GetPlayerMaxs( void ) const; // uses local player
+	const Vector&	GetPlayerMins( void ) const; // uses local player
+	const Vector&	GetPlayerMaxs( void ) const; // uses local player
 
 	typedef enum
 	{
@@ -197,7 +274,7 @@ protected:
 		LADDER_WEDGE
 	} IntervalType_t;
 
-	virtual int		GetCheckInterval( IntervalType_t type );
+	int		GetCheckInterval( IntervalType_t type );
 
 	// Useful for things that happen periodically. This lets things happen on the specified interval, but
 	// spaces the events onto different frames for different players so they don't all hit their spikes
@@ -205,36 +282,36 @@ protected:
 	bool			CheckInterval( IntervalType_t type );
 
 	// Decompoosed gravity
-	virtual void	StartGravity( void );
-	virtual void	FinishGravity( void );
+	void	StartGravity( void );
+	void	FinishGravity( void );
 
 	// Apply normal ( undecomposed ) gravity
-	virtual void	AddGravity( void );
+	void	AddGravity( void );
 
 	// Handle movement in noclip mode.
 	void			FullNoClipMove( float factor, float maxacceleration );
 
 	// Returns true if he started a jump (ie: should he play the jump animation)?
-	virtual bool	CheckJumpButton( void );	// Overridden by each game.
+	bool	CheckJumpButton( void );	// Overridden by each game.
 
 	// Dead player flying through air., e.g.
-	virtual void    FullTossMove( void );
+	void    FullTossMove( void );
 	
 	// Player is a Observer chasing another player
 	void			FullObserverMove( void );
 
 	// Handle movement when in MOVETYPE_LADDER mode.
-	virtual void	FullLadderMove();
+	void	FullLadderMove();
 
 	// The basic solid body movement clip that slides along multiple planes
-	virtual int		TryPlayerMove( Vector *pFirstDest=nullptr, trace_t *pFirstTrace=nullptr );
+	int		TryPlayerMove( Vector *pFirstDest=nullptr, trace_t *pFirstTrace=nullptr );
 	
-	virtual bool	LadderMove( void );
-	virtual bool	OnLadder( trace_t &trace );
-	virtual float	LadderDistance( void ) const { return 2.0f; }	///< Returns the distance a player can be from a ladder and still attach to it
-	virtual unsigned int LadderMask( void ) const { return MASK_PLAYERSOLID; }
-	virtual float	ClimbSpeed( void ) const { return MAX_CLIMB_SPEED; }
-	virtual float	LadderLateralMultiplier( void ) const { return 1.0f; }
+	bool	LadderMove( void );
+	bool	OnLadder( trace_t &trace );
+	float	LadderDistance( void ) const { return 2.0f; }	///< Returns the distance a player can be from a ladder and still attach to it
+	unsigned int LadderMask( void ) const { return MASK_PLAYERSOLID; }
+	float	ClimbSpeed( void ) const { return MAX_CLIMB_SPEED; }
+	float	LadderLateralMultiplier( void ) const { return 1.0f; }
 
 	// special case code when starting the Ladder MoveType
 	void OnStartMoveTypeLadder( void );
@@ -249,7 +326,7 @@ protected:
 	// returns the blocked flags:
 	// 0x01 == floor
 	// 0x02 == step / wall
-	virtual int		ClipVelocity( Vector& in, Vector& normal, Vector& out, float overbounce );
+	int		ClipVelocity( Vector& in, Vector& normal, Vector& out, float overbounce );
 
 	// If pmove.origin is in a solid position,
 	// try nudging slightly on all axis to
@@ -259,19 +336,19 @@ protected:
 	// Check if the point is in water.
 	// Sets refWaterLevel and refWaterType appropriately.
 	// If in water, applies current to baseVelocity, and returns true.
-	virtual bool	CheckWater( void );
-	virtual void	GetWaterCheckPosition( int waterLevel, Vector *pos );
+	bool	CheckWater( void );
+	void	GetWaterCheckPosition( int waterLevel, Vector *pos );
 
 	// Determine if player is in water, on ground, etc.
-	virtual void CategorizePosition( void );
+	void CategorizePosition( void );
 
-	virtual void	CheckParameters( void );
+	void	CheckParameters( void );
 
-	virtual	void	ReduceTimers( void );
+	void	ReduceTimers( void );
 
-	virtual void	CheckFalling( void );
+	void	CheckFalling( void );
 
-	virtual void	PlayerRoughLandingEffects( float fvol );
+	void	PlayerRoughLandingEffects( float fvol );
 
 	void			PlayerWaterSounds( void );
 
@@ -279,29 +356,29 @@ protected:
 	int GetWaterContentsForPointCached( const Vector &point, int slot );
 
 	// Ducking
-	virtual void	Duck( void );
-	virtual void	HandleDuckingSpeedCrop();
-	virtual void	FinishUnDuck( void );
-	virtual void	FinishDuck( void );
-	virtual bool	CanUnduck();
-	virtual void	UpdateDuckJumpEyeOffset( void );
-	virtual bool	CanUnDuckJump( trace_t &trace );
-	virtual void	StartUnDuckJump( void );
-	virtual void	FinishUnDuckJump( trace_t &trace );
-	virtual void	SetDuckedEyeOffset( float duckFraction );
-	virtual void	FixPlayerCrouchStuck( bool moveup );
+	void	Duck( void );
+	void	HandleDuckingSpeedCrop();
+	void	FinishUnDuck( void );
+	void	FinishDuck( void );
+	bool	CanUnduck();
+	void	UpdateDuckJumpEyeOffset( void );
+	bool	CanUnDuckJump( trace_t &trace );
+	void	StartUnDuckJump( void );
+	void	FinishUnDuckJump( trace_t &trace );
+	void	SetDuckedEyeOffset( float duckFraction );
+	void	FixPlayerCrouchStuck( bool moveup );
 
 	float			SplineFraction( float value, float scale );
 
-	virtual void	CategorizeGroundSurface( trace_t &pm );
+	void	CategorizeGroundSurface( trace_t &pm );
 
-	virtual bool	InWater( void );
+	bool	InWater( void );
 
 	// Commander view movement
 	void			IsometricMove( void );
 
 	// Traces the player bbox as it is swept from start to end
-	virtual CBaseHandle		TestPlayerPosition( const Vector& pos, int collisionGroup, trace_t& pm );
+	CBaseHandle		TestPlayerPosition( const Vector& pos, int collisionGroup, trace_t& pm );
 
 	// Checks to see if we should actually jump 
 	void			PlaySwimSound();
@@ -311,20 +388,20 @@ protected:
 	// Figures out how the constraint should slow us down
 	float			ComputeConstraintSpeedFactor( void );
 
-	virtual void	SetGroundEntity( trace_t *pm );
+	void	SetGroundEntity( trace_t *pm );
 
-	virtual void	StepMove( Vector &vecDestination, trace_t &trace );
+	void	StepMove( Vector &vecDestination, trace_t &trace );
 
 	bool			CheckValidStandableGroundCandidate( trace_t &pm, float flStandableZ );
 
 protected:
-	virtual ITraceFilter *LockTraceFilter( int collisionGroup );
-	virtual void UnlockTraceFilter( ITraceFilter *&pFilter );
+	TraceFilterView LockTraceFilter( int collisionGroup );
+	void UnlockTraceFilter( TraceFilterView &pFilter );
 
 	// Performs the collision resolution for fliers.
 	void			PerformFlyCollisionResolution( trace_t &pm, Vector &move );
 
-	virtual bool	GameHasLadders() const;
+	bool	GameHasLadders() const;
 
 	enum
 	{

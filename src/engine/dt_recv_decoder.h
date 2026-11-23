@@ -58,6 +58,9 @@ public:
 // CRecvDecoder.
 // ------------------------------------------------------------------------------------ //
 
+namespace ks::net { struct Schema; }
+struct RecvSchemaDeleter { void operator()( ks::net::Schema *p ) const; };
+
 class CRecvDecoder
 {
 public:
@@ -111,6 +114,9 @@ public:
 	bool						m_bHasVectorLengths = false;	// any prop with RecvProp::IsVectorLength()
 
 	CDTIRecvTable *m_pDTITable;
+
+	// Field-list parsing schema of m_Precalc's props; built by RecvTable_CreateDecoders.
+	std::unique_ptr< ks::net::Schema, RecvSchemaDeleter > m_pSchema;
 };
 
 

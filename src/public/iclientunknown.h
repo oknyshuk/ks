@@ -3,8 +3,8 @@
 // Copyright (c) 1996-2005 Valve Corporation
 
 import ks.platform;
-import ks.simd;
 #include "ihandleentity.h"
+#include "client_objects.h"
 
 class IClientNetworkable;
 class IClientRenderable;
@@ -12,7 +12,7 @@ class ICollideable;
 class IClientEntity;
 class IClientThinkable;
 class IClientModelRenderable;
-class IClientAlphaProperty;
+class CClientAlphaProperty;
 
 
 
@@ -21,11 +21,8 @@ class IClientAlphaProperty;
 class IClientUnknown : public IHandleEntity
 {
 public:
-	virtual ICollideable*		GetCollideable() = 0;
-	virtual IClientNetworkable*	GetClientNetworkable() = 0;
-	virtual IClientRenderable*	GetClientRenderable() = 0;
-	virtual IClientEntity*		GetIClientEntity() = 0;
-	virtual IClientUnknown*		GetBaseEntity() = 0;
-	virtual IClientThinkable*	GetClientThinkable() = 0;
-	virtual IClientAlphaProperty*	GetClientAlphaProperty() = 0;
+	// the methods are functions of the engine (client_objects.h)
+	KS_CLIENT_UNKNOWN_METHODS( KS_CLIENT_OBJ_DECLARE )
+
+	ClientObjKind m_unknownKind = ClientObjKind::None;
 };

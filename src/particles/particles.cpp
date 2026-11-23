@@ -4,6 +4,7 @@
 // Purpose: particle system code
 
 import std;
+import std.compat;
 import ks.core.basetypes;
 import ks.core.color;
 import ks.core.dbg;
@@ -51,6 +52,7 @@ import ks.tier1.vector_ops;
 #include "particles_internal.h"
 #include "ivrenderview.h"
 #include "materialsystem/imaterialsystem.h"
+#include "particle_operator_kinds.h"
 
 
 
@@ -903,60 +905,204 @@ CParticleOperatorInstance *CParticleSystemDefinition::FindOperatorByName( const 
 
 
 //-----------------------------------------------------------------------------
-// Operator dispatch: the group (source file) of the operator's kind picks the switch that knows
-// its class (see particle_operator_dispatch.inl).
+// The entry points of CParticleOperatorInstance: dispatch over the closed set of operators
 //-----------------------------------------------------------------------------
-#define KS_PARTICLE_OP_DEFINE_ENTRY( Ret, Name, Const, Params, Args ) \
-	Ret ParticleOps::Name( KS_PARTICLE_OP_SIGNATURE( Const, KS_PARTICLE_OP_UNPAREN Params ) ) \
-	{ \
-		switch ( pOp->m_Group ) \
-		{ \
-		case ParticleOperatorGroup::Constraints: return Name##_Constraints( KS_PARTICLE_OP_ARGS( KS_PARTICLE_OP_UNPAREN Args ) ); \
-		case ParticleOperatorGroup::Initializers: return Name##_Initializers( KS_PARTICLE_OP_ARGS( KS_PARTICLE_OP_UNPAREN Args ) ); \
-		case ParticleOperatorGroup::Emitters: return Name##_Emitters( KS_PARTICLE_OP_ARGS( KS_PARTICLE_OP_UNPAREN Args ) ); \
-		case ParticleOperatorGroup::Forces: return Name##_Forces( KS_PARTICLE_OP_ARGS( KS_PARTICLE_OP_UNPAREN Args ) ); \
-		case ParticleOperatorGroup::Operators: return Name##_Operators( KS_PARTICLE_OP_ARGS( KS_PARTICLE_OP_UNPAREN Args ) ); \
-		case ParticleOperatorGroup::Renderers: return Name##_Renderers( KS_PARTICLE_OP_ARGS( KS_PARTICLE_OP_UNPAREN Args ) ); \
-		} \
-		std::unreachable(); \
-	}
-KS_PARTICLE_OP_ENTRIES( KS_PARTICLE_OP_DEFINE_ENTRY )
-#undef KS_PARTICLE_OP_DEFINE_ENTRY
-
-CParticleOperatorInstance *ParticleOps::Create( ParticleOperatorKind kind )
+void CParticleOperatorInstance::InitParams( CParticleSystemDefinition *pDef )
 {
-	switch ( ParticleOperatorGroupOf( kind ) )
-	{
-	case ParticleOperatorGroup::Constraints: return Create_Constraints( kind );
-	case ParticleOperatorGroup::Initializers: return Create_Initializers( kind );
-	case ParticleOperatorGroup::Emitters: return Create_Emitters( kind );
-	case ParticleOperatorGroup::Forces: return Create_Forces( kind );
-	case ParticleOperatorGroup::Operators: return Create_Operators( kind );
-	case ParticleOperatorGroup::Renderers: return Create_Renderers( kind );
-	}
-	std::unreachable();
+	ParticleOperatorKinds::dispatch< ^^CParticleOperatorInstance::InitParams_Impl >( this, m_Kind, pDef );
 }
 
-void ParticleOps::Destroy( CParticleOperatorInstance *pOp )
+std::size_t CParticleOperatorInstance::GetRequiredContextBytes() const
+{
+	return ParticleOperatorKinds::dispatch< ^^CParticleOperatorInstance::GetRequiredContextBytes_Impl >( this, m_Kind );
+}
+
+void CParticleOperatorInstance::InitializeContextData( CParticleCollection *pParticles, void *pContext ) const
+{
+	ParticleOperatorKinds::dispatch< ^^CParticleOperatorInstance::InitializeContextData_Impl >( this, m_Kind, pParticles, pContext );
+}
+
+uint32 CParticleOperatorInstance::GetWrittenAttributes() const
+{
+	return ParticleOperatorKinds::dispatch< ^^CParticleOperatorInstance::GetWrittenAttributes_Impl >( this, m_Kind );
+}
+
+uint32 CParticleOperatorInstance::GetReadAttributes() const
+{
+	return ParticleOperatorKinds::dispatch< ^^CParticleOperatorInstance::GetReadAttributes_Impl >( this, m_Kind );
+}
+
+uint64 CParticleOperatorInstance::GetReadControlPointMask() const
+{
+	return ParticleOperatorKinds::dispatch< ^^CParticleOperatorInstance::GetReadControlPointMask_Impl >( this, m_Kind );
+}
+
+uint32 CParticleOperatorInstance::GetFilter() const
+{
+	return ParticleOperatorKinds::dispatch< ^^CParticleOperatorInstance::GetFilter_Impl >( this, m_Kind );
+}
+
+uint64 CParticleOperatorInstance::GetNonPositionalControlPointMask() const
+{
+	return ParticleOperatorKinds::dispatch< ^^CParticleOperatorInstance::GetNonPositionalControlPointMask_Impl >( this, m_Kind );
+}
+
+uint32 CParticleOperatorInstance::GetReadInitialAttributes() const
+{
+	return ParticleOperatorKinds::dispatch< ^^CParticleOperatorInstance::GetReadInitialAttributes_Impl >( this, m_Kind );
+}
+
+void CParticleOperatorInstance::Operate( CParticleCollection *pParticles, float flOpStrength, void *pContext ) const
+{
+	ParticleOperatorKinds::dispatch< ^^CParticleOperatorInstance::Operate_Impl >( this, m_Kind, pParticles, flOpStrength, pContext );
+}
+
+void CParticleOperatorInstance::PostSimulate( CParticleCollection *pParticles, void *pContext ) const
+{
+	ParticleOperatorKinds::dispatch< ^^CParticleOperatorInstance::PostSimulate_Impl >( this, m_Kind, pParticles, pContext );
+}
+
+void CParticleOperatorInstance::Render( IMatRenderContext *pRenderContext, CParticleCollection *pParticles, const Vector4D &vecDiffuseModulation, void *pContext, int nViewRecursionDepth ) const
+{
+	ParticleOperatorKinds::dispatch< ^^CParticleOperatorInstance::Render_Impl >( this, m_Kind, pRenderContext, pParticles, vecDiffuseModulation, pContext, nViewRecursionDepth );
+}
+
+bool CParticleOperatorInstance::IsBatchable() const
+{
+	return ParticleOperatorKinds::dispatch< ^^CParticleOperatorInstance::IsBatchable_Impl >( this, m_Kind );
+}
+
+bool CParticleOperatorInstance::IsOrderImportant() const
+{
+	return ParticleOperatorKinds::dispatch< ^^CParticleOperatorInstance::IsOrderImportant_Impl >( this, m_Kind );
+}
+
+bool CParticleOperatorInstance::ShouldRun( bool bApplyingParentKillList ) const
+{
+	return ParticleOperatorKinds::dispatch< ^^CParticleOperatorInstance::ShouldRun_Impl >( this, m_Kind, bApplyingParentKillList );
+}
+
+void CParticleOperatorInstance::RenderUnsorted( CParticleCollection *pParticles, void *pContext, IMatRenderContext *pRenderContext, CMeshBuilder &meshBuilder, int nVertexOffset, int nFirstParticle, int nParticleCount ) const
+{
+	ParticleOperatorKinds::dispatch< ^^CParticleOperatorInstance::RenderUnsorted_Impl >( this, m_Kind, pParticles, pContext, pRenderContext, meshBuilder, nVertexOffset, nFirstParticle, nParticleCount );
+}
+
+int CParticleOperatorInstance::GetParticlesToRender( CParticleCollection *pParticles, void *pContext, int nFirstParticle, int nRemainingVertices, int nRemainingIndices, int *pVertsUsed, int *pIndicesUsed ) const
+{
+	return ParticleOperatorKinds::dispatch< ^^CParticleOperatorInstance::GetParticlesToRender_Impl >( this, m_Kind, pParticles, pContext, nFirstParticle, nRemainingVertices, nRemainingIndices, pVertsUsed, pIndicesUsed );
+}
+
+uint32 CParticleOperatorInstance::Emit( CParticleCollection *pParticles, float flOpCurStrength, void *pContext ) const
+{
+	return ParticleOperatorKinds::dispatch< ^^CParticleOperatorInstance::Emit_Impl >( this, m_Kind, pParticles, flOpCurStrength, pContext );
+}
+
+void CParticleOperatorInstance::StopEmission( CParticleCollection *pParticles, void *pContext, bool bInfiniteOnly ) const
+{
+	ParticleOperatorKinds::dispatch< ^^CParticleOperatorInstance::StopEmission_Impl >( this, m_Kind, pParticles, pContext, bInfiniteOnly );
+}
+
+void CParticleOperatorInstance::StartEmission( CParticleCollection *pParticles, void *pContext, bool bInfiniteOnly ) const
+{
+	ParticleOperatorKinds::dispatch< ^^CParticleOperatorInstance::StartEmission_Impl >( this, m_Kind, pParticles, pContext, bInfiniteOnly );
+}
+
+void CParticleOperatorInstance::Restart( CParticleCollection *pParticles, void *pContext )
+{
+	ParticleOperatorKinds::dispatch< ^^CParticleOperatorInstance::Restart_Impl >( this, m_Kind, pParticles, pContext );
+}
+
+void CParticleOperatorInstance::InitParticleSystem( CParticleCollection *pParticles, void *pContext ) const
+{
+	ParticleOperatorKinds::dispatch< ^^CParticleOperatorInstance::InitParticleSystem_Impl >( this, m_Kind, pParticles, pContext );
+}
+
+void CParticleOperatorInstance::AddForces( FourVectors *AccumulatedForces, CParticleCollection *pParticles, int nBlocks, float flCurStrength, void *pContext ) const
+{
+	ParticleOperatorKinds::dispatch< ^^CParticleOperatorInstance::AddForces_Impl >( this, m_Kind, AccumulatedForces, pParticles, nBlocks, flCurStrength, pContext );
+}
+
+void CParticleOperatorInstance::SetupConstraintPerFrameData( CParticleCollection *pParticles, void *pContext ) const
+{
+	ParticleOperatorKinds::dispatch< ^^CParticleOperatorInstance::SetupConstraintPerFrameData_Impl >( this, m_Kind, pParticles, pContext );
+}
+
+bool CParticleOperatorInstance::EnforceConstraint( int nStartBlock, int nNumBlocks, CParticleCollection *pParticles, void *pContext, int nNumValidParticlesInLastChunk ) const
+{
+	return ParticleOperatorKinds::dispatch< ^^CParticleOperatorInstance::EnforceConstraint_Impl >( this, m_Kind, nStartBlock, nNumBlocks, pParticles, pContext, nNumValidParticlesInLastChunk );
+}
+
+bool CParticleOperatorInstance::IsFinalConstaint() const
+{
+	return ParticleOperatorKinds::dispatch< ^^CParticleOperatorInstance::IsFinalConstaint_Impl >( this, m_Kind );
+}
+
+bool CParticleOperatorInstance::InitMultipleOverride()
+{
+	return ParticleOperatorKinds::dispatch< ^^CParticleOperatorInstance::InitMultipleOverride_Impl >( this, m_Kind );
+}
+
+bool CParticleOperatorInstance::IsScrubSafe()
+{
+	return ParticleOperatorKinds::dispatch< ^^CParticleOperatorInstance::IsScrubSafe_Impl >( this, m_Kind );
+}
+
+void CParticleOperatorInstance::InitNewParticlesScalar( CParticleCollection *pParticles, int nFirstParticle, int n_particles, int attribute_write_mask, void *pContext ) const
+{
+	ParticleOperatorKinds::dispatch< ^^CParticleOperatorInstance::InitNewParticlesScalar_Impl >( this, m_Kind, pParticles, nFirstParticle, n_particles, attribute_write_mask, pContext );
+}
+
+void CParticleOperatorInstance::InitNewParticlesBlock( CParticleCollection *pParticles, int start_block, int n_blocks, int attribute_write_mask, void *pContext ) const
+{
+	ParticleOperatorKinds::dispatch< ^^CParticleOperatorInstance::InitNewParticlesBlock_Impl >( this, m_Kind, pParticles, start_block, n_blocks, attribute_write_mask, pContext );
+}
+
+bool CParticleOperatorInstance::MayCreateMoreParticles( CParticleCollection const *pParticles, void *pContext ) const
+{
+	return ParticleOperatorKinds::dispatch< ^^CParticleOperatorInstance::MayCreateMoreParticles_Impl >( this, m_Kind, pParticles, pContext );
+}
+
+bool CParticleOperatorInstance::ShouldRunBeforeEmitters() const
+{
+	return ParticleOperatorKinds::dispatch< ^^CParticleOperatorInstance::ShouldRunBeforeEmitters_Impl >( this, m_Kind );
+}
+
+void CParticleOperatorInstance::SkipToTime( float flTime, CParticleCollection *pParticles, void *pContext ) const
+{
+	ParticleOperatorKinds::dispatch< ^^CParticleOperatorInstance::SkipToTime_Impl >( this, m_Kind, flTime, pParticles, pContext );
+}
+
+void CParticleOperatorInstance::RenderDebug( CParticleCollection *pParticles ) const
+{
+	ParticleOperatorKinds::dispatch< ^^CParticleOperatorInstance::RenderDebug_Impl >( this, m_Kind, pParticles );
+}
+
+void CParticleOperatorInstance::Precache()
+{
+	ParticleOperatorKinds::dispatch< ^^CParticleOperatorInstance::Precache_Impl >( this, m_Kind );
+}
+
+void CParticleOperatorInstance::Uncache()
+{
+	ParticleOperatorKinds::dispatch< ^^CParticleOperatorInstance::Uncache_Impl >( this, m_Kind );
+}
+
+CParticleOperatorInstance *CreateParticleOperator( std::uint16_t kind )
+{
+	return ParticleOperatorKinds::visit( kind, []< class T >() -> CParticleOperatorInstance * { return new T; } );
+}
+
+void DestroyParticleOperator( CParticleOperatorInstance *pOp )
 {
 	if ( !pOp )
 		return;
-	switch ( pOp->m_Group )
-	{
-	case ParticleOperatorGroup::Constraints: return Destroy_Constraints( pOp );
-	case ParticleOperatorGroup::Initializers: return Destroy_Initializers( pOp );
-	case ParticleOperatorGroup::Emitters: return Destroy_Emitters( pOp );
-	case ParticleOperatorGroup::Forces: return Destroy_Forces( pOp );
-	case ParticleOperatorGroup::Operators: return Destroy_Operators( pOp );
-	case ParticleOperatorGroup::Renderers: return Destroy_Renderers( pOp );
-	}
-	std::unreachable();
+	ParticleOperatorKinds::visit( pOp->m_Kind, [&]< class T >() { delete static_cast< T * >( pOp ); } );
 }
 
 CParticleOperatorInstance *IParticleOperatorDefinition::CreateInstance( const DmObjectId_t &id ) const
 {
 	contract_assert( m_bCreatable );
-	CParticleOperatorInstance *pOp = ParticleOps::Create( m_Kind );
+	CParticleOperatorInstance *pOp = CreateParticleOperator( m_Kind );
 	pOp->SetDefinition( this, id );
 	return pOp;
 }
@@ -3463,12 +3609,6 @@ CParticleSystemMgr::~CParticleSystemMgr()
 //-----------------------------------------------------------------------------
 bool CParticleSystemMgr::Init( IParticleSystemQuery *pQuery, bool bAllowPrecache )
 {
-	if ( g_pMaterialSystem && ( !g_pMaterialSystem->QueryInterface( MATERIAL_SYSTEM_INTERFACE_VERSION ) ) )
-	{
-		Msg( "CParticleSystemMgr compiled using an old IMaterialSystem\n" );
-		return false;
-	}
-
 	if ( m_bUsingDefaultQuery && pQuery )
 	{
 		m_pQuery = pQuery;

@@ -8,9 +8,7 @@
 
 import std;
 import ks.platform;
-import ks.simd;
 
-inline constexpr const char *INTERFACEVERSION_VOICESERVER = "VoiceServer002";
 
 
 class IVoiceServer
@@ -22,4 +20,6 @@ public:
 	bool	GetClientListening(int iReceiver, int iSender);
 	bool	SetClientListening(int iReceiver, int iSender, bool bListen);
 	bool	SetClientProximity(int iReceiver, int iSender, bool bUseProximity);
+
+public:
 };

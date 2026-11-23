@@ -3,7 +3,6 @@
 
 module;
 #include "IGameUIFuncs.h"
-#include "game/client/iviewport.h"
 #include "igameevents.h"
 #include "../cdll_client_int.h"
 #include "../cdll_util.h"
@@ -13,7 +12,6 @@ import std;
 import ks.core.dbg;
 import ks.core.vprof;
 import ks.platform;
-import ks.simd;
 import ks.tier1.convar;
 import ks.tier1.iconvar;
 import ks.tier1.createinterface;
@@ -21,19 +19,38 @@ import ks.tier1.keyvalues;
 import ks.tier1.reflect_wirevar;
 import ks.tier1.registry;
 import ks.tier1.strtools;
-import :props;
-import :baseanimatedtextureproxy;
-import :iinput;
-import :sharedvar;
-import :util;
+import :animating;
+import :brush;
+import :clientmode;
+import :combat_character;
+import :core_types;
+import :cstrike15.gamerules;
+import :cstrike15.hud;
+import :cstrike15.player;
+import :cstrike15.stats;
+import :cstrike15.weapons;
+import :effects;
+import :entity;
+import :entity_core;
+import :entity_handle;
+import :entity_list;
+import :env_lighting;
+import :flex;
+import :game_system;
+import :gamerules;
+import :hud_core;
+import :particles;
+import :player;
+import :reflect_fields;
+import :render;
+import :shared_defs;
+import :vscript_glue;
+import :weapon_info;
 import :game_controls.baseviewport;
-import :particlemgr;
 import :precache;
 import ks.game.shareddefs;
 import :achievements_and_stats_interface;
-import :baseentity;
 import ks.game.gamemovement;
-import :noopanimcontroller;
 
 using namespace ::ks::reflect;
 
@@ -41,16 +58,16 @@ using namespace ::ks::reflect;
 
 // our definition
 
-static IViewPort *s_pFullscreenViewportInterface;
-static IViewPort *s_pViewportInterfaces[ MAX_SPLITSCREEN_PLAYERS ];
+static CBaseViewport *s_pFullscreenViewportInterface;
+static CBaseViewport *s_pViewportInterfaces[ MAX_SPLITSCREEN_PLAYERS ];
 
-IViewPort *GetViewPortInterface()
+CBaseViewport *GetViewPortInterface()
 {
 	ASSERT_LOCAL_PLAYER_RESOLVABLE();
 	return s_pViewportInterfaces[ GET_ACTIVE_SPLITSCREEN_SLOT() ];
 }
 
-IViewPort *GetFullscreenViewPortInterface()
+CBaseViewport *GetFullscreenViewPortInterface()
 {
 	return s_pFullscreenViewportInterface;
 }
@@ -86,96 +103,21 @@ static void hidepanel( const CCommand &args )
 }
 
 //================================================================
-CBaseViewport::CBaseViewport()
-{	
+CBaseViewport::CBaseViewport( Kind kind )
+	: m_kind( kind )
+{
 	m_bInitialized = false;
 	m_bFullscreenViewport = false;
 
 	m_GameuiFuncs = nullptr;
 	m_GameEventManager = nullptr;
-
-	m_bHasParent = false;
-	m_pActivePanel = nullptr;
-
-	m_OldSize[ 0 ] = m_OldSize[ 1 ] = -1;
 }
 
-void CBaseViewport::CreateDefaultPanels( void )
-{
-}
-
-void CBaseViewport::UpdateAllPanels( void )
-{
-	for ( int i = 0; i < std::ssize( m_UnorderedPanels ); ++i )
-	{
-		IViewPortPanel *p = m_UnorderedPanels[i];
-
-		if ( p->IsVisible() )
-		{
-			p->Update();
-		}
-	}
-}
-
-IViewPortPanel* CBaseViewport::CreatePanelByName(const char *szPanelName)
-{
-	return nullptr;
-}
-
-bool CBaseViewport::AddNewPanel( IViewPortPanel* pPanel, char const *pchDebugName )
-{
-	if ( !pPanel )
-	{
-		return false;
-	}
-
-	if ( FindPanelByName( pPanel->GetName() ) != nullptr )
-	{
-		DevMsg("CBaseViewport::AddNewPanel: panel with name '%s' already exists.\n", pPanel->GetName() );
-		return false;
-	}
-
-	m_Panels.emplace( pPanel->GetName(), pPanel );
-	m_UnorderedPanels.push_back( pPanel );
-
-	return true;
-}
-
-IViewPortPanel* CBaseViewport::FindPanelByName(const char *szPanelName)
-{
-	auto it = m_Panels.find( szPanelName );
-	if ( it == m_Panels.end() )
-		return nullptr;
-
-	return it->second;
-}
-
-void CBaseViewport::PostMessageToPanel( const char *pName, KeyValues *pKeyValues )
-{
-}
-
+// No viewport panel exists any more, so showing or hiding one by name only has to
+// release the data the caller handed over.
 void CBaseViewport::ShowPanel( const char *pName, bool state, KeyValues *data, bool autoDeleteData )
 {
-	if ( !data )
-	{
-		ShowPanel( pName, state );
-		return;
-	}
-
-	// Also try to show the panel in the full screen viewport
-	if ( this != s_pFullscreenViewportInterface )
-	{
-		GetFullscreenViewPortInterface()->ShowPanel( pName, state, data, false );
-	}
-
-	IViewPortPanel *panel = FindPanelByName( pName );
-	if ( panel )
-	{
-		panel->SetData( data );
-		GetViewPortInterface()->ShowPanel( panel, state );
-	}
-
-	if ( autoDeleteData )
+	if ( data && autoDeleteData )
 	{
 		data->deleteThis();
 	}
@@ -183,151 +125,22 @@ void CBaseViewport::ShowPanel( const char *pName, bool state, KeyValues *data, b
 
 void CBaseViewport::ShowPanel( const char *pName, bool state )
 {
-	// Also try to show the panel in the full screen viewport
-	if ( this != s_pFullscreenViewportInterface )
-	{
-		GetFullscreenViewPortInterface()->ShowPanel( pName, state );
-	}
-
 	ASSERT_LOCAL_PLAYER_RESOLVABLE();
-
-	if ( V_strcmp( pName, PANEL_ALL ) == 0 )
-	{
-		for ( int i = 0; i < std::ssize( m_UnorderedPanels ); ++i )
-		{
-			IViewPortPanel *p = m_UnorderedPanels[i];
-			ShowPanel( p, state );
-		}
-
-		return;
-	}
-
-	IViewPortPanel * panel = nullptr;
-
-	if ( V_strcmp( pName, PANEL_ACTIVE ) == 0 )
-	{
-		panel = m_pActivePanel;
-	}
-	else
-	{
-		panel = FindPanelByName( pName );
-	}
-
-	if ( !panel	)
-		return;
-
-	ShowPanel( panel, state );
 }
 
-void CBaseViewport::ShowPanel( IViewPortPanel* pPanel, bool state )
-{
-	ACTIVE_SPLITSCREEN_PLAYER_GUARD( GET_ACTIVE_SPLITSCREEN_SLOT() );
-
-	if ( state )
-	{
-		// if this is an 'active' panel, deactivate old active panel
-		if ( pPanel->HasInputElements() )
-		{
-			// don't show input panels during normal demo playback
-			if ( engine->IsPlayingDemo() && !g_bEngineIsHLTV
-				)
-				return;
-
-			if ( (m_pActivePanel != nullptr) && (m_pActivePanel != pPanel) && (m_pActivePanel->IsVisible()) )
-			{
-				// store a pointer to the currently active panel
-				// so we can restore it later
-				if ( pPanel->CanReplace( m_pActivePanel->GetName() ) )
-				{
-
-					// in cs, if the scoreboard tries to hide the spectator via this method, just skip it
-					IViewPortPanel* pSpecGuiPanel = FindPanelByName(PANEL_SPECGUI);
-					if ( pSpecGuiPanel != m_pActivePanel )
-					{
-						DevMsg("CBaseViewport::ShowPanel(0) %s\n", m_pActivePanel->GetName());
-						m_pActivePanel->ShowPanel( false );
-					}
-				}
-				else
-				{
-					return;
-				}
-			}
-
-			m_pActivePanel = pPanel;
-		}
-	}
-	else
-	{
-		// if this is our current active panel
-		// update m_pActivePanel pointer
-		if ( m_pActivePanel == pPanel )
-		{
-			m_pActivePanel = nullptr;
-		}
-
-	}
-
-	// just show/hide panel
-	DevMsg("CBaseViewport::ShowPanel(%d) %s\n", (int)state, pPanel->GetName());
-	pPanel->ShowPanel( state );
-
-	UpdateAllPanels(); // let other panels rearrange
-}
-
-IViewPortPanel* CBaseViewport::GetActivePanel( void )
-{
-	return m_pActivePanel;
-}
-
-void CBaseViewport::RecreatePanel( const char *szPanelName )
-{
-	IViewPortPanel *panel = FindPanelByName( szPanelName );
-	if ( panel )
-	{
-		m_Panels.erase( m_Panels.find( szPanelName ) );
-		for ( int i = std::ssize( m_UnorderedPanels ) - 1; i >= 0; --i )
-		{
-			if ( m_UnorderedPanels[ i ] == panel )
-			{
-				m_UnorderedPanels.erase( m_UnorderedPanels.begin() + i );
-				break;
-			}
-		}
-
-		delete panel;
-
-		if ( m_pActivePanel == panel )
-		{
-			m_pActivePanel = nullptr;
-		}
-
-		AddNewPanel( CreatePanelByName( szPanelName ), szPanelName );
-	}
-}
-
-void CBaseViewport::RemoveAllPanels( void)
-{
-	for ( int i = 0; i < std::ssize( m_UnorderedPanels ); ++i )
-	{
-		IViewPortPanel *p = m_UnorderedPanels[i];
-		delete p;
-	}
-
-	m_Panels.clear();
-	m_UnorderedPanels.clear();
-	m_pActivePanel = nullptr;
-}
-
-CBaseViewport::~CBaseViewport()
+CBaseViewport::~CBaseViewport() noexcept
 {
 	m_bInitialized = false;
-
-	RemoveAllPanels();
 }
 
 void CBaseViewport::InitViewportSingletons( void )
 {
+	if ( m_kind == Kind::Fullscreen )
+	{
+		SetAsFullscreenViewportInterface();
+		return;
+	}
+
 	ASSERT_LOCAL_PLAYER_RESOLVABLE();
 	s_pViewportInterfaces[ GET_ACTIVE_SPLITSCREEN_SLOT() ] = this;
 }
@@ -342,61 +155,7 @@ void CBaseViewport::Start( IGameUIFuncs *pGameUIFuncs, IGameEventManager2 * pGam
 	m_GameuiFuncs = pGameUIFuncs;
 	m_GameEventManager = pGameEventManager;
 
-	ListenForGameEvent( "game_newmap" );
-
-	if ( !IsFullscreenViewport() )
-	{
-		CreateDefaultPanels();
-	}
-
 	m_bInitialized = true;
-}
-
-// Return true if the HUD's allowed to print text messages
-bool CBaseViewport::AllowedToPrintText( void )
-{
-	return ( m_pActivePanel == nullptr);
-} 
-
-//-----------------------------------------------------------------------------
-// Purpose: called when the engine shows the base client panel
-//-----------------------------------------------------------------------------
-void CBaseViewport::ActivateClientUI() 
-{
-}
-
-//-----------------------------------------------------------------------------
-// Purpose: called when the engine hides the base client panel
-//-----------------------------------------------------------------------------
-void CBaseViewport::HideClientUI()
-{
-}
-
-//-----------------------------------------------------------------------------
-// Purpose: passes death msgs to the scoreboard to display specially
-//-----------------------------------------------------------------------------
-void CBaseViewport::FireGameEvent( IGameEvent * event)
-{
-	const char * type = event->GetName();
-
-	if ( V_strcmp(type, "game_newmap") == 0 )
-	{
-		// hide all panels when reconnecting 
-		ShowPanel( PANEL_ALL, false );
-
-		if ( g_bEngineIsHLTV
-			)
-		{
-			ShowPanel( PANEL_SPECGUI, true );
-		}
-	}
-}
-
-//-----------------------------------------------------------------------------
-// Purpose: 
-//-----------------------------------------------------------------------------
-void CBaseViewport::ReloadScheme(const char *fromFile)
-{
 }
 
 void CBaseViewport::LoadHudLayout( void )
@@ -417,16 +176,4 @@ void CBaseViewport::SetAsFullscreenViewportInterface( void )
 bool CBaseViewport::IsFullscreenViewport() const
 {
 	return m_bFullscreenViewport;
-}
-
-void CBaseViewport::LevelInit( void )
-{
-	for ( int i = 0; i < std::ssize( m_UnorderedPanels ); ++i )
-	{
-		IViewPortPanel *p = m_UnorderedPanels[i];
-		if ( p )
-		{
-			p->LevelInit();
-		}
-	}
 }

@@ -4574,11 +4574,11 @@ void Frustum_t::GetPlanes( VPlane *pPlanesOut ) const
 
 bool Frustum_t::CullBox( const Vector &mins, const Vector &maxs ) const
 {
-	fltx4 mins4 = LoadUnalignedSIMD( &mins.x );
+	fltx4 mins4 = LoadVector3SIMD( mins );
 	fltx4 minx = SplatXSIMD(mins4);
 	fltx4 miny = SplatYSIMD(mins4);
 	fltx4 minz = SplatZSIMD(mins4);
-	fltx4 maxs4 = LoadUnalignedSIMD( &maxs.x );
+	fltx4 maxs4 = LoadVector3SIMD( maxs );
 	fltx4 maxx = SplatXSIMD(maxs4);
 	fltx4 maxy = SplatYSIMD(maxs4);
 	fltx4 maxz = SplatZSIMD(maxs4);
@@ -4624,11 +4624,11 @@ bool Frustum_t::CullBox( const fltx4 &mins4, const fltx4 &maxs4 ) const
 
 bool Frustum_t::CullBoxCenterExtents( const Vector &center, const Vector &extents ) const
 {
-	fltx4 center4 = LoadUnalignedSIMD( &center.x );
+	fltx4 center4 = LoadVector3SIMD( center );
 	fltx4 centerx = SplatXSIMD(center4);
 	fltx4 centery = SplatYSIMD(center4);
 	fltx4 centerz = SplatZSIMD(center4);
-	fltx4 extents4 = LoadUnalignedSIMD( &extents.x );
+	fltx4 extents4 = LoadVector3SIMD( extents );
 	fltx4 extx = SplatXSIMD(extents4);
 	fltx4 exty = SplatYSIMD(extents4);
 	fltx4 extz = SplatZSIMD(extents4);
@@ -4776,11 +4776,11 @@ bool Frustum_t::Intersects( Frustum_t &otherFrustum ) const
 // Return true if this bounding volume intersects the frustum, false if it is outside
 bool Frustum_t::Intersects( const Vector &mins, const Vector &maxs ) const
 {
-	fltx4 mins4 = LoadUnalignedSIMD( &mins.x );
+	fltx4 mins4 = LoadVector3SIMD( mins );
 	fltx4 minx = SplatXSIMD(mins4);
 	fltx4 miny = SplatYSIMD(mins4);
 	fltx4 minz = SplatZSIMD(mins4);
-	fltx4 maxs4 = LoadUnalignedSIMD( &maxs.x );
+	fltx4 maxs4 = LoadVector3SIMD( maxs );
 	fltx4 maxx = SplatXSIMD(maxs4);
 	fltx4 maxy = SplatYSIMD(maxs4);
 	fltx4 maxz = SplatZSIMD(maxs4);
@@ -4828,11 +4828,11 @@ bool Frustum_t::Intersects( const fltx4 &mins4, const fltx4 &maxs4 ) const
 
 bool Frustum_t::IntersectsCenterExtents( const Vector &center, const Vector &extents ) const
 {
-	fltx4 center4 = LoadUnalignedSIMD( &center.x );
+	fltx4 center4 = LoadVector3SIMD( center );
 	fltx4 centerx = SplatXSIMD(center4);
 	fltx4 centery = SplatYSIMD(center4);
 	fltx4 centerz = SplatZSIMD(center4);
-	fltx4 extents4 = LoadUnalignedSIMD( &extents.x );
+	fltx4 extents4 = LoadVector3SIMD( extents );
 	fltx4 extx = SplatXSIMD(extents4);
 	fltx4 exty = SplatYSIMD(extents4);
 	fltx4 extz = SplatZSIMD(extents4);

@@ -14,7 +14,6 @@ import ks.math.vector2d;
 import ks.math.vector4d;
 import ks.math.vmatrix;
 import ks.platform;
-import ks.simd;
 export import ks.tier1.utlvector;
 export import ks.tier1.byte_writer;
 export import ks.tier1.text_reader;

@@ -2,7 +2,6 @@
 // SPDX-License-Identifier: LicenseRef-Valve-Source-1-SDK
 // Copyright (c) Valve Corporation
 
-#include "togl/rendermechanism.h"
 
 enum NormalDecodeMode_t
 {

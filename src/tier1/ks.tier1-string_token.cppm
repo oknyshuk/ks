@@ -6,7 +6,6 @@ export module ks.tier1.string_token;
 import std;
 import ks.core.vprof;
 import ks.platform;
-import ks.simd;
 
 export extern "C++" {
 

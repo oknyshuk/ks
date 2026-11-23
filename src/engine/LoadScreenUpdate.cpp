@@ -5,7 +5,6 @@
 // refreshed while loading.
 
 import ks.platform;
-import ks.simd;
 #include "LoadScreenUpdate.h"
 import std;
 #include "tier2/tier2.h"

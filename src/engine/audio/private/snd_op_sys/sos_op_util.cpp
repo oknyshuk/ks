@@ -8,7 +8,6 @@ import std;
 import ks.core.color;
 import ks.core.logging;
 import ks.platform;
-import ks.simd;
 import ks.tier1.keyvalues;
 #include "sound.h"
 #include "soundservice.h"
@@ -22,6 +21,7 @@ import ks.tier1.keyvalues;
 
 #include "sos_op.h"
 #include "sos_op_util.h"
+#include "sos_op_kinds.h"
 
 extern Color OpColor;
 extern Color ConnectColor;
@@ -36,13 +36,13 @@ SOS_BEGIN_OPERATOR_CONSTRUCTOR( CSosOperatorPrintFloat, "util_print_float" )
 SOS_REGISTER_INPUT_FLOAT( CSosOperatorPrintFloat, m_flInput, SO_SINGLE, "input" );
 SOS_END_OPERATOR_CONSTRUCTOR( CSosOperatorPrintFloat, "util_print_float"  )
 
-void CSosOperatorPrintFloat::SetDefaults( void *pVoidMem ) const
+void CSosOperatorPrintFloat::SetDefaults_Impl( void *pVoidMem ) const
 {
 	CSosOperatorPrintFloat_t *pStructMem = (CSosOperatorPrintFloat_t *)pVoidMem;
 	SOS_INIT_INPUT_VAR( m_flInput, SO_SINGLE, 0.0 )
 
 }
-void CSosOperatorPrintFloat::Execute( void *pVoidMem, channel_t *pChannel, CScratchPad *pScratchPad, CSosOperatorStack *pStack, int nOpIndex ) const
+void CSosOperatorPrintFloat::Execute_Impl( void *pVoidMem, channel_t *pChannel, CScratchPad *pScratchPad, CSosOperatorStack *pStack, int nOpIndex ) const
 {
 	CSosOperatorPrintFloat_t *pStructMem = (CSosOperatorPrintFloat_t *)pVoidMem;
 
@@ -50,17 +50,17 @@ void CSosOperatorPrintFloat::Execute( void *pVoidMem, channel_t *pChannel, CScra
 
 }
 
-void CSosOperatorPrintFloat::Print( void *pVoidMem, CSosOperatorStack *pStack, int nOpIndex, int nLevel ) const
+void CSosOperatorPrintFloat::Print_Impl( void *pVoidMem, CSosOperatorStack *pStack, int nOpIndex, int nLevel ) const
 {
 	PrintBaseParams( pVoidMem, pStack, nOpIndex, nLevel );
 //	CSosOperatorPrintFloat_t *pStructMem = (CSosOperatorPrintFloat_t *)pVoidMem;
 
 }
-void CSosOperatorPrintFloat::OpHelp( ) const
+void CSosOperatorPrintFloat::OpHelp_Impl( ) const
 {
 
 }
-void CSosOperatorPrintFloat::ParseKV( CSosOperatorStack *pStack, void *pVoidMem, KeyValues *pOpKeys ) const
+void CSosOperatorPrintFloat::ParseKV_Impl( CSosOperatorStack *pStack, void *pVoidMem, KeyValues *pOpKeys ) const
 {
 	CSosOperatorPrintFloat_t *pStructMem = (CSosOperatorPrintFloat_t *)pVoidMem;
 

@@ -10,7 +10,6 @@ import ks.core.vprof;
 import ks.math.compressed_vector;
 import ks.math.vector;
 import ks.platform;
-import ks.simd;
 import ks.tier1.convar;
 import ks.tier1.iconvar;
 import ks.tier1.strtools;
@@ -37,6 +36,7 @@ import ks.tier1.strtools;
 #ifndef DEDICATED
 #include "engineui.h"
 #endif
+#include "modelloader.h"
 
 static ConVar sv_forcepreload( "sv_forcepreload", "0", FCVAR_ARCHIVE, "Force server side preloading.");
 
@@ -195,7 +195,7 @@ void SV_ForceModelBounds( const char *name, const Vector &mins, const Vector &ma
 // Purpose: 
 // Output : TABLEID
 //-----------------------------------------------------------------------------
-INetworkStringTable *CGameServer::GetModelPrecacheTable( void ) const
+INetworkStringTable *CBaseServer::GetModelPrecacheTable( void ) const
 {
 	return m_pModelPrecacheTable;
 }
@@ -207,7 +207,7 @@ INetworkStringTable *CGameServer::GetModelPrecacheTable( void ) const
 //			*model - 
 // Output : int
 //-----------------------------------------------------------------------------
-int CGameServer::PrecacheModel( char const *name, int flags, model_t *model /*=NULL*/ )
+int CBaseServer::PrecacheModel( char const *name, int flags, model_t *model /*=NULL*/ )
 {
 	if ( !m_pModelPrecacheTable )
 		return -1;
@@ -277,7 +277,7 @@ int CGameServer::PrecacheModel( char const *name, int flags, model_t *model /*=N
 // Input  : index - 
 // Output : model_t
 //-----------------------------------------------------------------------------
-model_t *CGameServer::GetModel( int index )
+model_t *CBaseServer::GetModel( int index )
 {
 	if ( index <= 0 || !m_pModelPrecacheTable )
 		return nullptr;
@@ -313,7 +313,7 @@ model_t *CGameServer::GetModel( int index )
 // Input  : *name - 
 // Output : int
 //-----------------------------------------------------------------------------
-int CGameServer::LookupModelIndex( char const *name )
+int CBaseServer::LookupModelIndex( char const *name )
 {
 	if ( !m_pModelPrecacheTable )
 		return -1;
@@ -326,7 +326,7 @@ int CGameServer::LookupModelIndex( char const *name )
 // Purpose: 
 // Output : TABLEID
 //-----------------------------------------------------------------------------
-INetworkStringTable *CGameServer::GetSoundPrecacheTable( void ) const
+INetworkStringTable *CBaseServer::GetSoundPrecacheTable( void ) const
 {
 	return m_pSoundPrecacheTable;
 }
@@ -337,7 +337,7 @@ INetworkStringTable *CGameServer::GetSoundPrecacheTable( void ) const
 //			flags - 
 // Output : int
 //-----------------------------------------------------------------------------
-int CGameServer::PrecacheSound( char const *name, int flags )
+int CBaseServer::PrecacheSound( char const *name, int flags )
 {
 	if ( !m_pSoundPrecacheTable )
 		return -1;
@@ -381,7 +381,7 @@ int CGameServer::PrecacheSound( char const *name, int flags )
 // Input  : index - 
 // Output : char const
 //-----------------------------------------------------------------------------
-char const *CGameServer::GetSound( int index )
+char const *CBaseServer::GetSound( int index )
 {
 	if ( index <= 0 || !m_pSoundPrecacheTable )
 	{
@@ -402,7 +402,7 @@ char const *CGameServer::GetSound( int index )
 // Input  : *name - 
 // Output : int
 //-----------------------------------------------------------------------------
-int CGameServer::LookupSoundIndex( char const *name )
+int CBaseServer::LookupSoundIndex( char const *name )
 {
 	if ( !m_pSoundPrecacheTable )
 		return 0;
@@ -415,7 +415,7 @@ int CGameServer::LookupSoundIndex( char const *name )
 // Purpose: 
 // Output : TABLEID
 //-----------------------------------------------------------------------------
-INetworkStringTable *CGameServer::GetGenericPrecacheTable( void ) const
+INetworkStringTable *CBaseServer::GetGenericPrecacheTable( void ) const
 {
 	return m_pGenericPrecacheTable;
 }
@@ -426,7 +426,7 @@ INetworkStringTable *CGameServer::GetGenericPrecacheTable( void ) const
 //			flags - 
 // Output : int
 //-----------------------------------------------------------------------------
-int CGameServer::PrecacheGeneric( char const *name, int flags )
+int CBaseServer::PrecacheGeneric( char const *name, int flags )
 {
 	if ( !m_pGenericPrecacheTable )
 		return -1;
@@ -474,7 +474,7 @@ int CGameServer::PrecacheGeneric( char const *name, int flags )
 // Input  : index - 
 // Output : char const
 //-----------------------------------------------------------------------------
-char const *CGameServer::GetGeneric( int index )
+char const *CBaseServer::GetGeneric( int index )
 {
 	// Bogus index
 	if ( index < 0 || !m_pGenericPrecacheTable )
@@ -494,7 +494,7 @@ char const *CGameServer::GetGeneric( int index )
 // Input  : *name - 
 // Output : int
 //-----------------------------------------------------------------------------
-int CGameServer::LookupGenericIndex( char const *name )
+int CBaseServer::LookupGenericIndex( char const *name )
 {
 	if ( !m_pGenericPrecacheTable )
 		return 0;
@@ -508,7 +508,7 @@ int CGameServer::LookupGenericIndex( char const *name )
 // Purpose: 
 // Output : TABLEID
 //-----------------------------------------------------------------------------
-INetworkStringTable *CGameServer::GetDecalPrecacheTable( void ) const
+INetworkStringTable *CBaseServer::GetDecalPrecacheTable( void ) const
 {
 	return m_pDecalPrecacheTable;
 }
@@ -520,7 +520,7 @@ INetworkStringTable *CGameServer::GetDecalPrecacheTable( void ) const
 //			flags - 
 // Output : int
 //-----------------------------------------------------------------------------
-int CGameServer::PrecacheDecal( char const *name, int flags )
+int CBaseServer::PrecacheDecal( char const *name, int flags )
 {
 	if ( !m_pDecalPrecacheTable )
 		return -1;
@@ -560,7 +560,7 @@ int CGameServer::PrecacheDecal( char const *name, int flags )
 // Input  : *name - 
 // Output : int
 //-----------------------------------------------------------------------------
-int CGameServer::LookupDecalIndex( char const *name )
+int CBaseServer::LookupDecalIndex( char const *name )
 {
 	if ( !m_pDecalPrecacheTable )
 		return -1;
@@ -572,7 +572,7 @@ int CGameServer::LookupDecalIndex( char const *name )
 //-----------------------------------------------------------------------------
 // Purpose: 
 //-----------------------------------------------------------------------------
-void CGameServer::DumpPrecacheStats( INetworkStringTable *table )
+void CBaseServer::DumpPrecacheStats( INetworkStringTable *table )
 {
 	if ( table == nullptr )
 	{

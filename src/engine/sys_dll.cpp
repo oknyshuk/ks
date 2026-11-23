@@ -22,6 +22,7 @@
 #include "cmd.h"
 #include <ihltvdirector.h>
 import std;
+import std.compat;
 import ks.core.cmdline;
 import ks.core.color;
 import ks.core.dbg;
@@ -31,7 +32,6 @@ import ks.core.threadtools;
 import ks.core.vprof;
 import ks.core.wchartypes;
 import ks.platform;
-import ks.simd;
 import ks.tier1.convar;
 import ks.tier1.iconvar;
 import ks.tier1.icvar;
@@ -306,7 +306,7 @@ void Sys_Printf(const char *fmt, ...)
 
 bool Sys_MessageBox(const char *title, const char *info, bool bShowOkAndCancel)
 {
-#if   defined( LINUX ) && !defined( DEDICATED )
+#if   !defined( DEDICATED )
 
 	static const char *const labels[] = { "OK", "Cancel" };
 	const int chosen = ks::desktop::message_box( ks::desktop::game_window(), title, info,
@@ -657,12 +657,12 @@ public:
 		{
 			// If this is a dedicated server, then we have taken over its spew function, but we still
 			// want its vgui console to show the spew, so pass it into the dedicated server.
-			if ( dedicated )
+			if ( g_bDedicatedExports )
 			{
 				if ( ! IsChildProcess() )							// do NOT let subprocesses output to stdout.
 				{
 					// This is not actually a varargs-style printf function; it simply takes a char*
-					dedicated->Sys_Printf( pMessage );
+					DedicatedExports_Sys_Printf( pMessage );
 				}
 				else
 				{
@@ -711,7 +711,8 @@ public:
 
 static CEngineConsoleLoggingListener s_EngineLoggingListener;
 static CFileLoggingListener s_FileLoggingListener;
-static InterfaceReg s_Reg_CFileLoggingListener_CFileLoggingListener( []() -> void * { return static_cast<CFileLoggingListener *>( &s_FileLoggingListener ); }, FILELOGGINGLISTENER_INTERFACE_VERSION );;
+#include "engine_entry.h"
+CFileLoggingListener &ks::eng::file_logging_listener() { return s_FileLoggingListener; }
 
 void DeveloperChangeCallback( ConVar *pConVar, const char *pOldString, float flOldValue )
 {
@@ -735,31 +736,8 @@ void *GameFactory( const char *pName, int *pReturnCode )
 	if (pRetVal)
 		return pRetVal;
 
-	// ask matchmaking
-	extern CreateInterfaceFn g_pfnMatchmakingFactory;
-	pRetVal = g_pfnMatchmakingFactory( pName, pReturnCode );
-	if (pRetVal)
-		return pRetVal;
+	// The game sides expose nothing by name: the engine calls them through game_entry.h.
 
-#ifndef DEDICATED
-	// now ask the client dll
-	if (ClientDLL_GetFactory())
-	{
-		pRetVal = ClientDLL_GetFactory()( pName, pReturnCode );
-		if (pRetVal)
-			return pRetVal;
-	}
-
-	// gameui.dll
-	if (EngineUI()->GetGameUIFactory())
-	{
-		pRetVal = EngineUI()->GetGameUIFactory()( pName, pReturnCode );
-		if (pRetVal)
-			return pRetVal;
-	}
-#endif	
-	// server dll factory access would go here when needed
-	
 	// ask vjobs
 
 	return nullptr;
@@ -873,77 +851,17 @@ void Sys_ShutdownGame( void )
 }
 
 //
-// Get the interfaces of the game server linked into this executable.
+// Take the entry objects of the game server linked into this executable.
 //
-
-CreateInterfaceFn g_ServerFactory;
-
-
-static bool LoadServerGame()
+static void LoadServerGame()
 {
-	// Interface factory and the interfaces exported by the game server
-	g_ServerFactory = ServerGameFactory();
-	if ( g_ServerFactory )
-	{
-		g_bServerGameDLLGreaterThanV5 = true;
-		serverGameDLL = (IServerGameDLL*)g_ServerFactory(INTERFACEVERSION_SERVERGAMEDLL, nullptr);
-		if ( !serverGameDLL )
-		{
-			Msg( "Could not get IServerGameDLL interface from the game server" );
-			goto IgnoreServerGame;
-		}
-
-		serverGameEnts = (IServerGameEnts*)g_ServerFactory(INTERFACEVERSION_SERVERGAMEENTS, nullptr);
-		if ( !serverGameEnts )
-		{
-			ConMsg( "Could not get IServerGameEnts interface from the game server" );
-			goto IgnoreServerGame;
-		}
-		
-		serverGameClients = (IServerGameClients*)g_ServerFactory(INTERFACEVERSION_SERVERGAMECLIENTS, nullptr);
-		if ( serverGameClients )
-		{
-			g_iServerGameClientsVersion = 4;
-		}
-		else
-		{
-			// Try the previous version.
-			const char *pINTERFACEVERSION_SERVERGAMECLIENTS_V3 = "ServerGameClients003";
-			serverGameClients = (IServerGameClients*)g_ServerFactory(pINTERFACEVERSION_SERVERGAMECLIENTS_V3, nullptr);
-			if ( serverGameClients )
-			{
-				g_iServerGameClientsVersion = 3;
-			}
-			else
-			{
-				ConMsg( "Could not get IServerGameClients interface from the game server" );
-				goto IgnoreServerGame;
-			}
-		}
-		serverGameDirector = (IHLTVDirector*)g_ServerFactory(INTERFACEVERSION_HLTVDIRECTOR, nullptr);
-		if ( !serverGameDirector )
-		{
-			ConMsg( "Could not get IHLTVDirector interface from the game server" );
-			// this is not a critical 
-		}
-
-		serverGameTags = (IServerGameTags*)g_ServerFactory(INTERFACEVERSION_SERVERGAMETAGS, nullptr);
-		// Possible that this is NULL - optional interface
-	}
-	else
-	{
-		ConMsg( "No game server in this executable" );
-		goto IgnoreServerGame;
-	}
-
-	return true;
-
-IgnoreServerGame:
-	g_ServerFactory = nullptr;
-	serverGameDLL = nullptr;
-	serverGameEnts = nullptr;
-	serverGameClients = nullptr;
-	return false;
+	g_bServerGameDLLGreaterThanV5 = true;
+	serverGameDLL = &ServerGameDLLEntry;
+	serverGameEnts = &ServerGameEntsEntry;
+	serverGameClients = &ServerGameClientsEntry;
+	g_iServerGameClientsVersion = 4;
+	serverGameDirector = &ks::server::hltv_director();
+	serverGameTags = &ServerGameTagsEntry;
 }
 
 //
@@ -1024,10 +942,9 @@ void Sys_OutputDebugString(const char *msg)
 //-----------------------------------------------------------------------------
 void UnloadEntityDLLs( void )
 {
-	if ( !g_ServerFactory )
+	if ( !serverGameDLL )
 		return;
 
-	g_ServerFactory = nullptr;
 	serverGameDLL = nullptr;
 	serverGameEnts = nullptr;
 	serverGameClients = nullptr;

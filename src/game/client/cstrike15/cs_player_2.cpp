@@ -3,9 +3,6 @@
 // Copyright (c) 1996-2005 Valve Corporation
 
 module;
-#include <string.h>
-#include <math.h>
-#include <time.h>
 #include "igameevents.h"
 #include "matchmaking/imatchframework.h"
 #include "client_class.h"
@@ -20,14 +17,18 @@ module;
 #include "../cdll_client_int.h"
 #include "../reflect_recvtable.h"
 module ks.client;
+import :gamesystem_kinds;
+import :cstrike15.cs_player_2;
 
+
+import :entity_kinds;
 import std;
+import std.compat;
 import ks.core.dbg;
 import ks.core.threadtools;
 import ks.game.cstrike15.cs_achievementdefs;
 import ks.game.cstrike15.cs_player_rank_shared;
 import ks.platform;
-import ks.simd;
 import ks.tier1.convar;
 import ks.tier1.fmtstr;
 import ks.tier1.iconvar;
@@ -37,18 +38,36 @@ import ks.tier1.keyvalues;
 import ks.tier1.reflect_wirevar;
 import ks.tier1.registry;
 import ks.tier1.strtools;
-import :particlemgr;
-import :props;
-import :baseanimatedtextureproxy;
-import :iinput;
-import :sharedvar;
-import :util;
-import :cstrike15.cs_player;
+import :animating;
+import :brush;
+import :clientmode;
+import :combat_character;
+import :core_types;
+import :cstrike15.gamerules;
+import :cstrike15.hud;
+import :cstrike15.player;
+import :cstrike15.stats;
+import :cstrike15.weapons;
+import :effects;
+import :entity;
+import :entity_core;
+import :entity_handle;
+import :entity_list;
+import :env_lighting;
+import :flex;
+import :game_system;
+import :gamerules;
+import :hud_core;
+import :particles;
+import :player;
+import :reflect_fields;
+import :render;
+import :shared_defs;
+import :vscript_glue;
+import :weapon_info;
 import :precache;
 import :achievements_and_stats_interface;
-import :baseentity;
 import ks.game.gamemovement;
-import :noopanimcontroller;
 import ks.core.basetypes;
 import ks.core.platform;
 import ks.core.types;
@@ -66,7 +85,6 @@ import ks.game.ai_activity;
 import :triggers;
 import :cstrike15.cs_team;
 import :cstrike15.cs_player_shared;
-import :cstrike15.cs_shareddefs;
 import :gamevars_shared;
 import ks.game.shareddefs;
 import :econ.econ_item_schema_minimal;
@@ -111,17 +129,18 @@ CPlayerRankManager::CPlayerRankManager()
 	  m_iEloBracketDelta( 0 ),
 	  m_iNewEloBracket( -1 )
 {
+	m_kind = GameSystemKindIds::kind_of< CPlayerRankManager >;
 	static_assert( std::size( s_MedalCategoryRankNames ) == MEDAL_RANK_COUNT );
 	static_assert( std::size( s_MedalCategoryNames ) == MEDAL_CATEGORY_COUNT );
 
 	V_memset( m_rank, 0, sizeof( m_rank ) );
 }
 
-CPlayerRankManager::~CPlayerRankManager()
+CPlayerRankManager::~CPlayerRankManager() noexcept
 {
 }
 
-bool CPlayerRankManager::Init()
+bool CPlayerRankManager::Init_Impl()
 {
 	ListenForGameEvent( "achievement_earned_local" );
 	ListenForGameEvent( "round_start" );
@@ -132,14 +151,14 @@ bool CPlayerRankManager::Init()
 	return true;
 }
 
-void CPlayerRankManager::Shutdown()
+void CPlayerRankManager::Shutdown_Impl()
 {
 	g_pMatchFramework->GetEventsSubscription()->Unsubscribe( this );
 
 	StopListeningForAllEvents();
 }
 
-void CPlayerRankManager::LevelInitPostEntity()
+void CPlayerRankManager::LevelInitPostEntity_Impl()
 {
 	// Intention here is to send this once we finish connecting to a server.
 	SendRankDataToServer();
@@ -220,7 +239,8 @@ void CPlayerRankManager::BuildMedalCategories( void )
 			// check for relevant stat changes then report those for display.
 			if ( !pAchievement->IsAchieved() && pAchievement->GetGoal() > 1 )	
 			{
-				CAchievement_StatGoal *pStatGoal = dynamic_cast<CAchievement_StatGoal*>(pAchievement);
+				CAchievement_StatGoal *pStatGoal = pAchievement->GetKind() >= CBaseAchievement::Kind::StatGoal
+					? static_cast<CAchievement_StatGoal*>(pAchievement) : nullptr;
 				contract_assert( pStatGoal );
 				if ( pStatGoal )
 				{
@@ -954,9 +974,9 @@ void DispatchEffect( const char *pName, const CEffectData &data );
 
 extern void StartParticleEffect( const CEffectData &data, int nSplitScreenPlayerSlot = -1 );
 
-Vector CCSPlayer::Weapon_ShootPosition()
+Vector CCSPlayer::Weapon_ShootPosition_Impl()
 {
-	Vector vecPos = BaseClass::Weapon_ShootPosition();
+	Vector vecPos = BaseClass::Weapon_ShootPosition_Impl();
 
 	// fail out to un-altered position
 	if ( !m_bUseNewAnimstate || !m_PlayerAnimStateCSGO )
@@ -1072,7 +1092,7 @@ char const * CCSPlayer::IsAbleToApplySpray( trace_t *ptr, Vector *pvecForward, V
 	return nullptr; // all trace tests passed
 }
 
-float CCSPlayer::GetPlayerMaxSpeed()
+float CCSPlayer::GetPlayerMaxSpeed_Impl()
 {
 	if ( GetMoveType() == MOVETYPE_NONE )
 	{
@@ -1092,7 +1112,7 @@ float CCSPlayer::GetPlayerMaxSpeed()
 		return CS_PLAYER_SPEED_STOPPED;
 	}
 
-	float speed = BaseClass::GetPlayerMaxSpeed();
+	float speed = BaseClass::GetPlayerMaxSpeed_Impl();
 
 	speed = std::min( CS_PLAYER_SPEED_RUN, speed );
 	
@@ -1106,7 +1126,7 @@ float CCSPlayer::GetPlayerMaxSpeed()
 	}
 	else
 	{
-		CWeaponCSBase *pWeapon = dynamic_cast<CWeaponCSBase*>( GetActiveWeapon() );
+		CWeaponCSBase *pWeapon = entity_cast<CWeaponCSBase>( GetActiveWeapon() );
 
 		if ( pWeapon )
 		{
@@ -1602,7 +1622,7 @@ bool CCSPlayer::CanPlayerBuy( bool display )
 
 bool CCSPlayer::GetUseConfigurationForHighPriorityUseEntity( CBaseEntity *pEntity, CConfigurationForHighPriorityUseEntity_t &cfg )
 {
-	if ( dynamic_cast<CPlantedC4*>( pEntity ) )
+	if ( entity_cast<CPlantedC4>( pEntity ) )
 	{
 		if ( CSGameRules() && CSGameRules()->IsBombDefuseMap() &&
 			( this->GetTeamNumber() == TEAM_CT ) )
@@ -1623,7 +1643,7 @@ bool CCSPlayer::GetUseConfigurationForHighPriorityUseEntity( CBaseEntity *pEntit
 		cfg.m_flDotCheckAngleMax = -0.5;	// 0.3 for it going outside the range during continuous use (120-degree cone)
 		return true;
 	}
-	else if ( dynamic_cast<CCHostage*>( pEntity ) )
+	else if ( entity_cast<CCHostage>( pEntity ) )
 	{
 		cfg.m_pEntity = pEntity;
 		cfg.m_ePriority = cfg.k_EPriority_Hostage;
@@ -1839,7 +1859,7 @@ void CCSPlayer::FireBullet(
 			vHitLocation = tr.endpos;
 		}
 
-		lastPlayerHit = dynamic_cast<const CBaseCombatCharacter *>(tr.Ent<CBaseEntity>());
+		lastPlayerHit = entity_cast<CBaseCombatCharacter>(tr.Ent<CBaseEntity>());
 
 		if ( lastPlayerHit )
 		{
@@ -1878,7 +1898,7 @@ void CCSPlayer::FireBullet(
 
 			if ( ( cl_weapon_debug_print_accuracy.GetBool( ) || cl_weapon_debug_show_accuracy.GetBool( ) ) && this->IsLocalPlayer( ) )
 			{
-				CWeaponCSBase *weapon = dynamic_cast< CWeaponCSBase * >( GetActiveWeapon( ) );
+				CWeaponCSBase *weapon = entity_cast<CWeaponCSBase>( GetActiveWeapon( ) );
 				//		const CCSWeaponInfo& weaponInfo = weapon->GetCSWpnData();
 
 				//Vector vecDirShooting, vecRight, vecUp;
@@ -2416,7 +2436,7 @@ void CCSPlayer::DisplayPenetrationDebug( Vector vecEnter, Vector vecExit, float 
 {
 }
 
-void CCSPlayer::ImpactTrace( trace_t *pTrace, int iDamageType, const char *pCustomImpactName )
+void CCSPlayer::ImpactTrace_Impl( trace_t *pTrace, int iDamageType, const char *pCustomImpactName )
 {
 
 	if ( sv_server_verify_blood_on_player.GetBool() )
@@ -2542,7 +2562,7 @@ void CCSPlayer::CreateWeaponTracer( Vector vecStart, Vector vecEnd )
 	}
 }
 
-void CCSPlayer::UpdateStepSound( surfacedata_t *psurface, const Vector &vecOrigin, const Vector &vecVelocity  )
+void CCSPlayer::UpdateStepSound_Impl( surfacedata_t *psurface, const Vector &vecOrigin, const Vector &vecVelocity  )
 {
 	if ( IsBot() && IsDormant() )
 		return;
@@ -2568,7 +2588,7 @@ void CCSPlayer::UpdateStepSound( surfacedata_t *psurface, const Vector &vecOrigi
 		return; // player is not running, no footsteps
 	}
 
-	BaseClass::UpdateStepSound( psurface, vecOrigin, vecVelocity  );
+	BaseClass::UpdateStepSound_Impl( psurface, vecOrigin, vecVelocity  );
 }
 
 ConVar weapon_recoil_view_punch_extra( side_registry(), "weapon_recoil_view_punch_extra", "0.055", FCVAR_RELEASE | FCVAR_CHEAT | FCVAR_REPLICATED, "Additional (non-aim) punch added to view from recoil" );
@@ -2589,7 +2609,7 @@ void CCSPlayer::KickBack( float fAngle, float fMagnitude )
 	SetViewPunchAngle(viewPunch);
 }
 
-QAngle CCSPlayer::GetAimPunchAngle()
+QAngle CCSPlayer::GetAimPunchAngle_Impl()
 {
 
 	if (  PlatformInputDevice::IsInputDeviceAPointer( g_pInputSystem->GetCurrentInputDevice() ) )
@@ -2635,7 +2655,7 @@ bool CCSPlayer::CanMove() const
 	else
 	{
 		// Can't move while planting C4.
-		CC4 *pC4 = dynamic_cast< CC4* >( GetActiveWeapon() );
+		CC4 *pC4 = entity_cast<CC4>( GetActiveWeapon() );
 		if ( pC4 && pC4->m_bStartedArming )
 			return false;
 
@@ -2643,7 +2663,7 @@ bool CCSPlayer::CanMove() const
 	}
 }
 
-unsigned int CCSPlayer::PhysicsSolidMaskForEntity( void ) const
+unsigned int CCSPlayer::PhysicsSolidMaskForEntity_Impl( void ) const
 {
 	if ( !CSGameRules()->IsTeammateSolid() )
 	{
@@ -2760,18 +2780,18 @@ bool CCSPlayer::CanGrabLadder( const Vector& pos, const Vector& normal )
 	return false;
 }
 
-void CCSPlayer::SetAnimation( PLAYER_ANIM playerAnim )
+void CCSPlayer::SetAnimation_Impl( PLAYER_ANIM playerAnim )
 {
 	// In CS, its CPlayerAnimState object manages ALL the animation state.
 	return;
 }
 
-CWeaponCSBase* CCSPlayer::CSAnim_GetActiveWeapon()
+CWeaponCSBase* CCSPlayer::CSAnim_GetActiveWeapon_Impl()
 {
 	return GetActiveCSWeapon();
 }
 
-bool CCSPlayer::CSAnim_CanMove()
+bool CCSPlayer::CSAnim_CanMove_Impl()
 {
 	return CanMove();
 }
@@ -2883,7 +2903,7 @@ AcquireResult::Type CCSPlayer::CanAcquire( CSWeaponID weaponId, AcquireMethod::T
 		int allGrenadesCarried = 0;
 		for ( int i = 0; i < MAX_WEAPONS; ++i )
 		{
-			CWeaponCSBase* pWeapon = dynamic_cast<CWeaponCSBase*>( GetWeapon( i) );
+			CWeaponCSBase* pWeapon = entity_cast<CWeaponCSBase>( GetWeapon( i) );
 			if ( pWeapon != nullptr && pWeapon->IsKindOf( WEAPONTYPE_GRENADE ) )
 			{
 				int nAmmoType = pWeapon->GetPrimaryAmmoType();
@@ -3102,7 +3122,7 @@ bool CCSPlayer::HasWeaponOfType( int nWeaponID ) const
 {
 	for ( int i = 0; i < WeaponCount(); ++i )
 	{		
-		CWeaponCSBase *pWeapon = dynamic_cast< CWeaponCSBase* > ( GetWeapon( i ) );
+		CWeaponCSBase *pWeapon = entity_cast<CWeaponCSBase>( GetWeapon( i ) );
 
 		if ( pWeapon && pWeapon->GetCSWeaponID() == nWeaponID )
 		{
@@ -3113,28 +3133,8 @@ bool CCSPlayer::HasWeaponOfType( int nWeaponID ) const
 	return false;
 }
 
-#if defined ( GAME_DLL ) || defined ( ENABLE_CLIENT_INVENTORIES_FOR_OTHER_PLAYERS )
-CEconItemView *CCSPlayer::GetEquippedItemInLoadoutSlotOrBaseItem( int iLoadoutSlot )
-{
-	CEconItemView *pBaseItem = CSInventoryManager()->GetBaseItemForTeam( GetTeamNumber(), iLoadoutSlot );
 
-	bool bRandomCosmetics = false;
-
-	// Bots and controlled bots always return the base item unless we're randomizing
-	if ( !bRandomCosmetics && ( IsBot() || IsControllingBot() ) )
-		return pBaseItem;
-
-	CEconItemView *pResult = Inventory()->GetInventoryItemByItemID( m_EquippedLoadoutItemIndices[iLoadoutSlot] );
-	if ( !pResult || !pResult->IsValid() )
-	{
-		pResult = pBaseItem;
-	}
-
-	return pResult;
-}
-#endif
-
-bool CCSPlayer::UpdateDispatchLayer( CAnimationLayer *pLayer, CStudioHdr *pWeaponStudioHdr, int iSequence )
+bool CCSPlayer::UpdateDispatchLayer_Impl( CAnimationLayer *pLayer, CStudioHdr *pWeaponStudioHdr, int iSequence )
 {
 	if ( !pWeaponStudioHdr || !pLayer )
 	{
@@ -3195,7 +3195,7 @@ bool CCSPlayer::UpdateLayerWeaponDispatch( CAnimationLayer *pLayer, int iSequenc
 	return UpdateDispatchLayer( pLayer, nullptr, iSequence );
 }
 
-float CCSPlayer::GetLayerSequenceCycleRate( CAnimationLayer *pLayer, int iSequence ) 
+float CCSPlayer::GetLayerSequenceCycleRate_Impl( CAnimationLayer *pLayer, int iSequence ) 
 { 
 	UpdateLayerWeaponDispatch( pLayer, iSequence );
 	if ( pLayer->m_nDispatchedDst != ACT_INVALID )
@@ -3203,30 +3203,14 @@ float CCSPlayer::GetLayerSequenceCycleRate( CAnimationLayer *pLayer, int iSequen
 		// weapon world model overrides rate
 		return GetSequenceCycleRate( pLayer->m_pDispatchedStudioHdr, pLayer->m_nDispatchedDst );
 	}
-	return BaseClass::GetLayerSequenceCycleRate( pLayer, iSequence );
+	return BaseClass::GetLayerSequenceCycleRate_Impl( pLayer, iSequence );
 }
 
 //--------------------------------------------------------------------------------------------------------------
 
-static constexpr auto MATERIAL_NAME_LENGTH = 16;
 
 //--------------------------------------------------------------------------------------------------------------
 
-class CFootstepControl : public CBaseTrigger
-{
-	[[= ks::reflect::NetTable{ .name = "DT_FootstepControl" } ]]
-	static constexpr bool ks_class = true;
-
-public:
-	DECLARE_CLASS( CFootstepControl, CBaseTrigger );
-	DECLARE_CLIENTCLASS();
-
-	CFootstepControl( void );
-	~CFootstepControl();
-
-	[[= ks::reflect::Net{} ]] char m_source[MATERIAL_NAME_LENGTH];
-	[[= ks::reflect::Net{} ]] char m_destination[MATERIAL_NAME_LENGTH];
-};
 
 IMPLEMENT_REFLECT_CLIENTCLASS( CFootstepControl, DT_FootstepControl, CFootstepControl )
 
@@ -3237,12 +3221,12 @@ CFootstepControl::CFootstepControl( void )
 	s_footstepControllers.push_back( this );
 }
 
-CFootstepControl::~CFootstepControl()
+CFootstepControl::~CFootstepControl() noexcept
 {
 	ks::erase_first( s_footstepControllers, this );
 }
 
-surfacedata_t * CCSPlayer::GetFootstepSurface( const Vector &origin, const char *surfaceName )
+surfacedata_t * CCSPlayer::GetFootstepSurface_Impl( const Vector &origin, const char *surfaceName )
 {
 	for ( int i=0; i<std::ssize( s_footstepControllers ); ++i )
 	{
@@ -3259,3 +3243,4 @@ surfacedata_t * CCSPlayer::GetFootstepSurface( const Vector &origin, const char 
 
 	return physprops->GetSurfaceData( physprops->GetSurfaceIndex( surfaceName ) );
 }
+

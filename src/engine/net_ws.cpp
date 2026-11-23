@@ -4,6 +4,7 @@
 // net_ws.c
 // Windows IP Support layer.
 
+import std.compat;
 import std;
 import ks.core.basetypes;
 import ks.core.cmdline;
@@ -18,14 +19,12 @@ import ks.core.vprof;
 import ks.core.wchartypes;
 import ks.math.ssemath;
 import ks.platform;
-import ks.simd;
 import ks.tier1.bitbuf;
 import ks.tier1.convar;
 import ks.tier1.fixed_pool;
 import ks.tier1.iconvar;
 import ks.tier1.interfaces;
 import ks.tier1.keyvalues;
-import ks.tier1.lzss;
 import ks.tier1.netadr;
 import ks.tier1.ns_address;
 import ks.tier1.small_vector;
@@ -36,7 +35,6 @@ import ks.tier1.vector_ops;
 #include "net_ws_queued_packet_sender.h"
 #include "matchmaking/imatchframework.h"
 #include "server.h"
-#include "mathlib/IceKey.H"
 #include "engine/inetsupport.h"
 
 
@@ -44,11 +42,6 @@ static constexpr auto kHostPort = ks::IntToString<PORT_SERVER>();
 static constexpr auto kClientPort = ks::IntToString<PORT_CLIENT>();
 static constexpr auto kHltvPort = ks::IntToString<PORT_HLTV>();
 static constexpr auto kHltvPort1 = ks::IntToString<PORT_HLTV1>();
-constexpr auto NET_COMPRESSION_STACKBUF_SIZE = 4096;
-
-static ConVar net_showsplits( "net_showsplits", "0", FCVAR_RELEASE, "Show info about packet splits" );
-
-static ConVar net_splitrate( "net_splitrate", "1", FCVAR_RELEASE, "Number of fragments for a splitpacket that can be sent per frame" );
 
 static ConVar ipname        ( "ip", "localhost", FCVAR_RELEASE, "Overrides IP for multihomed hosts" );
 static ConVar ipname_tv     ( "ip_tv", "", FCVAR_RELEASE, "Overrides IP used to bind TV port for multihomed hosts" );
@@ -67,7 +60,6 @@ static ConVar fakeloss		( "net_fakeloss", "0", FCVAR_CHEAT, "Simulate packet los
 static ConVar droppackets	( "net_droppackets", "0", FCVAR_CHEAT, "Drops next n packets on client" ); 
 static ConVar fakejitter	( "net_fakejitter", "0", FCVAR_CHEAT, "Jitter fakelag packet time" );
 
-static ConVar net_compressvoice( "net_compressvoice", "0", 0, "Attempt to compress out of band voice payloads (360 only)." );
 ConVar net_usesocketsforloopback( "net_usesocketsforloopback", "0",
 #ifdef _DEBUG
 	FCVAR_RELEASE
@@ -78,13 +70,10 @@ ConVar net_usesocketsforloopback( "net_usesocketsforloopback", "0",
 
 static ConVar voice_verbose( "voice_verbose", "0", FCVAR_DEVELOPMENTONLY, "Turns on debug output with detailed spew about voice data processing." );
 
-static ConVar voice_xsend_debug( "voice_xsend_debug", "0" );
-
 #ifdef _DEBUG
 static ConVar fakenoise		( "net_fakenoise", "0", FCVAR_CHEAT, "Simulate corrupt network packets (changes n bits per packet randomly)" ); 
 static ConVar fakeshuffle	( "net_fakeshuffle", "0", FCVAR_CHEAT, "Shuffles order of every nth packet (needs net_fakelag)" ); 
 static ConVar recvpackets	( "net_recvpackets", "-1", FCVAR_CHEAT, "Receive exactly next n packets if >= 0" ); 
-static ConVar	net_savelargesplits( "net_savelargesplits", "-1", 0, "If not -1, then if a split has this many or more split parts, save the entire packet to disc for analysis." );
 #endif
 
 
@@ -96,33 +85,18 @@ static ConVar	net_savelargesplits( "net_savelargesplits", "-1", 0, "If not -1, t
 extern ConVar net_showudp;
 extern ConVar net_showudp_oob;
 extern ConVar net_showudp_remoteonly;
-extern ConVar net_showtcp;
-extern ConVar net_blocksize;
 extern int host_framecount;
 extern ConVar host_timescale;
 
-extern bool ShouldChecksumPackets();
-extern unsigned short BufferToShortChecksum( const void *pvData, std::size_t nLength );
-extern void NET_InitParanoidMode();
 void NET_ClearQueuedPacketsForChannel( INetChannel *chan );
 
 constexpr auto DEF_LOOPBACK_SIZE = 2048;
 
 typedef struct
 {
-	int			nPort;		// UDP/TCP use same port number
-	bool		bListening;	// true if TCP port is listening
+	int			nPort;
 	ks::platform::socket *hUDP;		// handle to UDP socket
-	ks::platform::socket *hTCP;		// handle to TCP socket
 } netsocket_t;
-
-typedef struct 
-{
-	ks::platform::socket *newsock;	// handle of new socket
-	int				netsock;	// handle of listen socket
-	float			time;
-	netadr_t		addr;
-} pendingsocket_t;
 
 
 struct loopback_t : public ks::pooled< loopback_t >
@@ -138,34 +112,8 @@ struct loopback_t : public ks::pooled< loopback_t >
 
 ks::fixed_pool loopback_t::s_Allocator( sizeof(loopback_t), 2, ks::fixed_pool::grow::slow, "loopback_t pool", alignof(loopback_t) );
 
-// Split long packets.  Anything over 1460 is failing on some routers
-typedef struct
-{
-	int		currentSequence;
-	int		splitCount;
-	int		totalSize;
-	int		nExpectedSplitSize;
-	char	buffer[ NET_MAX_MESSAGE ];	// This has to be big enough to hold the largest message
-} LONGPACKET;
 
-// Use this to pick apart the network stream, must be packed
-#pragma pack(1)
-typedef struct
-{
-	int		netID;
-	int		sequenceNumber;
-	int		packetID : 16;
-	int		nSplitSize : 16;
-} SPLITPACKET;
-#pragma pack()
-
-constexpr auto MIN_USER_MAXROUTABLE_SIZE = 576; // ( X.25 Networks )
-
-
-inline constexpr auto MAX_SPLIT_SIZE = (MAX_ROUTABLE_PAYLOAD - sizeof( SPLITPACKET ));
-#define MIN_SPLIT_SIZE	(MIN_USER_MAXROUTABLE_SIZE - sizeof( SPLITPACKET ))
-
-static ConVar sv_maxroutable
+ConVar sv_maxroutable
 	( 
 	"sv_maxroutable", 
 	"1200", 
@@ -180,7 +128,7 @@ ConVar net_maxroutable
 	"net_maxroutable", 
 	"1200", 
 	FCVAR_ARCHIVE | FCVAR_USERINFO, 
-	"Requested max packet size before packets are 'split'.", 
+	"Requested max packet size before packets are fragmented.", 
 	true, MIN_USER_MAXROUTABLE_SIZE, 
 	true, MAX_ROUTABLE_PAYLOAD 
 	);
@@ -194,7 +142,6 @@ static	std::vector< netpacket_t >	net_packets;
 static	bool net_multiplayer = false;	// if true, configured for Multiplayer
 static	bool net_noip = false;	// Disable IP support, can't switch to MP mode
 static	bool net_nodns = false;	// Disable DNS request to avoid long timeouts
-bool net_notcp = true;	// Disable TCP support
 static	bool net_nohltv = false; // disable HLTV support
 static	bool net_addhltv1 = false; // by default, HLTV1 (sup)port is disabled. Must be enabled explicitly with -addhltv1 cmdline parameter
 static	bool net_dedicated = false;	// true is dedicated system
@@ -203,8 +150,7 @@ static	ks::platform::socket_error net_error = ks::platform::socket_error::none;	
 
 std::atomic<int> g_NetChannelsRefreshCounter{ 0 };
 template < class V > struct LockedVector : V, std::recursive_mutex {};	// lock()/unlock() guard the vector
-static LockedVector< std::vector< CNetChan* > >		s_NetChannels;
-static LockedVector< std::vector< pendingsocket_t > >	s_PendingSockets;
+static LockedVector< std::vector< INetChannel* > >		s_NetChannels;
 
 CTSQueue<loopback_t *> s_LoopBacks[LOOPBACK_SOCKETS];
 static netpacket_t*	s_pLagData[MAX_SOCKETS];  // List of lag structures, if fakelag is set.
@@ -300,7 +246,7 @@ void NET_FindAllNetChannelAddresses( int socket, std::vector< ks::platform::addr
 
 	for ( int i = 0; i < numChannels; i++ )
 	{
-		CNetChan * chan = s_NetChannels[ i ];
+		INetChannel * chan = s_NetChannels[ i ];
 
 		// sockets must match
 		if ( socket != chan->GetSocket() )
@@ -317,7 +263,7 @@ void NET_FindAllNetChannelAddresses( int socket, std::vector< ks::platform::addr
 	}
 }
 
-CNetChan *NET_FindNetChannel(int socket, const ns_address &adr )
+INetChannel *NET_FindNetChannel(int socket, const ns_address &adr )
 {
 	std::scoped_lock lock( s_NetChannels );
 
@@ -325,7 +271,7 @@ CNetChan *NET_FindNetChannel(int socket, const ns_address &adr )
 
 	for ( int i = 0; i < numChannels; i++ )
 	{
-		CNetChan * chan = s_NetChannels[i];
+		INetChannel * chan = s_NetChannels[i];
 
 		// sockets must match
 		if ( socket != chan->GetSocket() )
@@ -341,24 +287,12 @@ CNetChan *NET_FindNetChannel(int socket, const ns_address &adr )
 	return nullptr;	// no channel found
 }
 
-void NET_CloseSocket( ks::platform::socket *hSocket, int sock = -1)
+void NET_CloseSocket( ks::platform::socket *hSocket )
 {
 	if ( !hSocket )
 		return;
 
-	// close socket handle
-	// bugbug - shouldn't this clear net_sockets[sock].hUDP?
 	ks::platform::close_socket( hSocket );
-
-	// if hSocket mapped to hTCP, clear hTCP
-	if ( sock >= 0 )
-	{
-		if ( net_sockets[sock].hTCP == hSocket )
-		{
-			net_sockets[sock].hTCP = nullptr;
-			net_sockets[sock].bListening = false;
-		}
-	}
 
 	NET_SocketPumpClose( hSocket );
 }
@@ -368,20 +302,13 @@ void NET_CloseSocket( ks::platform::socket *hSocket, int sock = -1)
 NET_IPSocket
 ====================
 */
-ks::platform::socket *NET_OpenSocket ( const char *net_interface, int& port, int protocol )
+ks::platform::socket *NET_OpenSocket ( const char *net_interface, int& port )
 {
 	ks::platform::address	address{};
 	ks::platform::socket_error error = ks::platform::socket_error::none;
 	ks::platform::socket *newsocket = nullptr;
 
-	if ( protocol == IPPROTO_TCP )
-	{
-		newsocket = ks::platform::open_tcp( &error );
-	}
-	else // as UDP or VDP
-	{
-		newsocket = ks::platform::open_udp( &error );
-	}
+	newsocket = ks::platform::open_udp( &error );
 
 	if ( newsocket == nullptr )
 	{
@@ -398,61 +325,6 @@ ks::platform::socket *NET_OpenSocket ( const char *net_interface, int& port, int
 		Msg ("WARNING: NET_OpenSocket: set_nonblocking: %s\n", NET_ErrorString(net_error) );
 	}
 	
-	if ( protocol == IPPROTO_TCP )
-	{
-		// set TCP options: keep TCP connection alive
-		if ( !ks::platform::set_socket_option( newsocket, ks::platform::socket_option::keep_alive, 1, nullptr ) )
-		{
-			NET_GetLastError();		
-			Msg ("WARNING: NET_OpenSocket: setsockopt SO_KEEPALIVE: %s\n", NET_ErrorString(net_error));
-			return nullptr;
-		}
-
-		// set TCP options: Does not block close waiting for unsent data to be sent
-		if ( !ks::platform::set_socket_option( newsocket, ks::platform::socket_option::linger_off, 0, nullptr ) )
-		{
-			NET_GetLastError();		
-			Msg ("WARNING: NET_OpenSocket: setsockopt SO_LINGER: %s\n", NET_ErrorString(net_error));
-			return nullptr;
-		}
-
-		// set TCP options: Disables the Nagle algorithm for send coalescing.
-		if ( !ks::platform::set_socket_option( newsocket, ks::platform::socket_option::no_delay, 1, nullptr ) )
-		{
-			NET_GetLastError();		
-			Msg ("WARNING: NET_OpenSocket: setsockopt TCP_NODELAY: %s\n", NET_ErrorString(net_error));
-			return nullptr;
-		}
-	}
-
-	// Set the send and receive buffer sizes for TCP sockets, and UDP sockets on Windows. Windows UDP
-	// sockets default to 8 KB buffers which makes dataloss very common. Linux (Ubuntu 12.04 anyway)
-	// UDP sockets default to 208 KB so there is no need to change the setting.
-	// Use net_usesocketsforloopback 1 to use sockets for listen servers for testing.
-	if ( protocol == IPPROTO_TCP )
-	{
-		const int UDP_BUFFER_SIZE = 128 * 1024; // Better than 8 KB.
-		const int bufferSize = ( protocol == IPPROTO_TCP ) ? NET_MAX_MESSAGE : UDP_BUFFER_SIZE;
-		if ( !ks::platform::set_socket_option( newsocket, ks::platform::socket_option::send_buffer, bufferSize, nullptr ) )
-		{
-			NET_GetLastError();		
-			Msg ("WARNING: NET_OpenSocket: setsockopt SO_SNDBUF: %s\n", NET_ErrorString(net_error));
-			return nullptr;
-		}
-
-		if ( !ks::platform::set_socket_option( newsocket, ks::platform::socket_option::receive_buffer, bufferSize, nullptr ) )
-		{
-			NET_GetLastError();		
-			Msg ("WARNING: NET_OpenSocket: setsockopt SO_RCVBUF: %s\n", NET_ErrorString(net_error));
-			return nullptr;
-		}
-	}
-
-	if ( protocol == IPPROTO_TCP )
-	{
-		return newsocket;	// don't bind TCP sockets by default
-	}
-
 	// Set the socket to allow broadcasts
 	if ( !ks::platform::set_socket_option( newsocket, ks::platform::socket_option::broadcast, 1, nullptr ) )
 	{
@@ -519,7 +391,7 @@ ks::platform::socket *NET_OpenSocket ( const char *net_interface, int& port, int
 		if ( port == PORT_ANY || net_error != ks::platform::socket_error::address_in_use )
 		{
 			Msg ("WARNING: NET_OpenSocket: bind: %s\n", NET_ErrorString(net_error));
-			NET_CloseSocket(newsocket,-1);
+			NET_CloseSocket( newsocket );
 			return nullptr;
 		}
 
@@ -529,91 +401,16 @@ ks::platform::socket *NET_OpenSocket ( const char *net_interface, int& port, int
 	if ( port_offset == nNumTries )
 	{
 		Msg( "WARNING: UDP_OpenSocket: unable to bind socket\n" );
-		NET_CloseSocket( newsocket,-1 );
+		NET_CloseSocket( newsocket );
 		return nullptr;
 	}
 	
 	return newsocket;
 }
 
-ks::platform::socket *NET_ConnectSocket( int sock, const netadr_t &addr )
+INetChannel *NET_CreateNetChannel( int socket, const ns_address *adr, const char * name, net_handler handler, unsigned int challenge, bool bForceNewChannel )
 {
-	contract_assert( (sock >= 0) && (sock < std::ssize( net_sockets )) );
-
-	netsocket_t *netsock = &net_sockets[sock];
-
-	if ( netsock->hTCP )
-	{
-		NET_CloseSocket( netsock->hTCP, sock );
-	}
-
-	if ( net_notcp )
-		return nullptr;
-
-	int anyport = PORT_ANY;
-
-	netsock->hTCP = NET_OpenSocket( ipname.GetString(), anyport, true );
-
-	if ( !netsock->hTCP )
-	{
-		Msg( "Warning! NET_ConnectSocket failed opening socket %i, port %i.\n", sock, net_sockets[sock].nPort );
-		return nullptr;
-	}
-
-	if ( !ks::platform::connect( netsock->hTCP, addr.ToAddress(), nullptr ) )
-	{
-		NET_GetLastError();
-
-		if ( net_error != ks::platform::socket_error::again )
-		{
-			Msg ("NET_ConnectSocket: %s\n", NET_ErrorString( net_error ) );
-			return nullptr;
-		}
-	}
-
-	return net_sockets[sock].hTCP;
-}
-
-int NET_SendStream( ks::platform::socket *nSock, const char * buf, int len, int flags )
-{
-	int ret = (int)ks::platform::send_bytes( nSock, buf, len, nullptr );
-	if ( ret == -1 )
-	{
-		NET_GetLastError();
-
-		if ( net_error == ks::platform::socket_error::again )
-		{
-			return 0; // ignore EWOULDBLOCK
-		}
-
-		Msg ("NET_SendStream: %s\n", NET_ErrorString( net_error ) );
-	}
-
-	return ret;
-}
-
-int NET_ReceiveStream( ks::platform::socket *nSock, char * buf, int len, int flags )
-{
-	int ret = (int)ks::platform::receive_bytes( nSock, buf, len, nullptr );
-	if ( ret == -1 )
-	{
-		NET_GetLastError();
-
-		if ( net_error == ks::platform::socket_error::again || 
-			 net_error == ks::platform::socket_error::not_connected )
-		{
-			return 0; // ignore EWOULDBLOCK
-		}
-
-		Msg ("NET_ReceiveStream: %s\n", NET_ErrorString( net_error ) );
-	}
-
-	return ret;
-}
-
-INetChannel *NET_CreateNetChannel( int socket, const ns_address *adr, const char * name, INetChannelHandler * handler, const byte *pbEncryptionKey, bool bForceNewChannel )
-{
-	CNetChan *chan = nullptr;
+	INetChannel *chan = nullptr;
 
 	if ( !bForceNewChannel && adr != nullptr )
 	{
@@ -628,7 +425,7 @@ INetChannel *NET_CreateNetChannel( int socket, const ns_address *adr, const char
 	if ( !chan )
 	{
 		// create new channel
-		chan = new CNetChan();
+		chan = new INetChannel();
 
 		std::scoped_lock lock( s_NetChannels );
 		s_NetChannels.push_back( chan );
@@ -642,7 +439,7 @@ INetChannel *NET_CreateNetChannel( int socket, const ns_address *adr, const char
 		adrToUse = *adr;
 	else
 		adrToUse.Clear();
-	chan->Setup( socket, adrToUse, name, handler, pbEncryptionKey );
+	chan->Setup( socket, adrToUse, name, handler, challenge );
 
 	++ g_NetChannelsRefreshCounter;
 
@@ -657,18 +454,18 @@ void NET_RemoveNetChannel(INetChannel *netchan, bool bDeleteNetChan)
 	}
 
 	std::scoped_lock lock( s_NetChannels );
-	if ( ks::find_index( s_NetChannels, static_cast<CNetChan*>(netchan) ) == -1 )
+	if ( ks::find_index( s_NetChannels, netchan ) == -1 )
 	{
 		DevMsg(1, "NET_CloseNetChannel: unknown channel.\n");
 		return;
 	}
 
-	ks::erase_first( s_NetChannels, static_cast<CNetChan*>(netchan) );
+	ks::erase_first( s_NetChannels, netchan );
 
 	NET_ClearQueuedPacketsForChannel( netchan );
 	
 	if ( bDeleteNetChan )
-		delete static_cast<CNetChan*>( netchan );
+		delete netchan;
 
 	++ g_NetChannelsRefreshCounter;
 }
@@ -691,7 +488,7 @@ void NET_SendLoopPacket (int sock, int length, const unsigned char *data )
 
 	loopback_t	*loop;
 
-	if ( length > NET_MAX_PAYLOAD )
+	if ( length > NET_MAX_MESSAGE )
 	{
 		DevMsg( "NET_SendLoopPacket:  packet too big (%i).\n", length );
 		return;
@@ -935,7 +732,6 @@ bool NET_LagPacket (bool newdata, netpacket_t * packet)
 	packet->received = net_time;	// new time
 	packet->size	= p->size;		
 	packet->wiresize = p->wiresize;
-	packet->stream	= p->stream;
 			
 	V_memcpy( packet->data, p->data, p->size );
 
@@ -945,92 +741,6 @@ bool NET_LagPacket (bool newdata, netpacket_t * packet)
 	delete p;
 			
 	return true;
-}
-
-// Calculate MAX_SPLITPACKET_SPLITS according to the smallest split size
-inline constexpr auto MAX_SPLITPACKET_SPLITS = ( NET_MAX_MESSAGE / MIN_SPLIT_SIZE );
-constexpr auto SPLIT_PACKET_STALE_TIME = 15.0f;
-
-class CSplitPacketEntry
-{
-public:
-	CSplitPacketEntry()
-	{
-
-		int i;
-		for ( i = 0; i < MAX_SPLITPACKET_SPLITS; i++ )
-		{
-			splitflags[ i ] = -1;
-		}
-
-		std::memset( &netsplit, 0, sizeof( netsplit ) );
-		lastactivetime = 0.0f;
-	}
-
-public:
-	ns_address		from;
-	int				splitflags[ MAX_SPLITPACKET_SPLITS ];
-	LONGPACKET		netsplit;
-	// host_time the last time any entry was received for this entry
-	float			lastactivetime;
-};
-
-typedef std::vector< CSplitPacketEntry > vecSplitPacketEntries_t;
-static std::vector< vecSplitPacketEntries_t > net_splitpackets;
-
-//-----------------------------------------------------------------------------
-// Purpose: 
-//-----------------------------------------------------------------------------
-void NET_DiscardStaleSplitpackets( const int sock )
-{
-	if ( !ks::is_valid_index( net_splitpackets, sock ) )
-		return;
-	
-	vecSplitPacketEntries_t &splitPacketEntries = net_splitpackets[sock];
-	int i;
-	for ( i = std::ssize( splitPacketEntries ) - 1; i >= 0; i-- )
-	{
-		CSplitPacketEntry *entry = &splitPacketEntries[ i ];
-		contract_assert( entry );
-
-		if ( net_time < ( entry->lastactivetime + SPLIT_PACKET_STALE_TIME ) )
-			continue;
-
-		splitPacketEntries.erase( splitPacketEntries.begin() + i );
-	}
-}
-
-//-----------------------------------------------------------------------------
-// Purpose: 
-// Input  : *from - 
-// Output : CSplitPacketEntry
-//-----------------------------------------------------------------------------
-CSplitPacketEntry *NET_FindOrCreateSplitPacketEntry( const int sock, const ns_address &from )
-{
-	vecSplitPacketEntries_t &splitPacketEntries = net_splitpackets[sock];
-	int i, count = std::ssize( splitPacketEntries );
-	CSplitPacketEntry *entry = nullptr;
-	for ( i = 0; i < count; i++ )
-	{
-		entry = &splitPacketEntries[ i ];
-		contract_assert( entry );
-
-		if ( from == entry->from )
-			break;
-	}
-
-	if ( i >= count )
-	{
-		CSplitPacketEntry newentry;
-		newentry.from = from;
-
-		splitPacketEntries.push_back( newentry );
-
-		entry = &splitPacketEntries[ std::ssize( splitPacketEntries ) - 1 ];
-	}
-
-	contract_assert( entry );
-	return entry;
 }
 
 static const tokenset_t< ESocketIndex_t > s_SocketDescMap[] =
@@ -1046,143 +756,6 @@ static char const *DescribeSocket( int sock )
 {
 	return s_SocketDescMap->GetNameByToken( ( ESocketIndex_t ) sock, "??" );
 }
-
-//-----------------------------------------------------------------------------
-// Purpose: 
-// Input  : *pData - 
-//			size - 
-//			*outSize - 
-// Output : bool
-//-----------------------------------------------------------------------------
-bool NET_GetLong( const int sock, netpacket_t *packet )
-{
-	int				packetNumber, packetCount, sequenceNumber, offset;
-	short			packetID;
-	SPLITPACKET		*pHeader;
-	
-	if ( packet->size < sizeof(SPLITPACKET) ) 
-	{
-		Msg( "Invalid split packet length %i\n", packet->size );
-		return false;
-	}
-
-	CSplitPacketEntry *entry = NET_FindOrCreateSplitPacketEntry( sock, packet->from );
-	contract_assert( entry );
-	if ( !entry )
-		return false;
-
-	entry->lastactivetime = net_time;
-	contract_assert( packet->from.CompareAdr( entry->from ) );
-
-	pHeader = ( SPLITPACKET * )packet->data;
-	// pHeader is network endian correct
-	sequenceNumber	= ( pHeader->sequenceNumber );
-	packetID		= ( (short)pHeader->packetID );
-	// High byte is packet number
-	packetNumber	= ( packetID >> 8 );	
-	// Low byte is number of total packets
-	packetCount		= ( packetID & 0xff );	
-
-	int nSplitSizeMinusHeader = (int)( (short)pHeader->nSplitSize );
-	if ( nSplitSizeMinusHeader < MIN_SPLIT_SIZE ||
-		 nSplitSizeMinusHeader > MAX_SPLIT_SIZE )
-	{
-		Msg( "NET_GetLong:  Split packet from %s with invalid split size (number %i/ count %i) where size %i is out of valid range [%d - %d ]\n", 
-			ns_address_render( packet->from ).String(), 
-			packetNumber, 
-			packetCount, 
-			nSplitSizeMinusHeader,
-			(int)MIN_SPLIT_SIZE,
-			(int)MAX_SPLIT_SIZE );
-		return false;
-	}
-
-	if ( packetNumber >= MAX_SPLITPACKET_SPLITS ||
-		 packetCount > MAX_SPLITPACKET_SPLITS )
-	{
-		Msg( "NET_GetLong:  Split packet from %s with too many split parts (number %i/ count %i) where %i is max count allowed\n", 
-			ns_address_render( packet->from ).String(), 
-			packetNumber, 
-			packetCount, 
-			(int)MAX_SPLITPACKET_SPLITS );
-		return false;
-	}
-
-	// First packet in split series?
-	if ( entry->netsplit.currentSequence == -1 || 
-		sequenceNumber != entry->netsplit.currentSequence )
-	{
-		entry->netsplit.currentSequence	= sequenceNumber;
-		entry->netsplit.splitCount		= packetCount;
-		entry->netsplit.nExpectedSplitSize = nSplitSizeMinusHeader;
-	}
-
-	if ( entry->netsplit.nExpectedSplitSize != nSplitSizeMinusHeader )
-	{
-		Msg( "NET_GetLong:  Split packet from %s with inconsistent split size (number %i/ count %i) where size %i not equal to initial size of %i\n", 
-			ns_address_render( packet->from ).String(), 
-			packetNumber, 
-			packetCount, 
-			nSplitSizeMinusHeader,
-			entry->netsplit.nExpectedSplitSize
-			);
-		return false;
-	}
-
-	int size = packet->size - sizeof(SPLITPACKET);
-
-	if ( entry->splitflags[ packetNumber ] != sequenceNumber )
-	{
-		// Last packet in sequence? set size
-		if ( packetNumber == (packetCount-1) )
-		{
-			entry->netsplit.totalSize = (packetCount-1) * nSplitSizeMinusHeader + size;
-		}
-
-		entry->netsplit.splitCount--;		// Count packet
-		entry->splitflags[ packetNumber ] = sequenceNumber;
-
-		if ( net_showsplits.GetInt() && net_showsplits.GetInt() != 3 )
-		{
-			Msg( "<-- [%s] Split packet %4i/%4i seq %5i size %4i mtu %4i from %s\n", 
-				DescribeSocket( sock ),
-				packetNumber + 1, 
-				packetCount, 
-				sequenceNumber,
-				size, 
-				nSplitSizeMinusHeader + (int)sizeof( SPLITPACKET ), 
-				ns_address_render( packet->from ).String() );
-		}
-	}
-	else
-	{
-		Msg( "NET_GetLong:  Ignoring duplicated split packet %i of %i ( %i bytes ) from %s\n", packetNumber + 1, packetCount, size, ns_address_render( packet->from ).String() );
-	}
-
-
-	// Copy the incoming data to the appropriate place in the buffer
-	offset = (packetNumber * nSplitSizeMinusHeader);
-	std::memcpy( entry->netsplit.buffer + offset, packet->data + sizeof(SPLITPACKET), size );
-	
-	// Have we received all of the pieces to the packet?
-	if ( entry->netsplit.splitCount <= 0 )
-	{
-		entry->netsplit.currentSequence = -1;	// Clear packet
-		if ( entry->netsplit.totalSize > sizeof(entry->netsplit.buffer) )
-		{
-			Msg("Split packet too large! %d bytes from %s\n", entry->netsplit.totalSize, ns_address_render( packet->from ).String() );
-			return false;
-		}
-
-		V_memcpy( packet->data, entry->netsplit.buffer, entry->netsplit.totalSize );
-		packet->size = entry->netsplit.totalSize;
-		packet->wiresize = entry->netsplit.totalSize;
-		return true;
-	}
-
-	return false;
-}
-
 
 bool NET_GetLoopPacket ( netpacket_t * packet )
 {
@@ -1240,7 +813,6 @@ static int NET_ReceiveRawPacket( int sock, void *buf, int len, ns_address *from 
 
 static bool NET_ReceiveDatagram_Helper( const int sock, netpacket_t * packet, bool &bNoMorePacketsInSocketPipe )
 {
-	ks::ScratchArena<> scratch;
 	contract_assert( packet );
 	contract_assert( net_multiplayer );
 
@@ -1271,164 +843,10 @@ static bool NET_ReceiveDatagram_Helper( const int sock, netpacket_t * packet, bo
 	if ( ret > 0 )
 	{
 		packet->wiresize = ret;
-
-		ks::small_vector< byte, NET_COMPRESSION_STACKBUF_SIZE > bufVoice( NET_COMPRESSION_STACKBUF_SIZE );
-
-		unsigned int nVoiceBits = 0u;
-
-
 		packet->size = ret;
-		
 
 		if ( ret < NET_MAX_MESSAGE )
 		{
-			// Check for split message
-			if ( ( *(int *)packet->data ) == NET_HEADER_FLAG_SPLITPACKET )	
-			{
-				if ( !NET_GetLong( sock, packet ) )
-					return false;
-			}
-
-			// Now check if the data on the wire is encrypted?
-			ks::small_vector< byte, NET_COMPRESSION_STACKBUF_SIZE > memDecryptedAll( NET_COMPRESSION_STACKBUF_SIZE );
-			if ( ( *(int *)packet->data ) != CONNECTIONLESS_HEADER )
-			{
-				// If the channel has encryption then decrypt the packet
-				CNetChan * chan = NET_FindNetChannel( sock, packet->from );
-				if ( !chan )
-					return false;	// this is not an error during connect/disconnect, but non-connectionless packets must have a channel to process anyways
-
-				if ( const unsigned char *pubEncryptionKey = chan->GetChannelEncryptionKey() )
-				{
-					// Decrypt the packet
-					IceKey iceKey( 2 );
-					iceKey.set( pubEncryptionKey );
-
-					if ( ( packet->size % iceKey.blockSize() ) == 0 )
-					{
-						// Decrypt the message
-						ks::grow_to( memDecryptedAll, packet->size );
-						unsigned char *pchCryptoBuffer = ( unsigned char * ) scratch.AllocBytes( iceKey.blockSize() );
-						for ( int k = 0; k < ( int ) packet->size; k += iceKey.blockSize() )
-						{
-							iceKey.decrypt( ( const unsigned char * ) ( packet->data + k ), pchCryptoBuffer );
-							V_memcpy( memDecryptedAll.data() + k, pchCryptoBuffer, iceKey.blockSize() );
-						}
-
-						// Check how much random fudge we have
-						int numRandomFudgeBytes = *memDecryptedAll.data();
-						if ( ( numRandomFudgeBytes > 0 ) && ( int( numRandomFudgeBytes + 1 + sizeof( int32 ) ) < packet->size ) )
-						{
-							// Fetch the size of the encrypted message
-							int32 numBytesWrittenWire = 0;
-							V_memcpy( &numBytesWrittenWire, memDecryptedAll.data() + 1 + numRandomFudgeBytes, sizeof( int32 ) );
-							int32 const numBytesWritten = DWordSwapC( numBytesWrittenWire );	// byteswap from the wire
-
-							// Make sure the total size of the message matches the expectations
-							if ( int( numRandomFudgeBytes + 1 + sizeof( int32 ) +numBytesWritten ) == packet->size )
-							{
-								// Fix the packet to point at decrypted data!
-								packet->size = numBytesWritten;
-								V_memcpy( packet->data, memDecryptedAll.data() + 1 + numRandomFudgeBytes + sizeof( int32 ), packet->size );
-							}
-						}
-					}
-				}
-			}
-			
-			// Next check for compressed message
-			if ( ( *(int *)packet->data) == NET_HEADER_FLAG_COMPRESSEDPACKET )
-			{
-				byte *pCompressedData = packet->data + sizeof( unsigned int );
-
-				CLZSS lzss;
-				// Decompress
-				int actualSize = lzss.GetActualSize( pCompressedData );
-				if ( actualSize <= 0 || actualSize > NET_MAX_PAYLOAD )
-					return false;
-
-				ks::small_vector< byte, NET_COMPRESSION_STACKBUF_SIZE > memDecompressed( NET_COMPRESSION_STACKBUF_SIZE );
-				ks::grow_to( memDecompressed, actualSize );
-
-				unsigned int uDecompressedSize = lzss.SafeUncompress( pCompressedData, memDecompressed.data(), actualSize );
-				if ( uDecompressedSize == 0 || ((unsigned int)actualSize) != uDecompressedSize )
-				{
-					return false;
-				}
-
-				// packet->wiresize is already set
-				V_memcpy( packet->data, memDecompressed.data(), uDecompressedSize );
-
-				packet->size = uDecompressedSize;
-			}
-
-			if ( nVoiceBits > 0 )
-			{
-				// 9th byte is flag byte
-				byte flagByte = *( (byte *)packet->data + sizeof( unsigned int ) + sizeof( unsigned int ) );
-				unsigned int unPacketBits = packet->size << 3;
-				int nPadBits = DECODE_PAD_BITS( flagByte );
-				unPacketBits -= nPadBits;
-
-				//check the CRC value in the original data packet
-				if( ShouldChecksumPackets() )  
-				{
-					//we still want to honor the old checksum so we need to do it here instead of the usual location in CNetChan::ProcessPacketHeader
-					//If the layout of the header ever changes this code will need to be updated.
-					int checkSumByteOffset = sizeof( unsigned int ) + sizeof( unsigned int ) + sizeof( byte );
-					packet->message.Seek( checkSumByteOffset << 3 );
-					int oldChecksum = packet->message.ReadUBitLong( 16 );
-					packet->message.Seek(0);
-
-					int rawDataByteOffset = sizeof( unsigned int ) + sizeof( unsigned int ) + sizeof( byte ) + sizeof( unsigned short );
-					void *pvData = packet->data + rawDataByteOffset;
-					int nCheckSumBytes = packet->size - rawDataByteOffset;
-					if ( nCheckSumBytes <= 0 || nCheckSumBytes > NET_MAX_PAYLOAD )
-					{
-						ConMsg ( "corrupted packet detected (checksumbytes %d)\n", nCheckSumBytes );
-						return false;
-					}
-
-					unsigned short usDataCheckSum = BufferToShortChecksum( pvData, nCheckSumBytes );
-					if ( usDataCheckSum != oldChecksum )
-					{
-						ConMsg ( "corrupted packet detected\n" );
-						return false;
-					}
-				}
-
-				// create the combined gamedata + voicedata packet
-				bf_write fixup;
-				fixup.SetDebugName( "X360 Fixup" );
-				fixup.StartWriting( packet->data, NET_MAX_MESSAGE, unPacketBits );
-				fixup.WriteBits( bufVoice.data(), nVoiceBits );
-
-				// Make sure we have enough bits to read a final ks::net::net_NOP opcode before compressing 
-				int nRemainingBits = fixup.GetNumBitsWritten() % 8;
-				if ( nRemainingBits > 0 &&  nRemainingBits <= (8-NETMSG_TYPE_BITS) )
-				{
-					CNETMsg_NOP_t nop;
-					nop.WriteToBuffer( fixup );
-				}
-
-				packet->size = fixup.GetNumBytesWritten();
-
-				//recompute the new CRC value in the header.
-				if( ShouldChecksumPackets() )
-				{
-					//CNetChan::ProcessPacketHeader will still be looking for the checksum so we need to generate one that will keep it happy.
-					int checkSumByteOffset = sizeof( unsigned int ) + sizeof( unsigned int ) + sizeof( byte );
-					fixup.SeekToBit( checkSumByteOffset << 3 );//seek to bit position of checksum
-
-					int rawDataByteOffset = sizeof( unsigned int ) + sizeof( unsigned int ) + sizeof( byte ) + sizeof( unsigned short );
-					void *pvData = packet->data + rawDataByteOffset;
-					int nCheckSumBytes = packet->size - rawDataByteOffset;
-					unsigned short newChecksum = BufferToShortChecksum( pvData, nCheckSumBytes );
-
-					fixup.WriteUBitLong( newChecksum, 16 );
-				}
-			}
-
 			return NET_LagPacket( true, packet );
 		}
 		else
@@ -1492,7 +910,6 @@ netpacket_t *NET_GetPacket (int sock, byte *scratch )
 	netpacket_t &inpacket = net_packets[sock];
 
 	NET_AdjustLag();
-	NET_DiscardStaleSplitpackets( sock );
 
 	// setup new packet
 	inpacket.from.Clear();
@@ -1538,131 +955,6 @@ netpacket_t *NET_GetPacket (int sock, byte *scratch )
 	return &inpacket;
 }
 
-void NET_ProcessPending( void )
-{
-	std::scoped_lock lock( s_PendingSockets );
-	for ( int i=0; i<std::ssize( s_PendingSockets );i++ )
-	{
-		pendingsocket_t * psock = &s_PendingSockets[i];
-
-		char	headerBuf[5] [[gnu::aligned(4)]];
-
-		if ( (net_time - psock->time) > TCP_CONNECT_TIMEOUT )
-		{
-			NET_CloseSocket( psock->newsock );
-			s_PendingSockets.erase( s_PendingSockets.begin() + i );
-			continue;
-		}
-
-		int ret = NET_ReceiveStream( psock->newsock, headerBuf, sizeof(headerBuf), 0 );
-
-		if ( ret == 0 )
-		{
-			continue;	// nothing received
-		}
-		else if ( ret == -1 )
-		{
-			NET_CloseSocket( psock->newsock );
-			s_PendingSockets.erase( s_PendingSockets.begin() + i );
-			continue;	// connection closed somehow
-		}
-		
-		bf_read		header( headerBuf, sizeof(headerBuf) );
-
-		int cmd = header.ReadByte();
-		unsigned long challengeNr = header.ReadLong();
-		bool bOK = false;	
-
-		if ( cmd == STREAM_CMD_ACKN )
-		{
-			std::scoped_lock channelsLock( s_NetChannels );
-			for ( int j = 0; j < std::ssize( s_NetChannels ); j++ )
-			{
-				CNetChan * chan = s_NetChannels[j];
-
-				if ( chan->GetSocket() != psock->netsock )
-					continue;
-
-				if ( challengeNr == chan->GetChallengeNr() && !chan->m_StreamSocket )
-				{
-					if ( psock->addr.CompareAdr( chan->remote_address.AsType<netadr_t>(), true ) )
-					{
-						chan->m_StreamSocket = psock->newsock;
-						chan->m_StreamActive = true;
-						
-						chan->ResetStreaming();
-
-						bOK = true;
-
-						if ( net_showtcp.GetInt() )
-						{
-							Msg ("TCP <- %s: connection accepted\n", psock->addr.ToString() );
-						}
-						
-						break;
-					}
-					else
-					{
-						Msg ("TCP <- %s: IP address mismatch.\n", psock->addr.ToString() );
-					}
-				}
-			}
-		}
-
-		if ( !bOK )
-		{
-			Msg ("TCP <- %s: invalid connection request.\n", psock->addr.ToString() );
-			NET_CloseSocket( psock->newsock );
-		}
-
-		s_PendingSockets.erase( s_PendingSockets.begin() + i );
-	}
-}
-
-void NET_ProcessListen(int sock)
-{
-	netsocket_t * netsock = &net_sockets[sock];
-		
-	if ( !netsock->bListening )
-		return;
-
-	ks::platform::address peer{};
-	ks::platform::socket *newSocket = ks::platform::accept_connection( netsock->hTCP, &peer, nullptr );
-	if ( newSocket == nullptr )
-	{
-		NET_GetLastError();
-
-		if ( net_error != ks::platform::socket_error::again )
-		{
-			ConDMsg ("NET_ThreadListen: %s\n", NET_ErrorString(net_error));
-		}
-		return;
-	}
-
-	// new connection TCP request, put in pending queue
-
-	pendingsocket_t psock;
-
-	psock.newsock = newSocket;
-	psock.netsock = sock;
-	psock.addr.SetFromAddress( peer );
-	psock.time = net_time;
-
-	std::scoped_lock lock( s_PendingSockets );
-	s_PendingSockets.push_back( psock );
-
-	// tell client to send challenge number to identify
-
-	char authcmd = STREAM_CMD_AUTH;
-
-	NET_SendStream( newSocket, &authcmd, 1 , 0 );	
-
-	if ( net_showtcp.GetInt() )
-	{
-		Msg ("TCP <- %s: connection request.\n", psock.addr.ToString() );
-	}
-}
-
 void NET_ProcessSocket( int sock, ConnectionlessPacketHandler_t handler )
 {
 	class CAutoNetProcessSocketStartEnd
@@ -1687,28 +979,6 @@ void NET_ProcessSocket( int sock, ConnectionlessPacketHandler_t handler )
 	netpacket_t * packet;
 	
 	//Assert ( (sock >= 0) && (sock<net_sockets.Count()) );
-
-	// Scope for the auto_lock
-	{
-		std::scoped_lock lock( s_NetChannels );
-
-		// get streaming data from channel sockets
-		int numChannels = std::ssize( s_NetChannels );
-
-		for ( int i = (numChannels-1); i >= 0 ; i-- )
-		{
-			CNetChan *netchan = s_NetChannels[i];
-
-			// sockets must match
-			if ( sock != netchan->GetSocket() )
-				continue;
-
-			if ( !netchan->ProcessStream() )
-			{
-				netchan->GetMsgHandler()->ConnectionCrashed("TCP connection failed.");
-			}
-		}
-	}
 
 	// now get datagrams from sockets
 	net_scratchbuffer_t scratch;
@@ -1742,11 +1012,11 @@ void NET_ProcessSocket( int sock, ConnectionlessPacketHandler_t handler )
 
 		// check for packets from connected clients
 		
-		CNetChan * netchan = NET_FindNetChannel( sock, packet->from );
+		INetChannel * netchan = NET_FindNetChannel( sock, packet->from );
 
 		if ( netchan )
 		{
-			netchan->ProcessPacket( packet, true );
+			netchan->ProcessPacket( packet );
 		}
 		/* else	// Not an error that may happen during connect or disconnect
 		{
@@ -1802,7 +1072,7 @@ static int NET_SendRawPacket( SOCKET s, const void *buf, int len, const ns_addre
 	return -1;
 }
 
-int NET_SendToImpl( SOCKET s, const char * buf, int len, const ns_address &to, int iGameDataLength )
+int NET_SendToImpl( SOCKET s, const char * buf, int len, const ns_address &to )
 {
 	int nSend = NET_SendRawPacket( s, buf, len, to );
 
@@ -1822,7 +1092,7 @@ int NET_SendToImpl( SOCKET s, const char * buf, int len, const ns_address &to, i
 //-----------------------------------------------------------------------------
 bool CL_IsHL2Demo();
 bool CL_IsPortalDemo();
-static int NET_SendTo( bool verbose, SOCKET s, const char * buf, int len, const ns_address &to, int iGameDataLength )
+static int NET_SendTo( bool verbose, SOCKET s, const char * buf, int len, const ns_address &to )
 {	
 	int nSend = 0;
 	
@@ -1842,14 +1112,7 @@ static int NET_SendTo( bool verbose, SOCKET s, const char * buf, int len, const 
 	}
 #endif // !DEDICATED
 
-	nSend = NET_SendToImpl
-	( 
-		s, 
-		buf,
-		len,
-		to, 
-		iGameDataLength 
-	);
+	nSend = NET_SendToImpl( s, buf, len, to );
 
 #if defined( _DEBUG )
 	if ( verbose && 
@@ -1862,53 +1125,6 @@ static int NET_SendTo( bool verbose, SOCKET s, const char * buf, int len, const 
 	return nSend;
 }
 
-#if defined( _DEBUG )
-
-#include "filesystem.h"
-#include "filesystem_engine.h"
-
-//-----------------------------------------------------------------------------
-// Purpose: 
-// Output : char const
-//-----------------------------------------------------------------------------
-char const *NET_GetDebugFilename( char const *prefix )
-{
-	static char filename[ MAX_OSPATH ];
-
-	int i;
-
-	for ( i = 0; i < 10000; i++ )
-	{
-		V_snprintf( filename, sizeof( filename ), "debug/%s%04i.dat", prefix, i );
-		if ( g_pFileSystem->FileExists( filename ) )
-			continue;
-
-		return filename;
-	}
-
-	return nullptr;
-}
-
-//-----------------------------------------------------------------------------
-// Purpose: 
-// Input  : *filename - 
-//			*buf - 
-//			len - 
-//-----------------------------------------------------------------------------
-void NET_StorePacket( char const *filename, byte const *buf, int len )
-{
-	FileHandle_t fh;
-
-	g_pFileSystem->CreateDirHierarchy( "debug/", "DEFAULT_WRITE_PATH" );
-	fh = g_pFileSystem->Open( filename, "wb" );
-	if ( FILESYSTEM_INVALID_HANDLE != fh )
-	{
-		g_pFileSystem->Write( buf, len, fh );
-		g_pFileSystem->Close( fh );
-	}
-}
-
-#endif // _DEBUG
 
 struct SendQueueItem_t
 {
@@ -1918,7 +1134,7 @@ struct SendQueueItem_t
 	{
 	}
 
-	CNetChan	*m_pChannel;
+	INetChannel	*m_pChannel;
 	SOCKET		m_Socket;
 	std::vector< std::byte >	m_Buffer;
 	ns_address	m_To;
@@ -1936,7 +1152,7 @@ struct SendQueue_t
 
 static SendQueue_t g_SendQueue;
 
-static int NET_QueuePacketForSend( CNetChan *chan, bool verbose, SOCKET s, const char *buf, int len, const ns_address &to, uint32 msecDelay )
+static int NET_QueuePacketForSend( INetChannel *chan, bool verbose, SOCKET s, const char *buf, int len, const ns_address &to, uint32 msecDelay )
 {
 	// If net_queued_packet_thread was -1 at startup, then we don't even have a thread.
 	if ( net_queued_packet_thread.GetInt() && g_pQueuedPackedSender->IsRunning() )
@@ -1967,8 +1183,7 @@ void NET_SendQueuedPacket( SendQueueItem_t *sq )
 		sq->m_Socket, 
 		( const char  * )sq->m_Buffer.data(), 
 		sq->m_Buffer.size(), 
-		sq->m_To,
-		-1
+		sq->m_To
 	);
 
 	sq->m_pChannel->DecrementQueuedPackets();
@@ -1988,158 +1203,8 @@ void NET_SendQueuedPackets()
 
 	std::deque< SendQueueItem_t >& list = g_SendQueue.m_SendQueue;
 
-	int nRemaining = net_splitrate.GetInt();
-	while ( nRemaining )
-	{
-		if ( !list.empty() )
-		{
-			NET_SendQueuedPacket( &list.front() );
-			list.pop_front();
-			--nRemaining;
-		}
-		else
-		{
-			break;
-		}
-	}
-}
-
-//-----------------------------------------------------------------------------
-// Purpose: 
-// Input  : sock - 
-//			s - 
-//			buf - 
-//			len - 
-//			flags - 
-//			to - 
-//			tolen - 
-// Output : int
-//-----------------------------------------------------------------------------
-static std::atomic<int32> s_SplitPacketSequenceNumber[ MAX_SOCKETS ] = {1};
-
-static int NET_SendLong( INetChannel *chan, int sock, SOCKET s, const char * buf, int len, const ns_address &to, int nMaxRoutableSize )
-{
-	CNetChan *netchan = static_cast< CNetChan * >( chan );
-
-	short nSplitSizeMinusHeader = nMaxRoutableSize - sizeof( SPLITPACKET );
-
-	int nSequenceNumber = -1;
-	if ( netchan )
-	{
-		nSequenceNumber = netchan->IncrementSplitPacketSequence();
-	}
-	else
-	{
-		nSequenceNumber = ++s_SplitPacketSequenceNumber[ sock ];
-	}
-
-	const char *sendbuf = buf;
-	int sendlen = len;
-
-	char			packet[ MAX_ROUTABLE_PAYLOAD ];
-	SPLITPACKET		*pPacket = (SPLITPACKET *)packet;
-
-	// Make pPacket data network endian correct
-	pPacket->netID = ( NET_HEADER_FLAG_SPLITPACKET );
-	pPacket->sequenceNumber = ( nSequenceNumber );
-	pPacket->nSplitSize = ( nSplitSizeMinusHeader );
-	
-	int nPacketCount = (sendlen + nSplitSizeMinusHeader - 1) / nSplitSizeMinusHeader;
-
-#if defined( _DEBUG )
-	if ( net_savelargesplits.GetInt() != -1 && nPacketCount >= net_savelargesplits.GetInt() )
-	{
-		char const *filename = NET_GetDebugFilename( "splitpacket" );
-		if ( filename )
-		{
-			Msg( "Saving split packet of %i bytes and %i packets to file %s\n",
-				sendlen, nPacketCount, filename );
-
-			NET_StorePacket( filename, (byte const *)sendbuf, sendlen );
-		}
-		else
-		{
-			Msg( "Too many files in debug directory, clear out old data!\n" );
-		}
-	}
-#endif
-
-	int nBytesLeft = sendlen;
-	int nPacketNumber = 0;
-	int nTotalBytesSent = 0;
-	int nFragmentsSent = 0;
-
-	while ( nBytesLeft > 0 )
-	{
-		int size = std::min<std::common_type_t<short int, int>>( nSplitSizeMinusHeader, nBytesLeft );
-
-		pPacket->packetID = ( (short)(( nPacketNumber << 8 ) + nPacketCount) );
-		
-		V_memcpy( packet + sizeof(SPLITPACKET), sendbuf + (nPacketNumber * nSplitSizeMinusHeader), size );
-		
-		int ret = 0;
-
-		// Setting net_queued_packet_thread to NET_QUEUED_PACKET_THREAD_DEBUG_VALUE goes into a mode where all packets are queued.. can be used to stress-test it.
-		// Linux threads aren't prioritized well enough for this to work well (i.e. the queued packet thread doesn't get enough
-		// attention to flush itself well). The behavior the queue fixes is that if you send too many DP packets
-		// without giving up your timeslice, it'll just discard the 7th and later packets until you Sleep() (issue might be on client recipient side, need to
-		// snif packets to double check)
-
-		if ( netchan && (nFragmentsSent >= net_splitrate.GetInt() || net_queued_packet_thread.GetInt() == NET_QUEUED_PACKET_THREAD_DEBUG_VALUE) )
-		{
-			// Don't let this rate get too high or user's won't be able to receive all of the parts
-			// since they'll be too close together.
-			// This should use the same rate as is used elsewhere so that we throttle all sends to the
-			// same delays. Note that setting the socket's send/receive buffers to a larger size helps
-			// to minimize the issues. However unthrottled UDP is still a bad thing.
-
-			float flMaxSplitpacketDataRateBytesPerSecond = (float)netchan->GetDataRate();
-
-			// Calculate the delay (measured from now) for when this packet should be sent.
-			uint32 delay = (int)( 1000.0f * ( (float)( nPacketNumber * ( nMaxRoutableSize + UDP_HEADER_SIZE ) ) / flMaxSplitpacketDataRateBytesPerSecond ) + 0.5f );
-
-			ret = NET_QueuePacketForSend( netchan, false, s, packet, size + sizeof(SPLITPACKET), to, delay );
-		}
-		else
-		{
-			// Also, we send the first packet no matter what
-			// w/o a netchan, if there are too many splits, its possible the packet can't be delivered.  However, this would only apply to out of band stuff like
-			//  server query packets, which should never require splitting anyway.
-			ret = NET_SendTo( false, s, packet, size + sizeof(SPLITPACKET), to, -1 );
-		}
-
-		// First split send
-		++nFragmentsSent;
-
-		if ( ret < 0 )
-		{
-			return ret;
-		}
-
-		if ( ret >= size )
-		{
-			nTotalBytesSent += size;
-		}
-
-		nBytesLeft -= size;
-		++nPacketNumber;
-
-		// Always bitch about split packets in debug
-		if ( net_showsplits.GetInt() && net_showsplits.GetInt() != 2 )
-		{
-			Msg( "--> [%s] Split packet %4i/%4i seq %5i size %4i mtu %4i to %s [ total %4i ]\n",
-				DescribeSocket( sock ),
-				nPacketNumber, 
-				nPacketCount, 
-				nSequenceNumber,
-				size,
-				nMaxRoutableSize,
-				ns_address_render( to ).String(),
-				sendlen );
-		}
-	}
-	
-	return nTotalBytesSent;
+	for ( ; !list.empty(); list.pop_front() )
+		NET_SendQueuedPacket( &list.front() );
 }
 
 //-----------------------------------------------------------------------------
@@ -2151,17 +1216,10 @@ static int NET_SendLong( INetChannel *chan, int sock, SOCKET s, const char * buf
 // Output : void NET_SendPacket
 //-----------------------------------------------------------------------------
 
-int NET_SendPacket ( INetChannel *chan, int sock,  const ns_address &to, const unsigned char *data, int length, bf_write *pVoicePayload /* = NULL */, bool bUseCompression /*=false*/, uint32 unMillisecondsDelay /*=0u*/ )
+int NET_SendPacket ( INetChannel *chan, int sock,  const ns_address &to, const unsigned char *data, int length, uint32 unMillisecondsDelay /*=0u*/ )
 {
-	ks::ScratchArena<> scratch;
 	int		ret;
 
-	if ( (*(unsigned int*)data == CONNECTIONLESS_HEADER) && bUseCompression )
-	{
-		Warning( "[NET] Cannot send compressed connectionless packet to %s '0x%02X'\n", ns_address_render( to ).String(), data[4] );
-		contract_assert( 0 );
-		return 0;
-	}
 	if ( ( *( unsigned int* ) data == CONNECTIONLESS_HEADER ) && ( length > MAX_ROUTABLE_PAYLOAD ) )
 	{
 		Warning( "[NET] Cannot send connectionless packet to %s '0x%02X' exceeding MTU (%u)\n", ns_address_render( to ).String(), data[ 4 ], length );
@@ -2171,7 +1229,6 @@ int NET_SendPacket ( INetChannel *chan, int sock,  const ns_address &to, const u
 
 	if ( net_showudp.GetInt() && (*(unsigned int*)data == CONNECTIONLESS_HEADER) && net_showudp_oob.GetInt() )
 	{
-		contract_assert( !bUseCompression );
 		if ( !net_showudp_remoteonly.GetBool() || !( to.IsLocalhost() || to.IsLoopback() ) )
 		{
 			Msg("UDP -> %s: sz=%d OOB '0x%02X'\n", ns_address_render( to ).String(), length, data[4] );
@@ -2182,8 +1239,6 @@ int NET_SendPacket ( INetChannel *chan, int sock,  const ns_address &to, const u
 	// peer is a separate process on this machine and must go over real sockets.
 	if ( !NET_IsMultiplayer() || to.IsLoopback() )
 	{
-		contract_assert( !pVoicePayload );
-
 		NET_SendLoopPacket(sock, length, data );
 		return length;
 	}
@@ -2209,153 +1264,13 @@ int NET_SendPacket ( INetChannel *chan, int sock,  const ns_address &to, const u
 			return length;
 	}
 
-	ks::small_vector< byte, NET_COMPRESSION_STACKBUF_SIZE > memCompressed( NET_COMPRESSION_STACKBUF_SIZE );
-	ks::small_vector< byte, NET_COMPRESSION_STACKBUF_SIZE > memCompressedVoice( NET_COMPRESSION_STACKBUF_SIZE );
-	ks::small_vector< byte, NET_COMPRESSION_STACKBUF_SIZE > memEncryptedAll( NET_COMPRESSION_STACKBUF_SIZE );
-
-	int iGameDataLength = pVoicePayload ? length : -1;
-
-	bool bWroteVoice = false;
-	unsigned int nVoiceBytes = 0;
-
-	if ( pVoicePayload )
-	{
-		ks::grow_to( memCompressedVoice, pVoicePayload->GetNumBytesWritten() + sizeof( unsigned short ) );
-
-		byte *pVoice = (byte *)memCompressedVoice.data();
-
-		unsigned short usVoiceBits = pVoicePayload->GetNumBitsWritten();
-		*( unsigned short * )pVoice = ( usVoiceBits );
-		pVoice += sizeof( unsigned short );
-		
-		unsigned int nCompressedLength = pVoicePayload->GetNumBytesWritten();
-		byte *pOutput = nullptr;
-		if ( net_compressvoice.GetBool() )
-		{
-			CLZSS lzss;
-			pOutput = lzss.CompressNoAlloc( pVoicePayload->GetData(), pVoicePayload->GetNumBytesWritten(), (byte *)pVoice, &nCompressedLength );
-		}
-		if ( !pOutput )
-		{
-			V_memcpy( pVoice, pVoicePayload->GetData(), pVoicePayload->GetNumBytesWritten() );
-		}
-
-		nVoiceBytes = nCompressedLength + sizeof( unsigned short );
-	}
-
-	if ( voice_xsend_debug.GetBool() && nVoiceBytes )
-	{
-		DevMsg( "XVoice: voice data payload for %p: %d bytes\n", chan, nVoiceBytes );
-	}
-
-	if ( bUseCompression )
-	{
-		CLZSS lzss;
-		unsigned int nCompressedLength = length;
-	
-		ks::grow_to( memCompressed, length + nVoiceBytes + sizeof( unsigned int ) );
-
-		*(int *)memCompressed.data() = ( NET_HEADER_FLAG_COMPRESSEDPACKET );
-
-		byte *pOutput = lzss.CompressNoAlloc( (byte *)data, length, memCompressed.data() + sizeof( unsigned int ), &nCompressedLength );
-		if ( pOutput )
-		{
-			data	= memCompressed.data();
-			length	= nCompressedLength + sizeof( unsigned int );
-
-			if ( pVoicePayload && pVoicePayload->GetNumBitsWritten() > 0 )
-			{
-				byte *pVoice = (byte *)memCompressed.data() + length;
-				V_memcpy( pVoice, memCompressedVoice.data(), nVoiceBytes );
-			}
-			
-			iGameDataLength = length;
-
-			length += nVoiceBytes;
-
-			bWroteVoice = true;
-		}
-	}
-	
-	if ( !bWroteVoice && pVoicePayload && pVoicePayload->GetNumBitsWritten() > 0 )
-	{
-		ks::grow_to( memCompressed, length + nVoiceBytes );
-
-		byte *pVoice = (byte *)memCompressed.data();
-		V_memcpy( pVoice, (const void *)data, length );
-		pVoice += length;
-		V_memcpy( pVoice, memCompressedVoice.data(), nVoiceBytes );
-		data	= memCompressed.data();
-
-		length  += nVoiceBytes;
-	}
-
-	// If the network channel has encryption key then we should encrypt
-	if ( const unsigned char *pubEncryptionKey = chan ? chan->GetChannelEncryptionKey() : nullptr )
-	{
-		IceKey iceKey( 2 );
-		iceKey.set( pubEncryptionKey );
-
-		// Generate some random fudge, ICE operates on 64-bit blocks, so make sure our total size is a multiple of 8 bytes
-		int numRandomFudgeBytes = RandomInt( 16, 72 );
-		int numTotalEncryptedBytes = 1 + numRandomFudgeBytes + sizeof( int32 ) + length;
-		numRandomFudgeBytes += iceKey.blockSize() - ( numTotalEncryptedBytes % iceKey.blockSize() );
-		numTotalEncryptedBytes = 1 + numRandomFudgeBytes + sizeof( int32 ) + length;
-
-		char *pchRandomFudgeBytes = ( char * ) scratch.AllocBytes( numRandomFudgeBytes );
-		for ( int k = 0; k < numRandomFudgeBytes; ++k )
-			pchRandomFudgeBytes[ k ] = RandomInt( 16, 250 );
-
-		// Prepare the encrypted memory
-		ks::grow_to( memEncryptedAll, numTotalEncryptedBytes );
-		* memEncryptedAll.data() = numRandomFudgeBytes;
-		V_memcpy( memEncryptedAll.data() + 1, pchRandomFudgeBytes, numRandomFudgeBytes );
-
-		int32 const numBytesWrittenWire = DWordSwapC( length );	// byteswap for the wire
-		V_memcpy( memEncryptedAll.data() + 1 + numRandomFudgeBytes, &numBytesWrittenWire, sizeof( numBytesWrittenWire ) );
-		V_memcpy( memEncryptedAll.data() + 1 + numRandomFudgeBytes + sizeof( int32 ), data, length );
-
-		// Encrypt the message
-		unsigned char *pchCryptoBuffer = ( unsigned char * ) scratch.AllocBytes( iceKey.blockSize() );
-		for ( int k = 0; k < numTotalEncryptedBytes; k += iceKey.blockSize() )
-		{
-			iceKey.encrypt( ( const unsigned char * ) ( memEncryptedAll.data() + k ), pchCryptoBuffer );
-			V_memcpy( memEncryptedAll.data() + k, pchCryptoBuffer, iceKey.blockSize() );
-		}
-
-		// Set the pointers to network out the encrypted data
-		data = memEncryptedAll.data();
-		length = numTotalEncryptedBytes;
-	}
-
-	// Do we need to break this packet up?
-	int nMaxRoutable = MAX_ROUTABLE_PAYLOAD;
-	if ( chan )
-	{
-		nMaxRoutable = clamp( chan->GetMaxRoutablePayloadSize(), MIN_USER_MAXROUTABLE_SIZE, std::min( sv_maxroutable.GetInt(), MAX_ROUTABLE_PAYLOAD ) );
-	}
-
-	if ( ( unMillisecondsDelay != 0u ) &&
-		( length > nMaxRoutable ) )
-	{
-		Warning( "Can't delay send a packet larger than maxroutable size %d/%d\n", length, nMaxRoutable );
-		unMillisecondsDelay = 0u;
-	}
-
 	if ( unMillisecondsDelay != 0u )
 	{
-		ret = NET_QueuePacketForSend( static_cast< CNetChan * >( chan ), false, net_socket, (const char *)data, length, to, unMillisecondsDelay );
-	}
-	else if ( length <= nMaxRoutable && 
-		!(net_queued_packet_thread.GetInt() == NET_QUEUED_PACKET_THREAD_DEBUG_VALUE && chan ) )	
-	{
-		// simple case, small packet, just send it
-		ret = NET_SendTo( true, net_socket, (const char *)data, length, to, iGameDataLength );
+		ret = NET_QueuePacketForSend( chan, false, net_socket, (const char *)data, length, to, unMillisecondsDelay );
 	}
 	else
 	{
-		// split packet into smaller pieces
-		ret = NET_SendLong( chan, sock, net_socket, (const char *)data, length, to, nMaxRoutable );
+		ret = NET_SendTo( true, net_socket, (const char *)data, length, to );
 	}
 	
 	if (ret == -1)
@@ -2410,7 +1325,7 @@ void NET_OutOfBandDelayedPrintf(int sock, const ns_address &adr, uint32 unMillis
 
 	int length = V_strlen(string+4) + 5;
 
-	NET_SendPacket ( nullptr, sock, adr, (byte *)string, length, 0, false, unMillisecondsDelay );
+	NET_SendPacket ( nullptr, sock, adr, (byte *)string, length, unMillisecondsDelay );
 }
 
 /*
@@ -2426,23 +1341,11 @@ void NET_CloseAllSockets (void)
 		if ( net_sockets[i].nPort )
 		{
 			NET_CloseSocket( net_sockets[i].hUDP );
-			NET_CloseSocket( net_sockets[i].hTCP );
 
 			net_sockets[i].nPort = 0;
-			net_sockets[i].bListening = false;
 			net_sockets[i].hUDP = nullptr;
-			net_sockets[i].hTCP = nullptr;
 		}
 	}
-
-	// shut down all pending sockets
-	std::scoped_lock lock( s_PendingSockets );
-	for(int j=0; j<std::ssize( s_PendingSockets );j++ )
-	{
-		NET_CloseSocket( s_PendingSockets[j].newsock );
-	}
-
-	s_PendingSockets.clear();
 }
 
 /*
@@ -2472,7 +1375,7 @@ void NET_FlushAllSockets( void )
 }
 
 
-static void OpenSocketInternal( int nModule, int nSetPort, int nDefaultPort, const char *pName, int nProtocol, bool bTryAny )
+static void OpenSocketInternal( int nModule, int nSetPort, int nDefaultPort, const char *pName, bool bTryAny )
 {
 	std::vector< std::string > vecBindableAddresses;
 	if ( ( NS_HLTV == nModule )&& ipname_tv.GetString()[0] )
@@ -2489,20 +1392,7 @@ static void OpenSocketInternal( int nModule, int nSetPort, int nDefaultPort, con
 	}
 
 	int port = nSetPort ? nSetPort : nDefaultPort;
-	ks::platform::socket **handle = nullptr;
-	if( nProtocol == IPPROTO_TCP )
-	{
-		handle = &net_sockets[nModule].hTCP;
-	}
-	else if ( nProtocol == IPPROTO_UDP || nProtocol == IPPROTO_UDP )
-	{
-		handle = &net_sockets[nModule].hUDP;
-	}
-	else
-	{
-		Sys_Error( "Unrecognized protocol type %d", nProtocol );
-		return;
-	}
+	ks::platform::socket **handle = &net_sockets[nModule].hUDP;
 
 	if ( !net_sockets[nModule].nPort )
 	{
@@ -2518,12 +1408,12 @@ static void OpenSocketInternal( int nModule, int nSetPort, int nDefaultPort, con
 				Msg( "Trying to open socket on %s\n", pchIPAddressToBind );
 			}
 
-			*handle = NET_OpenSocket (pchIPAddressToBind, port, nProtocol );
+			*handle = NET_OpenSocket (pchIPAddressToBind, port );
 
 			if ( !*handle && bTryAny )
 			{
 				port = PORT_ANY;	// try again with PORT_ANY
-				*handle = NET_OpenSocket (pchIPAddressToBind, port, nProtocol );
+				*handle = NET_OpenSocket (pchIPAddressToBind, port );
 			}
 
 			// Stop on first success
@@ -2554,20 +1444,17 @@ NET_OpenSockets
 */
 void NET_OpenSockets (void)
 {	
-	// Xbox 360 uses VDP protocol to combine encrypted game data with clear voice data
-	const int nProtocol = IPPROTO_UDP;
-
-	OpenSocketInternal( NS_SERVER, hostport.GetInt(), PORT_SERVER, "server", nProtocol, false );
+	OpenSocketInternal( NS_SERVER, hostport.GetInt(), PORT_SERVER, "server", false );
 	if ( !net_dedicated )
-		OpenSocketInternal( NS_CLIENT, clientport.GetInt(), PORT_SERVER, "client", nProtocol, true );
+		OpenSocketInternal( NS_CLIENT, clientport.GetInt(), PORT_SERVER, "client", true );
 
 
 	if ( !net_nohltv )
 	{
-		OpenSocketInternal( NS_HLTV, hltvport.GetInt(), PORT_HLTV, "hltv", nProtocol, false );
+		OpenSocketInternal( NS_HLTV, hltvport.GetInt(), PORT_HLTV, "hltv", false );
 		if ( net_addhltv1 )
 		{
-			OpenSocketInternal( NS_HLTV1, hltvport1.GetInt(), PORT_HLTV1, "hltv1", nProtocol, false );
+			OpenSocketInternal( NS_HLTV1, hltvport1.GetInt(), PORT_HLTV1, "hltv1", false );
 		}
 	}
 }
@@ -2589,10 +1476,9 @@ int NET_AddExtraSocket( int port )
 
 	V_memset( &net_sockets[newSocket], 0, sizeof(netsocket_t) );
 
-	OpenSocketInternal( newSocket, port, PORT_ANY, "extra", IPPROTO_UDP, true );
+	OpenSocketInternal( newSocket, port, PORT_ANY, "extra", true );
 
 	ks::ensure_size( net_packets, newSocket+1 );
-	ks::ensure_size( net_splitpackets, newSocket+1 );
 
 	return newSocket;
 }
@@ -2604,7 +1490,6 @@ void NET_RemoveAllExtraSockets()
 		if ( net_sockets[i].nPort )
 		{
 			NET_CloseSocket( net_sockets[i].hUDP );
-			NET_CloseSocket( net_sockets[i].hTCP );
 		}
 	}
 	net_sockets.erase( net_sockets.begin() + MAX_SOCKETS, net_sockets.begin() + MAX_SOCKETS + ( std::ssize( net_sockets )-MAX_SOCKETS ) );
@@ -2740,20 +1625,6 @@ void NET_RunFrame( double realtime )
 	{
 		g_pMatchFramework->RunFrame();
 	}
-
-	if ( !NET_IsMultiplayer() || net_notcp )
-		return;
-
-	// process TCP sockets:
-	for ( int i=0; i< std::ssize( net_sockets ); i++ )
-	{
-		if ( net_sockets[i].hTCP && net_sockets[i].bListening )
-		{
-			NET_ProcessListen( i );
-		}
-	}
-
-	NET_ProcessPending();
 }
 
 void NET_ClearLoopbackBuffers()
@@ -2846,63 +1717,6 @@ void NET_SetDedicated ()
 	net_dedicated = true;
 }
 
-void NET_ListenSocket( int sock, bool bListen )
-{
-	contract_assert( (sock >= 0) && (sock < std::ssize( net_sockets )) );
-
-	netsocket_t * netsock = &net_sockets[sock];
-
-	if ( netsock->hTCP )
-	{
-		NET_CloseSocket( netsock->hTCP, sock );
-	}
-
-	if ( !NET_IsMultiplayer() || net_notcp )
-		return;
-
-	if ( bListen )
-	{
-		const char * net_interface = ipname.GetString();
-
-		netsock->hTCP = NET_OpenSocket( net_interface, netsock->nPort, true );
-
-		if ( !netsock->hTCP )
-		{
-			Msg( "Warning! NET_ListenSocket failed opening socket %i, port %i.\n", sock, net_sockets[sock].nPort );
-			return;
-		}
-
-		ks::platform::address address{};
-
-		if (!net_interface || !net_interface[0] || !V_strcmp(net_interface, "localhost"))
-		{
-			address.ip = 0;
-		}
-		else
-		{
-			NET_StringToAddress (net_interface, &address);
-		}
-
-		address.port = (unsigned short)( netsock->nPort );
-
-		if ( !ks::platform::bind( netsock->hTCP, address, nullptr ) )
-		{
-			NET_GetLastError();
-			Msg ("WARNING: NET_ListenSocket bind failed on socket %i, port %i.\n", sock, netsock->nPort );
-			return;
-		}
-
-		if ( !ks::platform::listen_on( netsock->hTCP, TCP_MAX_ACCEPTS, nullptr ) )
-		{
-			NET_GetLastError();
-			Msg ("WARNING: NET_ListenSocket listen failed on socket %i, port %i.\n", sock, netsock->nPort );
-			return;
-		}
-
-		netsock->bListening = true;
-	}
-}
-
 void NET_SetMultiplayer(bool multiplayer)
 {
 	if ( net_noip && multiplayer )
@@ -2964,11 +1778,6 @@ void NET_Init( bool bIsDedicated )
 		net_nodns = true;
 	}
 
-	if (CommandLine()->FindParm("-usetcp"))
-	{
-		net_notcp = false;
-	}
-
 	if ( CommandLine()->FindParm( "-nohltv" ) )
 	{
 		net_nohltv = true;
@@ -2988,7 +1797,6 @@ void NET_Init( bool bIsDedicated )
 	}
 
 	contract_assert( NET_MAX_PAYLOAD < (1<<NET_MAX_PAYLOAD_BITS) );
-	contract_assert( MAX_FILE_SIZE < (1<<MAX_FILE_SIZE_BITS) );
 
 	net_time = 0.0f;
 
@@ -3025,7 +1833,6 @@ void NET_Init( bool bIsDedicated )
 	// clear static stuff
 	ks::ensure_size( net_sockets, MAX_SOCKETS );
 	ks::ensure_size( net_packets, MAX_SOCKETS );
-	ks::ensure_size( net_splitpackets, MAX_SOCKETS );
 
 	for ( int i = 0; i < MAX_SOCKETS; ++i )
 	{
@@ -3061,8 +1868,6 @@ void NET_Init( bool bIsDedicated )
 		NET_ConfigLoopbackBuffers( true );
 	}
 
-	NET_InitParanoidMode();
-
 	NET_SetMultiplayer( !!( g_pMatchFramework->GetMatchTitle()->GetTitleSettingsFlags() & MATCHTITLE_SETTING_MULTIPLAYER ) );
 }
 
@@ -3091,7 +1896,6 @@ void NET_Shutdown (void)
 
 
 	contract_assert( std::ssize( s_NetChannels ) == 0 );
-	contract_assert( std::ssize( s_PendingSockets ) == 0 );
 }
 
 void NET_PrintChannelStatus( INetChannel * chan )
@@ -3175,7 +1979,7 @@ static void net_status( const CCommand &args )
 
 	for ( int i = 0; i < numChannels; i++ )
 	{
-		CNetChan *chan = s_NetChannels[i];
+		INetChannel *chan = s_NetChannels[i];
 
 		avgLatencyOut += chan->GetAvgLatency(FLOW_OUTGOING);
 		avgLatencyIn += chan->GetAvgLatency(FLOW_INCOMING);
@@ -3196,82 +2000,6 @@ static void net_status( const CCommand &args )
 	ConMsg( "           per client out %.1f/s, in %.1f/s\n", avgPacketsOut/numChannels, avgPacketsIn/numChannels );
 	ConMsg( "- Data:    net total out  %.1f, in %.1f kB/s\n", avgDataOut/1024.0f, avgDataIn/1024.0f );
 	ConMsg( "           per client out %.1f, in %.1f kB/s\n", (avgDataOut/numChannels)/1024.0f, (avgDataIn/numChannels)/1024.0f );
-}
-
-//-----------------------------------------------------------------------------
-// Purpose: Generic buffer compression from source into dest
-// Input  : *dest - 
-//			*destLen - 
-//			*source - 
-//			sourceLen - 
-// Output : int
-//-----------------------------------------------------------------------------
-bool NET_BufferToBufferCompress( char *dest, unsigned int *destLen, char *source, unsigned int sourceLen )
-{
-	contract_assert( dest );
-	contract_assert( destLen );
-	contract_assert( source );
-
-	V_memcpy( dest, source, sourceLen );
-	CLZSS s;
-	unsigned int uCompressedLen = 0;
-	byte *pbOut = s.Compress( (byte *)source, sourceLen, &uCompressedLen );
-	if ( pbOut && uCompressedLen > 0 && uCompressedLen <= *destLen )
-	{
-		V_memcpy( dest, pbOut, uCompressedLen );
-		*destLen = uCompressedLen;
-		g_pMemAlloc->Free( pbOut );
-	}
-	else
-	{
-		if ( pbOut )
-		{
-			g_pMemAlloc->Free( pbOut );
-		}
-		V_memcpy( dest, source, sourceLen );
-		*destLen = sourceLen;
-		return false;
-	}
-	return true;
-}
-
-//-----------------------------------------------------------------------------
-// Purpose: Generic buffer decompression from source into dest
-// Input  : *dest - 
-//			*destLen - 
-//			*source - 
-//			sourceLen - 
-// Output : int
-//-----------------------------------------------------------------------------
-bool NET_BufferToBufferDecompress( char *dest, unsigned int *destLen, char *source, unsigned int sourceLen )
-{
-	CLZSS s;
-	if ( s.IsCompressed( (byte *)source ) )
-	{
-		unsigned int uDecompressedLen = s.GetActualSize( (byte *)source );
-		if ( uDecompressedLen > *destLen )
-		{
-			Warning( "NET_BufferToBufferDecompress with improperly sized dest buffer (%u in, %u needed)\n", *destLen, uDecompressedLen );
-			return false;
-		}
-		else
-		{
-			*destLen = s.SafeUncompress( (byte *)source, (byte *)dest, *destLen );
-		}
-	}
-	else
-	{
-		if ( sourceLen > *destLen )
-		{
-			Warning( "NET_BufferToBufferDecompress with improperly sized dest buffer (%u in, %u needed)\n", *destLen, sourceLen );
-			return false;
-		}
-
-		V_memcpy( dest, source, sourceLen );
-		*destLen = sourceLen;
-	}
-
-	return true;
 }
 
 void NET_SleepUntilMessages( int nMilliseconds )
@@ -3298,38 +2026,4 @@ bool NET_GetPublicAdr( netadr_t &adr )
 			adr.SetPort( port );
 	}
 	return bRet;
-}
-
-void NET_TerminateConnection( int sock, const ns_address &peer )
-{
-}
-
-//////////////////////////////////////////////////////////////////////////
-//
-// Encrypted networking
-//
-//////////////////////////////////////////////////////////////////////////
-
-bool NET_CryptVerifyServerCertificateAndAllocateSessionKey( bool bOfficial, const ns_address &from,
-	const byte *pchKeyPub, int numKeyPub,
-	const byte *pchKeySgn, int numKeySgn,
-	byte **pbAllocatedKey, int *pnAllocatedCryptoBlockSize )
-{
-	contract_assert( false );
-	return false;
-}
-
-bool NET_CryptVerifyClientSessionKey( bool bOfficial,
-	const byte *pchKeyPri, int numKeyPri,
-	const byte *pbEncryptedKey, int numEncryptedBytes,
-	byte *pbPlainKey, int numPlainKeyBytes )
-{
-	contract_assert( false );
-	return false;
-}
-
-bool NET_CryptGetNetworkCertificate( ENetworkCertificate_t eType, const byte **pbData, int *pnumBytes )
-{
-	contract_assert( false );
-	return false;
 }

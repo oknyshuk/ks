@@ -22,7 +22,7 @@ class CMeshBase;
 class CMeshBuilder;
 struct ShadowState_t;
 struct DepthTestState_t;
-class IMaterialInternal;
+class IMaterial;
 struct MeshInstanceData_t;
 
 //#define _X360_GPU_OWN_RESOURCES
@@ -74,6 +74,10 @@ struct InstanceInfo_t
 // FIXME: Remove this! Either move them into CShaderAPIBase or CShaderAPIDx8
 class IShaderAPIDX8 : public CShaderAPIBase
 {
+protected:
+	// Only the backend object of this program derives from it (and its members downcast to that object).
+	IShaderAPIDX8() = default;
+
 public:
 	// Draws the mesh
 	void DrawMesh( CMeshBase *pMesh, int nCount, const MeshInstanceData_t *pInstances, VertexCompressionType_t nCompressionType, CompiledLightingState_t* pCompiledState, InstanceInfo_t *pInfo );
@@ -97,7 +101,7 @@ public:
 	void RegisterSelectionHit( float minz, float maxz );
 
 	// Get the currently bound material
-	IMaterialInternal* GetBoundMaterial();
+	IMaterial* GetBoundMaterial();
 
 	// These methods are called by the transition table
 	// They depend on dynamic state so can't exist inside the transition table
@@ -121,13 +125,10 @@ public:
 
 	//notification that the SRGB write state is being changed
 	void EnabledSRGBWrite( bool bEnabled );
-	void SetSRGBWrite( bool bState );
 
 	// Alpha to coverage
 	void ApplyAlphaToCoverage( bool bEnable );
 
-	void PrintfVA( char *fmt, std::va_list vargs );
-	float Knob( char *knobname, float *setvalue = nullptr );
 
 	void NotifyShaderConstantsChangedInRenderPass();
 
@@ -142,7 +143,5 @@ public:
 	// Set Tessellation Enable
 	void SetTessellationMode( TessellationMode_t mode ) {}
 
-	void AddShaderComboInformation( const ShaderComboSemantics_t *pSemantics );
 
-	float GetLightMapScaleFactor() const;
 };

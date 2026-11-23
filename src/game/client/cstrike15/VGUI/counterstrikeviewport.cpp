@@ -2,45 +2,61 @@
 // Copyright (c) 1996-2005 Valve Corporation
 
 module;
-#include <stdlib.h>
 #include "IGameUIFuncs.h"
 #include "edict.h"
-#include "game/client/iviewport.h"
 #include "igameevents.h"
+#include "game/client/viewport_panel_names.h"
 #include "../../cdll_client_int.h"
 #include "../../cdll_util.h"
 module ks.client;
 
 import std;
+import std.compat;
 import ks.core.vprof;
 import ks.platform;
-import ks.simd;
 import ks.tier1.convar;
 import ks.tier1.iconvar;
 import ks.tier1.createinterface;
 import ks.tier1.reflect_wirevar;
 import ks.tier1.registry;
 import ks.tier1.strtools;
-import :props;
-import :baseanimatedtextureproxy;
-import :iinput;
-import :sharedvar;
-import :util;
+import :animating;
+import :brush;
+import :clientmode;
+import :combat_character;
+import :core_types;
+import :cstrike15.gamerules;
+import :cstrike15.hud;
+import :cstrike15.player;
+import :cstrike15.stats;
+import :cstrike15.weapons;
+import :effects;
+import :entity;
+import :entity_core;
+import :entity_handle;
+import :entity_list;
+import :env_lighting;
+import :flex;
+import :game_system;
+import :gamerules;
+import :hud_core;
+import :particles;
+import :player;
+import :reflect_fields;
+import :render;
+import :shared_defs;
+import :vscript_glue;
+import :weapon_info;
 import :cstrike15.RocketUI.rkconsole;
 import :cstrike15.VGUI.counterstrikeviewport;
-import :cstrike15.cs_player;
-import :cstrike15.cs_shareddefs;
 import :game_controls.baseviewport;
 import :precache;
 import ks.game.shareddefs;
 import :triggers;
 import :achievements_and_stats_interface;
-import :baseentity;
 import :cstrike15.cs_player_shared;
 import :econ.econ_item_schema_minimal;
 import ks.game.gamemovement;
-import :particlemgr;
-import :noopanimcontroller;
 
 class CCSPlayer;
 
@@ -64,15 +80,6 @@ ConVar cl_disablefreezecam(
         FCVAR_ARCHIVE,
         "Turn on/off freezecam on client"
 );
-static void OpenPanelWithCheck( const char *panelToOpen, const char *panelToCheck )
-{
-	IViewPortPanel *checkPanel = GetViewPortInterface()->FindPanelByName( panelToCheck );
-	if ( !checkPanel || !checkPanel->IsVisible() )
-	{
-		GetViewPortInterface()->ShowPanel( panelToOpen, true );
-	}
-}
-
 void PrintBuyTimeOverMessage( void )
 {
 }
@@ -85,7 +92,6 @@ static void teammenu( const CCommand &args )
 	
 	if( pPlayer && pPlayer->CanShowTeamMenu() )
 	{
-		( ( CounterStrikeViewport * )GetViewPortInterface() )->SetChoseTeamAndClass( true );
 		// RmlUi team-select (VGUI teardown): the vgui PANEL_TEAM panel no longer exists.
 		RocketTeamMenuDocument::ShowPanel( true );
 	}
@@ -199,13 +205,6 @@ static void spec_gui( const CCommand &args )
 		bShowIt = atoi( args[ 1 ] ) == 1;
 	}
 
-	if ( bShowIt && GetViewPortInterface() && GetViewPortInterface()->GetActivePanel() )
-	{
-		// if the team screen is up, it takes precedence - don't show the spectator GUI
-		if ( !V_strcmp( GetViewPortInterface()->GetActivePanel()->GetName(), PANEL_TEAM ) )
-			return;
-	}
-
 	if ( GetViewPortInterface() )
 		GetViewPortInterface()->ShowPanel( PANEL_SPECGUI, bShowIt );
 }
@@ -214,149 +213,14 @@ static void togglescores( const CCommand &args );
 static ConCommand togglescores_command( side_registry(), "togglescores", togglescores, "Toggles score panel", FCVAR_CLIENTCMD_CAN_EXECUTE );
 static void togglescores( const CCommand &args )
 {
-	if ( !GetViewPortInterface() )
-		return;
-	
-	IViewPortPanel *scoreboard = GetViewPortInterface()->FindPanelByName( PANEL_SCOREBOARD );
-
-	if ( !scoreboard )
-		return;
-
-	if ( scoreboard->IsVisible() )
-	{
-		GetViewPortInterface()->ShowPanel( scoreboard, false );
-		GetClientVoiceMgr()->StopSquelchMode();
-	}
-	else
-	{
-		GetViewPortInterface()->ShowPanel( scoreboard, true );
-	}
+	// The VGUI scoreboard panel no longer exists.
 }
 
 static void hidescores( const CCommand &args );
 static ConCommand hidescores_command( side_registry(), "hidescores", hidescores, "Forcibly hide score panel", FCVAR_CLIENTCMD_CAN_EXECUTE );
 static void hidescores( const CCommand &args )
 {
-	if ( !GetViewPortInterface() )
-		return;
-
-	IViewPortPanel *scoreboard = GetViewPortInterface()->FindPanelByName( PANEL_SCOREBOARD );
-
-	if ( !scoreboard )
-		return;
-
-	if ( scoreboard->IsVisible() )
-	{
-		GetViewPortInterface()->ShowPanel( scoreboard, false );
-		GetClientVoiceMgr()->StopSquelchMode();
-	}
-}
-
-//-----------------------------------------------------------------------------
-// Purpose: called when the VGUI subsystem starts up
-//			Creates the sub panels and initialises them
-//-----------------------------------------------------------------------------
-void CounterStrikeViewport::Start( IGameUIFuncs *pGameUIFuncs, IGameEventManager2 * pGameEventManager )
-{
-	BaseClass::Start( pGameUIFuncs, pGameEventManager );
-	SetChoseTeamAndClass( false );
-}
-
-IViewPortPanel* CounterStrikeViewport::CreatePanelByName( const char *szPanelName )
-{
-	IViewPortPanel* newpanel = nullptr;
-
-	// overwrite MOD specific panel creation
-
-	// create a generic base panel, don't add twice
-	newpanel = BaseClass::CreatePanelByName( szPanelName );
-
-	return newpanel; 
-}
-
-void CounterStrikeViewport::CreateDefaultPanels( void )
-{
-	AddNewPanel( CreatePanelByName( PANEL_TEAM ), "PANEL_TEAM" );
-
-	AddNewPanel( CreatePanelByName( PANEL_BUY ), "PANEL_BUY" );
-
-	BaseClass::CreateDefaultPanels();
-}
-
-int CounterStrikeViewport::GetDeathMessageStartHeight( void )
-{
-	int x = YRES( 2 );
-
-	return x;
-}
-
-void CounterStrikeViewport::FireGameEvent( IGameEvent * event )
-{
-	const char * type = event->GetName();
-
-	if ( V_strcmp( type, "game_newmap" ) == 0 || V_strcmp( type, "cs_win_panel_match" ) == 0 )
-	{
-		SetChoseTeamAndClass( false );
-	}
-
-	BaseClass::FireGameEvent( event );
-}
-
-void CounterStrikeViewport::UpdateAllPanels( void )
-{
-	bool bSomethingIsVisible = false;
-
-	ACTIVE_SPLITSCREEN_PLAYER_GUARD( 0 );
-
-	for ( int i = 0; i < std::ssize( m_UnorderedPanels ); ++i )
-	{
-		IViewPortPanel *p = m_UnorderedPanels[i];
-
-		if ( p->IsVisible() )
-		{
-			bSomethingIsVisible = true;
-			p->Update();
-			if ( m_pActivePanel == nullptr )
-			{
-				// if a visible panel exists, then there should be an activePanel.
-				m_pActivePanel = p;
-			}
-		}
-	}
-
-	// see if we need to show a special ui instead of the hud
-	if ( !bSomethingIsVisible )
-	{
-		CCSPlayer *pCSPlayer = CCSPlayer::GetLocalCSPlayer();
-
-		const char* UIToShow = nullptr;
-
-		if ( !pCSPlayer )
-		{
-			UIToShow = PANEL_SPECGUI;
-		}
-		else if ( pCSPlayer->GetObserverMode() != OBS_MODE_NONE )
-		{
-			if ( pCSPlayer->State_Get() != STATE_PICKINGTEAM && ( pCSPlayer->GetTeamNumber() == TEAM_UNASSIGNED ) && !pCSPlayer->IsHLTV() )
-			{
-				// not a member of a team and not a spectator. show the team select screen.
-				if ( (GetActivePanel() && !V_strcmp( GetActivePanel()->GetName(), PANEL_TEAM )) || !GetActivePanel() )
-				{
-					// don't show the team panel if the team panel is already up
-					UIToShow = PANEL_TEAM;
-				}
-			}
-			else
-			{
-				UIToShow = PANEL_SPECGUI;
-			}
-		}
-
-		if ( UIToShow )
-		{
-			ShowPanel( UIToShow, true );
-		}
-	}
+	// The VGUI scoreboard panel no longer exists.
 }
 
 /*

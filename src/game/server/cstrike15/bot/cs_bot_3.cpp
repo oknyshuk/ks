@@ -2,7 +2,6 @@
 // Copyright (c) 1996-2005 Valve Corporation
 
 module;
-#include <math.h>
 #include "eiface.h"
 #include "networkvar.h"
 #include "edict.h"
@@ -12,35 +11,58 @@ module;
 module ks.server;
 
 import std;
+import std.compat;
 import ks.core.random;
 import ks.math.compressed_vector;
 import ks.math.vector;
 import ks.math.vector2d;
 import ks.platform;
-import ks.simd;
 import ks.tier1.exprevaluator;
 import ks.tier1.interfaces;
 import ks.tier1.reflect_wirevar;
-import :nav_4;
-import :vscript;
-import :fish;
-import :sharedvar;
-import :baseentity;
+import :shared_defs;
+import :game_system;
+import :entity_list;
+import :physics;
+import :animating;
+import :flex;
+import :phys_objects;
+import :props;
+import :brush;
+import :effects;
+import :gamerules;
+import :nav;
+import :vscript_glue;
+import :weapon_info;
+import :combat_character;
+import :breakable;
+import :triggers;
+import :env;
+import :logic;
 import :player;
+import :entity_handle;
+import :entity_io;
+import :tempent;
+import :entity;
+import :sharedvar;
+import :sound;
+import :reflect_fields;
 import :cstrike15.bot.bot;
 import :cstrike15.bot.cs_bot;
-import :cstrike15.cs_playeranimstate;
 import ks.game.shareddefs;
-import :cstrike15.cs_player;
+import :cstrike15.weapons;
+import :cstrike15.gamerules;
+import :cstrike15.nav;
+import :cstrike15.player;
+import :cstrike15.stats;
 import :econ.econ_item_schema_minimal;
-import :entityutil;
+import :functors;
 import ks.game.gamemovement;
 import ks.game.mapentities_shared;
 import ks.core.vprof;
 import ks.math.mathlib;
 import ks.math.ssemath;
 import ks.tier1.strtools;
-import :cstrike15.cs_player_2;
 import :cstrike15.hostage.cs_simple_hostage;
 
 class CBaseDoor;
@@ -195,7 +217,7 @@ CBaseEntity * CCSBot::FindEntitiesOnPath( float distance, CPushAwayEnumerator *e
 }
 
 //--------------------------------------------------------------------------------------------------------------
-void CCSBot::PushawayTouch( CBaseEntity *pOther )
+void CCSBot::PushawayTouch_Impl( CBaseEntity *pOther )
 {
 
 	// if we're not stuck or crouched, we don't care
@@ -2311,12 +2333,12 @@ void CCSBot::FeelerReflexAdjustment( Vector *goalPosition )
 /**
  * Allows the current nav area to make us run/walk without messing with our state
  */
-bool CCSBot::IsRunning( void ) const
+bool CCSBot::IsRunning_Impl( void ) const
 {
 	// if we've forced running, go with it
 	if ( !m_mustRunTimer.IsElapsed() )
 	{
-		return BaseClass::IsRunning();
+		return BaseClass::IsRunning_Impl();
 	}
 
 	if ( m_lastKnownArea && m_lastKnownArea->GetAttributes() & NAV_MESH_RUN )
@@ -2329,7 +2351,7 @@ bool CCSBot::IsRunning( void ) const
 		return false;
 	}
 
-	return BaseClass::IsRunning();
+	return BaseClass::IsRunning_Impl();
 }
 
 //--------------------------------------------------------------------------------------------------------------
@@ -3382,102 +3404,6 @@ using namespace ::ks::reflect;
 
 // Author: Michael S. Booth (mike@turtlerockstudios.com), 2003
 
-//--------------------------------------------------------------------------------------------------------------
-// BotState methods: forward to the concrete state according to the Kind
-//
-void BotState::OnEnter( CCSBot *bot )
-{
-	switch ( m_kind )
-	{
-	case Kind::Idle:	static_cast< IdleState * >( this )->OnEnter( bot );	break;
-	case Kind::Hunt:	static_cast< HuntState * >( this )->OnEnter( bot );	break;
-	case Kind::Attack:	static_cast< AttackState * >( this )->OnEnter( bot );	break;
-	case Kind::InvestigateNoise:	static_cast< InvestigateNoiseState * >( this )->OnEnter( bot );	break;
-	case Kind::Buy:	static_cast< BuyState * >( this )->OnEnter( bot );	break;
-	case Kind::MoveTo:	static_cast< MoveToState * >( this )->OnEnter( bot );	break;
-	case Kind::FetchBomb:	static_cast< FetchBombState * >( this )->OnEnter( bot );	break;
-	case Kind::PlantBomb:	static_cast< PlantBombState * >( this )->OnEnter( bot );	break;
-	case Kind::DefuseBomb:	static_cast< DefuseBombState * >( this )->OnEnter( bot );	break;
-	case Kind::PickupHostage:	static_cast< PickupHostageState * >( this )->OnEnter( bot );	break;
-	case Kind::Hide:	static_cast< HideState * >( this )->OnEnter( bot );	break;
-	case Kind::EscapeFromBomb:	static_cast< EscapeFromBombState * >( this )->OnEnter( bot );	break;
-	case Kind::Follow:	static_cast< FollowState * >( this )->OnEnter( bot );	break;
-	case Kind::UseEntity:	static_cast< UseEntityState * >( this )->OnEnter( bot );	break;
-	case Kind::OpenDoor:	static_cast< OpenDoorState * >( this )->OnEnter( bot );	break;
-	case Kind::EscapeFromFlames:	static_cast< EscapeFromFlamesState * >( this )->OnEnter( bot );	break;
-	}
-}
-
-void BotState::OnUpdate( CCSBot *bot )
-{
-	switch ( m_kind )
-	{
-	case Kind::Idle:	static_cast< IdleState * >( this )->OnUpdate( bot );	break;
-	case Kind::Hunt:	static_cast< HuntState * >( this )->OnUpdate( bot );	break;
-	case Kind::Attack:	static_cast< AttackState * >( this )->OnUpdate( bot );	break;
-	case Kind::InvestigateNoise:	static_cast< InvestigateNoiseState * >( this )->OnUpdate( bot );	break;
-	case Kind::Buy:	static_cast< BuyState * >( this )->OnUpdate( bot );	break;
-	case Kind::MoveTo:	static_cast< MoveToState * >( this )->OnUpdate( bot );	break;
-	case Kind::FetchBomb:	static_cast< FetchBombState * >( this )->OnUpdate( bot );	break;
-	case Kind::PlantBomb:	static_cast< PlantBombState * >( this )->OnUpdate( bot );	break;
-	case Kind::DefuseBomb:	static_cast< DefuseBombState * >( this )->OnUpdate( bot );	break;
-	case Kind::PickupHostage:	static_cast< PickupHostageState * >( this )->OnUpdate( bot );	break;
-	case Kind::Hide:	static_cast< HideState * >( this )->OnUpdate( bot );	break;
-	case Kind::EscapeFromBomb:	static_cast< EscapeFromBombState * >( this )->OnUpdate( bot );	break;
-	case Kind::Follow:	static_cast< FollowState * >( this )->OnUpdate( bot );	break;
-	case Kind::UseEntity:	static_cast< UseEntityState * >( this )->OnUpdate( bot );	break;
-	case Kind::OpenDoor:	static_cast< OpenDoorState * >( this )->OnUpdate( bot );	break;
-	case Kind::EscapeFromFlames:	static_cast< EscapeFromFlamesState * >( this )->OnUpdate( bot );	break;
-	}
-}
-
-void BotState::OnExit( CCSBot *bot )
-{
-	switch ( m_kind )
-	{
-	case Kind::Idle:	break;	// no exit action
-	case Kind::Hunt:	static_cast< HuntState * >( this )->OnExit( bot );	break;
-	case Kind::Attack:	static_cast< AttackState * >( this )->OnExit( bot );	break;
-	case Kind::InvestigateNoise:	static_cast< InvestigateNoiseState * >( this )->OnExit( bot );	break;
-	case Kind::Buy:	static_cast< BuyState * >( this )->OnExit( bot );	break;
-	case Kind::MoveTo:	static_cast< MoveToState * >( this )->OnExit( bot );	break;
-	case Kind::FetchBomb:	break;	// no exit action
-	case Kind::PlantBomb:	static_cast< PlantBombState * >( this )->OnExit( bot );	break;
-	case Kind::DefuseBomb:	static_cast< DefuseBombState * >( this )->OnExit( bot );	break;
-	case Kind::PickupHostage:	static_cast< PickupHostageState * >( this )->OnExit( bot );	break;
-	case Kind::Hide:	static_cast< HideState * >( this )->OnExit( bot );	break;
-	case Kind::EscapeFromBomb:	static_cast< EscapeFromBombState * >( this )->OnExit( bot );	break;
-	case Kind::Follow:	static_cast< FollowState * >( this )->OnExit( bot );	break;
-	case Kind::UseEntity:	static_cast< UseEntityState * >( this )->OnExit( bot );	break;
-	case Kind::OpenDoor:	static_cast< OpenDoorState * >( this )->OnExit( bot );	break;
-	case Kind::EscapeFromFlames:	static_cast< EscapeFromFlamesState * >( this )->OnExit( bot );	break;
-	}
-}
-
-const char *BotState::GetName( void ) const
-{
-	switch ( m_kind )
-	{
-	case Kind::Idle:	return static_cast< const IdleState * >( this )->GetName();
-	case Kind::Hunt:	return static_cast< const HuntState * >( this )->GetName();
-	case Kind::Attack:	return static_cast< const AttackState * >( this )->GetName();
-	case Kind::InvestigateNoise:	return static_cast< const InvestigateNoiseState * >( this )->GetName();
-	case Kind::Buy:	return static_cast< const BuyState * >( this )->GetName();
-	case Kind::MoveTo:	return static_cast< const MoveToState * >( this )->GetName();
-	case Kind::FetchBomb:	return static_cast< const FetchBombState * >( this )->GetName();
-	case Kind::PlantBomb:	return static_cast< const PlantBombState * >( this )->GetName();
-	case Kind::DefuseBomb:	return static_cast< const DefuseBombState * >( this )->GetName();
-	case Kind::PickupHostage:	return static_cast< const PickupHostageState * >( this )->GetName();
-	case Kind::Hide:	return static_cast< const HideState * >( this )->GetName();
-	case Kind::EscapeFromBomb:	return static_cast< const EscapeFromBombState * >( this )->GetName();
-	case Kind::Follow:	return static_cast< const FollowState * >( this )->GetName();
-	case Kind::UseEntity:	return static_cast< const UseEntityState * >( this )->GetName();
-	case Kind::OpenDoor:	return static_cast< const OpenDoorState * >( this )->GetName();
-	case Kind::EscapeFromFlames:	return static_cast< const EscapeFromFlamesState * >( this )->GetName();
-	}
-
-	return "";
-}
 
 //--------------------------------------------------------------------------------------------------------------
 /**

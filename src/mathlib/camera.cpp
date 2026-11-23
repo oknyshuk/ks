@@ -13,7 +13,6 @@ import ks.math.vector2d;
 import ks.math.vmatrix;
 import ks.math.vplane;
 import ks.platform;
-import ks.simd;
 #include "mathlib/camera.h"
 import std;
 

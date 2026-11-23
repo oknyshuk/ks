@@ -7,16 +7,13 @@ import ks.core.platform;
 import ks.core.threadtools;
 import ks.core.types;
 import ks.platform;
-import ks.simd;
 import ks.tier1.convar;
 import ks.tier1.iappsystem;
-import ks.tier1.createinterface;
 import ks.tier1.interfaces;
 import ks.tier1.string_ops;
 import ks.tier1.strtools;
 #include "datacache/iresourceaccesscontrol.h"
 #include "tier2/tier2.h"
-#include "appframework/apptiers.h"
 
 //-----------------------------------------------------------------------------
 // NOTE: Necessary until we have all our resources wrangled.
@@ -25,60 +22,19 @@ static ConVar res_restrict_access( "res_restrict_access", "0" );
 
 
 //-----------------------------------------------------------------------------
-// Implementation class
+// Lifetime
 //-----------------------------------------------------------------------------
-class CResourceAccessControl : public IResourceAccessControl
-{
-	// App system protocol (a tier 1 system)
-public:
-	bool Connect( CreateInterfaceFn factory ) { return AppSystemTier1Connect( factory ); }
-	void Disconnect() { AppSystemTier1Disconnect(); }
-	void *QueryInterface( const char *pInterfaceName ) { return nullptr; }
-	InitReturnVal_t Init() { return AppSystemTier1Init(); }
-	void Shutdown();
-
-	// Inherited from IResourceAccessControl
-public:
-	ResourceList_t CreateResourceList( const char *pDebugName );
-	void DestroyAllResourceLists( );
-	void AddResource( ResourceList_t hResourceList, ResourceTypeOld_t nType, const char *pResourceName );
-	void LimitAccess( ResourceList_t hResourceList );
-	bool IsAccessAllowed( ResourceTypeOld_t nType, const char *pResource );
-
-	// Other public methods
-public:
-	CResourceAccessControl();
-
-private:
-	enum
-	{
-		MAX_THREADS = 16
-	};
-
-	struct ResourceInfo_t
-	{
-		std::string m_DebugName;
-		std::vector< std::string > m_Resources[RESOURCE_TYPE_OLD_COUNT]; 
-	};
-
-	bool ContainsResource( ResourceList_t hResourceList, ResourceTypeOld_t nType, const char *pResourceName );
-	int FindOrAddCurrentThreadID();
-	void FixupResourceName( const char *pResourceName, char *pBuf, int nBufLen );
-
-	std::vector< ResourceInfo_t > m_ResourceLists;
-	int m_pLimitAccess[MAX_THREADS];
-	unsigned long m_pThread[MAX_THREADS];
-	int m_nThreadCount;
-	std::recursive_mutex m_Mutex;
-};
+bool IResourceAccessControl::Connect() { return true; }
+void IResourceAccessControl::Disconnect() {}
+InitReturnVal_t IResourceAccessControl::Init() { ConVar_Register(); return INIT_OK; }
 
 
 //-----------------------------------------------------------------------------
 // Singleton
 //-----------------------------------------------------------------------------
-CResourceAccessControl g_ResourceAccessControl;
+IResourceAccessControl g_ResourceAccessControl;
 
-static InterfaceReg s_Reg_CResourceAccessControl_IResourceAccessControl( []() -> void * { return static_cast<IResourceAccessControl *>( &g_ResourceAccessControl ); }, RESOURCE_ACCESS_CONTROL_INTERFACE_VERSION );;
+IResourceAccessControl *g_pResourceAccessControl = &g_ResourceAccessControl;
 
 
 //-----------------------------------------------------------------------------
@@ -97,7 +53,7 @@ static const char *s_pResourceTypeName[] =
 //-----------------------------------------------------------------------------
 // Constructor, destructor
 //-----------------------------------------------------------------------------
-CResourceAccessControl::CResourceAccessControl()
+IResourceAccessControl::IResourceAccessControl()
 {
 	m_nThreadCount = 0;
 	std::memset( m_pLimitAccess, 0xFF, sizeof(m_pLimitAccess) );
@@ -108,18 +64,18 @@ CResourceAccessControl::CResourceAccessControl()
 //-----------------------------------------------------------------------------
 // Shutdown
 //-----------------------------------------------------------------------------
-void CResourceAccessControl::Shutdown()
+void IResourceAccessControl::Shutdown()
 {
 	DestroyAllResourceLists();
 	std::memset( m_pLimitAccess, 0xFF, sizeof(m_pLimitAccess) );
-	AppSystemTier1Shutdown();
+	ConVar_Unregister();
 }
 
 
 //-----------------------------------------------------------------------------
 // Creates a resource list
 //-----------------------------------------------------------------------------
-int CResourceAccessControl::FindOrAddCurrentThreadID()
+int IResourceAccessControl::FindOrAddCurrentThreadID()
 {
 	unsigned long nThreadId = ThreadGetCurrentId();
 	for ( int i = 0; i < m_nThreadCount; ++i )
@@ -145,7 +101,7 @@ int CResourceAccessControl::FindOrAddCurrentThreadID()
 //-----------------------------------------------------------------------------
 // Fixes up the asset name
 //-----------------------------------------------------------------------------
-void CResourceAccessControl::FixupResourceName( const char *pResourceName, char *pBuf, int nBufLen )
+void IResourceAccessControl::FixupResourceName( const char *pResourceName, char *pBuf, int nBufLen )
 {
 	V_StripExtension( pResourceName, pBuf, nBufLen );
 	V_FixSlashes( pBuf, '/' );
@@ -156,20 +112,20 @@ void CResourceAccessControl::FixupResourceName( const char *pResourceName, char 
 //-----------------------------------------------------------------------------
 // Creates a resource list
 //-----------------------------------------------------------------------------
-ResourceList_t CResourceAccessControl::CreateResourceList( const char *pDebugName )
+ResourceList_t IResourceAccessControl::CreateResourceList( const char *pDebugName )
 {
 	int nIndex = std::ssize( m_ResourceLists ); m_ResourceLists.emplace_back();
 	m_ResourceLists[nIndex].m_DebugName.assign( ks::nz( pDebugName ) );
 	return (ResourceList_t)(intp)nIndex;
 }
 
-void CResourceAccessControl::DestroyAllResourceLists( )
+void IResourceAccessControl::DestroyAllResourceLists( )
 {
 	m_ResourceLists.clear(); m_ResourceLists.shrink_to_fit();
 	std::memset( m_pLimitAccess, 0xFF, sizeof(m_pLimitAccess) );
 }
 
-bool CResourceAccessControl::ContainsResource( ResourceList_t hResourceList, ResourceTypeOld_t nType, const char *pResourceName )
+bool IResourceAccessControl::ContainsResource( ResourceList_t hResourceList, ResourceTypeOld_t nType, const char *pResourceName )
 {
 	char pBuf[MAX_PATH];
 	FixupResourceName( pResourceName, pBuf, sizeof(pBuf) );
@@ -185,7 +141,7 @@ bool CResourceAccessControl::ContainsResource( ResourceList_t hResourceList, Res
 	return false;
 }
 
-void CResourceAccessControl::AddResource( ResourceList_t hResourceList, ResourceTypeOld_t nType, const char *pResourceName )
+void IResourceAccessControl::AddResource( ResourceList_t hResourceList, ResourceTypeOld_t nType, const char *pResourceName )
 {
 	if ( ContainsResource( hResourceList, nType, pResourceName ) )
 		return;
@@ -198,7 +154,7 @@ void CResourceAccessControl::AddResource( ResourceList_t hResourceList, Resource
 	m_ResourceLists[nIndex].m_Resources[nType][nSubIndex].assign( ks::nz( pBuf ) );
 }
 
-void CResourceAccessControl::LimitAccess( ResourceList_t hResourceList )
+void IResourceAccessControl::LimitAccess( ResourceList_t hResourceList )
 {
 	if ( !res_restrict_access.GetInt() )
 		return;
@@ -213,7 +169,7 @@ void CResourceAccessControl::LimitAccess( ResourceList_t hResourceList )
 	m_pLimitAccess[nIndex] = size_cast< int >( (intp)hResourceList );
 }
 
-bool CResourceAccessControl::IsAccessAllowed( ResourceTypeOld_t nType, const char *pResourceName )
+bool IResourceAccessControl::IsAccessAllowed( ResourceTypeOld_t nType, const char *pResourceName )
 {
 	int nIndex = FindOrAddCurrentThreadID();
 	if ( m_pLimitAccess[nIndex] < 0 )
@@ -229,8 +185,3 @@ bool CResourceAccessControl::IsAccessAllowed( ResourceTypeOld_t nType, const cha
 
 	return false;
 }
-
-//-----------------------------------------------------------------------------
-// The IResourceAccessControl members forward to CResourceAccessControl
-//-----------------------------------------------------------------------------
-#include "facade/iresourceaccesscontrol.inl"

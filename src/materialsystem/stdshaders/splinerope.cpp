@@ -3,7 +3,6 @@
 
 import ks.core.basetypes;
 import ks.platform;
-import ks.simd;
 import ks.tier1.convar;
 import ks.tier1.iconvar;
 #include "BaseVSShader.h"
@@ -12,6 +11,7 @@ import std;
 #include "splinerope_ps20.inc"
 #include "splinerope_ps20b.inc"
 #include "splinerope_vs20.inc"
+#include "shader_classes.h"
 
 static ConVar rope_min_pixel_diameter( "rope_min_pixel_diameter", "2.0", FCVAR_MATERIAL_SYSTEM_THREAD | FCVAR_CHEAT );
 
@@ -189,8 +189,7 @@ BEGIN_VS_SHADER( SplineRope, "Help for SplineRope" )
 		Draw( );
 	}
 
-	void ExecuteFastPath( int *dynVSIdx, int *dynPSIdx,  IMaterialVar** params, IShaderDynamicAPI * pShaderAPI, 
-		VertexCompressionType_t vertexCompression, CBasePerMaterialContextData **pContextDataPtr,BOOL bCSMEnabled )
+	void CShader::ExecuteFastPath_Impl( int *dynVSIdx, int *dynPSIdx, IMaterialVar** params, IShaderDynamicAPI * pShaderAPI, VertexCompressionType_t vertexCompression, CBasePerMaterialContextData **pContextDataPtr, BOOL bCSMEnabled )
 	{
 		// This is only to be used for shadow map gen!!!
 

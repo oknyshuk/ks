@@ -12,27 +12,27 @@ import std;
 bool RocketLoadVTF_RGBA(const char *gamePath, std::vector<unsigned char> &outRGBA,
                         int &outWidth, int &outHeight);
 
-class RocketFileSystem : public Rml::FileInterface {
+class RocketFileSystem {
 public:
   static RocketFileSystem m_Instance;
 
   RocketFileSystem();
 
   // Opens a file
-  Rml::FileHandle Open(const Rml::String &path) override;
+  Rml::FileHandle Open(const Rml::String &path);
 
   // Closes a previously opened file
-  void Close(Rml::FileHandle file) override;
+  void Close(Rml::FileHandle file);
 
   // Reads data from a previously opened file
-  size_t Read(void *buffer, size_t size, Rml::FileHandle file) override;
+  size_t Read(void *buffer, size_t size, Rml::FileHandle file);
 
   // Seeks to a point in a previously opened file
-  bool Seek(Rml::FileHandle file, long offset, int origin) override;
+  bool Seek(Rml::FileHandle file, long offset, int origin);
 
   // Returns the current position of the file pointer
-  size_t Tell(Rml::FileHandle file) override;
+  size_t Tell(Rml::FileHandle file);
 
   // Returns the length of the file
-  size_t Length(Rml::FileHandle file) override;
+  size_t Length(Rml::FileHandle file);
 };

@@ -5,7 +5,6 @@ import std;
 import ks.core.dbg;
 import ks.core.platform;
 import ks.platform;
-import ks.simd;
 
 struct PhonemeMap_t
 {

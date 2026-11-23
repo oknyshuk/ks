@@ -16,19 +16,19 @@ ConVar mm_events_listeners_validation( "mm_events_listeners_validation", "0", FC
 // Implementation
 //
 
-CMatchFramework::CMatchFramework() :
+IMatchFramework::IMatchFramework() :
 	m_pMatchSession( nullptr ),
 	m_bJoinTeamSession( false ),
 	m_pTeamSessionSettings( nullptr )
 {
 }
 
-CMatchFramework::~CMatchFramework()
+IMatchFramework::~IMatchFramework()
 {
 	;
 }
 
-InitReturnVal_t CMatchFramework::Init()
+InitReturnVal_t IMatchFramework::Init()
 {
 	InitReturnVal_t ret = INIT_OK;
 
@@ -39,7 +39,7 @@ InitReturnVal_t CMatchFramework::Init()
 	return INIT_OK;
 }
 
-void CMatchFramework::Shutdown()
+void IMatchFramework::Shutdown()
 {
 	// Shutdown event system
 	g_pMatchEventsSubscription->Shutdown();
@@ -48,7 +48,7 @@ void CMatchFramework::Shutdown()
 	MM_Title_Shutdown();
 }
 
-void CMatchFramework::RunFrame()
+void IMatchFramework::RunFrame()
 {
 	// Run frame listeners validation if requested
 	if ( mm_events_listeners_validation.GetBool() )
@@ -76,48 +76,48 @@ void CMatchFramework::RunFrame()
 	}
 }
 
-IMatchExtensions * CMatchFramework::GetMatchExtensions()
+IMatchExtensions * IMatchFramework::GetMatchExtensions()
 {
 	return g_pMatchExtensions;
 }
 
-IMatchEventsSubscription * CMatchFramework::GetEventsSubscription()
+IMatchEventsSubscription * IMatchFramework::GetEventsSubscription()
 {
 	return g_pMatchEventsSubscription;
 }
 
-IMatchTitle * CMatchFramework::GetMatchTitle()
+IMatchTitle * IMatchFramework::GetMatchTitle()
 {
 	return g_pIMatchTitle;
 }
 
-IMatchTitleGameSettingsMgr * CMatchFramework::GetMatchTitleGameSettingsMgr()
+IMatchTitleGameSettingsMgr * IMatchFramework::GetMatchTitleGameSettingsMgr()
 {
 	return g_pIMatchTitleGameSettingsMgr;
 }
 
-IMatchNetworkMsgController * CMatchFramework::GetMatchNetworkMsgController()
+IMatchNetworkMsgController * IMatchFramework::GetMatchNetworkMsgController()
 {
 	return g_pMatchNetMsgControllerBase;
 }
 
-IMatchSystem * CMatchFramework::GetMatchSystem()
+IMatchSystem * IMatchFramework::GetMatchSystem()
 {
 	return g_pMatchSystem;
 }
 
-void CMatchFramework::ApplySettings( KeyValues* keyValues )
+void IMatchFramework::ApplySettings( KeyValues* keyValues )
 {
 	g_pMatchExtensions->GetIServerGameDLL()->ApplyGameSettings( keyValues );
 }
 
 
-IMatchSession *CMatchFramework::GetMatchSession()
+IMatchSession *IMatchFramework::GetMatchSession()
 {
 	return m_pMatchSession;
 }
 
-void CMatchFramework::CreateSession( KeyValues *pSettings )
+void IMatchFramework::CreateSession( KeyValues *pSettings )
 {
 	DevMsg( "CreateSession: \n");
 	KeyValuesDumpAsDevMsg( pSettings );
@@ -125,7 +125,7 @@ void CMatchFramework::CreateSession( KeyValues *pSettings )
 	if ( !pSettings )
 		return;
 
-	IMatchSessionInternal *pMatchSessionNew = nullptr;
+	IMatchSession *pMatchSessionNew = nullptr;
 
 	//
 	// Analyze the type of session requested to create
@@ -139,8 +139,7 @@ void CMatchFramework::CreateSession( KeyValues *pSettings )
 	//
 	if ( !V_stricmp( "offline", szNetwork ) )
 	{
-		CMatchSessionOfflineCustom *pSession = new CMatchSessionOfflineCustom( pSettings );
-		pMatchSessionNew = pSession;
+		pMatchSessionNew = new IMatchSession( pSettings );
 	}
 	else
 	{
@@ -154,7 +153,7 @@ void CMatchFramework::CreateSession( KeyValues *pSettings )
 	}
 }
 
-void CMatchFramework::MatchSession( KeyValues *pSettings )
+void IMatchFramework::MatchSession( KeyValues *pSettings )
 {
 	if ( !pSettings )
 		return;
@@ -162,44 +161,18 @@ void CMatchFramework::MatchSession( KeyValues *pSettings )
 	DevMsg( "MatchSession: \n");
 	KeyValuesDumpAsDevMsg( pSettings );
 
-	IMatchSessionInternal *pMatchSessionNew = nullptr;
-
-	//
-	// Analyze what kind of client-side matchmaking
-	// needs to happen.
-	//
-
-	char const *szAction = pSettings->GetString( "options/action", "" );
-
-	//
-	// Process match session request
-	//
-	if ( !V_stricmp( "joinsession", szAction ) )
-	{
+	// Client-side matchmaking only exists for online sessions; "joininvitesession" was always a no-op.
+	if ( V_stricmp( "joininvitesession", pSettings->GetString( "options/action", "" ) ) )
 		Warning( "MatchSession: online sessions are not supported, use direct connect or LAN\n" );
-	}
-	else if ( !V_stricmp( "joininvitesession", szAction ) )
-	{
-	}
-	else // "quickmatch" or "custommatch"
-	{
-		Warning( "MatchSession: online sessions are not supported, use direct connect or LAN\n" );
-	}
-
-	if ( pMatchSessionNew )
-	{
-		CloseSession();
-		m_pMatchSession = pMatchSessionNew;
-	}
 }
 
 
-void CMatchFramework::CloseSession()
+void IMatchFramework::CloseSession()
 {
 	// Destroy the session
 	if ( m_pMatchSession )
 	{
-		IMatchSessionInternal *pMatchSession = m_pMatchSession;
+		IMatchSession *pMatchSession = m_pMatchSession;
 		m_pMatchSession = nullptr;
 		pMatchSession->Destroy();
 
@@ -207,7 +180,7 @@ void CMatchFramework::CloseSession()
 	}
 }
 
-bool CMatchFramework::IsOnlineGame( void )
+bool IMatchFramework::IsOnlineGame( void )
 {
 	IMatchSession *pMatchSession = GetMatchSession();
 
@@ -226,7 +199,7 @@ bool CMatchFramework::IsOnlineGame( void )
 	return false;
 }
 
-void CMatchFramework::UpdateTeamProperties( KeyValues *pTeamProperties )
+void IMatchFramework::UpdateTeamProperties( KeyValues *pTeamProperties )
 {
 	if ( IMatchSession *pMatchSession = GetMatchSession() )
 	{
@@ -234,7 +207,7 @@ void CMatchFramework::UpdateTeamProperties( KeyValues *pTeamProperties )
 	}
 }
 
-void CMatchFramework::OnEvent( KeyValues *pEvent )
+void IMatchFramework::OnEvent( KeyValues *pEvent )
 {
 	char const *szEvent = pEvent->GetName();
 
@@ -323,13 +296,12 @@ void CMatchFramework::OnEvent( KeyValues *pEvent )
 		m_pMatchSession->OnEvent( pEvent );
 }
 
-void CMatchFramework::SetCurrentMatchSession( IMatchSessionInternal *pNewMatchSession )
+void IMatchFramework::SetCurrentMatchSession( IMatchSession *pNewMatchSession )
 {
 	m_pMatchSession = pNewMatchSession;
 }
 
 //-----------------------------------------------------------------------------
-#include "facade/imatchframework.inl"
 import ks.core.dbg;
 import ks.core.platform;
 import ks.core.threadtools;

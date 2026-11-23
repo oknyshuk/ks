@@ -6,7 +6,6 @@ export module ks.tier1.keyvaluesjson;
 
 import std;
 import ks.platform;
-import ks.simd;
 export import ks.tier1.keyvalues;
 
 export extern "C++" {

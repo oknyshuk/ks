@@ -2,9 +2,8 @@
 // Copyright (c) 1996-2007 Valve Corporation
 
 module;
-#include <math.h>
+#include "game_entry.h"
 #include <stddef.h>
-#include <string.h>
 #include "bsptreedata.h"
 #include "collisionutils.h"
 #include "con_nprint.h"
@@ -17,8 +16,11 @@ module;
 #include "model_types.h"
 #include "cdll_client_int.h"
 module ks.client;
+import :detailobjectsystem;
+import :gamesystem_kinds;
 
 import std;
+import std.compat;
 import ks.core.basetypes;
 import ks.core.dbg;
 import ks.core.platform;
@@ -36,7 +38,6 @@ import ks.math.vector;
 import ks.math.vmatrix;
 import ks.math.volumeculler;
 import ks.platform;
-import ks.simd;
 import ks.tier1.bidirectional_set;
 import ks.tier1.convar;
 import ks.tier1.fixed_pool;
@@ -49,22 +50,40 @@ import ks.tier1.slot_pool;
 import ks.tier1.small_vector;
 import ks.tier1.strtools;
 import ks.tier1.vector_ops;
-import :props;
-import :baseanimatedtextureproxy;
-import :iinput;
-import :baseentity;
-import :sharedvar;
-import :util;
-import :particlemgr;
+import :animating;
+import :brush;
+import :clientmode;
+import :combat_character;
+import :core_types;
+import :cstrike15.gamerules;
+import :cstrike15.hud;
+import :cstrike15.player;
+import :cstrike15.stats;
+import :cstrike15.weapons;
+import :effects;
+import :entity;
+import :entity_core;
+import :entity_handle;
+import :entity_list;
+import :env_lighting;
+import :flex;
+import :game_system;
+import :gamerules;
+import :hud_core;
+import :particles;
+import :player;
+import :reflect_fields;
+import :render;
+import :shared_defs;
+import :vscript_glue;
+import :weapon_info;
 import :precache;
 import ks.game.shareddefs;
 import :achievements_and_stats_interface;
 import ks.game.gamemovement;
 import ks.game.mapentities_shared;
-import :noopanimcontroller;
 import ks.tier1.refcount;
 
-class CClientAlphaProperty;
 class CClientRenderablesList;
 class CNewParticleEffect;
 class CParticleEffectBinding;
@@ -112,399 +131,14 @@ static void FrameUnlock()
 //-----------------------------------------------------------------------------
 // The client leaf system
 //-----------------------------------------------------------------------------
-class CClientLeafSystem : public IClientLeafSystem, public ISpatialLeafEnumerator, public IClientAlphaPropertyMgr
-{
-public:
-	virtual char const *Name() { return "CClientLeafSystem"; }
-
-	// constructor, destructor
-	CClientLeafSystem();
-	virtual ~CClientLeafSystem();
-
-	// Methods of IClientSystem
-	bool Init() { return true; }
-	void PostInit() {}
-	void Shutdown() {}
-
-	virtual bool IsPerFrame() { return true; }
-
-	void PreRender();
-	void PostRender() { }
-	void Update( float frametime ) { m_nDebugIndex = 0; }
-
-	// Diagnostic function to identify translucent objects
-	void HighlightAllTranslucentRenderables();
-
-	void LevelInitPreEntity();
-	void LevelInitPostEntity() {}
-	void LevelShutdownPreEntity();
-	void LevelShutdownPostEntity();
-
-	virtual void OnSave() {}
-	virtual void OnRestore() {}
-	virtual void SafeRemoveIfDesired() {}
-
-// Methods of IClientAlphaPropertyMgr
-public:
-	virtual IClientAlphaProperty *CreateClientAlphaProperty( IClientUnknown *pUnknown );
-	virtual void DestroyClientAlphaProperty( IClientAlphaProperty *pAlphaProperty );
-
-// Methods of IClientLeafSystem
-public:
-	
-	virtual void AddRenderable( IClientRenderable* pRenderable, bool bRenderWithViewModels, RenderableTranslucencyType_t nType, RenderableModelType_t nModelType, uint32 nSplitscreenEnabledFlags );
-	virtual bool IsRenderableInPVS( IClientRenderable *pRenderable );
-	virtual void CreateRenderableHandle( IClientRenderable* pRenderable, bool bRenderWithViewModels, RenderableTranslucencyType_t nType, RenderableModelType_t nModelType, uint32 nSplitscreenEnabled );
-	virtual void RemoveRenderable( ClientRenderHandle_t handle );
-
-	virtual void SetSubSystemDataInLeaf( int leaf, int nSubSystemIdx, CClientLeafSubSystemData *pData );
-	virtual CClientLeafSubSystemData *GetSubSystemDataInLeaf( int leaf, int nSubSystemIdx );
-
-	// FIXME: There's an incestuous relationship between DetailObjectSystem
-	// and the ClientLeafSystem. Maybe they should be the same system?
-	virtual void GetDetailObjectsInLeaf( int leaf, int& firstDetailObject, int& detailObjectCount );
- 	virtual void SetDetailObjectsInLeaf( int leaf, int firstDetailObject, int detailObjectCount );
-	virtual void DrawDetailObjectsInLeaf( int leaf, int frameNumber, int& nFirstDetailObject, int& nDetailObjectCount );
-	virtual bool ShouldDrawDetailObjectsInLeaf( int leaf, int frameNumber );
-	virtual void RenderableChanged( ClientRenderHandle_t handle );
-	virtual void CollateViewModelRenderables( CViewModelRenderablesList *pList );
-	virtual void BuildRenderablesList( const SetupRenderInfo_t &info );
-	virtual void DrawStaticProps( bool enable );
-	virtual void DrawSmallEntities( bool enable );
-	virtual void EnableForceOpaquePass( ClientRenderHandle_t handle, bool bEnable );
-	virtual bool IsEnableForceOpaquePass( ClientRenderHandle_t handle ) const;
-	virtual void EnableAlternateSorting( ClientRenderHandle_t handle, bool bEnable );
-	virtual void RenderWithViewModels( ClientRenderHandle_t handle, bool bEnable );
-	virtual bool IsRenderingWithViewModels( ClientRenderHandle_t handle ) const;
-	virtual void SetTranslucencyType( ClientRenderHandle_t handle, RenderableTranslucencyType_t nType );
-	virtual RenderableTranslucencyType_t GetTranslucencyType( ClientRenderHandle_t handle ) const;
-	virtual void SetModelType( ClientRenderHandle_t handle, RenderableModelType_t nType );
-	virtual void EnableSplitscreenRendering( ClientRenderHandle_t handle, uint32 nFlags );
-	virtual void EnableRendering( ClientRenderHandle_t handle, bool bEnable );
-	virtual void EnableBloatedBounds( ClientRenderHandle_t handle, bool bEnable );
-	virtual void DisableCachedRenderBounds( ClientRenderHandle_t handle, bool bDisable );
-	virtual void RenderInFastReflections( ClientRenderHandle_t handle, bool bRenderInFastReflections );
-	virtual bool IsRenderingInFastReflections( ClientRenderHandle_t handle ) const;
-	virtual void DisableShadowDepthRendering( ClientRenderHandle_t handle, bool bDisable );
-	virtual void DisableCSMRendering( ClientRenderHandle_t handle, bool bDisable );
-	virtual void DisableShadowDepthCaching( ClientRenderHandle_t handle, bool bDisable );
-
-	// Adds a renderable to a set of leaves
-	virtual void AddRenderableToLeaves( ClientRenderHandle_t handle, int nLeafCount, unsigned short *pLeaves );
-	void AddRenderableToLeaves( ClientRenderHandle_t handle, int nLeafCount, unsigned short *pLeaves, bool bReceiveShadows );
-
-	// The following methods are related to shadows...
-	virtual ClientLeafShadowHandle_t AddShadow( ClientShadowHandle_t userId, unsigned short flags );
-	virtual void RemoveShadow( ClientLeafShadowHandle_t h );
-
-	virtual void ProjectShadow( ClientLeafShadowHandle_t handle, int nLeafCount, const int *pLeafList );
-	virtual void ProjectFlashlight( ClientLeafShadowHandle_t handle, int nLeafCount, const int *pLeafList );
-
-	// Find all shadow casters in a set of leaves
-	virtual void EnumerateShadowsInLeaves( int leafCount, WorldListLeafData_t* pLeaves, IClientLeafShadowEnum* pEnum );
-	virtual void RecomputeRenderableLeaves();
-	virtual void DisableLeafReinsertion( bool bDisable );
-
-	//Assuming the renderable would be in a properly built render list, generate a render list entry
-	virtual RenderGroup_t GenerateRenderListEntry( IClientRenderable *pRenderable, CClientRenderablesList::CEntry &entryOut );
-
-	// Get renderable that render bound intersect with the query box
-	virtual int GetEntitiesInBox( CBaseEntity **pEntityList, int listMax, const Vector& vWorldSpaceMins, const Vector& vWorldSpaceMaxs );
-
-	virtual void ComputeAllBounds( void );
-
-	// methods of ISpatialLeafEnumerator
-public:
-
-	bool EnumerateLeaf( int leaf, intp context );
-
-	// Adds a shadow to a leaf
-	void AddShadowToLeaf( int leaf, ClientLeafShadowHandle_t handle, bool bFlashlight );
-
-	// Fill in a list of the leaves this renderable is in.
-	// Returns -1 if the handle is invalid.
-	int GetRenderableLeaves( ClientRenderHandle_t handle, int leaves[128] );
-
-	// Get leaves this renderable is in
-	virtual bool GetRenderableLeaf ( ClientRenderHandle_t handle, int* pOutLeaf, const int* pInIterator = 0, int* pOutIterator = 0 );
-
-	// Singleton instance...
-	static CClientLeafSystem s_ClientLeafSystem;
-
-private:
-	enum
-	{
-		RENDER_FLAGS_DISABLE_RENDERING		= 0x01,
-		RENDER_FLAGS_HASCHANGED				= 0x02,
-		RENDER_FLAGS_ALTERNATE_SORTING		= 0x04,
-		RENDER_FLAGS_RENDER_WITH_VIEWMODELS	= 0x08,
-		RENDER_FLAGS_BLOAT_BOUNDS			= 0x10,
-		RENDER_FLAGS_BOUNDS_VALID			= 0x20,
-		RENDER_FLAGS_BOUNDS_ALWAYS_RECOMPUTE = 0x40,
-		RENDER_FLAGS_IS_SPRITE				= 0x80,
-		RENDER_FLAGS_FORCE_OPAQUE_PASS		= 0x100,
-	};
-
-	// All the information associated with a particular handle
-	struct RenderableInfo_t
-	{
-		IClientRenderable*	m_pRenderable;
-		CClientAlphaProperty *m_pAlphaProperty;
-		int					m_EnumCount;				// Have I been added to a particular shadow yet?
-		int					m_nRenderFrame;
-		unsigned short		m_FirstShadow;				// The first shadow caster that cast on it
-		unsigned short		m_LeafList;					// What leafs is it in?
-		short				m_Area;						// -1 if the renderable spans multiple areas.
-		uint16				m_Flags;					// rendering flags
-		uint16				m_bRenderInFastReflection : 1;	// Should we render in the "fast" reflection?
-		uint16				m_bDisableShadowDepthRendering : 1;	// Should we not render into the shadow depth map?
-		uint16				m_bDisableCSMRendering : 1;			// Should we not render into the CSM?
-		uint16				m_bDisableShadowDepthCaching : 1;	// Should we not be cached in the shadow depth map?
-		uint16				m_nSplitscreenEnabled : 2;	// splitscreen rendering flags
-		uint16				m_nTranslucencyType : 2;	// RenderableTranslucencyType_t
-		uint16				m_nModelType : 8;			// RenderableModelType_t
-		Vector				m_vecBloatedAbsMins;		// Use this for tree insertion
-		Vector				m_vecBloatedAbsMaxs;
-		Vector				m_vecAbsMins;			// NOTE: These members are not threadsafe!!
-		Vector				m_vecAbsMaxs;			// They can be updated from any viewpoint (based on RENDER_FLAGS_BOUNDS_VALID)
-	};
-
-	// The leaf contains an index into a list of renderables
-	struct ClientLeaf_t
-	{
-		unsigned short	m_FirstElement;
-		unsigned short	m_FirstShadow;
-
-		unsigned short	m_FirstDetailProp;
-		unsigned short	m_DetailPropCount;
-		int				m_DetailPropRenderFrame;
-		CClientLeafSubSystemData *m_pSubSystemData[N_CLSUBSYSTEMS];
-	};
-
-	// Shadow information
-	struct ShadowInfo_t
-	{
-		unsigned short	m_FirstLeaf;
-		unsigned short	m_FirstRenderable;
-		int				m_EnumCount;
-		ClientShadowHandle_t	m_Shadow;
-		unsigned short	m_Flags;
-	};
-
-	struct EnumResult_t
-	{
-		int leaf;
-		EnumResult_t *pNext;
-	};
-
-	struct EnumResultList_t
-	{
-		EnumResult_t *pHead;
-		ClientRenderHandle_t handle;
-	};
-
-	struct BuildRenderListInfo_t
-	{
-		Vector	m_vecMins;
-		Vector	m_vecMaxs;
-		short	m_nArea;
-		uint8	m_nAlpha;
-		bool	m_bPerformOcclusionTest : 1;
-		bool	m_bIgnoreZBuffer : 1;
-	};
-
-	struct AlphaInfo_t
-	{
-		CClientAlphaProperty *m_pAlphaProperty;
-		Vector m_vecCenter;
-		float m_flRadius;
-		float m_flFadeFactor;
-	};
-
-private:
-	// Adds a renderable to the list of renderables
-	void AddRenderableToLeaf( int leaf, ClientRenderHandle_t handle, bool bReceiveShadows );
-
-	void SortEntities( const Vector &vecRenderOrigin, const Vector &vecRenderForward, CClientRenderablesList::CEntry *pEntities, BuildRenderListInfo_t **pTranslucentRLInfo, int nEntities );
-
-	// Returns -1 if the renderable spans more than one area. If it's totally in one area, then this returns the leaf.
-	short GetRenderableArea( ClientRenderHandle_t handle );
-
-	// remove renderables from leaves
-	void RemoveFromTree( ClientRenderHandle_t handle );
-	void InsertIntoTree( ClientRenderHandle_t &handle, const Vector &absMins, const Vector &absMaxs );
-
-	// Adds, removes renderables from view model list
-	void AddToViewModelList( ClientRenderHandle_t handle );
-	void RemoveFromViewModelList( ClientRenderHandle_t handle );
-
-	// Insert translucent renderables into list of translucent objects
-	void InsertTranslucentRenderable( IClientRenderable* pRenderable,
-		int& count, IClientRenderable** pList, float* pDist );
-
-	// Adds a shadow to a leaf/removes shadow from renderable
-	void AddShadowToRenderable( ClientRenderHandle_t renderHandle, ClientLeafShadowHandle_t shadowHandle );
-	void RemoveShadowFromRenderables( ClientLeafShadowHandle_t handle );
-
-	// Adds a shadow to a leaf/removes shadow from renderable
-	bool ShouldRenderableReceiveShadow( ClientRenderHandle_t renderHandle, int nShadowFlags );
-
-	// Adds a shadow to a leaf/removes shadow from leaf
-	void RemoveShadowFromLeaves( ClientLeafShadowHandle_t handle );
-
-	// Methods related to renderable list building
-	void BuildRenderablesListForFastReflections( const SetupRenderInfo_t &info );
-	void BuildRenderablesListForCSMView( const SetupRenderInfo_t &info );
-		
-	int ExtractStaticProps( int nCount, RenderableInfo_t **ppRenderables );
-	int ExtractSplitscreenRenderables( int nCount, RenderableInfo_t **ppRenderables );
-	int ExtractNonFastReflectedRenderables( int nCount, RenderableInfo_t **ppRenderables );
-	int ExtractTranslucentRenderables( int nCount, RenderableInfo_t **ppRenderables );
-	int ExtractDuplicates( int nFrameNumber, int nCount, RenderableInfo_t **ppRenderables );
-	int ExtractDisableShadowDepthRenderables( int nCount, RenderableInfo_t **ppRenderables );
-	int ExtractDisableShadowDepthCacheRenderables( int nCount, RenderableInfo_t **ppRenderables );
-	void ComputeBounds( int nCount, RenderableInfo_t **ppRenderables, BuildRenderListInfo_t *pRLInfo );
-	int ExtractCulledRenderables( int nCount, RenderableInfo_t **ppRenderables, BuildRenderListInfo_t *pRLInfo, Frustum_t** ppFrustumList );
-	int ExtractOccludedRenderables( int occlusionViewId, int nCount, RenderableInfo_t **ppRenderables, BuildRenderListInfo_t *pRLInfo );
-	void AddRenderablesToRenderLists( const SetupRenderInfo_t &info, int nCount, RenderableInfo_t **ppRenderables, BuildRenderListInfo_t *pRLInfo, int nDetailCount, DetailRenderableInfo_t *pDetailInfo );
-	void AddDependentRenderables( const SetupRenderInfo_t &info );
-
-	int ComputeTranslucency( int nFrameNumber, int nViewID, int nCount, RenderableInfo_t **ppRenderables, BuildRenderListInfo_t *pRLInfo, const ScreenSizeComputeInfo_t &screenSizeInfo, const Vector& vecViewOrigin );
-	void ComputeDistanceFade( int nCount, AlphaInfo_t *pAlphaInfo, BuildRenderListInfo_t *pRLInfo, float flDistScale, const Vector& vecViewOrigin );
-	void ComputeScreenFade( const ScreenSizeComputeInfo_t &info, float flMinScreenWidth, float flMaxScreenWidth, int nCount, AlphaInfo_t *pAlphaInfo );
-
-	void CalcRenderableWorldSpaceAABB_Bloated( const RenderableInfo_t &info, Vector &absMin, Vector &absMax );
-
-	// Methods associated with the various bi-directional sets
-	static unsigned short& FirstRenderableInLeaf( int leaf ) 
-	{ 
-		return s_ClientLeafSystem.m_Leaf[leaf].m_FirstElement;
-	}
-
-	static unsigned short& FirstLeafInRenderable( unsigned short renderable ) 
-	{ 
-		return s_ClientLeafSystem.m_Renderables[renderable].m_LeafList;
-	}
-
-	static unsigned short& FirstShadowInLeaf( int leaf ) 
-	{ 
-		return s_ClientLeafSystem.m_Leaf[leaf].m_FirstShadow;
-	}
-
-	static unsigned short& FirstLeafInShadow( ClientLeafShadowHandle_t shadow ) 
-	{ 
-		return s_ClientLeafSystem.m_Shadows[shadow].m_FirstLeaf;
-	}
-
-	static unsigned short& FirstShadowOnRenderable( unsigned short renderable ) 
-	{ 
-		return s_ClientLeafSystem.m_Renderables[renderable].m_FirstShadow;
-	}
-
-	static unsigned short& FirstRenderableInShadow( ClientLeafShadowHandle_t shadow ) 
-	{ 
-		return s_ClientLeafSystem.m_Shadows[shadow].m_FirstRenderable;
-	}
-
-	void FrameLock()
-	{
-		mdlcache->BeginLock();
-	}
-
-	void FrameUnlock()
-	{
-		mdlcache->EndLock();
-	}
-
-	// Stores data associated with each leaf.
-	std::vector< ClientLeaf_t >	m_Leaf;
-
-	// Stores all unique non-detail renderables
-	// Slot handles: ClientRenderHandle_t values index side tables (m_RenderablesInLeaf etc.)
-	ks::slot_pool< RenderableInfo_t, ClientRenderHandle_t >	m_Renderables;
-
-	// Information associated with shadows registered with the client leaf system
-	ks::slot_pool< ShadowInfo_t, ClientLeafShadowHandle_t >	m_Shadows;
-
-	// Maintains the list of all renderables in a particular leaf
-	ks::bidirectional_set< int, ClientRenderHandle_t, unsigned short >	m_RenderablesInLeaf;
-
-	// Maintains a list of all shadows in a particular leaf 
-	ks::bidirectional_set< int, ClientLeafShadowHandle_t, unsigned short >	m_ShadowsInLeaf;
-
-	// Maintains a list of all shadows cast on a particular renderable
-	ks::bidirectional_set< ClientRenderHandle_t, ClientLeafShadowHandle_t, unsigned short >	m_ShadowsOnRenderable;
-
-	// Dirty list of renderables
-	std::vector< ClientRenderHandle_t >	m_DirtyRenderables;
-
-	// List of renderables in view model render groups
-	std::vector< ClientRenderHandle_t >	m_ViewModels;
-
-	// Should I draw static props?
-	bool m_DrawStaticProps;
-	bool m_DrawSmallObjects;
-	bool m_bDisableLeafReinsertion;
-
-	// A little enumerator to help us when adding shadows to renderables
-	int	m_ShadowEnum;
-
-	// Does anything use alternate sorting?
-	int m_nAlternateSortCount;
-
-	// Does anything disable shadow depth
-	int m_nDisableShadowDepthCount;
-
-	// Does anything disable shadow depth cache
-	int m_nDisableShadowDepthCacheCount;
-
-	// Number of alpha properties out there
-	int m_nAlphaPropertyCount;
-
-	ks::fixed_pool m_AlphaPropertyPool;
-
-	int m_nDebugIndex;
-
-	std::recursive_mutex m_DirtyRenderablesMutex;
-};
 
 //-----------------------------------------------------------------------------
-// Methods of IClientAlphaPropertyMgr
-//-----------------------------------------------------------------------------
-IClientAlphaProperty *CClientLeafSystem::CreateClientAlphaProperty( IClientUnknown *pUnk )
-{
-	++m_nAlphaPropertyCount;
-	CClientAlphaProperty *pProperty = (CClientAlphaProperty*)m_AlphaPropertyPool.alloc( sizeof(CClientAlphaProperty) );
-	Construct( pProperty );
-	pProperty->Init( pUnk );
-	return pProperty;
-}
-
-void CClientLeafSystem::DestroyClientAlphaProperty( IClientAlphaProperty *pAlphaProperty )
-{
-	if ( !pAlphaProperty )
-		return;
-
-	Destruct( static_cast<CClientAlphaProperty*>( pAlphaProperty ) );
-	m_AlphaPropertyPool.free( pAlphaProperty );
-	contract_assert( m_nAlphaPropertyCount > 0 );
-	if ( --m_nAlphaPropertyCount == 0 )
-	{
-		m_AlphaPropertyPool.clear();
-	}
-}
-
-//-----------------------------------------------------------------------------
-// Expose IClientLeafSystem to the client dll.
+// Expose CClientLeafSystem to the client dll.
 //-----------------------------------------------------------------------------
 CClientLeafSystem CClientLeafSystem::s_ClientLeafSystem;
-IClientLeafSystem *g_pClientLeafSystem = &CClientLeafSystem::s_ClientLeafSystem;
-static InterfaceReg s_Reg_CClientLeafSystem_IClientLeafSystem( side_registry(), []() -> void * { return static_cast<IClientLeafSystem *>( &CClientLeafSystem::s_ClientLeafSystem ); }, CLIENTLEAFSYSTEM_INTERFACE_VERSION );;
-static InterfaceReg s_Reg_CClientLeafSystem_IClientAlphaPropertyMgr( side_registry(), []() -> void * { return static_cast<IClientAlphaPropertyMgr *>( &CClientLeafSystem::s_ClientLeafSystem ); }, CLIENT_ALPHA_PROPERTY_MGR_INTERFACE_VERSION );;
-
-IClientAlphaPropertyMgr *ClientAlphaPropertyMgr()
-{
-	return &CClientLeafSystem::s_ClientLeafSystem;
+CClientLeafSystem *g_pClientLeafSystem = &CClientLeafSystem::s_ClientLeafSystem;
+extern "C++" {
+namespace ks::client { IClientLeafSystemEngine &leaf_system() { return CClientLeafSystem::s_ClientLeafSystem; } }
 }
 
 void CalcRenderableWorldSpaceAABB_Fast( IClientRenderable *pRenderable, Vector &absMin, Vector &absMax );
@@ -614,9 +248,15 @@ void CalcRenderableWorldSpaceAABB_Fast( IClientRenderable *pRenderable, Vector &
 //-----------------------------------------------------------------------------
 // constructor, destructor
 //-----------------------------------------------------------------------------
-CClientLeafSystem::CClientLeafSystem() : m_DrawStaticProps(true), m_DrawSmallObjects(true), 
-	m_AlphaPropertyPool( sizeof( CClientAlphaProperty ), 1024, ks::fixed_pool::grow::slow, "CClientAlphaProperty", alignof( CClientAlphaProperty ) ) 
+// The per-leaf subsystem data has one class, the detail object system's sprite list.
+static void DeleteSubSystemData( CClientLeafSubSystemData *pData )
 {
+	delete static_cast< CFastDetailLeafSpriteList * >( pData );
+}
+
+CClientLeafSystem::CClientLeafSystem() : IClientLeafSystemEngine( std::type_identity< CClientLeafSystem >{} ), m_DrawStaticProps(true), m_DrawSmallObjects(true)
+{
+	m_kind = GameSystemKindIds::kind_of< CClientLeafSystem >;
 	// Set up the bi-directional lists...
 	m_RenderablesInLeaf.init( FirstRenderableInLeaf, FirstLeafInRenderable );
 	m_ShadowsInLeaf.init( FirstShadowInLeaf, FirstLeafInShadow ); 
@@ -627,7 +267,7 @@ CClientLeafSystem::CClientLeafSystem() : m_DrawStaticProps(true), m_DrawSmallObj
 	m_bDisableLeafReinsertion = false;
 }
 
-CClientLeafSystem::~CClientLeafSystem()
+CClientLeafSystem::~CClientLeafSystem() noexcept
 {
 }
 
@@ -652,7 +292,7 @@ void CClientLeafSystem::DisableLeafReinsertion( bool bDisable )
 //-----------------------------------------------------------------------------
 // Level init, shutdown
 //-----------------------------------------------------------------------------
-void CClientLeafSystem::LevelInitPreEntity()
+void CClientLeafSystem::LevelInitPreEntity_Impl()
 {
 
 	m_RenderablesInLeaf.reserve( 1024 );
@@ -677,11 +317,11 @@ void CClientLeafSystem::LevelInitPreEntity()
 	}
 }
 
-void CClientLeafSystem::LevelShutdownPreEntity()
+void CClientLeafSystem::LevelShutdownPreEntity_Impl()
 {
 }
 
-void CClientLeafSystem::LevelShutdownPostEntity()
+void CClientLeafSystem::LevelShutdownPostEntity_Impl()
 {
 	m_nAlternateSortCount = 0;
 	m_nDisableShadowDepthCount = 0;
@@ -698,7 +338,7 @@ void CClientLeafSystem::LevelShutdownPostEntity()
 		{
 			if ( m_Leaf[i].m_pSubSystemData[j] )
 			{
-				delete m_Leaf[i].m_pSubSystemData[j];
+				DeleteSubSystemData( m_Leaf[i].m_pSubSystemData[j] );
 				m_Leaf[i].m_pSubSystemData[j] = nullptr;
 			}
 		}
@@ -748,7 +388,7 @@ void CClientLeafSystem::CalcRenderableWorldSpaceAABB_Bloated( const RenderableIn
 //-----------------------------------------------------------------------------
 // This is what happens before rendering a particular view
 //-----------------------------------------------------------------------------
-void CClientLeafSystem::PreRender()
+void CClientLeafSystem::PreRender_Impl()
 {
 //	Assert( m_DirtyRenderables.Count() == 0 );
 
@@ -855,7 +495,7 @@ void CClientLeafSystem::CreateRenderableHandle( IClientRenderable* pRenderable, 
 
 	info.m_Area = -1;
 	info.m_pRenderable = pRenderable;
-	info.m_pAlphaProperty = static_cast< CClientAlphaProperty* >( pRenderable->GetIClientUnknown()->GetClientAlphaProperty() );
+	info.m_pAlphaProperty = pRenderable->GetIClientUnknown()->GetClientAlphaProperty();
 	info.m_FirstShadow = m_ShadowsOnRenderable.invalid;
 	info.m_LeafList = m_RenderablesInLeaf.invalid;
 	info.m_Flags = ( modelType == mod_sprite ) ? RENDER_FLAGS_IS_SPRITE : 0;
@@ -1304,7 +944,7 @@ void CClientLeafSystem::SetSubSystemDataInLeaf( int leaf, int nSubSystemIdx, CCl
 {
 	contract_assert( nSubSystemIdx < N_CLSUBSYSTEMS );
 	if ( m_Leaf[leaf].m_pSubSystemData[nSubSystemIdx] )
-		delete m_Leaf[leaf].m_pSubSystemData[nSubSystemIdx];
+		DeleteSubSystemData( m_Leaf[leaf].m_pSubSystemData[nSubSystemIdx] );
 	m_Leaf[leaf].m_pSubSystemData[nSubSystemIdx] = pData;
 }
 
@@ -1489,7 +1129,7 @@ void CClientLeafSystem::ProjectFlashlight( ClientLeafShadowHandle_t handle, int 
 //-----------------------------------------------------------------------------
 // Find all shadow casters in a set of leaves
 //-----------------------------------------------------------------------------
-void CClientLeafSystem::EnumerateShadowsInLeaves( int leafCount, WorldListLeafData_t* pLeaves, IClientLeafShadowEnum* pEnum )
+void CClientLeafSystem::EnumerateShadowsInLeaves( int leafCount, WorldListLeafData_t* pLeaves, std::function_ref< void( ClientShadowHandle_t ) > enumShadow )
 {
 	if (leafCount == 0)
 		return;
@@ -1509,7 +1149,7 @@ void CClientLeafSystem::EnumerateShadowsInLeaves( int leafCount, WorldListLeafDa
 
 			if (info.m_EnumCount != m_ShadowEnum)
 			{
-				pEnum->EnumShadow(info.m_Shadow);
+				enumShadow(info.m_Shadow);
 				info.m_EnumCount = m_ShadowEnum;
 			}
 
@@ -1597,27 +1237,6 @@ void CClientLeafSystem::AddRenderableToLeaves( ClientRenderHandle_t handle, int 
 	AddRenderableToLeaves( handle, nLeafCount, pLeaves, bReceiveShadows );
 }
 
-//-----------------------------------------------------------------------------
-// Inserts an element into the tree
-//-----------------------------------------------------------------------------
-bool CClientLeafSystem::EnumerateLeaf( int leaf, intp context )
-{
-	EnumResultList_t *pList = (EnumResultList_t *)context;
-	if ( ThreadInMainThread() )
-	{
-		bool bReceiveShadows = ShouldRenderableReceiveShadow( pList->handle, SHADOW_FLAGS_PROJECTED_TEXTURE_TYPE_MASK );
-		AddRenderableToLeaf( leaf, pList->handle, bReceiveShadows );
-	}
-	else
-	{
-		EnumResult_t *p = new EnumResult_t;
-		p->leaf = leaf;
-		p->pNext = pList->pHead;
-		pList->pHead = p;
-	}
-	return true;
-}
-
 void CClientLeafSystem::InsertIntoTree( ClientRenderHandle_t &handle, const Vector &absMins, const Vector &absMaxs )
 {
 	// NOTE: The render bounds here are relative to the renderable's coordinate system
@@ -1649,13 +1268,14 @@ void CClientLeafSystem::InsertIntoTree( ClientRenderHandle_t &handle, const Vect
 		}
 		else
 		{
-			CNewParticleEffect *pEffect = dynamic_cast< CNewParticleEffect*>( info.m_pRenderable );
+			CNewParticleEffect *pEffect = info.m_pRenderable->m_renderableKind == ClientObjKind::NewParticleEffect
+				? static_cast< CNewParticleEffect* >( info.m_pRenderable ) : nullptr;
 			if ( pEffect )
 			{
 				V_snprintf( pTemp, sizeof(pTemp), "ps: %s", pEffect->GetName() );
 				pClassName = pTemp;
 			}
-			else if ( dynamic_cast< CParticleEffectBinding* >( info.m_pRenderable ) )
+			else if ( info.m_pRenderable->m_renderableKind == ClientObjKind::ParticleBinding )
 			{
 				pClassName = "<old particle system>";
 			}
@@ -2838,7 +2458,7 @@ void CClientLeafSystem::HighlightAllTranslucentRenderables()
 		bool bIsTranslucent = ( nAlpha != 255 ) || ( info.m_nTranslucencyType != RENDERABLE_IS_OPAQUE ); 
 		if ( bIsTranslucent )
 		{
-			CBaseEntity *pEntity = dynamic_cast< CBaseEntity * >( info.m_pRenderable );
+			CBaseEntity *pEntity = EntityCast<CBaseEntity>( info.m_pRenderable->GetIClientUnknown()->GetBaseEntity() );
 			if ( pEntity )
 			{
 				Vector vecSurroundMins, vecSurroundMaxs;
@@ -3146,3 +2766,4 @@ SetupRenderInfo_t::SetupRenderInfo_t()
 	m_bDrawDepthViewNonCachedObjectsOnly = false;
 	m_bCSMView = false;
 }
+

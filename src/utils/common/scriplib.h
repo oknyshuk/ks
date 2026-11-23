@@ -5,7 +5,6 @@
 
 import ks.core.basetypes;
 import ks.platform;
-import ks.simd;
 
 enum ScriptPathMode_t
 {
@@ -64,17 +63,21 @@ struct fileList_t
 	std::time_t		timeWrite;
 };
 
-class IScriptLib
+class CScriptLib
 {
 public:
-	virtual std::optional< std::vector< std::byte > > ReadFileToBuffer( const char *pSourceName, bool bNoOpenFailureWarning = false ) = 0;
-	virtual bool WriteBufferToFile( const char *pTargetName, std::span< const std::byte > data, DiskWriteMode_t writeMode ) = 0;
-	virtual int	FindFiles( char* pFileMask, bool bRecurse, std::vector< fileList_t > &fileList ) = 0;
-	virtual char *MakeTemporaryFilename( char const *pchModPath, char *pPath, int pathSize ) = 0;
-	virtual void DeleteTemporaryFiles( const char *pFileMask ) = 0;
-	virtual int CompareFileTime( const char *pFilenameA, const char *pFilenameB ) = 0;
-	virtual bool DoesFileExist( const char *pFilename ) = 0;
+	std::optional< std::vector< std::byte > > ReadFileToBuffer( const char *pSourceName, bool bNoOpenFailureWarning = false );
+	bool WriteBufferToFile( const char *pTargetName, std::span< const std::byte > data, DiskWriteMode_t writeMode );
+	int	FindFiles( char* pFileMask, bool bRecurse, std::vector< fileList_t > &fileList );
+	char *MakeTemporaryFilename( char const *pchModPath, char *pPath, int pathSize );
+	void DeleteTemporaryFiles( const char *pFileMask );
+	int CompareFileTime( const char *pFilenameA, const char *pFilenameB );
+	bool DoesFileExist( const char *pFilename );
+
+private:
+	int GetFileList( const char* pDirPath, const char* pPattern, std::vector< fileList_t > &fileList );
+	void RecurseFileTree_r( const char* pDirPath, int depth, std::vector< std::string > &dirList );
 };
 
-extern IScriptLib *scriptlib;
-extern IScriptLib *g_pScriptLib;
+extern CScriptLib *scriptlib;
+extern CScriptLib *g_pScriptLib;

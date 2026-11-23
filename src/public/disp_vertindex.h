@@ -4,7 +4,6 @@
 
 import std;
 import ks.platform;
-import ks.simd;
 
 // ------------------------------------------------------------------------ //
 // Helper class used for indexing vertices in the 2D grid.

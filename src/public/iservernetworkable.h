@@ -5,7 +5,6 @@
 import ks.core.basetypes;
 import ks.core.wchartypes;
 import ks.platform;
-import ks.simd;
 #include "ihandleentity.h"
 import std;
 #include "const.h"
@@ -77,7 +76,7 @@ struct PVSInfo_t
 private:
 	unsigned short m_pClustersInline[MAX_FAST_ENT_CLUSTERS];
 
-	friend class CVEngineServer;
+	friend class IVEngineServer;
 };
 
 
@@ -87,24 +86,24 @@ class IServerNetworkable
 // These functions are handled automatically by the server_class macros and CBaseNetworkable.
 public:
 	// Gets at the entity handle associated with the collideable
-	virtual IHandleEntity	*GetEntityHandle() = 0;
+	[[gnu::weak]] IHandleEntity	*GetEntityHandle();
 
 	// Tell the engine which class this object is.
-	virtual ServerClass*	GetServerClass() = 0;
+	[[gnu::weak]] ServerClass*	GetServerClass();
 
-	virtual edict_t			*GetEdict() const = 0;
+	[[gnu::weak]] edict_t			*GetEdict() const;
 
-	virtual const char*		GetClassName() const = 0;
-	virtual void			Release() = 0;
+	[[gnu::weak]] const char*		GetClassName() const;
+	[[gnu::weak]] void			Release();
 
-	virtual int				AreaNum() const = 0;
+	[[gnu::weak]] int				AreaNum() const;
 
 	// In place of a generic QueryInterface.
-	virtual CBaseNetworkable* GetBaseNetworkable() = 0;
-	virtual IServerUnknown*	GetBaseEntity() = 0; // Only used by game code, which casts it to its entity class.
-	virtual PVSInfo_t*		GetPVSInfo() = 0; // get current visibilty data
+	[[gnu::weak]] CBaseNetworkable* GetBaseNetworkable();
+	[[gnu::weak]] IServerUnknown*	GetBaseEntity(); // Only used by game code, which casts it to its entity class.
+	[[gnu::weak]] PVSInfo_t*		GetPVSInfo(); // get current visibilty data
+	// The address the entity's send table offsets are relative to (the entity object itself, which
+	// need not be where its IServerUnknown subobject is).
+	[[gnu::weak]] void*			GetDataTableBasePtr();
 
-protected:
-	// Should never call delete on this! 
-	virtual					~IServerNetworkable() {}
 };

@@ -2,6 +2,7 @@
 // Copyright 2022 Joshua Ashton and Josh Dowell (Slartibarty)
 
 
+#include "vjolt_jolt.h"
 #include <Jolt/Jolt.h>
 #include <Jolt/RegisterTypes.h>
 #include <Jolt/Core/JobSystemWithBarrier.h>
@@ -37,7 +38,6 @@ import ks.math.compressed_vector;
 import ks.math.mathlib;
 import ks.math.vector;
 import ks.platform;
-import ks.simd;
 #include "bspfile.h"
 #include "cmodel.h"
 #include "vphysics/collision_set.h"
@@ -47,34 +47,35 @@ import ks.simd;
 #include "vjolt_interface.h"
 #include "vjolt_util.h"
 
-#include "vjolt_controller_motion.h"
+#include "vjolt_object.h"
+#include "vjolt_environment.h"
 
 //-------------------------------------------------------------------------------------------------
 
-JoltPhysicsMotionController::JoltPhysicsMotionController( IMotionEvent *pHandler )
-	: m_pMotionEvent( pHandler )
+IPhysicsMotionController::IPhysicsMotionController( std::optional< IMotionEvent::Fn > handler )
+	: m_MotionEvent( handler )
 {
 }
 
-JoltPhysicsMotionController::~JoltPhysicsMotionController()
+IPhysicsMotionController::~IPhysicsMotionController()
 {
-	for ( JoltPhysicsObject *pObject : m_pObjects )
+	for ( IPhysicsObject *pObject : m_pObjects )
 		pObject->RemoveListener( this );
 }
 
 //-------------------------------------------------------------------------------------------------
 
-void JoltPhysicsMotionController::SetEventHandler( IMotionEvent *pHandler )
+void IPhysicsMotionController::SetEventHandler( IMotionEvent::Fn handler )
 {
-	m_pMotionEvent = pHandler;
+	m_MotionEvent = handler;
 }
 
-void JoltPhysicsMotionController::AttachObject( IPhysicsObject *pObject, bool bCheckIfAlreadyAttached )
+void IPhysicsMotionController::AttachObject( IPhysicsObject *pObject, bool bCheckIfAlreadyAttached )
 {
 	if ( !pObject || pObject->IsStatic() )
 		return;
 
-	JoltPhysicsObject *pPhysicsObject = static_cast< JoltPhysicsObject * >( pObject );
+	IPhysicsObject *pPhysicsObject = pObject;
 	if ( bCheckIfAlreadyAttached && std::ranges::contains( m_pObjects, pPhysicsObject ) )
 		return;
 
@@ -82,68 +83,68 @@ void JoltPhysicsMotionController::AttachObject( IPhysicsObject *pObject, bool bC
 	m_pObjects.push_back( pPhysicsObject );
 }
 
-void JoltPhysicsMotionController::DetachObject( IPhysicsObject *pObject )
+void IPhysicsMotionController::DetachObject( IPhysicsObject *pObject )
 {
 	if ( !pObject )
 		return;
 
-	JoltPhysicsObject *pPhysicsObject = static_cast< JoltPhysicsObject * >( pObject );
+	IPhysicsObject *pPhysicsObject = pObject;
 	Erase( m_pObjects, pPhysicsObject );
 	pPhysicsObject->RemoveListener( this );
 }
 
 //-------------------------------------------------------------------------------------------------
 
-int JoltPhysicsMotionController::CountObjects( void )
+int IPhysicsMotionController::CountObjects( void )
 {
 	return int( m_pObjects.size() );
 }
 
-void JoltPhysicsMotionController::GetObjects( IPhysicsObject **pObjectList )
+void IPhysicsMotionController::GetObjects( IPhysicsObject **pObjectList )
 {
 	for ( size_t i = 0; i < m_pObjects.size(); i++ )
 		pObjectList[ i ] = m_pObjects[ i ];
 }
 
-void JoltPhysicsMotionController::ClearObjects( void )
+void IPhysicsMotionController::ClearObjects( void )
 {
 	m_pObjects.clear();
 }
 
-void JoltPhysicsMotionController::WakeObjects( void )
+void IPhysicsMotionController::WakeObjects( void )
 {
-	for ( JoltPhysicsObject *pObject : m_pObjects )
+	for ( IPhysicsObject *pObject : m_pObjects )
 		pObject->Wake();
 }
 
 //-------------------------------------------------------------------------------------------------
 
-void JoltPhysicsMotionController::SetPriority( priority_t priority )
+void IPhysicsMotionController::SetPriority( priority_t priority )
 {
 	// Not relevant to us.
 }
 
 //-------------------------------------------------------------------------------------------------
 
-void JoltPhysicsMotionController::OnJoltPhysicsObjectDestroyed( JoltPhysicsObject *pObject )
+void IPhysicsMotionController::OnJoltPhysicsObjectDestroyed( IPhysicsObject *pObject )
 {
-	JoltPhysicsObject *pPhysicsObject = static_cast< JoltPhysicsObject * >( pObject );
+	IPhysicsObject *pPhysicsObject = pObject;
 	Erase( m_pObjects, pPhysicsObject );
 }
 
-void JoltPhysicsMotionController::OnPreSimulate( float flDeltaTime )
+void IPhysicsMotionController::OnPreSimulate( float flDeltaTime )
 {
-	if ( !m_pMotionEvent )
+	if ( !m_MotionEvent )
 		return;
 
-	for ( JoltPhysicsObject *pObject : m_pObjects )
+	for ( IPhysicsObject *pObject : m_pObjects )
 	{
 		if ( !pObject->IsMoveable() )
 			return;
 
 		Vector vecLocalVelocity = vec3_origin;
 		Vector vecAngularVelocity = vec3_origin;
-		IMotionEvent::simresult_e simResult = m_pMotionEvent->Simulate( this, pObject, flDeltaTime, vecLocalVelocity, vecAngularVelocity );
+		IMotionEvent::simresult_e simResult = ( *m_MotionEvent )( this, pObject, flDeltaTime, vecLocalVelocity, vecAngularVelocity );
 
 		vecLocalVelocity *= flDeltaTime;
 		vecAngularVelocity *= flDeltaTime;
@@ -195,4 +196,3 @@ void JoltPhysicsMotionController::OnPreSimulate( float flDeltaTime )
 }
 
 //-------------------------------------------------------------------------------------------------
-#include "facade/iphysicsmotioncontroller.inl"

@@ -10,7 +10,6 @@
 // 6 = v5 + duplicate static combo records
 import ks.core.types;
 import ks.platform;
-import ks.simd;
 
 inline constexpr auto SHADER_VCS_VERSION_NUMBER = 6;
 

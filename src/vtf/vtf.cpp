@@ -14,7 +14,6 @@ import ks.math.mathlib;
 import ks.math.ssemath;
 import ks.math.vector;
 import ks.platform;
-import ks.simd;
 import ks.tier1.byte_reader;
 import ks.tier1.byte_writer;
 import ks.tier1.keyvalues;
@@ -26,6 +25,7 @@ import ks.tier1.vector_ops;
 #include "bitmap/imageformat.h"
 #include "cvtf.h"
 import std;
+import std.compat;
 #include "s3tc_decode.h"
 
 // byteswap data descriptions
@@ -143,12 +143,12 @@ int *g_skybox_FaceVerts[6] =
 //-----------------------------------------------------------------------------
 IVTFTexture *CreateVTFTexture()
 {
-	return new CVTFTexture;
+	return new IVTFTexture;
 }
 
 void DestroyVTFTexture( IVTFTexture *pTexture )
 {
-	CVTFTexture *pTex = static_cast<CVTFTexture*>(pTexture);
+	IVTFTexture *pTex = pTexture;
 	if ( pTex )
 	{
 		delete pTex;
@@ -206,7 +206,7 @@ int VTFFileHeaderSize( int nMajorVersion, int nMinorVersion )
 //-----------------------------------------------------------------------------
 // Constructor, destructor
 //-----------------------------------------------------------------------------
-CVTFTexture::CVTFTexture()
+IVTFTexture::IVTFTexture()
 {
 	m_nVersion[0] = 0;
 	m_nVersion[1] = 0;
@@ -248,12 +248,12 @@ CVTFTexture::CVTFTexture()
 	m_Options.cbSize = sizeof( m_Options );
 }
 
-CVTFTexture::~CVTFTexture()
+IVTFTexture::~IVTFTexture()
 {
 	Shutdown();
 }
 
-bool CVTFTexture::IsPreTiled() const
+bool IVTFTexture::IsPreTiled() const
 {
 	return false;
 }
@@ -261,7 +261,7 @@ bool CVTFTexture::IsPreTiled() const
 //-----------------------------------------------------------------------------
 // Compute the mip count based on the size + flags
 //-----------------------------------------------------------------------------
-int CVTFTexture::ComputeMipCount() const
+int IVTFTexture::ComputeMipCount() const
 {
 
 
@@ -295,12 +295,12 @@ static bool GenericAllocateReusableData( unsigned char **ppData, int *pNumAlloca
 	return true;
 }
 
-bool CVTFTexture::AllocateImageData( int nMemorySize )
+bool IVTFTexture::AllocateImageData( int nMemorySize )
 {
 	return GenericAllocateReusableData( &m_pImageData, &m_nImageAllocSize, nMemorySize );
 }
 
-bool CVTFTexture::ResourceMemorySection::AllocateData( int nMemorySize )
+bool IVTFTexture::ResourceMemorySection::AllocateData( int nMemorySize )
 {
 	if ( GenericAllocateReusableData( &m_pData, &m_nDataAllocSize, nMemorySize ) )
 	{
@@ -311,7 +311,7 @@ bool CVTFTexture::ResourceMemorySection::AllocateData( int nMemorySize )
 	return false;
 }
 
-bool CVTFTexture::AllocateLowResImageData( int nMemorySize )
+bool IVTFTexture::AllocateLowResImageData( int nMemorySize )
 {
 	return GenericAllocateReusableData( &m_pLowResImageData, &m_nLowResImageAllocSize, nMemorySize );
 }
@@ -326,7 +326,7 @@ inline bool IsMultipleOf4( int value )
 //-----------------------------------------------------------------------------
 // Initialization
 //-----------------------------------------------------------------------------
-bool CVTFTexture::Init( int nWidth, int nHeight, int nDepth, ImageFormat fmt, int iFlags, int iFrameCount, int nForceMipCount )
+bool IVTFTexture::Init( int nWidth, int nHeight, int nDepth, ImageFormat fmt, int iFlags, int iFrameCount, int nForceMipCount )
 {
 	if ( nDepth == 0 )
 	{
@@ -408,7 +408,7 @@ bool CVTFTexture::Init( int nWidth, int nHeight, int nDepth, ImageFormat fmt, in
 //-----------------------------------------------------------------------------
 // Methods to initialize the low-res image
 //-----------------------------------------------------------------------------
-void CVTFTexture::InitLowResImage( int nWidth, int nHeight, ImageFormat fmt )
+void IVTFTexture::InitLowResImage( int nWidth, int nHeight, ImageFormat fmt )
 {
 	m_nLowResImageWidth = nWidth;
 	m_nLowResImageHeight = nHeight;
@@ -432,18 +432,18 @@ void CVTFTexture::InitLowResImage( int nWidth, int nHeight, ImageFormat fmt )
 //-----------------------------------------------------------------------------
 // Methods to set other texture fields
 //-----------------------------------------------------------------------------
-void CVTFTexture::SetBumpScale( float flScale )
+void IVTFTexture::SetBumpScale( float flScale )
 {
 	m_flBumpScale = flScale;
 }
 
-void CVTFTexture::SetReflectivity( const Vector &vecReflectivity )
+void IVTFTexture::SetReflectivity( const Vector &vecReflectivity )
 {
 	VectorCopy( vecReflectivity, m_vecReflectivity );
 }
 
 // Sets threshhold values for alphatest mipmapping
-void CVTFTexture::SetAlphaTestThreshholds( float flBase, float flHighFreq )
+void IVTFTexture::SetAlphaTestThreshholds( float flBase, float flHighFreq )
 {
 	m_flAlphaThreshhold = flBase;
 	m_flAlphaHiFreqThreshhold = flHighFreq;
@@ -452,7 +452,7 @@ void CVTFTexture::SetAlphaTestThreshholds( float flBase, float flHighFreq )
 //-----------------------------------------------------------------------------
 // Release and reset the resources.
 //-----------------------------------------------------------------------------
-void CVTFTexture::ReleaseResources()
+void IVTFTexture::ReleaseResources()
 {
 	m_arrResourcesInfo.clear();
 
@@ -474,7 +474,7 @@ void CVTFTexture::ReleaseResources()
 //-----------------------------------------------------------------------------
 // Shutdown
 //-----------------------------------------------------------------------------
-void CVTFTexture::Shutdown()
+void IVTFTexture::Shutdown()
 {
 	delete[] m_pImageData;
 	m_pImageData = nullptr;
@@ -490,7 +490,7 @@ void CVTFTexture::Shutdown()
 //-----------------------------------------------------------------------------
 // These are methods to help with optimization of file access
 //-----------------------------------------------------------------------------
-void CVTFTexture::LowResFileInfo( int *pStartLocation, int *pSizeInBytes ) const
+void IVTFTexture::LowResFileInfo( int *pStartLocation, int *pSizeInBytes ) const
 {
 	// Once the header is read in, they indicate where to start reading
 	// other data, and how many bytes to read....
@@ -508,7 +508,7 @@ void CVTFTexture::LowResFileInfo( int *pStartLocation, int *pSizeInBytes ) const
 	}
 }
 
-void CVTFTexture::ImageFileInfo( int nFrame, int nFace, int nMipLevel, int *pStartLocation, int *pSizeInBytes) const
+void IVTFTexture::ImageFileInfo( int nFrame, int nFace, int nMipLevel, int *pStartLocation, int *pSizeInBytes) const
 {
 	int i;
 	int iMipWidth;
@@ -566,7 +566,7 @@ void CVTFTexture::ImageFileInfo( int nFrame, int nFace, int nMipLevel, int *pSta
 	*pSizeInBytes = nFaceSize;
 }
 
-int CVTFTexture::FileSize( int nMipSkipCount ) const
+int IVTFTexture::FileSize( int nMipSkipCount ) const
 {
 	ResourceEntryInfo const *pImageDataInfo = FindResourceEntryInfo( VTF_LEGACY_RSRC_IMAGE );
 
@@ -588,7 +588,7 @@ int CVTFTexture::FileSize( int nMipSkipCount ) const
 //-----------------------------------------------------------------------------
 // Unserialization of low-res data
 //-----------------------------------------------------------------------------
-bool CVTFTexture::LoadLowResData( ks::byte_reader &buf )
+bool IVTFTexture::LoadLowResData( ks::byte_reader &buf )
 {
 	// Allocate low-res bits
 	InitLowResImage( m_nLowResImageWidth, m_nLowResImageHeight, m_LowResImageFormat );
@@ -604,7 +604,7 @@ bool CVTFTexture::LoadLowResData( ks::byte_reader &buf )
 //-----------------------------------------------------------------------------
 // Unserialization of image data
 //-----------------------------------------------------------------------------
-bool CVTFTexture::LoadImageData( ks::byte_reader &buf, const VTFFileHeader_t &header, int nSkipMipLevels )
+bool IVTFTexture::LoadImageData( ks::byte_reader &buf, const VTFFileHeader_t &header, int nSkipMipLevels )
 {
 	// Fix up the mip count + size based on how many mip levels we skip...
 	if (nSkipMipLevels > 0)
@@ -688,7 +688,7 @@ retryCubemapLoad:
 	return bOk;
 }
 
-void *CVTFTexture::SetResourceData( uint32 eType, void const *pData, std::size_t nNumBytes )
+void *IVTFTexture::SetResourceData( uint32 eType, void const *pData, std::size_t nNumBytes )
 {
 	contract_assert( ( eType & RSRCF_MASK ) == 0 );
 	eType &= ~RSRCF_MASK;
@@ -730,7 +730,7 @@ void *CVTFTexture::SetResourceData( uint32 eType, void const *pData, std::size_t
 	}
 }
 
-void *CVTFTexture::GetResourceData( uint32 eType, std::size_t *pDataSize ) const
+void *IVTFTexture::GetResourceData( uint32 eType, std::size_t *pDataSize ) const
 {
 	contract_assert( ( eType & RSRCF_MASK ) == 0 );
 	eType &= ~RSRCF_MASK;
@@ -766,12 +766,12 @@ void *CVTFTexture::GetResourceData( uint32 eType, std::size_t *pDataSize ) const
 	return nullptr;
 }
 
-bool CVTFTexture::HasResourceEntry( uint32 eType ) const
+bool IVTFTexture::HasResourceEntry( uint32 eType ) const
 {
 	return ( FindResourceEntryInfo( eType ) != nullptr );
 }
 
-unsigned int CVTFTexture::GetResourceTypes( unsigned int *arrTypesBuffer, int numTypesBufferElems ) const
+unsigned int IVTFTexture::GetResourceTypes( unsigned int *arrTypesBuffer, int numTypesBufferElems ) const
 {
 	for ( ResourceEntryInfo const *pInfo = m_arrResourcesInfo.data(),
 		  *pInfoEnd = pInfo + std::ssize( m_arrResourcesInfo );
@@ -787,7 +787,7 @@ unsigned int CVTFTexture::GetResourceTypes( unsigned int *arrTypesBuffer, int nu
 //-----------------------------------------------------------------------------
 // Serialization/Unserialization of resource data
 //-----------------------------------------------------------------------------
-bool CVTFTexture::ResourceMemorySection::LoadData( ks::byte_reader &buf )
+bool IVTFTexture::ResourceMemorySection::LoadData( ks::byte_reader &buf )
 {
 	// Read the size
 	int iDataSize = 0;
@@ -805,7 +805,7 @@ bool CVTFTexture::ResourceMemorySection::LoadData( ks::byte_reader &buf )
 	return bValid;
 }
 
-bool CVTFTexture::ResourceMemorySection::WriteData( ks::byte_writer &buf ) const
+bool IVTFTexture::ResourceMemorySection::WriteData( ks::byte_writer &buf ) const
 {
 	contract_assert( m_nDataLength && m_pData );
 	int iBufSize = m_nDataLength;
@@ -857,7 +857,7 @@ static bool ReadHeaderFromBufferPastBaseHeader( ks::byte_reader &buf, VTFFileHea
 	return buf.ok();
 }
 
-bool CVTFTexture::ReadHeader( ks::byte_reader &buf, VTFFileHeader_t &header )
+bool IVTFTexture::ReadHeader( ks::byte_reader &buf, VTFFileHeader_t &header )
 {
 
 	std::memset( &header, 0, sizeof(VTFFileHeader_t) );
@@ -912,7 +912,7 @@ bool CVTFTexture::ReadHeader( ks::byte_reader &buf, VTFFileHeader_t &header )
 //-----------------------------------------------------------------------------
 // Unserialization
 //-----------------------------------------------------------------------------
-bool CVTFTexture::Unserialize( ks::byte_reader &buf, bool bHeaderOnly, int nSkipMipLevels )
+bool IVTFTexture::Unserialize( ks::byte_reader &buf, bool bHeaderOnly, int nSkipMipLevels )
 {
 	// When unserializing, we can skip a certain number of mip levels,
 	// and we also can just load everything but the image data
@@ -1054,7 +1054,7 @@ bool CVTFTexture::Unserialize( ks::byte_reader &buf, bool bHeaderOnly, int nSkip
 	return true;
 }
 
-bool CVTFTexture::LoadNewResources( ks::byte_reader &buf )
+bool IVTFTexture::LoadNewResources( ks::byte_reader &buf )
 {
 	// Load the new resources
 	for ( int idxRsrc = 0; idxRsrc < std::ssize( m_arrResourcesInfo ); ++idxRsrc )
@@ -1082,7 +1082,7 @@ bool CVTFTexture::LoadNewResources( ks::byte_reader &buf )
 	return true;
 }
 
-ResourceEntryInfo const *CVTFTexture::FindResourceEntryInfo( uint32 eType ) const
+ResourceEntryInfo const *IVTFTexture::FindResourceEntryInfo( uint32 eType ) const
 {
 	contract_assert( ( eType & RSRCF_MASK ) == 0 );
 
@@ -1111,13 +1111,13 @@ find_routine:
 	return nullptr;
 }
 
-ResourceEntryInfo * CVTFTexture::FindResourceEntryInfo( uint32 eType )
+ResourceEntryInfo * IVTFTexture::FindResourceEntryInfo( uint32 eType )
 {
 	return const_cast< ResourceEntryInfo * >(
-		( ( CVTFTexture const * ) this )->FindResourceEntryInfo( eType ) );
+		( ( IVTFTexture const * ) this )->FindResourceEntryInfo( eType ) );
 }
 
-ResourceEntryInfo * CVTFTexture::FindOrCreateResourceEntryInfo( uint32 eType )
+ResourceEntryInfo * IVTFTexture::FindOrCreateResourceEntryInfo( uint32 eType )
 {
 	contract_assert( ( eType & RSRCF_MASK ) == 0 );
 
@@ -1155,7 +1155,7 @@ ResourceEntryInfo * CVTFTexture::FindOrCreateResourceEntryInfo( uint32 eType )
 	return &m_arrResourcesInfo[k];
 }
 
-bool CVTFTexture::RemoveResourceEntryInfo( uint32 eType )
+bool IVTFTexture::RemoveResourceEntryInfo( uint32 eType )
 {
 	contract_assert( ( eType & RSRCF_MASK ) == 0 );
 
@@ -1184,7 +1184,7 @@ bool CVTFTexture::RemoveResourceEntryInfo( uint32 eType )
 //-----------------------------------------------------------------------------
 // Serialization of image data
 //-----------------------------------------------------------------------------
-bool CVTFTexture::WriteImageData( ks::byte_writer &buf )
+bool IVTFTexture::WriteImageData( ks::byte_writer &buf )
 {
 	// NOTE: We load the bits this way because we store the bits in memory
 	// differently that the way they are stored on disk; we store on disk
@@ -1222,7 +1222,7 @@ static int PadBuffer( ks::byte_writer &buf, int iAlignment )
 //-----------------------------------------------------------------------------
 // Serialization
 //-----------------------------------------------------------------------------
-bool CVTFTexture::Serialize( ks::byte_writer &buf )
+bool IVTFTexture::Serialize( ks::byte_writer &buf )
 {
 
 	if ( !m_pImageData )
@@ -1337,97 +1337,97 @@ bool CVTFTexture::Serialize( ks::byte_writer &buf )
 //-----------------------------------------------------------------------------
 // Attributes...
 //-----------------------------------------------------------------------------
-int CVTFTexture::Width() const
+int IVTFTexture::Width() const
 {
 	return m_nWidth;
 }
 
-int CVTFTexture::Height() const
+int IVTFTexture::Height() const
 {
 	return m_nHeight;
 }
 
-int CVTFTexture::Depth() const
+int IVTFTexture::Depth() const
 {
 	return m_nDepth;
 }
 
-int CVTFTexture::MipCount() const
+int IVTFTexture::MipCount() const
 {
 	return m_nMipCount;
 }
 
-ImageFormat CVTFTexture::Format() const
+ImageFormat IVTFTexture::Format() const
 {
 	return m_Format;
 }
 
-int CVTFTexture::FaceCount() const
+int IVTFTexture::FaceCount() const
 {
 	return m_nFaceCount;
 }
 
-int CVTFTexture::FrameCount() const
+int IVTFTexture::FrameCount() const
 {
 	return m_nFrameCount;
 }
 
-int CVTFTexture::Flags() const
+int IVTFTexture::Flags() const
 {
 	return m_nFlags;
 }
 
-bool CVTFTexture::IsCubeMap() const
+bool IVTFTexture::IsCubeMap() const
 {
 	return (m_nFlags & TEXTUREFLAGS_ENVMAP) != 0; 
 }
 
-bool CVTFTexture::IsNormalMap() const
+bool IVTFTexture::IsNormalMap() const
 {
 	return (m_nFlags & TEXTUREFLAGS_NORMAL) != 0; 
 }
 
-bool CVTFTexture::IsVolumeTexture() const
+bool IVTFTexture::IsVolumeTexture() const
 {
 	return (m_nDepth > 1); 
 }
 
-float CVTFTexture::BumpScale() const
+float IVTFTexture::BumpScale() const
 {
 	return m_flBumpScale;
 }
 
-const Vector &CVTFTexture::Reflectivity() const
+const Vector &IVTFTexture::Reflectivity() const
 {
 	return m_vecReflectivity;
 }
 
-unsigned char *CVTFTexture::ImageData()
+unsigned char *IVTFTexture::ImageData()
 {
 	return m_pImageData;
 }
 
-int CVTFTexture::LowResWidth() const
+int IVTFTexture::LowResWidth() const
 {
 	return m_nLowResImageWidth;
 }
 
-int CVTFTexture::LowResHeight() const
+int IVTFTexture::LowResHeight() const
 {
 	return m_nLowResImageHeight;
 }
 
-ImageFormat CVTFTexture::LowResFormat() const
+ImageFormat IVTFTexture::LowResFormat() const
 {
 	return m_LowResImageFormat;
 }
 
-unsigned char *CVTFTexture::LowResImageData()
+unsigned char *IVTFTexture::LowResImageData()
 {
 	return m_pLowResImageData;
 }
 
-int CVTFTexture::RowSizeInBytes( int nMipLevel ) const
+int IVTFTexture::RowSizeInBytes( int nMipLevel ) const
 {
 	int nWidth = (m_nWidth >> nMipLevel);
 	if (nWidth < 1)
@@ -1441,7 +1441,7 @@ int CVTFTexture::RowSizeInBytes( int nMipLevel ) const
 //-----------------------------------------------------------------------------
 // returns the size of one face of a particular mip level
 //-----------------------------------------------------------------------------
-int CVTFTexture::FaceSizeInBytes( int nMipLevel ) const
+int IVTFTexture::FaceSizeInBytes( int nMipLevel ) const
 {
 	int nWidth = (m_nWidth >> nMipLevel);
 	if (nWidth < 1)
@@ -1460,7 +1460,7 @@ int CVTFTexture::FaceSizeInBytes( int nMipLevel ) const
 //-----------------------------------------------------------------------------
 // Returns a pointer to the data associated with a particular frame, face, and mip level
 //-----------------------------------------------------------------------------
-unsigned char *CVTFTexture::ImageData( int iFrame, int iFace, int iMipLevel )
+unsigned char *IVTFTexture::ImageData( int iFrame, int iFace, int iMipLevel )
 {
 	contract_assert( m_pImageData );
 	int iOffset = GetImageOffset( iFrame, iFace, iMipLevel, m_Format );
@@ -1471,7 +1471,7 @@ unsigned char *CVTFTexture::ImageData( int iFrame, int iFace, int iMipLevel )
 //-----------------------------------------------------------------------------
 // Returns a pointer to the data associated with a particular frame, face, mip level, and offset
 //-----------------------------------------------------------------------------
-unsigned char *CVTFTexture::ImageData( int iFrame, int iFace, int iMipLevel, int x, int y, int z )
+unsigned char *IVTFTexture::ImageData( int iFrame, int iFace, int iMipLevel, int x, int y, int z )
 {
 #ifdef _DEBUG
 	int nWidth, nHeight, nDepth;
@@ -1490,7 +1490,7 @@ unsigned char *CVTFTexture::ImageData( int iFrame, int iFace, int iMipLevel, int
 //-----------------------------------------------------------------------------
 // Computes the size (in bytes) of a single mipmap of a single face of a single frame 
 //-----------------------------------------------------------------------------
-inline int CVTFTexture::ComputeMipSize( int iMipLevel, ImageFormat fmt ) const
+inline int IVTFTexture::ComputeMipSize( int iMipLevel, ImageFormat fmt ) const
 {
 	contract_assert( iMipLevel < m_nMipCount );
 	int w, h, d;
@@ -1498,7 +1498,7 @@ inline int CVTFTexture::ComputeMipSize( int iMipLevel, ImageFormat fmt ) const
 	return ImageLoader::GetMemRequired( w, h, d, fmt, false );		
 }
 
-int CVTFTexture::ComputeMipSize( int iMipLevel ) const
+int IVTFTexture::ComputeMipSize( int iMipLevel ) const
 {
 	// Version for the public interface; don't want to expose the fmt parameter
 	return ComputeMipSize( iMipLevel, m_Format );
@@ -1509,7 +1509,7 @@ int CVTFTexture::ComputeMipSize( int iMipLevel ) const
 // Computes the size of a single face of a single frame 
 // All mip levels starting at the specified mip level are included
 //-----------------------------------------------------------------------------
-inline int CVTFTexture::ComputeFaceSize( int iStartingMipLevel, ImageFormat fmt ) const
+inline int IVTFTexture::ComputeFaceSize( int iStartingMipLevel, ImageFormat fmt ) const
 {
 	int iSize = 0;
 	int w = m_nWidth;
@@ -1541,7 +1541,7 @@ inline int CVTFTexture::ComputeFaceSize( int iStartingMipLevel, ImageFormat fmt 
 	return iSize;
 }
 
-int CVTFTexture::ComputeFaceSize( int iStartingMipLevel ) const
+int IVTFTexture::ComputeFaceSize( int iStartingMipLevel ) const
 {
 	// Version for the public interface; don't want to expose the fmt parameter
 	return ComputeFaceSize( iStartingMipLevel, m_Format );
@@ -1551,7 +1551,7 @@ int CVTFTexture::ComputeFaceSize( int iStartingMipLevel ) const
 //-----------------------------------------------------------------------------
 // Computes the total size of all faces, all frames
 //-----------------------------------------------------------------------------
-inline int CVTFTexture::ComputeTotalSize( ImageFormat fmt ) const
+inline int IVTFTexture::ComputeTotalSize( ImageFormat fmt ) const
 {
 	// Compute the number of bytes required to store a single face/frame
 	int iMemRequired = ComputeFaceSize( 0, fmt );
@@ -1560,7 +1560,7 @@ inline int CVTFTexture::ComputeTotalSize( ImageFormat fmt ) const
 	return m_nFaceCount * m_nFrameCount * iMemRequired;
 }
 
-int CVTFTexture::ComputeTotalSize( ) const
+int IVTFTexture::ComputeTotalSize( ) const
 {
 	// Version for the public interface; don't want to expose the fmt parameter
 	return ComputeTotalSize( m_Format );
@@ -1570,7 +1570,7 @@ int CVTFTexture::ComputeTotalSize( ) const
 //-----------------------------------------------------------------------------
 // Computes the location of a particular frame, face, and mip level
 //-----------------------------------------------------------------------------
-int CVTFTexture::GetImageOffset( int iFrame, int iFace, int iMipLevel, ImageFormat fmt ) const
+int IVTFTexture::GetImageOffset( int iFrame, int iFace, int iMipLevel, ImageFormat fmt ) const
 {
 	contract_assert( iFrame < m_nFrameCount );
 	contract_assert( iFace < m_nFaceCount );
@@ -1600,7 +1600,7 @@ int CVTFTexture::GetImageOffset( int iFrame, int iFace, int iMipLevel, ImageForm
 //-----------------------------------------------------------------------------
 // Computes the dimensions of a particular mip level
 //-----------------------------------------------------------------------------
-void CVTFTexture::ComputeMipLevelDimensions( int iMipLevel, int *pMipWidth, int *pMipHeight, int *pMipDepth ) const
+void IVTFTexture::ComputeMipLevelDimensions( int iMipLevel, int *pMipWidth, int *pMipHeight, int *pMipDepth ) const
 {
 	contract_assert( iMipLevel < m_nMipCount );
 
@@ -1625,7 +1625,7 @@ void CVTFTexture::ComputeMipLevelDimensions( int iMipLevel, int *pMipWidth, int 
 //-----------------------------------------------------------------------------
 // Computes the size of a subrect at a particular mip level
 //-----------------------------------------------------------------------------
-void CVTFTexture::ComputeMipLevelSubRect( Rect_t *pSrcRect, int nMipLevel, Rect_t *pSubRect ) const
+void IVTFTexture::ComputeMipLevelSubRect( Rect_t *pSrcRect, int nMipLevel, Rect_t *pSubRect ) const
 {
 	contract_assert( pSrcRect->x >= 0 && pSrcRect->y >= 0 && 
 		(pSrcRect->x + pSrcRect->width <= m_nWidth) &&  
@@ -1649,7 +1649,7 @@ void CVTFTexture::ComputeMipLevelSubRect( Rect_t *pSrcRect, int nMipLevel, Rect_
 // Converts the texture's image format. Use IMAGE_FORMAT_DEFAULT
 // if you want to be able to use various tool functions below
 //-----------------------------------------------------------------------------
-void CVTFTexture::ConvertImageFormat( ImageFormat fmt, bool bNormalToDUDV, bool bNormalToDXT5GA )
+void IVTFTexture::ConvertImageFormat( ImageFormat fmt, bool bNormalToDUDV, bool bNormalToDXT5GA )
 {
 	if ( !m_pImageData )
 	{
@@ -2043,7 +2043,7 @@ static void CalcHemisphereColor( SphereCalc_t *pCalc, float x, float y )
 //-----------------------------------------------------------------------------
 // Makes a single frame of spheremap
 //-----------------------------------------------------------------------------
-void CVTFTexture::ComputeSpheremapFrame( unsigned char **ppCubeFaces, unsigned char *pSpheremap, LookDir_t lookDir )
+void IVTFTexture::ComputeSpheremapFrame( unsigned char **ppCubeFaces, unsigned char *pSpheremap, LookDir_t lookDir )
 {
 	SphereCalc_t sphere;
 	CalcInit( &sphere, m_nWidth, ppCubeFaces, lookDir );
@@ -2090,7 +2090,7 @@ void CVTFTexture::ComputeSpheremapFrame( unsigned char **ppCubeFaces, unsigned c
 	}
 }
 
-void CVTFTexture::ComputeHemispheremapFrame( unsigned char **ppCubeFaces, unsigned char *pSpheremap, LookDir_t lookDir )
+void IVTFTexture::ComputeHemispheremapFrame( unsigned char **ppCubeFaces, unsigned char *pSpheremap, LookDir_t lookDir )
 {
 	SphereCalc_t sphere;
 	CalcInit( &sphere, m_nWidth, ppCubeFaces, lookDir );
@@ -2141,7 +2141,7 @@ void CVTFTexture::ComputeHemispheremapFrame( unsigned char **ppCubeFaces, unsign
 // Generate spheremap based on the current images (only works for cubemaps)
 // The look dir indicates the direction of the center of the sphere
 //-----------------------------------------------------------------------------
-void CVTFTexture::GenerateSpheremap( LookDir_t lookDir )
+void IVTFTexture::GenerateSpheremap( LookDir_t lookDir )
 {
 	if (!IsCubeMap())
 		return;
@@ -2184,7 +2184,7 @@ void CVTFTexture::GenerateSpheremap( LookDir_t lookDir )
 	*/
 }
 
-void CVTFTexture::GenerateHemisphereMap( unsigned char *pSphereMapBitsRGBA, int targetWidth, 
+void IVTFTexture::GenerateHemisphereMap( unsigned char *pSphereMapBitsRGBA, int targetWidth, 
 		int targetHeight, LookDir_t lookDir, int iFrame )
 {
 	contract_assert( m_Format == IMAGE_FORMAT_RGBA8888 );
@@ -2256,7 +2256,7 @@ static void FixCubeMapFacing( unsigned char* pImage, int cubeFaceID, int size, I
 //-----------------------------------------------------------------------------
 // Fixes the cubemap faces orientation from our standard to what the material system needs
 //-----------------------------------------------------------------------------
-void CVTFTexture::FixCubemapFaceOrientation( )
+void IVTFTexture::FixCubemapFaceOrientation( )
 {
 	if (!IsCubeMap())
 		return;
@@ -2278,7 +2278,7 @@ void CVTFTexture::FixCubemapFaceOrientation( )
 	}
 }
 
-void CVTFTexture::NormalizeTopMipLevel()
+void IVTFTexture::NormalizeTopMipLevel()
 {
 	if( !( m_nFlags & TEXTUREFLAGS_NORMAL ) )
 		return;
@@ -2303,7 +2303,7 @@ static inline int PixelOffset( int x, int y, int w, int h )
 	return y * w + x;
 }
 
-void CVTFTexture::Compute2DGradient()
+void IVTFTexture::Compute2DGradient()
 {
 	int nSrcWidth, nSrcHeight, nSrcDepth;
 	int srcMipLevel = 0;
@@ -2395,7 +2395,7 @@ static void ConvertPcTo360SrgbRGBA8888( unsigned char *pImageData, int iWidth, i
 //-----------------------------------------------------------------------------
 // Generates mipmaps from the base mip levels
 //-----------------------------------------------------------------------------
-void CVTFTexture::GenerateMipmaps()
+void IVTFTexture::GenerateMipmaps()
 {
 	// Go ahead and generate mipmaps even if we don't want 'em in the vtf.
 	//	if( ( Flags() & ( TEXTUREFLAGS_NOMIP | TEXTUREFLAGS_NOLOD ) ) == ( TEXTUREFLAGS_NOMIP | TEXTUREFLAGS_NOLOD ) )
@@ -2593,7 +2593,7 @@ void CVTFTexture::GenerateMipmaps()
 	}
 }
 
-void CVTFTexture::PutOneOverMipLevelInAlpha()
+void IVTFTexture::PutOneOverMipLevelInAlpha()
 {
 	contract_assert( m_Format == IMAGE_FORMAT_RGBA8888 );
 
@@ -2619,7 +2619,7 @@ void CVTFTexture::PutOneOverMipLevelInAlpha()
 	}
 }
 
-void CVTFTexture::PremultAlphaWithMipFraction()
+void IVTFTexture::PremultAlphaWithMipFraction()
 {
 	contract_assert( m_Format == IMAGE_FORMAT_RGBA8888 );
 
@@ -2651,7 +2651,7 @@ void CVTFTexture::PremultAlphaWithMipFraction()
 //-----------------------------------------------------------------------------
 // Computes the reflectivity
 //-----------------------------------------------------------------------------
-void CVTFTexture::ComputeReflectivity( )
+void IVTFTexture::ComputeReflectivity( )
 {
 	// HDRFIXME: fix this when we ahve a new intermediate format
 	if( m_Format != IMAGE_FORMAT_RGBA8888 )
@@ -2692,7 +2692,7 @@ void CVTFTexture::ComputeReflectivity( )
 //-----------------------------------------------------------------------------
 // Computes the alpha flags
 //-----------------------------------------------------------------------------
-void CVTFTexture::ComputeAlphaFlags()
+void IVTFTexture::ComputeAlphaFlags()
 {
 	// HDRFIXME: hack hack hack
 	if( m_Format != IMAGE_FORMAT_RGBA8888 )
@@ -2762,7 +2762,7 @@ void CVTFTexture::ComputeAlphaFlags()
 // Gets the texture all internally consistent assuming you've loaded
 // mip 0 of all faces of all frames
 //-----------------------------------------------------------------------------
-void CVTFTexture::PostProcess( bool bGenerateSpheremap, LookDir_t lookDir, bool bAllowFixCubemapOrientation, bool bLoadedMiplevels )
+void IVTFTexture::PostProcess( bool bGenerateSpheremap, LookDir_t lookDir, bool bAllowFixCubemapOrientation, bool bLoadedMiplevels )
 {
 	// HDRFIXME: Make sure that all of the below functions check for the proper formats if we get rid of this assert.
 //	Assert( m_Format == IMAGE_FORMAT_RGBA8888 );
@@ -2816,7 +2816,7 @@ void CVTFTexture::PostProcess( bool bGenerateSpheremap, LookDir_t lookDir, bool 
 	ComputeAlphaFlags();
 }
 
-void CVTFTexture::SetPostProcessingSettings( VtfProcessingOptions const *pOptions )
+void IVTFTexture::SetPostProcessingSettings( VtfProcessingOptions const *pOptions )
 {
 	std::memset( &m_Options, 0, sizeof( m_Options ) );
 	std::memcpy( &m_Options, pOptions, std::min<std::common_type_t<long unsigned int, uint32>>( sizeof( m_Options ), pOptions->cbSize ) );
@@ -2828,7 +2828,7 @@ void CVTFTexture::SetPostProcessingSettings( VtfProcessingOptions const *pOption
 //-----------------------------------------------------------------------------
 // Generate the low-res image bits
 //-----------------------------------------------------------------------------
-bool CVTFTexture::ConstructLowResImage()
+bool IVTFTexture::ConstructLowResImage()
 {
 	// HDRFIXME: hack hack hack
 	if( m_Format != IMAGE_FORMAT_RGBA8888 )
@@ -2863,7 +2863,7 @@ bool CVTFTexture::ConstructLowResImage()
 // -----------------------------------------------------------------------------
 // Cubemap edge-filtering functions.
 // -----------------------------------------------------------------------------
-void CVTFTexture::SetupFaceVert( int iMipLevel, int iVert, CEdgePos &out )
+void IVTFTexture::SetupFaceVert( int iMipLevel, int iVert, CEdgePos &out )
 {
 	int nMipWidth, nMipHeight, nMipDepth;
 	ComputeMipLevelDimensions( iMipLevel, &nMipWidth, &nMipHeight, &nMipDepth );
@@ -2880,7 +2880,7 @@ void CVTFTexture::SetupFaceVert( int iMipLevel, int iVert, CEdgePos &out )
 	}
 }
 
-void CVTFTexture::SetupEdgeIncrement( CEdgePos &start, CEdgePos &end, CEdgePos &inc )
+void IVTFTexture::SetupEdgeIncrement( CEdgePos &start, CEdgePos &end, CEdgePos &inc )
 {
 	inc.x = inc.y = 0;
 	if ( start.x != end.x )
@@ -2899,7 +2899,7 @@ void CVTFTexture::SetupEdgeIncrement( CEdgePos &start, CEdgePos &end, CEdgePos &
 	}
 }
 
-void CVTFTexture::SetupTextureEdgeIncrements( 
+void IVTFTexture::SetupTextureEdgeIncrements( 
 	int iMipLevel,
 	int iFace1Edge,
 	int iFace2Edge,
@@ -2946,7 +2946,7 @@ void BlendTexels( unsigned char **texels, int nTexels )
 	}
 }
 
-void CVTFTexture::BlendCubeMapFaceEdges(
+void IVTFTexture::BlendCubeMapFaceEdges(
 	int iFrame,
 	int iMipLevel,
 	const CEdgeMatch *pMatch )
@@ -3008,7 +3008,7 @@ void CVTFTexture::BlendCubeMapFaceEdges(
 	}
 }
 
-void CVTFTexture::BlendCubeMapFaceCorners(
+void IVTFTexture::BlendCubeMapFaceCorners(
 	int iFrame,
 	int iMipLevel,
 	const CCornerMatch *pMatch )
@@ -3059,7 +3059,7 @@ void CVTFTexture::BlendCubeMapFaceCorners(
 	}
 }
 
-void CVTFTexture::BuildCubeMapMatchLists( 
+void IVTFTexture::BuildCubeMapMatchLists( 
 	CEdgeMatch edgeMatches[NUM_EDGE_MATCHES], 
 	CCornerMatch cornerMatches[NUM_CORNER_MATCHES],
 	bool bSkybox )
@@ -3129,7 +3129,7 @@ void CVTFTexture::BuildCubeMapMatchLists(
 	}
 }
 
-void CVTFTexture::BlendCubeMapEdgePalettes(
+void IVTFTexture::BlendCubeMapEdgePalettes(
 	int iFrame,
 	int iMipLevel,
 	const CEdgeMatch *pMatch )
@@ -3183,7 +3183,7 @@ void CVTFTexture::BlendCubeMapEdgePalettes(
 	}
 }
 
-void CVTFTexture::BlendCubeMapCornerPalettes(
+void IVTFTexture::BlendCubeMapCornerPalettes(
 	int iFrame,
 	int iMipLevel,
 	const CCornerMatch *pMatch )
@@ -3220,7 +3220,7 @@ void CVTFTexture::BlendCubeMapCornerPalettes(
 		m_Format );
 }
 
-void CVTFTexture::MatchCubeMapS3TCPalettes(
+void IVTFTexture::MatchCubeMapS3TCPalettes(
 	CEdgeMatch edgeMatches[NUM_EDGE_MATCHES],
 	CCornerMatch cornerMatches[NUM_CORNER_MATCHES]
 	)
@@ -3250,7 +3250,7 @@ void CVTFTexture::MatchCubeMapS3TCPalettes(
 	}	
 }
 
-void CVTFTexture::MatchCubeMapBorders( int iStage, ImageFormat finalFormat, bool bSkybox )
+void IVTFTexture::MatchCubeMapBorders( int iStage, ImageFormat finalFormat, bool bSkybox )
 {
 	// HDRFIXME: hack hack hack
 	if( m_Format != IMAGE_FORMAT_RGBA8888 )
@@ -3441,5 +3441,3 @@ it was once.
 		pPad->Flush();
 	}
 */
-
-#include "facade/ivtftexture.inl"

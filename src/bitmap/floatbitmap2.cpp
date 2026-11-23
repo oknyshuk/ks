@@ -2,7 +2,6 @@
 // Copyright (c) 1996-2006 Valve Corporation
 
 import ks.platform;
-import ks.simd;
 import std;
 #include "bitmap/floatbitmap.h"
 

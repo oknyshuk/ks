@@ -4,7 +4,6 @@
 import ks.core.dbg;
 import ks.core.platform;
 import ks.platform;
-import ks.simd;
 import ks.tier1.convar;
 import ks.tier1.fmtstr;
 import ks.tier1.interfaces;
@@ -25,25 +24,25 @@ static XUID LocalPlayerXuid()
 // Construction/destruction
 //
 
-CMatchVoice::CMatchVoice()
+IMatchVoice::IMatchVoice()
 {
 	;
 }
 
-CMatchVoice::~CMatchVoice()
+IMatchVoice::~IMatchVoice()
 {
 	;
 }
 
-static CMatchVoice g_MatchVoice;
-CMatchVoice *g_pMatchVoice = &g_MatchVoice;
+static IMatchVoice g_MatchVoice;
+IMatchVoice *g_pMatchVoice = &g_MatchVoice;
 
 //
 // Implementation
 //
 
 // Whether remote player talking can be visualized / audible
-bool CMatchVoice::CanPlaybackTalker( XUID xuidTalker )
+bool IMatchVoice::CanPlaybackTalker( XUID xuidTalker )
 {
 	if ( IsMachineMutingLocalTalkers( xuidTalker ) )
 	{
@@ -59,7 +58,7 @@ bool CMatchVoice::CanPlaybackTalker( XUID xuidTalker )
 }
 
 // Whether we are explicitly muting a remote player
-bool CMatchVoice::IsTalkerMuted( XUID xuidTalker )
+bool IMatchVoice::IsTalkerMuted( XUID xuidTalker )
 {
 	if ( ks::find_index( m_arrMutedTalkers, xuidTalker ) != -1 )
 	{
@@ -70,13 +69,13 @@ bool CMatchVoice::IsTalkerMuted( XUID xuidTalker )
 }
 
 // Whether we are muting any player on the player's machine
-bool CMatchVoice::IsMachineMuted( XUID xuidPlayer )
+bool IMatchVoice::IsMachineMuted( XUID xuidPlayer )
 {
 	return IsTalkerMuted( xuidPlayer );
 }
 
 // Check player-player voice privileges for machine blocking purposes
-bool CMatchVoice::IsTalkerMutedWithPrivileges( int dwCtrlr, XUID xuidTalker )
+bool IMatchVoice::IsTalkerMutedWithPrivileges( int dwCtrlr, XUID xuidTalker )
 {
 
 	if ( ks::find_index( m_arrMutedTalkers, xuidTalker ) != -1 )
@@ -88,7 +87,7 @@ bool CMatchVoice::IsTalkerMutedWithPrivileges( int dwCtrlr, XUID xuidTalker )
 }
 
 // Check if player machine is muting any of local players
-bool CMatchVoice::IsMachineMutingLocalTalkers( XUID xuidPlayer )
+bool IMatchVoice::IsMachineMutingLocalTalkers( XUID xuidPlayer )
 {
 	// Find the session and the talker within session members
 	IMatchSession *pMatchSession = g_pMatchFramework->GetMatchSession();
@@ -134,18 +133,18 @@ bool CMatchVoice::IsMachineMutingLocalTalkers( XUID xuidPlayer )
 }
 
 // Whether voice recording mode is currently active
-bool CMatchVoice::IsVoiceRecording()
+bool IMatchVoice::IsVoiceRecording()
 {
 	return false;
 }
 
 // Enable or disable voice recording
-void CMatchVoice::SetVoiceRecording( bool bRecordingEnabled )
+void IMatchVoice::SetVoiceRecording( bool bRecordingEnabled )
 {
 }
 
 // Enable or disable voice mute for a given talker
-void CMatchVoice::MuteTalker( XUID xuidTalker, bool bMute )
+void IMatchVoice::MuteTalker( XUID xuidTalker, bool bMute )
 {
 	if ( !xuidTalker )
 	{
@@ -295,4 +294,3 @@ static void voice_show_mute( const CCommand &args )
 }
 
 //-----------------------------------------------------------------------------
-#include "facade/imatchvoice.inl"

@@ -14,7 +14,6 @@ import ks.math.vector4d;
 import ks.math.vmatrix;
 import ks.math.vplane;
 import ks.platform;
-import ks.simd;
 import ks.tier1.exprevaluator;
 import std;
 

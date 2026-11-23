@@ -19,7 +19,6 @@ import ks.core.tslist;
 import ks.core.types;
 import ks.core.wchartypes;
 import ks.platform;
-import ks.simd;
 import ks.tier1.bitbuf;
 import ks.tier1.keyvalues;
 import std;
@@ -44,7 +43,7 @@ import std;
 
 // The message body is the schema struct itself; this adds the framing the net channel
 // needs around it.
-template< int msgType, typename PB_OBJECT_TYPE, int groupType = INetChannelInfo::GENERIC, bool bReliable = true >
+template< int msgType, typename PB_OBJECT_TYPE, int groupType = INetChannel::GENERIC, bool bReliable = true >
 class CNetMessagePB;
 
 // The closed set of message classes and the kind of each one
@@ -140,54 +139,6 @@ protected:
 };
 
 
-class CNetMessageBinder
-{
-public:
-	CNetMessageBinder() = default;
-
-	template< class _N >
-	void Bind( INetChannel *pNetChannel, std::move_only_function< bool ( const typename _N::PBType_t & obj ) > handler )
-	{
-		auto create = []( bf_read &buffer ) -> INetMessage *
-		{
-			INetMessage *pMsg = new typename _N::MyType_t;
-			if ( !pMsg->ReadFromBuffer( buffer ) )
-			{
-				pMsg->DeleteThis();
-				return nullptr;
-			}
-			return pMsg;
-		};
-
-		auto process = [handler = std::move( handler )]( const INetMessage &src ) mutable -> bool
-		{
-			const typename _N::MyType_t &typedSrc = static_cast< const typename _N::MyType_t & >( src );
-
-			contract_assert( handler );
-			if( handler )
-			{
-				return handler( static_cast< typename _N::PBType_t const & >( typedSrc ) );
-			}
-			return false;
-		};
-
-		m_pBind.reset();
-		m_pBind = std::make_unique< INetMessageBinder >( pNetChannel, _N::sk_Type, std::move( create ), std::move( process ) );
-	}
-
-	void Unbind()
-	{
-		m_pBind.reset();
-	}
-
-	bool IsBound() const
-	{
-		return m_pBind != nullptr;
-	}
-
-private:
-	std::unique_ptr< INetMessageBinder > m_pBind;
-};
 
 ///////////////////////////////////////////////////////////////////////////////////////
 // bidirectional net messages:
@@ -198,6 +149,7 @@ class CNETMsg_Tick_t : public CNetMessagePB< ks::net::net_Tick, ks::net::CNETMsg
 public:
 	static float FrametimeToFloat( uint32 frametime ) { return ( float )frametime / 1000000.0f; }
 
+	CNETMsg_Tick_t() = default;	// a received message (CNetMessageBinder::Bind)
 	CNETMsg_Tick_t( int tick, float host_computationtime, float host_computationtime_stddeviation, float host_framestarttime_std_deviation )
 	{
 		SetReliable( false );
@@ -208,16 +160,17 @@ public:
 	}
 };
 
-class CNETMsg_StringCmd_t : public CNetMessagePB< ks::net::net_StringCmd, ks::net::CNETMsg_StringCmd, INetChannelInfo::STRINGCMD >
+class CNETMsg_StringCmd_t : public CNetMessagePB< ks::net::net_StringCmd, ks::net::CNETMsg_StringCmd, INetChannel::STRINGCMD >
 {
 public:
+	CNETMsg_StringCmd_t() = default;	// a received message (CNetMessageBinder::Bind)
 	CNETMsg_StringCmd_t( const char *command )
 	{
 		this->command = command;
 	}
 };
 
-class CNETMsg_PlayerAvatarData_t : public CNetMessagePB< ks::net::net_PlayerAvatarData, ks::net::CNETMsg_PlayerAvatarData, INetChannelInfo::PAINTMAP >
+class CNETMsg_PlayerAvatarData_t : public CNetMessagePB< ks::net::net_PlayerAvatarData, ks::net::CNETMsg_PlayerAvatarData, INetChannel::PAINTMAP >
 {
 	// 12 KB player avatar 64x64 rgb only no alpha
 	// WARNING-WARNING-WARNING
@@ -235,9 +188,10 @@ public:
 	}
 };
 
-class CNETMsg_SignonState_t : public CNetMessagePB< ks::net::net_SignonState, ks::net::CNETMsg_SignonState, INetChannelInfo::SIGNON >
+class CNETMsg_SignonState_t : public CNetMessagePB< ks::net::net_SignonState, ks::net::CNETMsg_SignonState, INetChannel::SIGNON >
 {
 public:
+	CNETMsg_SignonState_t() = default;	// a received message (CNetMessageBinder::Bind)
 	CNETMsg_SignonState_t( int state, int spawncount )
 	{
 		signon_state = state;
@@ -290,7 +244,7 @@ default:
 	}
 }
 
-class CNETMsg_SetConVar_t : public CNetMessagePB< ks::net::net_SetConVar, ks::net::CNETMsg_SetConVar, INetChannelInfo::STRINGCMD >
+class CNETMsg_SetConVar_t : public CNetMessagePB< ks::net::net_SetConVar, ks::net::CNETMsg_SetConVar, INetChannel::STRINGCMD >
 {
 public:
 	CNETMsg_SetConVar_t() {}
@@ -314,9 +268,9 @@ typedef CNetMessagePB< ks::net::net_SplitScreenUser, ks::net::CNETMsg_SplitScree
 ///////////////////////////////////////////////////////////////////////////////////////
 
 typedef CNetMessagePB< ks::net::clc_SplitPlayerConnect, ks::net::CCLCMsg_SplitPlayerConnect >							CCLCMsg_SplitPlayerConnect_t;
-typedef CNetMessagePB< ks::net::clc_Move, ks::net::CCLCMsg_Move, INetChannelInfo::MOVE, false >						CCLCMsg_Move_t;
+typedef CNetMessagePB< ks::net::clc_Move, ks::net::CCLCMsg_Move, INetChannel::MOVE, false >						CCLCMsg_Move_t;
 typedef CNetMessagePB< ks::net::clc_ClientInfo, ks::net::CCLCMsg_ClientInfo > 										CCLCMsg_ClientInfo_t;
-typedef CNetMessagePB< ks::net::clc_VoiceData, ks::net::CCLCMsg_VoiceData, INetChannelInfo::VOICE, false >			CCLCMsg_VoiceData_t;
+typedef CNetMessagePB< ks::net::clc_VoiceData, ks::net::CCLCMsg_VoiceData, INetChannel::VOICE, false >			CCLCMsg_VoiceData_t;
 typedef CNetMessagePB< ks::net::clc_BaselineAck, ks::net::CCLCMsg_BaselineAck >										CCLCMsg_BaselineAck_t;
 typedef CNetMessagePB< ks::net::clc_ListenEvents, ks::net::CCLCMsg_ListenEvents >										CCLCMsg_ListenEvents_t;
 typedef CNetMessagePB< ks::net::clc_RespondCvarValue, ks::net::CCLCMsg_RespondCvarValue >								CCLCMsg_RespondCvarValue_t;
@@ -338,35 +292,35 @@ public:
 // Server messages: Sent from the server to the client
 ///////////////////////////////////////////////////////////////////////////////////////
 
-typedef CNetMessagePB< ks::net::svc_ServerInfo, ks::net::CSVCMsg_ServerInfo, INetChannelInfo::SIGNON >					CSVCMsg_ServerInfo_t;
-typedef CNetMessagePB< ks::net::svc_ClassInfo, ks::net::CSVCMsg_ClassInfo, INetChannelInfo::SIGNON >						CSVCMsg_ClassInfo_t;
-typedef CNetMessagePB< ks::net::svc_SendTable, ks::net::CSVCMsg_SendTable, INetChannelInfo::SIGNON >					    CSVCMsg_SendTable_t;
-typedef CNetMessagePB< ks::net::svc_Print, ks::net::CSVCMsg_Print, INetChannelInfo::GENERIC, false >						CSVCMsg_Print_t;
+typedef CNetMessagePB< ks::net::svc_ServerInfo, ks::net::CSVCMsg_ServerInfo, INetChannel::SIGNON >					CSVCMsg_ServerInfo_t;
+typedef CNetMessagePB< ks::net::svc_ClassInfo, ks::net::CSVCMsg_ClassInfo, INetChannel::SIGNON >						CSVCMsg_ClassInfo_t;
+typedef CNetMessagePB< ks::net::svc_SendTable, ks::net::CSVCMsg_SendTable, INetChannel::SIGNON >					    CSVCMsg_SendTable_t;
+typedef CNetMessagePB< ks::net::svc_Print, ks::net::CSVCMsg_Print, INetChannel::GENERIC, false >						CSVCMsg_Print_t;
 typedef CNetMessagePB< ks::net::svc_SetPause, ks::net::CSVCMsg_SetPause >													CSVCMsg_SetPause_t;
 typedef CNetMessagePB< ks::net::svc_SetView, ks::net::CSVCMsg_SetView >												    CSVCMsg_SetView_t;
-typedef CNetMessagePB< ks::net::svc_CreateStringTable, ks::net::CSVCMsg_CreateStringTable, INetChannelInfo::SIGNON >	    CSVCMsg_CreateStringTable_t;
-typedef CNetMessagePB< ks::net::svc_UpdateStringTable, ks::net::CSVCMsg_UpdateStringTable, INetChannelInfo::STRINGTABLE >	CSVCMsg_UpdateStringTable_t;
-typedef CNetMessagePB< ks::net::svc_VoiceInit, ks::net::CSVCMsg_VoiceInit, INetChannelInfo::SIGNON >						CSVCMsg_VoiceInit_t;
-typedef CNetMessagePB< ks::net::svc_VoiceData, ks::net::CSVCMsg_VoiceData, INetChannelInfo::VOICE, false >				CSVCMsg_VoiceData_t;
-typedef CNetMessagePB< ks::net::svc_FixAngle, ks::net::CSVCMsg_FixAngle, INetChannelInfo::GENERIC, false >			    CSVCMsg_FixAngle_t;
-typedef CNetMessagePB< ks::net::svc_Prefetch, ks::net::CSVCMsg_Prefetch, INetChannelInfo::SOUNDS >					    CSVCMsg_Prefetch_t;
+typedef CNetMessagePB< ks::net::svc_CreateStringTable, ks::net::CSVCMsg_CreateStringTable, INetChannel::SIGNON >	    CSVCMsg_CreateStringTable_t;
+typedef CNetMessagePB< ks::net::svc_UpdateStringTable, ks::net::CSVCMsg_UpdateStringTable, INetChannel::STRINGTABLE >	CSVCMsg_UpdateStringTable_t;
+typedef CNetMessagePB< ks::net::svc_VoiceInit, ks::net::CSVCMsg_VoiceInit, INetChannel::SIGNON >						CSVCMsg_VoiceInit_t;
+typedef CNetMessagePB< ks::net::svc_VoiceData, ks::net::CSVCMsg_VoiceData, INetChannel::VOICE, false >				CSVCMsg_VoiceData_t;
+typedef CNetMessagePB< ks::net::svc_FixAngle, ks::net::CSVCMsg_FixAngle, INetChannel::GENERIC, false >			    CSVCMsg_FixAngle_t;
+typedef CNetMessagePB< ks::net::svc_Prefetch, ks::net::CSVCMsg_Prefetch, INetChannel::SOUNDS >					    CSVCMsg_Prefetch_t;
 typedef CNetMessagePB< ks::net::svc_CrosshairAngle, ks::net::CSVCMsg_CrosshairAngle >									    CSVCMsg_CrosshairAngle_t;
 typedef CNetMessagePB< ks::net::svc_BSPDecal, ks::net::CSVCMsg_BSPDecal >												    CSVCMsg_BSPDecal_t;
 typedef CNetMessagePB< ks::net::svc_SplitScreen, ks::net::CSVCMsg_SplitScreen >										    CSVCMsg_SplitScreen_t;
 typedef CNetMessagePB< ks::net::svc_GetCvarValue, ks::net::CSVCMsg_GetCvarValue >										    CSVCMsg_GetCvarValue_t;
-typedef CNetMessagePB< ks::net::svc_Menu, ks::net::CSVCMsg_Menu, INetChannelInfo::GENERIC, false >					    CSVCMsg_Menu_t;
-typedef CNetMessagePB< ks::net::svc_UserMessage, ks::net::CSVCMsg_UserMessage, INetChannelInfo::USERMESSAGES, false >		CSVCMsg_UserMessage_t;
-typedef CNetMessagePB< ks::net::svc_PaintmapData, ks::net::CSVCMsg_PaintmapData, INetChannelInfo::PAINTMAP >			    CSVCMsg_PaintmapData_t;
-typedef CNetMessagePB< ks::net::svc_GameEvent, ks::net::CSVCMsg_GameEvent, INetChannelInfo::EVENTS >					    CSVCMsg_GameEvent_t;
+typedef CNetMessagePB< ks::net::svc_Menu, ks::net::CSVCMsg_Menu, INetChannel::GENERIC, false >					    CSVCMsg_Menu_t;
+typedef CNetMessagePB< ks::net::svc_UserMessage, ks::net::CSVCMsg_UserMessage, INetChannel::USERMESSAGES, false >		CSVCMsg_UserMessage_t;
+typedef CNetMessagePB< ks::net::svc_PaintmapData, ks::net::CSVCMsg_PaintmapData, INetChannel::PAINTMAP >			    CSVCMsg_PaintmapData_t;
+typedef CNetMessagePB< ks::net::svc_GameEvent, ks::net::CSVCMsg_GameEvent, INetChannel::EVENTS >					    CSVCMsg_GameEvent_t;
 typedef CNetMessagePB< ks::net::svc_GameEventList, ks::net::CSVCMsg_GameEventList >									    CSVCMsg_GameEventList_t;
-typedef CNetMessagePB< ks::net::svc_TempEntities, ks::net::CSVCMsg_TempEntities, INetChannelInfo::TEMPENTS, false >	    CSVCMsg_TempEntities_t;
-typedef CNetMessagePB< ks::net::svc_PacketEntities, ks::net::CSVCMsg_PacketEntities, INetChannelInfo::ENTITIES >		    CSVCMsg_PacketEntities_t;
-typedef CNetMessagePB< ks::net::svc_Sounds, ks::net::CSVCMsg_Sounds, INetChannelInfo::SOUNDS >							CSVCMsg_Sounds_t;
-typedef CNetMessagePB< ks::net::svc_EntityMessage, ks::net::CSVCMsg_EntityMsg, INetChannelInfo::ENTMESSAGES, false >		CSVCMsg_EntityMsg_t;
+typedef CNetMessagePB< ks::net::svc_TempEntities, ks::net::CSVCMsg_TempEntities, INetChannel::TEMPENTS, false >	    CSVCMsg_TempEntities_t;
+typedef CNetMessagePB< ks::net::svc_PacketEntities, ks::net::CSVCMsg_PacketEntities, INetChannel::ENTITIES >		    CSVCMsg_PacketEntities_t;
+typedef CNetMessagePB< ks::net::svc_Sounds, ks::net::CSVCMsg_Sounds, INetChannel::SOUNDS >							CSVCMsg_Sounds_t;
+typedef CNetMessagePB< ks::net::svc_EntityMessage, ks::net::CSVCMsg_EntityMsg, INetChannel::ENTMESSAGES, false >		CSVCMsg_EntityMsg_t;
 typedef CNetMessagePB< ks::net::svc_CmdKeyValues, ks::net::CSVCMsg_CmdKeyValues >											CSVCMsg_CmdKeyValues_t;
-typedef CNetMessagePB< ks::net::svc_EncryptedData, ks::net::CSVCMsg_EncryptedData, INetChannelInfo::ENCRYPTED >			CSVCMsg_EncryptedData_t;
-typedef CNetMessagePB< ks::net::svc_HltvReplay, ks::net::CSVCMsg_HltvReplay, INetChannelInfo::ENTITIES >					CSVCMsg_HltvReplay_t;
-typedef CNetMessagePB< ks::net::svc_Broadcast_Command, ks::net::CSVCMsg_Broadcast_Command, INetChannelInfo::STRINGCMD >	CSVCMsg_Broadcast_Command_t;
+typedef CNetMessagePB< ks::net::svc_EncryptedData, ks::net::CSVCMsg_EncryptedData, INetChannel::ENCRYPTED >			CSVCMsg_EncryptedData_t;
+typedef CNetMessagePB< ks::net::svc_HltvReplay, ks::net::CSVCMsg_HltvReplay, INetChannel::ENTITIES >					CSVCMsg_HltvReplay_t;
+typedef CNetMessagePB< ks::net::svc_Broadcast_Command, ks::net::CSVCMsg_Broadcast_Command, INetChannel::STRINGCMD >	CSVCMsg_Broadcast_Command_t;
 
 
 ///////////////////////////////////////////////////////////////////////////////////////

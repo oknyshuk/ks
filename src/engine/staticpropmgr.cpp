@@ -19,7 +19,6 @@ import ks.math.vector;
 import ks.math.vector4d;
 import ks.math.vmatrix;
 import ks.platform;
-import ks.simd;
 import ks.tier1.byte_reader;
 import ks.tier1.convar;
 import ks.tier1.generichash;
@@ -32,9 +31,11 @@ import ks.tier1.strtools;
 import ks.tier1.timeutils;
 import ks.tier1.uniqueid;
 #include "staticpropmgr.h"
+#include "modelloader.h"
 #include "vcollide_parse.h"
 #include "engine/ICollideable.h"
 #include "iclientunknown.h"
+#include "icliententity.h"
 #include "iclientrenderable.h"
 #include "gamebspfile.h"
 #include "engine/ivmodelrender.h"
@@ -148,130 +149,128 @@ public:
 
 	// IHandleEntity overrides
 public:
-	virtual void SetRefEHandle( const CBaseHandle &handle );
-	virtual const CBaseHandle& GetRefEHandle() const;
 
 	// IClientUnknown overrides.
 public:
-	virtual IClientUnknown*		GetIClientUnknown()		{ return this; }
-	virtual ICollideable*		GetCollideable()		{ return this; }
-	virtual IClientNetworkable*	GetClientNetworkable()	{ return nullptr; }
-	virtual IClientRenderable*	GetClientRenderable()	{ return this; }
-	virtual IClientEntity*		GetIClientEntity()		{ return nullptr; }
-	virtual IClientUnknown*		GetBaseEntity()			{ return nullptr; }
-	virtual IClientThinkable*	GetClientThinkable()	{ return nullptr; }
-	virtual IClientAlphaProperty*	GetClientAlphaProperty()	{ return m_pClientAlphaProperty; }
+	IClientUnknown*		GetIClientUnknown()		{ return this; }
+	ICollideable*		GetCollideable()		{ return this; }
+	IClientNetworkable*	GetClientNetworkable()	{ return nullptr; }
+	IClientRenderable*	GetClientRenderable()	{ return this; }
+	IClientEntity*		GetIClientEntity()		{ return nullptr; }
+	IClientUnknown*		GetBaseEntity()			{ return nullptr; }
+	IClientThinkable*	GetClientThinkable()	{ return nullptr; }
+	CClientAlphaProperty*	GetClientAlphaProperty()	{ return m_pClientAlphaProperty; }
 
 public:
 	// These methods return a box defined in the space of the entity
-	virtual const Vector&	OBBMins( ) const;
-	virtual const Vector&	OBBMaxs( ) const;
+	const Vector&	OBBMins( ) const;
+	const Vector&	OBBMaxs( ) const;
 
 	// custom collision test
-	virtual bool			TestCollision( const Ray_t &ray, unsigned int fContentsMask, trace_t& tr );
+	bool			TestCollision( const Ray_t &ray, unsigned int fContentsMask, trace_t& tr );
 
 	// Perform hitbox test, returns true *if hitboxes were tested at all*!!
-	virtual bool			TestHitboxes( const Ray_t &ray, unsigned int fContentsMask, trace_t& tr );
+	bool			TestHitboxes( const Ray_t &ray, unsigned int fContentsMask, trace_t& tr );
 
 	// Returns the BRUSH model index if this is a brush model. Otherwise, returns -1.
-	virtual int				GetCollisionModelIndex();
+	int				GetCollisionModelIndex();
 
 	// Return the model, if it's a studio model.
-	virtual const model_t*	GetCollisionModel();
+	const model_t*	GetCollisionModel();
 
 	// Get angles and origin.
-	virtual const Vector&	GetCollisionOrigin() const;
-	virtual const QAngle&	GetCollisionAngles() const;
-	virtual const matrix3x4_t&	CollisionToWorldTransform() const;
+	const Vector&	GetCollisionOrigin() const;
+	const QAngle&	GetCollisionAngles() const;
+	const matrix3x4_t&	CollisionToWorldTransform() const;
 
 	// Return a SOLID_ define.
-	virtual SolidType_t		GetSolid() const;
-	virtual int				GetSolidFlags() const;
+	SolidType_t		GetSolid() const;
+	int				GetSolidFlags() const;
 
 	// Gets at the entity handle associated with the collideable
-	virtual IHandleEntity	*GetEntityHandle() { return this; }
+	IHandleEntity	*GetEntityHandle() { return this; }
 
-	virtual int				GetCollisionGroup() const { return COLLISION_GROUP_NONE; }
+	int				GetCollisionGroup() const { return COLLISION_GROUP_NONE; }
 
-	virtual void			WorldSpaceTriggerBounds( Vector* pVecWorldMins, Vector *pVecWorldMaxs ) const;
-	virtual void			WorldSpaceSurroundingBounds( Vector* pVecWorldMins, Vector *pVecWorldMaxs );
-	virtual uint			GetRequiredTriggerFlags() const { return 0; }
-	virtual const matrix3x4_t	*GetRootParentToWorldTransform() const { return nullptr; }
-	virtual IPhysicsObject	*GetVPhysicsObject() const { return nullptr; }
+	void			WorldSpaceTriggerBounds( Vector* pVecWorldMins, Vector *pVecWorldMaxs ) const;
+	void			WorldSpaceSurroundingBounds( Vector* pVecWorldMins, Vector *pVecWorldMaxs );
+	uint			GetRequiredTriggerFlags() const { return 0; }
+	const matrix3x4_t	*GetRootParentToWorldTransform() const { return nullptr; }
+	IPhysicsObject	*GetVPhysicsObject() const { return nullptr; }
 
 
 	// IClientRenderable overrides.
 public:
-	virtual int				GetBody() { return 0; }
-	virtual int				GetSkin() { return m_Skin; }
-	virtual const Vector&	GetRenderOrigin( );
-	virtual const QAngle&	GetRenderAngles( );
-	virtual bool			ShouldDraw();
-	virtual uint8			OverrideAlphaModulation( uint8 nAlpha ) { return nAlpha; }
-	virtual uint8			OverrideShadowAlphaModulation( uint8 nAlpha ) { return nAlpha; }
-	virtual void			OnThreadedDrawSetup() {}
-	virtual const model_t*	GetModel( ) const;
-	virtual int				DrawModel( int flags, const RenderableInstance_t &instance );
-	virtual void			GetColorModulation( float* color );
-	virtual bool			LODTest() { return true; } // NOTE: UNUSED
-	virtual bool			SetupBones( matrix3x4a_t *pBoneToWorldOut, int nMaxBones, int boneMask, float currentTime );
-	virtual void			SetupWeights( const matrix3x4_t *pBoneToWorld, int nFlexWeightCount, float *pFlexWeights, float *pFlexDelayedWeights );
-	virtual bool			UsesFlexDelayedWeights() { return false; }
-	virtual void			DoAnimationEvents( void );
-	virtual IPVSNotify*		GetPVSNotifyInterface();
-	virtual void			GetRenderBounds( Vector& mins, Vector& maxs );
-	virtual void			GetRenderBoundsWorldspace( Vector& mins, Vector& maxs );
-	virtual bool			ShouldCacheRenderInfo();
-	virtual bool			ShouldReceiveProjectedTextures( int flags );
-	virtual bool			GetShadowCastDistance( float *pDist, ShadowType_t shadowType ) const			{ return false; }
-	virtual bool			GetShadowCastDirection( Vector *pDirection, ShadowType_t shadowType ) const	{ return false; }
-	virtual int			    GetRenderFlags( void );
-	virtual ClientShadowHandle_t	GetShadowHandle() const { return CLIENTSHADOW_INVALID_HANDLE; }
-	virtual ClientRenderHandle_t&	RenderHandle();
-	virtual void	RecordToolMessage() {}
-	virtual bool	ShouldDrawForSplitScreenUser( int nSlot ) { return true; }
+	int				GetBody() { return 0; }
+	int				GetSkin() { return m_Skin; }
+	const Vector&	GetRenderOrigin( );
+	const QAngle&	GetRenderAngles( );
+	bool			ShouldDraw();
+	uint8			OverrideAlphaModulation( uint8 nAlpha ) { return nAlpha; }
+	uint8			OverrideShadowAlphaModulation( uint8 nAlpha ) { return nAlpha; }
+	void			OnThreadedDrawSetup() {}
+	const model_t*	GetModel( ) const;
+	int				DrawModel( int flags, const RenderableInstance_t &instance );
+	void			GetColorModulation( float* color );
+	bool			LODTest() { return true; } // NOTE: UNUSED
+	bool			SetupBones( matrix3x4a_t *pBoneToWorldOut, int nMaxBones, int boneMask, float currentTime );
+	void			SetupWeights( const matrix3x4_t *pBoneToWorld, int nFlexWeightCount, float *pFlexWeights, float *pFlexDelayedWeights );
+	bool			UsesFlexDelayedWeights() { return false; }
+	void			DoAnimationEvents( void );
+	IPVSNotify*		GetPVSNotifyInterface();
+	void			GetRenderBounds( Vector& mins, Vector& maxs );
+	void			GetRenderBoundsWorldspace( Vector& mins, Vector& maxs );
+	bool			ShouldCacheRenderInfo();
+	bool			ShouldReceiveProjectedTextures( int flags );
+	bool			GetShadowCastDistance( float *pDist, ShadowType_t shadowType ) const			{ return false; }
+	bool			GetShadowCastDirection( Vector *pDirection, ShadowType_t shadowType ) const	{ return false; }
+	int			    GetRenderFlags( void );
+	ClientShadowHandle_t	GetShadowHandle() const { return CLIENTSHADOW_INVALID_HANDLE; }
+	ClientRenderHandle_t&	RenderHandle();
+	void	RecordToolMessage() {}
+	bool	ShouldDrawForSplitScreenUser( int nSlot ) { return true; }
 
 	// These normally call through to GetRenderAngles/GetRenderBounds, but some entities custom implement them.
-	virtual void			GetShadowRenderBounds( Vector &mins, Vector &maxs, ShadowType_t shadowType )
+	void			GetShadowRenderBounds( Vector &mins, Vector &maxs, ShadowType_t shadowType )
 	{
 		GetRenderBounds( mins, maxs );
 	}
 
 	// Other methods related to shadow rendering
-	virtual bool	IsShadowDirty( ) { return false; }
-	virtual void	MarkShadowDirty( bool bDirty ) {}
+	bool	IsShadowDirty( ) { return false; }
+	void	MarkShadowDirty( bool bDirty ) {}
 
 	// Iteration over shadow hierarchy
-	virtual IClientRenderable *GetShadowParent() { return nullptr; }
-	virtual IClientRenderable *FirstShadowChild() { return nullptr; }
-	virtual IClientRenderable *NextShadowPeer() { return nullptr; }
+	IClientRenderable *GetShadowParent() { return nullptr; }
+	IClientRenderable *FirstShadowChild() { return nullptr; }
+	IClientRenderable *NextShadowPeer() { return nullptr; }
 
 	// Returns the shadow cast type
-	virtual ShadowType_t ShadowCastType() { return SHADOWS_NONE; }
+	ShadowType_t ShadowCastType() { return SHADOWS_NONE; }
 
 	// Create/get/destroy model instance
-	virtual void CreateModelInstance() { contract_assert( 0 ); }
-	virtual ModelInstanceHandle_t GetModelInstance();
+	void CreateModelInstance() { contract_assert( 0 ); }
+	ModelInstanceHandle_t GetModelInstance();
 
 	// Attachments
-	virtual int LookupAttachment( const char *pAttachmentName ) { return -1; }
-	virtual	bool GetAttachment( int number, Vector &origin, QAngle &angles );
-	virtual bool GetAttachment( int number, matrix3x4_t &matrix );
-	virtual bool ComputeLightingOrigin( int nAttachmentIndex, Vector modelLightingCenter, const matrix3x4_t &matrix, Vector &transformedLightingCenter );
+	int LookupAttachment( const char *pAttachmentName ) { return -1; }
+	bool GetAttachment( int number, Vector &origin, QAngle &angles );
+	bool GetAttachment( int number, matrix3x4_t &matrix );
+	bool ComputeLightingOrigin( int nAttachmentIndex, Vector modelLightingCenter, const matrix3x4_t &matrix, Vector &transformedLightingCenter );
 
 	// Rendering clip plane, should be 4 floats, return value of NULL indicates a disabled render clip plane
-	virtual float *GetRenderClipPlane( void ) { return nullptr; }
+	float *GetRenderClipPlane( void ) { return nullptr; }
 
 	// Returns the transform from RenderOrigin/RenderAngles to world
-	virtual const matrix3x4_t &RenderableToWorldTransform()
+	const matrix3x4_t &RenderableToWorldTransform()
 	{
 		return m_ModelToWorld;
 	}
-	virtual IClientModelRenderable*	GetClientModelRenderable();
+	IClientModelRenderable*	GetClientModelRenderable();
 
 	// IClientModelRenderable overrides
 public:
-	virtual bool GetRenderData( void *pData, ModelDataCategory_t nCategory );
+	bool GetRenderData( void *pData, ModelDataCategory_t nCategory );
 
 public:
 	bool Init( int index, StaticPropLump_t &lump, model_t *pModel );
@@ -292,7 +291,7 @@ public:
 	void CleanUpAlphaProperty();
 
 	// Create VPhysics representation
-	void CreateVPhysics( IPhysicsEnvironment *physenv, IVPhysicsKeyHandler *pDefaults, void *pGameData );
+	void CreateVPhysics( IPhysicsEnvironment *physenv, IVPhysicsKeyHandler pDefaults, void *pGameData );
 
 	float Radius() const { return m_flRadius; }
 	int Flags() const { return m_Flags; }
@@ -322,7 +321,7 @@ private:
 	}
 
 private:
-	friend class CStaticPropMgr;
+	friend class IStaticPropMgr;
 	Vector					m_Origin;
 	QAngle					m_Angles;
 	model_t*				m_pModel;
@@ -343,12 +342,11 @@ private:
 	unsigned short			m_FirstLeaf;
 	unsigned short			m_LeafCount;
 
-	CBaseHandle				m_EntHandle;	// FIXME: Do I need client + server handles?
 
 	ClientRenderHandle_t	m_RenderHandle;
 	unsigned short			m_nReserved;
 
-	IClientAlphaProperty*	m_pClientAlphaProperty;
+	CClientAlphaProperty*	m_pClientAlphaProperty;
 
 	// bbox is the same for both GetBounds and GetRenderBounds since static props never move.
 	// GetRenderBounds is interpolated data, and GetBounds is last networked.
@@ -371,106 +369,20 @@ private:
 //-----------------------------------------------------------------------------
 // The engine's static prop manager
 //-----------------------------------------------------------------------------
-class CStaticPropMgr : public IStaticPropMgrEngine, public IStaticPropMgr
+inline bool IStaticPropMgr::IsStaticProp_Inline( IHandleEntity *pHandleEntity ) const
 {
-public:
-	// constructor, destructor
-	CStaticPropMgr();
-	~CStaticPropMgr();
+	return (!pHandleEntity) || ( (pHandleEntity->GetRefEHandle().GetSerialNumber() == (STATICPROP_EHANDLE_MASK >> NUM_SERIAL_NUM_SHIFT_BITS) ) != 0 );
+}
 
-	// methods of IStaticPropMgrEngine
-	bool Init();
-	void Shutdown();
-	void LevelInit();
-	void LevelInitClient();
-	void LevelShutdown();
-	void LevelShutdownClient();
-	bool IsPropInPVS( IHandleEntity *pHandleEntity, const byte *pVis ) const;
-	void DisableCSMRenderingForStaticProp( int staticPropIndex );
-	ICollideable *GetStaticProp( IHandleEntity *pHandleEntity );
-	void RecomputeStaticLighting( );
-	LightCacheHandle_t GetLightCacheHandleForStaticProp( IHandleEntity *pHandleEntity );
-	inline bool IsStaticProp_Inline( IHandleEntity *pHandleEntity ) const
-	{
-		return (!pHandleEntity) || ( (pHandleEntity->GetRefEHandle().GetSerialNumber() == (STATICPROP_EHANDLE_MASK >> NUM_SERIAL_NUM_SHIFT_BITS) ) != 0 );
-	}
-	bool IsStaticProp( IHandleEntity *pHandleEntity ) const;
-	bool IsStaticProp( CBaseHandle handle ) const;
-	int GetStaticPropIndex( IHandleEntity *pHandleEntity ) const;
-	ICollideable *GetStaticPropByIndex( int propIndex );
-
-	// methods of IStaticPropMgrClient
-	void TraceRayAgainstStaticProp( const Ray_t& ray, int staticPropIndex, trace_t& tr );
-	void AddDecalToStaticProp( Vector const& rayStart, Vector const& rayEnd,
-		int staticPropIndex, int decalIndex, bool doTrace, trace_t& tr, void *pvProxyUserData = nullptr, const Vector* saxis = nullptr, int32 nAdditionalDecalFlags = 0 );
-	void AddShadowToStaticProp( unsigned short shadowHandle, IClientRenderable* pRenderable );
-	void RemoveAllShadowsFromStaticProp( IClientRenderable* pRenderable );
-	void GetStaticPropMaterialColorAndLighting( trace_t* pTrace,
-		int staticPropIndex, Vector& lighting, Vector& matColor );
-	void CreateVPhysicsRepresentations( IPhysicsEnvironment	*physenv, IVPhysicsKeyHandler *pDefaults, void *pGameData );
-
-	// methods of IStaticPropMgrServer
-
-	//Changes made specifically to support the Portal mod (smack Dave Kircher if something breaks)
-	//===================================================================
-	void GetAllStaticProps( std::vector< ICollideable * > *pOutput );
-	void GetAllStaticPropsInAABB( const Vector &vMins, const Vector &vMaxs, std::vector< ICollideable * > *pOutput );
-	void GetAllStaticPropsInOBB( const Vector &ptOrigin, const Vector &vExtent1, const Vector &vExtent2, const Vector &vExtent3, std::vector< ICollideable * > *pOutput );
-	//===================================================================
-
-	void GetLightingOrigins( Vector *pLightingOrigins, int nOriginStride, int nCount, IClientRenderable **ppRenderable, int nRenderableStride ); 
-	void ConfigureSystemLevel( int nCPULevel, int nGPULevel );
-	void RestoreStaticProps();
-
-	// Internal methods
-	const Vector &ViewOrigin() const { return m_vecLastViewOrigin; }
-
-	// Computes the opacity for a single static prop
-	void DrawStaticProps( IClientRenderable **pProps, const RenderableInstance_t *pInstances, int count, bool bShadowDepth, bool drawVCollideWireframe );
-	void DrawStaticProps_Slow( IClientRenderable **pProps, const RenderableInstance_t *pInstances, int count, bool bShadowDepth, bool drawVCollideWireframe );
-	void DrawStaticProps_Fast( IClientRenderable **pProps, const RenderableInstance_t *pInstances, int count, bool bShadowDepth );
-	void DrawStaticProps_FastPipeline( IClientRenderable **pProps, const RenderableInstance_t *pInstances, int count, bool bShadowDepth );
-
-public:
-	void OutputLevelStats( void );
-	void PrecacheLighting();
-	void UpdatePropVisibility( int nCPULevel, int nGPULevel );
-
-	// Methods associated with unserializing static props
-	void UnserializeModelDict( ks::byte_reader& buf );
-	void UnserializeLeafList( ks::byte_reader& buf );
-	void UnserializeModels( ks::byte_reader& buf );
-	void UnserializeStaticProps();
-
-	int HandleEntityToIndex( IHandleEntity *pHandleEntity ) const;
-
-public:
-	// Unique static prop models
-
-	// The list of all static props
-	std::vector< model_t * >			m_StaticPropDict;
-	std::vector <CStaticProp>		m_StaticProps;	// sized once per level; see CStaticProp
-	std::vector< StaticPropLeafLump_t > m_StaticPropLeaves;
-
-	bool							m_bLevelInitialized;
-	bool							m_bClientInitialized;
-	Vector							m_vecLastViewOrigin;
-	float							m_flLastViewFactor;
-
-	int								m_nLastCPULevel;
-	int								m_nLastGPULevel;
-};
-
-#include "facade/istaticpropmgr.inl"
 
 
 
 //-----------------------------------------------------------------------------
 // Expose Interface to the game + client DLLs.
 //-----------------------------------------------------------------------------
-static CStaticPropMgr	s_StaticPropMgr;
-static InterfaceReg s_Reg_CStaticPropMgr_IStaticPropMgrClient( []() -> void * { return static_cast<IStaticPropMgrClient *>( &s_StaticPropMgr ); }, INTERFACEVERSION_STATICPROPMGR_CLIENT );;
-static InterfaceReg s_Reg_CStaticPropMgr_IStaticPropMgrServer( []() -> void * { return static_cast<IStaticPropMgrServer *>( &s_StaticPropMgr ); }, INTERFACEVERSION_STATICPROPMGR_SERVER );;
+static IStaticPropMgr	s_StaticPropMgr;
+#include "engine_entry.h"
+IStaticPropMgr &ks::eng::static_props() { return s_StaticPropMgr; }
 
 
 //-----------------------------------------------------------------------------
@@ -482,9 +394,11 @@ CStaticProp::CStaticProp() : m_pModel(0), m_Alpha(255)
 {
 	m_ModelInstance = MODEL_INSTANCE_INVALID;
 	m_Partition = PARTITION_INVALID_HANDLE;
-	m_EntHandle = INVALID_EHANDLE;
+	m_RefEHandle = INVALID_EHANDLE;
 	m_RenderHandle = INVALID_CLIENT_RENDER_HANDLE;
 	m_pClientAlphaProperty = nullptr;
+	m_unknownKind = m_renderableKind = m_modelRenderableKind = ClientObjKind::StaticProp;
+	m_collideableKind = CollideableKind::StaticProp;
 }
 
 CStaticProp::~CStaticProp()
@@ -503,7 +417,7 @@ CStaticProp::~CStaticProp()
 //-----------------------------------------------------------------------------
 bool CStaticProp::Init( int index, StaticPropLump_t &lump, model_t *pModel )
 {
-	m_EntHandle.Init(index, STATICPROP_EHANDLE_MASK >> NUM_SERIAL_NUM_SHIFT_BITS);
+	m_RefEHandle.Init(index, STATICPROP_EHANDLE_MASK >> NUM_SERIAL_NUM_SHIFT_BITS);
 	m_Partition = PARTITION_INVALID_HANDLE;
 	VectorCopy( lump.m_Origin, m_Origin );
 	VectorCopy( lump.m_Angles, m_Angles );
@@ -537,7 +451,7 @@ bool CStaticProp::Init( int index, StaticPropLump_t &lump, model_t *pModel )
 	if ( !sv.IsDedicated() ) 
 	{
 		CleanUpAlphaProperty();
-		m_pClientAlphaProperty = g_pClientAlphaPropertyMgr->CreateClientAlphaProperty( this );
+		m_pClientAlphaProperty = CClientAlphaProperty::Create( this );
 		m_pClientAlphaProperty->SetAlphaModulation( lump.m_DiffuseModulation.a );
 		m_pClientAlphaProperty->SetDesyncOffset( index );
 		m_pClientAlphaProperty->SetRenderFX( kRenderFxNone, kRenderTransTexture );
@@ -612,17 +526,6 @@ bool CStaticProp::Init( int index, StaticPropLump_t &lump, model_t *pModel )
 //-----------------------------------------------------------------------------
 // EHandle
 //-----------------------------------------------------------------------------
-void CStaticProp::SetRefEHandle( const CBaseHandle &handle )
-{
-	// Only the static prop mgr should be setting this...
-	contract_assert( 0 );
-}
-
-
-const CBaseHandle& CStaticProp::GetRefEHandle() const
-{
-	return m_EntHandle;
-}
 
 
 //-----------------------------------------------------------------------------
@@ -829,7 +732,7 @@ void CStaticProp::CleanUpAlphaProperty()
 	if ( m_pClientAlphaProperty )
 	{
 #ifndef DEDICATED
-		g_pClientAlphaPropertyMgr->DestroyClientAlphaProperty( m_pClientAlphaProperty );
+		CClientAlphaProperty::Destroy( m_pClientAlphaProperty );
 #endif
 		m_pClientAlphaProperty = nullptr;
 	}
@@ -1011,7 +914,7 @@ void CStaticProp::DisplayStaticPropInfo( int nInfoType )
 		break;
 
 	case 2:
-		V_snprintf(buf, sizeof( buf ), "%d", (m_EntHandle.ToInt() & (~STATICPROP_EHANDLE_MASK)) );
+		V_snprintf(buf, sizeof( buf ), "%d", (m_RefEHandle.ToInt() & (~STATICPROP_EHANDLE_MASK)) );
 		break;
 
 	case 3:
@@ -1056,7 +959,7 @@ int	CStaticProp::DrawModelSlow( int flags, const RenderableInstance_t &instance 
 #ifdef _DEBUG
 	if ( r_DrawSpecificStaticProp.GetInt() >= 0 )
 	{
-		if ( (m_EntHandle.ToInt() & (~STATICPROP_EHANDLE_MASK) ) != r_DrawSpecificStaticProp.GetInt() )
+		if ( (m_RefEHandle.ToInt() & (~STATICPROP_EHANDLE_MASK) ) != r_DrawSpecificStaticProp.GetInt() )
 			return 0;
 	}
 #endif
@@ -1222,7 +1125,7 @@ void CStaticProp::RemovePropFromKDTree()
 //-----------------------------------------------------------------------------
 // Create VPhysics representation
 //-----------------------------------------------------------------------------
-void CStaticProp::CreateVPhysics( IPhysicsEnvironment *pPhysEnv, IVPhysicsKeyHandler *pDefaults, void *pGameData )
+void CStaticProp::CreateVPhysics( IPhysicsEnvironment *pPhysEnv, IVPhysicsKeyHandler pDefaults, void *pGameData )
 {
 	if ( m_nSolidType == SOLID_NONE )
 		return;
@@ -1315,7 +1218,7 @@ void CStaticProp::CreateVPhysics( IPhysicsEnvironment *pPhysEnv, IVPhysicsKeyHan
 //-----------------------------------------------------------------------------
 // Expose IStaticPropMgr to the engine
 //-----------------------------------------------------------------------------
-IStaticPropMgrEngine* StaticPropMgr()
+IStaticPropMgr* StaticPropMgr()
 {
 	return &s_StaticPropMgr;
 }
@@ -1324,14 +1227,14 @@ IStaticPropMgrEngine* StaticPropMgr()
 //-----------------------------------------------------------------------------
 // constructor, destructor
 //-----------------------------------------------------------------------------
-CStaticPropMgr::CStaticPropMgr()
+IStaticPropMgr::IStaticPropMgr()
 {
 	m_bLevelInitialized = false;
 	m_bClientInitialized = false;
 	m_nLastCPULevel = m_nLastGPULevel = -1;
 }
 
-CStaticPropMgr::~CStaticPropMgr()
+IStaticPropMgr::~IStaticPropMgr()
 {
 }
 
@@ -1339,7 +1242,7 @@ CStaticPropMgr::~CStaticPropMgr()
 // Purpose: 
 // Output : Returns true on success, false on failure.
 //-----------------------------------------------------------------------------
-bool CStaticPropMgr::Init()
+bool IStaticPropMgr::Init()
 {
 	return true;
 }
@@ -1347,7 +1250,7 @@ bool CStaticPropMgr::Init()
 //-----------------------------------------------------------------------------
 // Purpose: 
 //-----------------------------------------------------------------------------
-void CStaticPropMgr::Shutdown()
+void IStaticPropMgr::Shutdown()
 {
 	if ( !m_bLevelInitialized )
 		return;
@@ -1359,7 +1262,7 @@ void CStaticPropMgr::Shutdown()
 //-----------------------------------------------------------------------------
 // Configures the system level for static props
 //-----------------------------------------------------------------------------
-void CStaticPropMgr::ConfigureSystemLevel( int nCPULevel, int nGPULevel )
+void IStaticPropMgr::ConfigureSystemLevel( int nCPULevel, int nGPULevel )
 {
 	if ( nCPULevel == m_nLastCPULevel && nGPULevel == m_nLastGPULevel )
 		return;
@@ -1373,7 +1276,7 @@ void CStaticPropMgr::ConfigureSystemLevel( int nCPULevel, int nGPULevel )
 }
 
 
-void CStaticPropMgr::RestoreStaticProps( )
+void IStaticPropMgr::RestoreStaticProps( )
 {
 	UpdatePropVisibility( m_nLastCPULevel, m_nLastGPULevel );
 
@@ -1382,7 +1285,7 @@ void CStaticPropMgr::RestoreStaticProps( )
 	RecomputeStaticLighting();
 }
 
-void CStaticPropMgr::UpdatePropVisibility( int nCPULevel, int nGPULevel )
+void IStaticPropMgr::UpdatePropVisibility( int nCPULevel, int nGPULevel )
 {
 #ifdef DEDICATED
 	return;
@@ -1438,7 +1341,7 @@ void CStaticPropMgr::UpdatePropVisibility( int nCPULevel, int nGPULevel )
 //-----------------------------------------------------------------------------
 // Unserialize static prop model dictionary
 //-----------------------------------------------------------------------------
-void CStaticPropMgr::UnserializeModelDict( ks::byte_reader& buf )
+void IStaticPropMgr::UnserializeModelDict( ks::byte_reader& buf )
 {
 	int count = buf.read< int >();
 	m_StaticPropDict.resize( m_StaticPropDict.size() + count );
@@ -1461,7 +1364,7 @@ void CStaticPropMgr::UnserializeModelDict( ks::byte_reader& buf )
 	COM_TimestampedLog( "Finished UnserializeModelDict\n" );
 }
 
-void CStaticPropMgr::UnserializeLeafList( ks::byte_reader& buf )
+void IStaticPropMgr::UnserializeLeafList( ks::byte_reader& buf )
 {
 	int nCount = buf.read< int >();
 	m_StaticPropLeaves.clear(); m_StaticPropLeaves.shrink_to_fit();
@@ -1472,7 +1375,7 @@ void CStaticPropMgr::UnserializeLeafList( ks::byte_reader& buf )
 	}
 }
 
-void CStaticPropMgr::UnserializeModels( ks::byte_reader& buf )
+void IStaticPropMgr::UnserializeModels( ks::byte_reader& buf )
 {
 	// Version check
 	int nLumpVersion = Mod_GameLumpVersion( GAMELUMP_STATIC_PROPS );
@@ -1555,7 +1458,7 @@ void CStaticPropMgr::UnserializeModels( ks::byte_reader& buf )
 	}
 }
 
-void CStaticPropMgr::OutputLevelStats( void )
+void IStaticPropMgr::OutputLevelStats( void )
 {
 	// STATS
 	int i;
@@ -1591,7 +1494,7 @@ void CStaticPropMgr::OutputLevelStats( void )
 //-----------------------------------------------------------------------------
 // Unserialize static props
 //-----------------------------------------------------------------------------
-void CStaticPropMgr::UnserializeStaticProps()
+void IStaticPropMgr::UnserializeStaticProps()
 {
 	// Unserialize static props, insert them into the appropriate leaves
 	int size = Mod_GameLumpSize( GAMELUMP_STATIC_PROPS );
@@ -1619,7 +1522,7 @@ void CStaticPropMgr::UnserializeStaticProps()
 //-----------------------------------------------------------------------------
 // Level init, shutdown
 //-----------------------------------------------------------------------------
-void CStaticPropMgr::LevelInit()
+void IStaticPropMgr::LevelInit()
 {
 	if ( m_bLevelInitialized )
 		return;
@@ -1637,7 +1540,7 @@ void CStaticPropMgr::LevelInit()
 	//	OutputLevelStats();
 }
 
-void CStaticPropMgr::LevelShutdown()
+void IStaticPropMgr::LevelShutdown()
 {
 	if ( !m_bLevelInitialized )
 		return;
@@ -1659,7 +1562,7 @@ void CStaticPropMgr::LevelShutdown()
 	m_StaticPropDict.clear(); m_StaticPropDict.shrink_to_fit();
 }
 
-void CStaticPropMgr::LevelInitClient()
+void IStaticPropMgr::LevelInitClient()
 {
 #ifndef DEDICATED
 	if ( sv.IsDedicated() ) 
@@ -1707,7 +1610,7 @@ void CStaticPropMgr::LevelInitClient()
 #endif
 }
 
-void CStaticPropMgr::LevelShutdownClient()
+void IStaticPropMgr::LevelShutdownClient()
 {
 	if ( !m_bClientInitialized )
 		return;
@@ -1732,7 +1635,7 @@ void CStaticPropMgr::LevelShutdownClient()
 //-----------------------------------------------------------------------------
 // Create physics representations of props
 //-----------------------------------------------------------------------------
-void CStaticPropMgr::CreateVPhysicsRepresentations( IPhysicsEnvironment	*pPhysEnv, IVPhysicsKeyHandler *pDefaults, void *pGameData )
+void IStaticPropMgr::CreateVPhysicsRepresentations( IPhysicsEnvironment	*pPhysEnv, IVPhysicsKeyHandler pDefaults, void *pGameData )
 {
 	// Walk through the static props + make collideable thingies for them.
 	int nCount = std::ssize( m_StaticProps );
@@ -1746,13 +1649,13 @@ void CStaticPropMgr::CreateVPhysicsRepresentations( IPhysicsEnvironment	*pPhysEn
 //-----------------------------------------------------------------------------
 // Handles to props
 //-----------------------------------------------------------------------------
-inline int CStaticPropMgr::HandleEntityToIndex( IHandleEntity *pHandleEntity ) const
+inline int IStaticPropMgr::HandleEntityToIndex( IHandleEntity *pHandleEntity ) const
 {
 	contract_assert( IsStaticProp_Inline( pHandleEntity ) );
 	return pHandleEntity->GetRefEHandle().GetEntryIndex();
 }
 
-ICollideable *CStaticPropMgr::GetStaticProp( IHandleEntity *pHandleEntity )
+ICollideable *IStaticPropMgr::GetStaticProp( IHandleEntity *pHandleEntity )
 {
 	if ( !IsStaticProp_Inline( pHandleEntity ) )
 	{
@@ -1768,7 +1671,7 @@ ICollideable *CStaticPropMgr::GetStaticProp( IHandleEntity *pHandleEntity )
 }
 
 
-ICollideable *CStaticPropMgr::GetStaticPropByIndex( int propIndex )
+ICollideable *IStaticPropMgr::GetStaticPropByIndex( int propIndex )
 {
 	if ( propIndex < std::ssize( m_StaticProps ) )
 	{
@@ -1783,7 +1686,7 @@ ICollideable *CStaticPropMgr::GetStaticPropByIndex( int propIndex )
 //-----------------------------------------------------------------------------
 // Get large amounts of handles to static props
 //-----------------------------------------------------------------------------
-void CStaticPropMgr::GetAllStaticProps( std::vector< ICollideable * > *pOutput )
+void IStaticPropMgr::GetAllStaticProps( std::vector< ICollideable * > *pOutput )
 {
 	if ( pOutput == nullptr ) return;
 	int iPropVectorSize = std::ssize( m_StaticProps );
@@ -1795,7 +1698,7 @@ void CStaticPropMgr::GetAllStaticProps( std::vector< ICollideable * > *pOutput )
 	}
 }
 
-void CStaticPropMgr::GetAllStaticPropsInAABB( const Vector &vMins, const Vector &vMaxs, std::vector< ICollideable * > *pOutput )
+void IStaticPropMgr::GetAllStaticPropsInAABB( const Vector &vMins, const Vector &vMaxs, std::vector< ICollideable * > *pOutput )
 {
 	if ( pOutput == nullptr ) return;
 	int iPropVectorSize = std::ssize( m_StaticProps );
@@ -1820,7 +1723,7 @@ void CStaticPropMgr::GetAllStaticPropsInAABB( const Vector &vMins, const Vector 
 	}
 }
 
-void CStaticPropMgr::GetAllStaticPropsInOBB( const Vector &ptOrigin, const Vector &vExtent1, const Vector &vExtent2, const Vector &vExtent3, std::vector< ICollideable * > *pOutput )
+void IStaticPropMgr::GetAllStaticPropsInOBB( const Vector &ptOrigin, const Vector &vExtent1, const Vector &vExtent2, const Vector &vExtent3, std::vector< ICollideable * > *pOutput )
 {
 	if ( pOutput == nullptr ) 
 		return;
@@ -1943,17 +1846,17 @@ void CStaticPropMgr::GetAllStaticPropsInOBB( const Vector &ptOrigin, const Vecto
 //-----------------------------------------------------------------------------
 // Are we a static prop?
 //-----------------------------------------------------------------------------
-bool CStaticPropMgr::IsStaticProp( IHandleEntity *pHandleEntity ) const
+bool IStaticPropMgr::IsStaticProp( IHandleEntity *pHandleEntity ) const
 {
 	return IsStaticProp_Inline( pHandleEntity );
 }
 
-bool CStaticPropMgr::IsStaticProp( CBaseHandle handle ) const
+bool IStaticPropMgr::IsStaticProp( CBaseHandle handle ) const
 {
 	return (handle.GetSerialNumber() == (STATICPROP_EHANDLE_MASK >> NUM_SERIAL_NUM_SHIFT_BITS));
 }
 
-int CStaticPropMgr::GetStaticPropIndex( IHandleEntity *pHandleEntity ) const
+int IStaticPropMgr::GetStaticPropIndex( IHandleEntity *pHandleEntity ) const
 {
 	return HandleEntityToIndex( pHandleEntity );
 }
@@ -1962,7 +1865,7 @@ int CStaticPropMgr::GetStaticPropIndex( IHandleEntity *pHandleEntity ) const
 //-----------------------------------------------------------------------------
 // Returns lighting origins
 //-----------------------------------------------------------------------------
-void CStaticPropMgr::GetLightingOrigins( Vector *pLightingOrigins, int nOriginStride, int nCount, IClientRenderable **ppRenderable, int nRenderableStride )
+void IStaticPropMgr::GetLightingOrigins( Vector *pLightingOrigins, int nOriginStride, int nCount, IClientRenderable **ppRenderable, int nRenderableStride )
 {											    
 	for ( int i = 0; i < nCount; ++i, 
 		ppRenderable = (IClientRenderable**)( (unsigned char*)ppRenderable + nRenderableStride ),
@@ -1977,9 +1880,9 @@ void CStaticPropMgr::GetLightingOrigins( Vector *pLightingOrigins, int nOriginSt
 //-----------------------------------------------------------------------------
 // Compute static lighting
 //-----------------------------------------------------------------------------
-void CStaticPropMgr::PrecacheLighting()
+void IStaticPropMgr::PrecacheLighting()
 {
-	COM_TimestampedLog( "CStaticPropMgr::PrecacheLighting - start");
+	COM_TimestampedLog( "IStaticPropMgr::PrecacheLighting - start");
 
 	int numVerts = 0;
 
@@ -1993,10 +1896,10 @@ void CStaticPropMgr::PrecacheLighting()
 #endif
 	}
 
-	COM_TimestampedLog( "CStaticPropMgr::PrecacheLighting - end" );
+	COM_TimestampedLog( "IStaticPropMgr::PrecacheLighting - end" );
 }
 
-void CStaticPropMgr::RecomputeStaticLighting( )
+void IStaticPropMgr::RecomputeStaticLighting( )
 {
 	int i = std::ssize( m_StaticProps );
 	while ( --i >= 0 )
@@ -2011,7 +1914,7 @@ void CStaticPropMgr::RecomputeStaticLighting( )
 //-----------------------------------------------------------------------------
 // Is the prop in the PVS?
 //-----------------------------------------------------------------------------
-bool CStaticPropMgr::IsPropInPVS( IHandleEntity *pHandleEntity, const byte *pVis ) const
+bool IStaticPropMgr::IsPropInPVS( IHandleEntity *pHandleEntity, const byte *pVis ) const
 {
 	// Strip off the bits
 	int nIndex = HandleEntityToIndex( pHandleEntity );
@@ -2034,9 +1937,9 @@ bool CStaticPropMgr::IsPropInPVS( IHandleEntity *pHandleEntity, const byte *pVis
 }
 
 
-void CStaticPropMgr::DrawStaticProps_Slow( IClientRenderable **pProps, const RenderableInstance_t *pInstances, int count, bool bShadowDepth, bool drawVCollideWireframe )
+void IStaticPropMgr::DrawStaticProps_Slow( IClientRenderable **pProps, const RenderableInstance_t *pInstances, int count, bool bShadowDepth, bool drawVCollideWireframe )
 {
-	CVProfScope _( "CStaticPropMgr::DrawStaticProps_Slow", 1, VPROF_BUDGETGROUP_OTHER_UNACCOUNTED, false, 0 );
+	CVProfScope _( "IStaticPropMgr::DrawStaticProps_Slow", 1, VPROF_BUDGETGROUP_OTHER_UNACCOUNTED, false, 0 );
 	// slow mode
 	MDLCACHE_CRITICAL_SECTION_( g_pMDLCache );
 	int flags = STUDIO_RENDER;
@@ -2052,9 +1955,9 @@ void CStaticPropMgr::DrawStaticProps_Slow( IClientRenderable **pProps, const Ren
 	}
 }
 
-void CStaticPropMgr::DrawStaticProps_Fast( IClientRenderable **pProps, const RenderableInstance_t *pInstances, int count, bool bShadowDepth )
+void IStaticPropMgr::DrawStaticProps_Fast( IClientRenderable **pProps, const RenderableInstance_t *pInstances, int count, bool bShadowDepth )
 {
-	CVProfScope _( "CStaticPropMgr::DrawStaticProps_Fast", 1, VPROF_BUDGETGROUP_OTHER_UNACCOUNTED, false, 0 );
+	CVProfScope _( "IStaticPropMgr::DrawStaticProps_Fast", 1, VPROF_BUDGETGROUP_OTHER_UNACCOUNTED, false, 0 );
 	float color[3];
 	color[0] = color[1] = color[2] = 1.0f;
 	g_pStudioRender->SetColorModulation(color);
@@ -2095,9 +1998,9 @@ void CStaticPropMgr::DrawStaticProps_Fast( IClientRenderable **pProps, const Ren
 }
 
 // NOTE: This is a work in progress for a new static prop (eventually new model) rendering pipeline
-void CStaticPropMgr::DrawStaticProps_FastPipeline( IClientRenderable **pProps, const RenderableInstance_t *pInstances, int count, bool bShadowDepth )
+void IStaticPropMgr::DrawStaticProps_FastPipeline( IClientRenderable **pProps, const RenderableInstance_t *pInstances, int count, bool bShadowDepth )
 {
-	CVProfScope _( "CStaticPropMgr::DrawStaticProps_FastPipeline", 1, VPROF_BUDGETGROUP_OTHER_UNACCOUNTED, false, 0 );
+	CVProfScope _( "IStaticPropMgr::DrawStaticProps_FastPipeline", 1, VPROF_BUDGETGROUP_OTHER_UNACCOUNTED, false, 0 );
 	const int MAX_OBJECTS = 2048;
 	StaticPropRenderInfo_t propList[MAX_OBJECTS];
 	int listCount = 0;
@@ -2127,9 +2030,9 @@ void CStaticPropMgr::DrawStaticProps_FastPipeline( IClientRenderable **pProps, c
 // NOTE: Set this to zero to revert to the previous static prop lighting behavior
 ConVar pipeline_static_props("pipeline_static_props", "1");
 extern ConVar cl_skipslowpath;
-void CStaticPropMgr::DrawStaticProps( IClientRenderable **pProps, const RenderableInstance_t *pInstances, int count, bool bShadowDepth, bool drawVCollideWireframe )
+void IStaticPropMgr::DrawStaticProps( IClientRenderable **pProps, const RenderableInstance_t *pInstances, int count, bool bShadowDepth, bool drawVCollideWireframe )
 {
-	CVProfScope _( "CStaticPropMgr::DrawStaticProps", 0, VPROF_BUDGETGROUP_STATICPROP_RENDERING, false, BUDGETFLAG_OTHER );
+	CVProfScope _( "IStaticPropMgr::DrawStaticProps", 0, VPROF_BUDGETGROUP_STATICPROP_RENDERING, false, BUDGETFLAG_OTHER );
 
 	if ( !r_drawstaticprops.GetBool() || cl_skipslowpath.GetBool() )
 		return;
@@ -2156,7 +2059,7 @@ void CStaticPropMgr::DrawStaticProps( IClientRenderable **pProps, const Renderab
 //-----------------------------------------------------------------------------
 // Returns the lightcache handle
 //-----------------------------------------------------------------------------
-LightCacheHandle_t CStaticPropMgr::GetLightCacheHandleForStaticProp( IHandleEntity *pHandleEntity )
+LightCacheHandle_t IStaticPropMgr::GetLightCacheHandleForStaticProp( IHandleEntity *pHandleEntity )
 {
 	int nIndex = HandleEntityToIndex(pHandleEntity);
 	return modelrender->GetStaticLighting( m_StaticProps[ nIndex ].GetModelInstance() );
@@ -2166,7 +2069,7 @@ LightCacheHandle_t CStaticPropMgr::GetLightCacheHandleForStaticProp( IHandleEnti
 //-----------------------------------------------------------------------------
 // Purpose: Trace a ray against the specified static Prop. Returns point of intersection in trace_t
 //-----------------------------------------------------------------------------
-void CStaticPropMgr::TraceRayAgainstStaticProp( const Ray_t& ray, int staticPropIndex, trace_t& tr )
+void IStaticPropMgr::TraceRayAgainstStaticProp( const Ray_t& ray, int staticPropIndex, trace_t& tr )
 {
 #ifndef DEDICATED
 	// Get the prop
@@ -2192,7 +2095,7 @@ void CStaticPropMgr::TraceRayAgainstStaticProp( const Ray_t& ray, int staticProp
 //-----------------------------------------------------------------------------
 // Adds decals to static props, returns point of decal in trace_t
 //-----------------------------------------------------------------------------
-void CStaticPropMgr::AddDecalToStaticProp( Vector const& rayStart, Vector const& rayEnd,
+void IStaticPropMgr::AddDecalToStaticProp( Vector const& rayStart, Vector const& rayEnd,
 										  int staticPropIndex, int decalIndex, bool doTrace, trace_t& tr, void *pvProxyUserData, const Vector* saxis, int32 nAdditionalDecalFlags )
 {
 #ifndef DEDICATED
@@ -2263,10 +2166,9 @@ void CStaticPropMgr::AddDecalToStaticProp( Vector const& rayStart, Vector const&
 //-----------------------------------------------------------------------------
 // Adds/removes shadows from static props
 //-----------------------------------------------------------------------------
-void CStaticPropMgr::AddShadowToStaticProp( unsigned short shadowHandle, IClientRenderable* pRenderable )
+void IStaticPropMgr::AddShadowToStaticProp( unsigned short shadowHandle, IClientRenderable* pRenderable )
 {
 #ifndef DEDICATED
-	contract_assert( dynamic_cast<CStaticProp*>(pRenderable) != 0 );
 
 	CStaticProp* pProp = static_cast<CStaticProp*>(pRenderable);
 
@@ -2274,10 +2176,9 @@ void CStaticPropMgr::AddShadowToStaticProp( unsigned short shadowHandle, IClient
 #endif
 }
 
-void CStaticPropMgr::RemoveAllShadowsFromStaticProp( IClientRenderable* pRenderable )
+void IStaticPropMgr::RemoveAllShadowsFromStaticProp( IClientRenderable* pRenderable )
 {
 #ifndef DEDICATED
-	contract_assert( dynamic_cast<CStaticProp*>(pRenderable) != 0 );
 	CStaticProp* pProp = static_cast<CStaticProp*>(pRenderable);
 	if (pProp->GetModelInstance() != MODEL_INSTANCE_INVALID)
 	{
@@ -2290,7 +2191,7 @@ void CStaticPropMgr::RemoveAllShadowsFromStaticProp( IClientRenderable* pRendera
 // disable rendering into cascade shadow maps
 // TODO: flag could/should be set in vrad
 //-----------------------------------------------------------------------------
-void CStaticPropMgr::DisableCSMRenderingForStaticProp( int staticPropIndex )
+void IStaticPropMgr::DisableCSMRenderingForStaticProp( int staticPropIndex )
 {
 	// Invalid static prop? Blow it off! 
 	if ( staticPropIndex >= std::ssize( m_StaticProps ) )
@@ -2311,7 +2212,7 @@ void CStaticPropMgr::DisableCSMRenderingForStaticProp( int staticPropIndex )
 //-----------------------------------------------------------------------------
 // Gets the lighting + material color of a static prop
 //-----------------------------------------------------------------------------
-void CStaticPropMgr::GetStaticPropMaterialColorAndLighting( trace_t* pTrace,
+void IStaticPropMgr::GetStaticPropMaterialColorAndLighting( trace_t* pTrace,
 														   int staticPropIndex, Vector& lighting, Vector& matColor )
 {
 #ifndef DEDICATED
@@ -2354,3 +2255,52 @@ void Cmd_PropCrosshair_f (void)
 }
 
 static ConCommand prop_crosshair( "prop_crosshair", Cmd_PropCrosshair_f, "Shows name for prop looking at", FCVAR_CHEAT );
+
+//-----------------------------------------------------------------------------
+// The methods of the client's object interfaces (client_objects.h): the engine's own objects (the static
+// props) run them here, the objects of the client through the hooks the client installed.
+//-----------------------------------------------------------------------------
+const ClientObjectHooks *g_pClientObjectHooks = nullptr;
+
+#define KS_ENGINE_FORWARD_OWN( Kind, Iface, Id, Ret, Name, Const, Params, Args ) \
+	Ret Iface::Name Params Const \
+	{ \
+		if ( Kind == ClientObjKind::StaticProp ) \
+			return static_cast< Const CStaticProp * >( this )->Name Args; \
+		return g_pClientObjectHooks->Id( this KS_CLIENT_TAIL Args ); \
+	}
+#define KS_ENGINE_FORWARD_UNKNOWN( Iface, Id, Ret, Name, Const, Params, Args ) KS_ENGINE_FORWARD_OWN( m_unknownKind, Iface, Id, Ret, Name, Const, Params, Args )
+#define KS_ENGINE_FORWARD_RENDERABLE( Iface, Id, Ret, Name, Const, Params, Args ) KS_ENGINE_FORWARD_OWN( m_renderableKind, Iface, Id, Ret, Name, Const, Params, Args )
+#define KS_ENGINE_FORWARD_MODELRENDERABLE( Iface, Id, Ret, Name, Const, Params, Args ) KS_ENGINE_FORWARD_OWN( m_modelRenderableKind, Iface, Id, Ret, Name, Const, Params, Args )
+#define KS_ENGINE_FORWARD_CLIENT( Iface, Id, Ret, Name, Const, Params, Args ) \
+	Ret Iface::Name Params Const \
+	{ \
+		return g_pClientObjectHooks->Id( this KS_CLIENT_TAIL Args ); \
+	}
+KS_CLIENT_UNKNOWN_METHODS( KS_ENGINE_FORWARD_UNKNOWN )
+KS_CLIENT_RENDERABLE_METHODS( KS_ENGINE_FORWARD_RENDERABLE )
+KS_CLIENT_MODELRENDERABLE_METHODS( KS_ENGINE_FORWARD_MODELRENDERABLE )
+KS_CLIENT_NETWORKABLE_METHODS( KS_ENGINE_FORWARD_CLIENT )
+KS_CLIENT_THINKABLE_METHODS( KS_ENGINE_FORWARD_CLIENT )
+KS_CLIENT_ENTITY_METHODS( KS_ENGINE_FORWARD_CLIENT )
+
+
+//-----------------------------------------------------------------------------
+// The methods of ICollideable: the static props run them here, the collideables of a side through the hooks
+// that side installed.
+//-----------------------------------------------------------------------------
+const CollideableHooks *g_pClientCollideableHooks = nullptr;
+const CollideableHooks *g_pServerCollideableHooks = nullptr;
+
+#define KS_ENGINE_FORWARD_COLLIDEABLE( Id, Ret, Name, Const, Params, Args ) \
+	Ret ICollideable::Name Params Const \
+	{ \
+		switch ( m_collideableKind ) \
+		{ \
+		case CollideableKind::StaticProp:	return static_cast< Const CStaticProp * >( this )->Name Args; \
+		case CollideableKind::Client:		return g_pClientCollideableHooks->Id( this KS_COLLIDEABLE_TAIL Args ); \
+		case CollideableKind::Server:		return g_pServerCollideableHooks->Id( this KS_COLLIDEABLE_TAIL Args ); \
+		default:							Error( "collideable of an unknown kind\n" ); __builtin_trap(); \
+		} \
+	}
+KS_COLLIDEABLE_METHODS( KS_ENGINE_FORWARD_COLLIDEABLE )

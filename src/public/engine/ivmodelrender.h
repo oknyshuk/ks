@@ -7,10 +7,13 @@ import ks.math.compressed_vector;
 import ks.math.mathlib;
 import ks.math.vector;
 import ks.platform;
-import ks.simd;
 import std;
 #include "istudiorender.h"
 #include "datacache/idatacache.h"
+#include "ipooledvballocator.h"
+#include "filesystem.h"
+import ks.tier1.slot_pool;
+import ks.tier1.map_ops;
 
 //-----------------------------------------------------------------------------
 // forward declarations
@@ -48,7 +51,6 @@ struct DrawModelState_t
 //-----------------------------------------------------------------------------
 
 // change this when the new version is incompatable with the old
-inline constexpr const char *VENGINE_HUDMODEL_INTERFACE_VERSION = "VEngineModel016";
 
 typedef unsigned short ModelInstanceHandle_t;
 
@@ -106,6 +108,10 @@ struct StaticLightingQuery_t : public LightingQuery_t
 
 
 // UNDONE: Move this to hud export code, subsume previous functions
+
+class CColorMeshData;
+struct colormeshparams_t;
+struct LightingState_t;
 class IVModelRender
 {
 public:
@@ -175,8 +181,6 @@ public:
 	int	DrawModelExStaticProp( IMatRenderContext *pRenderContext, ModelRenderInfo_t &pInfo );
 
 	bool DrawModelSetup( IMatRenderContext *pRenderContext, ModelRenderInfo_t &pInfo, DrawModelState_t *pState, matrix3x4_t **ppBoneToWorldOut );
-	void DrawModelExecute( IMatRenderContext *pRenderContext, const DrawModelState_t &state, const ModelRenderInfo_t &pInfo, matrix3x4_t *pCustomBoneToWorld = nullptr );
-
 	// Sets up lighting context for a point in space
 	void SetupLighting( const Vector &vecCenter );
 	
@@ -208,4 +212,143 @@ public:
 	// Cleans up lighting state. Must be called after the draw call that uses
 	// the color meshes return from ComputeStaticLightingState has been issued
 	void CleanupStaticLightingState( int nCount, DataCacheHandle_t *pColorMeshHandles );
+
+	// Engine-internal (l_studio.cpp)
+	bool Init();
+	void Shutdown();
+
+	// Used to allow the shadow mgr to manage a list of shadows per model
+	unsigned short& FirstShadowOnModelInstance( ModelInstanceHandle_t handle );
+
+	void StaticPropColorMeshCallback( void *pContext, const void *pData, int numReadBytes, FSAsyncStatus_t asyncStatus );
+
+	// 360 holds onto static prop color meshes during same map transitions
+	void PurgeCachedStaticPropColorData();
+	bool IsStaticPropColorDataCached( const char *pName );
+	DataCacheHandle_t GetCachedStaticPropColorData( const char *pName );
+
+	struct staticPropAsyncContext_t
+	{
+		DataCacheHandle_t	m_ColorMeshHandle;
+		CColorMeshData		*m_pColorMeshData;
+		int					m_StaticPropIndex;
+		int					m_nMeshes;
+		unsigned int		m_nRootLOD;
+		char				m_szFilename[MAX_PATH];
+	};
+
+	void DrawModelExecute( IMatRenderContext *pRenderContext, const DrawModelState_t &state, const ModelRenderInfo_t &pInfo, matrix3x4_t *pCustomBoneToWorld = nullptr );
+
+private:
+	using ColorMeshCache_t = CManagedDataCacheClient< CColorMeshData, colormeshparams_t >;
+
+	void UnlockCacheCacheHandleArray( int nCount, DataCacheHandle_t *pColorMeshHandles );
+	vertexFileHeader_t *CacheVertexData();
+	bool GetItemName( DataCacheClientID_t clientId, const void *pItem, char *pDest, unsigned nMaxLen );
+
+	enum
+	{
+		CURRENT_LIGHTING_UNINITIALIZED = -999999
+	};
+
+	enum ModelInstanceFlags_t
+	{
+		MODEL_INSTANCE_HAS_STATIC_LIGHTING    = 0x1,
+		MODEL_INSTANCE_HAS_DISKCOMPILED_COLOR = 0x2,
+		MODEL_INSTANCE_DISKCOMPILED_COLOR_BAD = 0x4,
+		MODEL_INSTANCE_HAS_COLOR_DATA		  = 0x8
+	};
+
+	// Time-averaged lighting state (defined in l_studio.cpp; needs engine lightcache types)
+	struct ModelInstanceLightingState_t;
+
+	struct ModelInstance_t
+	{
+		ModelInstance_t();
+		~ModelInstance_t();
+
+		IClientRenderable* m_pRenderable;
+
+		// Need to store off the model. When it changes, we lose all instance data..
+		model_t* m_pModel;
+		StudioDecalHandle_t	m_DecalHandle;
+
+		// First shadow projected onto the model
+		unsigned short	m_FirstShadow;
+		unsigned short  m_nFlags;
+
+		// Static lighting
+		LightCacheHandle_t m_LightCacheHandle;
+
+		// Color mesh managed by cache
+		DataCacheHandle_t m_ColorMeshHandle;
+
+		ModelInstanceLightingState_t *m_pLightingState;
+	};
+
+	int ComputeLOD( IMatRenderContext *pRenderContext, const ModelRenderInfo_t &info, studiohwdata_t *pStudioHWData );
+
+	void InitColormeshParams( ModelInstance_t &instance, studiohwdata_t *pStudioHWData, colormeshparams_t *pColorMeshParams );
+	CColorMeshData *FindOrCreateStaticPropColorData( ModelInstanceHandle_t handle );
+	void DestroyStaticPropColorData( ModelInstanceHandle_t handle );
+	bool UpdateStaticPropColorData( IHandleEntity *pEnt, ModelInstanceHandle_t handle );
+	void ProtectColorDataIfQueued( DataCacheHandle_t );
+	void ComputeAmbientBoost( int nCount, const LightingQuery_t *pQuery, MaterialLightingState_t *pState );
+
+	void ValidateStaticPropColorData( ModelInstanceHandle_t handle );
+	bool LoadStaticPropColorData( IHandleEntity *pProp, DataCacheHandle_t colorMeshHandle, studiohwdata_t *pStudioHWData );
+
+	// Returns true if the model instance is valid
+	bool IsModelInstanceValid( ModelInstanceHandle_t handle );
+	
+	void DebugDrawLightingOrigin( const DrawModelState_t& state, const ModelRenderInfo_t &pInfo );
+
+	LightingState_t *TimeAverageLightingState( ModelInstanceHandle_t handle,
+		LightingState_t *pLightingState, int nEntIndex, const Vector *pLightingOrigin );
+
+	// Cause the current lighting state to match the given one
+	void SnapCurrentLightingState( ModelInstance_t &inst, LightingState_t *pLightingState );
+
+	// Sets up lighting state for rendering
+	void StudioSetupLighting( const DrawModelState_t &state, const Vector& absEntCenter, 
+		LightCacheHandle_t* pLightcache, bool bVertexLit, bool bNeedsEnvCubemap, bool &bStaticLighting, 
+		DrawModelInfo_t &drawInfo, const ModelRenderInfo_t &pInfo, int drawFlags );
+
+	// Time average the ambient term
+	void TimeAverageAmbientLight( LightingState_t &actualLightingState, ModelInstance_t &inst, 
+		float flAttenFactor, LightingState_t *pLightingState, const Vector *pLightingOrigin );
+
+	int GetLightingConditions( const Vector &vecLightingOrigin, Vector *pColors, int nMaxLocalLights, LightDesc_t *pLocalLights,
+		ITexture *&pEnvCubemapTexture, ModelInstanceHandle_t handle, bool bAllowFast = false );
+
+	// Old-style computation of vertex lighting
+	void ComputeModelVertexLightingOld( mstudiomodel_t *pModel, 
+		matrix3x4_t& matrix, const LightingState_t &lightingState, color24 *pLighting,
+		bool bUseConstDirLighting, float flConstDirLightAmount );
+
+	// New-style computation of vertex lighting
+	void ComputeModelVertexLighting( IHandleEntity *pProp, 
+		mstudiomodel_t *pModel, OptimizedModel::ModelLODHeader_t *pVtxLOD,
+		matrix3x4_t& matrix, Vector4D *pTempMem, color24 *pLighting );
+
+	void SetFullbrightLightingState( int nCount, MaterialLightingState_t *pState );
+
+	void EngineLightingToMaterialLighting( MaterialLightingState_t *pLightingState, const Vector &vecLightingOrigin, const LightingState_t &srcLightingState );
+
+	ColorMeshCache_t m_ColorMeshCache;
+
+	// Model instance data
+	// Handles escape through IVModelRender; the per-instance loops below are order-independent.
+	ks::slot_pool< ModelInstance_t, ModelInstanceHandle_t > m_ModelInstances;
+
+	// current active model
+	studiohdr_t *m_pStudioHdr;
+
+	bool m_bSuppressEngineLighting;
+
+	ks::idict< DataCacheHandle_t > m_CachedStaticPropColorData;
+	std::recursive_mutex m_CachedStaticPropMutex;
+
+	// Allocator for static prop color mesh vertex buffers (all are pooled into one VB)
+	IPooledVBAllocator	m_colorMeshVBAllocator;
 };

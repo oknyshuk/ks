@@ -11,7 +11,6 @@ import ks.math.compressed_vector;
 import ks.math.mathlib;
 import ks.math.vector;
 import ks.platform;
-import ks.simd;
 import ks.tier1.keyvalues;
 import ks.tier1.strtools;
 
@@ -28,6 +27,7 @@ import ks.tier1.strtools;
 
 #include "sos_op.h"
 #include "sos_op_occlusion.h"
+#include "sos_op_kinds.h"
 
 #include "snd_dma.h"
 #include "../../cl_splitscreen.h"
@@ -52,7 +52,7 @@ SOS_REGISTER_INPUT_FLOAT( CSosOperatorOcclusion, m_flInputPosition, SO_VEC3, "in
 SOS_REGISTER_OUTPUT_FLOAT( CSosOperatorOcclusion, m_flOutput, SO_SINGLE, "output" )
 SOS_END_OPERATOR_CONSTRUCTOR( CSosOperatorOcclusion, "calc_occlusion"  )
 
-void CSosOperatorOcclusion::SetDefaults( void *pVoidMem ) const
+void CSosOperatorOcclusion::SetDefaults_Impl( void *pVoidMem ) const
 {
 	CSosOperatorOcclusion_t *pStructMem = (CSosOperatorOcclusion_t *)pVoidMem;
 
@@ -66,7 +66,7 @@ void CSosOperatorOcclusion::SetDefaults( void *pVoidMem ) const
 	
 }
 
-void CSosOperatorOcclusion::Execute( void *pVoidMem, channel_t *pChannel, CScratchPad *pScratchPad, CSosOperatorStack *pStack, int nOpIndex ) const
+void CSosOperatorOcclusion::Execute_Impl( void *pVoidMem, channel_t *pChannel, CScratchPad *pScratchPad, CSosOperatorStack *pStack, int nOpIndex ) const
 {
 	CSosOperatorOcclusion_t *pStructMem = (CSosOperatorOcclusion_t *)pVoidMem;
 
@@ -154,17 +154,17 @@ void CSosOperatorOcclusion::Execute( void *pVoidMem, channel_t *pChannel, CScrat
 
 }
 
-void CSosOperatorOcclusion::Print( void *pVoidMem, CSosOperatorStack *pStack, int nOpIndex, int nLevel ) const
+void CSosOperatorOcclusion::Print_Impl( void *pVoidMem, CSosOperatorStack *pStack, int nOpIndex, int nLevel ) const
 {
 	//	CSosOperatorOcclusion_t *pStructMem = (CSosOperatorOcclusion_t *)pVoidMem;
 	PrintBaseParams( pVoidMem, pStack, nOpIndex, nLevel );
 
 }
-void CSosOperatorOcclusion::OpHelp( ) const
+void CSosOperatorOcclusion::OpHelp_Impl( ) const
 {
 
 }
-void CSosOperatorOcclusion::ParseKV( CSosOperatorStack *pStack, void *pVoidMem, KeyValues *pOpKeys ) const
+void CSosOperatorOcclusion::ParseKV_Impl( CSosOperatorStack *pStack, void *pVoidMem, KeyValues *pOpKeys ) const
 {
 	CSosOperatorOcclusion_t *pStructMem = (CSosOperatorOcclusion_t *)pVoidMem;
 	KeyValues *pParams = pOpKeys->GetFirstSubKey();

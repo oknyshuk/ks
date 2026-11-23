@@ -9,7 +9,6 @@
 //#include "port.h"
 import ks.core.dbg;
 import ks.platform;
-import ks.simd;
 import ks.tier1.strtools;
 #include "textconsole.h"
 import std;
@@ -18,7 +17,7 @@ import std;
 // Construction/Destruction
 //////////////////////////////////////////////////////////////////////
 
-bool CTextConsole::Init( /*IBaseSystem * system*/ )
+bool CTextConsole::InitBase()
 {
 	//m_System = system;	// NULL or a valid base system interface
 
@@ -51,11 +50,6 @@ void CTextConsole::SetVisible( bool visible )
 bool CTextConsole::IsVisible()
 {
 	return m_ConsoleVisible;
-}
-
-
-void CTextConsole::ShutDown( void )
-{
 }
 
 

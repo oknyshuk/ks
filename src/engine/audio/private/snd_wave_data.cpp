@@ -10,7 +10,6 @@ import ks.core.types;
 import ks.core.vprof;
 import ks.core.wchartypes;
 import ks.platform;
-import ks.simd;
 import ks.tier1.convar;
 import ks.tier1.filename_table;
 import ks.tier1.handle_table;
@@ -36,6 +35,7 @@ import ks.tier1.strtools;
 
 #include "audio/private/posix_stubs.h"
 import std;
+import ks.tier1.closed_set;
 #include "cdll_int.h"
 #include "tier3/tier3.h"
 
@@ -212,7 +212,7 @@ public:
 
 	void Init( unsigned int nMemorySize )
 	{
-#if defined(LINUX) && !defined(DEDICATED)
+#if !defined(DEDICATED)
 		m_nMaxMemorySize = -1;
 #else
 		// can be -1 (i.e. unlimited, no implicit purge occurs via create)
@@ -2133,14 +2133,14 @@ public:
 	~CWaveDataStreamAsync( void );
 
 	// return the source pointer (mixer needs this to determine some things like sampling rate)
-	CAudioSource &Source( void ) { return m_source; }
+	CAudioSource &Source_Impl( void ) { return m_source; }
 
 	// Read data from the source - this is the primary function of a IWaveData subclass
 	// Get the data from the buffer (or reload from disk)
-	int ReadSourceData( void **pData, int64 sampleIndex, int sampleCount, char copyBuf[AUDIOSOURCE_COPYBUF_SIZE] );
+	int ReadSourceData_Impl( void **pData, int64 sampleIndex, int sampleCount, char copyBuf[AUDIOSOURCE_COPYBUF_SIZE] );
 	bool IsValid() { return m_bValid; }
-	bool IsReadyToMix();
-	void UpdateLoopPosition( int nLoopPosition );
+	bool IsReadyToMix_Impl();
+	void UpdateLoopPosition_Impl( int nLoopPosition );
 
 private:
 	CWaveDataStreamAsync( const CWaveDataStreamAsync & );
@@ -2191,6 +2191,30 @@ private:
 	unsigned int			m_bValid : 1;
 };
 
+// Iterator for wave data in memory (this is to abstract streaming/buffering)
+class CWaveDataMemoryAsync : public IWaveData
+{
+public:
+	CWaveDataMemoryAsync( CAudioSource &source );
+	~CWaveDataMemoryAsync( void ) {}
+	CAudioSource &Source_Impl( void ) { return m_source; }
+	
+	int ReadSourceData_Impl( void **pData, int64 sampleIndex, int sampleCount, char copyBuf[AUDIOSOURCE_COPYBUF_SIZE] );
+	bool IsReadyToMix_Impl();
+	void UpdateLoopPosition_Impl( int nLoopPosition );
+
+private:
+	CAudioSource		&m_source;	// pointer to source
+};
+
+// The closed set of wave data; IWaveData's dispatchers are at the end of this file.
+inline constexpr std::meta::info kWaveData[] = {
+	^^CWaveDataStreamAsync,
+	^^CWaveDataMemoryAsync,
+	^^CWaveDataVoice,
+};
+using WaveDataKinds = ks::closed_set< ^^IWaveData, kWaveData >;
+
 CWaveDataStreamAsync::CWaveDataStreamAsync
 	( 
 		CAudioSource &source, 
@@ -2202,7 +2226,7 @@ CWaveDataStreamAsync::CWaveDataStreamAsync
 		int startOffset,
 		SoundError &soundError
 	) : 
-	IWaveData( WaveDataKind::StreamAsync ),
+	IWaveData( WaveDataKinds::kind_of< CWaveDataStreamAsync > ),
 	m_source( source ), 
 	m_dataStart( fileStart ), 
 	m_dataSize( fileSize ), 
@@ -2289,7 +2313,7 @@ char const *CWaveDataStreamAsync::GetFileName()
 // Purpose: 
 // Output : Returns true on success, false on failure.
 //-----------------------------------------------------------------------------
-bool CWaveDataStreamAsync::IsReadyToMix()
+bool CWaveDataStreamAsync::IsReadyToMix_Impl()
 {
 	// If not async loaded, start mixing right away
 	if ( !m_source.IsAsyncLoad() && !snd_async_fullyasync.GetBool() )
@@ -2314,7 +2338,7 @@ bool CWaveDataStreamAsync::IsReadyToMix()
 // Purpose: 
 // Output : Returns true on success, false on failure.
 //-----------------------------------------------------------------------------
-void CWaveDataStreamAsync::UpdateLoopPosition( int nLoopPosition )
+void CWaveDataStreamAsync::UpdateLoopPosition_Impl( int nLoopPosition )
 {
 	if ( m_hStream != INVALID_STREAM_HANDLE )
 	{
@@ -2331,7 +2355,7 @@ void CWaveDataStreamAsync::UpdateLoopPosition( int nLoopPosition )
 //			copyBuf[AUDIOSOURCE_COPYBUF_SIZE] - 
 // Output : int
 //-----------------------------------------------------------------------------
-int CWaveDataStreamAsync::ReadSourceData( void **pData, int64 sampleIndex, int sampleCount, char copyBuf[AUDIOSOURCE_COPYBUF_SIZE] )
+int CWaveDataStreamAsync::ReadSourceData_Impl( void **pData, int64 sampleIndex, int sampleCount, char copyBuf[AUDIOSOURCE_COPYBUF_SIZE] )
 {
 	int nOldBufferCount = m_bufferCount;
 	int nOldSampleIndex = m_sampleIndex;
@@ -2496,27 +2520,13 @@ int CWaveDataStreamAsync::ReadSourceData( void **pData, int64 sampleIndex, int s
 //-----------------------------------------------------------------------------
 // Purpose: Iterator for wave data (this is to abstract streaming/buffering)
 //-----------------------------------------------------------------------------
-class CWaveDataMemoryAsync : public IWaveData
-{
-public:
-	CWaveDataMemoryAsync( CAudioSource &source );
-	~CWaveDataMemoryAsync( void ) {}
-	CAudioSource &Source( void ) { return m_source; }
-	
-	int ReadSourceData( void **pData, int64 sampleIndex, int sampleCount, char copyBuf[AUDIOSOURCE_COPYBUF_SIZE] );
-	bool IsReadyToMix();
-	void UpdateLoopPosition( int nLoopPosition );
-
-private:
-	CAudioSource		&m_source;	// pointer to source
-};
 
 //-----------------------------------------------------------------------------
 // Purpose: 
 // Input  : &source - 
 //-----------------------------------------------------------------------------
 CWaveDataMemoryAsync::CWaveDataMemoryAsync( CAudioSource &source ) : 
-	IWaveData( WaveDataKind::MemoryAsync ),
+	IWaveData( WaveDataKinds::kind_of< CWaveDataMemoryAsync > ),
 	m_source(source) 
 {
 }
@@ -2529,7 +2539,7 @@ CWaveDataMemoryAsync::CWaveDataMemoryAsync( CAudioSource &source ) :
 //			copyBuf[AUDIOSOURCE_COPYBUF_SIZE] - 
 // Output : int
 //-----------------------------------------------------------------------------
-int CWaveDataMemoryAsync::ReadSourceData( void **pData, int64 sampleIndex, int sampleCount, char copyBuf[AUDIOSOURCE_COPYBUF_SIZE] )
+int CWaveDataMemoryAsync::ReadSourceData_Impl( void **pData, int64 sampleIndex, int sampleCount, char copyBuf[AUDIOSOURCE_COPYBUF_SIZE] )
 {
 	return m_source.GetOutputData( pData, sampleIndex, sampleCount, copyBuf );
 }
@@ -2538,7 +2548,7 @@ int CWaveDataMemoryAsync::ReadSourceData( void **pData, int64 sampleIndex, int s
 // Purpose: 
 // Output : Returns true on success, false on failure.
 //-----------------------------------------------------------------------------
-bool CWaveDataMemoryAsync::IsReadyToMix()
+bool CWaveDataMemoryAsync::IsReadyToMix_Impl()
 {
 	if ( !m_source.IsAsyncLoad() && !snd_async_fullyasync.GetBool() )
 	{
@@ -2562,7 +2572,7 @@ bool CWaveDataMemoryAsync::IsReadyToMix()
 	return false;
 }
 
-void CWaveDataMemoryAsync::UpdateLoopPosition( int nLoopPosition )
+void CWaveDataMemoryAsync::UpdateLoopPosition_Impl( int nLoopPosition )
 {
 	// Should not be necessary in this implementation...
 	contract_assert( false );
@@ -2602,62 +2612,33 @@ IWaveData *CreateWaveDataMemory( CAudioSource &source )
 
 
 //-----------------------------------------------------------------------------
-// IWaveData dispatch: the wave data are a closed set (WaveDataKind), so the interface switches on
-// the kind and calls the member of the same name of the object's class.
+// IWaveData dispatch
 //-----------------------------------------------------------------------------
+CWaveDataVoice::CWaveDataVoice( CAudioSourceWave &source ) : IWaveData( WaveDataKinds::kind_of< CWaveDataVoice > ), m_source( source ) {}
+
 void IWaveData::Delete( IWaveData *pData )
 {
 	if ( !pData )
 		return;
-	switch ( pData->m_Kind )
-	{
-	case WaveDataKind::StreamAsync: delete static_cast< CWaveDataStreamAsync * >( pData ); return;
-	case WaveDataKind::MemoryAsync: delete static_cast< CWaveDataMemoryAsync * >( pData ); return;
-	case WaveDataKind::Voice: delete static_cast< CWaveDataVoice * >( pData ); return;
-	}
-	std::unreachable();
+	WaveDataKinds::visit( pData->m_Kind, [&]< class T >() { delete static_cast< T * >( pData ); } );
 }
 
 CAudioSource &IWaveData::Source( void )
 {
-	switch ( m_Kind )
-	{
-	case WaveDataKind::StreamAsync: return static_cast< CWaveDataStreamAsync * >( this )->Source();
-	case WaveDataKind::MemoryAsync: return static_cast< CWaveDataMemoryAsync * >( this )->Source();
-	case WaveDataKind::Voice: return static_cast< CWaveDataVoice * >( this )->Source();
-	}
-	std::unreachable();
+	return WaveDataKinds::dispatch< ^^IWaveData::Source_Impl >( this, m_Kind );
 }
 
 int IWaveData::ReadSourceData( void **pData, int64 sampleIndex, int sampleCount, char copyBuf[AUDIOSOURCE_COPYBUF_SIZE] )
 {
-	switch ( m_Kind )
-	{
-	case WaveDataKind::StreamAsync: return static_cast< CWaveDataStreamAsync * >( this )->ReadSourceData( pData, sampleIndex, sampleCount, copyBuf );
-	case WaveDataKind::MemoryAsync: return static_cast< CWaveDataMemoryAsync * >( this )->ReadSourceData( pData, sampleIndex, sampleCount, copyBuf );
-	case WaveDataKind::Voice: return static_cast< CWaveDataVoice * >( this )->ReadSourceData( pData, sampleIndex, sampleCount, copyBuf );
-	}
-	std::unreachable();
+	return WaveDataKinds::dispatch< ^^IWaveData::ReadSourceData_Impl >( this, m_Kind, pData, sampleIndex, sampleCount, copyBuf );
 }
 
 bool IWaveData::IsReadyToMix()
 {
-	switch ( m_Kind )
-	{
-	case WaveDataKind::StreamAsync: return static_cast< CWaveDataStreamAsync * >( this )->IsReadyToMix();
-	case WaveDataKind::MemoryAsync: return static_cast< CWaveDataMemoryAsync * >( this )->IsReadyToMix();
-	case WaveDataKind::Voice: return static_cast< CWaveDataVoice * >( this )->IsReadyToMix();
-	}
-	std::unreachable();
+	return WaveDataKinds::dispatch< ^^IWaveData::IsReadyToMix_Impl >( this, m_Kind );
 }
 
 void IWaveData::UpdateLoopPosition( int nLoopPosition )
 {
-	switch ( m_Kind )
-	{
-	case WaveDataKind::StreamAsync: static_cast< CWaveDataStreamAsync * >( this )->UpdateLoopPosition( nLoopPosition ); return;
-	case WaveDataKind::MemoryAsync: static_cast< CWaveDataMemoryAsync * >( this )->UpdateLoopPosition( nLoopPosition ); return;
-	case WaveDataKind::Voice: static_cast< CWaveDataVoice * >( this )->UpdateLoopPosition( nLoopPosition ); return;
-	}
-	std::unreachable();
+	WaveDataKinds::dispatch< ^^IWaveData::UpdateLoopPosition_Impl >( this, m_Kind, nLoopPosition );
 }

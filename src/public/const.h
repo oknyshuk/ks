@@ -4,7 +4,6 @@
 
 import std;
 import ks.platform;
-import ks.simd;
 
 // the command line param to tell dedicated server to restart 
 // if they are out of date
@@ -406,16 +405,6 @@ inline constexpr auto MAX_ENTITY_MSG_DATA = 255;
 
 typedef std::recursive_mutex CSourceMutex;
 
-#if defined( CLIENT_DLL )
-#define IsServerDll() false
-#define IsClientDll() true
-#elif defined( GAME_DLL )
-#define IsServerDll() true
-#define IsClientDll() false
-#else
-#define IsServerDll() false
-#define IsClientDll() false
-#endif
 
 
 #define IsValveDedicated() false

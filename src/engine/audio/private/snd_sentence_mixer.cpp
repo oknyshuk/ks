@@ -7,7 +7,6 @@
 
 
 import ks.platform;
-import ks.simd;
 #include "sound.h"
 import std;
 #include "soundservice.h"
@@ -22,6 +21,7 @@ import std;
 #include "audio/private/posix_stubs.h"
 #include "vox_private.h"
 #include "snd_sentence_mixer.h"
+#include "snd_audio_mixer_kinds.h"
 
 //-----------------------------------------------------------------------------
 // Purpose: This replaces the old sentence logic that was integrated with the
@@ -37,7 +37,7 @@ CAudioMixer *CreateSentenceMixer( voxword_t *pWords )
 	return nullptr;
 }
 
-CSentenceMixer::CSentenceMixer( voxword_t *pWords ) : CAudioMixer( AudioMixerKind::Sentence )
+CSentenceMixer::CSentenceMixer( voxword_t *pWords ) : CAudioMixer( AudioMixerKinds::kind_of< CSentenceMixer > )
 {
 	// count the expected number of words
 	m_nNumWords = 0;
@@ -91,7 +91,7 @@ CSentenceMixer::~CSentenceMixer( void )
 // Purpose: 
 // Output : Returns true if mixing can commence, false otherwise
 //-----------------------------------------------------------------------------
-bool CSentenceMixer::IsReadyToMix()
+bool CSentenceMixer::IsReadyToMix_Impl()
 {
 	if ( !m_pCurrentWordMixer )
 	{
@@ -139,7 +139,7 @@ bool CSentenceMixer::IsReadyToMix()
 	return true;
 }
 
-bool CSentenceMixer::ShouldContinueMixing( void )
+bool CSentenceMixer::ShouldContinueMixing_Impl( void )
 {
 	if ( m_pCurrentWordMixer )
 	{
@@ -150,7 +150,7 @@ bool CSentenceMixer::ShouldContinueMixing( void )
 	return false;
 }
 
-CAudioSource *CSentenceMixer::GetSource( void )
+CAudioSource *CSentenceMixer::GetSource_Impl( void )
 {
 	if ( m_pCurrentWordMixer )
 	{
@@ -161,7 +161,7 @@ CAudioSource *CSentenceMixer::GetSource( void )
 }
 	
 // get the current position (next sample to be mixed)
-int CSentenceMixer::GetSamplePosition( void )
+int CSentenceMixer::GetSamplePosition_Impl( void )
 {
 	if ( m_pCurrentWordMixer )
 	{
@@ -171,12 +171,12 @@ int CSentenceMixer::GetSamplePosition( void )
 	return 0;
 }
 
-bool CSentenceMixer::IsSetSampleStartSupported() const
+bool CSentenceMixer::IsSetSampleStartSupported_Impl() const
 {
 	return true;
 }
 
-void CSentenceMixer::SetSampleStart( int newPosition )
+void CSentenceMixer::SetSampleStart_Impl( int newPosition )
 {
 	if ( m_pCurrentWordMixer )
 	{
@@ -185,7 +185,7 @@ void CSentenceMixer::SetSampleStart( int newPosition )
 }
 
 // End playback at newEndPosition
-void CSentenceMixer::SetSampleEnd( int newEndPosition )
+void CSentenceMixer::SetSampleEnd_Impl( int newEndPosition )
 {
 	if ( m_pCurrentWordMixer )
 	{
@@ -193,7 +193,7 @@ void CSentenceMixer::SetSampleEnd( int newEndPosition )
 	}
 }
 
-void CSentenceMixer::SetStartupDelaySamples( int delaySamples )
+void CSentenceMixer::SetStartupDelaySamples_Impl( int delaySamples )
 {
 	if ( m_pCurrentWordMixer )
 	{
@@ -249,7 +249,7 @@ CAudioMixer *CSentenceMixer::LoadWord( int nWord )
 	return pMixer;
 }
 
-float CSentenceMixer::ModifyPitch( float pitch )
+float CSentenceMixer::ModifyPitch_Impl( float pitch )
 {
 	if ( m_pCurrentWordMixer )
 	{
@@ -261,7 +261,7 @@ float CSentenceMixer::ModifyPitch( float pitch )
 	return pitch;
 }
 
-float CSentenceMixer::GetVolumeScale( void )
+float CSentenceMixer::GetVolumeScale_Impl( void )
 {
 	if ( m_pCurrentWordMixer )
 	{
@@ -275,14 +275,14 @@ float CSentenceMixer::GetVolumeScale( void )
 	return 1.0f;
 }
 
-int  CSentenceMixer::SkipSamples( channel_t *pChannel, int sampleCount, int outputRate, int outputOffset )
+int  CSentenceMixer::SkipSamples_Impl( channel_t *pChannel, int sampleCount, int outputRate, int outputOffset )
 {
 	contract_assert( 0 );
 	return 0;
 }
 
 // return number of samples mixed
-int CSentenceMixer::MixDataToDevice( channel_t *pChannel, int sampleCount, int outputRate, int outputOffset )
+int CSentenceMixer::MixDataToDevice_Impl( channel_t *pChannel, int sampleCount, int outputRate, int outputOffset )
 {
 	if ( !m_pCurrentWordMixer )
 	{

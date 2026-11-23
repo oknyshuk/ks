@@ -11,7 +11,6 @@ import ks.math.transform;
 import ks.math.vector;
 import ks.math.vmatrix;
 import ks.platform;
-import ks.simd;
 #include "studio.h"
 #include "studiorender.h"
 #include "studiorendercontext.h"

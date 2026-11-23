@@ -6,7 +6,6 @@
 
 import ks.core.logging;
 import ks.platform;
-import ks.simd;
 import ks.tier1.createinterface;
 import ks.tier1.interfaces;
 import std;
@@ -19,7 +18,6 @@ class IPhysics;
 class IMDLCache;
 class IMatSystemSurface;
 class IInputSystem;
-class IDedicatedExports;
 class ISoundEmitterSystemBase;
 
 
@@ -39,7 +37,7 @@ extern CreateInterfaceFn g_GameSystemFactory;
 // Singleton interfaces
 //-----------------------------------------------------------------------------
 extern IPhysics *g_pPhysics;
-extern IDedicatedExports *dedicated;
+extern bool g_bDedicatedExports;
 
 //-----------------------------------------------------------------------------
 // Other singletons
@@ -78,7 +76,6 @@ bool Sys_MessageBox(const char *title, const char *info, bool bShowOkAndCancel);
 bool ServerDLL_Load( bool bServerOnly );
 void ServerDLL_Unload();
 
-extern CreateInterfaceFn g_ServerFactory;
 
 const char *Sys_GetVersionString();
 const char *Sys_GetProductString();

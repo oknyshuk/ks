@@ -6,6 +6,7 @@
 #include "treeleaf_ps20.inc"
 #include "treeleaf_ps20b.inc"
 #include "treeleaf_vs20.inc"
+#include "shader_classes.h"
 
 BEGIN_VS_SHADER_FLAGS( TreeLeaf, "Help for TreeLeaf", SHADER_NOT_EDITABLE )
 

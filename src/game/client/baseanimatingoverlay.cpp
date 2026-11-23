@@ -2,7 +2,7 @@
 // Copyright (c) 1996-2005 Valve Corporation
 
 module;
-#include <math.h>
+#include "game_entry.h"
 #include "bone_setup.h"
 #include "client_class.h"
 #include "edict.h"
@@ -17,8 +17,13 @@ module;
 #include "networkvar.h"
 #include "vphysics_interface.h"
 module ks.client;
+import :gamesystem_kinds;
+import :baseanimatingoverlay;
 
+
+import :entity_kinds;
 import std;
+import std.compat;
 import ks.core.basetypes;
 import ks.core.dbg;
 import ks.core.numeric;
@@ -27,35 +32,51 @@ import ks.math.mathlib;
 import ks.math.ssemath;
 import ks.math.vector;
 import ks.platform;
-import ks.simd;
 import ks.tier1.convar;
 import ks.tier1.interpolatedvar;
 import ks.tier1.lerp_functions;
 import ks.tier1.rangecheckedvar;
 import ks.tier1.reflect_wirevar;
 import ks.game.ai_activity;
-import :baseentity;
-import :props;
-import :baseanimatedtextureproxy;
-import :iinput;
-import :util;
-import :sharedvar;
+import :animating;
+import :brush;
+import :clientmode;
+import :combat_character;
+import :core_types;
+import :cstrike15.gamerules;
+import :cstrike15.hud;
+import :cstrike15.player;
+import :cstrike15.stats;
+import :cstrike15.weapons;
+import :effects;
+import :entity;
+import :entity_core;
+import :entity_handle;
+import :entity_list;
+import :env_lighting;
+import :flex;
+import :game_system;
+import :gamerules;
+import :hud_core;
+import :particles;
+import :player;
+import :reflect_fields;
+import :render;
+import :shared_defs;
+import :vscript_glue;
+import :weapon_info;
 import :precache;
-import :noopanimcontroller;
 import ks.game.shareddefs;
 import :achievements_and_stats_interface;
-import :particlemgr;
 import ks.game.mapentities_shared;
 import ks.core.cmdline;
 import ks.tier1.createinterface;
 import ks.tier1.interfaces;
 import ks.tier1.registry;
 import ks.game.gamemovement;
-import :cstrike15.cs_player;
 import :cstrike15.cs_player_shared;
 import ks.core.random;
 import ks.math.vector2d;
-import :cstrike15.cs_shareddefs;
 import :econ.econ_item_schema_minimal;
 
 class CAnimationLayer;
@@ -261,7 +282,7 @@ void ResizeAnimationLayerCallback( void *pStruct, int offsetToUtlVector, int len
 		// Rebind all the variables in the ent's list.
 		for ( int i=0; i < len; i++ )
 		{
-			IInterpolatedVar *pWatcher = &(*pVecIV)[ i ];
+			CInterpolatedVar< CAnimationLayer > *pWatcher = &(*pVecIV)[ i ];
 			pWatcher->SetDebugName( s_m_iv_AnimOverlayNames[i] );
 			pEnt->AddVar( &layers[i], pWatcher, LATCH_ANIMATION_VAR, true );
 		}
@@ -312,9 +333,9 @@ int CBaseAnimatingOverlay::GetNumAnimOverlays() const
 	return std::ssize( m_AnimOverlay );
 }
 
-void CBaseAnimatingOverlay::GetRenderBounds( Vector& theMins, Vector& theMaxs )
+void CBaseAnimatingOverlay::GetRenderBounds_Impl( Vector& theMins, Vector& theMaxs )
 {
-	BaseClass::GetRenderBounds( theMins, theMaxs );
+	BaseClass::GetRenderBounds_Impl( theMins, theMaxs );
 
 	if ( IsRagdoll() )
 		return;
@@ -342,9 +363,9 @@ void CBaseAnimatingOverlay::GetRenderBounds( Vector& theMins, Vector& theMaxs )
 	}
 }
 
-bool CBaseAnimatingOverlay::Interpolate( float flCurrentTime )
+bool CBaseAnimatingOverlay::Interpolate_Impl( float flCurrentTime )
 {
-	bool bOk = BaseClass::Interpolate( flCurrentTime );
+	bool bOk = BaseClass::Interpolate_Impl( flCurrentTime );
 
 	CheckForLayerPhysicsInvalidate();
 
@@ -425,9 +446,9 @@ void CBaseAnimatingOverlay::CheckForLayerChanges( CStudioHdr *hdr, float current
 }
 
 //#define DEBUG_TF2_OVERLAYS
-void CBaseAnimatingOverlay::AccumulateLayers( IBoneSetup &boneSetup, BoneVector pos[], BoneQuaternion q[], float currentTime )
+void CBaseAnimatingOverlay::AccumulateLayers_Impl( IBoneSetup &boneSetup, BoneVector pos[], BoneQuaternion q[], float currentTime )
 {
-	BaseClass::AccumulateLayers( boneSetup, pos, q, currentTime );
+	BaseClass::AccumulateLayers_Impl( boneSetup, pos, q, currentTime );
 	int i;
 
 	// resort the layers
@@ -543,7 +564,7 @@ void CBaseAnimatingOverlay::AccumulateLayers( IBoneSetup &boneSetup, BoneVector 
 // Purpose: Check to see if the sequence or weapon changed, if so find a matching sequence or clear the dispatch
 //-----------------------------------------------------------------------------
 
-bool CBaseAnimatingOverlay::UpdateDispatchLayer( CAnimationLayer *pLayer, CStudioHdr *pWeaponStudioHdr, int iSequence )
+bool CBaseAnimatingOverlay::UpdateDispatchLayer_Impl( CAnimationLayer *pLayer, CStudioHdr *pWeaponStudioHdr, int iSequence )
 {
 	if ( !pWeaponStudioHdr || !pLayer )
 	{
@@ -759,7 +780,7 @@ void CBaseAnimatingOverlay::RegenerateDispatchedLayers( IBoneSetup &boneSetup, B
 	}
 }
 
-void CBaseAnimatingOverlay::DoAnimationEvents( CStudioHdr *pStudioHdr )
+void CBaseAnimatingOverlay::DoAnimationEvents_Impl( CStudioHdr *pStudioHdr )
 {
 	MDLCACHE_CRITICAL_SECTION();
 	if ( !pStudioHdr || !pStudioHdr->SequencesAvailable() )
@@ -767,7 +788,7 @@ void CBaseAnimatingOverlay::DoAnimationEvents( CStudioHdr *pStudioHdr )
 
 	int nSequences = pStudioHdr->GetNumSeq();
 
-	BaseClass::DoAnimationEvents( pStudioHdr );
+	BaseClass::DoAnimationEvents_Impl( pStudioHdr );
 
 	bool watch = false; // V_strstr( hdr->name, "rifle" ) ? true : false;
 
@@ -891,9 +912,9 @@ void CBaseAnimatingOverlay::DoAnimationEvents( CStudioHdr *pStudioHdr )
 //-----------------------------------------------------------------------------
 // Purpose: 
 //-----------------------------------------------------------------------------
-CStudioHdr *CBaseAnimatingOverlay::OnNewModel()
+CStudioHdr *CBaseAnimatingOverlay::OnNewModel_Impl()
 {
-	CStudioHdr *hdr = BaseClass::OnNewModel();
+	CStudioHdr *hdr = BaseClass::OnNewModel_Impl();
 
 	//// Clear out animation layers
 	//for ( int i=0; i < std::ssize( m_AnimOverlay ); i++ )
@@ -1079,7 +1100,9 @@ void CBaseClientRenderTargets::ShutdownClientRenderTargets()
 }
 
 static CBaseClientRenderTargets g_BaseClientRenderTargets;
-static InterfaceReg s_Reg_CBaseClientRenderTargets_IClientRenderTargets( side_registry(), []() -> void * { return static_cast<IClientRenderTargets *>( &g_BaseClientRenderTargets ); }, CLIENTRENDERTARGETS_INTERFACE_VERSION );;
+extern "C++" {
+namespace ks::client { IClientRenderTargets &render_targets() { return g_BaseClientRenderTargets; } }
+}
 
 class CBaseCombatCharacter;
 class CBaseCombatWeapon;
@@ -1103,7 +1126,7 @@ CBaseCombatCharacter::CBaseCombatCharacter()
 //-----------------------------------------------------------------------------
 // Purpose: 
 //-----------------------------------------------------------------------------
-CBaseCombatCharacter::~CBaseCombatCharacter()
+CBaseCombatCharacter::~CBaseCombatCharacter() noexcept
 {
 }
 
@@ -1120,7 +1143,7 @@ int	CBaseCombatCharacter::GetAmmoCount( char *szName ) const
 //-----------------------------------------------------------------------------
 // Purpose: Overload our muzzle flash and send it to any actively held weapon
 //-----------------------------------------------------------------------------
-void CBaseCombatCharacter::DoMuzzleFlash()
+void CBaseCombatCharacter::DoMuzzleFlash_Impl()
 {
 	// Our weapon takes our muzzle flash command
 	CBaseCombatWeapon *pWeapon = GetActiveWeapon();
@@ -1131,13 +1154,13 @@ void CBaseCombatCharacter::DoMuzzleFlash()
 	}
 	else
 	{
-		BaseClass::DoMuzzleFlash();
+		BaseClass::DoMuzzleFlash_Impl();
 	}
 }
 
-void CBaseCombatCharacter::OnDataChanged( DataUpdateType_t updateType )
+void CBaseCombatCharacter::OnDataChanged_Impl( DataUpdateType_t updateType )
 {
-	BaseClass::OnDataChanged( updateType );
+	BaseClass::OnDataChanged_Impl( updateType );
 
 	// view weapon model cache monitoring
 	// NOTE: expected to be updated ONLY once per frame for the primary player ONLY!
@@ -1207,7 +1230,7 @@ void CBaseCombatCharacter::OnDataChanged( DataUpdateType_t updateType )
 			if ( weaponEntIndex > 0 ) //0 is a valid entity index, but will never be used for a weapon
 			{			
 				CBaseEntity *pEnt = cl_entitylist->GetEnt( weaponEntIndex );
-				CBaseCombatWeapon *pWeapon = dynamic_cast< CBaseCombatWeapon * >( pEnt );
+				CBaseCombatWeapon *pWeapon = entity_cast<CBaseCombatWeapon>( pEnt );
 				if ( pWeapon )
 				{
 					worldWeapons[nNumWorldWeapons] = pWeapon->GetWorldModel();
@@ -1286,7 +1309,7 @@ bool CBaseCombatCharacter::SwitchToNextBestWeapon(CBaseCombatWeapon *pCurrent)
 // Input  :
 // Output : true is switch succeeded
 //-----------------------------------------------------------------------------
-bool CBaseCombatCharacter::Weapon_Switch( CBaseCombatWeapon *pWeapon, int viewmodelindex /*=0*/ ) 
+bool CBaseCombatCharacter::Weapon_Switch_Impl( CBaseCombatWeapon *pWeapon, int viewmodelindex /*=0*/ ) 
 {
 	if ( pWeapon == nullptr )
 		return false;
@@ -1323,7 +1346,7 @@ bool CBaseCombatCharacter::Weapon_Switch( CBaseCombatWeapon *pWeapon, int viewmo
 // Purpose: Returns whether or not we can switch to the given weapon.
 // Input  : pWeapon - 
 //-----------------------------------------------------------------------------
-bool CBaseCombatCharacter::Weapon_CanSwitchTo( CBaseCombatWeapon *pWeapon )
+bool CBaseCombatCharacter::Weapon_CanSwitchTo_Impl( CBaseCombatWeapon *pWeapon )
 {
 	if (IsPlayer())
 	{
@@ -1350,7 +1373,7 @@ bool CBaseCombatCharacter::Weapon_CanSwitchTo( CBaseCombatWeapon *pWeapon )
 // Purpose: 
 // Output : CBaseCombatWeapon
 //-----------------------------------------------------------------------------
-CBaseCombatWeapon *CBaseCombatCharacter::GetActiveWeapon() const
+CBaseCombatWeapon *CBaseCombatCharacter::GetActiveWeapon_Impl() const
 {
 	return m_hActiveWeapon;
 }
@@ -1512,7 +1535,7 @@ CBaseCombatWeapon *CBaseCombatCharacter::Weapon_GetPosition( int position ) cons
 	return nullptr;
 }
 
-int CBaseCombatCharacter::BloodColor()
+int CBaseCombatCharacter::BloodColor_Impl()
 {
 	return m_bloodColor;
 }
@@ -1532,12 +1555,6 @@ make IsVisible fail.  Then checks points in space to get environmental reasons.
 This is LOS, plus invisibility and fog and smoke and such.
 */
 
-enum VisCacheResult_t
-{
-	VISCACHE_UNKNOWN = 0,
-	VISCACHE_IS_VISIBLE,
-	VISCACHE_IS_NOT_VISIBLE,
-};
 
 enum
 {
@@ -1546,55 +1563,6 @@ enum
 
 static constexpr auto VIS_CACHE_ENTRY_LIFE = .090f;
 
-class CCombatCharVisCache : public CAutoGameSystemPerFrame
-{
-public:
-	virtual void FrameUpdatePreEntityThink();
-	virtual void LevelShutdownPreEntity();
-
-private:
-	struct VisCacheKey_t
-	{
-		CHandle< CBaseCombatCharacter >	m_hEntity1;
-		CHandle< CBaseCombatCharacter >	m_hEntity2;
-	};
-
-	struct CVisCacheKeyLess
-	{
-		bool operator()( const VisCacheKey_t &lhs, const VisCacheKey_t &rhs ) const
-		{
-			return ( std::memcmp( &lhs, &rhs, sizeof( VisCacheKey_t ) ) < 0 );
-		}
-	};
-
-	struct VisCacheEntry_t
-	{
-		float							m_flTime;
-		bool							m_bEntity1CanSeeEntity2;
-		bool							m_bEntity2CanSeeEntity1;
-	};
-
-	using VisCacheMap_t = std::map< VisCacheKey_t, VisCacheEntry_t, CVisCacheKeyLess >;
-
-public:
-	// An entry, and whether the caller's pair is stored the other way round.
-	struct VisCacheRef_t
-	{
-		VisCacheMap_t::iterator	m_it;
-		bool					m_bValid;
-		bool					m_bReverse;
-	};
-
-	VisCacheRef_t LookupVisibility( const CBaseCombatCharacter *pChar1, CBaseCombatCharacter *pChar2 );
-	VisCacheResult_t HasVisibility( const VisCacheRef_t &ref ) const;
-	void RegisterVisibility( const VisCacheRef_t &ref, bool bChar1SeesChar2, bool bChar2SeesChar1 );
-
-private:
-	VisCacheMap_t m_VisCache;
-
-	mutable int m_nTestCount;
-	mutable int m_nHitCount;
-};
 
 void CCombatCharVisCache::FrameUpdatePreEntityThink()
 {
@@ -1617,7 +1585,7 @@ void CCombatCharVisCache::FrameUpdatePreEntityThink()
 	}
 }
 
-void CCombatCharVisCache::LevelShutdownPreEntity()
+void CCombatCharVisCache::LevelShutdownPreEntity_Impl()
 {
 	m_VisCache.clear();
 }
@@ -1744,35 +1712,6 @@ bool CBaseCombatCharacter::IsAbleToSee( CBaseCombatCharacter *pBCC, FieldOfViewC
 	return false;
 }
 
-class CTraceFilterNoCombatCharacters : public CTraceFilterSimple
-{
-public:
-	CTraceFilterNoCombatCharacters( const IHandleEntity *passentity = nullptr, int collisionGroup = COLLISION_GROUP_NONE )
-		: CTraceFilterSimple( passentity, collisionGroup )
-	{
-	}
-
-	virtual bool ShouldHitEntity( IHandleEntity *pHandleEntity, int contentsMask )
-	{
-		if ( CTraceFilterSimple::ShouldHitEntity( pHandleEntity, contentsMask ) )
-		{
-			CBaseEntity *pEntity = EntityFromEntityHandle( pHandleEntity );
-			if ( !pEntity )
-				return false;
-
-			if ( pEntity->MyCombatCharacterPointer() || pEntity->MyCombatWeaponPointer() )
-				return false;
-
-			// Honor BlockLOS - this lets us see through partially-broken doors, etc
-			if ( !pEntity->BlocksLOS() )
-				return false;
-
-			return true;
-		}
-
-		return false;
-	}
-};
 
 bool CBaseCombatCharacter::ComputeLOS( const Vector &vecEyePosition, const Vector &vecTarget ) const
 {
@@ -1900,4 +1839,52 @@ bool CBaseCombatCharacter::IsLineOfSightClear( const Vector &pos, LineOfSightChe
 
 		return trace.fraction == 1.0f;
 	}
+}
+
+
+CCombatCharVisCache::CCombatCharVisCache()
+{
+	m_kind = GameSystemKindIds::kind_of< CCombatCharVisCache >;
+}
+
+// the former virtuals of CBaseAnimatingOverlay, dispatched over the entity kinds (entity_kinds.cppm)
+auto CBaseAnimatingOverlay::NotifyOnLayerChangeCycle( const CAnimationLayer* pLayer, const float flNewCycle ) -> void
+{
+	return EntityKinds::dispatch< ^^CBaseAnimatingOverlay::NotifyOnLayerChangeCycle_Impl >( this, m_kind, pLayer, flNewCycle );
+}
+
+auto CBaseAnimatingOverlay::NotifyOnLayerChangeSequence( const CAnimationLayer* pLayer, const int nNewSequence ) -> void
+{
+	return EntityKinds::dispatch< ^^CBaseAnimatingOverlay::NotifyOnLayerChangeSequence_Impl >( this, m_kind, pLayer, nNewSequence );
+}
+
+auto CBaseAnimatingOverlay::NotifyOnLayerChangeWeight( const CAnimationLayer* pLayer, const float flNewWeight ) -> void
+{
+	return EntityKinds::dispatch< ^^CBaseAnimatingOverlay::NotifyOnLayerChangeWeight_Impl >( this, m_kind, pLayer, flNewWeight );
+}
+
+auto CBaseAnimatingOverlay::UpdateDispatchLayer( CAnimationLayer *pLayer, CStudioHdr *pWeaponStudioHdr, int iSequence ) -> bool
+{
+	return EntityKinds::dispatch< ^^CBaseAnimatingOverlay::UpdateDispatchLayer_Impl >( this, m_kind, pLayer, pWeaponStudioHdr, iSequence );
+}
+
+// the former virtuals of CBaseCombatCharacter, dispatched over the entity kinds (entity_kinds.cppm)
+auto CBaseCombatCharacter::DropPhysicsMag( const char *options ) -> void
+{
+	return EntityKinds::dispatch< ^^CBaseCombatCharacter::DropPhysicsMag_Impl >( this, m_kind, options );
+}
+
+auto CBaseCombatCharacter::GetActiveWeapon(  ) const -> CBaseCombatWeapon *
+{
+	return EntityKinds::dispatch< ^^CBaseCombatCharacter::GetActiveWeapon_Impl >( this, m_kind );
+}
+
+auto CBaseCombatCharacter::Weapon_CanSwitchTo( CBaseCombatWeapon *pWeapon ) -> bool
+{
+	return EntityKinds::dispatch< ^^CBaseCombatCharacter::Weapon_CanSwitchTo_Impl >( this, m_kind, pWeapon );
+}
+
+auto CBaseCombatCharacter::Weapon_Switch( CBaseCombatWeapon *pWeapon, int viewmodelindex ) -> bool
+{
+	return EntityKinds::dispatch< ^^CBaseCombatCharacter::Weapon_Switch_Impl >( this, m_kind, pWeapon, viewmodelindex );
 }

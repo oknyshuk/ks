@@ -2,8 +2,6 @@
 // Copyright (c) 1996-2005 Valve Corporation
 
 module;
-#include <math.h>
-#include <stdlib.h>
 #include <stdarg.h>
 #include "client_class.h"
 #include "reflect_recvtable.h"
@@ -42,22 +40,46 @@ module;
 #include "worldsize.h"
 #include "imaterialproxydict.h"
 module ks.client;
+import :tempent_kinds;
+import :basetempentity;
 
+
+import :entity_kinds;
 import ks.platform;
-import ks.simd;
 import ks.tier1.bitbuf;
 import ks.tier1.convar;
 import ks.tier1.createinterface;
 import ks.tier1.reflect_wirevar;
-import :props;
-import :iinput;
+import :animating;
+import :brush;
+import :clientmode;
+import :combat_character;
+import :core_types;
+import :cstrike15.gamerules;
+import :cstrike15.hud;
+import :cstrike15.player;
+import :cstrike15.stats;
+import :cstrike15.weapons;
+import :effects;
+import :entity;
+import :entity_core;
+import :entity_handle;
+import :entity_list;
+import :env_lighting;
+import :flex;
+import :game_system;
+import :gamerules;
+import :hud_core;
+import :particles;
+import :player;
+import :reflect_fields;
+import :render;
+import :shared_defs;
+import :vscript_glue;
+import :weapon_info;
 import :precache;
-import :noopanimcontroller;
-import :util;
-import :baseentity;
-import :sharedvar;
-import :particlemgr;
 import std;
+import std.compat;
 import ks.core.basetypes;
 import ks.core.dbg;
 import ks.core.types;
@@ -72,9 +94,6 @@ import ks.tier1.interpolatedvar;
 import ks.tier1.keyvalues;
 import ks.tier1.playerid;
 import ks.tier1.registry;
-import :baseanimatedtextureproxy;
-import :cstrike15.cs_player;
-import :cstrike15.cs_shareddefs;
 import ks.game.shareddefs;
 import :achievements_and_stats_interface;
 import :cstrike15.cs_player_shared;
@@ -129,6 +148,7 @@ CBaseTempEntity *CBaseTempEntity::GetList( void )
 //-----------------------------------------------------------------------------
 CBaseTempEntity::CBaseTempEntity( void )
 {
+	m_unknownKind = m_networkableKind = ClientObjKind::TempEntity;
 	// Add to list
 	m_pNext			= s_pTempEntities;
 	s_pTempEntities = this;
@@ -140,7 +160,7 @@ CBaseTempEntity::CBaseTempEntity( void )
 // Purpose: 
 // Output : 
 //-----------------------------------------------------------------------------
-CBaseTempEntity::~CBaseTempEntity( void )
+CBaseTempEntity::~CBaseTempEntity() noexcept
 {
 }
 
@@ -165,9 +185,20 @@ CBaseTempEntity *CBaseTempEntity::GetNextDynamic( void )
 //-----------------------------------------------------------------------------
 // Purpose: 
 //-----------------------------------------------------------------------------
+// the former virtual methods, dispatched over the temp entity kinds (tempent_kinds.cppm)
+ClientClass *CBaseTempEntity::GetClientClass()
+{
+	return TempEntKinds::dispatch< ^^CBaseTempEntity::GetClientClass_Impl >( this, m_kind );
+}
+
 void CBaseTempEntity::Precache( void )
 {
-	// Nothing...
+	TempEntKinds::dispatch< ^^CBaseTempEntity::Precache_Impl >( this, m_kind );
+}
+
+void CBaseTempEntity::Precache_Impl( void )
+{
+	// nothing
 }
 
 //-----------------------------------------------------------------------------
@@ -192,8 +223,9 @@ void CBaseTempEntity::ClearDynamicTempEnts( void )
 	CBaseTempEntity *te = s_pDynamicEntities;
 	while ( te )
 	{
+		// no temp entity class is made dynamically (the IMPLEMENT_*_CLIENTCLASS_EVENT ones are singletons)
 		next = te->GetNextDynamic();
-		delete te;
+		contract_assert( false );
 		te = next;
 	}
 
@@ -212,7 +244,7 @@ void CBaseTempEntity::CheckDynamicTempEnts( void )
 		next = te->GetNextDynamic();
 		if ( te->ShouldDestroy() )
 		{
-			delete te;
+			contract_assert( false );
 		}
 		else
 		{
@@ -265,7 +297,12 @@ void CBaseTempEntity::PreDataUpdate( DataUpdateType_t updateType )
 }
 
 int CBaseTempEntity::entindex( void ) const { contract_assert( 0 ); return 0; }
-void CBaseTempEntity::PostDataUpdate( DataUpdateType_t updateType ) { contract_assert( 0 ); }
+void CBaseTempEntity::PostDataUpdate( DataUpdateType_t updateType )
+{
+	TempEntKinds::dispatch< ^^CBaseTempEntity::PostDataUpdate_Impl >( this, m_kind, updateType );
+}
+
+void CBaseTempEntity::PostDataUpdate_Impl( DataUpdateType_t updateType ) { contract_assert( 0 ); }
 void CBaseTempEntity::OnPreDataChanged( DataUpdateType_t updateType ) { contract_assert( 0 ); }
 void CBaseTempEntity::OnDataChanged( DataUpdateType_t updateType ) { contract_assert( 0 ); }
 void CBaseTempEntity::SetDormant( bool bDormant ) { contract_assert( 0 ); }
@@ -287,7 +324,6 @@ class CCSPlayer;
 class CEconItemView;
 class CViewmodelAttachmentModel;
 class CWeaponCSBase;
-class FileWeaponInfo_t;
 
 using namespace ::ks::reflect;
 
@@ -384,7 +420,7 @@ void CBaseViewModel::UpdateStatTrakGlow( void )
 	m_flStatTrakGlowMultiplier = Approach( m_flStatTrakGlowMultiplierIdeal, m_flStatTrakGlowMultiplier, (gpGlobals->frametime * 0.5) );
 }
 
-void CBaseViewModel::OnNewParticleEffect( const char *pszParticleName, CNewParticleEffect *pNewParticleEffect )
+void CBaseViewModel::OnNewParticleEffect_Impl( const char *pszParticleName, CNewParticleEffect *pNewParticleEffect )
 {
 	// [msmith] We want the split screen visibility of the particles to be the same as the visibility of the view model.
 	uint32 visBits = ks::get_word( m_VisibilityBits, 0 ) & 0xff;
@@ -405,11 +441,11 @@ void CBaseViewModel::OnNewParticleEffect( const char *pszParticleName, CNewParti
 	}
 }
 
-void CBaseViewModel::OnParticleEffectDeleted( CNewParticleEffect *pParticleEffect )
+void CBaseViewModel::OnParticleEffectDeleted_Impl( CNewParticleEffect *pParticleEffect )
 {
-	BaseClass::OnParticleEffectDeleted( pParticleEffect );
+	BaseClass::OnParticleEffectDeleted_Impl( pParticleEffect );
 
-	if ( m_viewmodelParticleEffect == pParticleEffect )
+	if ( static_cast< CNewParticleEffect * >( m_viewmodelParticleEffect ) == pParticleEffect )
 	{
 		m_viewmodelParticleEffect = nullptr;
 	}
@@ -441,7 +477,7 @@ void CBaseViewModel::UpdateParticles( int nSlot )
 
 	if ( visible && iWeaponId == WEAPON_MOLOTOV )
 	{
-		CBaseCSGrenade *pGren = dynamic_cast<CBaseCSGrenade*>( pPlayer->GetActiveWeapon() );
+		CBaseCSGrenade *pGren = entity_cast<CBaseCSGrenade>( pPlayer->GetActiveWeapon() );
 
 		if ( pGren->IsPinPulled() )
 		{
@@ -479,17 +515,17 @@ void CBaseViewModel::UpdateParticles( int nSlot )
 	}
 }
 
-bool CBaseViewModel::Simulate( void )
+bool CBaseViewModel::Simulate_Impl( void )
 {
 	int nSlot = GET_ACTIVE_SPLITSCREEN_SLOT();
 	ACTIVE_SPLITSCREEN_PLAYER_GUARD_ENT( GetOwner() );
 	UpdateParticles( nSlot );
 	UpdateStatTrakGlow();
-	BaseClass::Simulate();
+	BaseClass::Simulate_Impl();
 	return true;
 }
 
-void CBaseViewModel::FormatViewModelAttachment( int nAttachment, matrix3x4_t &attachmentToWorld )
+void CBaseViewModel::FormatViewModelAttachment_Impl( int nAttachment, matrix3x4_t &attachmentToWorld )
 {
 	CBasePlayer *pPlayer = ToBasePlayer( GetOwner() );
 	Vector vecOrigin;
@@ -498,7 +534,7 @@ void CBaseViewModel::FormatViewModelAttachment( int nAttachment, matrix3x4_t &at
 	PositionMatrix( vecOrigin, attachmentToWorld );
 }
 
-void CBaseViewModel::UncorrectViewModelAttachment( Vector &vOrigin )
+void CBaseViewModel::UncorrectViewModelAttachment_Impl( Vector &vOrigin )
 {
 	CBasePlayer *pPlayer = ToBasePlayer( GetOwner() );
 	// Unformat the attachment.
@@ -508,7 +544,7 @@ void CBaseViewModel::UncorrectViewModelAttachment( Vector &vOrigin )
 //-----------------------------------------------------------------------------
 // Purpose
 //-----------------------------------------------------------------------------
-void CBaseViewModel::FireEvent( const Vector& origin, const QAngle& angles, int eventNum, const char *options )
+void CBaseViewModel::FireEvent_Impl( const Vector& origin, const QAngle& angles, int eventNum, const char *options )
 {
 	// We override sound requests so that we can play them locally on the owning player
 	if ( ( eventNum == AE_CL_PLAYSOUND ) || ( eventNum == CL_EVENT_SOUND ) )
@@ -544,18 +580,18 @@ void CBaseViewModel::FireEvent( const Vector& origin, const QAngle& angles, int 
 			if ( eventNum == AE_CLIENT_EFFECT_ATTACH && ::input->CAM_IsThirdPerson() )
 				return;
 
-			BaseClass::FireEvent( origin, angles, eventNum, options );
+			BaseClass::FireEvent_Impl( origin, angles, eventNum, options );
 		}
 	}
 }
 
-bool CBaseViewModel::Interpolate( float currentTime )
+bool CBaseViewModel::Interpolate_Impl( float currentTime )
 {
 	CStudioHdr *pStudioHdr = GetModelPtr();
 	// Make sure we reset our animation information if we've switch sequences
 	UpdateAnimationParity();
 
-	bool bret = BaseClass::Interpolate( currentTime );
+	bool bret = BaseClass::Interpolate_Impl( currentTime );
 
 	// Hack to extrapolate cycle counter for view model
 	float elapsed_time = currentTime - m_flAnimTime;
@@ -603,13 +639,13 @@ bool CBaseViewModel::Interpolate( float currentTime )
 	return bret;
 }
 
-bool CBaseViewModel::ShouldFlipModel()
+bool CBaseViewModel::ShouldFlipModel_Impl()
 {
 	// If cl_righthand is set, then we want them all right-handed.
 	CBaseCombatWeapon *pWeapon = m_hWeapon.Get();
 	if ( pWeapon )
 	{
-		const FileWeaponInfo_t *pInfo = &pWeapon->GetWpnData();
+		const CCSWeaponInfo *pInfo = &pWeapon->GetWpnData();
 		if ( pInfo->m_bAllowFlipping )
 		{
 			if ( !ss_righthand.IsValid() )
@@ -624,7 +660,7 @@ bool CBaseViewModel::ShouldFlipModel()
 	return false;
 }
 
-void CBaseViewModel::ApplyBoneMatrixTransform( matrix3x4_t& transform )
+void CBaseViewModel::ApplyBoneMatrixTransform_Impl( matrix3x4_t& transform )
 {
 	ACTIVE_SPLITSCREEN_PLAYER_GUARD_ENT( GetOwner() );
 
@@ -703,7 +739,7 @@ void CBaseViewModel::ApplyBoneMatrixTransform( matrix3x4_t& transform )
 //-----------------------------------------------------------------------------
 // Purpose: check if weapon viewmodel should be drawn
 //-----------------------------------------------------------------------------
-bool CBaseViewModel::ShouldDraw()
+bool CBaseViewModel::ShouldDraw_Impl()
 {
 	ACTIVE_SPLITSCREEN_PLAYER_GUARD( GET_ACTIVE_SPLITSCREEN_SLOT() );
 
@@ -732,11 +768,11 @@ bool CBaseViewModel::ShouldDraw()
 			if ( ( pLocalPlayer->GetObserverMode() != OBS_MODE_IN_EYE ) && ( GetOwner() != pLocalPlayer ) )
 				return false;
 
-		return BaseClass::ShouldDraw();
+		return BaseClass::ShouldDraw_Impl();
 	}
 }
 
-bool CBaseViewModel::ShouldSuppressForSplitScreenPlayer( int nSlot )
+bool CBaseViewModel::ShouldSuppressForSplitScreenPlayer_Impl( int nSlot )
 {
 	if ( vm_draw_always.GetBool() )
 	{
@@ -747,7 +783,7 @@ bool CBaseViewModel::ShouldSuppressForSplitScreenPlayer( int nSlot )
 		return true;
 	}
 
-	if ( BaseClass::ShouldSuppressForSplitScreenPlayer( nSlot ) )
+	if ( BaseClass::ShouldSuppressForSplitScreenPlayer_Impl( nSlot ) )
 	{
 		return true;
 	}
@@ -778,7 +814,7 @@ bool CBaseViewModel::ShouldSuppressForSplitScreenPlayer( int nSlot )
 // Purpose: Render the weapon. Draw the Viewmodel if the weapon's being carried
 //			by this player, otherwise draw the worldmodel.
 //-----------------------------------------------------------------------------
-int CBaseViewModel::DrawModel( int flags, const RenderableInstance_t &instance )
+int CBaseViewModel::DrawModel_Impl( int flags, const RenderableInstance_t &instance )
 {
 	if ( !m_bReadyToDraw )
 		return 0;
@@ -795,7 +831,7 @@ int CBaseViewModel::DrawModel( int flags, const RenderableInstance_t &instance )
 		{
 			MDLCACHE_CRITICAL_SECTION();
 			const char *pszMatLibraryModel = "models/matlibrary/matlibrary_default.mdl";
-			CBaseAnimating *pPreviewShape = new class CBaseAnimating;
+			CBaseAnimating *pPreviewShape = NewEntity< CBaseAnimating >();
 			if ( pPreviewShape && pPreviewShape->InitializeAsClientEntity( pszMatLibraryModel, false ) )
 			{
 				m_pMaterialPreviewShape = pPreviewShape;
@@ -873,7 +909,7 @@ int CBaseViewModel::DrawModel( int flags, const RenderableInstance_t &instance )
 				CEconItemView *pItem = pWeapon->GetEconItemView();
 				if ( pItem && pItem->GetScopeLensMaskModel() )
 				{
-					CViewmodelAttachmentModel *pScopeStencilMask = new class CViewmodelAttachmentModel;
+					CViewmodelAttachmentModel *pScopeStencilMask = NewEntity< CViewmodelAttachmentModel >();
 					if ( pScopeStencilMask && pScopeStencilMask->InitializeAsClientEntity( pItem->GetScopeLensMaskModel(), true ) )
 					{
 						m_viewmodelScopeStencilMask = pScopeStencilMask;
@@ -917,7 +953,7 @@ int CBaseViewModel::DrawModel( int flags, const RenderableInstance_t &instance )
 		}
 		else
 		{
-			ret = BaseClass::DrawModel( flags, instance );
+			ret = BaseClass::DrawModel_Impl( flags, instance );
 		}
 	}
 
@@ -1030,14 +1066,14 @@ int CBaseViewModel::DrawModel( int flags, const RenderableInstance_t &instance )
 //-----------------------------------------------------------------------------
 int CBaseViewModel::DrawOverriddenViewmodel( CBaseViewModel *pViewmodel, int flags, const RenderableInstance_t &instance )
 {
-	return BaseClass::DrawModel( flags, instance );
+	return BaseClass::DrawModel_Impl( flags, instance );
 }
 
 //-----------------------------------------------------------------------------
 // Purpose: 
 // Output : int
 //-----------------------------------------------------------------------------
-uint8 CBaseViewModel::OverrideAlphaModulation( uint8 nAlpha )
+uint8 CBaseViewModel::OverrideAlphaModulation_Impl( uint8 nAlpha )
 {
 	ACTIVE_SPLITSCREEN_PLAYER_GUARD_ENT( GetOwner() );
 
@@ -1058,7 +1094,7 @@ uint8 CBaseViewModel::OverrideAlphaModulation( uint8 nAlpha )
 // Purpose: 
 // Output : Returns true on success, false on failure.
 //-----------------------------------------------------------------------------
-RenderableTranslucencyType_t CBaseViewModel::ComputeTranslucencyType( void )
+RenderableTranslucencyType_t CBaseViewModel::ComputeTranslucencyType_Impl( void )
 {
 	ACTIVE_SPLITSCREEN_PLAYER_GUARD_ENT( GetOwner() );
 
@@ -1071,7 +1107,7 @@ RenderableTranslucencyType_t CBaseViewModel::ComputeTranslucencyType( void )
 	if ( pWeapon && pWeapon->IsOverridingViewmodel() )
 		return pWeapon->ComputeTranslucencyType();
 
-	return BaseClass::ComputeTranslucencyType();
+	return BaseClass::ComputeTranslucencyType_Impl();
 
 }
 
@@ -1101,7 +1137,7 @@ void CBaseViewModel::UpdateAnimationParity( void )
 // Purpose: Update global map state based on data received
 // Input  : bnewentity - 
 //-----------------------------------------------------------------------------
-void CBaseViewModel::OnDataChanged( DataUpdateType_t updateType )
+void CBaseViewModel::OnDataChanged_Impl( DataUpdateType_t updateType )
 {
 	if ( updateType == DATA_UPDATE_CREATED )
 	{
@@ -1109,18 +1145,18 @@ void CBaseViewModel::OnDataChanged( DataUpdateType_t updateType )
 	}
 
 	SetPredictionEligible( true );
-	BaseClass::OnDataChanged(updateType);
+	BaseClass::OnDataChanged_Impl(updateType);
 }
-void CBaseViewModel::PostDataUpdate( DataUpdateType_t updateType )
+void CBaseViewModel::PostDataUpdate_Impl( DataUpdateType_t updateType )
 {
-	BaseClass::PostDataUpdate(updateType);
+	BaseClass::PostDataUpdate_Impl(updateType);
 	OnLatchInterpolatedVariables( LATCH_ANIMATION_VAR );
 }
 
 //-----------------------------------------------------------------------------
 // Purpose: Return the player who will predict this entity
 //-----------------------------------------------------------------------------
-CBasePlayer *CBaseViewModel::GetPredictionOwner()
+CBasePlayer *CBaseViewModel::GetPredictionOwner_Impl()
 {
 	return ToBasePlayer( GetOwner() );
 }
@@ -1128,9 +1164,9 @@ CBasePlayer *CBaseViewModel::GetPredictionOwner()
 //-----------------------------------------------------------------------------
 // Purpose: 
 //-----------------------------------------------------------------------------
-void CBaseViewModel::GetBoneControllers(float controllers[MAXSTUDIOBONECTRLS])
+void CBaseViewModel::GetBoneControllers_Impl(float controllers[MAXSTUDIOBONECTRLS])
 {
-	BaseClass::GetBoneControllers( controllers );
+	BaseClass::GetBoneControllers_Impl( controllers );
 
 	// Tell the weapon itself that we've rendered, in case it wants to do something
 	CBasePlayer *pPlayer = ToBasePlayer( GetOwner() );
@@ -1167,7 +1203,7 @@ void CBaseViewModel::UpdateAllViewmodelAddons( void )
 		RemoveViewmodelStickers();
 		return;
 	}
-	CWeaponCSBase* pCSWeapon = dynamic_cast<CWeaponCSBase*>( pWeapon );
+	CWeaponCSBase* pCSWeapon = entity_cast<CWeaponCSBase>( pWeapon );
 	if ( !pCSWeapon )
 	{
 		RemoveViewmodelArmModels();
@@ -1266,7 +1302,7 @@ CViewmodelAttachmentModel* CBaseViewModel::AddViewmodelArmModel( const char *psz
 	if ( pszArmsModel == nullptr || pszArmsModel[0] == '\0' || modelinfo->GetModelIndex( pszArmsModel ) == -1 )
 		return nullptr;
 
-	CViewmodelAttachmentModel *pEnt = new class CViewmodelAttachmentModel;
+	CViewmodelAttachmentModel *pEnt = NewEntity< CViewmodelAttachmentModel >();
 	if ( pEnt && pEnt->InitializeAsClientEntity( pszArmsModel, true ) )
 	{
 		m_vecViewmodelArmModels.emplace_back() = pEnt;
@@ -1302,7 +1338,7 @@ void CBaseViewModel::AddViewmodelLabel( CEconItemView *pItem )
 	
 	RemoveViewmodelLabel();	
 
-	CViewmodelAttachmentModel *pUidEnt = new class CViewmodelAttachmentModel;
+	CViewmodelAttachmentModel *pUidEnt = NewEntity< CViewmodelAttachmentModel >();
 	if ( pUidEnt && pUidEnt->InitializeAsClientEntity( pItem->GetUidModel(), true ) )
 	{
 		m_viewmodelUidAddon = pUidEnt;
@@ -1333,7 +1369,7 @@ void CBaseViewModel::AddViewmodelStatTrak( CEconItemView *pItem, int nStatTrakTy
 	if (!pItem)
 		return;
 
-	CViewmodelAttachmentModel *pStatTrakEnt = new class CViewmodelAttachmentModel;
+	CViewmodelAttachmentModel *pStatTrakEnt = NewEntity< CViewmodelAttachmentModel >();
 	if ( pStatTrakEnt && pStatTrakEnt->InitializeAsClientEntity( pItem->GetStatTrakModelByType( nStatTrakType ), true ) )
 	{
 		m_viewmodelStatTrakAddon = pStatTrakEnt;
@@ -1432,9 +1468,9 @@ void CBaseViewModel::RemoveViewmodelStickers( void )
 //--------------------------------------------------------------------------------------------------------
 // CViewmodelAttachmentModel - implementations moved from econ_entity.cpp
 //--------------------------------------------------------------------------------------------------------
-bool CViewmodelAttachmentModel::InitializeAsClientEntity( const char *pszModelName, bool bRenderWithViewModels )
+bool CViewmodelAttachmentModel::InitializeAsClientEntity_Impl( const char *pszModelName, bool bRenderWithViewModels )
 {
-	if ( !BaseClass::InitializeAsClientEntity( pszModelName, bRenderWithViewModels ) )
+	if ( !BaseClass::InitializeAsClientEntity_Impl( pszModelName, bRenderWithViewModels ) )
 		return false;
 
 	AddEffects( EF_BONEMERGE );
@@ -1445,14 +1481,14 @@ bool CViewmodelAttachmentModel::InitializeAsClientEntity( const char *pszModelNa
 	return true;
 }
 
-int CViewmodelAttachmentModel::InternalDrawModel( int flags, const RenderableInstance_t &instance )
+int CViewmodelAttachmentModel::InternalDrawModel_Impl( int flags, const RenderableInstance_t &instance )
 {
 	CMatRenderContextPtr pRenderContext( materials );
 	CBaseViewModel *pViewmodel = m_hViewmodel;
 	if ( pViewmodel && pViewmodel->ShouldFlipModel() )
 		pRenderContext->CullMode( MATERIAL_CULLMODE_CW );
 
-	int r = BaseClass::InternalDrawModel( flags, instance );
+	int r = BaseClass::InternalDrawModel_Impl( flags, instance );
 
 	pRenderContext->CullMode( MATERIAL_CULLMODE_CCW );
 
@@ -1521,13 +1557,13 @@ CBaseViewModel::CBaseViewModel()
 //-----------------------------------------------------------------------------
 // Purpose: 
 //-----------------------------------------------------------------------------
-CBaseViewModel::~CBaseViewModel()
+CBaseViewModel::~CBaseViewModel() noexcept
 {
 }
 
-void CBaseViewModel::UpdateOnRemove( void )
+void CBaseViewModel::UpdateOnRemove_Impl( void )
 {
-	BaseClass::UpdateOnRemove();
+	BaseClass::UpdateOnRemove_Impl();
 
 	DestroyControlPanels();
 }
@@ -1535,14 +1571,14 @@ void CBaseViewModel::UpdateOnRemove( void )
 //-----------------------------------------------------------------------------
 // Purpose: 
 //-----------------------------------------------------------------------------
-void CBaseViewModel::Precache( void )
+void CBaseViewModel::Precache_Impl( void )
 {
 }
 
 //-----------------------------------------------------------------------------
 // Purpose: 
 //-----------------------------------------------------------------------------
-void CBaseViewModel::Spawn( void )
+void CBaseViewModel::Spawn_Impl( void )
 {
 	Precache( );
 	SetSize( Vector( -8, -4, -2), Vector(8, 4, 2) );
@@ -1664,7 +1700,7 @@ void CBaseViewModel::SendViewModelMatchingSequence( int sequence )
 	ResetSequenceInfo();
 }
 
-void CBaseViewModel::PostBuildTransformations( CStudioHdr *pStudioHdr, BoneVector *pos, BoneQuaternion q[] )
+void CBaseViewModel::PostBuildTransformations_Impl( CStudioHdr *pStudioHdr, BoneVector *pos, BoneQuaternion q[] )
 {
 	int nCamDriverBone = LookupBone( "cam_driver" );
 	if ( nCamDriverBone != -1 )
@@ -1682,13 +1718,13 @@ void CBaseViewModel::PostBuildTransformations( CStudioHdr *pStudioHdr, BoneVecto
 	}
 }
 
-void CBaseViewModel::CalcViewModelView( CBasePlayer *owner, const Vector& eyePosition, const QAngle& eyeAngles )
+void CBaseViewModel::CalcViewModelView_Impl( CBasePlayer *owner, const Vector& eyePosition, const QAngle& eyeAngles )
 {
 
 	// apply viewmodel pose param
 	if ( owner )
 	{
-		CBaseCSGrenade* pGrenade = dynamic_cast<CBaseCSGrenade*>( owner->GetActiveWeapon() );
+		CBaseCSGrenade* pGrenade = entity_cast<CBaseCSGrenade>( owner->GetActiveWeapon() );
 		if ( pGrenade )
 		{
 			int iPoseParam = LookupPoseParameter( "throwcharge" );
@@ -1763,7 +1799,7 @@ void CBaseViewModel::CalcViewModelView( CBasePlayer *owner, const Vector& eyePos
 //-----------------------------------------------------------------------------
 // Purpose: 
 //-----------------------------------------------------------------------------
-void CBaseViewModel::CalcViewModelLag( Vector& origin, QAngle& angles, QAngle& original_angles )
+void CBaseViewModel::CalcViewModelLag_Impl( Vector& origin, QAngle& angles, QAngle& original_angles )
 {
 	Vector vOriginalOrigin = origin;
 	QAngle vOriginalAngles = angles;
@@ -1897,56 +1933,56 @@ void RecvProxy_Viewmodel( const CRecvProxyData *pData, void *pStruct, void *pOut
 //-----------------------------------------------------------------------------
 // Purpose: 
 //-----------------------------------------------------------------------------
-int	CBaseViewModel::LookupAttachment( const char *pAttachmentName )
+int	CBaseViewModel::LookupAttachment_Impl( const char *pAttachmentName )
 {
 	if ( m_hWeapon.Get() && m_hWeapon.Get()->WantsToOverrideViewmodelAttachments() )
 		return m_hWeapon.Get()->LookupAttachment( pAttachmentName );
 
-	return BaseClass::LookupAttachment( pAttachmentName );
+	return BaseClass::LookupAttachment_Impl( pAttachmentName );
 }
 
 //-----------------------------------------------------------------------------
 // Purpose: 
 //-----------------------------------------------------------------------------
-bool CBaseViewModel::GetAttachment( int number, matrix3x4_t &matrix )
+bool CBaseViewModel::GetAttachment_Impl( int number, matrix3x4_t &matrix )
 {
 	if ( m_hWeapon.Get() && m_hWeapon.Get()->WantsToOverrideViewmodelAttachments() )
 		return m_hWeapon.Get()->GetAttachment( number, matrix );
 
-	return BaseClass::GetAttachment( number, matrix );
+	return BaseClass::GetAttachment_Impl( number, matrix );
 }
 
 //-----------------------------------------------------------------------------
 // Purpose: 
 //-----------------------------------------------------------------------------
-bool CBaseViewModel::GetAttachment( int number, Vector &origin )
+bool CBaseViewModel::GetAttachment_Impl( int number, Vector &origin )
 {
 	if ( m_hWeapon.Get() && m_hWeapon.Get()->WantsToOverrideViewmodelAttachments() )
 		return m_hWeapon.Get()->GetAttachment( number, origin );
 
-	return BaseClass::GetAttachment( number, origin );
+	return BaseClass::GetAttachment_Impl( number, origin );
 }
 
 //-----------------------------------------------------------------------------
 // Purpose: 
 //-----------------------------------------------------------------------------
-bool CBaseViewModel::GetAttachment( int number, Vector &origin, QAngle &angles )
+bool CBaseViewModel::GetAttachment_Impl( int number, Vector &origin, QAngle &angles )
 {
 	if ( m_hWeapon.Get() && m_hWeapon.Get()->WantsToOverrideViewmodelAttachments() )
 		return m_hWeapon.Get()->GetAttachment( number, origin, angles );
 
-	return BaseClass::GetAttachment( number, origin, angles );
+	return BaseClass::GetAttachment_Impl( number, origin, angles );
 }
 
 //-----------------------------------------------------------------------------
 // Purpose: 
 //-----------------------------------------------------------------------------
-bool CBaseViewModel::GetAttachmentVelocity( int number, Vector &originVel, Quaternion &angleVel )
+bool CBaseViewModel::GetAttachmentVelocity_Impl( int number, Vector &originVel, Quaternion &angleVel )
 {
 	if ( m_hWeapon.Get() && m_hWeapon.Get()->WantsToOverrideViewmodelAttachments() )
 		return m_hWeapon.Get()->GetAttachmentVelocity( number, originVel, angleVel );
 
-	return BaseClass::GetAttachmentVelocity( number, originVel, angleVel );
+	return BaseClass::GetAttachmentVelocity_Impl( number, originVel, angleVel );
 }
 
 class CBaseCombatWeapon;
@@ -2032,7 +2068,7 @@ void CBeam::SetModel( const char *szModelName )
 	BaseClass::SetModel( szModelName );
 }
 
-void CBeam::Spawn( void )
+void CBeam::Spawn_Impl( void )
 {
 	SetMoveType( MOVETYPE_NONE );
 	SetSolid( SOLID_NONE );							// Remove model & collisions
@@ -2045,7 +2081,7 @@ void CBeam::Spawn( void )
 	Precache( );
 }
 
-void CBeam::Precache( void )
+void CBeam::Precache_Impl( void )
 {
 	if ( GetOwnerEntity() )
 	{
@@ -2210,7 +2246,7 @@ void CBeam::BeamInit( const char *pSpriteName, float width )
 	SetNoise( 0 );
 	SetFrame( 0 );
 	SetScrollRate( 0 );
-	SetModelName( MAKE_STRING( pSpriteName ) );
+	SetModelName( AllocPooledString( pSpriteName ) );
 	SetRenderMode( kRenderTransTexture );
 	SetTexture( PrecacheModel( pSpriteName ) );
 	SetWidth( width );
@@ -2373,11 +2409,11 @@ int CBeam::DrawDebugTextOverlays(void)
 //			*predicted - 
 // Output : Returns true on success, false on failure.
 //-----------------------------------------------------------------------------
-bool CBeam::OnPredictedEntityRemove( bool isbeingremoved, CBaseEntity *predicted )
+bool CBeam::OnPredictedEntityRemove_Impl( bool isbeingremoved, CBaseEntity *predicted )
 {
-	BaseClass::OnPredictedEntityRemove( isbeingremoved, predicted );
+	BaseClass::OnPredictedEntityRemove_Impl( isbeingremoved, predicted );
 
-	CBeam *beam = dynamic_cast< CBeam * >( predicted );
+	CBeam *beam = entity_cast<CBeam>( predicted );
 	if ( !beam )
 	{
 		// Hrm, we didn't link up to correct type!!!
@@ -2400,7 +2436,7 @@ bool CBeam::OnPredictedEntityRemove( bool isbeingremoved, CBaseEntity *predicted
 extern bool g_bRenderingScreenshot;
 extern ConVar r_drawviewmodel;
 
-int CBeam::DrawModel( int flags, const RenderableInstance_t &instance )
+int CBeam::DrawModel_Impl( int flags, const RenderableInstance_t &instance )
 {
 	if ( !m_bReadyToDraw )
 		return 0;
@@ -2430,7 +2466,7 @@ int CBeam::DrawModel( int flags, const RenderableInstance_t &instance )
 	return 0;
 }
 
-void CBeam::OnDataChanged( DataUpdateType_t updateType )
+void CBeam::OnDataChanged_Impl( DataUpdateType_t updateType )
 {
 	MarkMessageReceived();
 
@@ -2465,7 +2501,7 @@ void CBeam::OnDataChanged( DataUpdateType_t updateType )
 	AddToEntityList( ENTITY_LIST_SIMULATE );
 }
 
-RenderableTranslucencyType_t CBeam::ComputeTranslucencyType() 
+RenderableTranslucencyType_t CBeam::ComputeTranslucencyType_Impl() 
 { 
 	return RENDERABLE_IS_TRANSLUCENT; 
 }
@@ -2473,7 +2509,7 @@ RenderableTranslucencyType_t CBeam::ComputeTranslucencyType()
 //-----------------------------------------------------------------------------
 // Purpose: Adds to beam entity list
 //-----------------------------------------------------------------------------
-bool CBeam::Simulate( void )
+bool CBeam::Simulate_Impl( void )
 {
 	bool bRet = false;
 	// If set to invisible, skip. Do this before resetting the entity pointer so it has 
@@ -2493,7 +2529,7 @@ bool CBeam::Simulate( void )
 
 		MoveToLastReceivedPosition();
 	}
-	BaseClass::Simulate();
+	BaseClass::Simulate_Impl();
 	return bRet;
 }
 
@@ -2613,7 +2649,7 @@ void CBeam::SetEndPos( const Vector &pos )
 }
 
  // center point of beam
-const Vector &CBeam::WorldSpaceCenter( void ) const 
+const Vector &CBeam::WorldSpaceCenter_Impl( void ) const 
 {
 	Vector &vecResult = AllocTempVector();
 	VectorAdd( GetAbsStartPos(), GetAbsEndPos(), vecResult );
@@ -4260,86 +4296,9 @@ using namespace ::ks::reflect;
 //-----------------------------------------------------------------------------
 // Purpose: 
 //-----------------------------------------------------------------------------
-class CSpotlightTraceCacheEntry
-{
-public:
-	CSpotlightTraceCacheEntry()
-	{
-		m_origin.Init();
-		m_radius = -1.0f;
-	}
-	bool IsValidFor( const Vector &origin )
-	{
-		if ( m_radius > 0 && m_origin.DistToSqr(origin) < 1.0f )
-			return true;
-		return false;
-	}
-	void Cache( const Vector &origin, const trace_t &tr )
-	{
-		m_radius = (tr.endpos - origin).Length();
-		m_origin = origin;
-	}
-
-	Vector	m_origin;
-	float	m_radius;
-};
 
 static const int NUM_CACHE_ENTRIES = 64;
 
-class CBeamSpotLight : public CBaseEntity
-{
-	[[= ks::reflect::NetTable{ .name = "DT_BeamSpotlight" } ]]
-	static constexpr bool ks_class = true;
-
-public:
-	DECLARE_CLASS( CBeamSpotLight, CBaseEntity );
-	DECLARE_CLIENTCLASS();
-
-	CBeamSpotLight();
-	~CBeamSpotLight();
-
-	bool ShouldDraw();
-	void ClientThink( void );
-	void OnDataChanged( DataUpdateType_t updateType );
-	void Release( void );
-
-private:
-
-	Vector SpotlightCurrentPos(void);
-	void SpotlightCreate(void);
-	void SpotlightDestroy(void);
-
-	// Computes render info for a spotlight
-	void ComputeRenderInfo();
-
-private:
-
-	[[= ks::reflect::Net{} ]] int		m_nHaloIndex;
-	[[= ks::reflect::Net{} ]] int		m_nRotationAxis;
-	[[= ks::reflect::Net{} ]] float	m_flRotationSpeed;
-	
-	[[= ks::reflect::Net{} ]] bool m_bSpotlightOn;
-	[[= ks::reflect::Net{} ]] bool m_bHasDynamicLight;
-
-	[[= ks::reflect::Net{} ]] float m_flSpotlightMaxLength;
-	[[= ks::reflect::Net{} ]] float m_flSpotlightGoalWidth;
-	[[= ks::reflect::Net{} ]] float m_flHDRColorScale;
-
-	Vector	m_vSpotlightTargetPos;
-	Vector	m_vSpotlightCurrentPos;
-	Vector	m_vSpotlightDir;
-
-	CHandle<CBeam>	m_hSpotlight;
-	
-	float	m_flSpotlightCurLength;
-
-	float	m_flLightScale;
-
-	dlight_t*	m_pDynamicLight;
-
-	float m_lastTime;
-	CSpotlightTraceCacheEntry *m_pCache;
-};
 
 IMPLEMENT_REFLECT_CLIENTCLASS( CBeamSpotLight, DT_BeamSpotlight, CBeamSpotlight )
 
@@ -4358,19 +4317,19 @@ CBeamSpotLight::CBeamSpotLight()
 {
 }
 
-CBeamSpotLight::~CBeamSpotLight()
+CBeamSpotLight::~CBeamSpotLight() noexcept
 {
 	delete[] m_pCache;
 }
 
 //-----------------------------------------------------------------------------
-bool CBeamSpotLight::ShouldDraw()
+bool CBeamSpotLight::ShouldDraw_Impl()
 {
 	return false;
 }
 
 //-----------------------------------------------------------------------------
-void CBeamSpotLight::ClientThink( void )
+void CBeamSpotLight::ClientThink_Impl( void )
 {
  	float dt = gpGlobals->curtime - m_lastTime;
  	if ( !m_lastTime )
@@ -4444,9 +4403,9 @@ void CBeamSpotLight::ClientThink( void )
 }
 
 //-----------------------------------------------------------------------------
-void CBeamSpotLight::OnDataChanged( DataUpdateType_t updateType )
+void CBeamSpotLight::OnDataChanged_Impl( DataUpdateType_t updateType )
 {
-	BaseClass::OnDataChanged( updateType );
+	BaseClass::OnDataChanged_Impl( updateType );
 	if ( updateType == DATA_UPDATE_CREATED )
 	{
 		m_flSpotlightCurLength = m_flSpotlightMaxLength;
@@ -4457,10 +4416,10 @@ void CBeamSpotLight::OnDataChanged( DataUpdateType_t updateType )
 }
 
 //------------------------------------------------------------------------------
-void CBeamSpotLight::Release()
+void CBeamSpotLight::Release_Impl()
 {
 	SpotlightDestroy();
-	BaseClass::Release();
+	BaseClass::Release_Impl();
 }
 
 //------------------------------------------------------------------------------
@@ -4967,9 +4926,9 @@ void CBreakableProp::CopyFadeFrom( CBreakableProp *pSource )
 	SetDistanceFade( pSource->GetMinFadeDist(), pSource->GetMaxFadeDist() );
 }
 
-void CBreakableProp::OnDataChanged( DataUpdateType_t type )
+void CBreakableProp::OnDataChanged_Impl( DataUpdateType_t type )
 {
-	BaseClass::OnDataChanged( type );
+	BaseClass::OnDataChanged_Impl( type );
 	if ( m_bClientPhysics )
 	{
 		bool bCreate = (type == DATA_UPDATE_CREATED) ? true : false;
@@ -4978,22 +4937,22 @@ void CBreakableProp::OnDataChanged( DataUpdateType_t type )
 }
 
 //IPlayerPickupVPhysics
-bool CBreakableProp::HasPreferredCarryAnglesForPlayer( CBasePlayer *pPlayer )
+bool CBreakableProp::HasPreferredCarryAnglesForPlayer_Impl( CBasePlayer *pPlayer )
 {
 	return (m_qPreferredPlayerCarryAngles.x < std::numeric_limits<float>::max());
 }
 
-QAngle CBreakableProp::PreferredCarryAngles( void )
+QAngle CBreakableProp::PreferredCarryAngles_Impl( void )
 {
 	return (m_qPreferredPlayerCarryAngles.x < std::numeric_limits<float>::max()) ? m_qPreferredPlayerCarryAngles : vec3_angle;
 }
 
-bool CBreakableProp::ShouldPredict( void )
+bool CBreakableProp::ShouldPredict_Impl( void )
 {
 	return false;
 }
 
-CBasePlayer *CBreakableProp::GetPredictionOwner( void )
+CBasePlayer *CBreakableProp::GetPredictionOwner_Impl( void )
 {
 	return nullptr;
 }
@@ -5220,60 +5179,7 @@ using namespace ::ks::reflect;
 
 class CCamoMaterialProxy;
 
-class CCamoTextureRegen
-{
-public:
-	CCamoTextureRegen( CCamoMaterialProxy *pProxy ) : m_pProxy(pProxy) {} 
-	void RegenerateTextureBits( ITexture *pTexture, IVTFTexture *pVTFTexture, Rect_t *pSubRect );
 
-private:
-	CCamoMaterialProxy *m_pProxy;
-};
-
-class CCamoMaterialProxy : public CEntityMaterialProxy
-{
-public:
-	CCamoMaterialProxy();
-	virtual ~CCamoMaterialProxy();
-	virtual bool Init( IMaterial *pMaterial, KeyValues *pKeyValues );
-	virtual void OnBind(CBaseEntity *pC_BaseEntity );
-	virtual IMaterial *GetMaterial();
-
-	// Procedurally generates the camo texture...
-	void GenerateCamoTexture( ITexture* pTexture, IVTFTexture *pVTFTexture );
-
-protected:
-
-private:
-	void LoadCamoPattern( void );
-	void GenerateRandomPointsInNormalizedCube( void );
-	void GetColors( Vector &lighting, Vector &base, int index, 
-						  const Vector &boxMin, const Vector &boxExtents, 
-						  const Vector &forward, const Vector &right, const Vector &up,
-						  const Vector& entityPosition );
-	// this needs to go in a base class
-
-private:
-	
-	unsigned char *m_pCamoPatternImage;
-
-	IMaterial *m_pMaterial;
-	IMaterialVar *m_pCamoTextureVar;
-	IMaterialVar *m_pCamoPatternTextureVar;
-	Vector *m_pointsInNormalizedBox; // [m_CamoPatternNumColors]
-
-	int m_CamoPatternNumColors;
-	int m_CamoPatternWidth;
-	int m_CamoPatternHeight;
-	unsigned char m_CamoPalette[256][3];
-	// these represent that part of the entitiy's bounding box that we 
-	// want to cast rays through to get colors for the camo
-	Vector m_SubBoundingBoxMin; // normalized
-	Vector m_SubBoundingBoxMax; // normalized
-
-	CCamoTextureRegen m_TextureRegen;
-	CBaseEntity *m_pEnt;
-};
 
 void CCamoTextureRegen::RegenerateTextureBits( ITexture *pTexture, IVTFTexture *pVTFTexture, Rect_t *pSubRect )
 {
@@ -5291,7 +5197,7 @@ CCamoMaterialProxy::CCamoMaterialProxy() : m_TextureRegen(this)
 	m_pEnt = nullptr;
 }
 
-CCamoMaterialProxy::~CCamoMaterialProxy()
+CCamoMaterialProxy::~CCamoMaterialProxy() noexcept
 {
 
 	// Disconnect the texture regenerator...
@@ -5306,7 +5212,7 @@ CCamoMaterialProxy::~CCamoMaterialProxy()
 	delete[] m_pointsInNormalizedBox;
 }
 
-bool CCamoMaterialProxy::Init( IMaterial *pMaterial, KeyValues *pKeyValues )
+bool CCamoMaterialProxy::Init_Impl( IMaterial *pMaterial, KeyValues *pKeyValues )
 {
 	return false; // hack!  Need to make sure that the TGA loader has a valid filesystem before trying
 }
@@ -5437,7 +5343,7 @@ void CCamoMaterialProxy::GenerateCamoTexture( ITexture* pTexture, IVTFTexture *p
 //-----------------------------------------------------------------------------
 // Called when the texture is bound...
 //-----------------------------------------------------------------------------
-void CCamoMaterialProxy::OnBind( CBaseEntity *pEntity )
+void CCamoMaterialProxy::OnBindEntity_Impl( CBaseEntity *pEntity )
 {
 	if( !m_pCamoTextureVar )
 	{
@@ -5537,9 +5443,25 @@ void CCamoMaterialProxy::GenerateRandomPointsInNormalizedCube( void )
 	}
 }
 
-IMaterial *CCamoMaterialProxy::GetMaterial()
+IMaterial *CCamoMaterialProxy::GetMaterial_Impl()
 {
 	return m_pMaterial;
 }
 
-EXPOSE_MATERIAL_PROXY( CCamoMaterialProxy, Camo );
+// the former virtuals of CBaseViewModel, dispatched over the entity kinds (entity_kinds.cppm)
+auto CBaseViewModel::AddViewModelBob( CBasePlayer *owner, Vector& eyePosition, QAngle& eyeAngles ) -> void
+{
+	return EntityKinds::dispatch< ^^CBaseViewModel::AddViewModelBob_Impl >( this, m_kind, owner, eyePosition, eyeAngles );
+}
+
+auto CBaseViewModel::CalcViewModelLag( Vector& origin, QAngle& angles, QAngle& original_angles ) -> void
+{
+	return EntityKinds::dispatch< ^^CBaseViewModel::CalcViewModelLag_Impl >( this, m_kind, origin, angles, original_angles );
+}
+
+auto CBaseViewModel::CalcViewModelView( CBasePlayer *owner, const Vector& eyePosition, const QAngle& eyeAngles ) -> void
+{
+	return EntityKinds::dispatch< ^^CBaseViewModel::CalcViewModelView_Impl >( this, m_kind, owner, eyePosition, eyeAngles );
+}
+
+// the former virtuals of CBeam, dispatched over the entity kinds (entity_kinds.cppm)

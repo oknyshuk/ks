@@ -8,7 +8,6 @@ import ks.core.memalloc;
 import ks.core.types;
 import ks.math.mathlib;
 import ks.platform;
-import ks.simd;
 import ks.tier1.bitbuf;
 import ks.tier1.convar;
 import ks.tier1.fixed_pool;
@@ -269,55 +268,49 @@ void CSerializedEntity::DumpMemInfo()
 	Msg("      %d,%d,%d,%d\n", pool.count(), pool.peak_count(), (int)pool.block_size(), (int)pool.size() );
 }
 
-class CSerializedEntities : public ISerializedEntities
+ISerializedEntities::ISerializedEntities()
 {
-public:
+}
 
-	CSerializedEntities() 
+ISerializedEntities::~ISerializedEntities()
+{
+}
+
+SerializedEntityHandle_t ISerializedEntities::AllocateSerializedEntity(char const *pFile, int nLine )
+{
+	CSerializedEntity *pEntity = new CSerializedEntity();
+	return reinterpret_cast< SerializedEntityHandle_t >( pEntity );
+}
+
+void ISerializedEntities::ReleaseSerializedEntity( SerializedEntityHandle_t handle )
+{
+	if ( handle == SERIALIZED_ENTITY_HANDLE_INVALID )
+		return;
+
+	CSerializedEntity *pEntity = reinterpret_cast< CSerializedEntity * >( handle );
+	delete pEntity;
+}
+
+SerializedEntityHandle_t ISerializedEntities::CopySerializedEntity( SerializedEntityHandle_t handle, char const *pFile, int nLine )
+{
+	if ( handle == SERIALIZED_ENTITY_HANDLE_INVALID )
 	{
+		contract_assert( 0 );
+		return SERIALIZED_ENTITY_HANDLE_INVALID;
 	}
 
-	~CSerializedEntities()
-	{
-	}
+	CSerializedEntity *pSrc = reinterpret_cast< CSerializedEntity * >( handle );
+	contract_assert( pSrc );
 
-	SerializedEntityHandle_t AllocateSerializedEntity(char const *pFile, int nLine )
-	{
-		CSerializedEntity *pEntity = new CSerializedEntity();
-		return reinterpret_cast< SerializedEntityHandle_t >( pEntity );
-	}
-
-	void ReleaseSerializedEntity( SerializedEntityHandle_t handle )
-	{
-		if ( handle == SERIALIZED_ENTITY_HANDLE_INVALID )
-			return;
-
-		CSerializedEntity *pEntity = reinterpret_cast< CSerializedEntity * >( handle );
-		delete pEntity;
-	}
-
-	SerializedEntityHandle_t CopySerializedEntity( SerializedEntityHandle_t handle, char const *pFile, int nLine )
-	{
-		if ( handle == SERIALIZED_ENTITY_HANDLE_INVALID )
-		{
-			contract_assert( 0 );
-			return SERIALIZED_ENTITY_HANDLE_INVALID;
-		}
-
-		CSerializedEntity *pSrc = reinterpret_cast< CSerializedEntity * >( handle );
-		contract_assert( pSrc );
-
-		CSerializedEntity *pDest = reinterpret_cast< CSerializedEntity * >( AllocateSerializedEntity(pFile, nLine) );
-		pDest->Copy( *pSrc );
-		return reinterpret_cast< SerializedEntityHandle_t >( pDest );
-	}
-
-};
-
-#include "facade/iserializedentities.inl"
+	CSerializedEntity *pDest = reinterpret_cast< CSerializedEntity * >( AllocateSerializedEntity(pFile, nLine) );
+	pDest->Copy( *pSrc );
+	return reinterpret_cast< SerializedEntityHandle_t >( pDest );
+}
 
 
-static CSerializedEntities g_SerializedEntities;
+
+
+static ISerializedEntities g_SerializedEntities;
 ISerializedEntities *g_pSerializedEntities = &g_SerializedEntities;
 
 static void sv_dump_serialized_entities_mem( const CCommand &args );

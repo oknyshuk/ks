@@ -11,7 +11,6 @@ import ks.core.platform;
 import ks.core.scratcharena;
 import ks.core.vprof;
 import ks.platform;
-import ks.simd;
 import ks.tier1.createinterface;
 import ks.tier1.interfaces;
 import ks.tier1.keyvalues;
@@ -28,8 +27,6 @@ int myargc;
 char **myargv;
 
 int newdirs = 0;
-
-char		com_token[ 1024 ];
 
 qboolean	archive;
 char		archivedir[ 1024 ];

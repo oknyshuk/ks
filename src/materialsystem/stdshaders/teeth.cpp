@@ -19,6 +19,7 @@
 #include "teeth_bump_ps30.inc"
 #include "teeth_flashlight_vs30.inc"
 #include "teeth_flashlight_ps30.inc"
+#include "shader_classes.h"
 import ks.math.vector4d;
 import ks.math.vmatrix;
 
@@ -57,7 +58,7 @@ BEGIN_VS_SHADER( Teeth_DX9, "Help for Teeth_DX9" )
 		}
 	}
 
-	void DrawUsingVertexShader( IMaterialVar** params, IShaderDynamicAPI *pShaderAPI, IShaderShadow* pShaderShadow, VertexCompressionType_t vertexCompression )
+	void CShader::DrawUsingVertexShader( IMaterialVar** params, IShaderDynamicAPI *pShaderAPI, IShaderShadow* pShaderShadow, VertexCompressionType_t vertexCompression )
 	{
 		bool hasBump = params[BUMPMAP]->IsTexture();
 
@@ -300,7 +301,7 @@ BEGIN_VS_SHADER( Teeth_DX9, "Help for Teeth_DX9" )
 		Draw();
 	}
 
-	void DrawFlashlight( IMaterialVar** params, IShaderDynamicAPI *pShaderAPI, IShaderShadow* pShaderShadow, VertexCompressionType_t vertexCompression )
+	void CShader::DrawFlashlight( IMaterialVar** params, IShaderDynamicAPI *pShaderAPI, IShaderShadow* pShaderShadow, VertexCompressionType_t vertexCompression )
 	{
 		SHADOW_STATE
 		{

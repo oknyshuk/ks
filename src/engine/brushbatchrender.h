@@ -8,7 +8,6 @@ import ks.core.tslist;
 import ks.core.types;
 import ks.math.mathlib;
 import ks.platform;
-import ks.simd;
 import ks.tier1.exprevaluator;
 import ks.tier1.small_vector;
 #include "surfacehandle.h"

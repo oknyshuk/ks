@@ -8,7 +8,6 @@ import ks.math.ssemath;
 import ks.math.vector;
 import ks.math.vmatrix;
 import ks.platform;
-import ks.simd;
 import ks.tier1.exprevaluator;
 class CViewSetup;
 

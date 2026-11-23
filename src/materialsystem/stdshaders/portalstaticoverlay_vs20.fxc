@@ -30,7 +30,7 @@ struct VS_OUTPUT
 	float2 vTexCoord1				: TEXCOORD0;
 	float2 vTexCoord2				: TEXCOORD1; //just a copy of vTexCoord1, ps11 compatibility issue
 	
-#if !defined( _X360 ) && !defined( SHADER_MODEL_VS_3_0 )
+#if !defined( SHADER_MODEL_VS_3_0 )
 	float fog						: FOG;
 #endif
 	
@@ -73,7 +73,7 @@ VS_OUTPUT main( VS_INPUT v )
 	o.vTexCoord1 = v.vTexCoord.xy;
 	o.vTexCoord2 = v.vTexCoord.xy;
 	
-#if !defined( _X360 ) && !defined( SHADER_MODEL_VS_3_0 )
+#if !defined( SHADER_MODEL_VS_3_0 )
 	o.fog = CalcFixedFunctionFog( worldPos, FOGTYPE_RANGE );
 #endif
 

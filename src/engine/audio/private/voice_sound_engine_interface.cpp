@@ -2,6 +2,7 @@
 // Copyright (c) 1996-2005 Valve Corporation
 
 import std;
+import ks.tier1.strtools;
 
 
 import ks.core.basetypes;
@@ -9,7 +10,6 @@ import ks.core.types;
 import ks.math.compressed_vector;
 import ks.math.vector;
 import ks.platform;
-import ks.simd;
 import ks.tier1.convar;
 
 #include "tier2/riff.h"
@@ -40,18 +40,18 @@ import ks.tier1.convar;
 // CWaveDataVoice: the wave data of a voice channel.
 // ----------------------------------------------------------------------------- //
 
-CAudioSource &CWaveDataVoice::Source( void )
+CAudioSource &CWaveDataVoice::Source_Impl( void )
 {
 	return m_source;
 }
 
 // this file is in memory, simply pass along the data request to the source
-int CWaveDataVoice::ReadSourceData( void **pData, int64 sampleIndex, int sampleCount, char copyBuf[AUDIOSOURCE_COPYBUF_SIZE] )
+int CWaveDataVoice::ReadSourceData_Impl( void **pData, int64 sampleIndex, int sampleCount, char copyBuf[AUDIOSOURCE_COPYBUF_SIZE] )
 {
 	return m_source.GetOutputData( pData, sampleIndex, sampleCount, copyBuf );
 }
 
-void CWaveDataVoice::UpdateLoopPosition( int nLoopPosition )
+void CWaveDataVoice::UpdateLoopPosition_Impl( int nLoopPosition )
 {
 	// Should not be necessary in this implementation...
 	contract_assert( false );
@@ -65,11 +65,11 @@ void CWaveDataVoice::UpdateLoopPosition( int nLoopPosition )
 // The format we sample voice in.
 extern WAVEFORMATEX g_VoiceSampleFormat;
 
-class CVoiceSfx : public CSfxTable
+const char *CVoiceSfx::getname_Impl( char *pBuf, std::size_t bufLen )
 {
-public:
-	CVoiceSfx() { m_Kind = SfxKind::Voice; }
-};
+	V_strncpy( pBuf, "?VoiceSfx", bufLen );
+	return pBuf;
+}
 
 static CVoiceSfx g_CVoiceSfx[VOICE_NUM_CHANNELS];
 
@@ -93,7 +93,7 @@ extern int Voice_AvgBytesPerSec();
 // ----------------------------------------------------------------------------- //
 
 CAudioSourceVoice::CAudioSourceVoice( CSfxTable *pSfx, int iChannel )
-	: CAudioSourceWave( AudioSourceKind::Voice, pSfx )
+	: CAudioSourceWave( AudioSourceKinds::kind_of< CAudioSourceVoice >, pSfx )
 {
 	m_iChannel = iChannel;
 	m_refCount = 0;
@@ -110,7 +110,7 @@ CAudioSourceVoice::~CAudioSourceVoice()
 	Voice_OnAudioSourceShutdown( m_iChannel );
 }
 
-CAudioMixer *CAudioSourceVoice::CreateMixer( int initialStreamPosition, int skipInitialSamples, bool bUpdateDelayForChoreo, SoundError &soundError )
+CAudioMixer *CAudioSourceVoice::CreateMixer_Impl( int initialStreamPosition, int skipInitialSamples, bool bUpdateDelayForChoreo, SoundError &soundError )
 {
 	soundError = SE_OK;
 	CWaveDataVoice *pVoice = new CWaveDataVoice(*this);
@@ -133,7 +133,7 @@ CAudioMixer *CAudioSourceVoice::CreateMixer( int initialStreamPosition, int skip
 	return pMixer;
 }
 
-int CAudioSourceVoice::GetOutputData( void **pData, int64 samplePosition, int sampleCount, char copyBuf[AUDIOSOURCE_COPYBUF_SIZE] )
+int CAudioSourceVoice::GetOutputData_Impl( void **pData, int64 samplePosition, int sampleCount, char copyBuf[AUDIOSOURCE_COPYBUF_SIZE] )
 {
 	int nSamplesGotten = Voice_GetOutputData(
 		m_iChannel,
@@ -156,34 +156,34 @@ int CAudioSourceVoice::GetOutputData( void **pData, int64 samplePosition, int sa
 	return nSamplesGotten;
 }
 
-int CAudioSourceVoice::SampleRate()
+int CAudioSourceVoice::SampleRate_Impl()
 {
 	return Voice_SamplesPerSec();
 }
 
-int CAudioSourceVoice::SampleSize()
+int CAudioSourceVoice::SampleSize_Impl()
 {
 	return BYTES_PER_SAMPLE;
 }
 
-int CAudioSourceVoice::SampleCount()
+int CAudioSourceVoice::SampleCount_Impl()
 {
 	return Voice_SamplesPerSec();
 }
 
-void CAudioSourceVoice::ReferenceAdd(CAudioMixer *pMixer)
+void CAudioSourceVoice::ReferenceAdd_Impl(CAudioMixer *pMixer)
 {
 	m_refCount++;
 }
 
-void CAudioSourceVoice::ReferenceRemove(CAudioMixer *pMixer)
+void CAudioSourceVoice::ReferenceRemove_Impl(CAudioMixer *pMixer)
 {
 	m_refCount--;
 	if ( m_refCount <= 0 )
 		CAudioSource::Delete( this );
 }
 
-bool CAudioSourceVoice::CanDelete()
+bool CAudioSourceVoice::CanDelete_Impl()
 {
 	return m_refCount == 0;
 }

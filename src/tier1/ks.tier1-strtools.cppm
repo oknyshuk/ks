@@ -12,7 +12,6 @@ import ks.core.types;
 import ks.core.vprof;
 import ks.core.wchartypes;
 import ks.platform;
-import ks.simd;
 
 export extern "C++" {
 
@@ -329,7 +328,7 @@ int V_snprintf( char *pDest, int maxLenInChars, const char *pFormat, ... ) [[gnu
 int V_vsnprintf( char *pDest, int maxLenInCharacters, const char *pFormat, std::va_list params );
 
 // gcc insists on only having format annotations on declarations, not definitions, which is why I have both.
-template <std::size_t maxLenInChars> int V_sprintf_safe( char (&pDest)[maxLenInChars], const char *pFormat, ... ) [[gnu::format(printf, 2, 3)]];
+template <std::size_t maxLenInChars> [[gnu::format(printf, 2, 3)]] int V_sprintf_safe( char (&pDest)[maxLenInChars], const char *pFormat, ... );
 template <std::size_t maxLenInChars> int V_sprintf_safe( char (&pDest)[maxLenInChars], const char *pFormat, ... )
 {
 	std::va_list params;
@@ -341,7 +340,7 @@ template <std::size_t maxLenInChars> int V_sprintf_safe( char (&pDest)[maxLenInC
 
 // gcc insists on only having format annotations on declarations, not definitions, which is why I have both.
 // Append formatted text to an array in a safe manner -- always null-terminated, truncation rather than buffer overrun.
-template <std::size_t maxLenInChars> int V_sprintfcat_safe( char (&pDest)[maxLenInChars], const char *pFormat, ... ) [[gnu::format(printf, 2, 3)]];
+template <std::size_t maxLenInChars> [[gnu::format(printf, 2, 3)]] int V_sprintfcat_safe( char (&pDest)[maxLenInChars], const char *pFormat, ... );
 template <std::size_t maxLenInChars> int V_sprintfcat_safe( char (&pDest)[maxLenInChars], const char *pFormat, ... )
 {
 	std::va_list params;

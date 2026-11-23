@@ -11,7 +11,6 @@ import ks.core.types;
 import ks.core.vprof;
 import ks.core.wchartypes;
 import ks.platform;
-import ks.simd;
 import ks.tier1.bitbuf;
 import ks.tier1.checksum_crc;
 import ks.tier1.checksum_md5;
@@ -43,6 +42,7 @@ import ks.tier1.strtools;
 #include "console.h"
 #include "edict.h"
 import std;
+import std.compat;
 #include "framesnapshot.h"
 #include "checksum_engine.h"
 #include "sv_main.h"
@@ -64,7 +64,7 @@ import std;
 #include "audio/public/vox.h"	// TERROR: for net_showreliablesounds
 #include "SoundEmitterSystem/isoundemittersystembase.h"
 
-extern CNetworkStringTableContainer *networkStringTableContainerServer;
+extern INetworkStringTableContainer *networkStringTableContainerServer;
 
 static ConVar	sv_timeout( "sv_timeout", "65", 0, "After this many seconds without a message from a client, the client is dropped" );
 static ConVar	sv_maxrate( "sv_maxrate", "0", FCVAR_REPLICATED | FCVAR_RELEASE, "Max bandwidth rate allowed on server, 0 == unlimited", true, 0, true, MAX_RATE );
@@ -182,7 +182,7 @@ void SV_ValidateMinRequiredClients( ValidateMinRequiredClients_t eReason )
 			// Determine how many clients are above signon state NEW
 			for ( int j = 0 ; j < numConnected ; j++ )
 			{
-				IClient *client = sv.GetClient( j );
+				CBaseClient *client = sv.GetClient( j );
 				if ( !client )
 					continue;
 
@@ -216,11 +216,8 @@ void SV_ValidateMinRequiredClients( ValidateMinRequiredClients_t eReason )
 }
 
 
-CGameClient::CGameClient(int slot, CBaseServer *pServer )
-	: CBaseClient( client_kind_t::game )
+void CBaseClient::game_Init( int slot, CBaseServer *pServer )
 {
-	m_GameEventCallback = GameEventCallback_t( std::cw<&CGameClient::FireGameEvent>, this );
-
 	Clear();
 
 	m_nClientSlot = slot;
@@ -237,14 +234,9 @@ CGameClient::CGameClient(int slot, CBaseServer *pServer )
 	m_numClientCommandsInQuota = 0;
 }
 
-CGameClient::~CGameClient()
+bool CBaseClient::game_CLCMsg_ClientInfo( const ks::net::CCLCMsg_ClientInfo& msg )
 {
-
-}
-
-bool CGameClient::CLCMsg_ClientInfo( const ks::net::CCLCMsg_ClientInfo& msg )
-{
-	BaseClass::CLCMsg_ClientInfoBase( msg );
+	CLCMsg_ClientInfoBase( msg );
 
 	if ( m_bIsHLTV )
 	{
@@ -260,7 +252,7 @@ bool CGameClient::CLCMsg_ClientInfo( const ks::net::CCLCMsg_ClientInfo& msg )
 	return true;
 }
 
-bool CGameClient::CLCMsg_Move( const ks::net::CCLCMsg_Move& msg )
+bool CBaseClient::game_CLCMsg_Move( const ks::net::CCLCMsg_Move& msg )
 {
 	// Don't process usercmds until the client is active. If we do, there can be weird behavior
 	// like the game trying to send reliable messages to the client and having those messages discarded.
@@ -324,7 +316,7 @@ bool CGameClient::CLCMsg_Move( const ks::net::CCLCMsg_Move& msg )
 	return true;
 }
 
-bool CGameClient::CLCMsg_VoiceData( const ks::net::CCLCMsg_VoiceData& msg )
+bool CBaseClient::game_CLCMsg_VoiceData( const ks::net::CCLCMsg_VoiceData& msg )
 {
 	serverGameClients->ClientVoice( edict );
 
@@ -333,7 +325,7 @@ bool CGameClient::CLCMsg_VoiceData( const ks::net::CCLCMsg_VoiceData& msg )
 	return true;
 }
 
-bool CGameClient::CLCMsg_CmdKeyValues( const ks::net::CCLCMsg_CmdKeyValues& msg )
+bool CBaseClient::game_CLCMsg_CmdKeyValues( const ks::net::CCLCMsg_CmdKeyValues& msg )
 {
 	KeyValues *keyvalues = CmdKeyValuesHelper::CLCMsg_GetKeyValues( msg );
 	KeyValues::AutoDelete autodelete_keyvalues( keyvalues );
@@ -349,7 +341,7 @@ bool CGameClient::CLCMsg_CmdKeyValues( const ks::net::CCLCMsg_CmdKeyValues& msg 
 	return true;
 }
 
-bool CGameClient::CLCMsg_HltvReplay( const ks::net::CCLCMsg_HltvReplay &msg )
+bool CBaseClient::game_CLCMsg_HltvReplay( const ks::net::CCLCMsg_HltvReplay &msg )
 {
 	int nRequest = msg.request;
 	if ( nRequest == ks::net::REPLAY_EVENT_STUCK_NEED_FULL_UPDATE )
@@ -382,13 +374,13 @@ bool CGameClient::CLCMsg_HltvReplay( const ks::net::CCLCMsg_HltvReplay &msg )
 	return true;
 }
 
-bool CGameClient::SVCMsg_UserMessage( const ks::net::CSVCMsg_UserMessage &msg )
+bool CBaseClient::game_SVCMsg_UserMessage( const ks::net::CSVCMsg_UserMessage &msg )
 {
 	serverGameClients->ClientSvcUserMessage( edict, msg.msg_type, msg.passthrough, msg.msg_data->size(), msg.msg_data->data() );
 	return true;
 }
 
-bool CGameClient::CLCMsg_RespondCvarValue( const ks::net::CCLCMsg_RespondCvarValue& msg )
+bool CBaseClient::game_CLCMsg_RespondCvarValue( const ks::net::CCLCMsg_RespondCvarValue& msg )
 {
 	if ( msg.cookie > 0 )
 	{
@@ -407,7 +399,7 @@ bool CGameClient::CLCMsg_RespondCvarValue( const ks::net::CCLCMsg_RespondCvarVal
 }
 
 #include "pure_server.h"
-bool CGameClient::CLCMsg_FileCRCCheck( const ks::net::CCLCMsg_FileCRCCheck& msg )
+bool CBaseClient::game_CLCMsg_FileCRCCheck( const ks::net::CCLCMsg_FileCRCCheck& msg )
 {
 	// Ignore this message if we're not in pure server mode...
 	if ( !sv.IsInPureServerMode() )
@@ -470,7 +462,7 @@ bool CGameClient::CLCMsg_FileCRCCheck( const ks::net::CCLCMsg_FileCRCCheck& msg 
 
 	return true;
 }
-void CGameClient::DownloadCustomizations()
+void CBaseClient::DownloadCustomizations()
 {
 	if ( !cl_allowdownload.GetBool() )
 		return; // client doesn't want to download any customizations
@@ -491,9 +483,9 @@ void CGameClient::DownloadCustomizations()
 	}
 }
 
-void CGameClient::Connect(const char * szName, int nUserID, INetChannel *pNetChannel, bool bFakePlayer, CrossPlayPlatform_t clientPlatform, const ks::net::CMsg_CVars *pVecCvars /*= NULL*/)
+void CBaseClient::game_Connect(const char * szName, int nUserID, INetChannel *pNetChannel, bool bFakePlayer, CrossPlayPlatform_t clientPlatform, const ks::net::CMsg_CVars *pVecCvars /*= NULL*/)
 {
-	BaseClass::ConnectBase( szName, nUserID, pNetChannel, bFakePlayer, clientPlatform, pVecCvars );
+	ConnectBase( szName, nUserID, pNetChannel, bFakePlayer, clientPlatform, pVecCvars );
 
 	edict = EDICT_NUM( m_nEntityIndex );
 	
@@ -519,7 +511,7 @@ static ConVar sv_maxclientframes( "sv_maxclientframes", "128" );
 static ConVar sv_extra_client_connect_time( "sv_extra_client_connect_time", "15.0", 0, 
 	"Seconds after client connect during which extra frames are buffered to prevent non-delta'd update" );
 
-void CGameClient::SetupPackInfo( CFrameSnapshot *pSnapshot )
+void CBaseClient::SetupPackInfo( CFrameSnapshot *pSnapshot )
 {
 	// Compute Vis for each client
 	m_PackInfo.m_nPVSSize = (GetCollisionBSPData()->numclusters + 7) / 8;
@@ -600,7 +592,7 @@ void CGameClient::SetupPackInfo( CFrameSnapshot *pSnapshot )
 
 ConVar spec_replay_rate_base( "spec_replay_rate_base", "1", FCVAR_RELEASE | FCVAR_REPLICATED, "Base time scale of Killer Replay.Experimental." );
 
-void CGameClient::SetupHltvFrame( int nServerTick )
+void CBaseClient::SetupHltvFrame( int nServerTick )
 {
 	contract_assert( m_nHltvReplayDelay && m_pHltvReplayServer );
 	int nReplayTick = nServerTick - m_nHltvReplayDelay; 
@@ -612,7 +604,7 @@ void CGameClient::SetupHltvFrame( int nServerTick )
 	m_pCurrentFrame = pFrame;
 }
 
-void CGameClient::SetupPrevPackInfo()
+void CBaseClient::SetupPrevPackInfo()
 {
 	memcpy( &m_PrevTransmitEdict, m_PackInfo.m_pTransmitEdict, sizeof( m_PrevTransmitEdict ) );
 	
@@ -635,16 +627,16 @@ CheckRate
 Make sure channel rate for active client is within server bounds
 ================
 */
-void CGameClient::SetRate(int nRate, bool bForce )
+void CBaseClient::game_SetRate(int nRate, bool bForce )
 {
 	if ( !bForce )
 	{
 		nRate = ClampClientRate( nRate );
 	}
 
-	BaseClass::SetRateBase( nRate, bForce );
+	SetRateBase( nRate, bForce );
 }
-void CGameClient::SetUpdateRate( float fUpdateRate, bool bForce )
+void CBaseClient::game_SetUpdateRate( float fUpdateRate, bool bForce )
 {
 	if ( !bForce )
 	{
@@ -667,19 +659,19 @@ void CGameClient::SetUpdateRate( float fUpdateRate, bool bForce )
 		}
 	}
 
-	BaseClass::SetUpdateRateBase( fUpdateRate, bForce );
+	SetUpdateRateBase( fUpdateRate, bForce );
 }
 
 
-void CGameClient::UpdateUserSettings()
+void CBaseClient::game_UpdateUserSettings()
 {
 	// set voice loopback
 	m_bVoiceLoopback = m_ConVars->GetInt( "voice_loopback", 0 ) != 0;
 
-	BaseClass::UpdateUserSettingsBase();
+	UpdateUserSettingsBase();
 
 	// Give entity dll a chance to look at the changes.
-	// Do this after BaseClass::UpdateUserSettingsBase() so name changes like prepending a (1)
+	// Do this after UpdateUserSettingsBase() so name changes like prepending a (1)
 	// take effect before the server dll sees the name.
 	g_pServerPluginHandler->ClientSettingsChanged( edict );
 }
@@ -693,7 +685,7 @@ void CGameClient::UpdateUserSettings()
 //			*filename - 
 // Output : Returns true on success, false on failure.
 /*-----------------------------------------------------------------------------
-bool CGameClient::ProcessIncomingLogo( const char *filename )
+bool CBaseClient::ProcessIncomingLogo( const char *filename )
 {
 	char crcfilename[ 512 ];
 	char logohex[ 16 ];
@@ -722,7 +714,7 @@ bool CGameClient::ProcessIncomingLogo( const char *filename )
 	return true;
 } */
 
-bool CGameClient::IsHearingClient( int index ) const
+bool CBaseClient::game_IsHearingClient( int index ) const
 {
 	if ( IsHLTV() )
 		return true;
@@ -730,7 +722,7 @@ bool CGameClient::IsHearingClient( int index ) const
 	if ( index == GetPlayerSlot() )
 		return m_bVoiceLoopback;
 
-	CGameClient *pClient = sv.Client( index );
+	CBaseClient *pClient = sv.Client( index );
 
 	// Don't send voice from one splitscreen partner to another on the same box
 	if ( !ss_voice_hearpartner.GetBool() && 
@@ -742,13 +734,13 @@ bool CGameClient::IsHearingClient( int index ) const
 	return pClient->m_VoiceStreams[GetPlayerSlot()];
 }
 
-bool CGameClient::IsProximityHearingClient( int index ) const
+bool CBaseClient::game_IsProximityHearingClient( int index ) const
 {
-	CGameClient *pClient = sv.Client( index );
+	CBaseClient *pClient = sv.Client( index );
 	return pClient->m_VoiceProximity[GetPlayerSlot()];
 }
 
-void CGameClient::Inactivate( void )
+void CBaseClient::game_Inactivate( void )
 {
 	if ( edict && !edict->IsFree() )
 	{
@@ -769,7 +761,7 @@ void CGameClient::Inactivate( void )
 	m_nHltvReplayStartAt = 0;
 	m_nHltvLastSendTick = 0;	// last send tick, don't send ticks twice
 
-	BaseClass::InactivateBase();
+	InactivateBase();
 
 	m_Sounds.clear(); m_Sounds.shrink_to_fit();
 	ConVarRef voice_verbose( "voice_verbose" );
@@ -784,7 +776,7 @@ void CGameClient::Inactivate( void )
 	DeleteClientFrames( -1 ); // delete all
 }
 
-bool CGameClient::UpdateAcknowledgedFramecount(int tick)
+bool CBaseClient::game_UpdateAcknowledgedFramecount(int tick)
 {
 	// free old client frames which won't be used anymore
 	if ( tick != m_nDeltaTick )
@@ -801,12 +793,12 @@ bool CGameClient::UpdateAcknowledgedFramecount(int tick)
 		}
 	}
 
-	return BaseClass::UpdateAcknowledgedFramecountBase( tick );
+	return UpdateAcknowledgedFramecountBase( tick );
 }
 
 
 
-void CGameClient::Clear()
+void CBaseClient::game_Clear()
 {
 	if ( m_bIsHLTV )
 	{
@@ -816,7 +808,7 @@ void CGameClient::Clear()
 		}
 	}
 	
-	BaseClass::ClearBase();
+	ClearBase();
 
 	m_HltvQueuedMessages.clear();
 
@@ -847,15 +839,15 @@ void CGameClient::Clear()
 	m_flHltvLastReplayRequestTime = -spec_replay_message_time.GetFloat();
 }
 
-void CGameClient::Reconnect( void )
+void CBaseClient::game_Reconnect( void )
 {
 	// If the client was connected before, tell the game .dll to disconnect him/her.
 	sv.RemoveClientFromGame( this );
 
-	BaseClass::ReconnectBase();
+	ReconnectBase();
 }
 
-void CGameClient::PerformDisconnection( const char *pReason )
+void CBaseClient::game_PerformDisconnection( const char *pReason )
 {
 	// notify other clients of player leaving the game
 	// send the username and network id so we don't depend on the CBasePlayer pointer
@@ -874,7 +866,7 @@ void CGameClient::PerformDisconnection( const char *pReason )
 	m_Server->RemoveClientFromGame( this );
 
 	int nDisconnectSignonState = GetSignonState();
-	BaseClass::PerformDisconnectionBase( pReason );
+	PerformDisconnectionBase( pReason );
 	if ( nDisconnectSignonState >= SIGNONSTATE_NEW )
 	{
 		SV_ValidateMinRequiredClients( VALIDATE_DISCONNECT );
@@ -889,7 +881,7 @@ void CGameClient::PerformDisconnection( const char *pReason )
 
 HltvReplayStats_t m_DisconnectedClientsHltvReplayStats;
 
-void CGameClient::Disconnect( const char *fmt )
+void CBaseClient::game_Disconnect( const char *fmt )
 {
 	// Remember what state we had when "Disconnect" got called
 	int nDisconnectSignonState = GetSignonState();
@@ -900,10 +892,10 @@ void CGameClient::Disconnect( const char *fmt )
 	m_DisconnectedClientsHltvReplayStats += m_HltvReplayStats;
 	m_HltvReplayStats.Reset();
 
-	BaseClass::DisconnectBase( fmt );
+	DisconnectBase( fmt );
 }
 
-bool CGameClient::ProcessSignonStateMsg( int state, int spawncount )
+bool CBaseClient::game_ProcessSignonStateMsg( int state, int spawncount )
 {
 	if ( state == SIGNONSTATE_SPAWN || state == SIGNONSTATE_CHANGELEVEL )
 	{
@@ -942,10 +934,10 @@ bool CGameClient::ProcessSignonStateMsg( int state, int spawncount )
 		g_pServerPluginHandler->ClientFullyConnect( edict );
 	}
 
-	return BaseClass::ProcessSignonStateMsgBase( state, spawncount );
+	return ProcessSignonStateMsgBase( state, spawncount );
 }
 
-void CGameClient::SendSound( SoundInfo_t &sound, bool isReliable )
+void CBaseClient::SendSound( SoundInfo_t &sound, bool isReliable )
 {
 	if ( IsFakeClient() && !IsHLTV() && !IsSplitScreenUser() )
 	{
@@ -1008,7 +1000,7 @@ void CGameClient::SendSound( SoundInfo_t &sound, bool isReliable )
 	m_Sounds.push_back( sound );	// queue sounds until snapshot is send
 }
 
-void CGameClient::WriteGameSounds( bf_write &buf, int nMaxSounds )
+void CBaseClient::game_WriteGameSounds( bf_write &buf, int nMaxSounds )
 {
 	if ( std::ssize( m_Sounds ) <= 0 )
 		return;
@@ -1027,7 +1019,7 @@ void CGameClient::WriteGameSounds( bf_write &buf, int nMaxSounds )
 
 static ConVar sv_sound_discardextraunreliable( "sv_sound_discardextraunreliable", "1" );
 
-int	CGameClient::FillSoundsMessage(ks::net::CSVCMsg_Sounds &msg, int nMaxSounds )
+int	CBaseClient::FillSoundsMessage(ks::net::CSVCMsg_Sounds &msg, int nMaxSounds )
 {
 	int i, count = std::ssize( m_Sounds );
 
@@ -1081,7 +1073,7 @@ int	CGameClient::FillSoundsMessage(ks::net::CSVCMsg_Sounds &msg, int nMaxSounds 
 	return msg.sounds.size();
 }
 
-bool CGameClient::CheckConnect( void )
+bool CBaseClient::game_CheckConnect( void )
 {
 	// Allow the game dll to reject this client.
 	char szRejectReason[128];
@@ -1094,12 +1086,12 @@ bool CGameClient::CheckConnect( void )
 		return false;
 	}
 
-	return BaseClass::CheckConnectBase();
+	return CheckConnectBase();
 }
 
-void CGameClient::ActivatePlayer( void )
+void CBaseClient::game_ActivatePlayer( void )
 {
-	BaseClass::ActivatePlayerBase();
+	ActivatePlayerBase();
 
 	COM_TimestampedLog( "CGameClient::ActivatePlayer -start" );
 
@@ -1145,7 +1137,7 @@ void CGameClient::ActivatePlayer( void )
 	m_flTimeClientBecameFullyConnected = realtime;
 }
 
-bool CGameClient::SendSignonData( void )
+bool CBaseClient::game_SendSignonData( void )
 {
 	bool bClientHasdifferentTables = false;
 
@@ -1191,7 +1183,7 @@ bool CGameClient::SendSignonData( void )
 		m_NetChannel->SendNetMsg( classmsg );
 	}
 
-	if ( !BaseClass::SendSignonDataBase()	)
+	if ( !SendSignonDataBase()	)
 		return false;
 
 	m_nSoundSequence = 1; // reset sound sequence numbers after signon block
@@ -1200,7 +1192,7 @@ bool CGameClient::SendSignonData( void )
 }
 
 
-void CGameClient::SpawnPlayer( void )
+void CBaseClient::game_SpawnPlayer( void )
 {
 	SV_ValidateMinRequiredClients( VALIDATE_SPAWN );
 
@@ -1227,10 +1219,10 @@ void CGameClient::SpawnPlayer( void )
 	setView.entity_index = m_nEntityIndex;
 	SendNetMsg( setView );
 
-	BaseClass::SpawnPlayerBase();
+	SpawnPlayerBase();
 }
 
-CClientFrame *CGameClient::GetDeltaFrame( int nTick )
+CClientFrame *CBaseClient::game_GetDeltaFrame( int nTick )
 {
 	contract_assert( !IsHLTV() ); // has no ClientFrames
 
@@ -1242,7 +1234,7 @@ CClientFrame *CGameClient::GetDeltaFrame( int nTick )
 
 		contract_assert( followEntity > 0 );
 
-		CGameClient *pFollowEntity = sv.Client( followEntity-1 );
+		CBaseClient *pFollowEntity = sv.Client( followEntity-1 );
 
 		if ( pFollowEntity )
 			return pFollowEntity->GetClientFrame( nTick );
@@ -1251,7 +1243,7 @@ CClientFrame *CGameClient::GetDeltaFrame( int nTick )
 	return GetClientFrame( nTick );
 }
 
-void CGameClient::WriteViewAngleUpdate()
+void CBaseClient::WriteViewAngleUpdate()
 {
 //
 // send the current viewpos offset from the view entity
@@ -1300,7 +1292,7 @@ SV_ValidateClientCommand
 Determine if passed in user command is valid.
 ===================
 */
-bool CGameClient::IsEngineClientCommand( const CCommand &args ) const
+bool CBaseClient::IsEngineClientCommand( const CCommand &args ) const
 {
 	if ( args.ArgC() == 0 )
 		return false;
@@ -1314,7 +1306,7 @@ bool CGameClient::IsEngineClientCommand( const CCommand &args ) const
 	return false;
 }
 
-bool CGameClient::SendNetMsg( INetMessage &msg, bool bForceReliable, bool bVoice )
+bool CBaseClient::game_SendNetMsg( INetMessage &msg, bool bForceReliable, bool bVoice )
 {
 	if ( m_bIsHLTV )
 	{
@@ -1349,7 +1341,7 @@ bool CGameClient::SendNetMsg( INetMessage &msg, bool bForceReliable, bool bVoice
 				case 18: // ks::net::CS_UM_RawAudio
 					// mark this message as real-time and send with that flag, to distinguish it from the replay messages
 					userMessageHeader.passthrough = 1;
-					bResult = BaseClass::SendNetMsgBase( msg, bForceReliable, bVoice );
+					bResult = SendNetMsgBase( msg, bForceReliable, bVoice );
 					userMessageHeader.passthrough.reset();
 					break;
 				}
@@ -1360,7 +1352,7 @@ bool CGameClient::SendNetMsg( INetMessage &msg, bool bForceReliable, bool bVoice
 		contract_assert( bVoice );
 	}
 
-	return BaseClass::SendNetMsgBase( msg, bForceReliable, bVoice );
+	return SendNetMsgBase( msg, bForceReliable, bVoice );
 }
 
 static constexpr uint32 s_HltvUnskippableEvents[] = {
@@ -1411,7 +1403,7 @@ bool IsInList( uint32 eventName, const uint32 *pTokenList, int nListCount )
 	return false;
 }
 
-void CGameClient::FireGameEvent( IGameEvent *event )
+void CBaseClient::game_FireGameEvent( IGameEvent *event )
 {
 	if ( IsHltvReplay() )
 	{
@@ -1434,11 +1426,11 @@ void CGameClient::FireGameEvent( IGameEvent *event )
 		{
 			Msg( "%s (%d) is skipping replay in progress (%d/%d) due to event %s\n", m_Name, m_UserID, sv.GetTick() - m_nHltvReplayDelay - m_nHltvReplayStartAt, m_nHltvReplayStopAt - m_nHltvReplayStartAt, pEventName );
 			StopHltvReplay();
-			return BaseClass::FireGameEvent( event );
+			return SendGameEvent( event, false );
 		}
 		else if ( IsInList( eventName, s_HltvPassThroughRealtimeEvents, std::size( s_HltvPassThroughRealtimeEvents ) ) )
 		{
-			return BaseClass::SendGameEvent( event, true ); // mark the event as real-time pass-through so that on the other end the client knows it's happening in real time, and it's not a replayed-back event
+			return SendGameEvent( event, true ); // mark the event as real-time pass-through so that on the other end the client knows it's happening in real time, and it's not a replayed-back event
 		}
 		else
 		{
@@ -1447,13 +1439,13 @@ void CGameClient::FireGameEvent( IGameEvent *event )
 		}
 	}
 
-	return BaseClass::FireGameEvent( event );
+	return SendGameEvent( event, false );
 }
 
-bool CGameClient::ExecuteStringCommand( const char *pCommandString )
+bool CBaseClient::game_ExecuteStringCommand( const char *pCommandString )
 {
 	// first let the baseclass handle it
-	if ( BaseClass::ExecuteStringCommandBase( pCommandString ) )
+	if ( ExecuteStringCommandBase( pCommandString ) )
 		return true;
 	
 	// Determine whether the command is appropriate
@@ -1546,7 +1538,7 @@ bool CGameClient::ExecuteStringCommand( const char *pCommandString )
 
 extern ConVar sv_multiplayer_maxsounds;
 
-bool CGameClient::SendSnapshot( CClientFrame * pFrame )
+bool CBaseClient::game_SendSnapshot( CClientFrame * pFrame )
 {
 	if ( IsHltvReplay() )
 	{
@@ -1591,7 +1583,7 @@ bool CGameClient::SendSnapshot( CClientFrame * pFrame )
 
 	bool bRet;
 
-	bRet = BaseClass::SendSnapshotBase( pFrame );
+	bRet = SendSnapshotBase( pFrame );
 
 	if ( bRet )
 	{
@@ -1619,7 +1611,7 @@ bool CGameClient::SendSnapshot( CClientFrame * pFrame )
 
 //ConVar replay_hltv_voice( "replay_hltv_voice", "0", FCVAR_RELEASE );
 
-bool CGameClient::SendHltvReplaySnapshot( CClientFrame * pFrame )
+bool CBaseClient::SendHltvReplaySnapshot( CClientFrame * pFrame )
 {
 	CVProfScope _( "CGameClient::SendHltvReplaySnapshot", 0, "HLTV", false, BUDGETFLAG_OTHER );
 
@@ -1762,7 +1754,7 @@ bool CGameClient::SendHltvReplaySnapshot( CClientFrame * pFrame )
 
 
 
-bool CGameClient::CanStartHltvReplay()
+bool CBaseClient::game_CanStartHltvReplay()
 {
 	CActiveHltvServerIterator hltv;
 	if ( hltv && !IsFakeClient() )
@@ -1773,12 +1765,12 @@ bool CGameClient::CanStartHltvReplay()
 	return false;
 }
 
-void CGameClient::ResetReplayRequestTime()
+void CBaseClient::game_ResetReplayRequestTime()
 {
 	m_flHltvLastReplayRequestTime = -spec_replay_message_time.GetFloat();
 }
 
-bool CGameClient::StartHltvReplay( const HltvReplayParams_t &params )
+bool CBaseClient::game_StartHltvReplay( const HltvReplayParams_t &params )
 {
 	m_HltvReplayStats.nStartRequests++;
 	CActiveHltvServerIterator hltv;
@@ -1903,7 +1895,7 @@ bool CGameClient::StartHltvReplay( const HltvReplayParams_t &params )
 }
 
 
-CBaseClient *CGameClient::GetPropCullClient()
+CBaseClient *CBaseClient::game_GetPropCullClient()
 {
 	return GetHltvReplayDelay() ? m_pHltvReplayServer->m_MasterClient : this;
 }
@@ -1953,7 +1945,7 @@ const char *HltvReplayStats_t::AsString()const
 }
 
 
-void CGameClient::StepHltvReplayStatus( int nServerTick )
+void CBaseClient::StepHltvReplayStatus( int nServerTick )
 {
 	if ( IsHltvReplay() )
 	{
@@ -1975,7 +1967,7 @@ void CGameClient::StepHltvReplayStatus( int nServerTick )
 	}
 }
 
-void CGameClient::StopHltvReplay()
+void CBaseClient::game_StopHltvReplay()
 {
 	if ( IsHltvReplay() )
 	{
@@ -2007,7 +1999,7 @@ void CGameClient::StopHltvReplay()
 // to a particular client
 //-----------------------------------------------------------------------------
 
-bool CGameClient::ShouldSendMessages( void )
+bool CBaseClient::game_ShouldSendMessages( void )
 {
 	if ( m_bIsHLTV )
 	{
@@ -2031,10 +2023,10 @@ bool CGameClient::ShouldSendMessages( void )
 			return false;
 	}
 
-	return BaseClass::ShouldSendMessagesBase();
+	return ShouldSendMessagesBase();
 }
 
-void CGameClient::FileReceived( const char *fileName, unsigned int transferID, bool bIsReplayDemoFile /* = false */  )
+void CBaseClient::game_FileReceived( const char *fileName, unsigned int transferID, bool bIsReplayDemoFile /* = false */  )
 {
 	//check if file is one of our requested custom files
 	for ( int i=0; i<MAX_CUSTOM_FILES; i++ )
@@ -2052,7 +2044,7 @@ void CGameClient::FileReceived( const char *fileName, unsigned int transferID, b
 	Msg( "CGameClient::FileReceived: %s not wanted.\n", fileName );
 }
 
-void CGameClient::FileRequested(const char *fileName, unsigned int transferID, bool bIsReplayDemoFile /* = false */ )
+void CBaseClient::game_FileRequested(const char *fileName, unsigned int transferID, bool bIsReplayDemoFile /* = false */ )
 {
 	DevMsg( "File '%s' requested from client %s.\n", fileName, m_NetChannel->GetAddress() );
 
@@ -2066,17 +2058,17 @@ void CGameClient::FileRequested(const char *fileName, unsigned int transferID, b
 	}
 }
 
-void CGameClient::FileDenied(const char *fileName, unsigned int transferID, bool bIsReplayDemoFile /* = false */  )
+void CBaseClient::game_FileDenied(const char *fileName, unsigned int transferID, bool bIsReplayDemoFile /* = false */  )
 {
 	ConMsg( "Downloading file '%s' from client %s failed.\n", fileName, GetClientName() );
 }
 
-void CGameClient::FileSent(const char *fileName, unsigned int transferID, bool bIsReplayDemoFile /* = false */  )
+void CBaseClient::game_FileSent(const char *fileName, unsigned int transferID, bool bIsReplayDemoFile /* = false */  )
 {
 	ConMsg( "Sent file '%s' to client %s.\n", fileName, GetClientName() );
 }
 
-void CGameClient::PacketStart(int incoming_sequence, int outgoing_acknowledged)
+void CBaseClient::game_PacketStart(int incoming_sequence, int outgoing_acknowledged)
 {
 	for ( int i = 1; i < host_state.max_splitscreen_players; ++i )
 	{
@@ -2095,20 +2087,20 @@ void CGameClient::PacketStart(int incoming_sequence, int outgoing_acknowledged)
 	m_bReceivedPacket = true; 
 }
 
-void CGameClient::PacketEnd()
+void CBaseClient::game_PacketEnd()
 {
 	// Fix up clock in case prediction/etc. code reset it.
 	g_ServerGlobalVariables.frametime = host_state.interval_per_tick;
 }
 
-void CGameClient::ConnectionClosing(const char *reason)
+void CBaseClient::game_ConnectionClosing(const char *reason)
 {
 	SV_RedirectEnd();
 
 	Disconnect( (reason!=nullptr)?reason:"Connection closing" );	
 }
 
-void CGameClient::ConnectionCrashed(const char *reason)
+void CBaseClient::game_ConnectionCrashed(const char *reason)
 {
 	if ( m_Name[0] && IsConnected() )
 	{
@@ -2118,7 +2110,7 @@ void CGameClient::ConnectionCrashed(const char *reason)
 	}
 }
 
-CClientFrame *CGameClient::GetSendFrame()
+CClientFrame *CBaseClient::GetSendFrame()
 {
 	CClientFrame *pFrame = m_pCurrentFrame;
 
@@ -2153,7 +2145,7 @@ CClientFrame *CGameClient::GetSendFrame()
 
 	if ( isInReplayMode )
 	{
-		CGameClient *pFollowPlayer = sv.Client( followEntity-1 );
+		CBaseClient *pFollowPlayer = sv.Client( followEntity-1 );
 
 		if ( !pFollowPlayer )
 			return nullptr;
@@ -2170,17 +2162,17 @@ CClientFrame *CGameClient::GetSendFrame()
 	return pFrame;
 }
 
-bool CGameClient::IgnoreTempEntity( CEventInfo *event )
+bool CBaseClient::game_IgnoreTempEntity( CEventInfo *event )
 {
 	// in replay mode replay all temp entities
 	if ( m_bIsInReplayMode )
 		return false;
 
-	return BaseClass::IgnoreTempEntityBase( event );
+	return IgnoreTempEntityBase( event );
 }
 
 
-const CCheckTransmitInfo* CGameClient::GetPrevPackInfo()
+const CCheckTransmitInfo* CBaseClient::GetPrevPackInfo()
 {
 	return &m_PrevPackInfo;
 }

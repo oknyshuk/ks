@@ -3,6 +3,7 @@
 // Copyright (c) 1996-2005 Valve Corporation
 
 #include "snd_audio_source.h"
+import std;
 import ks.core.basetypes;
 import ks.core.types;
 
@@ -10,18 +11,11 @@ import ks.core.types;
 // Purpose: Linear iterator over source data.
 //			Keeps track of position in source, and maintains necessary buffers
 //-----------------------------------------------------------------------------
-enum class WaveDataKind : unsigned char
-{
-	StreamAsync,	// streamed from a file (snd_wave_data.cpp)
-	MemoryAsync,	// loaded into memory (snd_wave_data.cpp)
-	Voice,			// the data of a voice channel (CWaveDataVoice, voice_sound_engine_interface.cpp)
-};
-
 class IWaveData
 {
 public:
-	// The wave data are a closed set (WaveDataKind): every call below switches on the kind and
-	// calls the member of the same name of its class (snd_wave_data.cpp).
+	// The wave data are a closed set (WaveDataKinds in snd_wave_data.cpp: streamed, in memory, voice):
+	// every call below dispatches on the kind to the M_Impl of its class.
 
 	// Destroys wave data of any kind
 	static void					Delete( IWaveData *pData );
@@ -31,11 +25,16 @@ public:
 	bool						IsReadyToMix();
 	void						UpdateLoopPosition( int nLoopPosition );
 
+	CAudioSource				&Source_Impl( void ) = delete;
+	int							ReadSourceData_Impl( void **pData, int64 sampleIndex, int sampleCount, char copyBuf[AUDIOSOURCE_COPYBUF_SIZE] ) = delete;
+	bool						IsReadyToMix_Impl() = delete;
+	void						UpdateLoopPosition_Impl( int nLoopPosition ) = delete;
+
 protected:
-	explicit IWaveData( WaveDataKind kind ) : m_Kind( kind ) {}
+	explicit IWaveData( std::uint16_t kind ) : m_Kind( kind ) {}
 	~IWaveData( void ) {}
 
-	WaveDataKind				m_Kind;
+	std::uint16_t				m_Kind;
 };
 
 class CAudioSourceWave;
@@ -44,13 +43,13 @@ class CAudioSourceWave;
 class CWaveDataVoice : public IWaveData
 {
 public:
-	explicit CWaveDataVoice( CAudioSourceWave &source ) : IWaveData( WaveDataKind::Voice ), m_source( source ) {}
+	explicit CWaveDataVoice( CAudioSourceWave &source );	// snd_wave_data.cpp
 
-	CAudioSource &Source( void );
+	CAudioSource &Source_Impl( void );
 	// this file is in memory, simply pass along the data request to the source
-	int ReadSourceData( void **pData, int64 sampleIndex, int sampleCount, char copyBuf[AUDIOSOURCE_COPYBUF_SIZE] );
-	bool IsReadyToMix() { return true; }
-	void UpdateLoopPosition( int nLoopPosition );
+	int ReadSourceData_Impl( void **pData, int64 sampleIndex, int sampleCount, char copyBuf[AUDIOSOURCE_COPYBUF_SIZE] );
+	bool IsReadyToMix_Impl() { return true; }
+	void UpdateLoopPosition_Impl( int nLoopPosition );
 
 private:
 	CAudioSourceWave		&m_source;	// pointer to source

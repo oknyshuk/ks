@@ -12,7 +12,6 @@ import ks.core.basetypes;
 import ks.core.dbg;
 import ks.core.tslist;
 import ks.platform;
-import ks.simd;
 import ks.tier1.exprevaluator;
 import ks.tier1.fmtstr;
 import ks.tier1.strtools;

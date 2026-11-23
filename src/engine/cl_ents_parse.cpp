@@ -11,7 +11,6 @@ import ks.core.dbg;
 import ks.core.vprof;
 import ks.core.wchartypes;
 import ks.platform;
-import ks.simd;
 import ks.tier1.bitbuf;
 import ks.tier1.convar;
 import ks.tier1.iconvar;
@@ -643,9 +642,9 @@ bool CL_ProcessPacketEntities( const ks::net::CSVCMsg_PacketEntities &msg )
 
 	// adjust net channel stats
 
-	GetBaseLocalClient().m_NetChannel->UpdateMessageStats( INetChannelInfo::LOCALPLAYER, u.m_nLocalPlayerBits );
-	GetBaseLocalClient().m_NetChannel->UpdateMessageStats( INetChannelInfo::OTHERPLAYERS, u.m_nOtherPlayerBits );
-	GetBaseLocalClient().m_NetChannel->UpdateMessageStats( INetChannelInfo::ENTITIES, -(u.m_nLocalPlayerBits+u.m_nOtherPlayerBits) );
+	GetBaseLocalClient().m_NetChannel->UpdateMessageStats( INetChannel::LOCALPLAYER, u.m_nLocalPlayerBits );
+	GetBaseLocalClient().m_NetChannel->UpdateMessageStats( INetChannel::OTHERPLAYERS, u.m_nOtherPlayerBits );
+	GetBaseLocalClient().m_NetChannel->UpdateMessageStats( INetChannel::ENTITIES, -(u.m_nLocalPlayerBits+u.m_nOtherPlayerBits) );
 
  	GetBaseLocalClient().DeleteClientFrames( msg.delta_from );
 

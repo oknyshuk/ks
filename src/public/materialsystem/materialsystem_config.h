@@ -5,7 +5,6 @@
 #include "materialsystem/imaterialsystem.h"
 import ks.core.platform;
 
-inline constexpr const char *MATERIALSYSTEM_CONFIG_VERSION = "VMaterialSystemConfig004";
 
 enum MaterialSystem_Config_Flags_t
 {

@@ -3,9 +3,6 @@
 // Copyright (c) Valve Corporation
 
 module;
-#include <math.h>
-#include <stdlib.h>
-#include <string.h>
 #include "bspflags.h"
 #include "const.h"
 #include "vphysics_interface.h"
@@ -33,37 +30,59 @@ module;
 #include "datacache/iprecachesystem.h"
 #include "te_effect_dispatch.h"
 module ks.client;
+import :particle_effect_kinds;
+import :particle;
 
+
+import :entity_kinds;
 import ks.core.dbg;
 import ks.math.compressed_vector;
 import ks.math.mathlib;
 import ks.math.ssemath;
 import ks.math.vector;
 import ks.platform;
-import ks.simd;
 import ks.tier1.reflect_wirevar;
-import :props;
-import :baseanimatedtextureproxy;
-import :iinput;
-import :sharedvar;
-import :util;
-import :particlemgr;
+import :animating;
+import :brush;
+import :clientmode;
+import :combat_character;
+import :core_types;
+import :cstrike15.gamerules;
+import :cstrike15.hud;
+import :cstrike15.player;
+import :cstrike15.stats;
+import :cstrike15.weapons;
+import :effects;
+import :entity;
+import :entity_core;
+import :entity_handle;
+import :entity_list;
+import :env_lighting;
+import :flex;
+import :game_system;
+import :gamerules;
+import :hud_core;
+import :particles;
+import :player;
+import :reflect_fields;
+import :render;
+import :shared_defs;
+import :vscript_glue;
+import :weapon_info;
 import :precache;
-import :baseentity;
 import :achievements_and_stats_interface;
 import ks.game.gamemovement;
 import std;
+import std.compat;
 import ks.core.random;
 import ks.core.vprof;
 import ks.tier1.convar;
-import :noopanimcontroller;
 import ks.game.mapentities_shared;
 import ks.game.shareddefs;
 import ks.math.vmatrix;
 import ks.tier1.createinterface;
 import ks.tier1.registry;
 import ks.tier1.strtools;
-import :cstrike15.cs_player;
 import ks.tier1.intrusive_ptr;
 import ks.tier1.keyvalues;
 import ks.core.basetypes;
@@ -455,7 +474,6 @@ using namespace ::ks::reflect;
 // Defines.
 // ------------------------------------------------------------------------- //
 
-static constexpr auto MAX_FIRE_EMITTERS = 128;
 static constexpr auto FIRE_PARTICLE_LIFETIME = 2;
 
 Vector g_FireSpreadDirection(0,0,1);
@@ -504,70 +522,6 @@ inline int GetOppositeOffset(int offset)
 // Classes.
 // ------------------------------------------------------------------------- //
 
-class CParticleFire : public CBaseParticleEntity, public IPrototypeAppEffect
-{
-	[[= ks::reflect::NetTable{ .name = "DT_ParticleFire", .base = false } ]]
-	[[= ks::reflect::From<"m_vOrigin", ks::reflect::Net{}>{} ]]
-	[[= ks::reflect::From<"m_vDirection", ks::reflect::Net{}>{} ]]
-	static constexpr bool ks_class = true;
-
-public:
-	DECLARE_CLASS( CParticleFire, CBaseParticleEntity );
-	DECLARE_CLIENTCLASS();					
-
-					CParticleFire();
-					~CParticleFire();
-
-	class FireEmitter
-	{
-	public:
-		Vector			m_Pos;
-		TimedEvent		m_SpawnEvent;
-		float			m_Lifetime;			// How long it's been emitting.
-		unsigned char	m_DirectionsTested;	// 1 bit for each of g_Offsets.
-	};
-
-	class FireParticle : public Particle
-	{
-	public:
-		Vector			m_StartPos;		// The particle moves from m_StartPos to (m_StartPos+m_Direction) over its lifetime.
-		Vector			m_Direction;
-		
-		float			m_Lifetime;
-		float			m_SpinAngle;
-		unsigned char	m_iRamp;		// Which fire ramp are we using?
-	};
-
-// CBaseEntity.
-public:
-
-	virtual void	OnDataChanged( DataUpdateType_t updateType );
-
-// IPrototypeAppEffect.
-public:
-	virtual void	Start(CParticleMgr *pParticleMgr, IPrototypeArgAccess *pArgs);
-
-// IParticleEffect.
-public:
-	virtual void	Update(float fTimeDelta);
-	virtual void RenderParticles( CParticleRenderIterator *pIterator );
-	virtual void SimulateParticles( CParticleSimulateIterator *pIterator );
-
-public:
-	CParticleMgr		*m_pParticleMgr;
-	PMaterialHandle	m_MaterialHandle;
-
-	// Controls where the initial fire goes.
-	Vector			m_vOrigin;
-	Vector			m_vDirection;
-
-	TimedEvent		m_EmitterSpawn;
-	FireEmitter		m_Emitters[MAX_FIRE_EMITTERS];
-	int				m_nEmitters;
-
-private:
-					CParticleFire( const CParticleFire & );
-};
 
 // ------------------------------------------------------------------------- //
 // Tables.
@@ -587,15 +541,15 @@ CParticleFire::CParticleFire()
 	m_MaterialHandle = INVALID_MATERIAL_HANDLE;
 }
 
-CParticleFire::~CParticleFire()
+CParticleFire::~CParticleFire() noexcept
 {
 	if(m_pParticleMgr)
 		m_pParticleMgr->RemoveEffect( &m_ParticleEffect );
 }
 
-void CParticleFire::OnDataChanged(DataUpdateType_t updateType)
+void CParticleFire::OnDataChanged_Impl(DataUpdateType_t updateType)
 {
-	CBaseEntity::OnDataChanged(updateType);
+	CBaseEntity::OnDataChanged_Impl(updateType);
 
 	if(updateType == DATA_UPDATE_CREATED)
 	{
@@ -603,7 +557,7 @@ void CParticleFire::OnDataChanged(DataUpdateType_t updateType)
 	}
 }
 
-void CParticleFire::Start(CParticleMgr *pParticleMgr, IPrototypeArgAccess *pArgs)
+void CParticleFire::Start_Impl(CParticleMgr *pParticleMgr, IPrototypeArgAccess *pArgs)
 {
 	m_pParticleMgr = pParticleMgr;
 	m_pParticleMgr->AddEffect( &m_ParticleEffect, this );
@@ -617,7 +571,7 @@ void CParticleFire::Start(CParticleMgr *pParticleMgr, IPrototypeArgAccess *pArgs
 static float fireSpreadDist = 15;
 static float size = 20;
 
-void CParticleFire::Update(float fTimeDelta)
+void CParticleFire::Update_Impl(float fTimeDelta)
 {
 	if(!m_pParticleMgr)
 	{
@@ -709,7 +663,7 @@ void CParticleFire::Update(float fTimeDelta)
 	}
 }
 
-void CParticleFire::RenderParticles( CParticleRenderIterator *pIterator )
+void CParticleFire::RenderParticles_Impl( CParticleRenderIterator *pIterator )
 {
 	const FireParticle *pParticle = (const FireParticle*)pIterator->GetFirst();
 	while ( pParticle )
@@ -736,7 +690,7 @@ void CParticleFire::RenderParticles( CParticleRenderIterator *pIterator )
 	}
 }
 
-void CParticleFire::SimulateParticles( CParticleSimulateIterator *pIterator )
+void CParticleFire::SimulateParticles_Impl( CParticleSimulateIterator *pIterator )
 {
 	FireParticle *pParticle = (FireParticle*)pIterator->GetFirst();
 	while ( pParticle )
@@ -1051,7 +1005,7 @@ CParticleProperty::CParticleProperty()
 //-----------------------------------------------------------------------------
 // Purpose: 
 //-----------------------------------------------------------------------------
-CParticleProperty::~CParticleProperty()
+CParticleProperty::~CParticleProperty() noexcept
 {
 	// We're being removed. Call StopEmission() on any particle system
 	// that has an unlimited number of particles to emit.
@@ -1606,11 +1560,10 @@ void CParticleProperty::UpdateControlPoint( ParticleEffectList_t *pEffect, int i
 				// FIXME: what's the fallback? is it ok to kill the effect if we don't know where to attach it?
 				pEffect->pParticleEffect->StopEmission();
 			}
+			// The attachment can be unavailable for a frame (a bone-merged weapon model whose
+			// parent has not built its bones yet); the effect was stopped above, so just leave.
 			if ( !bValid )
-			{
-				contract_assert( 0 );
 				return;
-			}
 		}
 		break;
 
@@ -1640,11 +1593,10 @@ void CParticleProperty::UpdateControlPoint( ParticleEffectList_t *pEffect, int i
 				vecOrigin = pPlayer->EyePosition() + pPoint->vecOriginOffset;
 				pPlayer->EyeVectors( &vecForward, &vecRight, &vecUp );
 			}
+			// The attachment can be unavailable for a frame (a bone-merged weapon model whose
+			// parent has not built its bones yet); the effect was stopped above, so just leave.
 			if ( !bValid )
-			{
-				contract_assert( 0 );
 				return;
-			}
 		}
 		break;
 
@@ -1755,63 +1707,7 @@ class CParticleMgr;
 // ParticleSphereProxy
 // ------------------------------------------------------------------------ //
 
-class ParticleSphereProxy : public IMaterialProxy
-{
-// IMaterialProxy overrides.
-public:
-	ParticleSphereProxy()
-	{
-	}
 
-	virtual		~ParticleSphereProxy() 
-	{
-	}
-	
-	virtual bool Init( IMaterial *pMaterial, KeyValues *pKeyValues )
-	{
-		m_pLightPosition = pMaterial->FindVar( "$light_position", nullptr, false );
-		m_pLightColor = pMaterial->FindVar( "$light_color", nullptr, false );
-		return true;
-	}
-
-	virtual void OnBind( void *pvParticleMgr )
-	{
-		if( !pvParticleMgr )
-			return;
-
-		CParticleMgr *pMgr = (CParticleMgr*)pvParticleMgr;
-		CParticleLightInfo info;
-		pMgr->GetDirectionalLightInfo( info );
-
-		// Transform the light into camera space.
-		Vector vTransformedPos = pMgr->GetModelView() * info.m_vPos;
-		if ( m_pLightPosition )
-			m_pLightPosition->SetVecValue( vTransformedPos.Base(), 3 );
-
-		if ( m_pLightColor )
-		{
-			Vector vTotalColor = info.m_vColor * info.m_flIntensity;
-			m_pLightColor->SetVecValue( vTotalColor.Base(), 3 );
-		}
-	}
-
-	virtual void	Release( void ) { delete this; }
-
-	virtual IMaterial *GetMaterial()
-	{
-		IMaterialVar *pVar = m_pLightPosition ? m_pLightPosition : m_pLightColor;
-		if ( !pVar )
-			return nullptr;
-		return pVar->GetOwningMaterial();
-	}
-
-private:
-
-	IMaterialVar	*m_pLightPosition;
-	IMaterialVar	*m_pLightColor;
-};
-
-EXPOSE_MATERIAL_PROXY( ParticleSphereProxy, ParticleSphereProxy );
 
 class CParticleRenderIterator;
 class CParticleSimulateIterator;
@@ -1827,14 +1723,14 @@ using namespace ::ks::reflect;
 //------------------------------------------------------------------------------
 ks::intrusive_ptr<CSimple3DEmitter> CSimple3DEmitter::Create( const char *pDebugName )	
 {
-	CSimple3DEmitter* pSimple3DEmitter = new CSimple3DEmitter( pDebugName );
+	CSimple3DEmitter* pSimple3DEmitter = StampParticleKind( new CSimple3DEmitter( pDebugName ) );
 
 	// Do in world space
 	pSimple3DEmitter->m_ParticleEffect.SetEffectCameraSpace( false );
 	return pSimple3DEmitter;
 }
 
-void CSimple3DEmitter::SimulateParticles( CParticleSimulateIterator *pIterator )
+void CSimple3DEmitter::SimulateParticles_Impl( CParticleSimulateIterator *pIterator )
 {
 	Particle3D *pParticle = (Particle3D*)pIterator->GetFirst();
 	while ( pParticle )
@@ -1892,7 +1788,7 @@ void CSimple3DEmitter::SimulateParticles( CParticleSimulateIterator *pIterator )
 	}
 }
 
-void CSimple3DEmitter::RenderParticles( CParticleRenderIterator *pIterator )
+void CSimple3DEmitter::RenderParticles_Impl( CParticleRenderIterator *pIterator )
 {
 	const Particle3D *pParticle = (const Particle3D *)pIterator->GetFirst();
 	while ( pParticle )
@@ -1965,165 +1861,6 @@ int g_OffsetLookup[3] = {-1,0,1};
 // ------------------------------------------------------------------------- //
 // Classes
 // ------------------------------------------------------------------------- //
-class CParticleSmokeGrenade : public CBaseParticleEntity, public IPrototypeAppEffect
-{
-	[[= ks::reflect::NetTable{ .name = "DT_ParticleSmokeGrenade" } ]]
-	static constexpr bool ks_class = true;
-
-public:
-	DECLARE_CLASS( CParticleSmokeGrenade, CBaseParticleEntity );
-	DECLARE_CLIENTCLASS();
-
-					CParticleSmokeGrenade();
-					~CParticleSmokeGrenade();
-
-private:
-	
-	class SmokeGrenadeParticle : public Particle
-	{
-	public:
-		float				m_RotationSpeed;
-		float				m_CurRotation;
-		float				m_FadeAlpha;		// Set as it moves around.
-		unsigned char		m_ColorInterp;		// Amount between min and max colors.
-		unsigned char		m_Color[4];
-	};
-
-public:
-
-	// Optional call. It will use defaults if you don't call this.
-	void			SetParams(
-		);
-
-	// Call this to move the source..
-	void			SetPos(const Vector &pos);
-
-// CBaseEntity.
-public:
-	virtual void	OnDataChanged( DataUpdateType_t updateType );
-
-// IPrototypeAppEffect.
-public:
-	virtual void	Start(CParticleMgr *pParticleMgr, IPrototypeArgAccess *pArgs);
-
-// IParticleEffect.
-public:
-	virtual void	Update(float fTimeDelta);
-	virtual void	RenderParticles( CParticleRenderIterator *pIterator );
-	virtual void	SimulateParticles( CParticleSimulateIterator *pIterator );
-	virtual void	NotifyRemove();
-	virtual void	GetParticlePosition( Particle *pParticle, Vector& worldpos );
-	virtual void	ClientThink();
-
-// Proxies.
-public:
-
-	static void		RecvProxy_CurrentStage(  const CRecvProxyData *pData, void *pStruct, void *pOut );
-
-private:
-
-	// The SmokeEmitter represents a grid in 3D space.
-	class SmokeParticleInfo
-	{
-	public:
-		SmokeGrenadeParticle	*m_pParticle;
-		int						m_TradeIndex;		// -1 if not exchanging yet.
-		float					m_TradeClock;		// How long since they started trading.
-		float					m_TradeDuration;	// How long the trade will take to finish.
-		float					m_FadeAlpha;		// Calculated from nearby world geometry.
-		unsigned char			m_Color[4];
-	};
-
-	void ApplyDynamicLight( const Vector &vParticlePos, Vector &color );
-	void UpdateDynamicLightList( const Vector &vMins, const Vector &vMaxs );
-
-	void UpdateSmokeTrail( float fTimeDelta );
-	
-	void UpdateParticleAndFindTrade( int iParticle, float fTimeDelta );
-	void UpdateParticleDuringTrade( int iParticle, float flTimeDelta );
-
-	inline int					GetSmokeParticleIndex(int x, int y, int z)	{return z*m_xCount*m_yCount+y*m_yCount+x;}
-	inline SmokeParticleInfo*	GetSmokeParticleInfo(int x, int y, int z)	{return &m_SmokeParticleInfos[GetSmokeParticleIndex(x,y,z)];}
-	inline void					GetParticleInfoXYZ(int index, int &x, int &y, int &z)
-	{
-		z = index / (m_xCount*m_yCount);
-		int zIndex = z*m_xCount*m_yCount;
-		y = (index - zIndex) / m_yCount;
-		int yIndex = y*m_yCount;
-		x = index - zIndex - yIndex;
-	}
-
-	inline bool					IsValidXYZCoords(int x, int y, int z)
-	{
-		return x >= 0 && y >= 0 && z >= 0 && x < m_xCount && y < m_yCount && z < m_zCount;
-	}
-
-	inline Vector				GetSmokeParticlePos(int x, int y, int z)	
-	{
-		return m_SmokeBasePos + 
-			Vector( ((float)x / (m_xCount-1)) * m_SpacingRadius * 2 - m_SpacingRadius,
-				((float)y / (m_yCount-1)) * m_SpacingRadius * 2 - m_SpacingRadius,
-				((float)z / (m_zCount-1)) * m_SpacingRadius * 2 - m_SpacingRadius);
-	}
-
-	inline Vector				GetSmokeParticlePosIndex(int index)
-	{
-		int x, y, z;
-		GetParticleInfoXYZ(index, x, y, z);
-		return GetSmokeParticlePos(x, y, z);
-	}
-
-	inline const Vector&		GetPos()	{ return GetAbsOrigin(); }
-
-	// Start filling the smoke volume (and stop the smoke trail).
-	void						FillVolume();
-
-// State variables from server.
-public:
-	
-	[[= ks::reflect::Net{} ]]
-	[[= ks::reflect::Proxy<RecvProxy_CurrentStage, ks::reflect::WireSide::Recv>{} ]] unsigned char		m_CurrentStage;
-	Vector				m_SmokeBasePos;
-
-	// What time the effect was initially created
-	[[= ks::reflect::As{ FIELD_TIME } ]] [[= ks::reflect::Net{} ]] float				m_flSpawnTime;
-
-	// It will fade out during this time.
-	[[= ks::reflect::Net{} ]] float				m_FadeStartTime;
-	[[= ks::reflect::Net{} ]] float				m_FadeEndTime;
-	float				m_FadeAlpha;	// Calculated from the fade start/end times each frame.
-
-	// Color driven by grenade weapon description.
-	[[= ks::reflect::Net{} ]] Vector				m_MinColor;
-	[[= ks::reflect::Net{} ]] Vector				m_MaxColor;
-
-	// Used during rendering.. active dlights.
-	class CActiveLight
-	{
-	public:
-		Vector m_vColor;
-		Vector m_vOrigin;
-		float m_flRadiusSqr;
-	};
-	CActiveLight		m_ActiveLights[MAX_DLIGHTS];
-	int					m_nActiveLights;
-
-private:
-						CParticleSmokeGrenade( const CParticleSmokeGrenade & );
-
-	bool				m_bStarted;
-	bool				m_bVolumeFilled;
-	PMaterialHandle		m_MaterialHandles[NUM_MATERIAL_HANDLES];
-
-	SmokeParticleInfo	m_SmokeParticleInfos[NUM_PARTICLES_PER_DIMENSION*NUM_PARTICLES_PER_DIMENSION*NUM_PARTICLES_PER_DIMENSION];
-	int					m_xCount, m_yCount, m_zCount;
-	float				m_SpacingRadius;
-
-	float				m_ExpandTimeCounter;	// How long since we started expanding.	
-	float				m_ExpandRadius;			// How large is our radius.
-
-	CSmokeTrail		m_SmokeTrail;
-};
 
 // Expose to the particle app.
 
@@ -2180,6 +1917,7 @@ static inline CBaseEntity* ParticleGetEntity(int index)
 // ParticleMovieExplosion
 // ------------------------------------------------------------------------- //
 CParticleSmokeGrenade::CParticleSmokeGrenade()
+	: m_SmokeTrail( embedded_entity_kind< CSmokeTrail > )
 {
 	memset(m_MaterialHandles, 0, sizeof(m_MaterialHandles));
 
@@ -2198,7 +1936,7 @@ CParticleSmokeGrenade::CParticleSmokeGrenade()
 	m_bStarted = false;
 }
 
-CParticleSmokeGrenade::~CParticleSmokeGrenade()
+CParticleSmokeGrenade::~CParticleSmokeGrenade() noexcept
 {
 	ParticleMgr()->RemoveEffect( &m_ParticleEffect );
 }
@@ -2208,9 +1946,9 @@ void CParticleSmokeGrenade::SetParams(
 {
 }
 
-void CParticleSmokeGrenade::OnDataChanged( DataUpdateType_t updateType )
+void CParticleSmokeGrenade::OnDataChanged_Impl( DataUpdateType_t updateType )
 {
-	CBaseEntity::OnDataChanged(updateType);
+	CBaseEntity::OnDataChanged_Impl(updateType);
 
 	if(updateType == DATA_UPDATE_CREATED )
 	{
@@ -2218,7 +1956,7 @@ void CParticleSmokeGrenade::OnDataChanged( DataUpdateType_t updateType )
 	}
 }
 
-void CParticleSmokeGrenade::Start(CParticleMgr *pParticleMgr, IPrototypeArgAccess *pArgs)
+void CParticleSmokeGrenade::Start_Impl(CParticleMgr *pParticleMgr, IPrototypeArgAccess *pArgs)
 {
 	if(!pParticleMgr->AddEffect( &m_ParticleEffect, this ))
 		return;
@@ -2268,7 +2006,7 @@ void CParticleSmokeGrenade::Start(CParticleMgr *pParticleMgr, IPrototypeArgAcces
 		 
 }
 
-void CParticleSmokeGrenade::ClientThink()
+void CParticleSmokeGrenade::ClientThink_Impl()
 {
 	if ( m_CurrentStage == 1 )
 	{
@@ -2431,7 +2169,7 @@ void CParticleSmokeGrenade::UpdateParticleAndFindTrade( int iParticle, float fTi
 	}
 }
 
-void CParticleSmokeGrenade::Update(float fTimeDelta)
+void CParticleSmokeGrenade::Update_Impl(float fTimeDelta)
 {
 	float flLifetime = gpGlobals->curtime - m_flSpawnTime;
 
@@ -2551,7 +2289,7 @@ void CParticleSmokeGrenade::ApplyDynamicLight( const Vector &vParticlePos, Vecto
 	}
 }
 
-void CParticleSmokeGrenade::RenderParticles( CParticleRenderIterator *pIterator )
+void CParticleSmokeGrenade::RenderParticles_Impl( CParticleRenderIterator *pIterator )
 {
 	const SmokeGrenadeParticle *pParticle = (const SmokeGrenadeParticle*)pIterator->GetFirst();
 	while ( pParticle )
@@ -2630,7 +2368,7 @@ void CParticleSmokeGrenade::RenderParticles( CParticleRenderIterator *pIterator 
 	}
 }
 
-void CParticleSmokeGrenade::SimulateParticles( CParticleSimulateIterator *pIterator )
+void CParticleSmokeGrenade::SimulateParticles_Impl( CParticleSimulateIterator *pIterator )
 {
 	SmokeGrenadeParticle *pParticle = (SmokeGrenadeParticle*)pIterator->GetFirst();
 	while ( pParticle )
@@ -2640,7 +2378,7 @@ void CParticleSmokeGrenade::SimulateParticles( CParticleSimulateIterator *pItera
 	}
 }
 
-void CParticleSmokeGrenade::NotifyRemove()
+void CParticleSmokeGrenade::NotifyRemove_Impl()
 {
 	m_xCount = m_yCount = m_zCount = 0;
 
@@ -2784,59 +2522,6 @@ using namespace ::ks::reflect;
 //-----------------------------------------------------------------------------
 void RecvProxy_EffectFlags( const CRecvProxyData *pData, void *pStruct, void *pOut );
 
-class CParticleSystem : public CBaseEntity
-{
-	[[= ks::reflect::NetTable{ .name = "DT_ParticleSystem", .base = false } ]]
-	[[= ks::reflect::From<"m_vecNetworkOrigin", ks::reflect::Net{ .wire = "m_vecOrigin" }>{} ]]
-	[[= ks::reflect::From<"m_fEffects", ks::reflect::Net{}, RecvProxy_EffectFlags>{} ]]
-	[[= ks::reflect::From<"m_hOwnerEntity", ks::reflect::Net{}>{} ]]
-	[[= ks::reflect::From<"m_hNetworkMoveParent", ks::reflect::Net{ .wire = "moveparent" }, RecvProxy_IntToMoveParent>{} ]]
-	[[= ks::reflect::From<"m_iParentAttachment", ks::reflect::Net{}>{} ]]
-	[[= ks::reflect::From<"m_angNetworkAngles", ks::reflect::Net{ .enc = ks::reflect::WireEnc::QAngles, .wire = "m_angRotation" }>{} ]]
-	static constexpr bool ks_class = true;
-
-	DECLARE_CLASS( CParticleSystem, CBaseEntity );
-public:
-	DECLARE_CLIENTCLASS();
-
-	CParticleSystem( void );
-
-	virtual void PreDataUpdate( DataUpdateType_t updateType );
-	virtual void PostDataUpdate( DataUpdateType_t updateType );
-	virtual void ClientThink( void );
-
-protected:
-	~CParticleSystem( void );
-
-	[[= ks::reflect::Net{} ]] int			m_iEffectIndex;
-	[[= ks::reflect::Net{} ]] int			m_nStopType;
-	[[= ks::reflect::Net{} ]] bool		m_bActive;
-	bool		m_bOldActive;
-	[[= ks::reflect::Net{} ]] float		m_flStartTime;	// Time at which the effect started
-	[[= ks::reflect::Net{} ]] char		m_szSnapshotFileName[ MAX_PATH ];
-
-	//server controlled control points (variables in particle effects instead of literal follow points)
-	[[= ks::reflect::Net{} ]] Vector		m_vServerControlPoints[4];
-	[[= ks::reflect::Net{} ]] uint8		m_iServerControlPointAssignments[4];
-
-	ks::tracked_ref< CNewParticleEffect > m_pEffect;
-	CParticleSnapshot *m_pSnapshot;
-
-	enum { kMAXCONTROLPOINTS = 63 }; ///< actually one less than the total number of cpoints since 0 is assumed to be me
-
-	// stop types
-	enum 
-	{
-		STOP_NORMAL = 0,
-		STOP_DESTROY_IMMEDIATELY,
-		STOP_PLAY_ENDCAP,
-		NUM_STOP_TYPES
-	};
-	
-	[[= ks::reflect::Net{} ]] EHANDLE		m_hControlPointEnts[kMAXCONTROLPOINTS];
-	//	SendPropArray3( SENDINFO_ARRAY3(m_iControlPointParents), SendPropInt( SENDINFO_ARRAY(m_iControlPointParents), 3, SPROP_UNSIGNED ) ),
-	[[= ks::reflect::Net{} ]] unsigned char m_iControlPointParents[kMAXCONTROLPOINTS];
-};
 
 extern void RecvProxy_EffectFlags( const CRecvProxyData *pData, void *pStruct, void *pOut );
 
@@ -2856,7 +2541,7 @@ CParticleSystem::CParticleSystem( void )
 //-----------------------------------------------------------------------------
 // Purpose: 
 //-----------------------------------------------------------------------------
-CParticleSystem::~CParticleSystem( void )
+CParticleSystem::~CParticleSystem() noexcept
 {
 	if ( m_pSnapshot )
 	{
@@ -2868,19 +2553,19 @@ CParticleSystem::~CParticleSystem( void )
 //-----------------------------------------------------------------------------
 // Purpose: 
 //-----------------------------------------------------------------------------
-void CParticleSystem::PreDataUpdate( DataUpdateType_t updateType )
+void CParticleSystem::PreDataUpdate_Impl( DataUpdateType_t updateType )
 {
 	m_bOldActive = m_bActive;
 
-	BaseClass::PreDataUpdate( updateType );
+	BaseClass::PreDataUpdate_Impl( updateType );
 }
 
 //-----------------------------------------------------------------------------
 // Purpose: 
 //-----------------------------------------------------------------------------
-void CParticleSystem::PostDataUpdate( DataUpdateType_t updateType )
+void CParticleSystem::PostDataUpdate_Impl( DataUpdateType_t updateType )
 {
-	BaseClass::PostDataUpdate( updateType );
+	BaseClass::PostDataUpdate_Impl( updateType );
 
 	// Always restart if just created and updated
 	// FIXME: Does this play fairly with PVS?
@@ -2957,7 +2642,7 @@ void CParticleSystem::PostDataUpdate( DataUpdateType_t updateType )
 //-----------------------------------------------------------------------------
 // Purpose: 
 //-----------------------------------------------------------------------------
-void CParticleSystem::ClientThink( void )
+void CParticleSystem::ClientThink_Impl( void )
 {
 	if ( m_bActive )
 	{

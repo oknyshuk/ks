@@ -2,9 +2,6 @@
 // Copyright (c) 1996-2005 Valve Corporation
 
 module;
-#include <stdlib.h>
-#include <string.h>
-#include <time.h>
 #include "declare_class.h"
 #include "eiface.h"
 #include "game/server/iplayerinfo.h"
@@ -23,9 +20,6 @@ module;
 #include "ai_criteria.h"
 #include "baseentity.h"
 #include "baseplayer_shared.h"
-#include "entity_dispatch.h"
-#include "entity_dispatch_list.h"
-#include "entity_kinds_dump.h"
 #include "env_debughistory.h"
 #include "reflect_datamap.h"
 #include "reflect_sendtable.h"
@@ -33,7 +27,6 @@ module;
 #include "util.h"
 #include "vote_controller.h"
 #include "vscript_game.h"
-#include "vscript_shared.h"
 #include "input_device.h"
 #include "reflect_annotations.h"
 #include "vphysics/player_controller.h"
@@ -41,6 +34,7 @@ module;
 module ks.server;
 
 import std;
+import std.compat;
 import ks.core.basetypes;
 import ks.core.dbg;
 import ks.core.platform;
@@ -59,7 +53,6 @@ import ks.math.ssemath;
 import ks.math.vector;
 import ks.math.vector2d;
 import ks.platform;
-import ks.simd;
 import ks.tier1.convar;
 import ks.tier1.iconvar;
 import ks.tier1.createinterface;
@@ -72,28 +65,50 @@ import ks.tier1.registry;
 import ks.tier1.strtools;
 import ks.tier1.vector_ops;
 import ks.vstdlib.vstrtools;
-import :fish;
-import :vscript;
+import :shared_defs;
+import :game_system;
+import :entity_handle;
+import :entity_io;
+import :physics;
+import :animating;
+import :flex;
+import :combat_character;
+import :breakable;
+import :brush;
+import :env;
+import :effects;
+import :tempent;
+import :logic;
 import :player;
+import :gamerules;
+import :nav;
+import :vscript_glue;
+import :weapon_info;
+import :entity_list;
+import :props;
+import :triggers;
+import :entity;
+import :sound;
 import ks.game.ai_activity;
 import :sharedvar;
-import :baseentity;
-import :cstrike15.cs_player;
-import :cstrike15.cs_playeranimstate;
-import :nav_4;
-import :entity_dispatch;
-import :entity_kind;
-import :entityutil;
-import :entity_2;
+import :reflect_fields;
+import :cstrike15.weapons;
+import :cstrike15.gamerules;
+import :cstrike15.nav;
+import :cstrike15.player;
+import :cstrike15.stats;
+import :phys_objects;
+import :functors;
 import ks.game.shareddefs;
 import :cstrike15.bot.bot;
 import :cstrike15.bot.cs_bot;
-import :cstrike15.cs_player_2;
 import :cstrike15.hostage.cs_simple_hostage;
 import :econ.econ_item_schema_minimal;
 import ks.game.gamemovement;
 import ks.game.mapentities_shared;
 import ks.tier1.icvar;
+import :player_ents;
+import :entity_kinds;
 
 class CBaseAnimating;
 class CBaseCombatCharacter;
@@ -261,9 +276,11 @@ IMPLEMENT_REFLECT_DATAMAP_SIMPLE( CPlayerState )
 // Global Savedata for player
 IMPLEMENT_REFLECT_DATAMAP( CBasePlayer )
 
-BEGIN_ENT_SCRIPTDESC( CBasePlayer, CBaseAnimating, "The player entity." )
+BEGIN_SCRIPTDESC( CBasePlayer, CBaseAnimating, "The player entity." )
 	DEFINE_SCRIPTFUNC_NAMED( ScriptIsPlayerNoclipping, "IsNoclipping", "Returns true if the player is in noclip mode." ) 
 END_SCRIPTDESC();
+
+ScriptClassDesc_t *CBasePlayer::GetScriptDesc_Impl() { return ::GetScriptDesc( this ); }
 
 int giPrecacheGrunt = 0;
 
@@ -306,7 +323,7 @@ CBaseViewModel *CBasePlayer::GetViewModel( int index /*= 0*/ )
 //-----------------------------------------------------------------------------
 // Purpose: 
 //-----------------------------------------------------------------------------
-void CBasePlayer::CreateViewModel( int index /*=0*/ )
+void CBasePlayer::CreateViewModel_Impl( int index /*=0*/ )
 {
 	contract_assert( index >= 0 && index < MAX_VIEWMODELS );
 
@@ -440,7 +457,6 @@ CBasePlayer::CBasePlayer( )
 	m_StuckLast = 0;
 	m_impactEnergyScale = 1.0f;
 	m_fLastPlayerTalkTime = 0.0f;
-	m_PlayerInfo.SetParent( this );
 
 	ResetObserverMode();
 	m_bActiveCameraMan = false;
@@ -553,7 +569,7 @@ void CBasePlayer::UpdateOnRemove_Impl( void )
 //			**pas - 
 //-----------------------------------------------------------------------------
 ConVar VisForce( side_registry(), "vis_force", "0", FCVAR_CHEAT );
-void CBasePlayer::SetupVisibility( CBaseEntity *pViewEntity, unsigned char *pvs, int pvssize )
+void CBasePlayer::SetupVisibility_Impl( CBaseEntity *pViewEntity, unsigned char *pvs, int pvssize )
 {
 	Vector org;
 
@@ -634,7 +650,7 @@ int CBasePlayer::ShouldTransmit_Impl( const CCheckTransmitInfo *pInfo )
 	return iBaseResult;
 }
 
-bool CBasePlayer::WantsLagCompensationOnEntity( const CBaseEntity *entity, const CUserCmd *pCmd, const std::bitset<MAX_EDICTS> *pEntityTransmitBits ) const
+bool CBasePlayer::WantsLagCompensationOnEntity_Impl( const CBaseEntity *entity, const CUserCmd *pCmd, const std::bitset<MAX_EDICTS> *pEntityTransmitBits ) const
 {
 	// Team members shouldn't be adjusted unless friendly fire is on.
 	if ( !mp_friendlyfire.GetInt() && !mp_teammates_are_enemies.GetBool() && entity->GetTeamNumber() == GetTeamNumber() )
@@ -725,7 +741,7 @@ int TrainSpeed(int iSpeed, int iMax)
 	return iRet;
 }
 
-void CBasePlayer::DeathSound( const CTakeDamageInfo &info )
+void CBasePlayer::DeathSound_Impl( const CTakeDamageInfo &info )
 {
 	// temporarily using pain sounds for death sounds
 	// Did we die from falling?
@@ -1262,7 +1278,7 @@ static constexpr auto MIN_EAR_RINGING_DISTANCE = 240.0f; // 20 feet
 // Purpose: 
 // Input  : &info - 
 //-----------------------------------------------------------------------------
-void CBasePlayer::OnDamagedByExplosion( const CTakeDamageInfo &info )
+void CBasePlayer::OnDamagedByExplosion_Impl( const CTakeDamageInfo &info )
 {
 	float lastDamage = info.GetDamage();
 
@@ -1387,7 +1403,7 @@ void CBasePlayer::PackDeadPlayerItems( void )
 	RemoveAllItems( true );// now strip off everything that wasn't handled by the code above.
 }
 
-void CBasePlayer::RemoveAllItems( bool removeSuit )
+void CBasePlayer::RemoveAllItems_Impl( bool removeSuit )
 {
 	if (GetActiveWeapon())
 	{
@@ -1424,18 +1440,18 @@ static float DamageForce( const Vector &size, float damage )
 	return force;
 }
 
-const impactdamagetable_t &CBasePlayer::GetPhysicsImpactDamageTable()
+const impactdamagetable_t &CBasePlayer::GetPhysicsImpactDamageTable_Impl()
 {
 	return gDefaultPlayerImpactDamageTable;
 }
 
 static int g_PlayerHurtEvent = 0;
-int CBasePlayer::OnTakeDamage_Alive( const CTakeDamageInfo &info )
+int CBasePlayer::OnTakeDamage_Alive_Impl( const CTakeDamageInfo &info )
 {
 	// set damage type sustained
 	m_bitsDamageType |= info.GetDamageType();
 
-	if ( !BaseClass::OnTakeDamage_Alive( info ) )
+	if ( !BaseClass::OnTakeDamage_Alive_Impl( info ) )
 		return 0;
 
 	CBaseEntity * attacker = info.GetAttacker();
@@ -1564,7 +1580,7 @@ void CBasePlayer::Event_Killed_Impl( const CTakeDamageInfo &info )
 	BaseClass::Event_Killed_Impl( info );
 }
 
-void CBasePlayer::Event_Dying()
+void CBasePlayer::Event_Dying_Impl()
 {
 	// NOT GIBBED, RUN THIS CODE
 
@@ -1583,11 +1599,11 @@ void CBasePlayer::Event_Dying()
 
 	SetThink(&CBasePlayer::PlayerDeathThink);
 	SetNextThink( gpGlobals->curtime + 0.1f );
-	BaseClass::Event_Dying();
+	BaseClass::Event_Dying_Impl();
 }
 
 // Set the activity based on an event or current state
-void CBasePlayer::SetAnimation( PLAYER_ANIM playerAnim )
+void CBasePlayer::SetAnimation_Impl( PLAYER_ANIM playerAnim )
 {
 	int animDesired;
 	char szAnim[64];
@@ -1854,7 +1870,7 @@ void CBasePlayer::SetSwimSoundTime( float flSwimSoundTime )
 	m_flSwimSoundTime = flSwimSoundTime;
 }
 
-void CBasePlayer::ShowViewPortPanel( const char * name, bool bShow, KeyValues *data )
+void CBasePlayer::ShowViewPortPanel_Impl( const char * name, bool bShow, KeyValues *data )
 {
 	CSingleUserRecipientFilter filter( this );
 	filter.MakeReliable();
@@ -1896,7 +1912,7 @@ void CBasePlayer::ShowViewPortPanel( const char * name, bool bShow, KeyValues *d
 	SendUserMessage( filter, ks::net::CS_UM_VGUIMenu, msg );
 }
 
-void CBasePlayer::PlayerDeathThink(void)
+void CBasePlayer::PlayerDeathThink_Impl(void)
 {
 	float flForward;
 
@@ -1992,7 +2008,7 @@ void CBasePlayer::PlayerDeathThink(void)
 	SetNextThink( TICK_NEVER_THINK );
 }
 
-void CBasePlayer::PlayerForceTeamThink(void)
+void CBasePlayer::PlayerForceTeamThink_Impl(void)
 {
 }
 
@@ -2079,7 +2095,7 @@ void CBasePlayer::StopObserverMode()
 	SendUserMessage( filter, ks::net::CS_UM_StopSpectatorMode, msg );
 }
 
-bool CBasePlayer::StartObserverMode(int mode)
+bool CBasePlayer::StartObserverMode_Impl(int mode)
 {
 	if ( !IsObserver() )
 	{
@@ -2156,14 +2172,14 @@ bool CBasePlayer::SetObserverMode(int mode )
 
 	// Overridden here instead of in derived class to avoid duplicating the rest of this function:
 	// if we're observing the planted bomb, force the camera to be in chase view
-	CPlantedC4* pPlantedC4 = dynamic_cast< CPlantedC4* >( m_hObserverTarget.Get() );
+	CPlantedC4* pPlantedC4 = entity_cast<CPlantedC4>( m_hObserverTarget.Get() );
 	if ( pPlantedC4 )
 	{
 		mode = OBS_MODE_CHASE;
 	}
 	else
 	{
-		CBaseCSGrenadeProjectile* pGrenade = dynamic_cast< CBaseCSGrenadeProjectile* >( m_hObserverTarget.Get() );
+		CBaseCSGrenadeProjectile* pGrenade = entity_cast<CBaseCSGrenadeProjectile>( m_hObserverTarget.Get() );
 		if ( pGrenade )
 			mode = OBS_MODE_CHASE;
 	}
@@ -2265,7 +2281,7 @@ void CBasePlayer::ForceObserverMode(int mode)
 	m_bForcedObserverMode = true;
 }
 
-void CBasePlayer::CheckObserverSettings()
+void CBasePlayer::CheckObserverSettings_Impl()
 {
 	// check if we are in forced mode and may go back to old mode
 	if ( m_bForcedObserverMode )
@@ -2362,7 +2378,7 @@ void CBasePlayer::CheckObserverSettings()
 //-----------------------------------------------------------------------------
 // Purpose: 
 //-----------------------------------------------------------------------------
-void CBasePlayer::ValidateCurrentObserverTarget( void )
+void CBasePlayer::ValidateCurrentObserverTarget_Impl( void )
 {
 	if ( !IsValidObserverTarget( m_hObserverTarget.Get( ) ) )
 	{
@@ -2393,12 +2409,12 @@ void CBasePlayer::ValidateCurrentObserverTarget( void )
 //-----------------------------------------------------------------------------
 // Purpose: 
 //-----------------------------------------------------------------------------
-void CBasePlayer::AttemptToExitFreezeCam( void )
+void CBasePlayer::AttemptToExitFreezeCam_Impl( void )
 {
 	StartObserverMode( OBS_MODE_DEATHCAM );
 }
 
-bool CBasePlayer::StartReplayMode( float fDelay, float fDuration, int iEntity )
+bool CBasePlayer::StartReplayMode_Impl( float fDelay, float fDuration, int iEntity )
 {
 	if ( ( sv_maxreplay == nullptr ) || ( sv_maxreplay->GetFloat() <= 0 ) )
 		return false;
@@ -2410,7 +2426,7 @@ bool CBasePlayer::StartReplayMode( float fDelay, float fDuration, int iEntity )
 	return true;
 }
 
-void CBasePlayer::StopReplayMode()
+void CBasePlayer::StopReplayMode_Impl()
 {
 	m_fDelay = 0.0f;
 	m_fReplayEnd = -1;
@@ -2442,7 +2458,7 @@ CBaseEntity * CBasePlayer::GetObserverTarget()
 	return m_hObserverTarget.Get();
 }
 
-void CBasePlayer::ObserverUse( bool bIsPressed )
+void CBasePlayer::ObserverUse_Impl( bool bIsPressed )
 {
 	if ( !HLTVDirector()->IsActive() )
 		return;
@@ -2522,7 +2538,7 @@ void CBasePlayer::SpecLerptoPosition( const Vector &origin, const QAngle &angles
 	m_flSpecLerpEndTime = gpGlobals->curtime + flTime;
 }
 
-bool CBasePlayer::SetObserverTarget(CBaseEntity *target)
+bool CBasePlayer::SetObserverTarget_Impl(CBaseEntity *target)
 {
 	if ( !IsValidObserverTarget( target ) )
 		return false;
@@ -2557,7 +2573,7 @@ bool CBasePlayer::SetObserverTarget(CBaseEntity *target)
 
 ConVar sv_spec_post_death_additional_time( side_registry(), "sv_spec_post_death_additional_time", "0", FCVAR_RELEASE | FCVAR_REPLICATED, "", true, 0.0, true, 60.0 );
 
-bool CBasePlayer::IsValidObserverTarget(CBaseEntity * target)
+bool CBasePlayer::IsValidObserverTarget_Impl(CBaseEntity * target)
 {
 
 	if ( target == nullptr )
@@ -2627,7 +2643,7 @@ static constexpr auto SPEC_TEAMMATE_DEATH_MIN_TIME = 0.5;
 	return true;	// passed all test
 }
 
-int CBasePlayer::GetNextObserverSearchStartPoint( bool bReverse )
+int CBasePlayer::GetNextObserverSearchStartPoint_Impl( bool bReverse )
 {
 	int iDir = bReverse ? -1 : 1; 
 
@@ -2664,7 +2680,7 @@ bool CBasePlayer::PassesObserverFilter( const CBaseEntity *entity )
 	return true;
 }
 
-CBaseEntity * CBasePlayer::FindNextObserverTarget(bool bReverse)
+CBaseEntity * CBasePlayer::FindNextObserverTarget_Impl(bool bReverse)
 {
 	// MOD AUTHORS: Modify the logic of this function if you want to restrict the observer to watching
 	//				only a subset of the players. e.g. Make it check the target's team.
@@ -2715,7 +2731,7 @@ CBaseEntity * CBasePlayer::FindNextObserverTarget(bool bReverse)
 //-----------------------------------------------------------------------------
 // Purpose: Return true if this object can be +used by the player
 //-----------------------------------------------------------------------------
-bool CBasePlayer::IsUseableEntity( CBaseEntity *pEntity, unsigned int requiredCaps )
+bool CBasePlayer::IsUseableEntity_Impl( CBaseEntity *pEntity, unsigned int requiredCaps )
 {
 	if ( pEntity )
 	{
@@ -2737,7 +2753,7 @@ bool CBasePlayer::IsUseableEntity( CBaseEntity *pEntity, unsigned int requiredCa
 //			handled in shared gamemovement code.  Put stuff here that should
 //			only be done server side.
 //-----------------------------------------------------------------------------
-void CBasePlayer::Jump()
+void CBasePlayer::Jump_Impl()
 {
 }
 
@@ -2767,7 +2783,7 @@ void CBasePlayer::ResetFragCount()
 	m_nSuicides = 0;
 }
 
-void CBasePlayer::IncrementFragCount( int nCount, int nHeadshots )
+void CBasePlayer::IncrementFragCount_Impl( int nCount, int nHeadshots )
 {
 	m_iFrags += nCount;
 	pl.frags = m_iFrags;
@@ -2779,7 +2795,7 @@ void CBasePlayer::ResetAssistsCount()
 	pl.assists = m_iAssists;
 }
 
-void CBasePlayer::IncrementAssistsCount( int nCount )
+void CBasePlayer::IncrementAssistsCount_Impl( int nCount )
 {
 	m_iAssists += nCount;
 	pl.assists = m_iAssists;
@@ -2791,7 +2807,7 @@ void CBasePlayer::ResetDeathCount()
 	pl.deaths = m_iDeaths;
 }
 
-void CBasePlayer::IncrementDeathCount( int nCount )
+void CBasePlayer::IncrementDeathCount_Impl( int nCount )
 {
 	m_iDeaths += nCount;
 	pl.deaths = m_iDeaths;
@@ -3504,7 +3520,7 @@ bool CBasePlayer::HasQueuedUsercmds( void ) const
 // Input  : *ucmd - 
 //			*moveHelper - 
 //-----------------------------------------------------------------------------
-void CBasePlayer::PlayerRunCommand(CUserCmd *ucmd, IMoveHelper *moveHelper)
+void CBasePlayer::PlayerRunCommand_Impl(CUserCmd *ucmd, IMoveHelper *moveHelper)
 {
 	m_bTouchedPhysObject = false;
 
@@ -3661,7 +3677,7 @@ void CBasePlayer::HandleFuncTrain(void)
 	}
 }
 
-void CBasePlayer::PreThink(void)
+void CBasePlayer::PreThink_Impl(void)
 {						
 	EnsureSplitScreenTeam();
 
@@ -4346,7 +4362,7 @@ void CBasePlayer::UpdateTonemapController( void )
 //-----------------------------------------------------------------------------
 // Purpose: 
 //-----------------------------------------------------------------------------
-void CBasePlayer::PostThink()
+void CBasePlayer::PostThink_Impl()
 {
 	CVProfScope _( "CBasePlayer::PostThink", 1, VPROF_BUDGETGROUP_OTHER_UNACCOUNTED, false, 0 );
 	m_vecSmoothedVelocity = m_vecSmoothedVelocity * SMOOTHING_FACTOR + GetAbsVelocity() * ( 1 - SMOOTHING_FACTOR );
@@ -4545,7 +4561,7 @@ Returns the entity to spawn at
 USES AND SETS GLOBAL g_pLastSpawn
 ============
 */
-CBaseEntity *CBasePlayer::EntSelectSpawnPoint()
+CBaseEntity *CBasePlayer::EntSelectSpawnPoint_Impl()
 {
 	CBaseEntity *pSpot;
 	edict_t		*player;
@@ -4636,7 +4652,7 @@ ReturnSpot:
 //-----------------------------------------------------------------------------
 // Purpose: Called the first time the player's created
 //-----------------------------------------------------------------------------
-void CBasePlayer::InitialSpawn( void )
+void CBasePlayer::InitialSpawn_Impl( void )
 {
 	m_iConnected = PlayerConnected;
 	m_flInitialSpawnTime = gpGlobals->curtime;
@@ -4646,7 +4662,7 @@ void CBasePlayer::InitialSpawn( void )
 //-----------------------------------------------------------------------------
 // Purpose: Called directly after we select a spawn point and teleport to it
 //-----------------------------------------------------------------------------
-void CBasePlayer::PostSpawnPointSelection( )
+void CBasePlayer::PostSpawnPointSelection_Impl( )
 {
 	// [dkorus] do nothing in base version
 }
@@ -5035,7 +5051,7 @@ void CBasePlayer::PushAwayDecalPaintingTime( float flTime )
 }
 
 // Suicide...
-void CBasePlayer::CommitSuicide( bool bExplode /*= false*/, bool bForce /*= false*/ )
+void CBasePlayer::CommitSuicide_Impl( bool bExplode /*= false*/, bool bForce /*= false*/ )
 {
 	MDLCACHE_CRITICAL_SECTION();
 
@@ -5059,7 +5075,7 @@ void CBasePlayer::CommitSuicide( bool bExplode /*= false*/, bool bForce /*= fals
 }
 
 // Suicide with style...
-void CBasePlayer::CommitSuicide( const Vector &vecForce, bool bExplode /*= false*/, bool bForce /*= false*/ )
+void CBasePlayer::CommitSuicide_Impl( const Vector &vecForce, bool bExplode /*= false*/, bool bForce /*= false*/ )
 {
 	MDLCACHE_CRITICAL_SECTION();
 
@@ -5132,15 +5148,6 @@ void CBasePlayer::VelocityPunch( const Vector &vecForce )
 // Purpose: Remove this player from a vehicle
 
 
-class	CBloodSplat : public CPointEntity
-{
-public:
-	DECLARE_CLASS( CBloodSplat, CPointEntity );
-
-	void	Spawn ( CBaseEntity *pOwner );
-	void	Think_Impl ( void );
-};
-KS_ENTITY_UNSAVED_CLASS( CBloodSplat )
 
 void CBloodSplat::Spawn ( CBaseEntity *pOwner )
 {
@@ -5175,7 +5182,7 @@ void CBloodSplat::Think_Impl( void )
 //-----------------------------------------------------------------------------
 // Purpose: Create and give the named item to the player. Then return it.
 //-----------------------------------------------------------------------------
-CBaseEntity	*CBasePlayer::GiveNamedItem( const char *pchName, int iSubType /*= 0*/, CEconItemView *pScriptItem /*= NULL*/, bool bForce /*= false*/ )
+CBaseEntity	*CBasePlayer::GiveNamedItem_Impl( const char *pchName, int iSubType /*= 0*/, CEconItemView *pScriptItem /*= NULL*/, bool bForce /*= false*/ )
 {
 	// If I already own this type don't create one
 	if ( Weapon_OwnsThisType( pchName, iSubType ) )
@@ -5357,7 +5364,7 @@ ImpulseCommands
 ============
 */
 
-void CBasePlayer::ImpulseCommands( )
+void CBasePlayer::ImpulseCommands_Impl( )
 {
 	int iImpulse = (int)m_nImpulse;
 	switch (iImpulse)
@@ -5477,7 +5484,7 @@ static ConCommand ch_createairboat( side_registry(), "ch_createairboat", CC_CH_C
 
 //=========================================================
 //=========================================================
-void CBasePlayer::CheatImpulseCommands( int iImpulse )
+void CBasePlayer::CheatImpulseCommands_Impl( int iImpulse )
 {
 	if ( !sv_cheats->GetBool() )
 	{
@@ -5672,7 +5679,7 @@ void CBasePlayer::CheatImpulseCommands( int iImpulse )
 	}
 }
 
-bool CBasePlayer::ClientCommand( const CCommand &args )
+bool CBasePlayer::ClientCommand_Impl( const CCommand &args )
 {
 	const char *cmd = args[0];
 	if( stricmp( cmd, "vehicleRole" ) == 0 )
@@ -5850,7 +5857,7 @@ bool CBasePlayer::ClientCommand( const CCommand &args )
 
 		for ( CEntitySphereQuery sphere( GetAbsOrigin(), 1024 ); ( pEnt = sphere.GetCurrentEntity() ) != NULL; sphere.NextEntity() )
 		{
-			CBaseCSGrenadeProjectile* pGrenadeProjectile = dynamic_cast<CBaseCSGrenadeProjectile*>( pEnt );
+			CBaseCSGrenadeProjectile* pGrenadeProjectile = entity_cast<CBaseCSGrenadeProjectile>( pEnt );
 			// filter out non-tracks
 			if ( !( pEnt->GetFlags() & ( FL_CLIENT | FL_NPC ) ) && pGrenadeProjectile )
 			{
@@ -6091,7 +6098,7 @@ extern bool UTIL_ItemCanBeTouchedByPlayer( CBaseEntity *pItem, CBasePlayer *pPla
 // Input  : pWeapon - the weapon that the player bumped into.
 // Output : Returns true if player picked up the weapon
 //-----------------------------------------------------------------------------
-bool CBasePlayer::BumpWeapon( CBaseCombatWeapon *pWeapon )
+bool CBasePlayer::BumpWeapon_Impl( CBaseCombatWeapon *pWeapon )
 {
 	CBaseCombatCharacter *pOwner = pWeapon->GetOwner();
 
@@ -6158,7 +6165,7 @@ bool CBasePlayer::BumpWeapon( CBaseCombatWeapon *pWeapon )
 	}
 }
 
-bool CBasePlayer::RemovePlayerItem( CBaseCombatWeapon *pItem )
+bool CBasePlayer::RemovePlayerItem_Impl( CBaseCombatWeapon *pItem )
 {
 	if (GetActiveWeapon() == pItem)
 	{
@@ -6213,7 +6220,7 @@ bool CBasePlayer::ScriptIsPlayerNoclipping( void )
 //-----------------------------------------------------------------------------
 // Purpose: 
 //-----------------------------------------------------------------------------
-QAngle CBasePlayer::BodyAngles()
+QAngle CBasePlayer::BodyAngles_Impl()
 {
 	return EyeAngles();
 }
@@ -6251,7 +6258,7 @@ ForceClientDllUpdate to ensure the demo gets messages
 reflecting all of the HUD state info.
 =========================================================
 */
-void CBasePlayer::UpdateClientData( void )
+void CBasePlayer::UpdateClientData_Impl( void )
 {
 	CSingleUserRecipientFilter user( this );
 	user.MakeReliable();
@@ -6550,32 +6557,6 @@ float CBasePlayer::GetAutoaimScore( const Vector &eyePosition, const Vector &vie
 //			flDelta - 
 // Output : Vector
 //-----------------------------------------------------------------------------
-class CTraceFilterSkipTwoEntitiesAndTeammates : public CTraceFilterSkipTwoEntities
-{
-public:
-	CTraceFilterSkipTwoEntitiesAndTeammates( const IHandleEntity *passentity = nullptr, const IHandleEntity *passentity2 = nullptr, int collisionGroup = COLLISION_GROUP_NONE ) :
-		CTraceFilterSkipTwoEntities( passentity, passentity2, collisionGroup )
-	{
-	}
-
-	bool ShouldHitEntity( IHandleEntity *pHandleEntity, int contentsMask )
-	{
-		CBaseEntity *pEntity = EntityFromEntityHandle( pHandleEntity );
-		if ( !pEntity )
-			return false;
-
-		const CBaseEntity *pSelf = EntityFromEntityHandle( GetPassEntity() );
-		if ( !pSelf )
-			return false;
-
-		if ( pSelf->GetTeamNumber() == pEntity->GetTeamNumber() )
-		{
-			return false;
-		}
-
-		return CTraceFilterSkipTwoEntities::ShouldHitEntity( pHandleEntity, contentsMask );
-	}
-};
 
 QAngle CBasePlayer::AutoaimDeflection( Vector &vecSrc, autoaim_params_t &params )
 {
@@ -6796,9 +6777,9 @@ void CBasePlayer::Weapon_DropSlot( int weaponSlot )
 //-----------------------------------------------------------------------------
 // Purpose: Override to add weapon to the hud
 //-----------------------------------------------------------------------------
-void CBasePlayer::Weapon_Equip( CBaseCombatWeapon *pWeapon )
+void CBasePlayer::Weapon_Equip_Impl( CBaseCombatWeapon *pWeapon )
 {
-	BaseClass::Weapon_Equip( pWeapon );
+	BaseClass::Weapon_Equip_Impl( pWeapon );
 
 	bool bShouldSwitch = g_pGameRules->FShouldSwitchWeapon( this, pWeapon );
 
@@ -6835,7 +6816,7 @@ CBaseEntity *CBasePlayer::HasNamedPlayerItem( const char *pszItemName )
 // Purpose: Put the player in the specified team
 //-----------------------------------------------------------------------------
 
-void CBasePlayer::ChangeTeam( int iTeamNum, bool bAutoTeam, bool bSilent)
+void CBasePlayer::ChangeTeam_Impl( int iTeamNum, bool bAutoTeam, bool bSilent)
 {
 	if ( !GetGlobalTeam( iTeamNum ) )
 	{
@@ -6946,16 +6927,6 @@ void CBasePlayer::HideViewModels( void )
 	}
 }
 
-class CStripWeapons : public CPointEntity
-{
-	DECLARE_CLASS( CStripWeapons, CPointEntity );
-public:
-	[[= ks::reflect::Input{ .name = "Strip", .type = FIELD_VOID } ]] void InputStripWeapons(inputdata_t &data);
-	[[= ks::reflect::Input{ .name = "StripWeaponsAndSuit", .type = FIELD_VOID } ]] void InputStripWeaponsAndSuit(inputdata_t &data);
-
-	void StripWeapons(inputdata_t &data, bool stripSuit);
-	DECLARE_DATADESC();
-};
 
 LINK_ENTITY_TO_CLASS( player_weaponstrip, CStripWeapons );
 
@@ -6990,33 +6961,6 @@ void CStripWeapons::StripWeapons(inputdata_t &data, bool stripSuit)
 	}
 }
 
-class CRevertSaved : public CPointEntity
-{
-	DECLARE_CLASS( CRevertSaved, CPointEntity );
-public:
-	void	Use_Impl( CBaseEntity *pActivator, CBaseEntity *pCaller, USE_TYPE useType, float value );
-	void	LoadThink( void );
-
-	DECLARE_DATADESC();
-
-	inline	float	Duration( void ) { return m_Duration; }
-	inline	float	HoldTime( void ) { return m_HoldTime; }
-	inline	float	LoadTime( void ) { return m_loadTime; }
-
-	inline	void	SetDuration( float duration ) { m_Duration = duration; }
-	inline	void	SetHoldTime( float hold ) { m_HoldTime = hold; }
-	inline	void	SetLoadTime( float time ) { m_loadTime = time; }
-
-	//Inputs
-	[[= ks::reflect::Input{ .name = "Reload", .type = FIELD_VOID } ]] void InputReload(inputdata_t &data);
-
-private:
-
-	[[= ks::reflect::Key{ .name = "loadtime" } ]] float	m_loadTime;
-	[[= ks::reflect::Key{ .name = "duration" } ]] float	m_Duration;
-	[[= ks::reflect::Key{ .name = "holdtime" } ]] float	m_HoldTime;
-
-};
 
 LINK_ENTITY_TO_CLASS( player_loadsaved, CRevertSaved );
 
@@ -7097,17 +7041,6 @@ static constexpr auto SF_SPEED_MOD_SUPPRESS_SPEED = (1<<5);
 static constexpr auto SF_SPEED_MOD_SUPPRESS_ATTACK = (1<<6);
 static constexpr auto SF_SPEED_MOD_SUPPRESS_ZOOM = (1<<7);
 
-class CMovementSpeedMod : public CPointEntity
-{
-	DECLARE_CLASS( CMovementSpeedMod, CPointEntity );
-public:
-	[[= ks::reflect::Input{ .name = "ModifySpeed", .type = FIELD_FLOAT } ]] void InputSpeedMod(inputdata_t &data);
-
-private:
-	int GetDisabledButtonMask( void );
-
-	DECLARE_DATADESC();
-};
 
 LINK_ENTITY_TO_CLASS( player_speedmod, CMovementSpeedMod );
 
@@ -7351,7 +7284,7 @@ bool CBasePlayer::ShouldSavePhysics_Impl()
 //-----------------------------------------------------------------------------
 // Purpose:
 //-----------------------------------------------------------------------------
-void CBasePlayer::InitVCollision( const Vector &vecAbsOrigin, const Vector &vecAbsVelocity )
+void CBasePlayer::InitVCollision_Impl( const Vector &vecAbsOrigin, const Vector &vecAbsVelocity )
 {
 	// Cleanup any old vphysics stuff.
 	VPhysicsDestroyObject();
@@ -7482,7 +7415,7 @@ void CBasePlayer::SetDefaultFOV( int FOV )
 // Purpose: // static func
 // Input  : set - 
 //-----------------------------------------------------------------------------
-void CBasePlayer::ModifyOrAppendPlayerCriteria( AI_CriteriaSet& set )
+void CBasePlayer::ModifyOrAppendPlayerCriteria_Impl( AI_CriteriaSet& set )
 {
 	// Append our health
 	set.AppendCriteria( "playerhealth", UTIL_VarArgs( "%i", GetHealth() ) );
@@ -7529,7 +7462,7 @@ void CBasePlayer::SetViewPunchAngle( int axis, float value )
 	PropagatePunchAnglesToObservers();
 }
 
-QAngle CBasePlayer::GetAimPunchAngle()
+QAngle CBasePlayer::GetAimPunchAngle_Impl()
 {
 	return m_Local.m_aimPunchAngle.Get();
 }
@@ -7631,7 +7564,7 @@ CBaseEntity *CBasePlayer::DoubleCheckUseNPC( CBaseEntity *pNPC, const Vector &ve
 	return pNPC;
 }
 
-bool CBasePlayer::IsBot() const
+bool CBasePlayer::IsBot_Impl() const
 {
 	return (GetFlags() & FL_FAKECLIENT) != 0;
 }
@@ -7716,11 +7649,11 @@ void CBasePlayer::InputSetFogController( inputdata_t &inputdata )
 	CFogController *pFogController = nullptr;
 	if ( inputdata.value.FieldType() == FIELD_EHANDLE )
 	{
-		pFogController = dynamic_cast<CFogController*>( inputdata.value.Entity().Get() );
+		pFogController = entity_cast<CFogController>( inputdata.value.Entity().Get() );
 	}
 	else
 	{
-		pFogController = dynamic_cast<CFogController*>( gEntList.FindEntityByName( nullptr, inputdata.value.String() ) );
+		pFogController = entity_cast<CFogController>( gEntList.FindEntityByName( nullptr, inputdata.value.String() ) );
 	}
 
 	if ( pFogController )
@@ -7764,11 +7697,11 @@ void CBasePlayer::InputSetPostProcessController( inputdata_t &inputdata )
 	CPostProcessController *pController = nullptr;
 	if ( inputdata.value.FieldType() == FIELD_EHANDLE )
 	{
-		pController = dynamic_cast<CPostProcessController*>( inputdata.value.Entity().Get() );
+		pController = entity_cast<CPostProcessController>( inputdata.value.Entity().Get() );
 	}
 	else
 	{
-		pController = dynamic_cast<CPostProcessController*>( gEntList.FindEntityByName( nullptr, inputdata.value.String() ) );
+		pController = entity_cast<CPostProcessController>( gEntList.FindEntityByName( nullptr, inputdata.value.String() ) );
 	}
 
 	if ( pController )
@@ -7786,11 +7719,11 @@ void CBasePlayer::InputSetColorCorrectionController( inputdata_t &inputdata )
 	CColorCorrection *pController = nullptr;
 	if ( inputdata.value.FieldType() == FIELD_EHANDLE )
 	{
-		pController = dynamic_cast<CColorCorrection*>( inputdata.value.Entity().Get() );
+		pController = entity_cast<CColorCorrection>( inputdata.value.Entity().Get() );
 	}
 	else
 	{
-		pController = dynamic_cast<CColorCorrection*>( gEntList.FindEntityByName( nullptr, inputdata.value.String() ) );
+		pController = entity_cast<CColorCorrection>( gEntList.FindEntityByName( nullptr, inputdata.value.String() ) );
 	}
 
 	if ( pController )
@@ -7976,7 +7909,7 @@ float CBasePlayer::GetStickDist()
 //-----------------------------------------------------------------------------
 // Purpose: 
 //-----------------------------------------------------------------------------
-void CBasePlayer::HandleAnimEvent( animevent_t *pEvent )
+void CBasePlayer::HandleAnimEvent_Impl( animevent_t *pEvent )
 {
 	int nEvent = pEvent->Event();
 
@@ -7995,356 +7928,7 @@ void CBasePlayer::HandleAnimEvent( animevent_t *pEvent )
 		}
 	}
 
-	BaseClass::HandleAnimEvent( pEvent );
-}
-
-//-----------------------------------------------------------------------------
-//  CPlayerInfo functions (simple passthroughts to get around the CBasePlayer multiple inheritence limitation)
-//-----------------------------------------------------------------------------
-const char *CPlayerInfo::GetName()
-{ 
-	contract_assert( m_pParent );
-	return m_pParent->GetPlayerName(); 
-}
-
-int	CPlayerInfo::GetUserID() 
-{ 
-	contract_assert( m_pParent );
-	return engine->GetPlayerUserId( m_pParent->edict() ); 
-}
-
-const char *CPlayerInfo::GetNetworkIDString() 
-{ 
-	contract_assert( m_pParent );
-	return m_pParent->GetNetworkIDString(); 
-}
-
-int	CPlayerInfo::GetTeamIndex() 
-{ 
-	contract_assert( m_pParent );
-	return m_pParent->GetTeamNumber(); 
-}  
-
-void CPlayerInfo::ChangeTeam( int iTeamNum ) 
-{ 
-	contract_assert( m_pParent );
-	m_pParent->ChangeTeam(iTeamNum); 
-}
-
-int	CPlayerInfo::GetFragCount() 
-{ 
-	contract_assert( m_pParent );
-	return m_pParent->FragCount(); 
-}
-
-int	CPlayerInfo::GetAssistsCount() 
-{ 
-	contract_assert( m_pParent );
-	return m_pParent->AssistsCount(); 
-}
-
-int	CPlayerInfo::GetDeathCount() 
-{ 
-	contract_assert( m_pParent );
-	return m_pParent->DeathCount(); 
-}
-
-bool CPlayerInfo::IsConnected() 
-{ 
-	contract_assert( m_pParent );
-	return m_pParent->IsConnected(); 
-}
-
-int	CPlayerInfo::GetArmorValue() 
-{ 
-	contract_assert( m_pParent );
-	return m_pParent->ArmorValue(); 
-}
-
-bool CPlayerInfo::IsHLTV() 
-{ 
-	contract_assert( m_pParent );
-	return m_pParent->IsHLTV(); 
-}
-
-bool CPlayerInfo::IsPlayer() 
-{ 
-	contract_assert( m_pParent );
-	return m_pParent->IsPlayer(); 
-}
-
-bool CPlayerInfo::IsFakeClient() 
-{ 
-	contract_assert( m_pParent );
-	return m_pParent->IsFakeClient(); 
-}
-
-bool CPlayerInfo::IsDead() 
-{ 
-	contract_assert( m_pParent );
-	return m_pParent->IsDead(); 
-}
-
-bool CPlayerInfo::IsInAVehicle() 
-{ 
-	contract_assert( m_pParent );
-	return false; 
-}
-
-bool CPlayerInfo::IsObserver() 
-{ 
-	contract_assert( m_pParent );
-	return m_pParent->IsObserver(); 
-}
-
-const Vector CPlayerInfo::GetAbsOrigin() 
-{ 
-	contract_assert( m_pParent );
-	return m_pParent->GetAbsOrigin(); 
-}
-
-const QAngle CPlayerInfo::GetAbsAngles() 
-{ 
-	contract_assert( m_pParent );
-	return m_pParent->GetAbsAngles(); 
-}
-
-const Vector CPlayerInfo::GetPlayerMins() 
-{ 
-	contract_assert( m_pParent );
-	return m_pParent->GetPlayerMins(); 
-}
-
-const Vector CPlayerInfo::GetPlayerMaxs() 
-{ 
-	contract_assert( m_pParent );
-	return m_pParent->GetPlayerMaxs(); 
-}
-
-const char *CPlayerInfo::GetWeaponName() 
-{ 
-	contract_assert( m_pParent );
-	CBaseCombatWeapon *weap = m_pParent->GetActiveWeapon();
-	if ( !weap )
-	{
-		return nullptr;
-	}
-	return weap->GetName();
-}
-
-const char *CPlayerInfo::GetModelName() 
-{ 
-	contract_assert( m_pParent );
-	return m_pParent->GetModelName().ToCStr(); 
-}
-
-const int CPlayerInfo::GetHealth() 
-{ 
-	contract_assert( m_pParent );
-	return m_pParent->GetHealth(); 
-}
-
-const int CPlayerInfo::GetMaxHealth() 
-{ 
-	contract_assert( m_pParent );
-	return m_pParent->GetMaxHealth(); 
-}
-
-void CPlayerInfo::SetAbsOrigin( Vector & vec ) 
-{ 
-	contract_assert( m_pParent );
-	if ( m_pParent->IsBot() )
-	{
-		m_pParent->SetAbsOrigin(vec); 
-	}
-}
-
-void CPlayerInfo::SetAbsAngles( QAngle & ang ) 
-{ 
-	contract_assert( m_pParent );
-	if ( m_pParent->IsBot() )
-	{
-		m_pParent->SetAbsAngles(ang); 
-	}
-}
-
-void CPlayerInfo::RemoveAllItems( bool removeSuit ) 
-{ 
-	contract_assert( m_pParent );
-	if ( m_pParent->IsBot() )
-	{
-		m_pParent->RemoveAllItems(removeSuit); 
-	}
-}
-
-void CPlayerInfo::SetActiveWeapon( const char *WeaponName ) 
-{ 
-	contract_assert( m_pParent );
-	if ( m_pParent->IsBot() )
-	{
-		CBaseCombatWeapon *weap = m_pParent->Weapon_Create( WeaponName );
-		if ( weap )
-		{
-			m_pParent->Weapon_Equip(weap); 
-			m_pParent->Weapon_Switch(weap); 
-		}
-	}
-}
-
-void CPlayerInfo::SetLocalOrigin( const Vector& origin ) 
-{ 
-	contract_assert( m_pParent );
-	if ( m_pParent->IsBot() )
-	{
-		m_pParent->SetLocalOrigin(origin); 
-	}
-}
-
-const Vector CPlayerInfo::GetLocalOrigin( void ) 
-{ 
-	contract_assert( m_pParent );
-	if ( m_pParent->IsBot() )
-	{
-		Vector origin = m_pParent->GetLocalOrigin();
-		return origin; 
-	}
-	else
-	{
-		return Vector( 0, 0, 0 );
-	}
-}
-
-void CPlayerInfo::SetLocalAngles( const QAngle& angles ) 
-{ 
-	contract_assert( m_pParent );
-	if ( m_pParent->IsBot() )
-	{
-		m_pParent->SetLocalAngles( angles ); 
-	}
-}
-
-const QAngle CPlayerInfo::GetLocalAngles( void ) 
-{ 
-	contract_assert( m_pParent );
-	if ( m_pParent->IsBot() )
-	{
-		return m_pParent->GetLocalAngles(); 
-	}
-	else
-	{
-		return QAngle();
-	}
-}
-
-void CPlayerInfo::PostClientMessagesSent( void ) 
-{ 
-	contract_assert( m_pParent );
-	if ( m_pParent->IsBot() )
-	{
-		m_pParent->PostClientMessagesSent(); 
-	}
-}
-
-bool CPlayerInfo::IsEFlagSet( int nEFlagMask ) 
-{ 
-	contract_assert( m_pParent );
-	if ( m_pParent->IsBot() )
-	{
-		return m_pParent->IsEFlagSet(nEFlagMask); 
-	}
-	return false;
-}
-
-void CPlayerInfo::RunPlayerMove( CBotCmd *ucmd ) 
-{ 
-	if ( m_pParent->IsBot() )
-	{
-		contract_assert( m_pParent );
-		CUserCmd cmd;
-		cmd.buttons = ucmd->buttons;
-		cmd.command_number = ucmd->command_number;
-		cmd.forwardmove = ucmd->forwardmove;
-		cmd.hasbeenpredicted = ucmd->hasbeenpredicted;
-		cmd.impulse = ucmd->impulse;
-		cmd.mousedx = ucmd->mousedx;
-		cmd.mousedy = ucmd->mousedy;
-		cmd.random_seed = ucmd->random_seed;
-		cmd.sidemove = ucmd->sidemove;
-		cmd.tick_count = ucmd->tick_count;
-		cmd.upmove = ucmd->upmove;
-		cmd.viewangles = ucmd->viewangles;
-		cmd.weaponselect = ucmd->weaponselect;
-		cmd.weaponsubtype = ucmd->weaponsubtype;
-
-		// Store off the globals.. they're gonna get whacked
-		float flOldFrametime = gpGlobals->frametime;
-		float flOldCurtime = gpGlobals->curtime;
-
-		m_pParent->SetTimeBase( gpGlobals->curtime );
-
-		MoveHelperServer()->SetHost( m_pParent );
-		m_pParent->PlayerRunCommand( &cmd, MoveHelperServer() );
-
-		// save off the last good usercmd
-		m_pParent->SetLastUserCommand( cmd );
-
-		// Clear out any fixangle that has been set
-		m_pParent->pl.fixangle = FIXANGLE_NONE;
-
-		// Restore the globals..
-		gpGlobals->frametime = flOldFrametime;
-		gpGlobals->curtime = flOldCurtime;
-		MoveHelperServer()->SetHost( nullptr );
-	}
-}
-
-void CPlayerInfo::SetLastUserCommand( const CBotCmd &ucmd ) 
-{ 
-	if ( m_pParent->IsBot() )
-	{
-		contract_assert( m_pParent );
-		CUserCmd cmd;
-		cmd.buttons = ucmd.buttons;
-		cmd.command_number = ucmd.command_number;
-		cmd.forwardmove = ucmd.forwardmove;
-		cmd.hasbeenpredicted = ucmd.hasbeenpredicted;
-		cmd.impulse = ucmd.impulse;
-		cmd.mousedx = ucmd.mousedx;
-		cmd.mousedy = ucmd.mousedy;
-		cmd.random_seed = ucmd.random_seed;
-		cmd.sidemove = ucmd.sidemove;
-		cmd.tick_count = ucmd.tick_count;
-		cmd.upmove = ucmd.upmove;
-		cmd.viewangles = ucmd.viewangles;
-		cmd.weaponselect = ucmd.weaponselect;
-		cmd.weaponsubtype = ucmd.weaponsubtype;
-
-		m_pParent->SetLastUserCommand(cmd); 
-	}
-}
-
-CBotCmd CPlayerInfo::GetLastUserCommand()
-{
-	CBotCmd cmd;
-	const CUserCmd *ucmd = m_pParent->GetLastUserCommand();
-	if ( ucmd )
-	{
-		cmd.buttons = ucmd->buttons;
-		cmd.command_number = ucmd->command_number;
-		cmd.forwardmove = ucmd->forwardmove;
-		cmd.hasbeenpredicted = ucmd->hasbeenpredicted;
-		cmd.impulse = ucmd->impulse;
-		cmd.mousedx = ucmd->mousedx;
-		cmd.mousedy = ucmd->mousedy;
-		cmd.random_seed = ucmd->random_seed;
-		cmd.sidemove = ucmd->sidemove;
-		cmd.tick_count = ucmd->tick_count;
-		cmd.upmove = ucmd->upmove;
-		cmd.viewangles = ucmd->viewangles;
-		cmd.weaponselect = ucmd->weaponselect;
-		cmd.weaponsubtype = ucmd->weaponsubtype;
-	}
-	return cmd;
+	BaseClass::HandleAnimEvent_Impl( pEvent );
 }
 
 // Notify that I've killed some other entity. (called from Victim's Event_Killed).
@@ -8561,7 +8145,7 @@ unsigned int CBasePlayer::PlayerSolidMask( bool brushOnly ) const
 
 CLogicPlayerProxy *CBasePlayer::GetPlayerProxy( void )
 {
-	CLogicPlayerProxy *pProxy = dynamic_cast< CLogicPlayerProxy* > ( m_hPlayerProxy.Get() );
+	CLogicPlayerProxy *pProxy = entity_cast<CLogicPlayerProxy>( m_hPlayerProxy.Get() );
 
 	if ( pProxy == nullptr )
 	{
@@ -8901,4 +8485,17 @@ CAutoUserMessageThrottle::~CAutoUserMessageThrottle()
  {
   m_pPlayer->FinishUserMessageThrottling();
  }
+}
+
+
+CBloodSplat::~CBloodSplat() = default;
+CStripWeapons::~CStripWeapons() = default;
+CRevertSaved::~CRevertSaved() = default;
+CMovementSpeedMod::~CMovementSpeedMod() = default;
+
+CTraceFilterSkipTwoEntitiesAndTeammates::~CTraceFilterSkipTwoEntitiesAndTeammates() = default;
+
+CTraceFilterSkipTwoEntitiesAndTeammates::CTraceFilterSkipTwoEntitiesAndTeammates( const IHandleEntity *passentity, const IHandleEntity *passentity2, int collisionGroup) :
+		CTraceFilterSkipTwoEntities( passentity, passentity2, collisionGroup )
+{
 }

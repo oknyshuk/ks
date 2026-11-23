@@ -14,7 +14,6 @@ import ks.math.mathlib;
 import ks.math.ssemath;
 import ks.math.vector;
 import ks.platform;
-import ks.simd;
 import ks.tier1.convar;
 import ks.tier1.fixed_pool;
 import ks.tier1.iconvar;
@@ -46,6 +45,7 @@ import ks.tier1.interfaces;
 #include "collisionutils.h"
 #include "filesystem_engine.h"
 import std;
+import std.compat;
 #include "gl_matsysiface.h"
 #include "materialsystem/materialsystem_config.h"
 #include "tier2/tier2.h"
@@ -776,7 +776,7 @@ static void R_StudioGetAmbientLightForPoint(
 //-----------------------------------------------------------------------------
 // This filter bumps against the world + all but one prop
 //-----------------------------------------------------------------------------
-class CTraceFilterWorldAndProps : public ITraceFilter
+class CTraceFilterWorldAndProps
 {
 public:
 	CTraceFilterWorldAndProps( IHandleEntity *pHandleEntity ) : m_pIgnoreProp( pHandleEntity ) {}
@@ -789,7 +789,7 @@ public:
 
 		return ( pHandleEntity != m_pIgnoreProp );
 	}
-	virtual TraceType_t	GetTraceType() const
+	TraceType_t	GetTraceType() const
 	{
 		return TRACE_EVERYTHING_FILTER_PROPS;
 	}
@@ -805,7 +805,7 @@ static float LightIntensityAndDirectionAtPointOld( dworldlight_t* pLight,
 {
 	CTraceFilterWorldOnly worldTraceFilter;
 	CTraceFilterWorldAndProps propTraceFilter( pIgnoreEnt );
-	ITraceFilter *pTraceFilter = &worldTraceFilter;
+	TraceFilterView pTraceFilter = &worldTraceFilter;
 	if (fFlags & LIGHT_OCCLUDE_VS_PROPS)
 	{
 		pTraceFilter = &propTraceFilter;
@@ -906,7 +906,7 @@ static float LightIntensityAndDirectionAtPointNew( dworldlight_t* pLight, lightz
 {
 	CTraceFilterWorldOnly worldTraceFilter;
 	CTraceFilterWorldAndProps propTraceFilter( pIgnoreEnt );
-	ITraceFilter *pTraceFilter = &worldTraceFilter;
+	TraceFilterView pTraceFilter = &worldTraceFilter;
 	if (fFlags & LIGHT_OCCLUDE_VS_PROPS)
 	{
 		pTraceFilter = &propTraceFilter;
@@ -2518,7 +2518,7 @@ void AdjustLightCacheOrigin( lightcache_t *pCache, const Vector &origin, int ori
 	trace_t tr;
 	Ray_t ray;
 	CTraceFilterWorldOnly worldTraceFilter;
-	ITraceFilter *pTraceFilter = &worldTraceFilter;
+	TraceFilterView pTraceFilter = &worldTraceFilter;
 
 	// quiet compiler
 	tr.startsolid = false;
@@ -2962,7 +2962,7 @@ void ComputeLighting( const Vector& pt, const Vector* pNormal, bool bClamp, bool
 static const byte *s_pDLightVis = nullptr;
 
 // All dlights that affect a static prop must mark that static prop every frame.
-class MarkStaticPropLightsEmumerator : public IPartitionEnumerator
+class MarkStaticPropLightsEmumerator
 {
 public:
 	void SetLightID( int nLightID )
@@ -2970,7 +2970,7 @@ public:
 		m_nLightID = nLightID;
 	}
 
-	virtual IterationRetval_t EnumElement( IHandleEntity *pHandleEntity )
+	IterationRetval_t EnumElement( IHandleEntity *pHandleEntity )
 	{
 		contract_assert( StaticPropMgr()->IsStaticProp( pHandleEntity ) );
 

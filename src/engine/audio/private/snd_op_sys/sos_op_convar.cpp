@@ -7,7 +7,6 @@ import std;
 import ks.core.color;
 import ks.core.logging;
 import ks.platform;
-import ks.simd;
 import ks.tier1.convar;
 import ks.tier1.iconvar;
 import ks.tier1.keyvalues;
@@ -25,6 +24,7 @@ import ks.tier1.strtools;
 
 #include "sos_op.h"
 #include "sos_op_convar.h"
+#include "sos_op_kinds.h"
 
 ConVar snd_op_test_convar("snd_op_test_convar", "1.0", FCVAR_CHEAT );
 
@@ -42,7 +42,7 @@ SOS_REGISTER_INPUT_FLOAT( CSosOperatorSetConvar, m_flInput, SO_SINGLE, "input" )
 SOS_END_OPERATOR_CONSTRUCTOR( CSosOperatorSetConvar, "set_convar" )
 
 
-void CSosOperatorSetConvar::SetDefaults( void *pVoidMem ) const
+void CSosOperatorSetConvar::SetDefaults_Impl( void *pVoidMem ) const
 {
 	CSosOperatorSetConvar_t *pStructMem = (CSosOperatorSetConvar_t *)pVoidMem;
 
@@ -50,7 +50,7 @@ void CSosOperatorSetConvar::SetDefaults( void *pVoidMem ) const
 
 }
 
-void CSosOperatorSetConvar::Execute( void *pVoidMem, channel_t *pChannel, CScratchPad *pScratchPad, CSosOperatorStack *pStack, int nOpIndex ) const
+void CSosOperatorSetConvar::Execute_Impl( void *pVoidMem, channel_t *pChannel, CScratchPad *pScratchPad, CSosOperatorStack *pStack, int nOpIndex ) const
 {
 	CSosOperatorSetConvar_t *pStructMem = (CSosOperatorSetConvar_t *)pVoidMem;
 
@@ -72,17 +72,17 @@ void CSosOperatorSetConvar::Execute( void *pVoidMem, channel_t *pChannel, CScrat
 		}
 	}
 }
-void CSosOperatorSetConvar::Print( void *pVoidMem, CSosOperatorStack *pStack, int nOpIndex, int nLevel ) const
+void CSosOperatorSetConvar::Print_Impl( void *pVoidMem, CSosOperatorStack *pStack, int nOpIndex, int nLevel ) const
 {
 	CSosOperatorSetConvar_t *pStructMem = (CSosOperatorSetConvar_t *)pVoidMem;
 	PrintBaseParams( pVoidMem, pStack, nOpIndex, nLevel );
 	Log_Msg( LOG_SND_OPERATORS, OpColor, "%*sconvar: %s\n", nLevel, "    ", pStructMem->m_nConvar );
 }
-void CSosOperatorSetConvar::OpHelp( ) const
+void CSosOperatorSetConvar::OpHelp_Impl( ) const
 {
 }
 
-void CSosOperatorSetConvar::ParseKV( CSosOperatorStack *pStack, void *pVoidMem, KeyValues *pOpKeys ) const
+void CSosOperatorSetConvar::ParseKV_Impl( CSosOperatorStack *pStack, void *pVoidMem, KeyValues *pOpKeys ) const
 {
 	CSosOperatorSetConvar_t *pStructMem = (CSosOperatorSetConvar_t *)pVoidMem;
 	KeyValues *pParams = pOpKeys->GetFirstSubKey();
@@ -123,7 +123,7 @@ SOS_END_OPERATOR_CONSTRUCTOR( CSosOperatorConvar, "get_convar" )
 
 
 
-void CSosOperatorConvar::SetDefaults( void *pVoidMem ) const
+void CSosOperatorConvar::SetDefaults_Impl( void *pVoidMem ) const
 {
 	CSosOperatorConvar_t *pStructMem = (CSosOperatorConvar_t *)pVoidMem;
 
@@ -131,7 +131,7 @@ void CSosOperatorConvar::SetDefaults( void *pVoidMem ) const
 
 }
 
-void CSosOperatorConvar::Execute( void *pVoidMem, channel_t *pChannel, CScratchPad *pScratchPad, CSosOperatorStack *pStack, int nOpIndex ) const
+void CSosOperatorConvar::Execute_Impl( void *pVoidMem, channel_t *pChannel, CScratchPad *pScratchPad, CSosOperatorStack *pStack, int nOpIndex ) const
 {
 	CSosOperatorConvar_t *pStructMem = (CSosOperatorConvar_t *)pVoidMem;
 
@@ -157,17 +157,17 @@ void CSosOperatorConvar::Execute( void *pVoidMem, channel_t *pChannel, CScratchP
 	pStructMem->m_flOutput[0] = flValue;
 
 }
-void CSosOperatorConvar::Print( void *pVoidMem, CSosOperatorStack *pStack, int nOpIndex, int nLevel ) const
+void CSosOperatorConvar::Print_Impl( void *pVoidMem, CSosOperatorStack *pStack, int nOpIndex, int nLevel ) const
 {
 	CSosOperatorConvar_t *pStructMem = (CSosOperatorConvar_t *)pVoidMem;
 	PrintBaseParams( pVoidMem, pStack, nOpIndex, nLevel );
 	Log_Msg( LOG_SND_OPERATORS, OpColor, "%*sconvar: %s\n", nLevel, "    ", pStructMem->m_nConvar );
 }
-void CSosOperatorConvar::OpHelp( ) const
+void CSosOperatorConvar::OpHelp_Impl( ) const
 {
 }
 
-void CSosOperatorConvar::ParseKV( CSosOperatorStack *pStack, void *pVoidMem, KeyValues *pOpKeys ) const
+void CSosOperatorConvar::ParseKV_Impl( CSosOperatorStack *pStack, void *pVoidMem, KeyValues *pOpKeys ) const
 {
 	CSosOperatorConvar_t *pStructMem = (CSosOperatorConvar_t *)pVoidMem;
 	KeyValues *pParams = pOpKeys->GetFirstSubKey();

@@ -13,7 +13,6 @@ import std;
 
 // tier 1
 import ks.platform;
-import ks.simd;
 
 // tier 2
 #include "string_t.h"

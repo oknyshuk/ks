@@ -3,7 +3,6 @@
 
 import ks.core.types;
 import ks.platform;
-import ks.simd;
 import ks.tier1.map_ops;
 #include "dt_utlvector_common.h"
 import std;

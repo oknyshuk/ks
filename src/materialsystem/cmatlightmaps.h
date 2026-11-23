@@ -5,7 +5,6 @@
 import std;
 import ks.core.types;
 import ks.platform;
-import ks.simd;
 #include "imagepacker.h"
 
 #include "pixelwriter.h"
@@ -13,10 +12,10 @@ import ks.simd;
 //-----------------------------------------------------------------------------
 
 class CMaterialSystem;
-class IMatRenderContextInternal;
+class IMatRenderContext;
 class CMaterialDict;
 class IMaterial;
-class IMaterialInternal;
+class IMaterial;
 class FloatBitMap_t;
 typedef intp ShaderAPITextureHandle_t;
 struct MaterialSystem_SortInfo_t;
@@ -60,7 +59,7 @@ public:
 	void		ResetMaterialLightmapPageInfo( void );
 
 	//------------------------------------------------------------
-	// Methods exposed in IMaterialSystemInternal
+	// Methods exposed in IMaterialSystem
 	//------------------------------------------------------------
 	int			GetLightmapWidth( int lightmap ) const;
 	int			GetLightmapHeight( int lightmap ) const;
@@ -126,11 +125,11 @@ private:
 	// Accessor helpers
 	//------------------------------------------------------------
 
-	IMaterialInternal* GetCurrentMaterialInternal() const;
-	void SetCurrentMaterialInternal(IMaterialInternal* pCurrentMaterial);
-	IMaterialInternal*  GetMaterialInternal( MaterialHandle_t idx ) const;
-	const IMatRenderContextInternal *GetRenderContextInternal() const;
-	IMatRenderContextInternal *GetRenderContextInternal();
+	IMaterial* GetCurrentMaterialInternal() const;
+	void SetCurrentMaterialInternal(IMaterial* pCurrentMaterial);
+	IMaterial*  GetMaterialInternal( MaterialHandle_t idx ) const;
+	const IMatRenderContext *GetRenderContextInternal() const;
+	IMatRenderContext *GetRenderContextInternal();
 	const CMaterialDict *GetMaterialDict() const;
 	CMaterialDict *GetMaterialDict();
 
@@ -166,7 +165,7 @@ private:
 
 	std::vector< CImagePacker >			m_ImagePackers;
 	int									m_numSortIDs;
-	IMaterialInternal					*m_currentWhiteLightmapMaterial;
+	IMaterial					*m_currentWhiteLightmapMaterial;
 
 	LightmapPageInfo_t					*m_pLightmapPages;
 	std::vector< ShaderAPITextureHandle_t > m_LightmapPageTextureHandles;

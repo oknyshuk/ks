@@ -3,6 +3,7 @@
 
 #include "BaseVSShader.h"
 #include "prototype_helper.h"
+#include "shader_classes.h"
 
 DEFINE_FALLBACK_SHADER( Prototype, Prototype_dx9 )
 BEGIN_VS_SHADER( Prototype_dx9, "Prototype" )
@@ -11,7 +12,7 @@ BEGIN_VS_SHADER( Prototype_dx9, "Prototype" )
 		SHADER_PARAM( BUMPFRAME, SHADER_PARAM_TYPE_INTEGER, "0", "Frame number for $bumpmap" )
 	END_SHADER_PARAMS
 
-	void SetupVarsPrototype( PrototypeVars_t &info )
+	void CShader::SetupVarsPrototype( PrototypeVars_t &info )
 	{
 		info.m_nBaseTexture = BASETEXTURE;
 		info.m_nBaseTextureFrame = FRAME;

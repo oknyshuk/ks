@@ -6,7 +6,6 @@
 import std;
 import ks.core.basetypes;
 import ks.platform;
-import ks.simd;
 import ks.tier1.exprevaluator;
 
 inline constexpr auto PAINTBUFFER_SIZE = 1020; // 44k: was 512

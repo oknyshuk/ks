@@ -18,7 +18,6 @@ import ks.math.vector;
 import ks.math.vector2d;
 import ks.math.vplane;
 import ks.platform;
-import ks.simd;
 import ks.tier1.convar;
 import ks.tier1.iconvar;
 import ks.tier1.interfaces;
@@ -42,7 +41,7 @@ import ks.tier1.strtools;
 #include "modelloader.h"
 #include "materialsystem/imesh.h"
 #include "materialsystem/ivballoctracker.h"
-#include "disp.h"
+#include "idispinfo.h"
 #include "collisionutils.h"
 #include "render.h"
 #include "r_decal.h"
@@ -64,120 +63,6 @@ static ConVar r_overlayfadeenable( "r_overlayfadeenable", "0" );
 static ConVar r_overlayfademin( "r_overlayfademin", "1750" );
 static ConVar r_overlayfademax( "r_overlayfademax", "2000" );
 
-//-----------------------------------------------------------------------------
-// Structures used to represent the overlay
-//-----------------------------------------------------------------------------
-typedef unsigned short OverlayFragmentList_t;
-
-enum
-{
-	OVERLAY_FRAGMENT_LIST_INVALID = (OverlayFragmentList_t)~0,
-};
-
-enum
-{
-	NUM_OVERLAY_TEXCOORDS = 2,
-};
-
-struct overlayvert_t
-{
-	Vector		pos;
-	Vector		normal;
-	Vector2D	texCoord[NUM_OVERLAY_TEXCOORDS];	// texcoord 0 = the mapped tex coord from worldcraft
-													// texcoord 1 is used for alpha and maps the whole texture into the whole overlay
-	Vector2D	tmpDispUV;
-
-	float		lightCoord[2];
-	int			packedColor;
-
-	overlayvert_t()
-	{
-		pos.Init();
-		normal.Init();
-		texCoord[0].Init();
-		texCoord[1].Init();
-		tmpDispUV.Init();
-		lightCoord[0] = lightCoord[1] = 0.0f;
-		packedColor = 0xFFFFFFFF;
-	}
-};
-
-struct moverlayfragment_t
-{
-	int						m_nRenderFrameID;	// So we only render a fragment once a frame!
-	SurfaceHandle_t			m_SurfId;			// Surface Id
-	int						m_iOverlay;			// Overlay Id
-	OverlayFragmentHandle_t	m_hNextRender;
-	unsigned short			m_nMaterialSortID;
-	std::vector< overlayvert_t >	m_aPrimVerts;
-	float					decalOffset;
-	int						m_iMesh;			// Mesh Id
-	int						m_nVertexBufferIndex;
-	bool					m_bFaded;
-};
-
-// this draws in the unlit pass
-constexpr auto FOVERLAY_DRAW_UNLIT = 0x0001;
-
-struct moverlay_t
-{
-	int				m_nId;
-	short			m_nTexInfo;
-	short			m_nRenderOrder;	// 0 - MAX_OVERLAY_RENDER_ORDERS
-	OverlayFragmentList_t m_hFirstFragment;
-	unsigned short	m_nFlags;
-	std::vector< SurfaceHandle_t >	m_aFaces;
-	float			m_flU[2];
-	float			m_flV[2];
-	Vector			m_vecUVPoints[4];
-	Vector			m_vecOrigin;
-	Vector			m_vecBasis[3];		// 0 = u, 1 = v, 2 = normal
-	void			*m_pBindProxy;		// client renderable for an overlay's material proxy to bind to
-	float			m_flFadeDistMinSq;	// Distance from the overlay's origin at which we start fading (-1 = use max dist)
-	float			m_flFadeDistMaxSq;	// Distance from the overlay's origin at which we fade out completely
-	float			m_flInvFadeRangeSq;	// Precomputed 1.0f / ( m_flFadeDistMaxSq - m_flFadeDistMinSq )
-	float			m_flRadius;			// max distance of an overlay vertex from the origin
-	byte			m_nMinCPULevel;
-	byte			m_nMaxCPULevel;
-	byte			m_nMinGPULevel;
-	byte			m_nMaxGPULevel;
-
-	// TODO: Probably want to clear out some other stuff, but this is the only add for now!
-	moverlay_t()
-	{
-		m_nMinCPULevel = 0;
-		m_nMaxCPULevel = 0;
-		m_nMinGPULevel = 0;
-		m_nMaxGPULevel = 0;
-	}
-
-	bool ShouldDraw( int nCPULevel, int nGPULevel )
-	{
-		bool bDraw = true;
-		if ( m_nMinCPULevel != 0 )
-		{
-			bDraw = nCPULevel >= ( m_nMinCPULevel - 1 );
-		}
-
-		if ( bDraw && m_nMaxCPULevel != 0 )
-		{
-			bDraw = nCPULevel <= ( m_nMaxCPULevel - 1 );
-		}
-
-		if ( bDraw && m_nMinGPULevel != 0 )
-		{
-			bDraw = nGPULevel >= ( m_nMinGPULevel - 1 );
-		}
-
-		if ( bDraw && m_nMaxGPULevel != 0 )
-		{
-			bDraw = nGPULevel <= ( m_nMaxGPULevel - 1 );
-		}
-
-		return bDraw;
-	}
-};
-
 // Going away!
 void Overlay_BuildBasisOrigin( Vector &vecBasisOrigin, SurfaceHandle_t surfID );
 void Overlay_BuildBasis( const Vector &vecBasisNormal, Vector &vecBasisU, Vector &vecBasisV, bool bFlip );
@@ -188,180 +73,21 @@ void Overlay_WorldToOverlayPlane( const Vector &vecBasisOrigin, const Vector &ve
 								  const Vector &vecWorldPoint, Vector &vecPlanePoint );
 void Overlay_OverlayPlaneToWorld( const Vector &vecBasisNormal, SurfaceHandle_t surfID,
 								  const Vector &vecPlanePoint, Vector &vecWorldPoint );
-void Overlay_DispUVToWorld( CDispInfo *pDisp, CMeshReader *pReader, const Vector2D &vecUV, Vector &vecWorld, Vector &vecWorldNormal, moverlayfragment_t &surfaceFrag );
+void Overlay_DispUVToWorld( IDispInfo *pDisp, CMeshReader *pReader, const Vector2D &vecUV, Vector &vecWorld, Vector &vecWorldNormal, moverlayfragment_t &surfaceFrag );
 
 
-void Overlay_TriTLToBR( CDispInfo *pDisp, Vector &vecWorld, Vector &vecWorldNormal, float flU, float flV,
+void Overlay_TriTLToBR( IDispInfo *pDisp, Vector &vecWorld, Vector &vecWorldNormal, float flU, float flV,
 						int nSnapU, int nSnapV, int nWidth, int nHeight );
-void Overlay_TriBLToTR( CDispInfo *pDisp, Vector &vecWorld, Vector &vecWorldNormal, float flU, float flV,
+void Overlay_TriBLToTR( IDispInfo *pDisp, Vector &vecWorld, Vector &vecWorldNormal, float flU, float flV,
 			            int nSnapU, int nSnapV, int nWidth, int nHeight );
 
-//-----------------------------------------------------------------------------
-// Overlay manager class
-//-----------------------------------------------------------------------------
-class COverlayMgr : public IOverlayMgr
-{
-public:
-	typedef std::vector< moverlayfragment_t* > OverlayFragmentVector_t;
-
-
-
-public:
-	COverlayMgr();
-	~COverlayMgr();
-
-	// Implementation of IOverlayMgr interface
-	bool	LoadOverlays( );
-	void	UnloadOverlays( );
-
-	void	CreateFragments( void );
-	void	ReSortMaterials( void );
-	void	ClearRenderLists();
-	void	ClearRenderLists( int nSortGroup );
-	void	AddFragmentListToRenderList( int nSortGroup, OverlayFragmentHandle_t iFragment, bool bDisp );
-	void	RenderOverlays( IMatRenderContext *pRenderContext, int nSortGroup );
-	void	RenderAllUnlitOverlays( IMatRenderContext *pRenderContext, int nSortGroup );
-
-	void	SetOverlayBindProxy( int iOverlayID, void *pBindProxy );
-
-	void	UpdateOverlayRenderLevels( int nCPULevel, int nGPULevel );
-
-public:
-
-	void				RenderOverlaysBatch( IMatRenderContext *pRenderContext, int nSortGroup );
-
-	// Create, destroy material sort order ids...
-	int					GetMaterialSortID( IMaterial* pMaterial, int nLightmapPage );
-	void				CleanupMaterial( unsigned short nSortOrder );
-
-	moverlay_t			*GetOverlay( int iOverlay );
-	moverlayfragment_t	*GetOverlayFragment( OverlayFragmentHandle_t iFragment );
-
-	// Surfaces
-	void				Surf_CreateFragments( moverlay_t *pOverlay, SurfaceHandle_t surfID );
-	bool				Surf_PreClipFragment( moverlay_t *pOverlay, moverlayfragment_t &overlayFrag, SurfaceHandle_t surfID, moverlayfragment_t &surfaceFrag );
-	void				Surf_PostClipFragment( moverlay_t *pOverlay, moverlayfragment_t &overlayFrag, SurfaceHandle_t surfID );
-	void				Surf_ClipFragment( moverlay_t *pOverlay, moverlayfragment_t &overlayFrag, SurfaceHandle_t surfID, moverlayfragment_t &surfaceFrag );
-
-	// Displacements
-	void				Disp_CreateFragments( moverlay_t *pOverlay, SurfaceHandle_t surfID );
-	bool				Disp_PreClipFragment( moverlay_t *pOverlay, OverlayFragmentVector_t &aDispFragments, SurfaceHandle_t surfID );
-	void				Disp_PostClipFragment( CDispInfo *pDisp, CMeshReader *pReader, moverlay_t *pOverlay, OverlayFragmentVector_t &aDispFragments, SurfaceHandle_t surfID );
-	void				Disp_ClipFragment( CDispInfo *pDisp, OverlayFragmentVector_t &aDispFragments );
-	void				Disp_DoClip( CDispInfo *pDisp, OverlayFragmentVector_t &aCurrentFragments, cplane_t &clipPlane, 
-									 float clipDistStart, int nInterval, int nLoopStart, int nLoopEnd, int nLoopInc );
-
-	// Utility
-	OverlayFragmentHandle_t AddFragmentToFragmentList( int nSize );
-	OverlayFragmentHandle_t AddFragmentToFragmentList( moverlayfragment_t *pSrc );
-
-	bool FadeOverlayFragmentGlobal( moverlayfragment_t *pFragment );
-	bool FadeOverlayFragment( moverlay_t *pOverlay, moverlayfragment_t *pFragment );
-
-	moverlayfragment_t *CreateTempFragment( int nSize );
-	moverlayfragment_t *CopyTempFragment( moverlayfragment_t *pSrc );
-	void				DestroyTempFragment( moverlayfragment_t *pFragment );
-
-	void				BuildClipPlanes( SurfaceHandle_t surfID, moverlayfragment_t &surfaceFrag, const Vector &vecBasisNormal, std::vector< cplane_t > &m_ClipPlanes );
-	void				DoClipFragment( moverlayfragment_t *pFragment, cplane_t *pClipPlane, moverlayfragment_t **ppFront, moverlayfragment_t **ppBack );
-
-	void				InitTexCoords( moverlay_t *pOverlay, moverlayfragment_t &overlayFrag );
-
-	void				BuildStaticBuffers();
-	void				DestroyStaticBuffers();
-	int					FindOrdAddMesh( IMaterial* pMaterial, int vertCount );
-
-	void				DrawBatches( IMatRenderContext *pRenderContext, IMesh* pIndices, bool bWireframe );
-	void				DrawFadedFragments( IMatRenderContext *pRenderContext, int nSortGroup, bool bWireframe );
-
-public:
-	enum
-	{
-		RENDER_QUEUE_INVALID = 0xFFFF
-	};
-	
-	// Structures used to assign sort order handles
-	struct RenderQueueInfo_t
-	{
-		OverlayFragmentHandle_t m_hFirstFragment;
-		unsigned short m_nNextRenderQueue;	// Index of next queue that has stuff to render
-		unsigned short m_nVertexCount;
-		unsigned short m_nIndexCount;
-	};
-
-	struct RenderQueueHead_t
-	{
-		IMaterial *m_pMaterial;
-		int m_nLightmapPage;
-
-		RenderQueueInfo_t m_Queue[MAX_MAT_SORT_GROUPS];
-
-		unsigned short m_nRefCount;
-	};
-
-	struct RenderBatch_t
-	{
-		int				m_iMesh;
-		unsigned short	m_nFirstIndex;
-		unsigned short	m_nNumIndex;
-		IMaterial *		m_pMaterial;
-		void *			m_pBindProxy;
-		int				m_nLightmapPage;
-
-		RenderBatch_t() : m_iMesh(0), m_nFirstIndex(0), m_nNumIndex(0), m_pMaterial(nullptr), m_pBindProxy(nullptr), m_nLightmapPage(0)
-		{}
-	};
-
-	struct RenderMesh_t
-	{
-		IMesh*			m_pMesh;
-		IMaterial *		m_pMaterial;
-		int				m_nVertCount;
-		VertexFormat_t	m_VertexFormat;
-	};
-
-	// First render queue to render
-	unsigned short m_nFirstRenderQueue[MAX_MAT_SORT_GROUPS];
-
-	// Used to assign sort order handles (moverlayfragment_t::m_nMaterialSortID)
-	ks::slot_pool< RenderQueueHead_t, unsigned short > m_RenderQueue;
-
-	// All overlays
-	std::vector< moverlay_t > m_aOverlays;
-
-	// List of all overlay fragments. Chains link the fragments on a *surface* (MSurf_OverlayFragmentList)
-	ks::chain_pool< moverlayfragment_t, OverlayFragmentHandle_t > m_aFragments;
-
-	// Used to find all fragments associated with a particular overlay (moverlay_t::m_hFirstFragment)
-	ks::chain_pool< OverlayFragmentHandle_t, OverlayFragmentList_t > m_OverlayFragments;
-
-	// list of batches used to render overlays - static VB and dynamic IB
-	std::vector< RenderBatch_t > m_RenderBatchList;
-
-	// list of faded fragments - dynamic VB and dynamic IB
-	std::vector< OverlayFragmentHandle_t > m_RenderFadedFragments;
-
-	// List of static VB
-	std::vector< RenderMesh_t > m_RenderMeshes;
-
-	// Fade parameters.
-	float m_flFadeMin2;
-	float m_flFadeMax2;
-	float m_flFadeDelta2;
-
-	// Cache the gpu/cpu levels.
-	int	  m_nCPULevel;
-	int	  m_nGPULevel;
-};
-
-#include "facade/ioverlaymgr.inl"
 
 
 
 //-----------------------------------------------------------------------------
 // Singleton accessor
 //-----------------------------------------------------------------------------
-static COverlayMgr g_OverlayMgr;
+static IOverlayMgr g_OverlayMgr;
 IOverlayMgr *OverlayMgr( void )
 {
 	return &g_OverlayMgr;
@@ -370,7 +96,7 @@ IOverlayMgr *OverlayMgr( void )
 //-----------------------------------------------------------------------------
 // Constructor
 //-----------------------------------------------------------------------------
-COverlayMgr::COverlayMgr()
+IOverlayMgr::IOverlayMgr()
 {
 	for ( int i = 0; i < MAX_MAT_SORT_GROUPS; ++i )
 	{
@@ -388,7 +114,7 @@ COverlayMgr::COverlayMgr()
 //-----------------------------------------------------------------------------
 // Destructor
 //-----------------------------------------------------------------------------
-COverlayMgr::~COverlayMgr()
+IOverlayMgr::~IOverlayMgr()
 {
 	UnloadOverlays();
 }
@@ -397,7 +123,7 @@ COverlayMgr::~COverlayMgr()
 //-----------------------------------------------------------------------------
 // Returns a particular overlay
 //-----------------------------------------------------------------------------
-inline moverlay_t *COverlayMgr::GetOverlay( int iOverlay )
+inline moverlay_t *IOverlayMgr::GetOverlay( int iOverlay )
 {
 	return &m_aOverlays[iOverlay];
 }
@@ -405,7 +131,7 @@ inline moverlay_t *COverlayMgr::GetOverlay( int iOverlay )
 //-----------------------------------------------------------------------------
 // Returns a particular overlay fragment
 //-----------------------------------------------------------------------------
-inline moverlayfragment_t *COverlayMgr::GetOverlayFragment( OverlayFragmentHandle_t iFragment )
+inline moverlayfragment_t *IOverlayMgr::GetOverlayFragment( OverlayFragmentHandle_t iFragment )
 {
 	return &m_aFragments[iFragment];
 }
@@ -414,7 +140,7 @@ inline moverlayfragment_t *COverlayMgr::GetOverlayFragment( OverlayFragmentHandl
 //-----------------------------------------------------------------------------
 // Cleanup overlays
 //-----------------------------------------------------------------------------
-void COverlayMgr::UnloadOverlays( )
+void IOverlayMgr::UnloadOverlays( )
 {
 	for ( RenderQueueHead_t &renderQueue : m_RenderQueue )
 	{
@@ -438,7 +164,7 @@ void COverlayMgr::UnloadOverlays( )
 //-----------------------------------------------------------------------------
 // Create, destroy material sort order ids...
 //-----------------------------------------------------------------------------
-int COverlayMgr::GetMaterialSortID( IMaterial* pMaterial, int nLightmapPage )
+int IOverlayMgr::GetMaterialSortID( IMaterial* pMaterial, int nLightmapPage )
 {
 	// Search the sort order handles for an enumeration id match (means materials + lightmaps match)
 	for ( auto it = m_RenderQueue.begin(); it != m_RenderQueue.end(); ++it )
@@ -474,7 +200,7 @@ int COverlayMgr::GetMaterialSortID( IMaterial* pMaterial, int nLightmapPage )
 	return i;
 }
 
-void COverlayMgr::CleanupMaterial( unsigned short nSortOrder )
+void IOverlayMgr::CleanupMaterial( unsigned short nSortOrder )
 {
 	RenderQueueHead_t &renderQueue = m_RenderQueue[nSortOrder];
 
@@ -501,7 +227,7 @@ void COverlayMgr::CleanupMaterial( unsigned short nSortOrder )
 //-----------------------------------------------------------------------------
 // Clears the render lists
 //-----------------------------------------------------------------------------
-void COverlayMgr::ClearRenderLists()
+void IOverlayMgr::ClearRenderLists()
 {
 	for ( int i = 0; i < MAX_MAT_SORT_GROUPS; ++i )
 	{
@@ -522,7 +248,7 @@ void COverlayMgr::ClearRenderLists()
 //-----------------------------------------------------------------------------
 // Calculate the fade using the global convars.
 //-----------------------------------------------------------------------------
-bool COverlayMgr::FadeOverlayFragmentGlobal( moverlayfragment_t *pFragment )
+bool IOverlayMgr::FadeOverlayFragmentGlobal( moverlayfragment_t *pFragment )
 {
 	// Test the overlay distance and set alpha values.
 	int iVert;
@@ -566,7 +292,7 @@ bool COverlayMgr::FadeOverlayFragmentGlobal( moverlayfragment_t *pFragment )
 //-----------------------------------------------------------------------------
 // Calculate the fade using per-overlay fade distances.
 //-----------------------------------------------------------------------------
-bool COverlayMgr::FadeOverlayFragment( moverlay_t *pOverlay, moverlayfragment_t *pFragment )
+bool IOverlayMgr::FadeOverlayFragment( moverlay_t *pOverlay, moverlayfragment_t *pFragment )
 {
 	// min dist of -1 means use max dist for fading
 	float flFadeDistMinSq = pOverlay->m_flFadeDistMinSq;
@@ -601,7 +327,7 @@ bool COverlayMgr::FadeOverlayFragment( moverlay_t *pOverlay, moverlayfragment_t 
 //-----------------------------------------------------------------------------
 // Adds the fragment list to the list of fragments to render when RenderOverlays is called
 //-----------------------------------------------------------------------------
-void COverlayMgr::AddFragmentListToRenderList( int nSortGroup, OverlayFragmentHandle_t iFragment, bool bDisp )
+void IOverlayMgr::AddFragmentListToRenderList( int nSortGroup, OverlayFragmentHandle_t iFragment, bool bDisp )
 {
 	OverlayFragmentHandle_t i;
 	for ( i = iFragment; i != OVERLAY_FRAGMENT_INVALID; i = m_aFragments.next(i) )
@@ -675,7 +401,7 @@ void COverlayMgr::AddFragmentListToRenderList( int nSortGroup, OverlayFragmentHa
 //-----------------------------------------------------------------------------
 // Renders all queued up overlays
 //-----------------------------------------------------------------------------
-void COverlayMgr::ClearRenderLists( int nSortGroup )
+void IOverlayMgr::ClearRenderLists( int nSortGroup )
 {
 	g_OverlayRenderFrameID++;
 	int nNextRenderQueue;
@@ -697,7 +423,7 @@ void COverlayMgr::ClearRenderLists( int nSortGroup )
 //-----------------------------------------------------------------------------
 //
 //-----------------------------------------------------------------------------
-void COverlayMgr::DrawBatches( IMatRenderContext *pRenderContext, IMesh* pIndices, bool bWireframe )
+void IOverlayMgr::DrawBatches( IMatRenderContext *pRenderContext, IMesh* pIndices, bool bWireframe )
 {
 	pRenderContext->BeginBatch( pIndices );
 	for ( int i = 0; i < std::ssize( m_RenderBatchList ); ++i )
@@ -725,7 +451,7 @@ void COverlayMgr::DrawBatches( IMatRenderContext *pRenderContext, IMesh* pIndice
 //-----------------------------------------------------------------------------
 // Draw fragment that are fading - Dynamic BV and dynamic IB
 //-----------------------------------------------------------------------------
-void COverlayMgr::DrawFadedFragments( IMatRenderContext *pRenderContext, int nSortGroup, bool bWireframe )
+void IOverlayMgr::DrawFadedFragments( IMatRenderContext *pRenderContext, int nSortGroup, bool bWireframe )
 {
 	IMesh *pMesh = nullptr;
 	CMeshBuilder meshBuilder;
@@ -848,7 +574,7 @@ void COverlayMgr::DrawFadedFragments( IMatRenderContext *pRenderContext, int nSo
 // Static VB and dynamic IB for non fading fragments
 // Dynamic VB and dynamic IB for fading fragments
 //-----------------------------------------------------------------------------
-void COverlayMgr::RenderOverlaysBatch( IMatRenderContext *pRenderContext, int nSortGroup )
+void IOverlayMgr::RenderOverlaysBatch( IMatRenderContext *pRenderContext, int nSortGroup )
 {
 	bool bWireframeFragments = ( r_overlaywireframe.GetInt() != 0 );
 	if ( bWireframeFragments )
@@ -1017,10 +743,10 @@ void COverlayMgr::RenderOverlaysBatch( IMatRenderContext *pRenderContext, int nS
 //-----------------------------------------------------------------------------
 // Renders all queued up overlays
 //-----------------------------------------------------------------------------
-void COverlayMgr::RenderOverlays( IMatRenderContext *pRenderContext, int nSortGroup )
+void IOverlayMgr::RenderOverlays( IMatRenderContext *pRenderContext, int nSortGroup )
 {
 #ifndef DEDICATED
-	CVProfScope _( "COverlayMgr::RenderOverlays", 0, VPROF_BUDGETGROUP_OVERLAYS, false, BUDGETFLAG_OTHER );
+	CVProfScope _( "IOverlayMgr::RenderOverlays", 0, VPROF_BUDGETGROUP_OVERLAYS, false, BUDGETFLAG_OTHER );
 
 	if ( r_renderoverlayfragment.GetInt() == 0 )
 	{
@@ -1185,7 +911,7 @@ void COverlayMgr::RenderOverlays( IMatRenderContext *pRenderContext, int nSortGr
 #endif
 }
 
-void COverlayMgr::RenderAllUnlitOverlays( IMatRenderContext *pRenderContext, int nSortGroup )
+void IOverlayMgr::RenderAllUnlitOverlays( IMatRenderContext *pRenderContext, int nSortGroup )
 {
 	for ( int i = 0; i < std::ssize( m_aOverlays ); i++ )
 	{
@@ -1202,7 +928,7 @@ void COverlayMgr::RenderAllUnlitOverlays( IMatRenderContext *pRenderContext, int
 }
 
 
-void COverlayMgr::SetOverlayBindProxy( int iOverlayID, void *pBindProxy )
+void IOverlayMgr::SetOverlayBindProxy( int iOverlayID, void *pBindProxy )
 {
 	moverlay_t *pOverlay = GetOverlay( iOverlayID );
 	if ( pOverlay )
@@ -1211,7 +937,7 @@ void COverlayMgr::SetOverlayBindProxy( int iOverlayID, void *pBindProxy )
 
 //-----------------------------------------------------------------------------
 //-----------------------------------------------------------------------------
-bool COverlayMgr::Surf_PreClipFragment( moverlay_t *pOverlay, moverlayfragment_t &overlayFrag, 
+bool IOverlayMgr::Surf_PreClipFragment( moverlay_t *pOverlay, moverlayfragment_t &overlayFrag, 
 								        SurfaceHandle_t surfID, moverlayfragment_t &surfaceFrag )
 {
 	// Convert the overlay uv points to overlay plane points.
@@ -1240,7 +966,7 @@ bool COverlayMgr::Surf_PreClipFragment( moverlay_t *pOverlay, moverlayfragment_t
 
 //-----------------------------------------------------------------------------
 //-----------------------------------------------------------------------------
-void COverlayMgr::Surf_PostClipFragment( moverlay_t *pOverlay, moverlayfragment_t &overlayFrag,
+void IOverlayMgr::Surf_PostClipFragment( moverlay_t *pOverlay, moverlayfragment_t &overlayFrag,
 								         SurfaceHandle_t surfID )
 {
 #ifndef DEDICATED
@@ -1332,7 +1058,7 @@ void COverlayMgr::Surf_PostClipFragment( moverlay_t *pOverlay, moverlayfragment_
 //-----------------------------------------------------------------------------
 // Clips an overlay to a surface
 //-----------------------------------------------------------------------------
-void COverlayMgr::Surf_ClipFragment( moverlay_t *pOverlay, moverlayfragment_t &overlayFrag, 
+void IOverlayMgr::Surf_ClipFragment( moverlay_t *pOverlay, moverlayfragment_t &overlayFrag, 
 								     SurfaceHandle_t surfID, moverlayfragment_t &surfaceFrag )
 {
 	// Create the clip planes.
@@ -1382,7 +1108,7 @@ void COverlayMgr::Surf_ClipFragment( moverlay_t *pOverlay, moverlayfragment_t &o
 //-----------------------------------------------------------------------------
 // Creates overlay fragments for a particular surface
 //-----------------------------------------------------------------------------
-void COverlayMgr::Surf_CreateFragments( moverlay_t *pOverlay, SurfaceHandle_t surfID )
+void IOverlayMgr::Surf_CreateFragments( moverlay_t *pOverlay, SurfaceHandle_t surfID )
 {
 	moverlayfragment_t overlayFrag, surfaceFrag;
 
@@ -1427,7 +1153,7 @@ void COverlayMgr::Surf_CreateFragments( moverlay_t *pOverlay, SurfaceHandle_t su
 //-----------------------------------------------------------------------------
 // Creates fragments from the overlays loaded in from file
 //-----------------------------------------------------------------------------
-void COverlayMgr::CreateFragments( void )
+void IOverlayMgr::CreateFragments( void )
 {
 	int nOverlayCount = std::ssize( m_aOverlays );
 	for ( int iOverlay = 0; iOverlay < nOverlayCount; ++iOverlay )
@@ -1542,9 +1268,9 @@ void COverlayMgr::CreateFragments( void )
 }
 
 //-----------------------------------------------------------------------------
-// COverlayMgr::BuildStaticBuffers
+// IOverlayMgr::BuildStaticBuffers
 //-----------------------------------------------------------------------------
-void COverlayMgr::BuildStaticBuffers()
+void IOverlayMgr::BuildStaticBuffers()
 {
 	int nOverlayCount = std::ssize( m_aOverlays );
 
@@ -1641,9 +1367,9 @@ void COverlayMgr::BuildStaticBuffers()
 }
 
 //-----------------------------------------------------------------------------
-// COverlayMgr::DestroyStaticBuffers
+// IOverlayMgr::DestroyStaticBuffers
 //-----------------------------------------------------------------------------
-void COverlayMgr::DestroyStaticBuffers()
+void IOverlayMgr::DestroyStaticBuffers()
 {
 	// Destroy static vertex buffers
 	if ( !m_RenderMeshes.empty() )
@@ -1660,7 +1386,7 @@ void COverlayMgr::DestroyStaticBuffers()
 //-----------------------------------------------------------------------------
 // Purpose:
 //-----------------------------------------------------------------------------
-int COverlayMgr::FindOrdAddMesh( IMaterial* pMaterial, int vertCount )
+int IOverlayMgr::FindOrdAddMesh( IMaterial* pMaterial, int vertCount )
 {
 	VertexFormat_t format = ( pMaterial->GetVertexFormat() & ~VERTEX_FORMAT_COMPRESSED );
 	CMatRenderContextPtr pRenderContext( materials );
@@ -1689,7 +1415,7 @@ int COverlayMgr::FindOrdAddMesh( IMaterial* pMaterial, int vertCount )
 //-----------------------------------------------------------------------------
 // Purpose:
 //-----------------------------------------------------------------------------
-void COverlayMgr::UpdateOverlayRenderLevels( int nCPULevel, int nGPULevel )
+void IOverlayMgr::UpdateOverlayRenderLevels( int nCPULevel, int nGPULevel )
 {
 	m_nCPULevel = nCPULevel;
 	m_nGPULevel = nGPULevel;
@@ -1698,7 +1424,7 @@ void COverlayMgr::UpdateOverlayRenderLevels( int nCPULevel, int nGPULevel )
 //-----------------------------------------------------------------------------
 // Purpose:
 //-----------------------------------------------------------------------------
-void COverlayMgr::ReSortMaterials( void )
+void IOverlayMgr::ReSortMaterials( void )
 {
 #ifndef DEDICATED
 	// Clear the old render queue.
@@ -1740,7 +1466,7 @@ void COverlayMgr::ReSortMaterials( void )
 					{
 
 						IDispInfo *pIDisp = MSurf_DispInfo( pFrag->m_SurfId );
-						CDispInfo *pDisp = static_cast<CDispInfo*>(pIDisp);
+						IDispInfo *pDisp = pIDisp;
 						CMeshReader *pReader;
 
 						if ( pDisp )
@@ -1796,7 +1522,7 @@ void COverlayMgr::ReSortMaterials( void )
 //-----------------------------------------------------------------------------
 // Loads overlays from the lump
 //-----------------------------------------------------------------------------
-bool COverlayMgr::LoadOverlays( )
+bool IOverlayMgr::LoadOverlays( )
 {
 	CMapLoadHelper lh( LUMP_OVERLAYS );
 	CMapLoadHelper lh2( LUMP_WATEROVERLAYS );
@@ -1850,7 +1576,7 @@ bool COverlayMgr::LoadOverlays( )
 		pOverlayOut->m_nFlags = 0;
 
 		if ( pOverlayOut->m_nRenderOrder >= OVERLAY_NUM_RENDER_ORDERS )
-			Error( "COverlayMgr::LoadOverlays: invalid render order (%d) for an overlay.", pOverlayOut->m_nRenderOrder );
+			Error( "IOverlayMgr::LoadOverlays: invalid render order (%d) for an overlay.", pOverlayOut->m_nRenderOrder );
 
 		pOverlayOut->m_flU[0] = pOverlayIn->flU[0];
 		pOverlayOut->m_flU[1] = pOverlayIn->flU[1];
@@ -1917,7 +1643,7 @@ bool COverlayMgr::LoadOverlays( )
 		pOverlayOut->m_nRenderOrder = pWaterOverlayIn->GetRenderOrder();
 		pOverlayOut->m_nFlags = 0;
 		if ( pOverlayOut->m_nRenderOrder >= OVERLAY_NUM_RENDER_ORDERS )
-			Error( "COverlayMgr::LoadOverlays: invalid render order (%d) for an overlay.", pOverlayOut->m_nRenderOrder );
+			Error( "IOverlayMgr::LoadOverlays: invalid render order (%d) for an overlay.", pOverlayOut->m_nRenderOrder );
 
 		pOverlayOut->m_flU[0] = pWaterOverlayIn->flU[0];
 		pOverlayOut->m_flU[1] = pWaterOverlayIn->flU[1];
@@ -1967,14 +1693,14 @@ bool COverlayMgr::LoadOverlays( )
 //-----------------------------------------------------------------------------
 // Purpose:
 //-----------------------------------------------------------------------------
-void COverlayMgr::Disp_CreateFragments( moverlay_t *pOverlay, SurfaceHandle_t surfID )
+void IOverlayMgr::Disp_CreateFragments( moverlay_t *pOverlay, SurfaceHandle_t surfID )
 {
 	OverlayFragmentVector_t aDispFragments;
 
 	if ( Disp_PreClipFragment( pOverlay, aDispFragments, surfID ) )
 	{
 		IDispInfo *pIDisp = MSurf_DispInfo( surfID );
-		CDispInfo *pDisp = static_cast<CDispInfo*>( pIDisp );
+		IDispInfo *pDisp = pIDisp;
 		if ( pDisp )
 		{
 			Disp_ClipFragment( pDisp, aDispFragments );
@@ -1991,7 +1717,7 @@ void COverlayMgr::Disp_CreateFragments( moverlay_t *pOverlay, SurfaceHandle_t su
 //-----------------------------------------------------------------------------
 // Purpose:
 //-----------------------------------------------------------------------------
-bool COverlayMgr::Disp_PreClipFragment( moverlay_t *pOverlay, OverlayFragmentVector_t &aDispFragments, 
+bool IOverlayMgr::Disp_PreClipFragment( moverlay_t *pOverlay, OverlayFragmentVector_t &aDispFragments, 
 								        SurfaceHandle_t surfID )
 {
 
@@ -2026,7 +1752,7 @@ bool COverlayMgr::Disp_PreClipFragment( moverlay_t *pOverlay, OverlayFragmentVec
 	aDispFragments.push_back( pFragment );
 
 	IDispInfo *pIDispInfo = MSurf_DispInfo( surfID );
-	CDispInfo *pDispInfo = static_cast<CDispInfo*>( pIDispInfo );
+	IDispInfo *pDispInfo = pIDispInfo;
 	int iPointStart = pDispInfo->m_iPointStart;
 
 	Vector2D vecTmpUV;
@@ -2058,7 +1784,7 @@ bool COverlayMgr::Disp_PreClipFragment( moverlay_t *pOverlay, OverlayFragmentVec
 //-----------------------------------------------------------------------------
 // Purpose:
 //-----------------------------------------------------------------------------
-void COverlayMgr::Disp_PostClipFragment( CDispInfo *pDisp, CMeshReader *pReader, moverlay_t *pOverlay, 
+void IOverlayMgr::Disp_PostClipFragment( IDispInfo *pDisp, CMeshReader *pReader, moverlay_t *pOverlay, 
 										 OverlayFragmentVector_t &aDispFragments, SurfaceHandle_t surfID )
 {
 #ifndef DEDICATED
@@ -2158,7 +1884,7 @@ void COverlayMgr::Disp_PostClipFragment( CDispInfo *pDisp, CMeshReader *pReader,
 //-----------------------------------------------------------------------------
 // Purpose:
 //-----------------------------------------------------------------------------
-void COverlayMgr::Disp_ClipFragment( CDispInfo *pDisp, OverlayFragmentVector_t &aDispFragments )
+void IOverlayMgr::Disp_ClipFragment( IDispInfo *pDisp, OverlayFragmentVector_t &aDispFragments )
 {
 	cplane_t	clipPlane;
 
@@ -2185,7 +1911,7 @@ void COverlayMgr::Disp_ClipFragment( CDispInfo *pDisp, OverlayFragmentVector_t &
 
 //-----------------------------------------------------------------------------
 //-----------------------------------------------------------------------------
-void COverlayMgr::Disp_DoClip( CDispInfo *pDisp, OverlayFragmentVector_t &aDispFragments, cplane_t &clipPlane, 
+void IOverlayMgr::Disp_DoClip( IDispInfo *pDisp, OverlayFragmentVector_t &aDispFragments, cplane_t &clipPlane, 
 							   float clipDistStart, int nInterval, 
 							   int nLoopStart, int nLoopEnd, int nLoopInc )
 {
@@ -2234,7 +1960,7 @@ void COverlayMgr::Disp_DoClip( CDispInfo *pDisp, OverlayFragmentVector_t &aDispF
 //-----------------------------------------------------------------------------
 // Purpose:
 //-----------------------------------------------------------------------------
-void COverlayMgr::InitTexCoords( moverlay_t *pOverlay, moverlayfragment_t &overlayFrag )
+void IOverlayMgr::InitTexCoords( moverlay_t *pOverlay, moverlayfragment_t &overlayFrag )
 {
 	// Overlay texture coordinates.
 	overlayFrag.m_aPrimVerts[0].texCoord[0].Init( pOverlay->m_flU[0], pOverlay->m_flV[0] );
@@ -2251,7 +1977,7 @@ void COverlayMgr::InitTexCoords( moverlay_t *pOverlay, moverlayfragment_t &overl
 
 //-----------------------------------------------------------------------------
 //-----------------------------------------------------------------------------
-void COverlayMgr::DoClipFragment( moverlayfragment_t *pFragment, cplane_t *pClipPlane,
+void IOverlayMgr::DoClipFragment( moverlayfragment_t *pFragment, cplane_t *pClipPlane,
 								  moverlayfragment_t **ppFront, moverlayfragment_t **ppBack )
 {
 	const float OVERLAY_EPSILON	= 0.0001f;
@@ -2371,7 +2097,7 @@ void COverlayMgr::DoClipFragment( moverlayfragment_t *pFragment, cplane_t *pClip
 //-----------------------------------------------------------------------------
 // Copies a fragment into the main fragment list
 //-----------------------------------------------------------------------------
-OverlayFragmentHandle_t COverlayMgr::AddFragmentToFragmentList( int nSize )
+OverlayFragmentHandle_t IOverlayMgr::AddFragmentToFragmentList( int nSize )
 {
 
 	// Add to list of fragments.
@@ -2397,7 +2123,7 @@ OverlayFragmentHandle_t COverlayMgr::AddFragmentToFragmentList( int nSize )
 //-----------------------------------------------------------------------------
 // Copies a fragment into the main fragment list
 //-----------------------------------------------------------------------------
-OverlayFragmentHandle_t COverlayMgr::AddFragmentToFragmentList( moverlayfragment_t *pSrc )
+OverlayFragmentHandle_t IOverlayMgr::AddFragmentToFragmentList( moverlayfragment_t *pSrc )
 {
 
 	// Add to list of fragments.
@@ -2417,7 +2143,7 @@ OverlayFragmentHandle_t COverlayMgr::AddFragmentToFragmentList( moverlayfragment
 //-----------------------------------------------------------------------------
 // Temp fragments for clipping algorithms
 //-----------------------------------------------------------------------------
-moverlayfragment_t *COverlayMgr::CreateTempFragment( int nSize )
+moverlayfragment_t *IOverlayMgr::CreateTempFragment( int nSize )
 {
 	moverlayfragment_t *pDst =  new moverlayfragment_t;
 	if ( pDst )
@@ -2437,7 +2163,7 @@ moverlayfragment_t *COverlayMgr::CreateTempFragment( int nSize )
 //-----------------------------------------------------------------------------
 // Temp fragments for clipping algorithms
 //-----------------------------------------------------------------------------
-moverlayfragment_t *COverlayMgr::CopyTempFragment( moverlayfragment_t *pSrc )
+moverlayfragment_t *IOverlayMgr::CopyTempFragment( moverlayfragment_t *pSrc )
 {
 	moverlayfragment_t *pDst =  new moverlayfragment_t;
 	if ( pDst )
@@ -2453,7 +2179,7 @@ moverlayfragment_t *COverlayMgr::CopyTempFragment( moverlayfragment_t *pSrc )
 //-----------------------------------------------------------------------------
 // Temp fragments for clipping algorithms
 //-----------------------------------------------------------------------------
-void COverlayMgr::DestroyTempFragment( moverlayfragment_t *pFragment )
+void IOverlayMgr::DestroyTempFragment( moverlayfragment_t *pFragment )
 {
 	if ( pFragment )
 	{
@@ -2464,7 +2190,7 @@ void COverlayMgr::DestroyTempFragment( moverlayfragment_t *pFragment )
 
 //-----------------------------------------------------------------------------
 //-----------------------------------------------------------------------------
-void COverlayMgr::BuildClipPlanes( SurfaceHandle_t surfID, moverlayfragment_t &surfaceFrag, 
+void IOverlayMgr::BuildClipPlanes( SurfaceHandle_t surfID, moverlayfragment_t &surfaceFrag, 
 								   const Vector &vecBasisNormal, 
 								   std::vector< cplane_t > &m_ClipPlanes )
 {
@@ -2546,7 +2272,7 @@ void Overlay_BuildBasis( const Vector &vecBasisNormal, Vector &vecBasisU, Vector
 // Purpose:
 //-----------------------------------------------------------------------------
 void Overlay_TriTLToBR( 
-	CDispInfo *pDisp, 
+	IDispInfo *pDisp, 
 	CMeshReader *pReader,
 	Vector &vecWorld,
 	Vector &vecWorldNormal,
@@ -2781,7 +2507,7 @@ void Overlay_TriTLToBR(
 // Purpose:
 //-----------------------------------------------------------------------------
 void Overlay_TriBLToTR( 
-	CDispInfo *pDisp, 
+	IDispInfo *pDisp, 
 	CMeshReader *pReader,
 	Vector &vecWorld, 
 	Vector &vecWorldNormal, 
@@ -3014,7 +2740,7 @@ void Overlay_TriBLToTR(
 //-----------------------------------------------------------------------------
 // Purpose:
 //-----------------------------------------------------------------------------
-void Overlay_DispUVToWorld( CDispInfo *pDisp, CMeshReader *pReader, const Vector2D &vecUV, Vector &vecWorld, Vector &vecWorldNormal, moverlayfragment_t &surfaceFrag )
+void Overlay_DispUVToWorld( IDispInfo *pDisp, CMeshReader *pReader, const Vector2D &vecUV, Vector &vecWorld, Vector &vecWorldNormal, moverlayfragment_t &surfaceFrag )
 {
 	// Get the displacement power.
 	const CPowerInfo *pPowerInfo = pDisp->GetPowerInfo();

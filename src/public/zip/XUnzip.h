@@ -90,16 +90,13 @@
 
 import ks.core.platform;
 import ks.platform;
-import ks.simd;
 import std;
 
 typedef unsigned int DWORD;
 
 typedef char TCHAR;
 
-#if defined(POSIX)
 // PATH_MAX directly: platform.h owns MAX_PATH, and defining it here would rewrite its declaration.
-#endif
 
 #include "zip/xzip_common.h"
 

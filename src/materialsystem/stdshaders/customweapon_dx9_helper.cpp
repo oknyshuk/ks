@@ -3,6 +3,7 @@
 
 #include "BaseVSShader.h"
 #include "customweapon_dx9_helper.h"
+#include "shader_context_kinds.h"
 
 // Auto generated inc files
 #include "customweapon_vs20.inc"
@@ -94,11 +95,8 @@ void InitCustomWeapon( CBaseVSShader *pShader, IMaterialVar** params, CustomWeap
 	}
 }
 
-class CCustomWeapon_DX9_Context : public CBasePerMaterialContextData
-{
-public:
-	CCommandBufferBuilder< CFixedCommandStorageBuffer< 800 > > m_SemiStaticCmdsOut;
-};
+CCustomWeapon_DX9_Context::CCustomWeapon_DX9_Context() : CBasePerMaterialContextData( ShaderContextKinds::kind_of< CCustomWeapon_DX9_Context > )
+{}
 
 void DrawCustomWeapon(  CBaseVSShader *pShader, IMaterialVar** params, IShaderDynamicAPI *pShaderAPI,
 	IShaderShadow* pShaderShadow, CustomWeaponVars_t &info, VertexCompressionType_t vertexCompression,
@@ -534,3 +532,5 @@ void DrawCustomWeapon(  CBaseVSShader *pShader, IMaterialVar** params, IShaderDy
 	}
 	pShader->Draw();
 }
+
+

@@ -7,7 +7,6 @@ import std;
 import ks.core.platform;
 import ks.core.vprof;
 import ks.platform;
-import ks.simd;
 
 export extern "C++" {
 

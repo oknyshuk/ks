@@ -7,7 +7,6 @@ import ks.core.types;
 import ks.math.compressed_vector;
 import ks.math.vector;
 import ks.platform;
-import ks.simd;
 import ks.tier1.utlsoacontainer;
 import ks.vstdlib.jobthread;
 import std;

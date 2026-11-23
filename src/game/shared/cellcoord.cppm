@@ -2,15 +2,14 @@
 // Copyright (c) 1996-2009 Valve Corporation
 
 module;
-#include <stdlib.h>
 #include "worldsize.h"
 export module ks.game.cellcoord;
+import std.compat;
 
 import ks.core.basetypes;
 import ks.core.types;
 import ks.math.mathlib;
 import ks.platform;
-import ks.simd;
 
 export
 {

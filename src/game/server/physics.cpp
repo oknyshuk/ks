@@ -2,11 +2,9 @@
 // Copyright (c) 1996-2005 Valve Corporation
 
 module;
-#include <math.h>
-#include <stdlib.h>
-#include <time.h>
 #include "coordsize.h"
 #include "eiface.h"
+#include "engine_entry.h"
 #include "networkvar.h"
 #include "shake.h"
 #include "vcollide_parse.h"
@@ -25,9 +23,6 @@ module;
 #include "responserules/response_types.h"
 #include "server_class.h"
 #include "baseentity.h"
-#include "entity_dispatch.h"
-#include "entity_dispatch_list.h"
-#include "entity_kinds_dump.h"
 #include "reflect_datamap.h"
 #include "reflect_sendtable.h"
 #include "util.h"
@@ -44,6 +39,7 @@ module;
 module ks.server;
 
 import std;
+import std.compat;
 import ks.core.basetypes;
 import ks.core.dbg;
 import ks.core.platform;
@@ -56,7 +52,6 @@ import ks.math.ssemath;
 import ks.math.transform;
 import ks.math.vector;
 import ks.platform;
-import ks.simd;
 import ks.tier1.convar;
 import ks.tier1.fmtstr;
 import ks.tier1.functors;
@@ -69,24 +64,49 @@ import ks.tier1.strtools;
 import ks.tier1.vector_ops;
 import ks.vstdlib.callqueue;
 import ks.vstdlib.jobthread;
+import :shared_defs;
+import :entity;
+import :entity_list;
+import :flex;
+import :combat_character;
+import :sound;
+import :tempent;
+import :logic;
 import :player;
-import :vscript;
-import :fish;
+import :gamerules;
+import :vscript_glue;
+import :game_system;
+import :weapon_info;
+import :physics;
+import :animating;
+import :breakable;
+import :props;
+import :triggers;
+import :env;
+import :effects;
+import :entity_handle;
+import :entity_io;
+import :brush;
+import :nav;
 import :sharedvar;
-import :baseentity;
-import :nav_4;
+import :reflect_fields;
+import :phys_objects;
 import ks.game.shareddefs;
 import :cstrike15.bot.bot;
-import :entityutil;
+import :functors;
 import ks.game.gamemovement;
 import ks.game.mapentities_shared;
-import :entity_2;
-import :entity_dispatch;
-import :entity_kind;
 import ks.math.vmatrix;
 import ks.math.pfns;
 import ks.game.vphysicsupdateai;
-import :cstrike15.cs_player;
+import :cstrike15.weapons;
+import :cstrike15.gamerules;
+import :cstrike15.nav;
+import :cstrike15.player;
+import :cstrike15.stats;
+import :physics_ents;
+import :entity_kinds;
+import :gamesystem_kinds;
 
 class CBaseEntity;
 class CBasePlayer;
@@ -107,7 +127,7 @@ ConVar phys_show_active( side_registry(), "phys_show_active", "0", FCVAR_CHEAT )
 
 ConVar phys_debug_check_contacts(side_registry(), "phys_debug_check_contacts", "0", FCVAR_CHEAT|FCVAR_REPLICATED);
 // defined in phys_constraint
-extern IPhysicsConstraintEvent *g_pConstraintEvents;
+extern void ( *g_pConstraintEvents )( IPhysicsConstraint * );
 
 CEntityList *g_pShadowEntities = nullptr;
 
@@ -132,39 +152,36 @@ ConVar phys_timescale( side_registry(), "phys_timescale", "1", 0, "Scale time fo
 
 	CCollisionEvent g_Collisions;
 
-IPhysicsCollisionSolver * const g_pCollisionSolver = &g_Collisions;
-IPhysicsCollisionEvent * const g_pCollisionEventHandler = &g_Collisions;
-IPhysicsObjectEvent * const g_pObjectEventHandler = &g_Collisions;
+static IPhysicsCollisionSolver g_CollisionSolverHandle( PhysicsEventSide::Server );
+static IPhysicsCollisionEvent g_CollisionEventHandle( PhysicsEventSide::Server );
+static IPhysicsObjectEvent g_ObjectEventHandle( PhysicsEventSide::Server );
+IPhysicsCollisionSolver * const g_pCollisionSolver = &g_CollisionSolverHandle;
+IPhysicsCollisionEvent * const g_pCollisionEventHandler = &g_CollisionEventHandle;
+IPhysicsObjectEvent * const g_pObjectEventHandler = &g_ObjectEventHandle;
+
+extern "C++" {
+namespace ks_phys_server {
+	void PreCollision( vcollisionevent_t *e ) { g_Collisions.PreCollision( e ); }
+	void PostCollision( vcollisionevent_t *e ) { g_Collisions.PostCollision( e ); }
+	void Friction( IPhysicsObject *o, float energy, int sp, int sph, IPhysicsCollisionData *d ) { g_Collisions.Friction( o, energy, sp, sph, d ); }
+	void StartTouch( IPhysicsObject *a, IPhysicsObject *b, IPhysicsCollisionData *d ) { g_Collisions.StartTouch( a, b, d ); }
+	void EndTouch( IPhysicsObject *a, IPhysicsObject *b, IPhysicsCollisionData *d ) { g_Collisions.EndTouch( a, b, d ); }
+	void FluidStartTouch( IPhysicsObject *o, IPhysicsFluidController *f ) { g_Collisions.FluidStartTouch( o, f ); }
+	void FluidEndTouch( IPhysicsObject *o, IPhysicsFluidController *f ) { g_Collisions.FluidEndTouch( o, f ); }
+	void PostSimulationFrame() { g_Collisions.PostSimulationFrame(); }
+	void ObjectEnterTrigger( IPhysicsObject *t, IPhysicsObject *o ) { g_Collisions.ObjectEnterTrigger( t, o ); }
+	void ObjectLeaveTrigger( IPhysicsObject *t, IPhysicsObject *o ) { g_Collisions.ObjectLeaveTrigger( t, o ); }
+	int ShouldCollide( IPhysicsObject *a, IPhysicsObject *b, void *ga, void *gb ) { return g_Collisions.ShouldCollide( a, b, ga, gb ); }
+	int ShouldSolvePenetration( IPhysicsObject *a, IPhysicsObject *b, void *ga, void *gb, float dt ) { return g_Collisions.ShouldSolvePenetration( a, b, ga, gb, dt ); }
+	bool ShouldFreezeObject( IPhysicsObject *o ) { return g_Collisions.ShouldFreezeObject( o ); }
+	int AdditionalCollisionChecksThisTick( int n ) { return g_Collisions.AdditionalCollisionChecksThisTick( n ); }
+	bool ShouldFreezeContacts( IPhysicsObject **l, int n ) { return g_Collisions.ShouldFreezeContacts( l, n ); }
+	void ObjectWake( IPhysicsObject *o ) { g_Collisions.ObjectWake( o ); }
+	void ObjectSleep( IPhysicsObject *o ) { g_Collisions.ObjectSleep( o ); }
+}
+}
 
 
-class CPhysicsHook : public CBaseGameSystemPerFrame
-{
-public:
-	virtual const char *Name() { return "CPhysicsHook"; }
-
-	virtual bool Init();
-	virtual void LevelInitPreEntity();
-	virtual void LevelInitPostEntity();
-	virtual void LevelShutdownPreEntity();
-	virtual void LevelShutdownPostEntity();
-	virtual void FrameUpdatePostEntityThink();
-	virtual void PreClientUpdate();
-
-
-	bool ShouldSimulate()
-	{
-		return (physenv && !m_bPaused) ? true : false;
-	}
-
-	physicssound::soundlist_t m_impactSounds;
-	std::vector< physicssound::breaksound_t > m_breakSounds;
-
-	std::vector< masscenteroverride_t >	m_massCenterOverrides;
-
-	float		m_impactSoundTime;
-	bool		m_bPaused;
-	bool		m_isFinalTick;
-};
 
 CPhysicsHook	g_PhysicsHook;
 
@@ -179,21 +196,11 @@ IGameSystem* PhysicsGameSystem()
 //-----------------------------------------------------------------------------
 // Purpose: The physics hook callback implementations
 //-----------------------------------------------------------------------------
-bool CPhysicsHook::Init( void )
+bool CPhysicsHook::Init_Impl( void )
 {
-	factorylist_t factories;
-	
-	// Get the list of interface factories to extract the physics DLL's factory
-	FactoryList_Retrieve( factories );
-
-	if ( !factories.physicsFactory )
-		return false;
-
-	if ((physics = (IPhysics *)factories.physicsFactory( VPHYSICS_INTERFACE_VERSION, nullptr )) == nullptr ||
-		(physcollision = (IPhysicsCollision *)factories.physicsFactory( VPHYSICS_COLLISION_INTERFACE_VERSION, nullptr )) == nullptr ||
-		(physprops = (IPhysicsSurfaceProps *)factories.physicsFactory( VPHYSICS_SURFACEPROPS_INTERFACE_VERSION, nullptr )) == nullptr
-		)
-		return false;
+	physics = &IPhysics::GetInstance();
+	physcollision = g_pPhysicsCollision;
+	physprops = &IPhysicsSurfaceProps::GetInstance();
 
 	PhysParseSurfaceData( physprops, filesystem );
 
@@ -206,7 +213,7 @@ bool CPhysicsHook::Init( void )
 
 ConVar sv_phys_props_block_movers( side_registry(), "sv_phys_props_block_movers", "0" );
 
-void CPhysicsHook::LevelInitPreEntity() 
+void CPhysicsHook::LevelInitPreEntity_Impl() 
 {
 	physenv = physics->CreateEnvironment();
 	physics_performanceparams_t params;
@@ -217,17 +224,15 @@ void CPhysicsHook::LevelInitPreEntity()
 	{
 	g_EntityCollisionHash = physics->CreateObjectPairHash();
 	}
-	factorylist_t factories;
-	FactoryList_Retrieve( factories );
-	physenv->SetDebugOverlay( factories.engineFactory );
+	physenv->SetDebugOverlay( &ks::eng::physics_debug_overlay() );
 	physenv->EnableDeleteQueue( true );
 
-	physenv->SetCollisionSolver( &g_Collisions );
-	physenv->SetCollisionEventHandler( &g_Collisions );
+	physenv->SetCollisionSolver( g_pCollisionSolver );
+	physenv->SetCollisionEventHandler( g_pCollisionEventHandler );
 	physenv->SetConstraintEventHandler( g_pConstraintEvents );
 	physenv->EnableConstraintNotify( true ); // callback when an object gets deleted that is attached to a constraint
 
-	physenv->SetObjectEventHandler( &g_Collisions );
+	physenv->SetObjectEventHandler( g_pObjectEventHandler );
 	
 	// always run 64 tick physics
 	// we haven't done enough testing here and with really small timestpes (1/128, 1/256) some things can become unstable
@@ -250,19 +255,19 @@ void CPhysicsHook::LevelInitPreEntity()
 	m_bPaused = true;
 }
 
-void CPhysicsHook::LevelInitPostEntity() 
+void CPhysicsHook::LevelInitPostEntity_Impl() 
 {
 	m_bPaused = false;
 }
 
-void CPhysicsHook::LevelShutdownPreEntity() 
+void CPhysicsHook::LevelShutdownPreEntity_Impl() 
 {
 	if ( !physenv )
 		return;
 	physenv->SetQuickDelete( true );
 }
 
-void CPhysicsHook::LevelShutdownPostEntity() 
+void CPhysicsHook::LevelShutdownPostEntity_Impl() 
 {
 	if ( !physenv )
 		return;
@@ -289,7 +294,7 @@ void CPhysicsHook::LevelShutdownPostEntity()
 
 
 // called after entities think
-void CPhysicsHook::FrameUpdatePostEntityThink( ) 
+void CPhysicsHook::FrameUpdatePostEntityThink_Impl( ) 
 {
 	CVProfScope _( "CPhysicsHook::FrameUpdatePostEntityThink", 0, VPROF_BUDGETGROUP_PHYSICS, false, BUDGETFLAG_OTHER );
 
@@ -310,7 +315,7 @@ void CPhysicsHook::FrameUpdatePostEntityThink( )
 	PhysFrame( interval );
 }
 
-void CPhysicsHook::PreClientUpdate()
+void CPhysicsHook::PreClientUpdate_Impl()
 {
 	m_impactSoundTime += gpGlobals->frametime;
 	if ( m_impactSoundTime > 0.05f )
@@ -1012,11 +1017,11 @@ void CCollisionEvent::FluidEndTouch( IPhysicsObject *pObject, IPhysicsFluidContr
 	pEntity->OnEntityEvent( ENTITY_EVENT_WATER_UNTOUCH, (void*)pFluid->GetContents() );
 }
 
-class CSkipKeys : public IVPhysicsKeyHandler
+class CSkipKeys
 {
 public:
-	virtual void ParseKeyValue( void *pData, const char *pKey, const char *pValue ) {}
-	virtual void SetDefaults( void *pData ) {}
+	void ParseKeyValue( void *pData, const char *pKey, const char *pValue ) {}
+	void SetDefaults( void *pData ) {}
 };
 
 void PhysSolidOverride( solid_t &solid, string_t overrideScript )
@@ -3352,7 +3357,7 @@ void CPhysicsCannister::CannisterActivate( CBaseEntity *pActivator, const Vector
 
 	QAngle angles;
 	VectorAngles( -thrustDirection, angles );
-	m_pJet = dynamic_cast<CSteamJet *>( CBaseEntity::Create( "env_steam", m_thrustOrigin, angles, this ) );
+	m_pJet = entity_cast<CSteamJet>( CBaseEntity::Create( "env_steam", m_thrustOrigin, angles, this ) );
 	m_pJet->SetParent( this );
 
 	float extra = m_thruster.m_thrust * (1/5000.f);
@@ -3547,7 +3552,7 @@ void CPhysicsCannister::SetPhysicsAttacker( CBasePlayer *pEntity, float flTime )
 //-----------------------------------------------------------------------------
 // Purpose: Keep track of physgun influence
 //-----------------------------------------------------------------------------
-void CPhysicsCannister::OnPhysGunPickup( CBasePlayer *pPhysGunUser, PhysGunPickup_t reason )
+void CPhysicsCannister::OnPhysGunPickup_Impl( CBasePlayer *pPhysGunUser, PhysGunPickup_t reason )
 {
 	SetPhysicsAttacker( pPhysGunUser, gpGlobals->curtime );
 }
@@ -3555,7 +3560,7 @@ void CPhysicsCannister::OnPhysGunPickup( CBasePlayer *pPhysGunUser, PhysGunPicku
 //-----------------------------------------------------------------------------
 // Purpose: 
 //-----------------------------------------------------------------------------
-void CPhysicsCannister::OnPhysGunDrop( CBasePlayer *pPhysGunUser, PhysGunDrop_t Reason )
+void CPhysicsCannister::OnPhysGunDrop_Impl( CBasePlayer *pPhysGunUser, PhysGunDrop_t Reason )
 {
 	SetPhysicsAttacker( pPhysGunUser, gpGlobals->curtime );
 	if ( Reason == LAUNCHED_BY_CANNON )
@@ -3618,7 +3623,7 @@ void CPhysicsCannister::Use_Impl( CBaseEntity *pActivator, CBaseEntity *pCaller,
 	}
 }
 
-bool CPhysicsCannister::ShouldPuntUseLaunchForces( PhysGunForce_t reason)
+bool CPhysicsCannister::ShouldPuntUseLaunchForces_Impl( PhysGunForce_t reason)
 {
 	if ( reason == PHYSGUN_FORCE_LAUNCHED ) 
 		return (m_thrustTime!=0);
@@ -3630,35 +3635,6 @@ class CBaseEntity;
 
 using namespace ::ks::reflect;
 
-class CPhysicsEntitySolver : public CLogicalEntity//, public IMotionEvent
-{
-	DECLARE_CLASS( CPhysicsEntitySolver, CLogicalEntity );
-public:
-	void Init( CBaseEntity *pMovingEntity, CBaseEntity *pPhysicsBlocker, float separationTime );
-	static CPhysicsEntitySolver *Create( CBaseEntity *pMovingEntity, CBaseEntity *pPhysicsBlocker, float separationTime );
-
-	// CBaseEntity
-	void Spawn_Impl();
-	void UpdateOnRemove_Impl();
-	void Think_Impl();
-
-	// IMotionEvent
-	//virtual simresult_e	Simulate( IPhysicsMotionController *pController, IPhysicsObject *pObject, float deltaTime, Vector &linear, AngularImpulse &angular );
-
-private:
-	// locals
-	void ResetCancelTime();
-	void BecomePenetrationSolver();
-	//bool IsIntersecting();
-	//bool IsTouching();
-
-	EHANDLE						m_hMovingEntity;
-	EHANDLE						m_hPhysicsBlocker;
-	//IPhysicsMotionController	*m_pController;
-	float						m_separationDuration;
-	float						m_cancelTime;
-	int							m_savedCollisionGroup;
-};
 
 LINK_ENTITY_TO_CLASS( physics_entity_solver, CPhysicsEntitySolver );
 
@@ -4714,7 +4690,7 @@ static void Physics_TraceEntity( CBaseEntity* pBaseEntity, const Vector &vecAbsS
 		UTIL_TraceEntity( pBaseEntity, vecAbsStart, vecAbsEnd, mask, ptr );
 
 		// perform an additional trace if this is a grenade projectile hitting a player
-		CBaseCSGrenadeProjectile* pGrenadeProjectile = dynamic_cast<CBaseCSGrenadeProjectile*>( pBaseEntity );
+		CBaseCSGrenadeProjectile* pGrenadeProjectile = entity_cast<CBaseCSGrenadeProjectile>( pBaseEntity );
 
 		if ( pGrenadeProjectile && ptr->startsolid && ptr->contents & CONTENTS_GRENADECLIP )
 		{
@@ -4839,42 +4815,6 @@ void CPhysicsPushedEntities::ComputeRotationalPushDirection( CBaseEntity *pBlock
 	VectorSubtract( end, start, *pMove );
 }
 
-class CTraceFilterPushFinal : public CTraceFilterSimple
-{
-	DECLARE_CLASS( CTraceFilterPushFinal, CTraceFilterSimple );
-
-	CBaseEntity *m_pOrigEntity;
-	bool m_bIgnoreTeammates;
-
-public:
-	CTraceFilterPushFinal( CBaseEntity *pEntity, int nCollisionGroup, bool bIgnoreTeammates ) 
-		: CTraceFilterSimple( pEntity, nCollisionGroup )
-		, m_pOrigEntity( pEntity )
-		, m_bIgnoreTeammates( bIgnoreTeammates )
-	{
-		contract_assert( m_pOrigEntity != nullptr );
-	}
-
-	bool ShouldHitEntity( IHandleEntity *pHandleEntity, int contentsMask )
-	{
-		CBaseEntity *pTestEntity = static_cast<CBaseEntity*>(pHandleEntity);
-
-		if ( m_bIgnoreTeammates )
-		{
-			contract_assert( pTestEntity && m_pOrigEntity );
-			if ( pTestEntity->IsPlayer() && pTestEntity->GetTeamNumber() == m_pOrigEntity->GetTeamNumber() ) 
-				return false;
-		}
-
-		// UNDONE: This should really filter to just the pushing entities
-		if ( pTestEntity->GetMoveType() == MOVETYPE_VPHYSICS && 
-			pTestEntity->VPhysicsGetObject() && pTestEntity->VPhysicsGetObject()->IsMoveable() )
-			return false;
-
-		return BaseClass::ShouldHitEntity( pHandleEntity, contentsMask );
-	}
-
-};
 
 bool CPhysicsPushedEntities::IsPushedPositionValid( CBaseEntity *pBlocker, bool bIgnoreTeammates )
 {
@@ -5121,48 +5061,6 @@ bool CPhysicsPushedEntities::SpeculativelyCheckPush( PhysicsPushedInfo_t &info, 
 	return false;
 }
 
-//-----------------------------------------------------------------------------
-// Speculatively checks to see if all entities in this list can be pushed
-//-----------------------------------------------------------------------------
-bool CPhysicsPushedEntities::SpeculativelyCheckRotPush( const RotatingPushMove_t &rotPushMove, CBaseEntity *pRoot )
-{
-	// This function is overridden by CCSPhysicsPushEntities::SpeculativelyCheckRotPush, make sure to keep 
-	// them in sync.
-	Vector vecAbsPush;
-	m_nBlocker = -1;
-	for (int i = std::ssize( m_rgMoved ); --i >= 0; )
-	{
-		ComputeRotationalPushDirection( m_rgMoved[i].m_pEntity, rotPushMove, &vecAbsPush, pRoot );
-		if (!SpeculativelyCheckPush( m_rgMoved[i], vecAbsPush, true, pRoot ))
-		{
-			m_nBlocker = i;
-			return false;
-		}
-	}
-
-	return true;
-}
-
-//-----------------------------------------------------------------------------
-// Speculatively checks to see if all entities in this list can be pushed
-//-----------------------------------------------------------------------------
-bool CPhysicsPushedEntities::SpeculativelyCheckLinearPush( const Vector &vecAbsPush )
-{
-	// This function is overridden by CCSPhysicsPushEntities::SpeculativelyCheckLinearPush, make sure 
-	// to keep them in sync.
-	m_nBlocker = -1;
-	for (int i = std::ssize( m_rgMoved ); --i >= 0; )
-	{
-		if (!SpeculativelyCheckPush( m_rgMoved[i], vecAbsPush, false, nullptr ))
-		{
-			m_nBlocker = i;
-			return false;
-		}
-	}
-
-	return true;
-}
-
 void CPhysicsPushedEntities::UpdatePusherPhysicsEndOfTick()
 {
 	int nCount = std::ssize( m_rgUpdatedPushers );
@@ -5199,39 +5097,6 @@ void CPhysicsPushedEntities::FinishPushers()
 	// touch triggers + update physics objects + do other fixup.
 	// schedule this to happen all at once at the end of the tick
 	m_rgUpdatedPushers.append_range( m_rgPusher );
-}
-
-//-----------------------------------------------------------------------------
-// Causes all entities in the list to touch triggers from their prev position
-//-----------------------------------------------------------------------------
-void CPhysicsPushedEntities::FinishRotPushedEntity( CBaseEntity *pPushedEntity, const RotatingPushMove_t &rotPushMove )
-{
-	// Impart angular velocity of push onto pushed objects
-	if ( pPushedEntity->IsPlayer() )
-	{
-		QAngle angVel = pPushedEntity->GetLocalAngularVelocity();
-		angVel[1] = rotPushMove.amove[1];
-		pPushedEntity->SetLocalAngularVelocity(angVel);
-
-		// Look up associated client
-		CBasePlayer *player = ( CBasePlayer * )pPushedEntity;
-		if ( player->IsNetClient() )	// don't fixup angles on bots - they don't ever reset anglechange
-		{
-			player->pl.fixangle = FIXANGLE_RELATIVE;
-			// Because we can run multiple ticks per server frame, accumulate a total offset here instead of straight
-			//  setting it.  The engine will reset anglechange to 0 when the message is actually sent to the client
-			player->pl.anglechange += rotPushMove.amove;
-		}
-	}
-	else
-	{
-		QAngle angles = pPushedEntity->GetAbsAngles();
-		
-		// only rotate YAW with pushing.  Freely rotateable entities should either use VPHYSICS
-		// or be set up as children
-		angles.y += rotPushMove.amove.y;
-		pPushedEntity->SetAbsAngles( angles );
-	}
 }
 
 //-----------------------------------------------------------------------------
@@ -5330,10 +5195,10 @@ void CPhysicsPushedEntities::RestoreEntities( )
 //-----------------------------------------------------------------------------
 // Purpose: This is a trace filter that only hits an exclusive list of entities
 //-----------------------------------------------------------------------------
-class CTraceFilterAgainstEntityList : public ITraceFilter
+class CTraceFilterAgainstEntityList
 {
 public:
-	virtual bool ShouldHitEntity( IHandleEntity *pEntity, int contentsMask )
+	bool ShouldHitEntity( IHandleEntity *pEntity, int contentsMask )
 	{
 		for ( int i = std::ssize( m_entityList )-1; i >= 0; --i )
 		{
@@ -5344,7 +5209,7 @@ public:
 		return false;
 	}
 
-	virtual TraceType_t	GetTraceType() const
+	TraceType_t	GetTraceType() const
 	{
 		return TRACE_ENTITIES_ONLY;
 	}
@@ -5360,7 +5225,7 @@ public:
 //-----------------------------------------------------------------------------
 // Generates a list of potential blocking entities
 //-----------------------------------------------------------------------------
-class CPushBlockerEnum : public IPartitionEnumerator
+class CPushBlockerEnum
 {
 public:
 	CPushBlockerEnum( CPhysicsPushedEntities *pPushedEntities ) : m_pPushedEntities(pPushedEntities)
@@ -5383,7 +5248,7 @@ public:
 
 	}
 
-	virtual IterationRetval_t EnumElement( IHandleEntity *pHandleEntity )
+	IterationRetval_t EnumElement( IHandleEntity *pHandleEntity )
 	{
 		CBaseEntity *pCheck = GetPushableEntity( pHandleEntity );
 		if ( !pCheck )
@@ -5795,7 +5660,7 @@ void CBaseEntity::PhysicsDispatchThink( BASEPTR thinkFunc )
 			}
 			// If its an NPC print out the shedule/task that took so long
 			{
-				Msg( "%s(%s) thinking for %.02f ms!!!\n", GetClassname(), typeid(this).name(), time );
+				Msg( "%s(%s) thinking for %.02f ms!!!\n", GetClassname(), EntityKindIds::name_of( GetKind() ).data(), time );
 			}
 		}
 	}
@@ -6064,7 +5929,7 @@ void CBaseEntity::PhysicsPushEntity( const Vector& push, trace_t *pTrace )
 	if ( pTrace->startsolid )
 	{
 
-		CBaseCSGrenadeProjectile* pGrenadeProjectile = dynamic_cast<CBaseCSGrenadeProjectile*>( this );
+		CBaseCSGrenadeProjectile* pGrenadeProjectile = entity_cast<CBaseCSGrenadeProjectile>( this );
 		if ( pGrenadeProjectile )
 		{
 			pGrenadeProjectile->SetCollisionGroup( COLLISION_GROUP_INTERACTIVE_DEBRIS );
@@ -6876,3 +6741,30 @@ void Physics_RunThinkFunctions( bool simulating )
 }
 
 #undef THINK_TRACE_COUNTER_COMPILE_FUNCTIONS_SERVER
+
+
+CPhysicsEntitySolver::~CPhysicsEntitySolver() = default;
+
+CPhysicsHook::~CPhysicsHook() = default;
+
+CPhysicsHook::CPhysicsHook()
+{
+	m_kind = GameSystemKindIds::kind_of< CPhysicsHook >;
+}
+
+
+CTraceFilterPushFinal::~CTraceFilterPushFinal() = default;
+
+CTraceFilterPushFinal::CTraceFilterPushFinal( CBaseEntity *pEntity, int nCollisionGroup, bool bIgnoreTeammates) : CTraceFilterSimple( pEntity, nCollisionGroup )
+		, m_pOrigEntity( pEntity )
+		, m_bIgnoreTeammates( bIgnoreTeammates )
+{
+		contract_assert( m_pOrigEntity != nullptr );
+	
+}
+
+CTraceFilterPushMove::CTraceFilterPushMove( CBaseEntity *pEntity, int nCollisionGroup) : CTraceFilterSimple( pEntity, nCollisionGroup )
+{
+		m_pRootParent = pEntity->GetRootMoveParent();
+	
+}

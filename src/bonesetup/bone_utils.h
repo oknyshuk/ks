@@ -10,7 +10,6 @@ import ks.math.compressed_vector;
 import ks.math.mathlib;
 import ks.math.vector;
 import ks.platform;
-import ks.simd;
 #include "bone_setup.h"
 
 
@@ -72,7 +71,7 @@ void BuildBoneChainPartial(
 class CBoneSetup
 {
 public:
-	CBoneSetup( const CStudioHdr *pStudioHdr, int boneMask, const float poseParameter[], IPoseDebugger *pPoseDebugger = nullptr );
+	CBoneSetup( const CStudioHdr *pStudioHdr, int boneMask, const float poseParameter[], IPoseDebugger pPoseDebugger = {} );
 	void InitPose( BoneVector pos[], BoneQuaternionAligned q[] );
 	void AccumulatePose( BoneVector pos[], BoneQuaternion q[], int sequence, float cycle, float flWeight, float flTime, CIKContext *pIKContext );
 	void CalcAutoplaySequences(	BoneVector pos[], BoneQuaternion q[], float flRealTime, CIKContext *pIKContext );
@@ -83,7 +82,7 @@ public:
 	const CStudioHdr *m_pStudioHdr;
 	int m_boneMask;
 	const float *m_flPoseParameter;
-	IPoseDebugger *m_pPoseDebugger;
+	IPoseDebugger m_pPoseDebugger;
 };
 
 

@@ -12,7 +12,6 @@ import ks.core.types;
 import ks.core.vprof;
 import ks.core.wchartypes;
 import ks.platform;
-import ks.simd;
 import ks.tier1.byte_reader;
 import ks.tier1.byte_writer;
 import ks.tier1.characterset;
@@ -52,6 +51,8 @@ import ks.tier1.uniqueid;
 #include "../../host.h"
 #include "xwvfile.h"
 import std;
+import std.compat;
+#include "engine/audio/mp3/ffi.rs.h"
 
 // This determines how much data to pre-cache (will invalidate per-map caches if changed).
 constexpr auto SOUND_DIRECTORY_LENGTH = 6; // i.e., V_strlen( "sound/" )
@@ -105,7 +106,7 @@ int ADPCMSampleCount( ADPCMWAVEFORMAT *pFormat, int length )
 //-----------------------------------------------------------------------------
 // Purpose: Init to empty wave
 //-----------------------------------------------------------------------------
-CAudioSourceWave::CAudioSourceWave( AudioSourceKind kind, CSfxTable *pSfx ) : CAudioSource( kind )
+CAudioSourceWave::CAudioSourceWave( std::uint16_t kind, CSfxTable *pSfx ) : CAudioSource( kind )
 {
 	m_format = 0;
 	m_pHeader = nullptr;
@@ -145,7 +146,7 @@ CAudioSourceWave::CAudioSourceWave( AudioSourceKind kind, CSfxTable *pSfx ) : CA
 	m_bIsRebuildingCache = false;
 }
 
-CAudioSourceWave::CAudioSourceWave( AudioSourceKind kind, CSfxTable *pSfx, CAudioSourceCachedInfo *info ) : CAudioSource( kind )
+CAudioSourceWave::CAudioSourceWave( std::uint16_t kind, CSfxTable *pSfx, CAudioSourceCachedInfo *info ) : CAudioSource( kind )
 {
 	m_pSfx = pSfx;
 #ifdef _DEBUG
@@ -208,12 +209,12 @@ CAudioSourceWave::~CAudioSourceWave( void )
 	delete m_pTempSentence;
 }
 
-int CAudioSourceWave::GetType( void )
+int CAudioSourceWave::GetType_Impl( void )
 {
 	return AUDIO_SOURCE_WAV;
 }
 
-void CAudioSourceWave::GetCacheData( CAudioSourceCachedInfo *info )
+void CAudioSourceWave::GetCacheData_Impl( CAudioSourceCachedInfo *info )
 {
 	contract_assert( info->Type() == CAudioSource::AUDIO_SOURCE_WAV );
 
@@ -223,18 +224,8 @@ void CAudioSourceWave::GetCacheData( CAudioSourceCachedInfo *info )
 		m_dataStart = 0;
 		m_dataSize = nFileSize;
 
-		// START OF HACK - HACK - HACK! Necessary for Portal 2 so it fits in one single DVD
-		// If that's not a WAV file, assume that's an MP3
-		// Unfortunately shortcomings of the sound cache force us to do this here
-		info->SetBits( 8 );
-		info->SetChannels( 1 );			// Make this more accurate at some point 
-		info->SetSampleRate( 44100 );	// Make this more accurate at some point
-		info->SetLoopStart( -1 );		// No loop
-		info->SetSampleCount( m_dataSize );
-		info->SetDataSize( m_dataSize );
-		info->SetDataStart( 0 );
-		info->SetType( CAudioSource::AUDIO_SOURCE_MP3 );
-		// END OF HACK - HACK - HACK!
+		// Not a wave (MP3s never get here; see Audio_LoadMP3): there is nothing to cache or play.
+		info->SetType( CAudioSource::AUDIO_SOURCE_UNK );
 		return;
 	}
 
@@ -273,7 +264,7 @@ void CAudioSourceWave::GetCacheData( CAudioSourceCachedInfo *info )
 // Purpose: 
 // Output : char const
 //-----------------------------------------------------------------------------
-char const *CAudioSourceWave::GetFileName( char *pOutBuf, std::size_t bufLen )
+char const *CAudioSourceWave::GetFileName_Impl( char *pOutBuf, std::size_t bufLen )
 {
 	return m_pSfx ? m_pSfx->GetFileName( pOutBuf, bufLen ) : "NULL m_pSfx";
 }
@@ -282,7 +273,7 @@ char const *CAudioSourceWave::GetFileName( char *pOutBuf, std::size_t bufLen )
 // Purpose: 
 // Output : Returns true on success, false on failure.
 //-----------------------------------------------------------------------------
-bool CAudioSourceWave::IsAsyncLoad()
+bool CAudioSourceWave::IsAsyncLoad_Impl()
 {
 	CVProfScope _( "CAudioSourceWave::IsAsyncLoad", 1, VPROF_BUDGETGROUP_OTHER_UNACCOUNTED, false, 0 );
 
@@ -301,7 +292,7 @@ bool CAudioSourceWave::IsAsyncLoad()
 //-----------------------------------------------------------------------------
 // Purpose: 
 //-----------------------------------------------------------------------------
-void CAudioSourceWave::CheckAudioSourceCache()
+void CAudioSourceWave::CheckAudioSourceCache_Impl()
 {
 
 	contract_assert( m_pSfx );
@@ -351,7 +342,7 @@ void CAudioSourceWave::Init( const char *pHeaderBuffer, int headerSize )
 }
 
 
-int	CAudioSourceWave::SampleRate( void ) 
+int	CAudioSourceWave::SampleRate_Impl( void ) 
 { 
 	return m_rate; 
 }
@@ -361,7 +352,7 @@ int	CAudioSourceWave::SampleRate( void )
 // Purpose: Size of each sample
 // Output : 
 //-----------------------------------------------------------------------------
-int	CAudioSourceWave::SampleSize( void ) 
+int	CAudioSourceWave::SampleSize_Impl( void ) 
 { 
 	return m_sampleSize; 
 }
@@ -370,23 +361,23 @@ int	CAudioSourceWave::SampleSize( void )
 // Purpose: Total number of samples in this source
 // Output : int
 //-----------------------------------------------------------------------------
-int CAudioSourceWave::SampleCount( void ) 
+int CAudioSourceWave::SampleCount_Impl( void ) 
 {
 	// caller wants real samples 
 	return m_numDecodedSamples;
 }
 
-int	CAudioSourceWave::Format( void ) 
+int	CAudioSourceWave::Format_Impl( void ) 
 { 
 	return m_format; 
 }
 
-int	CAudioSourceWave::DataSize( void ) 
+int	CAudioSourceWave::DataSize_Impl( void ) 
 { 
 	return m_dataSize; 
 }
 
-bool CAudioSourceWave::IsVoiceSource()
+bool CAudioSourceWave::IsVoiceSource_Impl()
 {
 	if ( GetSentence() )
 	{
@@ -426,7 +417,7 @@ void CAudioSourceWave::ConvertSamples( char *pData, int sampleCount )
 //-----------------------------------------------------------------------------
 // UNDONE: Move parsing loop here and drop each chunk into a virtual function
 //			instead of this being virtual.
-void CAudioSourceWave::ParseChunk( IterateRIFF &walk, int chunkName )
+void CAudioSourceWave::ParseChunk_Impl( IterateRIFF &walk, int chunkName )
 {
 	switch( chunkName )
 	{
@@ -446,42 +437,42 @@ void CAudioSourceWave::ParseChunk( IterateRIFF &walk, int chunkName )
 	}
 }
 
-bool CAudioSourceWave::IsLooped( void ) 
+bool CAudioSourceWave::IsLooped_Impl( void ) 
 { 
 	return (m_loopStart >= 0) ? true : false; 
 }
 
-bool CAudioSourceWave::IsStereoWav( void ) 
+bool CAudioSourceWave::IsStereoWav_Impl( void ) 
 { 
 	return (m_channels == 2) ? true : false;
 }
 
-bool CAudioSourceWave::IsStreaming( void ) 
+bool CAudioSourceWave::IsStreaming_Impl( void ) 
 { 
 	return false; 
 }
 
 
-int CAudioSourceWave::GetCacheStatus( void )
+int CAudioSourceWave::GetCacheStatus_Impl( void )
 {
 	return AUDIO_IS_LOADED;
 }
 
-void CAudioSourceWave::CacheLoad( void )
+void CAudioSourceWave::CacheLoad_Impl( void )
 {
 }
 
-void CAudioSourceWave::CacheUnload( void )
+void CAudioSourceWave::CacheUnload_Impl( void )
 {
 }
 
-int	CAudioSourceWave::ZeroCrossingBefore( int sample )
+int	CAudioSourceWave::ZeroCrossingBefore_Impl( int sample )
 {
 	return sample;
 }
 
 
-int	CAudioSourceWave::ZeroCrossingAfter( int sample )
+int	CAudioSourceWave::ZeroCrossingAfter_Impl( int sample )
 {
 	return sample;
 }
@@ -508,7 +499,7 @@ void CAudioSourceWave::ParseSentence( IterateRIFF &walk )
 // Purpose: 
 // Output : CSentence
 //-----------------------------------------------------------------------------
-CSentence *CAudioSourceWave::GetSentence( void )
+CSentence *CAudioSourceWave::GetSentence_Impl( void )
 {
 
 	// Already checked and this wav doesn't have sentence data...
@@ -552,7 +543,7 @@ const char *CAudioSourceWave::GetName( char *pBuf, std::size_t bufLen )
 	return m_pSfx ? m_pSfx->getname(pBuf, bufLen) : nullptr; 
 }
 
-int CAudioSourceWave::GetQuality()
+int CAudioSourceWave::GetQuality_Impl()
 {
 	return ( m_format == WAVE_FORMAT_XMA ? m_quality : 0 );
 }
@@ -730,7 +721,7 @@ void CAudioSourceWave::Setup( const char *pFormatBuffer, int formatSize, Iterate
 
 	while ( walk.ChunkAvailable() )
 	{
-		DispatchParseChunk( walk, walk.ChunkName() );
+		ParseChunk( walk, walk.ChunkName() );
 		walk.ChunkNext();
 	}
 }
@@ -899,7 +890,7 @@ void *CAudioSourceWave::GetHeader( void )
 //-----------------------------------------------------------------------------
 // Gets the looping information. Some parameters are interpreted based on format
 //-----------------------------------------------------------------------------
-int CAudioSourceWave::GetLoopingInfo( int *pLoopBlock, int *pNumLeadingSamples, int *pNumTrailingSamples )
+int CAudioSourceWave::GetLoopingInfo_Impl( int *pLoopBlock, int *pNumLeadingSamples, int *pNumTrailingSamples )
 {
 	if ( pLoopBlock )
 	{
@@ -965,7 +956,7 @@ int64 CAudioSourceWave::ConvertLoopedPosition( int64 samplePosition )
 // Purpose: remove the reference for the mixer getting deleted
 // Input  : *pMixer - 
 //-----------------------------------------------------------------------------
-void CAudioSourceWave::ReferenceRemove( CAudioMixer *pMixer )
+void CAudioSourceWave::ReferenceRemove_Impl( CAudioMixer *pMixer )
 {
 	m_refCount--;
 
@@ -981,7 +972,7 @@ void CAudioSourceWave::ReferenceRemove( CAudioMixer *pMixer )
 // Purpose: Add a mixer reference
 // Input  : *pMixer - 
 //-----------------------------------------------------------------------------
-void CAudioSourceWave::ReferenceAdd( CAudioMixer *pMixer )
+void CAudioSourceWave::ReferenceAdd_Impl( CAudioMixer *pMixer )
 {
 	m_refCount++;
 }
@@ -990,7 +981,7 @@ void CAudioSourceWave::ReferenceAdd( CAudioMixer *pMixer )
 //-----------------------------------------------------------------------------
 // Purpose: return true if no mixers reference this source
 //-----------------------------------------------------------------------------
-bool CAudioSourceWave::CanDelete( void )
+bool CAudioSourceWave::CanDelete_Impl( void )
 {
 	if ( m_refCount > 0 )
 		return false;
@@ -1000,14 +991,14 @@ bool CAudioSourceWave::CanDelete( void )
 
 
 CAudioSourceMemWave::CAudioSourceMemWave() :
-	CAudioSourceWave( AudioSourceKind::MemWave, nullptr )
+	CAudioSourceWave( AudioSourceKinds::kind_of< CAudioSourceMemWave >, nullptr )
 {
 	m_hCache = 0;
 	m_hStream = INVALID_STREAM_HANDLE;
 }
 
 CAudioSourceMemWave::CAudioSourceMemWave( CSfxTable *pSfx ) : 
-	CAudioSourceWave( AudioSourceKind::MemWave, pSfx )
+	CAudioSourceWave( AudioSourceKinds::kind_of< CAudioSourceMemWave >, pSfx )
 {
 	m_hCache = 0;
 	m_hStream = INVALID_STREAM_HANDLE;
@@ -1015,7 +1006,7 @@ CAudioSourceMemWave::CAudioSourceMemWave( CSfxTable *pSfx ) :
 }
 
 CAudioSourceMemWave::CAudioSourceMemWave( CSfxTable *pSfx, CAudioSourceCachedInfo *info ) :
-	CAudioSourceWave( AudioSourceKind::MemWave, pSfx, info )
+	CAudioSourceWave( AudioSourceKinds::kind_of< CAudioSourceMemWave >, pSfx, info )
 {
 	m_hCache = 0;
 	m_hStream = INVALID_STREAM_HANDLE;
@@ -1028,7 +1019,7 @@ CAudioSourceMemWave::~CAudioSourceMemWave()
 //-----------------------------------------------------------------------------
 // Purpose: Creates a mixer and initializes it with an appropriate mixer
 //-----------------------------------------------------------------------------
-CAudioMixer *CAudioSourceMemWave::CreateMixer( int initialStreamPosition, int skipInitialSamples, bool bUpdateDelayForChoreo, SoundError &soundError )
+CAudioMixer *CAudioSourceMemWave::CreateMixer_Impl( int initialStreamPosition, int skipInitialSamples, bool bUpdateDelayForChoreo, SoundError &soundError )
 {
 	CAudioMixer *pMixer = CreateWaveMixer( CreateWaveDataMemory(*this), m_format, m_channels, m_bits, initialStreamPosition, skipInitialSamples, bUpdateDelayForChoreo );
 	if ( pMixer )
@@ -1050,7 +1041,7 @@ CAudioMixer *CAudioSourceMemWave::CreateMixer( int initialStreamPosition, int sk
 //			sampleCount - number of samples (not bytes)
 // Output : int - number of samples available
 //-----------------------------------------------------------------------------
-int CAudioSourceMemWave::GetOutputData( void **pData, int64 samplePosition, int sampleCount, char copyBuf[AUDIOSOURCE_COPYBUF_SIZE] )
+int CAudioSourceMemWave::GetOutputData_Impl( void **pData, int64 samplePosition, int sampleCount, char copyBuf[AUDIOSOURCE_COPYBUF_SIZE] )
 { 
 	// handle position looping
 	samplePosition = ConvertLoopedPosition( samplePosition );
@@ -1120,7 +1111,7 @@ template <typename T1> [[gnu::always_inline]] inline constexpr auto ZERO_X_16( T
 // Input  : sample - starting point
 // Output : position of zero crossing
 //-----------------------------------------------------------------------------
-int	CAudioSourceMemWave::ZeroCrossingBefore( int sample )
+int	CAudioSourceMemWave::ZeroCrossingBefore_Impl( int sample )
 {
 	char *pWaveData = GetDataPointer();
 
@@ -1200,7 +1191,7 @@ int	CAudioSourceMemWave::ZeroCrossingBefore( int sample )
 // Input  : sample - starting point
 // Output : position of found zero crossing
 //-----------------------------------------------------------------------------
-int	CAudioSourceMemWave::ZeroCrossingAfter( int sample )
+int	CAudioSourceMemWave::ZeroCrossingAfter_Impl( int sample )
 {
 	char *pWaveData = GetDataPointer();
 	contract_assert( pWaveData );
@@ -1281,7 +1272,7 @@ int	CAudioSourceMemWave::ZeroCrossingAfter( int sample )
 // Purpose: parse chunks with unique processing to in-memory waves
 // Input  : &walk - RIFF file
 //-----------------------------------------------------------------------------
-void CAudioSourceMemWave::ParseChunk( IterateRIFF &walk, int chunkName )
+void CAudioSourceMemWave::ParseChunk_Impl( IterateRIFF &walk, int chunkName )
 {
 	switch( chunkName )
 	{
@@ -1291,7 +1282,7 @@ void CAudioSourceMemWave::ParseChunk( IterateRIFF &walk, int chunkName )
 			return;
 	}
 
-	CAudioSourceWave::ParseChunk( walk, chunkName );
+	CAudioSourceWave::ParseChunk_Impl( walk, chunkName );
 }
 
 
@@ -1346,7 +1337,7 @@ void CAudioSourceMemWave::ParseDataChunk( IterateRIFF &walk )
 // Purpose: 
 // Output : Returns true on success, false on failure.
 //-----------------------------------------------------------------------------
-int CAudioSourceMemWave::GetCacheStatus( void )
+int CAudioSourceMemWave::GetCacheStatus_Impl( void )
 {
 	CVProfScope _( "CAudioSourceMemWave::GetCacheStatus", 1, VPROF_BUDGETGROUP_OTHER_UNACCOUNTED, false, 0 );
 
@@ -1370,7 +1361,7 @@ int CAudioSourceMemWave::GetCacheStatus( void )
 //-----------------------------------------------------------------------------
 // Purpose: 
 //-----------------------------------------------------------------------------
-void CAudioSourceMemWave::CacheLoad( void )
+void CAudioSourceMemWave::CacheLoad_Impl( void )
 {
 	char nameBuf[MAX_PATH];
 	// Commence lazy load?
@@ -1392,7 +1383,7 @@ void CAudioSourceMemWave::CacheLoad( void )
 //-----------------------------------------------------------------------------
 // Purpose: 
 //-----------------------------------------------------------------------------
-void CAudioSourceMemWave::CacheUnload( void )
+void CAudioSourceMemWave::CacheUnload_Impl( void )
 {
 	if ( m_hCache != 0 )
 	{
@@ -1452,7 +1443,7 @@ char *CAudioSourceMemWave::GetDataPointer( void )
 // Purpose: Save a copy of the file name for instances to open later
 // Input  : *pFileName - filename
 //-----------------------------------------------------------------------------
-CAudioSourceStreamWave::CAudioSourceStreamWave( CSfxTable *pSfx ) : CAudioSourceWave( AudioSourceKind::StreamWave, pSfx )
+CAudioSourceStreamWave::CAudioSourceStreamWave( CSfxTable *pSfx ) : CAudioSourceWave( AudioSourceKinds::kind_of< CAudioSourceStreamWave >, pSfx )
 {
 	m_pSfx = pSfx;
 	m_dataStart = -1;
@@ -1462,7 +1453,7 @@ CAudioSourceStreamWave::CAudioSourceStreamWave( CSfxTable *pSfx ) : CAudioSource
 }
 
 CAudioSourceStreamWave::CAudioSourceStreamWave( CSfxTable *pSfx, CAudioSourceCachedInfo *info ) : 
-	CAudioSourceWave( AudioSourceKind::StreamWave, pSfx, info ) 
+	CAudioSourceWave( AudioSourceKinds::kind_of< CAudioSourceStreamWave >, pSfx, info ) 
 	,m_hWaveFileAccess( FILESYSTEM_INVALID_HANDLE )
 {
 	m_pSfx = pSfx;
@@ -1489,7 +1480,7 @@ CAudioSourceStreamWave::~CAudioSourceStreamWave( void )
 // Purpose: Create an instance (mixer & wavedata) of this sound
 // Output : CAudioMixer * - pointer to the mixer
 //-----------------------------------------------------------------------------
-CAudioMixer *CAudioSourceStreamWave::CreateMixer( int initialStreamPosition, int skipInitialSamples, bool bUpdateDelayForChoreo, SoundError &soundError )
+CAudioMixer *CAudioSourceStreamWave::CreateMixer_Impl( int initialStreamPosition, int skipInitialSamples, bool bUpdateDelayForChoreo, SoundError &soundError )
 {
 	char fileName[MAX_PATH];
 	const char *pFileName = m_pSfx->GetFileName(fileName, sizeof(fileName));
@@ -1512,7 +1503,7 @@ CAudioMixer *CAudioSourceStreamWave::CreateMixer( int initialStreamPosition, int
 	return nullptr;
 }
 
-void CAudioSourceStreamWave::Prefetch()
+void CAudioSourceStreamWave::Prefetch_Impl()
 {
 	char nameBuf[MAX_PATH];
 	PrefetchDataStream( m_pSfx->GetFileName(nameBuf, sizeof(nameBuf)), m_dataStart, m_dataSize );
@@ -1520,7 +1511,7 @@ void CAudioSourceStreamWave::Prefetch()
 
 //-----------------------------------------------------------------------------
 //-----------------------------------------------------------------------------
-int CAudioSourceStreamWave::SampleToStreamPosition( int samplePosition )
+int CAudioSourceStreamWave::SampleToStreamPosition_Impl( int samplePosition )
 {
 	switch ( m_format )
 	{
@@ -1561,7 +1552,7 @@ int CAudioSourceStreamWave::SampleToStreamPosition( int samplePosition )
 
 //-----------------------------------------------------------------------------
 //-----------------------------------------------------------------------------
-int CAudioSourceStreamWave::StreamToSamplePosition( int streamPosition )
+int CAudioSourceStreamWave::StreamToSamplePosition_Impl( int streamPosition )
 {
 	switch ( m_format )
 	{
@@ -1599,7 +1590,7 @@ int CAudioSourceStreamWave::StreamToSamplePosition( int streamPosition )
 //			unlike the in-memory file, don't load the data, just get a reference to it.
 // Input  : &walk - RIFF file
 //-----------------------------------------------------------------------------
-void CAudioSourceStreamWave::ParseChunk( IterateRIFF &walk, int chunkName )
+void CAudioSourceStreamWave::ParseChunk_Impl( IterateRIFF &walk, int chunkName )
 {
 	// NOTE: It would be nice to break out of parsing once we have the data start and
 	//		save seeking over the whole file.  But to do so, the other needed chunks must occur
@@ -1616,14 +1607,14 @@ void CAudioSourceStreamWave::ParseChunk( IterateRIFF &walk, int chunkName )
 		m_sampleCount = m_dataSize / m_sampleSize;
 		return;
 	}
-	CAudioSourceWave::ParseChunk( walk, chunkName );
+	CAudioSourceWave::ParseChunk_Impl( walk, chunkName );
 }
 
 //-----------------------------------------------------------------------------
 // Purpose: This is not implemented here.  This source has no data.  It is the
 //			WaveData's responsibility to load/serve the data
 //-----------------------------------------------------------------------------
-int CAudioSourceStreamWave::GetOutputData( void **pData, int64 samplePosition, int sampleCount, char copyBuf[AUDIOSOURCE_COPYBUF_SIZE] )
+int CAudioSourceStreamWave::GetOutputData_Impl( void **pData, int64 samplePosition, int sampleCount, char copyBuf[AUDIOSOURCE_COPYBUF_SIZE] )
 {
 	// Only -tools mode uses this to build a "preview" of the wave form for PCM data only
 	if ( GetType() == WAVE_FORMAT_PCM ) 
@@ -1649,7 +1640,7 @@ int CAudioSourceStreamWave::GetOutputData( void **pData, int64 samplePosition, i
 	return 0;
 }
 
-int CAudioSourceStreamWave::GetCacheStatus( void )
+int CAudioSourceStreamWave::GetCacheStatus_Impl( void )
 {
 	if ( !m_dataSize || !m_dataStart )
 	{
@@ -1708,6 +1699,109 @@ CAudioSource *CreateWave( CSfxTable *pSfx, bool bStreaming )
 }
 
 
+CAudioSourceMP3::CAudioSourceMP3( CSfxTable *pSfx, int sampleRate, int channels, int sampleCount ) :
+	CAudioSourceWave( AudioSourceKinds::kind_of< CAudioSourceMP3 >, pSfx ),
+	m_bDecodeFailed( false )
+{
+	m_format = WAVE_FORMAT_PCM;
+	m_bits = 16;
+	m_channels = channels;
+	m_rate = sampleRate;
+	m_sampleSize = channels * (int)sizeof( std::int16_t );
+	m_sampleCount = sampleCount;
+	m_numDecodedSamples = sampleCount;
+	m_dataSize = sampleCount * m_sampleSize;
+}
+
+CAudioSourceMP3::~CAudioSourceMP3()
+{
+}
+
+static std::optional< std::vector< std::byte > > Audio_ReadMP3( CSfxTable *pSfx, char (&fullName)[MAX_PATH] )
+{
+	char nameBuf[MAX_PATH];
+	V_snprintf( fullName, sizeof( fullName ), "sound/%s", pSfx->GetFileName( nameBuf, sizeof( nameBuf ) ) );
+	return g_pFullFileSystem->ReadFile( fullName, "GAME" );
+}
+
+static rust::Slice< const std::uint8_t > Audio_Bytes( const std::vector< std::byte > &data )
+{
+	return { reinterpret_cast< const std::uint8_t * >( data.data() ), data.size() };
+}
+
+bool CAudioSourceMP3::Decode()
+{
+	if ( !m_pcm.empty() )
+	{
+		return true;
+	}
+	if ( m_bDecodeFailed )
+	{
+		return false;
+	}
+	m_bDecodeFailed = true;
+
+	char fullName[MAX_PATH];
+	auto fileData = Audio_ReadMP3( m_pSfx, fullName );
+	if ( !fileData )
+	{
+		Warning( "[Sound] Could not read MP3 '%s'\n", fullName );
+		return false;
+	}
+
+	const double startTime = Plat_FloatTime();
+	ks::mp3::Mp3 mp3 = ks::mp3::decode( Audio_Bytes( *fileData ) );
+	if ( mp3.channels == 0 || (int)mp3.channels != m_channels || (int)mp3.sample_rate != m_rate )
+	{
+		Warning( "[Sound] Could not decode MP3 '%s'\n", fullName );
+		return false;
+	}
+	if ( mp3.truncated )
+	{
+		Warning( "[Sound] MP3 '%s' changes format mid-stream; only the first part is played\n", fullName );
+	}
+
+	m_pcm.assign( mp3.pcm.begin(), mp3.pcm.end() );
+	m_sampleCount = (int)( m_pcm.size() / m_channels );
+	m_numDecodedSamples = m_sampleCount;
+	m_dataSize = (int)( m_pcm.size() * sizeof( std::int16_t ) );
+	m_bDecodeFailed = false;
+
+	DevMsg( "[Sound] Decoded '%s' in %.1f ms\n", fullName, ( Plat_FloatTime() - startTime ) * 1000.0 );
+	return true;
+}
+
+CAudioMixer *CAudioSourceMP3::CreateMixer_Impl( int initialStreamPosition, int skipInitialSamples, bool bUpdateDelayForChoreo, SoundError &soundError )
+{
+	CAudioMixer *pMixer = Decode()
+		? CreateWaveMixer( CreateWaveDataMemory( *this ), m_format, m_channels, m_bits, initialStreamPosition, skipInitialSamples, bUpdateDelayForChoreo )
+		: nullptr;
+	if ( pMixer )
+	{
+		ReferenceAdd( pMixer );
+		soundError = SE_OK;
+	}
+	else
+	{
+		soundError = SE_CANT_CREATE_MIXER;
+	}
+	return pMixer;
+}
+
+int CAudioSourceMP3::GetOutputData_Impl( void **pData, int64 samplePosition, int sampleCount, char copyBuf[AUDIOSOURCE_COPYBUF_SIZE] )
+{
+	// clip to what is left; asking past the end is a request for nothing
+	const int64 available = ( m_pcm.size() / m_channels ) - samplePosition;
+	if ( samplePosition < 0 || available <= 0 )
+	{
+		return 0;
+	}
+	sampleCount = (int)std::min< int64 >( sampleCount, available );
+
+	*pData = (char *)m_pcm.data() + samplePosition * m_sampleSize;
+	return sampleCount;
+}
+
 static bool Audio_IsMP3( const char *pName )
 {
 	int len = std::strlen(pName);
@@ -1722,10 +1816,39 @@ static bool Audio_IsMP3( const char *pName )
 }
 
 //-----------------------------------------------------------------------------
-// MP3 sounds cannot be played: the decoder was a separate library (vaudio_miles) that is not part of
-// the game, so there is no source for them. Starting one fails with SE_CANT_CREATE_MIXER, which
-// S_StartSound() reports as "Can't create mixer."
+// Purpose: Make a source for an MP3 file from its headers. Returns false when the file is not MPEG
+// audio (e.g. a WAV named .mp3), leaving it to the RIFF loader; otherwise true, with pSource null and
+// soundError set if it could not be loaded.
 //-----------------------------------------------------------------------------
+static bool Audio_LoadMP3( CSfxTable *pSfx, SoundError &soundError, CAudioSource *&pSource )
+{
+	pSource = nullptr;
+
+	char fullName[MAX_PATH];
+	auto fileData = Audio_ReadMP3( pSfx, fullName );
+	if ( !fileData )
+	{
+		soundError = SE_FILE_NOT_FOUND;
+		return true;
+	}
+
+	if ( !ks::mp3::detect( Audio_Bytes( *fileData ) ) )
+	{
+		return false;
+	}
+
+	const ks::mp3::Mp3Info info = ks::mp3::probe( Audio_Bytes( *fileData ) );
+	if ( info.channels == 0 )
+	{
+		Warning( "[Sound] No MPEG audio in '%s'\n", fullName );
+		soundError = SE_CANT_CREATE_MIXER;
+		return true;
+	}
+
+	pSource = new CAudioSourceMP3( pSfx, (int)info.sample_rate, (int)info.channels, (int)info.frames );
+	soundError = SE_OK;
+	return true;
+}
 
 //-----------------------------------------------------------------------------
 // Purpose: Wrapper for CreateWave()
@@ -1735,8 +1858,12 @@ CAudioSource *Audio_CreateStreamedWave( CSfxTable *pSfx, SoundError &soundError 
 	char nameBuf[MAX_PATH];
 	if ( Audio_IsMP3( pSfx->GetFileName( nameBuf, sizeof(nameBuf) ) ) )
 	{
-		soundError = SE_CANT_CREATE_MIXER;
-		return nullptr;
+		// Decoded whole: the tracks are short, so there is nothing to stream.
+		CAudioSource *pMP3;
+		if ( Audio_LoadMP3( pSfx, soundError, pMP3 ) )
+		{
+			return pMP3;
+		}
 	}
 
 	return CreateWave( pSfx, true );
@@ -1751,28 +1878,41 @@ CAudioSource *Audio_CreateMemoryWave( CSfxTable *pSfx, SoundError &soundError )
 	char nameBuf[MAX_PATH];
 	if ( Audio_IsMP3( pSfx->GetFileName( nameBuf, sizeof(nameBuf) ) ) )
 	{
-		soundError = SE_CANT_CREATE_MIXER;
-		return nullptr;
-	}
-
-	// In case the WAV file is actually an MP3 file.
-	bool bIsMapSound = pSfx->IsPrecachedSound();
-	// We pass AUDIO_SOURCE_WAV to not break the sound cache hack :(
-	CAudioSourceCachedInfo *pInfo = audiosourcecache->GetInfo( CAudioSource::AUDIO_SOURCE_WAV, bIsMapSound, pSfx );
-	if ( pInfo->Type() == CAudioSource::AUDIO_SOURCE_MP3 )
-	{
-		soundError = SE_CANT_CREATE_MIXER;
-		return nullptr;
+		CAudioSource *pMP3;
+		if ( Audio_LoadMP3( pSfx, soundError, pMP3 ) )
+		{
+			return pMP3;
+		}
 	}
 
 	return CreateWave( pSfx, false );
 }
 
-float GetMP3Duration_Helper( char const *filename );
+// Length of an MP3 from its frame headers; cached, since the sound scripts ask again and again.
 static float Audio_GetMP3Duration( char const *pName )
 {
-	// Deduce from file
-	return GetMP3Duration_Helper( pName );
+	static std::unordered_map< FileNameHandle_t, float > s_durations;
+
+	char fullName[MAX_PATH];
+	V_snprintf( fullName, sizeof( fullName ), "sound/%s", PSkipSoundChars( pName ) );
+	const FileNameHandle_t handle = g_pFullFileSystem->FindOrAddFileName( fullName );
+	if ( const float *pDuration = ks::find_ptr( s_durations, handle ) )
+	{
+		return *pDuration;
+	}
+
+	float duration = 60.0f; // what an unreadable file has always reported
+	if ( auto fileData = g_pFullFileSystem->ReadFile( fullName, "GAME" ) )
+	{
+		const ks::mp3::Mp3Info info = ks::mp3::probe( Audio_Bytes( *fileData ) );
+		if ( info.channels != 0 && info.sample_rate != 0 )
+		{
+			duration = (float)info.frames / (float)info.sample_rate;
+		}
+	}
+
+	s_durations.emplace( handle, duration );
+	return duration;
 }
 
 
@@ -3043,242 +3183,202 @@ void S_ValidateSoundCache( char const *pchWavFile )
 }
 
 //-----------------------------------------------------------------------------
-// CAudioSource dispatch: the sources are a closed set (AudioSourceKind), so the interface switches
-// on the kind and calls the member of the same name of the source's class. A class that does not
-// define one inherits it from CAudioSourceWave.
+// CAudioSource dispatch
 //-----------------------------------------------------------------------------
-#define KS_AUDIO_SOURCE_DISPATCH( call ) \
-	switch ( m_Kind ) \
-	{ \
-	case AudioSourceKind::MemWave: return static_cast< CAudioSourceMemWave * >( this )->call; \
-	case AudioSourceKind::StreamWave: return static_cast< CAudioSourceStreamWave * >( this )->call; \
-	case AudioSourceKind::Voice: return static_cast< CAudioSourceVoice * >( this )->call; \
-	} \
-	std::unreachable()
-
 void CAudioSource::Delete( CAudioSource *pSource )
 {
 	if ( !pSource )
 		return;
-	switch ( pSource->m_Kind )
-	{
-	case AudioSourceKind::MemWave: delete static_cast< CAudioSourceMemWave * >( pSource ); return;
-	case AudioSourceKind::StreamWave: delete static_cast< CAudioSourceStreamWave * >( pSource ); return;
-	case AudioSourceKind::Voice: delete static_cast< CAudioSourceVoice * >( pSource ); return;
-	}
-	std::unreachable();
+	AudioSourceKinds::visit( pSource->m_Kind, [&]< class T >() { delete static_cast< T * >( pSource ); } );
 }
 
-CAudioMixer *CAudioSource::CreateMixer( int initialStreamPosition, int skipInitialSamples, bool bUpdateDelayForChoreo, SoundError &soundError )
+CAudioMixer * CAudioSource::CreateMixer( int initialStreamPosition, int skipInitialSamples, bool bUpdateDelayForChoreo, SoundError &soundError )
 {
-	KS_AUDIO_SOURCE_DISPATCH( CreateMixer( initialStreamPosition, skipInitialSamples, bUpdateDelayForChoreo, soundError ) );
+	return AudioSourceKinds::dispatch< ^^CAudioSource::CreateMixer_Impl >( this, m_Kind, initialStreamPosition, skipInitialSamples, bUpdateDelayForChoreo, soundError );
 }
 
 int CAudioSource::GetType( void )
 {
-	KS_AUDIO_SOURCE_DISPATCH( GetType(  ) );
+	return AudioSourceKinds::dispatch< ^^CAudioSource::GetType_Impl >( this, m_Kind );
 }
 
 void CAudioSource::GetCacheData( CAudioSourceCachedInfo *info )
 {
-	KS_AUDIO_SOURCE_DISPATCH( GetCacheData( info ) );
+	AudioSourceKinds::dispatch< ^^CAudioSource::GetCacheData_Impl >( this, m_Kind, info );
 }
 
 int CAudioSource::GetOutputData( void **pData, int64 samplePosition, int sampleCount, char copyBuf[AUDIOSOURCE_COPYBUF_SIZE] )
 {
-	KS_AUDIO_SOURCE_DISPATCH( GetOutputData( pData, samplePosition, sampleCount, copyBuf ) );
+	return AudioSourceKinds::dispatch< ^^CAudioSource::GetOutputData_Impl >( this, m_Kind, pData, samplePosition, sampleCount, copyBuf );
 }
 
 int CAudioSource::SampleRate( void )
 {
-	KS_AUDIO_SOURCE_DISPATCH( SampleRate(  ) );
+	return AudioSourceKinds::dispatch< ^^CAudioSource::SampleRate_Impl >( this, m_Kind );
 }
 
 bool CAudioSource::IsVoiceSource(  )
 {
-	KS_AUDIO_SOURCE_DISPATCH( IsVoiceSource(  ) );
+	return AudioSourceKinds::dispatch< ^^CAudioSource::IsVoiceSource_Impl >( this, m_Kind );
 }
 
 bool CAudioSource::IsPlayerVoice(  )
 {
-	KS_AUDIO_SOURCE_DISPATCH( IsPlayerVoice(  ) );
+	return AudioSourceKinds::dispatch< ^^CAudioSource::IsPlayerVoice_Impl >( this, m_Kind );
 }
 
 int CAudioSource::SampleSize( void )
 {
-	KS_AUDIO_SOURCE_DISPATCH( SampleSize(  ) );
+	return AudioSourceKinds::dispatch< ^^CAudioSource::SampleSize_Impl >( this, m_Kind );
 }
 
 int CAudioSource::SampleCount( void )
 {
-	KS_AUDIO_SOURCE_DISPATCH( SampleCount(  ) );
+	return AudioSourceKinds::dispatch< ^^CAudioSource::SampleCount_Impl >( this, m_Kind );
 }
 
 int CAudioSource::Format( void )
 {
-	KS_AUDIO_SOURCE_DISPATCH( Format(  ) );
+	return AudioSourceKinds::dispatch< ^^CAudioSource::Format_Impl >( this, m_Kind );
 }
 
 int CAudioSource::DataSize( void )
 {
-	KS_AUDIO_SOURCE_DISPATCH( DataSize(  ) );
+	return AudioSourceKinds::dispatch< ^^CAudioSource::DataSize_Impl >( this, m_Kind );
 }
 
 bool CAudioSource::IsLooped( void )
 {
-	KS_AUDIO_SOURCE_DISPATCH( IsLooped(  ) );
+	return AudioSourceKinds::dispatch< ^^CAudioSource::IsLooped_Impl >( this, m_Kind );
 }
 
 bool CAudioSource::IsStereoWav( void )
 {
-	KS_AUDIO_SOURCE_DISPATCH( IsStereoWav(  ) );
+	return AudioSourceKinds::dispatch< ^^CAudioSource::IsStereoWav_Impl >( this, m_Kind );
 }
 
 bool CAudioSource::IsStreaming( void )
 {
-	KS_AUDIO_SOURCE_DISPATCH( IsStreaming(  ) );
+	return AudioSourceKinds::dispatch< ^^CAudioSource::IsStreaming_Impl >( this, m_Kind );
 }
 
 int CAudioSource::GetCacheStatus( void )
 {
-	KS_AUDIO_SOURCE_DISPATCH( GetCacheStatus(  ) );
+	return AudioSourceKinds::dispatch< ^^CAudioSource::GetCacheStatus_Impl >( this, m_Kind );
 }
 
 void CAudioSource::CacheLoad( void )
 {
-	KS_AUDIO_SOURCE_DISPATCH( CacheLoad(  ) );
+	AudioSourceKinds::dispatch< ^^CAudioSource::CacheLoad_Impl >( this, m_Kind );
 }
 
 void CAudioSource::CacheUnload( void )
 {
-	KS_AUDIO_SOURCE_DISPATCH( CacheUnload(  ) );
+	AudioSourceKinds::dispatch< ^^CAudioSource::CacheUnload_Impl >( this, m_Kind );
 }
 
-CSentence *CAudioSource::GetSentence( void )
+CSentence * CAudioSource::GetSentence( void )
 {
-	KS_AUDIO_SOURCE_DISPATCH( GetSentence(  ) );
+	return AudioSourceKinds::dispatch< ^^CAudioSource::GetSentence_Impl >( this, m_Kind );
 }
 
 int CAudioSource::GetQuality( void )
 {
-	KS_AUDIO_SOURCE_DISPATCH( GetQuality(  ) );
+	return AudioSourceKinds::dispatch< ^^CAudioSource::GetQuality_Impl >( this, m_Kind );
 }
 
 int CAudioSource::ZeroCrossingBefore( int sample )
 {
-	KS_AUDIO_SOURCE_DISPATCH( ZeroCrossingBefore( sample ) );
+	return AudioSourceKinds::dispatch< ^^CAudioSource::ZeroCrossingBefore_Impl >( this, m_Kind, sample );
 }
 
 int CAudioSource::ZeroCrossingAfter( int sample )
 {
-	KS_AUDIO_SOURCE_DISPATCH( ZeroCrossingAfter( sample ) );
+	return AudioSourceKinds::dispatch< ^^CAudioSource::ZeroCrossingAfter_Impl >( this, m_Kind, sample );
 }
 
 void CAudioSource::ReferenceAdd( CAudioMixer *pMixer )
 {
-	KS_AUDIO_SOURCE_DISPATCH( ReferenceAdd( pMixer ) );
+	AudioSourceKinds::dispatch< ^^CAudioSource::ReferenceAdd_Impl >( this, m_Kind, pMixer );
 }
 
 void CAudioSource::ReferenceRemove( CAudioMixer *pMixer )
 {
-	KS_AUDIO_SOURCE_DISPATCH( ReferenceRemove( pMixer ) );
+	AudioSourceKinds::dispatch< ^^CAudioSource::ReferenceRemove_Impl >( this, m_Kind, pMixer );
 }
 
 bool CAudioSource::CanDelete( void )
 {
-	KS_AUDIO_SOURCE_DISPATCH( CanDelete(  ) );
+	return AudioSourceKinds::dispatch< ^^CAudioSource::CanDelete_Impl >( this, m_Kind );
 }
 
 void CAudioSource::Prefetch(  )
 {
-	KS_AUDIO_SOURCE_DISPATCH( Prefetch(  ) );
+	AudioSourceKinds::dispatch< ^^CAudioSource::Prefetch_Impl >( this, m_Kind );
 }
 
 bool CAudioSource::IsAsyncLoad(  )
 {
-	KS_AUDIO_SOURCE_DISPATCH( IsAsyncLoad(  ) );
+	return AudioSourceKinds::dispatch< ^^CAudioSource::IsAsyncLoad_Impl >( this, m_Kind );
 }
 
 void CAudioSource::CheckAudioSourceCache(  )
 {
-	KS_AUDIO_SOURCE_DISPATCH( CheckAudioSourceCache(  ) );
+	AudioSourceKinds::dispatch< ^^CAudioSource::CheckAudioSourceCache_Impl >( this, m_Kind );
 }
 
-char const *CAudioSource::GetFileName( char *pBuf, std::size_t bufLen )
+char const * CAudioSource::GetFileName( char *pBuf, std::size_t bufLen )
 {
-	KS_AUDIO_SOURCE_DISPATCH( GetFileName( pBuf, bufLen ) );
+	return AudioSourceKinds::dispatch< ^^CAudioSource::GetFileName_Impl >( this, m_Kind, pBuf, bufLen );
 }
 
 void CAudioSource::SetPlayOnce( bool isPlayOnce )
 {
-	KS_AUDIO_SOURCE_DISPATCH( SetPlayOnce( isPlayOnce ) );
+	AudioSourceKinds::dispatch< ^^CAudioSource::SetPlayOnce_Impl >( this, m_Kind, isPlayOnce );
 }
 
 bool CAudioSource::IsPlayOnce(  )
 {
-	KS_AUDIO_SOURCE_DISPATCH( IsPlayOnce(  ) );
+	return AudioSourceKinds::dispatch< ^^CAudioSource::IsPlayOnce_Impl >( this, m_Kind );
 }
 
 void CAudioSource::SetSentenceWord( bool bIsWord )
 {
-	KS_AUDIO_SOURCE_DISPATCH( SetSentenceWord( bIsWord ) );
+	AudioSourceKinds::dispatch< ^^CAudioSource::SetSentenceWord_Impl >( this, m_Kind, bIsWord );
 }
 
 bool CAudioSource::IsSentenceWord(  )
 {
-	KS_AUDIO_SOURCE_DISPATCH( IsSentenceWord(  ) );
+	return AudioSourceKinds::dispatch< ^^CAudioSource::IsSentenceWord_Impl >( this, m_Kind );
 }
 
 int CAudioSource::SampleToStreamPosition( int samplePosition )
 {
-	KS_AUDIO_SOURCE_DISPATCH( SampleToStreamPosition( samplePosition ) );
+	return AudioSourceKinds::dispatch< ^^CAudioSource::SampleToStreamPosition_Impl >( this, m_Kind, samplePosition );
 }
 
 int CAudioSource::StreamToSamplePosition( int streamPosition )
 {
-	KS_AUDIO_SOURCE_DISPATCH( StreamToSamplePosition( streamPosition ) );
+	return AudioSourceKinds::dispatch< ^^CAudioSource::StreamToSamplePosition_Impl >( this, m_Kind, streamPosition );
 }
 
-// the streamed sources are the data source of a streaming wave data
 int64 CAudioSource::UpdateLoopingSamplePosition( int64 samplePosition )
 {
-	switch ( m_Kind )
-	{
-	case AudioSourceKind::StreamWave: return static_cast< CAudioSourceStreamWave * >( this )->UpdateLoopingSamplePosition( samplePosition );
-	default: break;
-	}
-	std::unreachable();
+	return AudioSourceKinds::dispatch< ^^CAudioSource::UpdateLoopingSamplePosition_Impl >( this, m_Kind, samplePosition );
 }
 
 void CAudioSource::UpdateSamples( char *pData, int sampleCount )
 {
-	switch ( m_Kind )
-	{
-	case AudioSourceKind::StreamWave: static_cast< CAudioSourceStreamWave * >( this )->UpdateSamples( pData, sampleCount ); return;
-	default: break;
-	}
-	std::unreachable();
+	AudioSourceKinds::dispatch< ^^CAudioSource::UpdateSamples_Impl >( this, m_Kind, pData, sampleCount );
 }
 
 int CAudioSource::GetLoopingInfo( int *pLoopBlock, int *pNumLeadingSamples, int *pNumTrailingSamples )
 {
-	switch ( m_Kind )
-	{
-	case AudioSourceKind::StreamWave: return static_cast< CAudioSourceStreamWave * >( this )->GetLoopingInfo( pLoopBlock, pNumLeadingSamples, pNumTrailingSamples );
-	default: break;
-	}
-	std::unreachable();
+	return AudioSourceKinds::dispatch< ^^CAudioSource::GetLoopingInfo_Impl >( this, m_Kind, pLoopBlock, pNumLeadingSamples, pNumTrailingSamples );
 }
 
-// CAudioSourceWave::Setup() parses the chunks of the file with the ParseChunk of the source's class
-void CAudioSourceWave::DispatchParseChunk( IterateRIFF &walk, int chunkName )
+// CAudioSourceWave::Setup() parses the chunks of the file with the ParseChunk_Impl of the source's class
+void CAudioSourceWave::ParseChunk( IterateRIFF &walk, int chunkName )
 {
-	switch ( m_Kind )
-	{
-	case AudioSourceKind::MemWave: static_cast< CAudioSourceMemWave * >( this )->ParseChunk( walk, chunkName ); return;
-	case AudioSourceKind::StreamWave: static_cast< CAudioSourceStreamWave * >( this )->ParseChunk( walk, chunkName ); return;
-	case AudioSourceKind::Voice: ParseChunk( walk, chunkName ); return;
-	default: break;
-	}
-	std::unreachable();
+	AudioSourceKinds::dispatch< ^^CAudioSourceWave::ParseChunk_Impl >( this, m_Kind, walk, chunkName );
 }

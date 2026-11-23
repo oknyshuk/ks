@@ -7,8 +7,6 @@
 
 int g_FrameNum;
 
-IShaderAPI *g_pShaderAPI = 0;
-IShaderDeviceMgr* g_pShaderDeviceMgr = 0;
-IShaderDevice *g_pShaderDevice = 0;
-IShaderShadow* g_pShaderShadow = 0;
+// g_pShaderAPI, g_pShaderDeviceMgr, g_pShaderDevice, g_pShaderShadow and g_pHWConfig are defined
+// by the shader API that is linked into the executable (shaderapidx9 or shaderapiempty).
 

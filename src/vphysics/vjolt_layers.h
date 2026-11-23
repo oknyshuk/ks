@@ -39,7 +39,7 @@ namespace Layers
 struct JoltCollisionLayers
 {
 	// Built on first use: the tables allocate through Jolt's allocator, and that is installed
-	// by JoltPhysicsInterface::Init, well after static initialisation has run.
+	// by IPhysics::Init, well after static initialisation has run.
 	static const JoltCollisionLayers &Get()
 	{
 		static const JoltCollisionLayers s_Layers;

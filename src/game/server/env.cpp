@@ -2,8 +2,6 @@
 // Copyright (c) 1996-2010 Valve Corporation
 
 module;
-#include <string.h>
-#include <stdlib.h>
 #include "eiface.h"
 #include "networkvar.h"
 #include "reflect.h"
@@ -12,9 +10,6 @@ module;
 #include "studio.h"
 #include "vphysics_interface.h"
 #include "baseentity.h"
-#include "entity_dispatch.h"
-#include "entity_dispatch_list.h"
-#include "entity_kinds_dump.h"
 #include "reflect_datamap.h"
 #include "reflect_sendtable.h"
 #include "shareddefs.h"
@@ -23,7 +18,6 @@ module;
 #include "predictable_entity.h"
 #include "vscript/ivscript.h"
 #include "vscript_game.h"
-#include "vscript_shared.h"
 #include "igameevents.h"
 #include "enginecallback.h"
 #include "reflect_annotations.h"
@@ -37,24 +31,42 @@ module ks.server;
 import ks.math.compressed_vector;
 import ks.math.vector;
 import ks.platform;
-import ks.simd;
 import ks.tier1.interfaces;
 import ks.tier1.reflect_wirevar;
-import :fish;
-import :vscript;
-import :sharedvar;
-import :baseentity;
+import :shared_defs;
+import :game_system;
+import :entity_handle;
+import :entity_io;
+import :physics;
+import :animating;
+import :flex;
+import :combat_character;
+import :breakable;
+import :brush;
+import :env;
+import :effects;
+import :tempent;
+import :logic;
 import :player;
-import :entity_dispatch;
-import :entity_kind;
-import :entityutil;
-import :entity_2;
+import :gamerules;
+import :nav;
+import :vscript_glue;
+import :weapon_info;
+import :entity_list;
+import :props;
+import :triggers;
+import :entity;
+import :sharedvar;
+import :sound;
+import :reflect_fields;
+import :functors;
 import ks.game.shareddefs;
 import :cstrike15.bot.bot;
 import ks.game.gamemovement;
 import ks.game.mapentities_shared;
-import :nav_4;
+import :phys_objects;
 import std;
+import std.compat;
 import ks.core.basetypes;
 import ks.core.dbg;
 import ks.core.types;
@@ -74,6 +86,9 @@ import ks.game.triggers_shared;
 import ks.core.random;
 import ks.game.beam_flags;
 import ks.core.numeric;
+import :env_ents;
+import :entity_kinds;
+import :gamesystem_kinds;
 
 struct inputdata_t;
 
@@ -385,56 +400,6 @@ void CCascadeLight::SetEnvLightShadowAngles( const QAngle &angles )
 	}
 }
 
-class CCSMLightManager : public CAutoGameSystemPerFrame
-{
-public:
-	CCSMLightManager()
-	{
-	}
-	
-	virtual ~CCSMLightManager()
-	{
-	}
-
-	virtual void LevelInitPreEntity()
-	{
-		CsmDbgMsg( "**** LevelInitPreEntity\n" );
-	}
-
-	virtual void LevelInitPostEntity()
-	{
-		CsmDbgMsg( "**** LevelInitPostEntity\n" );
-
-		if ( !cl_csm_auto_entity.GetBool() )
-			return;
-		if ( g_pCascadeLight ) 
-			return;
-				
-		// Create the env_cascade_light automatically for cs:go - this is a hack that will hopefully go away as we add the entity to all of our maps.
-		CBaseEntity *entity = dynamic_cast< CBaseEntity * >( CreateEntityByName( "env_cascade_light" ) );
-		if (entity)
-		{
-			entity->Precache();
-			entity->KeyValue( "targetname", "cascadelight" );
-			DispatchSpawn(entity);
-		}
-	}
-
-	virtual void LevelShutdownPreEntity()
-	{
-		CsmDbgMsg( "**** LevelShutdownPreEntity\n" );
-	}
-	
-	virtual void LevelShutdownPostEntity()
-	{
-		CsmDbgMsg( "**** LevelShutdownPostEntity\n" );
-	}
-
-	virtual void Shutdown()
-	{
-		CsmDbgMsg( "**** Shutdown\n" );
-	}
-};
 
 CCSMLightManager g_CSMLightManager;
 
@@ -454,26 +419,10 @@ using namespace ::ks::reflect;
 // Number of characters worth of debug to use per history category
 static constexpr auto DEBUG_HISTORY_VERSION = 6;
 static constexpr auto DEBUG_HISTORY_FIRST_VERSIONED = 5;
-static constexpr auto MAX_DEBUG_HISTORY_LINE_LENGTH = 256;
-static constexpr auto MAX_DEBUG_HISTORY_LENGTH = (1000 * MAX_DEBUG_HISTORY_LINE_LENGTH);
 
 //-----------------------------------------------------------------------------
 // Purpose: Stores debug history in savegame files for debugging reference
 //-----------------------------------------------------------------------------
-class CDebugHistory : public CBaseEntity 
-{
-	DECLARE_CLASS( CDebugHistory, CBaseEntity );
-public:
-
-	void	Spawn_Impl();
-	void	AddDebugHistoryLine( int iCategory, const char *szLine );
-	void	ClearHistories( void );
-	void	DumpDebugHistory( int iCategory );
-
-private:
-	char m_DebugLines[MAX_HISTORY_CATEGORIES][MAX_DEBUG_HISTORY_LENGTH];
-	char *m_DebugLineEnd[MAX_HISTORY_CATEGORIES];
-};
 
 LINK_ENTITY_TO_CLASS( env_debughistory, CDebugHistory );
 
@@ -655,7 +604,7 @@ CDebugHistory *GetDebugHistory()
 		CBaseEntity *pEnt = gEntList.FindEntityByClassname( nullptr, "env_debughistory" );
 		if ( pEnt )
 		{
-			s_DebugHistory = dynamic_cast<CDebugHistory*>(pEnt);
+			s_DebugHistory = entity_cast<CDebugHistory>(pEnt);
 		}
 		else
 		{
@@ -972,39 +921,6 @@ const char		*currenttoken;
 int				tokencount;
 char			token[ 1204 ];
 
-class CEffectScriptElement
-{
-public:
-
-	CEffectScriptElement();
-
-	char m_szEffectName[128];
-	CHandle<CSpriteTrail> m_pTrail;
-	CHandle<CSprite> m_pSprite;
-	int m_iType;
-	int m_iRenderType;
-
-	int m_iR;
-	int m_iG;
-	int m_iB;
-	int m_iA;
-
-	char m_szAttachment[128];
-	char m_szMaterial[128];
-
-	float m_flScale;
-	float m_flFadeTime;
-	float m_flTextureRes;
-
-	bool  m_bStopFollowOnKill;
-
-	bool IsActive( void ) { return m_bActive; }
-	void Activate( void ) { m_bActive = true; }
-	void Deactivate( void ) { m_bActive = false; }
-private:
-
-	bool m_bActive;
-};
 
 CEffectScriptElement::CEffectScriptElement()
 {
@@ -1029,53 +945,6 @@ CEffectScriptElement::CEffectScriptElement()
 //-----------------------------------------------------------------------------
 // An entity which emits other entities at points 
 //-----------------------------------------------------------------------------
-class CEnvEffectsScript : public CBaseAnimating
-{
-public:
-	DECLARE_CLASS( CEnvEffectsScript, CBaseAnimating );
-	DECLARE_DATADESC();
-
-	void Precache_Impl();
-	void Spawn_Impl();
-	int  UpdateTransmitState_Impl();
-
-	[[= ks::reflect::Input{ .name = "SetSequence", .type = FIELD_STRING } ]] void InputSetSequence( inputdata_t &inputdata );
-	void ParseScriptFile( void );
-	void LoadFromBuffer( const char *scriptfile, const char *buffer );
-
-	void Think_Impl( void );
-
-	void ParseNewEffect( void );
-
-	const char *GetScriptFile( void ) 
-	{
-		return STRING( m_iszScriptName );
-	}
-
-	void HandleAnimEvent ( animevent_t *pEvent );
-	void TrailEffectEvent( CEffectScriptElement *pEffect );
-	void SpriteEffectEvent( CEffectScriptElement *pEffect );
-
-	CEffectScriptElement *GetScriptElementByName( const char *pName );
-
-private:
-	
-	[[= ks::reflect::Key{ .name = "scriptfile" } ]] string_t m_iszScriptName;
-		
-	std::vector< CEffectScriptElement > m_ScriptElements;
-
-//-----------------------------------------------------------------------------
-// Purpose: 
-// Output : Returns true on success, false on failure.
-//-----------------------------------------------------------------------------
-	bool IsRootCommand( void )
-	{
-		if ( !V_stricmp( token, "effect" ) )
-			return true;
-
-		return false;
-	}
-};
 
 inline bool ParseToken( void )
 {
@@ -1215,7 +1084,7 @@ void CEnvEffectsScript::SpriteEffectEvent( CEffectScriptElement *pEffect )
 	}
 }
 
-void CEnvEffectsScript::HandleAnimEvent ( animevent_t *pEvent ) 
+void CEnvEffectsScript::HandleAnimEvent_Impl ( animevent_t *pEvent ) 
 {
 	int nEvent = pEvent->Event();
 
@@ -1283,7 +1152,7 @@ void CEnvEffectsScript::HandleAnimEvent ( animevent_t *pEvent )
 		return;
 	}
 
-	BaseClass::HandleAnimEvent( pEvent );
+	BaseClass::HandleAnimEvent_Impl( pEvent );
 }
 //-----------------------------------------------------------------------------
 // Purpose: Input that sets the sequence of the entity
@@ -1492,59 +1361,17 @@ static constexpr auto SF_ENTMAKER_CHECK_PLAYER_LOOKING = 0x0010;
 // Purpose: An entity that mapmakers can use to ensure there's a required entity never runs out.
 //			i.e. physics cannisters that need to be used.
 //-----------------------------------------------------------------------------
-class CEnvEntityMaker : public CPointEntity
-{
-	DECLARE_CLASS( CEnvEntityMaker, CPointEntity );
-public:
-	DECLARE_DATADESC();
-	DECLARE_ENT_SCRIPTDESC();
-
-	void Spawn_Impl( void );
-	void Activate_Impl( void );
-
-	void		 SpawnEntity( Vector vecAlternateOrigin = vec3_invalid, QAngle vecAlternateAngles = vec3_angle );
-	void		 CheckSpawnThink( void );
-	[[= ks::reflect::Input{ .name = "ForceSpawn", .type = FIELD_VOID } ]] void		 InputForceSpawn( inputdata_t &inputdata );
-	[[= ks::reflect::Input{ .name = "ForceSpawnAtEntityOrigin", .type = FIELD_STRING } ]] void		 InputForceSpawnAtEntityOrigin( inputdata_t &inputdata );
-
-	void		 SpawnEntityFromScript();
-	void		 SpawnEntityAtEntityOriginFromScript( HSCRIPT hEntity );
-	void		 SpawnEntityAtNamedEntityOriginFromScript( const char *pszName );
-	void		 SpawnEntityAtLocationFromScript( const Vector &vecAlternateOrigin, const Vector &vecAlternateAngles );
-
-private:
-
-	CPointTemplate *FindTemplate();
-
-	bool HasRoomToSpawn();
-	bool IsPlayerLooking();
-
-	Vector			m_vecEntityMins;
-	Vector			m_vecEntityMaxs;
-	EHANDLE			m_hCurrentInstance;
-	EHANDLE			m_hCurrentBlocker;	// Last entity that blocked us spawning something
-	Vector			m_vecBlockerOrigin;
-
-	// Movement after spawn
-	[[= ks::reflect::Key{ .name = "PostSpawnDirection" } ]] QAngle			m_angPostSpawnDirection;
-	[[= ks::reflect::Key{ .name = "PostSpawnDirectionVariance" } ]] float			m_flPostSpawnDirectionVariance;
-	[[= ks::reflect::Key{ .name = "PostSpawnSpeed" } ]] float			m_flPostSpawnSpeed;
-	[[= ks::reflect::Key{ .name = "PostSpawnInheritAngles" } ]] bool			m_bPostSpawnUseAngles;
-
-	[[= ks::reflect::Key{ .name = "EntityTemplate" } ]] string_t		m_iszTemplate;
-
-	[[= ks::reflect::Key{ .name = "OnEntitySpawned" } ]] COutputEvent	m_pOutputOnSpawned;
-	[[= ks::reflect::Key{ .name = "OnEntityFailedSpawn" } ]] COutputEvent	m_pOutputOnFailedSpawn;
-};
 
 IMPLEMENT_REFLECT_DATAMAP( CEnvEntityMaker )
 
-BEGIN_ENT_SCRIPTDESC( CEnvEntityMaker, CBaseEntity, "env_entity_maker" )
+BEGIN_SCRIPTDESC( CEnvEntityMaker, CBaseEntity, "env_entity_maker" )
 	DEFINE_SCRIPTFUNC_NAMED( SpawnEntityFromScript, "SpawnEntity", "Create an entity at the location of the maker" )
 	DEFINE_SCRIPTFUNC_NAMED( SpawnEntityAtEntityOriginFromScript, "SpawnEntityAtEntityOrigin", "Create an entity at the location of a specified entity instance" )
 	DEFINE_SCRIPTFUNC_NAMED( SpawnEntityAtNamedEntityOriginFromScript, "SpawnEntityAtNamedEntityOrigin", "Create an entity at the location of a named entity" )
 	DEFINE_SCRIPTFUNC_NAMED( SpawnEntityAtLocationFromScript, "SpawnEntityAtLocation", "Create an entity at a specified location and orientaton, orientation is Euler angle in degrees (pitch, yaw, roll)" )
 END_SCRIPTDESC()
+
+ScriptClassDesc_t *CEnvEntityMaker::GetScriptDesc_Impl() { return ::GetScriptDesc( this ); }
 
 LINK_ENTITY_TO_CLASS( env_entity_maker, CEnvEntityMaker );
 
@@ -1588,7 +1415,7 @@ void CEnvEntityMaker::Activate_Impl( void )
 CPointTemplate *CEnvEntityMaker::FindTemplate()
 {
 	// Find our point_template
-	CPointTemplate *pTemplate = dynamic_cast<CPointTemplate *>(gEntList.FindEntityByName( nullptr, STRING(m_iszTemplate) ));
+	CPointTemplate *pTemplate = entity_cast<CPointTemplate>(gEntList.FindEntityByName( nullptr, STRING(m_iszTemplate) ));
 	if ( !pTemplate )
 	{
 		Warning( "env_entity_maker %s failed to find template %s.\n", GetEntityName().ToCStr(), STRING(m_iszTemplate) );
@@ -1870,37 +1697,6 @@ using namespace ::ks::reflect;
 //-----------------------------------------------------------------------------
 // Purpose: 
 //-----------------------------------------------------------------------------
-class CEnvInstructorHint : public CPointEntity
-{
-public:
-	DECLARE_CLASS( CEnvInstructorHint, CPointEntity );
-	DECLARE_DATADESC();
-
-private:
-	[[= ks::reflect::Input{ .name = "ShowHint", .type = FIELD_STRING } ]] void InputShowHint( inputdata_t &inputdata );
-	[[= ks::reflect::Input{ .name = "EndHint", .type = FIELD_VOID } ]] void InputEndHint( inputdata_t &inputdata );
-	
-	[[= ks::reflect::Key{ .name = "hint_replace_key" } ]] string_t	m_iszReplace_Key;
-	[[= ks::reflect::Key{ .name = "hint_target" } ]] string_t	m_iszHintTargetEntity;
-	[[= ks::reflect::Key{ .name = "hint_timeout" } ]] int			m_iTimeout;
-	[[= ks::reflect::Key{ .name = "hint_icon_onscreen" } ]] string_t	m_iszIcon_Onscreen;
-	[[= ks::reflect::Key{ .name = "hint_icon_offscreen" } ]] string_t	m_iszIcon_Offscreen;
-	[[= ks::reflect::Key{ .name = "hint_caption" } ]] string_t	m_iszCaption;
-	[[= ks::reflect::Key{ .name = "hint_activator_caption" } ]] string_t	m_iszActivatorCaption;
-	[[= ks::reflect::Key{ .name = "hint_color" } ]] color32		m_Color;
-	[[= ks::reflect::Key{ .name = "hint_icon_offset" } ]] float		m_fIconOffset;
-	[[= ks::reflect::Key{ .name = "hint_range" } ]] float		m_fRange;
-	[[= ks::reflect::Key{ .name = "hint_pulseoption" } ]] uint8		m_iPulseOption;
-	[[= ks::reflect::Key{ .name = "hint_alphaoption" } ]] uint8		m_iAlphaOption;
-	[[= ks::reflect::Key{ .name = "hint_shakeoption" } ]] uint8		m_iShakeOption;
-	[[= ks::reflect::Key{ .name = "hint_static" } ]] bool		m_bStatic;
-	[[= ks::reflect::Key{ .name = "hint_nooffscreen" } ]] bool		m_bNoOffscreen;
-	[[= ks::reflect::Key{ .name = "hint_forcecaption" } ]] bool		m_bForceCaption;
-	[[= ks::reflect::Key{ .name = "hint_binding" } ]] string_t	m_iszBinding;
-	[[= ks::reflect::Key{ .name = "hint_gamepad_binding" } ]] string_t	m_iszGamepadBinding;
-	[[= ks::reflect::Key{ .name = "hint_allow_nodraw_target" } ]] bool		m_bAllowNoDrawTarget;
-	[[= ks::reflect::Key{ .name = "hint_local_player_only" } ]] bool		m_bLocalPlayerOnly;
-};
 
 LINK_ENTITY_TO_CLASS( env_instructor_hint, CEnvInstructorHint );
 
@@ -2014,17 +1810,6 @@ void CEnvInstructorHint::InputEndHint( inputdata_t &inputdata )
 //-----------------------------------------------------------------------------
 // Purpose: A generic target entity that gets replicated to the client for instructor hint targetting
 //-----------------------------------------------------------------------------
-class CInfoInstructorHintTarget : public CPointEntity
-{
-public:
-	DECLARE_CLASS( CInfoInstructorHintTarget, CPointEntity );
-
-	int UpdateTransmitState_Impl( void )	// set transmit filter to transmit always
-	{
-		return SetTransmitState( FL_EDICT_ALWAYS );
-	}
-
-};
 
 LINK_ENTITY_TO_CLASS( info_target_instructor_hint, CInfoInstructorHintTarget );
 
@@ -2045,31 +1830,6 @@ static constexpr auto CL_EVENT_SPRITEGROUP_CREATE = 6002;
 //-----------------------------------------------------------------------------
 // An entity which emits other entities at points 
 //-----------------------------------------------------------------------------
-class CEnvParticleScript : public CBaseAnimating
-{
-	[[= ks::reflect::NetTable{ .name = "DT_EnvParticleScript" } ]]
-	static constexpr bool ks_class = true;
-
-public:
-	DECLARE_CLASS( CEnvParticleScript, CBaseAnimating );
-	DECLARE_SERVERCLASS();
-	DECLARE_DATADESC();
-
-	CEnvParticleScript();
-
-	void Precache_Impl();
-	void Spawn_Impl();
-	void Activate_Impl();
-	int  UpdateTransmitState_Impl();
-
-	[[= ks::reflect::Input{ .name = "SetSequence", .type = FIELD_STRING } ]] void InputSetSequence( inputdata_t &inputdata );
-
-private:
-
-	void	PrecacheAnimationEventMaterials();
-
-	CNetworkVar( float, m_flSequenceScale, [[= ks::reflect::Net{ .bits = 0, .flags = SPROP_NOSCALE } ]] );
-};
 
 //-----------------------------------------------------------------------------
 // Save/load 
@@ -2588,7 +2348,7 @@ void CC_CreateFlashlight( const CCommand &args )
 	QAngle angles = pPlayer->EyeAngles();
 	Vector origin = pPlayer->EyePosition();		
 
-	CEnvProjectedTexture *pFlashlight = dynamic_cast< CEnvProjectedTexture * >( CreateEntityByName("env_projectedtexture") );
+	CEnvProjectedTexture *pFlashlight = entity_cast<CEnvProjectedTexture>( CreateEntityByName("env_projectedtexture") );
 	if( args.ArgC() > 1 )
 	{
 		pFlashlight->SetName( AllocPooledString( args[1] ) );
@@ -2612,39 +2372,6 @@ void SendProxy_String_tToString( const SendProp *pProp, const void *pStruct, con
 //-----------------------------------------------------------------------------
 // Purpose: 
 //-----------------------------------------------------------------------------
-class CEnvScreenOverlay : public CPointEntity
-{
-	[[= ks::reflect::NetTable{ .name = "DT_EnvScreenOverlay" } ]]
-	static constexpr bool ks_class = true;
-
-	DECLARE_CLASS( CEnvScreenOverlay, CPointEntity );
-public:
-	DECLARE_DATADESC();
-	DECLARE_SERVERCLASS();
-
-	CEnvScreenOverlay();
-
-	// Always transmit to clients
-	int UpdateTransmitState_Impl();
-	void Spawn_Impl( void );
-	void Precache_Impl( void );
-
-	[[= ks::reflect::Input{ .name = "StartOverlays", .type = FIELD_VOID } ]] void	InputStartOverlay( inputdata_t &inputdata );
-	[[= ks::reflect::Input{ .name = "StopOverlays", .type = FIELD_VOID } ]] void	InputStopOverlay( inputdata_t &inputdata );
-	[[= ks::reflect::Input{ .name = "SwitchOverlay", .type = FIELD_INTEGER } ]] void	InputSwitchOverlay( inputdata_t &inputdata );
-
-	void	SetActive( bool bActive ) { m_bIsActive = bActive; }
-	
-protected:
-	CNetworkArray( string_t, m_iszOverlayNames, MAX_SCREEN_OVERLAYS, [[= ks::reflect::Key{ .name = "OverlayName10", .index = 9 } ]]  [[= ks::reflect::Key{ .name = "OverlayName9", .index = 8 } ]]  [[= ks::reflect::Key{ .name = "OverlayName8", .index = 7 } ]]  [[= ks::reflect::Key{ .name = "OverlayName7", .index = 6 } ]]  [[= ks::reflect::Key{ .name = "OverlayName6", .index = 5 } ]]  [[= ks::reflect::Key{ .name = "OverlayName5", .index = 4 } ]]  [[= ks::reflect::Key{ .name = "OverlayName4", .index = 3 } ]]  [[= ks::reflect::Key{ .name = "OverlayName3", .index = 2 } ]]  [[= ks::reflect::Key{ .name = "OverlayName2", .index = 1 } ]]  [[= ks::reflect::Key{ .name = "OverlayName1", .index = 0 } ]]
-	               [[= ks::reflect::Net{ .enc = ks::reflect::WireEnc::String, .varlen = true } ]]
-	               [[= ks::reflect::Proxy<SendProxy_String_tToString, ks::reflect::WireSide::Send>{} ]] );
-	CNetworkArray( float, m_flOverlayTimes, MAX_SCREEN_OVERLAYS, [[= ks::reflect::Key{ .name = "OverlayTime10", .index = 9 } ]]  [[= ks::reflect::Key{ .name = "OverlayTime9", .index = 8 } ]]  [[= ks::reflect::Key{ .name = "OverlayTime8", .index = 7 } ]]  [[= ks::reflect::Key{ .name = "OverlayTime7", .index = 6 } ]]  [[= ks::reflect::Key{ .name = "OverlayTime6", .index = 5 } ]]  [[= ks::reflect::Key{ .name = "OverlayTime5", .index = 4 } ]]  [[= ks::reflect::Key{ .name = "OverlayTime4", .index = 3 } ]]  [[= ks::reflect::Key{ .name = "OverlayTime3", .index = 2 } ]]  [[= ks::reflect::Key{ .name = "OverlayTime2", .index = 1 } ]]  [[= ks::reflect::Key{ .name = "OverlayTime1", .index = 0 } ]]
-	               [[= ks::reflect::Net{ .bits = 11, .low = -1.0f, .high = 63.0f, .flags = SPROP_ROUNDDOWN, .varlen = true } ]] );
-	CNetworkVar( float, m_flStartTime, [[= ks::reflect::Net{ .bits = 32, .flags = SPROP_NOSCALE } ]] );
-	CNetworkVar( int, m_iDesiredOverlay, [[= ks::reflect::Net{ .bits = 5 } ]] );
-	CNetworkVar( bool, m_bIsActive, [[= ks::reflect::Net{} ]] );
-};
 
 LINK_ENTITY_TO_CLASS( env_screenoverlay, CEnvScreenOverlay );
 
@@ -2755,30 +2482,6 @@ void CEnvScreenOverlay::InputStopOverlay( inputdata_t &inputdata )
 //
 // ====================================================================================
 
-class CEnvScreenEffect : public CPointEntity
-{
-	[[= ks::reflect::NetTable{ .name = "DT_EnvScreenEffect" } ]]
-	static constexpr bool ks_class = true;
-
-	DECLARE_CLASS( CEnvScreenEffect, CPointEntity );
-public:
-	DECLARE_DATADESC();
-	DECLARE_SERVERCLASS();
-
-	// We always want to be sent to the client
-	CEnvScreenEffect( void ) { 	AddEFlags( EFL_FORCE_CHECK_TRANSMIT ); }
-	int UpdateTransmitState_Impl( void )	{ return SetTransmitState( FL_EDICT_ALWAYS ); }
-	void Spawn_Impl( void );
-	void Precache_Impl( void );
-
-private:
-
-	[[= ks::reflect::Input{ .name = "StartEffect", .type = FIELD_FLOAT } ]] void InputStartEffect( inputdata_t &inputdata );
-	[[= ks::reflect::Input{ .name = "StopEffect", .type = FIELD_FLOAT } ]] void InputStopEffect( inputdata_t &inputdata );
-
-	CNetworkVar( float, m_flDuration, [[= ks::reflect::Net{ .bits = 0, .flags = SPROP_NOSCALE } ]] );
-	CNetworkVar( int, m_nType, [[= ks::reflect::Net{ .bits = 32, .flags = SPROP_UNSIGNED } ]] [[= ks::reflect::Key{ .name = "type" } ]] );
-};
 
 LINK_ENTITY_TO_CLASS( env_screeneffect, CEnvScreenEffect );
 
@@ -2829,18 +2532,6 @@ struct inputdata_t;
 
 using namespace ::ks::reflect;
 
-class CTextureToggle : public CPointEntity
-{
-public:
-	DECLARE_CLASS( CTextureToggle, CPointEntity );
-
-	[[= ks::reflect::Input{ .name = "IncrementTextureIndex", .type = FIELD_VOID } ]] void	InputIncrementBrushTexIndex( inputdata_t &inputdata );
-	[[= ks::reflect::Input{ .name = "SetTextureIndex", .type = FIELD_INTEGER } ]] void	InputSetBrushTexIndex( inputdata_t &inputdata );
-
-private:
-	
-	DECLARE_DATADESC();
-};
 
 LINK_ENTITY_TO_CLASS( env_texturetoggle, CTextureToggle );
 
@@ -2884,7 +2575,6 @@ struct inputdata_t;
 using namespace ::ks::reflect;
 
 // Spawn Flags
-static constexpr auto SF_TONEMAP_MASTER = 0x0001;
 
 // 0 - eyes fully closed / fully black
 // 1 - nominal 
@@ -2893,53 +2583,6 @@ static constexpr auto SF_TONEMAP_MASTER = 0x0001;
 //-----------------------------------------------------------------------------
 // Purpose: Entity that controls player's tonemap
 //-----------------------------------------------------------------------------
-class CEnvTonemapController : public CPointEntity
-{
-	[[= ks::reflect::NetTable{ .name = "DT_EnvTonemapController" } ]]
-	static constexpr bool ks_class = true;
-
-	DECLARE_CLASS( CEnvTonemapController, CPointEntity );
-public:
-	DECLARE_DATADESC();
-	DECLARE_SERVERCLASS();
-
-	CEnvTonemapController();
-
-	void	Spawn_Impl( void );
-	int		UpdateTransmitState_Impl( void );
-
-	bool	IsMaster( void ) const					{ return HasSpawnFlags( SF_TONEMAP_MASTER ); }
-
-	// Inputs
-	[[= ks::reflect::Input{ .name = "SetTonemapRate", .type = FIELD_FLOAT } ]] void	InputSetTonemapRate( inputdata_t &inputdata );
-	[[= ks::reflect::Input{ .name = "SetAutoExposureMin", .type = FIELD_FLOAT } ]] void	InputSetAutoExposureMin( inputdata_t &inputdata );
-	[[= ks::reflect::Input{ .name = "SetAutoExposureMax", .type = FIELD_FLOAT } ]] void	InputSetAutoExposureMax( inputdata_t &inputdata );
-	[[= ks::reflect::Input{ .name = "UseDefaultAutoExposure", .type = FIELD_VOID } ]] void	InputUseDefaultAutoExposure( inputdata_t &inputdata );
-	[[= ks::reflect::Input{ .name = "SetBloomScale", .type = FIELD_FLOAT } ]] void	InputSetBloomScale( inputdata_t &inputdata );
-	[[= ks::reflect::Input{ .name = "UseDefaultBloomScale", .type = FIELD_VOID } ]] void	InputUseDefaultBloomScale( inputdata_t &inputdata );
-	[[= ks::reflect::Input{ .name = "SetBloomScaleRange", .type = FIELD_FLOAT } ]] void	InputSetBloomScaleRange( inputdata_t &inputdata );
-
-	[[= ks::reflect::Input{ .name = "SetBloomExponent", .type = FIELD_FLOAT } ]] void	InputSetBloomExponent( inputdata_t &inputdata );
-	[[= ks::reflect::Input{ .name = "SetBloomSaturation", .type = FIELD_FLOAT } ]] void	InputSetBloomSaturation( inputdata_t &inputdata );
-	[[= ks::reflect::Input{ .name = "SetTonemapPercentTarget", .type = FIELD_FLOAT } ]] void	InputSetTonemapPercentTarget( inputdata_t &inputdata );
-	[[= ks::reflect::Input{ .name = "SetTonemapPercentBrightPixels", .type = FIELD_FLOAT } ]] void	InputSetTonemapPercentBrightPixels( inputdata_t &inputdata );
-	[[= ks::reflect::Input{ .name = "SetTonemapMinAvgLum", .type = FIELD_FLOAT } ]] void	InputSetTonemapMinAvgLum( inputdata_t &inputdata );
-
-public:
-	CNetworkVar( bool, m_bUseCustomAutoExposureMin, [[= ks::reflect::Net{ .bits = 1, .flags = SPROP_UNSIGNED } ]] );
-	CNetworkVar( bool, m_bUseCustomAutoExposureMax, [[= ks::reflect::Net{ .bits = 1, .flags = SPROP_UNSIGNED } ]] );
-	CNetworkVar( bool, m_bUseCustomBloomScale, [[= ks::reflect::Net{ .bits = 1, .flags = SPROP_UNSIGNED } ]] );
-	CNetworkVar( float, m_flCustomAutoExposureMin, [[= ks::reflect::Net{ .bits = 0, .flags = SPROP_NOSCALE } ]] );
-	CNetworkVar( float, m_flCustomAutoExposureMax, [[= ks::reflect::Net{ .bits = 0, .flags = SPROP_NOSCALE } ]] );
-	CNetworkVar( float, m_flCustomBloomScale, [[= ks::reflect::Net{ .bits = 0, .flags = SPROP_NOSCALE } ]] );
-	CNetworkVar( float, m_flCustomBloomScaleMinimum, [[= ks::reflect::Net{ .bits = 0, .flags = SPROP_NOSCALE } ]] );
-	CNetworkVar( float, m_flBloomExponent, [[= ks::reflect::Net{ .bits = 0, .flags = SPROP_NOSCALE } ]] );
-	CNetworkVar( float, m_flBloomSaturation, [[= ks::reflect::Net{ .bits = 0, .flags = SPROP_NOSCALE } ]] );
-	CNetworkVar( float, m_flTonemapPercentTarget, [[= ks::reflect::Net{ .bits = 0, .flags = SPROP_NOSCALE } ]] );
-	CNetworkVar( float, m_flTonemapPercentBrightPixels, [[= ks::reflect::Net{ .bits = 0, .flags = SPROP_NOSCALE } ]] );
-	CNetworkVar( float, m_flTonemapMinAvgLum, [[= ks::reflect::Net{ .bits = 0, .flags = SPROP_NOSCALE } ]] );
-	CNetworkVar( float, m_flTonemapRate, [[= ks::reflect::Net{ .bits = 0, .flags = SPROP_NOSCALE } ]] );
-};
 
 LINK_ENTITY_TO_CLASS( env_tonemap_controller, CEnvTonemapController );
 
@@ -3135,7 +2778,7 @@ void CTonemapTrigger::EndTouch_Impl( CBaseEntity *other )
 //-----------------------------------------------------------------------------
 // Purpose: Clear out the tonemap controller.
 //-----------------------------------------------------------------------------
-void CTonemapSystem::LevelInitPreEntity( void )
+void CTonemapSystem::LevelInitPreEntity_Impl( void )
 {
 	m_hMasterController = nullptr;
 }
@@ -3144,7 +2787,7 @@ void CTonemapSystem::LevelInitPreEntity( void )
 // Purpose: On level load find the master tonemap controller.  If no controller is 
 //			set as Master, use the first tonemap controller found.
 //-----------------------------------------------------------------------------
-void CTonemapSystem::LevelInitPostEntity( void )
+void CTonemapSystem::LevelInitPostEntity_Impl( void )
 {
 	// Overall master controller
 	CEnvTonemapController *pTonemapController = nullptr;
@@ -3261,7 +2904,7 @@ CEnvWindShared::~CEnvWindShared()
 {
 	if (m_pWindSound)
 	{
-		CSoundEnvelopeController::GetController().Shutdown( m_pWindSound );
+		CSoundEnvelopeController::GetController().ShutdownSound( m_pWindSound );
 	}
 	ks::erase_first( s_windControllers, this );
 }
@@ -3525,23 +3168,6 @@ using namespace ::ks::reflect;
 
 static constexpr auto ENV_ZOOM_OVERRIDE = (1<<0);
 
-class CEnvZoom : public CPointEntity
-{
-public:
-	DECLARE_CLASS( CEnvZoom, CPointEntity );
-
-	[[= ks::reflect::Input{ .name = "Zoom", .type = FIELD_VOID } ]] void	InputZoom( inputdata_t &inputdata );
-	[[= ks::reflect::Input{ .name = "UnZoom", .type = FIELD_VOID } ]] void	InputUnZoom( inputdata_t &inputdata );
-
-	int	GetFOV( void ) { return m_nFOV;	}
-	float GetSpeed( void ) { return m_flSpeed;	}
-private:
-
-	[[= ks::reflect::Key{ .name = "Rate" } ]] float	m_flSpeed;
-	[[= ks::reflect::Key{ .name = "FOV" } ]] int		m_nFOV;
-
-	DECLARE_DATADESC();
-};
 
 LINK_ENTITY_TO_CLASS( env_zoom, CEnvZoom );
 
@@ -3549,7 +3175,7 @@ IMPLEMENT_REFLECT_DATAMAP( CEnvZoom )
 
 bool CanOverrideEnvZoomOwner( CBaseEntity *pZoomOwner )
 {
-	CEnvZoom *pZoom = dynamic_cast<CEnvZoom*>(pZoomOwner );
+	CEnvZoom *pZoom = entity_cast<CEnvZoom>(pZoomOwner );
 
 	if ( pZoom == nullptr || pZoom && pZoom->HasSpawnFlags( ENV_ZOOM_OVERRIDE ) == false )
 		 return false;
@@ -3561,7 +3187,7 @@ float GetZoomOwnerDesiredFOV( CBaseEntity *pZoomOwner )
 {
 	if ( CanOverrideEnvZoomOwner( pZoomOwner ) )
 	{
-		CEnvZoom *pZoom = dynamic_cast<CEnvZoom*>( pZoomOwner );
+		CEnvZoom *pZoom = entity_cast<CEnvZoom>( pZoomOwner );
 
 		return pZoom->GetFOV();
 	}
@@ -3617,97 +3243,7 @@ using namespace ::ks::reflect;
 // Keeps us from doing strcmps in the tracefilter.
 string_t g_iszPhysicsPropClassname;
 
-enum Touch_t
-{
-	touch_none = 0,
-	touch_player_only,
-	touch_npc_only,
-	touch_player_or_npc,
-	touch_player_or_npc_or_physicsprop,
-};
 
-class CEnvBeam : public CBeam
-{
-	[[= ks::reflect::KeyFrom<"m_nClipStyle", ks::reflect::Key{ .name = "ClipStyle" } >{} ]]
-	static constexpr bool ks_class = true;
-
-public:
-	DECLARE_CLASS( CEnvBeam, CBeam );
-
-	void	Spawn_Impl( void );
-	void	Precache_Impl( void );
-	void	Activate_Impl( void );
-
-	void	StrikeThink( void );
-	void	UpdateThink( void );
-	void	RandomArea( void );
-	void	RandomPoint( const Vector &vecSrc );
-	void	Zap( const Vector &vecSrc, const Vector &vecDest );
-
-	void	Strike( void );
-
-	bool	PassesTouchFilters(CBaseEntity *pOther);
-
-	[[= ks::reflect::Input{ .name = "TurnOn", .type = FIELD_VOID } ]] void InputTurnOn( inputdata_t &inputdata );
-	[[= ks::reflect::Input{ .name = "TurnOff", .type = FIELD_VOID } ]] void InputTurnOff( inputdata_t &inputdata );
-	[[= ks::reflect::Input{ .name = "Toggle", .type = FIELD_VOID } ]] void InputToggle( inputdata_t &inputdata );
-	[[= ks::reflect::Input{ .name = "StrikeOnce", .type = FIELD_VOID } ]] void InputStrikeOnce( inputdata_t &inputdata );
-
-	void TurnOn( void );
-	void TurnOff( void );
-	void Toggle( void );
-	
-	const char *GetDecalName( void ){ return STRING( m_iszDecal );}
-
-	inline bool ServerSide( void )
-	{
-		if ( m_life == 0 && !HasSpawnFlags(SF_BEAM_RING) )
-			return true;
-
-		return false;
-	}
-
-	DECLARE_DATADESC();
-
-	void	BeamUpdateVars( void );
-
-protected:
-	// true if the end point vecline was specified in hammer
-	inline bool HasEndPointHandle() { return !m_vEndPointRelative.IsZero();  }
-
-	int		m_active;
-	int		m_spriteTexture;
-
-	[[= ks::reflect::Key{ .name = "LightningStart" } ]] string_t m_iszStartEntity;
-	[[= ks::reflect::Key{ .name = "LightningEnd" } ]] string_t m_iszEndEntity;
-	[[= ks::reflect::Key{ .name = "life" } ]] float	m_life;
-	[[= ks::reflect::Key{ .name = "BoltWidth" } ]] float	m_boltWidth;
-	[[= ks::reflect::Key{ .name = "NoiseAmplitude" } ]] float	m_noiseAmplitude;
-	[[= ks::reflect::Key{ .name = "TextureScroll" } ]] int		m_speed;
-	[[= ks::reflect::Key{ .name = "StrikeTime" } ]] float	m_restrike;
-	[[= ks::reflect::Key{ .name = "texture" } ]] string_t m_iszSpriteName;
-	[[= ks::reflect::Key{ .name = "framestart" } ]] int		m_frameStart;
-
-	// endpoint may be optionally specified as a vecline instead of a target entity. 
-	// note: this mechanism seems rather roundabout, because the parent CBeam has
-	// the m_vecEndPos data member; however, the CEnvBeam is programmed to overwrite it 
-	// each frame with the position of a target entity, so the easiest way to 
-	// implement this behavior was to put this bit of redundant data in the child
-	// class and have it get written back every frame. If this bothers you, 
-	// please fix it.
-	[[= ks::reflect::Key{ .name = "targetpoint" } ]] Vector m_vEndPointWorld;  // this is the point as read from the level spec; however it's not used, because
-	Vector m_vEndPointRelative; // on spawn, endpoint is transformed into local space here.
-
-	[[= ks::reflect::Key{ .name = "Radius" } ]] float	m_radius;
-
-	[[= ks::reflect::Key{ .name = "TouchType" } ]] Touch_t		m_TouchType;
-	[[= ks::reflect::Key{ .name = "filtername" } ]] string_t	m_iFilterName;
-	EHANDLE		m_hFilter;
-
-	[[= ks::reflect::Key{ .name = "decalname" } ]] string_t		m_iszDecal;
-
-	[[= ks::reflect::Key{ .name = "OnTouchedByEntity" } ]] COutputEvent	m_OnTouchedByEntity;
-};
 
 LINK_ENTITY_TO_CLASS( env_beam, CEnvBeam );
 
@@ -3817,7 +3353,7 @@ void CEnvBeam::Activate_Impl( void )
 	// Get a handle to my filter entity if there is one
 	if (m_iFilterName != NULL_STRING)
 	{
-		m_hFilter = dynamic_cast<CBaseFilter *>(gEntList.FindEntityByName( nullptr, m_iFilterName ));
+		m_hFilter = entity_cast<CBaseFilter>(gEntList.FindEntityByName( nullptr, m_iFilterName ));
 	}
 
 	BaseClass::Activate_Impl();
@@ -4062,7 +3598,7 @@ void CEnvBeam::Strike( void )
 	
 }
 
-class CTraceFilterPlayersNPCs : public ITraceFilter
+class CTraceFilterPlayersNPCs
 {
 public:
 	bool ShouldHitEntity( IHandleEntity *pServerEntity, int contentsMask )
@@ -4076,13 +3612,13 @@ public:
 
 		return false;
 	}
-	virtual TraceType_t	GetTraceType() const
+	TraceType_t	GetTraceType() const
 	{
 		return TRACE_ENTITIES_ONLY;
 	}
 };
 
-class CTraceFilterPlayersNPCsPhysicsProps : public ITraceFilter
+class CTraceFilterPlayersNPCsPhysicsProps
 {
 public:
 	bool ShouldHitEntity( IHandleEntity *pServerEntity, int contentsMask )
@@ -4096,7 +3632,7 @@ public:
 
 		return false;
 	}
-	virtual TraceType_t	GetTraceType() const
+	TraceType_t	GetTraceType() const
 	{
 		return TRACE_ENTITIES_ONLY;
 	}
@@ -4370,40 +3906,6 @@ using namespace ::ks::reflect;
 
 // Purpose: Implements visual effects entities: sprites, beams, bubbles, etc.
 
-class CEnvFade : public CLogicalEntity
-{
-private:
-
-	[[= ks::reflect::Key{ .name = "duration" } ]] float m_Duration;
-	[[= ks::reflect::Key{ .name = "holdtime" } ]] float m_HoldTime;
-
-	[[= ks::reflect::Key{ .name = "OnBeginFade" } ]] COutputEvent m_OnBeginFade;
-
-	DECLARE_DATADESC();
-
-	float m_flFadeStartTime;
-	float m_flReverseFadeStartTime;
-	[[= ks::reflect::Key{ .name = "ReverseFadeDuration" } ]] float m_flReverseFadeDuration;
-
-public:
-	DECLARE_CLASS( CEnvFade, CLogicalEntity );
-
-	CEnvFade();
-
-	void Spawn_Impl( void );
-
-	inline float Duration( void ) { return m_Duration; }
-	inline float HoldTime( void ) { return m_HoldTime; }
-
-	inline void SetDuration( float duration ) { m_Duration = duration; }
-	inline void SetHoldTime( float hold ) { m_HoldTime = hold; }
-
-	int DrawDebugTextOverlays_Impl(void);
-
-	// Inputs
-	[[= ks::reflect::Input{ .name = "Fade", .type = FIELD_VOID } ]] void InputFade( inputdata_t &inputdata );
-	[[= ks::reflect::Input{ .name = "FadeReverse", .type = FIELD_VOID } ]] void InputReverseFade( inputdata_t &inputdata );
-};
 
 LINK_ENTITY_TO_CLASS( env_fade, CEnvFade );
 
@@ -4634,20 +4136,6 @@ using namespace ::ks::reflect;
 //-----------------------------------------------------------------------------
 // Purpose: 
 //-----------------------------------------------------------------------------
-class CEnvHudHint : public CPointEntity
-{
-public:
-	DECLARE_CLASS( CEnvHudHint, CPointEntity );
-
-	void	Spawn_Impl( void );
-	void	Precache_Impl( void );
-
-private:
-	[[= ks::reflect::Input{ .name = "ShowHudHint", .type = FIELD_VOID } ]] void InputShowHudHint( inputdata_t &inputdata );
-	[[= ks::reflect::Input{ .name = "HideHudHint", .type = FIELD_VOID } ]] void InputHideHudHint( inputdata_t &inputdata );
-	[[= ks::reflect::Key{ .name = "message" } ]] string_t m_iszMessage;
-	DECLARE_DATADESC();
-};
 
 LINK_ENTITY_TO_CLASS( env_hudhint, CEnvHudHint );
 
@@ -5070,28 +4558,6 @@ void CMessage::Use_Impl( CBaseEntity *pActivator, CBaseEntity *pCaller, USE_TYPE
 	InputShowMessage( inputdata );
 }
 
-class CCredits : public CPointEntity
-{
-public:
-	DECLARE_CLASS( CMessage, CPointEntity );
-	DECLARE_DATADESC();
-
-	void	Spawn_Impl( void );
-	[[= ks::reflect::Input{ .name = "RollCredits", .type = FIELD_VOID } ]] void	InputRollCredits( inputdata_t &inputdata );
-	[[= ks::reflect::Input{ .name = "RollOutroCredits", .type = FIELD_VOID } ]] void	InputRollOutroCredits( inputdata_t &inputdata );
-	[[= ks::reflect::Input{ .name = "ShowLogo", .type = FIELD_VOID } ]] void	InputShowLogo( inputdata_t &inputdata );
-	[[= ks::reflect::Input{ .name = "SetLogoLength", .type = FIELD_FLOAT } ]] void	InputSetLogoLength( inputdata_t &inputdata );
-
-	[[= ks::reflect::Key{ .name = "OnCreditsDone" } ]] COutputEvent m_OnCreditsDone;
-
-	void OnRestore_Impl();
-private:
-
-	void		RollOutroCredits();
-
-	bool		m_bRolledOutroCredits;
-	float		m_flLogoLength;
-};
 
 LINK_ENTITY_TO_CLASS( env_credits, CCredits );
 
@@ -5199,22 +4665,6 @@ void CCredits::InputRollCredits( inputdata_t &inputdata )
 //-----------------------------------------------------------------------------
 // Purpose: Play the outtro stats at the end of the campaign
 //-----------------------------------------------------------------------------
-class COuttroStats : public CPointEntity
-{
-public:
-	DECLARE_CLASS( COuttroStats, CPointEntity );
-	DECLARE_DATADESC();
-
-	void Spawn_Impl( void );
-	[[= ks::reflect::Input{ .name = "RollCredits", .type = FIELD_VOID } ]] void InputRollCredits( inputdata_t &inputdata );
-	[[= ks::reflect::Input{ .name = "RollStatsCrawl", .type = FIELD_VOID } ]] void InputRollStatsCrawl( inputdata_t &inputdata );
-	[[= ks::reflect::Input{ .name = "SkipStateChanged", .type = FIELD_VOID } ]] void InputSkipStateChanged( inputdata_t &inputdata );
-
-	void SkipThink( void );
-	void CalcSkipState( int &skippingPlayers, int &totalPlayers );
-
-	[[= ks::reflect::Key{ .name = "OnOuttroStatsDone" } ]] COutputEvent m_OnOuttroStatsDone;
-};
 
 //-----------------------------------------------------------------------------
 LINK_ENTITY_TO_CLASS( env_outtro_stats, COuttroStats );
@@ -5314,75 +4764,9 @@ using namespace ::ks::reflect;
 // Purpose: Implements a screen shake effect that can also shake physics objects.
 // NOTE: UTIL_ScreenShake() will only shake players who are on the ground
 
-class CPhysicsShake : public IMotionEvent
-{
-	DECLARE_SIMPLE_DATADESC();
-
-public:
-	virtual simresult_e	Simulate( IPhysicsMotionController *pController, IPhysicsObject *pObject, float deltaTime, Vector &linear, AngularImpulse &angular )
-	{
-		Vector contact;
-		if ( !pObject->GetContactPoint( &contact, nullptr ) )
-			return SIM_NOTHING;
-
-		// fudge the force a bit to make it more dramatic
-		pObject->CalculateForceOffset( m_force * (1.0f + pObject->GetMass()*0.4f), contact, &linear, &angular );
-
-		return SIM_LOCAL_FORCE;
-	}
-
-	Vector  m_force;
-};
 
 IMPLEMENT_REFLECT_DATAMAP_SIMPLE( CPhysicsShake )
 
-class CEnvShake : public CPointEntity
-{
-private:
-	[[= ks::reflect::Key{ .name = "amplitude" } ]] float m_Amplitude;
-	[[= ks::reflect::Key{ .name = "frequency" } ]] float m_Frequency;
-	[[= ks::reflect::Key{ .name = "duration" } ]] float m_Duration;
-	[[= ks::reflect::Key{ .name = "radius" } ]] float m_Radius;			// radius of 0 means all players
-	float m_stopTime;
-	float m_nextShake;
-	float m_currentAmp;
-
-	Vector	m_maxForce;
-
-	IPhysicsMotionController	*m_pShakeController;
-	CPhysicsShake				m_shakeCallback;
-
-	DECLARE_DATADESC();
-
-public:
-	DECLARE_CLASS( CEnvShake, CPointEntity );
-
-	virtual ~CEnvShake( void );
-	void	Precache_Impl( void );
-	void	Spawn_Impl( void );
-	void	OnRestore_Impl( void );
-
-	inline	float	Amplitude( void ) { return m_Amplitude; }
-	inline	float	Frequency( void ) { return m_Frequency; }
-	inline	float	Duration( void ) { return m_Duration; }
-	float			Radius( bool bPlayers = true );
-	inline	void	SetAmplitude( float amplitude ) { m_Amplitude = amplitude; }
-	inline	void	SetFrequency( float frequency ) { m_Frequency = frequency; }
-	inline	void	SetDuration( float duration ) { m_Duration = duration; }
-	inline	void	SetRadius( float radius ) { m_Radius = radius; }
-
-	int DrawDebugTextOverlays_Impl(void);
-
-	// Input handlers
-	[[= ks::reflect::Input{ .name = "StartShake", .type = FIELD_VOID } ]] void InputStartShake( inputdata_t &inputdata );
-	[[= ks::reflect::Input{ .name = "StopShake", .type = FIELD_VOID } ]] void InputStopShake( inputdata_t &inputdata );
-	[[= ks::reflect::Input{ .name = "Amplitude", .type = FIELD_FLOAT } ]] void InputAmplitude( inputdata_t &inputdata );
-	[[= ks::reflect::Input{ .name = "Frequency", .type = FIELD_FLOAT } ]] void InputFrequency( inputdata_t &inputdata );
-
-	// Causes the camera/physics shakes to happen:
-	void ApplyShake( ShakeCommand_t command ); 
-	void Think_Impl( void );
-};
 
 LINK_ENTITY_TO_CLASS( env_shake, CEnvShake );
 
@@ -5685,38 +5069,6 @@ static ConCommand shake(side_registry(), "shake", CC_Shake, "Shake the screen.",
 
 // Tilt effect
 
-class CEnvTilt : public CPointEntity
-{
-private:
-	[[= ks::reflect::Key{ .name = "duration" } ]] float m_Duration;
-	[[= ks::reflect::Key{ .name = "radius" } ]] float m_Radius;			// radius of 0 means all players
-	[[= ks::reflect::Key{ .name = "tilttime" } ]] [[= ks::reflect::As{ FIELD_TIME } ]] float m_TiltTime;
-	float m_stopTime;
-
-	DECLARE_DATADESC();
-
-public:
-	DECLARE_CLASS( CEnvShake, CPointEntity );
-
-	void	Precache_Impl( void );
-	void	Spawn_Impl( void );
-
-	QAngle			TiltAngle( void );
-	inline	float	Duration( void ) { return m_Duration; }
-	float			Radius( bool bPlayers = true );
-	inline	float	TiltTime( void ) { return m_TiltTime; }
-	inline	void	SetDuration( float duration ) { m_Duration = duration; }
-	inline	void	SetRadius( float radius ) { m_Radius = radius; }
-
-	int DrawDebugTextOverlays_Impl(void);
-
-	// Input handlers
-	[[= ks::reflect::Input{ .name = "StartTilt", .type = FIELD_VOID } ]] void InputStartTilt( inputdata_t &inputdata );
-	[[= ks::reflect::Input{ .name = "StopTilt", .type = FIELD_VOID } ]] void InputStopTilt( inputdata_t &inputdata );
-
-	// Causes the camera/physics shakes to happen:
-	void ApplyTilt( ShakeCommand_t command ); 
-};
 
 LINK_ENTITY_TO_CLASS( env_tilt, CEnvTilt );
 
@@ -5851,32 +5203,6 @@ static const int SF_SPARK_GLOW				= 128;
 static const int SF_SPARK_SILENT			= 256;
 static const int SF_SPARK_DIRECTIONAL		= 512;
 
-class CEnvSpark : public CPointEntity
-{
-	DECLARE_CLASS( CEnvSpark, CPointEntity );
-
-public:
-	CEnvSpark( void );
-
-	void	Spawn_Impl(void);
-	void	Precache_Impl(void);
-	void	SparkThink(void);
-
-	// Input handlers
-	[[= ks::reflect::Input{ .name = "StartSpark", .type = FIELD_VOID } ]] void InputStartSpark( inputdata_t &inputdata );
-	[[= ks::reflect::Input{ .name = "StopSpark", .type = FIELD_VOID } ]] void InputStopSpark( inputdata_t &inputdata );
-	[[= ks::reflect::Input{ .name = "ToggleSpark", .type = FIELD_VOID } ]] void InputToggleSpark( inputdata_t &inputdata );
-	[[= ks::reflect::Input{ .name = "SparkOnce", .type = FIELD_VOID } ]] void InputSparkOnce( inputdata_t &inputdata );
-	
-	DECLARE_DATADESC();
-
-	[[= ks::reflect::Key{ .name = "MaxDelay" } ]] float			m_flDelay;
-	int				m_nGlowSpriteIndex;
-	[[= ks::reflect::Key{ .name = "Magnitude" } ]] int				m_nMagnitude;
-	[[= ks::reflect::Key{ .name = "TrailLength" } ]] int				m_nTrailLength;
-
-	[[= ks::reflect::Key{ .name = "OnSpark" } ]] COutputEvent	m_OnSpark;
-};
 
 IMPLEMENT_REFLECT_DATAMAP( CEnvSpark )
 
@@ -6013,4 +5339,36 @@ void CEnvSpark::InputToggleSpark( inputdata_t &inputdata )
 	{
 		InputStopSpark( inputdata );
 	}
+}
+
+
+CDebugHistory::~CDebugHistory() = default;
+CEnvEffectsScript::~CEnvEffectsScript() = default;
+CEnvEntityMaker::~CEnvEntityMaker() = default;
+CEnvInstructorHint::~CEnvInstructorHint() = default;
+CInfoInstructorHintTarget::~CInfoInstructorHintTarget() = default;
+CEnvParticleScript::~CEnvParticleScript() = default;
+CEnvScreenOverlay::~CEnvScreenOverlay() = default;
+CEnvScreenEffect::~CEnvScreenEffect() = default;
+CTextureToggle::~CTextureToggle() = default;
+CEnvTonemapController::~CEnvTonemapController() = default;
+CEnvZoom::~CEnvZoom() = default;
+CEnvBeam::~CEnvBeam() = default;
+CEnvFade::~CEnvFade() = default;
+CEnvHudHint::~CEnvHudHint() = default;
+CCredits::~CCredits() = default;
+COuttroStats::~COuttroStats() = default;
+CEnvTilt::~CEnvTilt() = default;
+CEnvSpark::~CEnvSpark() = default;
+
+CCSMLightManager::CCSMLightManager()
+{
+	m_kind = GameSystemKindIds::kind_of< CCSMLightManager >;
+}
+
+CTonemapSystem::CTonemapSystem( char const *name) : CAutoGameSystem( name )
+{
+	m_kind = GameSystemKindIds::kind_of< CTonemapSystem >;
+		m_hMasterController = nullptr;
+	
 }

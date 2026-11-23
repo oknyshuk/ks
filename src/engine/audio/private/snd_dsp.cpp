@@ -4,6 +4,7 @@
 // snd_dsp.c -- audio processing routines
 
 import std;
+import std.compat;
 
 
 
@@ -19,7 +20,6 @@ import ks.core.vprof;
 import ks.math.ssemath;
 import ks.math.vector2d;
 import ks.platform;
-import ks.simd;
 import ks.tier1.byte_reader;
 import ks.tier1.convar;
 import ks.tier1.cvar;

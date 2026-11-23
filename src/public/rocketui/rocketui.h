@@ -4,7 +4,6 @@
 
 import std;
 import ks.platform;
-import ks.simd;
 import ks.tier1.iappsystem;
 import ks.tier1.interfaces;
 #include "shaderapi/IShaderDevice.h"
@@ -30,7 +29,6 @@ enum RocketDesinationContext_t
 
 inline IRocketUI* RocketUI()
 {
-    extern IRocketUI* g_pRocketUI;
     return g_pRocketUI;
 }
 
@@ -45,16 +43,28 @@ typedef bool (*InputHookFn)(const InputEvent_t &event);
 typedef void (*LoadDocumentFn)(void);
 typedef void (*UnloadDocumentFn)(void);
 
-class IRocketUI : public IAppSystem
+class IRocketUI
 {
 public:
+    //--------------------------------------------------------
+    // Lifetime: the startup code calls Connect, Init, Shutdown, Disconnect in a fixed order.
+    //--------------------------------------------------------
+    IRocketUI() = default;
+    IRocketUI( const IRocketUI & ) = delete;
+    IRocketUI &operator=( const IRocketUI & ) = delete;
+
+    bool Connect();
+    void Disconnect();
+    InitReturnVal_t Init();
+    void Shutdown();
+
     // Updates time mostly
-    virtual void RunFrame(float time) = 0;
+    void RunFrame(float time);
     // Reload from Disk
-    virtual bool ReloadDocuments() = 0;
+    bool ReloadDocuments();
 
     // Feed input into UI
-    virtual bool HandleInputEvent(const InputEvent_t &event) = 0;
+    bool HandleInputEvent(const InputEvent_t &event);
 
     // Install the predicate that decides whether the UI owns mouse/keyboard input.
     // Ownership is DERIVED (polled) rather than reference counted on purpose: a
@@ -63,16 +73,16 @@ public:
     // Does the UI own the mouse right now? Derived from RmlUi: true while a visible
     // document allows pointer events (see rocketui/fonts.rcss's siblings -- passive
     // HUD documents declare `pointer-events: none`).
-    virtual bool IsConsumingInput(void) = 0;
+    bool IsConsumingInput(void);
 
     // Install the client's first-refusal input hook (see InputHookFn).
-    virtual void SetInputHook(InputHookFn hookFunc) = 0;
+    void SetInputHook(InputHookFn hookFunc);
 
     // Document manipulation
     // The Load/Unload functions are for hot-reloading, they will be called on rocket_reload.
     // If you want reloading to work with your element, they must be set.
-    virtual Rml::ElementDocument *LoadDocumentFile(RocketDesinationContext_t ctx, const char *filepath,
-            LoadDocumentFn loadDocumentFunc = nullptr, UnloadDocumentFn unloadDocumentFunc = nullptr) = 0;
+    Rml::ElementDocument *LoadDocumentFile(RocketDesinationContext_t ctx, const char *filepath,
+            LoadDocumentFn loadDocumentFunc = nullptr, UnloadDocumentFn unloadDocumentFunc = nullptr);
 
     // Rendering is split so RmlUi stays single-threaded on the MAIN thread:
     //  * RecordHUD/RecordMenu run Context::Render() on the main thread and
@@ -80,17 +90,17 @@ public:
     //  * RenderHUDFrame/RenderMenuFrame take that list, replay it on the
     //    material-system render thread, and free it. Passing nullptr is a safe
     //    no-op. Ownership of the list transfers to the callee.
-    virtual void *RecordHUD() = 0;
-    virtual void *RecordMenu() = 0;
-    virtual void RenderHUDFrame(void *cmdList) = 0;
-    virtual void RenderMenuFrame(void *cmdList) = 0;
+    void *RecordHUD();
+    void *RecordMenu();
+    void RenderHUDFrame(void *cmdList);
+    void RenderMenuFrame(void *cmdList);
 
     // Access to the actual contexts in case you need something specific like data-bindings.
-    virtual Rml::Context* AccessHudContext() = 0;
-    virtual Rml::Context* AccessMenuContext() = 0;
+    Rml::Context* AccessHudContext();
+    Rml::Context* AccessMenuContext();
 
-    virtual void AddDeviceDependentObject(IShaderDeviceDependentObject *pObject) = 0;
-    virtual void RemoveDeviceDependentObject(IShaderDeviceDependentObject *pObject) = 0;
+    void AddDeviceDependentObject(IShaderDeviceDependentObject *pObject);
+    void RemoveDeviceDependentObject(IShaderDeviceDependentObject *pObject);
 
     // NOTE: RmlUi is single-threaded and runs entirely on the MAIN thread here
     // (Update + input + Render-recording). Only recorded command lists cross to

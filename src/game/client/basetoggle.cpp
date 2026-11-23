@@ -8,30 +8,49 @@ module;
 #include "reflect_predmap.h"
 #include "reflect_recvtable.h"
 #include "materialsystem/MaterialSystemUtil.h"
-#include "ScreenSpaceEffects.h"
 module ks.client;
 
+
+
+import :entity_kinds;
 import ks.math.compressed_vector;
 import ks.math.mathlib;
 import ks.math.vector;
 import ks.platform;
-import ks.simd;
 import ks.tier1.convar;
 import ks.tier1.createinterface;
 import ks.tier1.reflect_wirevar;
 import ks.tier1.registry;
-import :props;
-import :baseanimatedtextureproxy;
-import :iinput;
-import :sharedvar;
-import :basetoggle;
-import :util;
+import :animating;
+import :brush;
+import :clientmode;
+import :combat_character;
+import :core_types;
+import :cstrike15.gamerules;
+import :cstrike15.hud;
+import :cstrike15.player;
+import :cstrike15.stats;
+import :cstrike15.weapons;
+import :effects;
+import :entity;
+import :entity_core;
+import :entity_handle;
+import :entity_list;
+import :env_lighting;
+import :flex;
+import :game_system;
+import :gamerules;
+import :hud_core;
+import :particles;
+import :player;
+import :reflect_fields;
+import :render;
+import :shared_defs;
+import :vscript_glue;
+import :weapon_info;
 import :precache;
-import :noopanimcontroller;
 import :achievements_and_stats_interface;
-import :baseentity;
 import ks.game.gamemovement;
-import :particlemgr;
 import ks.core.basetypes;
 import ks.core.cmdline;
 import ks.core.dbg;
@@ -53,7 +72,7 @@ ConVar cl_predict_basetoggles(side_registry(), "cl_predict_basetoggles", "1" );
 
 //--------------------------------------------------------------------------------------------------------
 // Returns the velocity imparted to players standing on us.
-void CBaseToggle::GetGroundVelocityToApply( Vector &vecGroundVel )
+void CBaseToggle::GetGroundVelocityToApply_Impl( Vector &vecGroundVel )
 {
 	vecGroundVel = GetLocalVelocity();
 	if( !GetPredictable() )
@@ -62,12 +81,12 @@ void CBaseToggle::GetGroundVelocityToApply( Vector &vecGroundVel )
 	}
 }
 
-bool CBaseToggle::ShouldPredict( void )
+bool CBaseToggle::ShouldPredict_Impl( void )
 {
 	return cl_predict_basetoggles.GetBool() && (m_movementType == MOVE_TOGGLE_LINEAR);
 }
 
-CBasePlayer *CBaseToggle::GetPredictionOwner( void )
+CBasePlayer *CBaseToggle::GetPredictionOwner_Impl( void )
 {
 	CBasePlayer *pPlayer = (CBasePlayer *)m_hPredictionOwner.Get();
 
@@ -77,14 +96,14 @@ CBasePlayer *CBaseToggle::GetPredictionOwner( void )
 	return nullptr;
 }
 
-bool CBaseToggle::PredictionIsPhysicallySimulated( void )
+bool CBaseToggle::PredictionIsPhysicallySimulated_Impl( void )
 {
 	return (m_movementType == MOVE_TOGGLE_LINEAR);
 }
 
-void CBaseToggle::PostDataUpdate( DataUpdateType_t updateType )
+void CBaseToggle::PostDataUpdate_Impl( DataUpdateType_t updateType )
 {
-	BaseClass::PostDataUpdate( updateType );
+	BaseClass::PostDataUpdate_Impl( updateType );
 	
 	m_vLastNetworked = GetNetworkOrigin();
 	m_fLastNetworkedTime = gpGlobals->curtime;
@@ -97,9 +116,9 @@ void CBaseToggle::PostDataUpdate( DataUpdateType_t updateType )
 	m_bWasPredictingMotion = (m_movementType != MOVE_TOGGLE_NONE);
 }
 
-void CBaseToggle::PhysicsSimulate( void )
+void CBaseToggle::PhysicsSimulate_Impl( void )
 {
-	BaseClass::PhysicsSimulate();
+	BaseClass::PhysicsSimulate_Impl();
 
 	if( GetPredictable() )
 	{
@@ -151,25 +170,23 @@ using namespace ::ks::reflect;
 
 IMPLEMENT_REFLECT_CLIENTCLASS( CFuncBrush, DT_FuncBrush, CFuncBrush )
 
-void CFuncBrush::OnDataChanged( DataUpdateType_t type )
+void CFuncBrush::OnDataChanged_Impl( DataUpdateType_t type )
 {
-	BaseClass::OnDataChanged( type );
+	BaseClass::OnDataChanged_Impl( type );
 
 	bool bCreate = (type == DATA_UPDATE_CREATED) ? true : false;
 	VPhysicsShadowDataChanged(bCreate, this);
 }
 
-class IScreenSpaceEffect;
-
 using namespace ::ks::reflect;
 
 //------------------------------------------------------------------------------
 // CScreenSpaceEffectRegistration code
-// Used to register and effect with the IScreenSpaceEffectManager
+// Used to register and effect with the CScreenSpaceEffectManager
 //------------------------------------------------------------------------------
 CScreenSpaceEffectRegistration *CScreenSpaceEffectRegistration::s_pHead = nullptr;
 
-CScreenSpaceEffectRegistration::CScreenSpaceEffectRegistration( const char *pName, IScreenSpaceEffect *pEffect )
+CScreenSpaceEffectRegistration::CScreenSpaceEffectRegistration( const char *pName, CExampleEffect *pEffect )
 {
 	m_pEffectName = pName;
 	m_pEffect = pEffect;
@@ -178,33 +195,11 @@ CScreenSpaceEffectRegistration::CScreenSpaceEffectRegistration( const char *pNam
 }
 
 //------------------------------------------------------------------------------
-// CScreenSpaceEffectManager - Implementation of IScreenSpaceEffectManager
+// CScreenSpaceEffectManager - Implementation of CScreenSpaceEffectManager
 //------------------------------------------------------------------------------
-class CScreenSpaceEffectManager : public IScreenSpaceEffectManager
-{
-public:
-
-	virtual void InitScreenSpaceEffects( );
-	virtual void ShutdownScreenSpaceEffects( );
-
-	virtual IScreenSpaceEffect *GetScreenSpaceEffect( const char *pEffectName );
-
-	virtual void SetScreenSpaceEffectParams( const char *pEffectName, KeyValues *params );
-	virtual void SetScreenSpaceEffectParams( IScreenSpaceEffect *pEffect, KeyValues *params );
-    
-	virtual void EnableScreenSpaceEffect( const char *pEffectName );
-	virtual void EnableScreenSpaceEffect( IScreenSpaceEffect *pEffect );
-
-	virtual void DisableScreenSpaceEffect( const char *pEffectName );
-	virtual void DisableScreenSpaceEffect( IScreenSpaceEffect *pEffect );
-
-	virtual void DisableAllScreenSpaceEffects( );
-
-	virtual void RenderEffects( int x, int y, int w, int h );
-};
 
 CScreenSpaceEffectManager g_ScreenSpaceEffectManager;
-IScreenSpaceEffectManager *g_pScreenSpaceEffects = &g_ScreenSpaceEffectManager;
+CScreenSpaceEffectManager *g_pScreenSpaceEffects = &g_ScreenSpaceEffectManager;
 
 //---------------------------------------------------------------------------------------
 // CScreenSpaceEffectManager::InitScreenSpaceEffects - Initialise all registered effects
@@ -218,7 +213,7 @@ void CScreenSpaceEffectManager::InitScreenSpaceEffects( )
 
 	for( CScreenSpaceEffectRegistration *pReg=CScreenSpaceEffectRegistration::s_pHead; pReg!=nullptr; pReg=pReg->m_pNext )
 	{
-		IScreenSpaceEffect *pEffect = pReg->m_pEffect;
+		CExampleEffect *pEffect = pReg->m_pEffect;
 		if( pEffect )
 		{
 			bool bIsEnabled = pEffect->IsEnabled( );
@@ -235,7 +230,7 @@ void CScreenSpaceEffectManager::ShutdownScreenSpaceEffects( )
 {
 	for( CScreenSpaceEffectRegistration *pReg=CScreenSpaceEffectRegistration::s_pHead; pReg!=nullptr; pReg=pReg->m_pNext )
 	{
-		IScreenSpaceEffect *pEffect = pReg->m_pEffect;
+		CExampleEffect *pEffect = pReg->m_pEffect;
 		if( pEffect )
 		{
 			pEffect->Shutdown( );
@@ -246,13 +241,13 @@ void CScreenSpaceEffectManager::ShutdownScreenSpaceEffects( )
 //---------------------------------------------------------------------------------------
 // CScreenSpaceEffectManager::GetScreenSpaceEffect - Returns a point to the named effect
 //---------------------------------------------------------------------------------------
-IScreenSpaceEffect *CScreenSpaceEffectManager::GetScreenSpaceEffect( const char *pEffectName )
+CExampleEffect *CScreenSpaceEffectManager::GetScreenSpaceEffect( const char *pEffectName )
 {
 	for( CScreenSpaceEffectRegistration *pReg=CScreenSpaceEffectRegistration::s_pHead; pReg!=nullptr; pReg=pReg->m_pNext )
 	{
 		if( !V_stricmp( pReg->m_pEffectName, pEffectName ) )
 		{
-			IScreenSpaceEffect *pEffect = pReg->m_pEffect;
+			CExampleEffect *pEffect = pReg->m_pEffect;
 			return pEffect;
 		}
 	}
@@ -268,12 +263,12 @@ IScreenSpaceEffect *CScreenSpaceEffectManager::GetScreenSpaceEffect( const char 
 //---------------------------------------------------------------------------------------
 void CScreenSpaceEffectManager::SetScreenSpaceEffectParams( const char *pEffectName, KeyValues *params )
 {
-	IScreenSpaceEffect *pEffect = GetScreenSpaceEffect( pEffectName );
+	CExampleEffect *pEffect = GetScreenSpaceEffect( pEffectName );
 	if( pEffect )
 		SetScreenSpaceEffectParams( pEffect, params );
 }
 
-void CScreenSpaceEffectManager::SetScreenSpaceEffectParams( IScreenSpaceEffect *pEffect, KeyValues *params )
+void CScreenSpaceEffectManager::SetScreenSpaceEffectParams( CExampleEffect *pEffect, KeyValues *params )
 {
 	if( pEffect )
 		pEffect->SetParameters( params );
@@ -285,12 +280,12 @@ void CScreenSpaceEffectManager::SetScreenSpaceEffectParams( IScreenSpaceEffect *
 //---------------------------------------------------------------------------------------
 void CScreenSpaceEffectManager::EnableScreenSpaceEffect( const char *pEffectName )
 {
-	IScreenSpaceEffect *pEffect = GetScreenSpaceEffect( pEffectName );
+	CExampleEffect *pEffect = GetScreenSpaceEffect( pEffectName );
 	if( pEffect )
 		EnableScreenSpaceEffect( pEffect );
 }
 
-void CScreenSpaceEffectManager::EnableScreenSpaceEffect( IScreenSpaceEffect *pEffect )
+void CScreenSpaceEffectManager::EnableScreenSpaceEffect( CExampleEffect *pEffect )
 {
 	if( pEffect )
 		pEffect->Enable( true );
@@ -302,12 +297,12 @@ void CScreenSpaceEffectManager::EnableScreenSpaceEffect( IScreenSpaceEffect *pEf
 //---------------------------------------------------------------------------------------
 void CScreenSpaceEffectManager::DisableScreenSpaceEffect( const char *pEffectName )
 {
-	IScreenSpaceEffect *pEffect = GetScreenSpaceEffect( pEffectName );
+	CExampleEffect *pEffect = GetScreenSpaceEffect( pEffectName );
 	if( pEffect )
 		DisableScreenSpaceEffect( pEffect );
 }
 
-void CScreenSpaceEffectManager::DisableScreenSpaceEffect( IScreenSpaceEffect *pEffect )
+void CScreenSpaceEffectManager::DisableScreenSpaceEffect( CExampleEffect *pEffect )
 {
 	if( pEffect )
 		pEffect->Enable( false );
@@ -321,7 +316,7 @@ void CScreenSpaceEffectManager::DisableAllScreenSpaceEffects( )
 {
 	for( CScreenSpaceEffectRegistration *pReg=CScreenSpaceEffectRegistration::s_pHead; pReg!=nullptr; pReg=pReg->m_pNext )
 	{
-		IScreenSpaceEffect *pEffect = pReg->m_pEffect;
+		CExampleEffect *pEffect = pReg->m_pEffect;
 		if( pEffect )
 		{
 			pEffect->Enable( false );
@@ -337,7 +332,7 @@ void CScreenSpaceEffectManager::RenderEffects( int x, int y, int w, int h )
 {
 	for( CScreenSpaceEffectRegistration *pReg=CScreenSpaceEffectRegistration::s_pHead; pReg!=nullptr; pReg=pReg->m_pNext )
 	{
-		IScreenSpaceEffect *pEffect = pReg->m_pEffect;
+		CExampleEffect *pEffect = pReg->m_pEffect;
 		if( pEffect )
 		{
 			pEffect->Render( x, y, w, h );
@@ -348,30 +343,9 @@ void CScreenSpaceEffectManager::RenderEffects( int x, int y, int w, int h )
 //------------------------------------------------------------------------------
 // Example post-processing effect
 //------------------------------------------------------------------------------
-class CExampleEffect : public IScreenSpaceEffect
-{
-public:
-	CExampleEffect( );
-   ~CExampleEffect( );
 
-	void Init( );
-	void Shutdown( );
-
-	void SetParameters( KeyValues *params );
-
-	void Render( int x, int y, int w, int h );
-
-	void Enable( bool bEnable );
-	bool IsEnabled( );
-
-private:
-
-	bool				m_bEnable;
-
-	CMaterialReference	m_Material;
-};
-
-ADD_SCREENSPACE_EFFECT( CExampleEffect, exampleeffect );
+CExampleEffect exampleeffect_effect;
+CScreenSpaceEffectRegistration exampleeffect_reg( "exampleeffect", &exampleeffect_effect );
 
 //------------------------------------------------------------------------------
 // CExampleEffect constructor
@@ -384,7 +358,7 @@ CExampleEffect::CExampleEffect( )
 //------------------------------------------------------------------------------
 // CExampleEffect destructor
 //------------------------------------------------------------------------------
-CExampleEffect::~CExampleEffect( )
+CExampleEffect::~CExampleEffect() noexcept
 {
 }
 
@@ -462,3 +436,4 @@ using namespace ::ks::reflect;
 // #else
 // 	#include "TerrorPlayer.h"
 // #endif
+

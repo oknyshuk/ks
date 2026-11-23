@@ -7,7 +7,6 @@ import ks.core.types;
 import ks.math.compressed_vector;
 import ks.math.vector;
 import ks.platform;
-import ks.simd;
 import ks.tier1.byte_reader;
 import ks.tier1.byte_writer;
 import ks.tier1.keyvalues;
@@ -15,6 +14,7 @@ import ks.tier1.kvpacker;
 import ks.tier1.serialization;
 import ks.tier1.timeutils;
 import ks.tier1.uniqueid;
+import std;
 #include "bitmap/imageformat.h"
 
 #include "vtf/vtf_declarations.h"
@@ -24,8 +24,110 @@ import ks.tier1.uniqueid;
 
 
 //-----------------------------------------------------------------------------
-// Interface to get at various bits of a VTF texture. Non-virtual facade: the only
-// implementation is CVTFTexture (vtf.cpp), to which the members forward.
+// Cubemap edge-matching helpers used by IVTFTexture's implementation
+//-----------------------------------------------------------------------------
+struct ResourceEntryInfo;
+struct VTFFileHeader_t;
+class S3RGBA;
+
+class CEdgePos
+{
+public:
+	CEdgePos() {}
+	CEdgePos( int ix, int iy )
+	{
+		x = ix;
+		y = iy;
+	}
+
+	void operator +=( const CEdgePos &other ) 
+	{ 
+		x += other.x;
+		y += other.y;
+	}
+
+	void operator /=( int val )
+	{ 
+		x /= val;
+		y /= val;
+	}
+
+	CEdgePos operator >>( int shift )
+	{ 
+		return CEdgePos( x >> shift, y >> shift );
+	}
+
+	CEdgePos operator *( int shift )
+	{ 
+		return CEdgePos( x * shift, y * shift );
+	}
+
+	CEdgePos operator -( const CEdgePos &other ) 
+	{ 
+		return CEdgePos( x - other.x, y - other.y );
+	}
+
+	CEdgePos operator +( const CEdgePos &other ) 
+	{ 
+		return CEdgePos( x + other.x, y + other.y );
+	}
+
+	bool operator!=( const CEdgePos &other )
+	{
+		return !( *this == other );
+	}
+
+	bool operator==( const CEdgePos &other )
+	{
+		return x==other.x && y==other.y;
+	}
+
+	int x, y;
+};
+
+
+class CEdgeIncrements
+{
+public:
+	CEdgePos iFace1Start, iFace1End;
+	CEdgePos iFace1Inc, iFace2Inc;
+	CEdgePos iFace2Start, iFace2End;
+};
+
+
+class CEdgeMatch
+{
+public:
+	int m_iFaces[2];	// Which faces are touching.
+	int m_iEdges[2];	// Which edge on each face is touching.
+	int m_iCubeVerts[2];// Which of the cube's verts comprise this edge?
+	bool m_bFlipFace2Edge;
+};
+
+
+class CCornerMatch
+{
+public:
+	// The info for the 3 edges that match at this corner.
+	int m_iFaces[3];
+	int m_iFaceEdges[3];
+};
+
+
+class CEdgeFaceIndex
+{
+public:
+	int m_iEdge;
+	int m_iFace;
+};
+
+
+inline constexpr auto NUM_EDGE_MATCHES = 12;
+inline constexpr auto NUM_CORNER_MATCHES = 8;
+
+
+//-----------------------------------------------------------------------------
+// Interface to get at various bits of a VTF texture (implemented in vtf.cpp).
 //-----------------------------------------------------------------------------
 class IVTFTexture
 {
@@ -196,6 +298,165 @@ public:
 
 	// Sets post-processing flags (settings are copied, pointer passed to distinguish between structure versions)
 	void SetPostProcessingSettings( VtfProcessingOptions const *pOptions );
+
+	IVTFTexture();
+	~IVTFTexture();
+	IVTFTexture( const IVTFTexture & ) = delete;
+	IVTFTexture &operator=( const IVTFTexture & ) = delete;
+
+	// Normalize the top mip level if necessary
+	void NormalizeTopMipLevel();
+
+	void Compute2DGradient();
+
+private:
+	// Unserialization
+	bool ReadHeader( ks::byte_reader &buf, VTFFileHeader_t &header );
+
+	void BlendCubeMapEdgePalettes(
+		int iFrame,
+		int iMipLevel,
+		const CEdgeMatch *pMatch );
+
+	void BlendCubeMapCornerPalettes(
+		int iFrame,
+		int iMipLevel,
+		const CCornerMatch *pMatch );
+
+	void MatchCubeMapS3TCPalettes(
+		CEdgeMatch edgeMatches[NUM_EDGE_MATCHES],
+		CCornerMatch cornerMatches[NUM_CORNER_MATCHES]
+		);
+	
+	void SetupFaceVert( int iMipLevel, int iVert, CEdgePos &out );
+	void SetupEdgeIncrement( CEdgePos &start, CEdgePos &end, CEdgePos &inc );
+
+	void SetupTextureEdgeIncrements( 
+		int iMipLevel,
+		int iFace1Edge,
+		int iFace2Edge,
+		bool bFlipFace2Edge,
+		CEdgeIncrements *incs );
+	
+	void BlendCubeMapFaceEdges(
+		int iFrame,
+		int iMipLevel,
+		const CEdgeMatch *pMatch );
+
+	void BlendCubeMapFaceCorners(
+		int iFrame,
+		int iMipLevel,
+		const CCornerMatch *pMatch );
+
+	void BuildCubeMapMatchLists( CEdgeMatch edgeMatches[NUM_EDGE_MATCHES], CCornerMatch cornerMatches[NUM_CORNER_MATCHES], bool bSkybox );
+
+	// Allocate image data blocks with an eye toward re-using memory
+	bool AllocateImageData( int nMemorySize );
+	bool AllocateLowResImageData( int nMemorySize );
+
+	// Compute the mip count based on the size + flags
+	int ComputeMipCount( ) const;
+
+	// Unserialization of low-res data
+	bool LoadLowResData( ks::byte_reader &buf );
+
+	// Unserialization of new resource data
+	bool LoadNewResources( ks::byte_reader &buf );
+
+	// Unserialization of image data
+	bool LoadImageData( ks::byte_reader &buf, const VTFFileHeader_t &header, int nSkipMipLevels );
+
+	// Shutdown
+	void Shutdown();
+	void ReleaseResources();
+
+	// Makes a single frame of spheremap
+	void ComputeSpheremapFrame( unsigned char **ppCubeFaces, unsigned char *pSpheremap, LookDir_t lookDir );
+
+	// Makes a single frame of spheremap
+	void ComputeHemispheremapFrame( unsigned char **ppCubeFaces, unsigned char *pSpheremap, LookDir_t lookDir );
+
+	// Serialization of image data
+	bool WriteImageData( ks::byte_writer &buf );
+
+	// Computes the size (in bytes) of a single mipmap of a single face of a single frame 
+	int ComputeMipSize( int iMipLevel, ImageFormat fmt ) const;
+
+	// Computes the size (in bytes) of a single face of a single frame
+	// All mip levels starting at the specified mip level are included
+	int ComputeFaceSize( int iStartingMipLevel, ImageFormat fmt ) const;
+
+	// Computes the total size of all faces, all frames
+	int ComputeTotalSize( ImageFormat fmt ) const;
+
+	// Computes the location of a particular face, frame, and mip level
+	int GetImageOffset( int iFrame, int iFace, int iMipLevel, ImageFormat fmt ) const;
+
+	// Locates the resource entry info if it's present
+	ResourceEntryInfo *FindResourceEntryInfo( unsigned int eType );
+	ResourceEntryInfo const *FindResourceEntryInfo( unsigned int eType ) const;
+	
+	// Inserts the resource entry info if it's not present
+	ResourceEntryInfo *FindOrCreateResourceEntryInfo( unsigned int eType );
+
+	// Removes the resource entry info if it's present
+	bool RemoveResourceEntryInfo( unsigned int eType );
+
+private:
+	// This is to make sure old-format .vtf files are read properly
+	int				m_nVersion[2];
+
+	int				m_nWidth;
+	int				m_nHeight;
+	int 			m_nDepth;
+	ImageFormat		m_Format;
+
+	int				m_nMipCount;
+	int				m_nFaceCount;
+	int				m_nFrameCount;
+
+	int				m_nImageAllocSize;
+	int				m_nFlags;
+	unsigned char	*m_pImageData;
+
+	Vector			m_vecReflectivity;
+	float			m_flBumpScale;
+	
+	// FIXME: Do I need this?
+	int				m_iStartFrame;
+
+	// Low res data
+	int				m_nLowResImageAllocSize;
+	ImageFormat		m_LowResImageFormat;
+	int				m_nLowResImageWidth;
+	int				m_nLowResImageHeight;
+	unsigned char	*m_pLowResImageData;
+
+	// Used while fixing mipmap edges.
+	std::vector< S3RGBA > m_OriginalData;
+
+	// Alpha threshholds
+	float			m_flAlphaThreshhold;
+	float			m_flAlphaHiFreqThreshhold;
+
+	std::vector< ResourceEntryInfo > m_arrResourcesInfo;
+
+	struct ResourceMemorySection
+	{
+		ResourceMemorySection() { std::memset( this, 0, sizeof( *this ) ); }
+
+		int				m_nDataAllocSize;
+		int				m_nDataLength;
+		unsigned char	*m_pData;
+
+		bool AllocateData( int nMemorySize );
+		bool LoadData( ks::byte_reader &buf );
+		bool WriteData( ks::byte_writer &buf ) const;
+	};
+	std::vector< ResourceMemorySection > m_arrResourcesData;
+	std::vector< ResourceMemorySection > m_arrResourcesData_ForReuse;	// Maintained to keep allocated memory blocks when unserializing from files
+
+	VtfProcessingOptions m_Options;
 };
 
 //-----------------------------------------------------------------------------

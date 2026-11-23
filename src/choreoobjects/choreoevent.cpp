@@ -12,7 +12,6 @@ import ks.math.mathlib;
 import ks.math.ssequaternion;
 import ks.math.vector;
 import ks.platform;
-import ks.simd;
 import ks.tier1.byte_reader;
 import ks.tier1.byte_writer;
 import ks.tier1.keyvalues;
@@ -1588,7 +1587,7 @@ float CChoreoEvent::GetCompletion( float time )
 	return t;
 }
 
-// ICurveDataAccessor method
+// CCurveDataAccessor method
 bool CChoreoEvent::CurveHasEndTime()
 {
 	return HasEndTime();
@@ -1607,12 +1606,27 @@ int CChoreoEvent::GetDefaultCurveType()
 	return m_nDefaultCurveType;
 }
 
-float CCurveData::GetIntensity( ICurveDataAccessor *data, float time )
+float CCurveDataAccessor::GetDuration() const
+{
+	return std::visit( []( auto *pOwner ) { return pOwner->GetDuration(); }, m_owner );
+}
+
+bool CCurveDataAccessor::CurveHasEndTime() const
+{
+	return std::visit( []( auto *pOwner ) { return pOwner->CurveHasEndTime(); }, m_owner );
+}
+
+int CCurveDataAccessor::GetDefaultCurveType() const
+{
+	return std::visit( []( auto *pOwner ) { return pOwner->GetDefaultCurveType(); }, m_owner );
+}
+
+float CCurveData::GetIntensity( CCurveDataAccessor data, float time )
 {
 	float zeroValue = 0.0f;
 
 	// find samples that span the time
-	if ( !data->CurveHasEndTime() )
+	if ( !data.CurveHasEndTime() )
 	{
 		return zeroValue;
 	}
@@ -1699,11 +1713,11 @@ float CCurveData::GetIntensity( ICurveDataAccessor *data, float time )
 
 	if ( startCurve == CURVE_DEFAULT )
 	{
-		startCurve = data->GetDefaultCurveType();
+		startCurve = data.GetDefaultCurveType();
 	}
 	if ( endCurve == CURVE_DEFAULT )
 	{
-		endCurve = data->GetDefaultCurveType();
+		endCurve = data.GetDefaultCurveType();
 	}
 
 	// Not holding out value of previous curve...
@@ -1789,12 +1803,12 @@ float CChoreoEvent::GetIntensityArea( float scenetime )
 // Purpose: 
 // Output : float
 //-----------------------------------------------------------------------------
-float CCurveData::GetIntensityArea( ICurveDataAccessor *data, float time )
+float CCurveData::GetIntensityArea( CCurveDataAccessor data, float time )
 {
 	float zeroValue = 0.0f;
 
 	// find samples that span the time
-	if ( !data->CurveHasEndTime() )
+	if ( !data.CurveHasEndTime() )
 	{
 		return zeroValue;
 	}
@@ -1881,11 +1895,11 @@ float CCurveData::GetIntensityArea( ICurveDataAccessor *data, float time )
 
 	if ( startCurve == CURVE_DEFAULT )
 	{
-		startCurve = data->GetDefaultCurveType();
+		startCurve = data.GetDefaultCurveType();
 	}
 	if ( endCurve == CURVE_DEFAULT )
 	{
-		endCurve = data->GetDefaultCurveType();
+		endCurve = data.GetDefaultCurveType();
 	}
 
 	// Not holding out value of previous curve...
@@ -1907,7 +1921,7 @@ float CCurveData::GetIntensityArea( ICurveDataAccessor *data, float time )
 }
 
 
-void CCurveData::UpdateIntensityArea( ICurveDataAccessor *data )
+void CCurveData::UpdateIntensityArea( CCurveDataAccessor data )
 {
 	int rampCount = GetCount();;
 	if ( rampCount < 1 )
@@ -2751,13 +2765,13 @@ bool CChoreoEvent::HasStopped() const
 // Input  : *cb - 
 //			t - 
 //-----------------------------------------------------------------------------
-void CChoreoEvent::StartProcessing( IChoreoEventCallback *cb, CChoreoScene *scene, float t )
+void CChoreoEvent::StartProcessing( IChoreoEventCallback cb, CChoreoScene *scene, float t )
 {
 	contract_assert( !m_bProcessing );
 	m_bProcessing = true;
 	if ( cb )
 	{
-		cb->StartEvent( t, scene, this );
+		cb.StartEvent( t, scene, this );
 	}
 }
 
@@ -2766,12 +2780,12 @@ void CChoreoEvent::StartProcessing( IChoreoEventCallback *cb, CChoreoScene *scen
 // Input  : *cb - 
 //			t - 
 //-----------------------------------------------------------------------------
-void CChoreoEvent::ContinueProcessing( IChoreoEventCallback *cb, CChoreoScene *scene, float t )
+void CChoreoEvent::ContinueProcessing( IChoreoEventCallback cb, CChoreoScene *scene, float t )
 {
 	contract_assert( m_bProcessing );
 	if ( cb )
 	{
-		cb->ProcessEvent( t, scene, this );
+		cb.ProcessEvent( t, scene, this );
 	}
 }
 
@@ -2780,12 +2794,12 @@ void CChoreoEvent::ContinueProcessing( IChoreoEventCallback *cb, CChoreoScene *s
 // Input  : *cb - 
 //			t - 
 //-----------------------------------------------------------------------------
-void CChoreoEvent::StopProcessing( IChoreoEventCallback *cb, CChoreoScene *scene, float t )
+void CChoreoEvent::StopProcessing( IChoreoEventCallback cb, CChoreoScene *scene, float t )
 {
 	contract_assert( m_bProcessing );
 	if ( cb )
 	{
-		cb->EndEvent( t, scene, this );
+		cb.EndEvent( t, scene, this );
 	}
 	m_bProcessing = false;
 	m_bHasStopped = true;
@@ -2796,12 +2810,12 @@ void CChoreoEvent::StopProcessing( IChoreoEventCallback *cb, CChoreoScene *scene
 // Input  : *cb - 
 //			t - 
 //-----------------------------------------------------------------------------
-bool CChoreoEvent::CheckProcessing( IChoreoEventCallback *cb, CChoreoScene *scene, float t )
+bool CChoreoEvent::CheckProcessing( IChoreoEventCallback cb, CChoreoScene *scene, float t )
 {
 	//Assert( !m_bProcessing );
 	if ( cb )
 	{
-		return cb->CheckEvent( t, scene, this );
+		return cb.CheckEvent( t, scene, this );
 	}
 	return true;
 }
@@ -3548,7 +3562,7 @@ void CCurveData::Clear( void )
 //-----------------------------------------------------------------------------
 // Purpose: 
 //-----------------------------------------------------------------------------
-void CCurveData::Resort( ICurveDataAccessor *data )
+void CCurveData::Resort( CCurveDataAccessor data )
 {
 	for ( int i = 0; i < std::ssize( m_Ramp ); i++ )
 	{
@@ -3575,7 +3589,7 @@ void CCurveData::Resort( ICurveDataAccessor *data )
 // Input  : number - 
 // Output : CExpressionSample
 //-----------------------------------------------------------------------------
-CExpressionSample *CCurveData::GetBoundedSample( ICurveDataAccessor *data, int number, bool& bClamped )
+CExpressionSample *CCurveData::GetBoundedSample( CCurveDataAccessor data, int number, bool& bClamped )
 {
 	// Search for two samples which span time f
 	if ( number < 0 )
@@ -3590,7 +3604,7 @@ CExpressionSample *CCurveData::GetBoundedSample( ICurveDataAccessor *data, int n
 	else if ( number >= GetCount() )
 	{
 		static CExpressionSample nullend;
-		nullend.time = data->GetDuration();
+		nullend.time = data.GetDuration();
 		nullend.value = GetEdgeZeroValue( false );
 		nullend.SetCurveType( GetEdgeCurveType( false ) );
 		bClamped = true;
@@ -3604,9 +3618,9 @@ CExpressionSample *CCurveData::GetBoundedSample( ICurveDataAccessor *data, int n
 //-----------------------------------------------------------------------------
 // Purpose: 
 //-----------------------------------------------------------------------------
-void CCurveData::RemoveOutOfRangeSamples( ICurveDataAccessor *data )
+void CCurveData::RemoveOutOfRangeSamples( CCurveDataAccessor data )
 {
-	float duration = data->GetDuration();
+	float duration = data.GetDuration();
 
 	int c = GetCount();
 	for ( int i = c-1; i >= 0; i-- )

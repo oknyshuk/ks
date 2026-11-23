@@ -15,7 +15,6 @@ import ks.math.vmatrix;
 import ks.math.volumeculler;
 import ks.math.vplane;
 import ks.platform;
-import ks.simd;
 import ks.tier1.exprevaluator;
 #include "materialsystem/imaterialsystem.h"
 #include "const.h"
@@ -176,9 +175,25 @@ struct VisOverrideData_t
 // interface for asking about the Brush surfaces from the client DLL
 //-----------------------------------------------------------------------------
 
+struct msurface2_t;
+
+// Context necessary for creating vertex data of a surface
+struct SurfaceCtx_t
+{
+	int m_LightmapSize[2];
+	int m_LightmapPageSize[2];
+	float m_BumpSTexCoordOffset;
+	Vector2D m_Offset;
+	Vector2D m_Scale;
+};
+
 class IBrushSurface
 {
 public:
+	explicit IBrushSurface( msurface2_t* surfID );
+	IBrushSurface( const IBrushSurface& ) = delete;
+	IBrushSurface& operator=( const IBrushSurface& ) = delete;
+
 	// Computes texture coordinates + lightmap coordinates given a world position
 	void ComputeTextureCoordinate( Vector const& worldPos, Vector2D& texCoord );
 	void ComputeLightmapCoordinate( Vector const& worldPos, Vector2D& lightmapCoord );
@@ -189,6 +204,10 @@ public:
 
 	// Gets at the material properties for this surface
 	IMaterial* GetMaterial();
+
+private:
+	msurface2_t* m_SurfaceID;
+	SurfaceCtx_t m_Ctx;
 };
 
 
@@ -196,11 +215,32 @@ public:
 // interface for installing a new renderer for brush surfaces
 //-----------------------------------------------------------------------------
 
+// A non-owning, optional handle to any object with (public)
+//	bool RenderBrushModelSurface( IClientEntity* pBaseEntity, IBrushSurface* pBrushSurface );
 class IBrushRenderer
 {
 public:
+	IBrushRenderer() = default;
+	IBrushRenderer( std::nullptr_t ) {}
+
+	template < class T >
+		requires ( !std::is_same_v< std::remove_cv_t< T >, IBrushRenderer > )
+	IBrushRenderer( T *pRenderer )
+	{
+		if ( !pRenderer )
+			return;
+		m_pRenderer = pRenderer;
+		m_pfnRender = []( void *p, IClientEntity *pBaseEntity, IBrushSurface *pBrushSurface ) -> bool { return static_cast< T * >( p )->RenderBrushModelSurface( pBaseEntity, pBrushSurface ); };
+	}
+
+	explicit operator bool() const { return m_pRenderer != nullptr; }
+
 	// Draws the surface; returns true if decals should be rendered on this surface
-	virtual bool RenderBrushModelSurface( IClientEntity* pBaseEntity, IBrushSurface* pBrushSurface ) = 0;
+	bool RenderBrushModelSurface( IClientEntity* pBaseEntity, IBrushSurface* pBrushSurface ) const { return m_pfnRender( m_pRenderer, pBaseEntity, pBrushSurface ); }
+
+private:
+	void *m_pRenderer = nullptr;
+	bool ( *m_pfnRender )( void *, IClientEntity *, IBrushSurface * ) = nullptr;
 };
 
 
@@ -321,7 +361,7 @@ public:
 	void			SetFogVolumeState( int nVisibleFogVolume, bool bUseHeightFog );
 
 	// Installs a brush surface draw override method, null means use normal renderer
-	void			InstallBrushSurfaceRenderer( IBrushRenderer* pBrushRenderer );
+	void			InstallBrushSurfaceRenderer( IBrushRenderer pBrushRenderer );
 
 	// Draw brush model shadow
 	void			DrawBrushModelShadow( IClientRenderable *pRenderable );
@@ -371,5 +411,4 @@ public:
 };
 
 // change this when the new version is incompatable with the old
-inline constexpr const char *VENGINE_RENDERVIEW_INTERFACE_VERSION = "VEngineRenderView014";
 

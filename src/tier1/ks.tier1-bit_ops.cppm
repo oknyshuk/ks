@@ -6,7 +6,6 @@ export module ks.tier1.bit_ops;
 import std;
 import ks.core.basetypes;
 import ks.platform;
-import ks.simd;
 
 export extern "C++" {
 

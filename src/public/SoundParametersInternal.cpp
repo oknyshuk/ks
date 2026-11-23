@@ -1,13 +1,6 @@
 // SPDX-License-Identifier: LicenseRef-Valve-Source-1-SDK
 // Copyright (c) 1996-2005 Valve Corporation
 
-#if defined(CLIENT_DLL)
-#elif defined(GAME_DLL)
-#endif
-#if defined(CLIENT_DLL)
-import std;
-#elif defined(GAME_DLL)
-#endif
 
 #include "SoundEmitterSystem/isoundemittersystembase.h"
 #include "tier2/interval.h"
@@ -17,7 +10,6 @@ import ks.core.platform;
 import ks.core.types;
 import ks.math.compressed_vector;
 import ks.platform;
-import ks.simd;
 import ks.tier1.keyvalues;
 import ks.tier1.strtools;
 

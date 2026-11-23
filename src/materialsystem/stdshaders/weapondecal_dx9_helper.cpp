@@ -3,6 +3,7 @@
 
 #include "BaseVSShader.h"
 #include "weapondecal_dx9_helper.h"
+#include "shader_context_kinds.h"
 
 // Auto generated inc files
 #include "weapondecal_vs20.inc"
@@ -120,11 +121,8 @@ void InitWeaponDecal( CBaseVSShader *pShader, IMaterialVar** params, WeaponDecal
 	}
 }
 
-class CWeaponDecal_DX9_Context : public CBasePerMaterialContextData
-{
-public:
-	CCommandBufferBuilder< CFixedCommandStorageBuffer< 800 > > m_SemiStaticCmdsOut;
-};
+CWeaponDecal_DX9_Context::CWeaponDecal_DX9_Context() : CBasePerMaterialContextData( ShaderContextKinds::kind_of< CWeaponDecal_DX9_Context > )
+{}
 
 void DrawWeaponDecal(  CBaseVSShader *pShader, IMaterialVar** params, IShaderDynamicAPI *pShaderAPI,
 	IShaderShadow* pShaderShadow, WeaponDecalVars_t &info, VertexCompressionType_t vertexCompression,

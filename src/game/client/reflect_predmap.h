@@ -5,7 +5,7 @@
 
 #define IMPLEMENT_REFLECT_PREDMAP_BASE( className, base )                                         \
 	datamap_t className::m_PredMap = { .dataClassName = #className, .baseMap = base };                                   \
-	datamap_t *className::GetPredDescMap( void ) { return &m_PredMap; }                            \
+	datamap_t *className::GetPredDescMap_Impl( void ) { return &m_PredMap; }                            \
 	namespace className##_ReflectPredInit                                                          \
 	{                                                                                              \
 		static const bool g_filled = []                                                             \

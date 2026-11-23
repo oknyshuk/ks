@@ -2,11 +2,11 @@
 // Copyright (c) 1996-2005 Valve Corporation
 
 import ks.platform;
-import ks.simd;
 #include "BaseVSShader.h"
 import std;
 
 #include "lightmappedgeneric_dx9_helper.h"
+#include "shader_classes.h"
 
 static LightmappedGeneric_DX9_Vars_t s_info;
 
@@ -99,7 +99,7 @@ BEGIN_VS_SHADER( WorldVertexTransition_DX9, "Help for WorldVertexTransition" )
 		SHADER_PARAM( LAYEREDGEOFFSET, SHADER_PARAM_TYPE_FLOAT, "0.0", "Layer edge normal blend offset" )
 	END_SHADER_PARAMS
 
-	void SetupVars( LightmappedGeneric_DX9_Vars_t& info )
+	void CShader::SetupVars( LightmappedGeneric_DX9_Vars_t& info )
 	{
 		info.m_nBaseTexture = BASETEXTURE;
 		info.m_nBaseTextureFrame = FRAME;

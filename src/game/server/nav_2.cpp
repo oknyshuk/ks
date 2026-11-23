@@ -2,7 +2,6 @@
 // Copyright (c) 1996-2005 Valve Corporation
 
 module;
-#include <math.h>
 #include <stddef.h>
 #include "eiface.h"
 #include "networkvar.h"
@@ -11,6 +10,7 @@ module;
 module ks.server;
 
 import std;
+import std.compat;
 import ks.core.basetypes;
 import ks.core.dbg;
 import ks.math.compressed_vector;
@@ -19,7 +19,6 @@ import ks.math.ssemath;
 import ks.math.vector;
 import ks.math.vector2d;
 import ks.platform;
-import ks.simd;
 import ks.tier1.byte_reader;
 import ks.tier1.byte_writer;
 import ks.tier1.convar;
@@ -30,15 +29,36 @@ import ks.tier1.kvpacker;
 import ks.tier1.reflect_wirevar;
 import ks.tier1.timeutils;
 import ks.tier1.uniqueid;
-import :vscript;
-import :fish;
-import :sharedvar;
-import :baseentity;
+import :shared_defs;
+import :vscript_glue;
+import :game_system;
+import :weapon_info;
+import :entity_list;
+import :physics;
+import :animating;
+import :combat_character;
+import :breakable;
+import :props;
+import :triggers;
+import :env;
+import :effects;
+import :logic;
 import :player;
-import :nav_4;
+import :gamerules;
+import :entity_handle;
+import :entity_io;
+import :flex;
+import :brush;
+import :tempent;
+import :nav;
+import :entity;
+import :sharedvar;
+import :sound;
+import :reflect_fields;
+import :phys_objects;
 import ks.game.shareddefs;
 import :cstrike15.bot.bot;
-import :entityutil;
+import :functors;
 import ks.game.gamemovement;
 import ks.game.mapentities_shared;
 import ks.core.platform;
@@ -52,10 +72,10 @@ import ks.tier1.registry;
 import ks.tier1.strtools;
 import ks.tier1.text_reader;
 import ks.tier1.vector_ops;
-import :entity_2;
 import ks.core.types;
 import ks.tier1.generichash;
 import ks.core.tslist;
+import :nav_2_ents;
 
 class CBaseEntity;
 class CBasePlayer;
@@ -1911,29 +1931,6 @@ void CNavMesh::PrintAllPlaces( void ) const
 	Msg( "\n" );
 }
 
-class CTraceFilterGroundEntities : public CTraceFilterWalkableEntities
-{
-	typedef CTraceFilterWalkableEntities BaseClass;
-
-public:
-	CTraceFilterGroundEntities( const IHandleEntity *passentity, int collisionGroup, unsigned int flags )
-		: BaseClass( passentity, collisionGroup, flags )
-	{
-	}
-
-	virtual bool ShouldHitEntity( IHandleEntity *pServerEntity, int contentsMask )
-	{
-		CBaseEntity *pEntity = EntityFromEntityHandle( pServerEntity );
-		if ( FClassnameIs( pEntity, "prop_door" ) ||
-			 FClassnameIs( pEntity, "prop_door_rotating" ) ||
-			 FClassnameIs( pEntity, "func_breakable" ) )
-		{
-			return false;
-		}
-
-		return BaseClass::ShouldHitEntity( pServerEntity, contentsMask );
-	}
-};
 
 bool CNavMesh::GetGroundHeight( const Vector &pos, float *height, Vector *normal ) const
 {
@@ -4422,4 +4419,15 @@ static void nav_simplify_selected( const CCommand &args )
 	TheNavMesh->SimplifySelectedAreas();
 
 	Msg( "%d areas simplified - %d remain\n", selectedSetSize, TheNavMesh->GetSelecteSetSize() );
+}
+
+
+CTraceFilterGroundEntities::~CTraceFilterGroundEntities() = default;
+
+CTraceFilterGroundEntities::CTraceFilterGroundEntities( const IHandleEntity *passentity, int collisionGroup, unsigned int flags) : BaseClass( passentity, collisionGroup, flags )
+{
+}
+
+CTraceFilterWalkableEntities::CTraceFilterWalkableEntities( const IHandleEntity *passentity, int collisionGroup, unsigned int flags) : CTraceFilterNoNPCsOrPlayer( passentity, collisionGroup ), m_flags( flags )
+{
 }

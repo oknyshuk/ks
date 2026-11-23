@@ -3,7 +3,6 @@
 // Copyright (c) 1996-2005 Valve Corporation
 
 import ks.platform;
-import ks.simd;
 import ks.tier1.keyvalues;
 #include "bitmap/imageformat.h" //ImageFormat enum definition
 #include "materialsystem/imaterialsystem.h"  // RenderTargetSizeMode_t and MaterialRenderTargetDepth_t definition
@@ -60,45 +59,3 @@ private:
 	IMaterial* m_pMaterial;
 };
 
-//-----------------------------------------------------------------------------
-// Little utility class to deal with texture references
-//-----------------------------------------------------------------------------
-class CTextureReference
-{
-public:
-	// constructor, destructor
-	CTextureReference( );
-	CTextureReference( const CTextureReference &ref );
-	~CTextureReference();
-
-	// Attach to a texture
-	void Init( char const* pTexture, const char *pTextureGroupName, bool bComplain = true, int nAdditionalCreationFlags = 0 );
-	void InitProceduralTexture( const char *pTextureName, const char *pTextureGroupName, int w, int h, ImageFormat fmt, int nFlags );
-	void InitRenderTarget( int w, int h, RenderTargetSizeMode_t sizeMode, ImageFormat fmt, MaterialRenderTargetDepth_t depth, bool bHDR, char *pStrOptionalName = nullptr );
-	void Init( ITexture* pTexture );
-
-	// Detach from a texture
-	void Shutdown( bool bDeleteIfUnReferenced = false );
-	bool IsValid() const { return m_pTexture != 0; }
-
-	// Automatic casts to ITexture
-	operator ITexture*() { return m_pTexture; }
-	operator ITexture const*() const { return m_pTexture; }
-	ITexture* operator->() { return m_pTexture; }
-
-	// Copies take a reference; moves transfer it.
-	CTextureReference( CTextureReference &&ref ) : m_pTexture( std::exchange( ref.m_pTexture, nullptr ) ) {}
-	const CTextureReference& operator=( const CTextureReference &ref );
-	CTextureReference &operator=( CTextureReference &&ref )
-	{
-		if ( this != &ref )
-		{
-			Shutdown();
-			m_pTexture = std::exchange( ref.m_pTexture, nullptr );
-		}
-		return *this;
-	}
-
-private:
-	ITexture* m_pTexture;
-};

@@ -4,7 +4,6 @@
 
 import ks.core.platform;
 import ks.platform;
-import ks.simd;
 import ks.tier1.intern_pool;
 import ks.tier1.map_ops;
 #include "filesystem.h"

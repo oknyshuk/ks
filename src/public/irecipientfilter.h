@@ -2,17 +2,28 @@
 // SPDX-License-Identifier: LicenseRef-Valve-Source-1-SDK
 // Copyright (c) 1996-2005 Valve Corporation
 
+import std;
+
 //-----------------------------------------------------------------------------
-// Purpose: Generic interface for routing messages to users
+// Purpose: Routes a message to users. One concrete type: the recipient list and the two flags;
+// the engine's and each game side's filters (CRecipientFilter & co.) derive to fill it in.
 //-----------------------------------------------------------------------------
 class IRecipientFilter
 {
 public:
-	virtual			~IRecipientFilter() {}
+	bool	IsReliable( void ) const { return m_bReliable; }
+	bool	IsInitMessage( void ) const { return m_bInitMessage; }
 
-	virtual bool	IsReliable( void ) const = 0;
-	virtual bool	IsInitMessage( void ) const = 0;
+	int		GetRecipientCount( void ) const { return static_cast< int >( m_Recipients.size() ); }
+	int		GetRecipientIndex( int slot ) const
+	{
+		if ( slot < 0 || slot >= GetRecipientCount() )
+			return -1;
+		return m_Recipients[ slot ];
+	}
 
-	virtual int		GetRecipientCount( void ) const = 0;
-	virtual int		GetRecipientIndex( int slot ) const = 0;
+protected:
+	bool				m_bReliable = false;
+	bool				m_bInitMessage = false;
+	std::vector< int >	m_Recipients;
 };

@@ -11,7 +11,6 @@ import ks.core.vprof;
 import ks.core.wchartypes;
 import ks.math.ssemath;
 import ks.platform;
-import ks.simd;
 
 
 
@@ -168,56 +167,44 @@ enum OffsetTypeEnum
 
 
 //////////////////////////////////////////////////////////////////////////
-// this class may be useful at runtime to use fast serialize interface (without data linking)
+// Helpers shared by every stream. The concrete stream (utils/common/datalinker.h) supplies the primitives as
+// non-virtual members; the helpers reach them through the deduced derived type, so there is no vtable.
 // 
 class IBasicStream
 {
 public:
-	virtual void* WriteBytes(uint numBytes) = 0;
-
-	virtual void Align(uint nAlignment, int nOffset = 0) = 0;
-	inline void AlignPointer(){Align(4);}
-	virtual long Tell() const = 0;
-
-	// the Begin/End semantics differ in different implementations
-	// in some, it can be ignored, some others can use it for statistics and some others may set fixed page boundaries based on the names and/or flags 
-	virtual void Begin(const char *nName, uint flags = 0) = 0;
-	virtual void End() = 0;
-	virtual void PrintStats() = 0;
-	virtual void ClearStats() = 0;
+	inline void AlignPointer(this auto &self){self.Align(4);}
 
 	template <typename T>
-	T* Write(uint count = 1);
+	T* Write(this auto &self, uint count = 1);
 
 	template <typename T, int32 nCookie>
-	T* WriteWithCookie(uint count = 1);
+	T* WriteWithCookie(this auto &self, uint count = 1);
 
 	template <typename T, int32 nCookie>
-	T* WriteWithCookieStrided(uint count, uint stride);
+	T* WriteWithCookieStrided(this auto &self, uint count, uint stride);
 
 	template <typename T>
-	void WriteSimple(const T x)
+	void WriteSimple(this auto &self, const T x)
 	{
-		*Write<T>() = x;
+		*self.template Write<T>() = x;
 	}
 
-	virtual void EnsureAvailable(uint addCapacity) = 0;
-
-	inline void WriteFloat(float x)
+	inline void WriteFloat(this auto &self, float x)
 	{
-		WriteSimple(x);
+		self.WriteSimple(x);
 	}
-	inline void WriteU32(uint32 x)
+	inline void WriteU32(this auto &self, uint32 x)
 	{
-		WriteSimple(x);
+		self.WriteSimple(x);
 	}
-	inline void WriteU16(uint16 x) 
+	inline void WriteU16(this auto &self, uint16 x) 
 	{
-		WriteSimple(x);
+		self.WriteSimple(x);
 	}
-	inline void WriteByte(byte x)
+	inline void WriteByte(this auto &self, byte x)
 	{
-		WriteSimple(x);
+		self.WriteSimple(x);
 	}
 
 };
@@ -234,17 +221,11 @@ public:
 class IStream: public IBasicStream
 {
 public:
-	template <typename T,int32 nCookie>	T* WriteAndLink(Offset_t<T,nCookie>*pOffset, uint count = 1);
-	template <typename T,int32 nCookie>	T* WriteAndLink(OffsetAndSize_t<T,nCookie>*pOffset, uint count = 1); // intentionally not implemented - use explicit WriteAndLinkArray()
-	template <typename T,int32 nCookie>	T* WriteAndLinkArray(OffsetAndSize_t<T,nCookie>*pOffsetAndSize, uint count = 1);
-	template <typename T,int32 nCookie>	T* WriteAndLinkStrided(OffsetSizeAndStride_t<T,nCookie>*pOffset, uint nStride, uint count = 1);
-	template <typename T,int32 nCookie>	void Link(Offset_t<T,nCookie>*pOffset, const T* pTarget);
-
-	virtual void Link(int32 *pOffset, const void *pTarget) = 0;
-	virtual void Link(int16 *pOffset, const void *pTarget) = 0;
-
-	virtual bool Compile(void *pBuffer) = 0;
-	virtual uint GetTotalSize()const = 0;
+	template <typename T,int32 nCookie>	T* WriteAndLink(this auto &self, Offset_t<T,nCookie>*pOffset, uint count = 1);
+	template <typename T,int32 nCookie>	T* WriteAndLink(this auto &self, OffsetAndSize_t<T,nCookie>*pOffset, uint count = 1); // intentionally not implemented - use explicit WriteAndLinkArray()
+	template <typename T,int32 nCookie>	T* WriteAndLinkArray(this auto &self, OffsetAndSize_t<T,nCookie>*pOffsetAndSize, uint count = 1);
+	template <typename T,int32 nCookie>	T* WriteAndLinkStrided(this auto &self, OffsetSizeAndStride_t<T,nCookie>*pOffset, uint nStride, uint count = 1);
+	template <typename T,int32 nCookie>	void Link(this auto &self, Offset_t<T,nCookie>*pOffset, const T* pTarget);
 };
 
 
@@ -258,43 +239,23 @@ public:
 // 
 class ILinkStream: public IStream
 {
-public:
-	virtual LinkSource_t WriteOffset(const char *szDescription) = 0;
-	virtual LinkSource_t WriteOffset(LinkTarget_t linkTarget, const char *szDescription) = 0;
-	virtual LinkSource_t WriteNullOffset(const char *szDescription) = 0;
-
-	virtual void Link(LinkSource_t, LinkTarget_t, const char *szDescription) = 0;
-	virtual LinkSource_t LinkToHere(int32 *pOffset, const char *szDescription) = 0;
-	virtual LinkSource_t Link(int32 *pOffset, LinkTarget_t linkTarget, const char *szDescription) = 0;
-
-	virtual LinkTarget_t NewTarget() = 0; // create new, unresolved target
-	virtual LinkTarget_t NewTarget(void *pWhere) = 0;
-	virtual LinkTarget_t NewTargetHere() = 0; // creates a target right here
-	virtual void SetTargetHere(LinkTarget_t) = 0; // sets the given target to point to right here
-	virtual void SetTargetNull(LinkTarget_t) = 0; // set this target to point to NULL
-	virtual LinkSource_t NewOffset(int *pOffset, const char *szDescription) = 0;
-
-	virtual bool IsDeclared(LinkTarget_t linkTarget)const = 0;
-	virtual bool IsSet(LinkTarget_t linkTarget)const = 0;
-	virtual bool IsDefined(LinkSource_t linkSource)const = 0;
-	virtual bool IsLinked(LinkSource_t linkSource)const = 0;
 };
 
 
 
 template <typename T>
-inline T* IBasicStream::Write(uint count)
+inline T* IBasicStream::Write(this auto &self, uint count)
 {
 	// TODO: insert reflection code here
 	uint nAlignment = DataLinkerClassPropertiesSelector<T>::kDataAlignment;
-	Align(nAlignment);
-	return (T*)WriteBytes(count * sizeof(T));
+	self.Align(nAlignment);
+	return (T*)self.WriteBytes(count * sizeof(T));
 }
 
 
 
 template <typename T, int32 nCookie>
-inline T* IBasicStream::WriteWithCookie(uint count)
+inline T* IBasicStream::WriteWithCookie(this auto &self, uint count)
 {
 	// TODO: insert reflection code here
 	uint nAlignment = DataLinkerClassPropertiesSelector<T>::kDataAlignment;
@@ -303,28 +264,28 @@ inline T* IBasicStream::WriteWithCookie(uint count)
 	{
 		if(nAlignment > sizeof(int32))
 		{
-			Align(nAlignment, -4);
+			self.Align(nAlignment, -4);
 		}
 		else
 		{
-			Align(sizeof(int32));// we want the cookie itself aligned properly
+			self.Align(sizeof(int32));// we want the cookie itself aligned properly
 		}
-		WriteSimple<int32>(nCookie);
-		contract_assert( (Tell()&(nAlignment-1)) == 0 ); // must be correctly aligned by now
+		self.template WriteSimple<int32>(nCookie);
+		contract_assert( (self.Tell()&(nAlignment-1)) == 0 ); // must be correctly aligned by now
 	}
 	else
 	{
 		if(nAlignment > 1)
 		{
-			Align(nAlignment);
+			self.Align(nAlignment);
 		}
 	}
-	return (T*)WriteBytes(count * sizeof(T));
+	return (T*)self.WriteBytes(count * sizeof(T));
 }
 
 
 template <typename T, int32 nCookie>
-inline T* IBasicStream::WriteWithCookieStrided(uint count, uint stride)
+inline T* IBasicStream::WriteWithCookieStrided(this auto &self, uint count, uint stride)
 {
 	// TODO: insert reflection code here
 	uint nAlignment = DataLinkerClassPropertiesSelector<T>::kDataAlignment;
@@ -333,52 +294,52 @@ inline T* IBasicStream::WriteWithCookieStrided(uint count, uint stride)
 	{
 		if(nAlignment > sizeof(int32))
 		{
-			Align(nAlignment, -4);
+			self.Align(nAlignment, -4);
 		}
 		else
 		{
-			Align(sizeof(int32));// we want the cookie itself aligned properly
+			self.Align(sizeof(int32));// we want the cookie itself aligned properly
 		}
-		WriteSimple<int32>(nCookie);
-		contract_assert( (Tell()&(nAlignment-1)) == 0 ); // must be correctly aligned by now
+		self.template WriteSimple<int32>(nCookie);
+		contract_assert( (self.Tell()&(nAlignment-1)) == 0 ); // must be correctly aligned by now
 	}
 	else
 	{
 		if(nAlignment > 1)
 		{
-			Align(nAlignment);
+			self.Align(nAlignment);
 		}
 	}
 	if(count)
-		return (T*)WriteBytes((count-1) * stride + sizeof(T));
+		return (T*)self.WriteBytes((count-1) * stride + sizeof(T));
 	else
-		return (T*)WriteBytes(0);
+		return (T*)self.WriteBytes(0);
 }
 
 
 template <typename T,int32 nCookie>
-inline void IStream::Link(Offset_t<T,nCookie>*pOffset, const T* pTarget)
+inline void IStream::Link(this auto &self, Offset_t<T,nCookie>*pOffset, const T* pTarget)
 {
-	Link(&pOffset->offset, pTarget);
+	self.Link(&pOffset->offset, pTarget);
 }
 
 
 template <typename T, int32 nCookie>
-inline T* IStream::WriteAndLink(Offset_t<T,nCookie>*pOffset, uint count)
+inline T* IStream::WriteAndLink(this auto &self, Offset_t<T,nCookie>*pOffset, uint count)
 {
-	T* p = WriteWithCookie<T,nCookie>(count);
-	Link(&pOffset->offset, p);
+	T* p = self.template WriteWithCookie<T,nCookie>(count);
+	self.Link(&pOffset->offset, p);
 	return p;
 }
 
 template <typename T, int32 nCookie>
-inline T* IStream::WriteAndLinkArray(OffsetAndSize_t<T,nCookie>*pOffsetAndSize, uint count)
+inline T* IStream::WriteAndLinkArray(this auto &self, OffsetAndSize_t<T,nCookie>*pOffsetAndSize, uint count)
 {
 	pOffsetAndSize->size = count;
 	if(count)
 	{
-		T* p = WriteWithCookie<T,nCookie>(count);
-		Link(&pOffsetAndSize->offset, p);
+		T* p = self.template WriteWithCookie<T,nCookie>(count);
+		self.Link(&pOffsetAndSize->offset, p);
 		return p;
 	}
 	else
@@ -389,14 +350,14 @@ inline T* IStream::WriteAndLinkArray(OffsetAndSize_t<T,nCookie>*pOffsetAndSize, 
 }
 
 template <typename T, int32 nCookie>
-inline T* IStream::WriteAndLinkStrided(OffsetSizeAndStride_t<T,nCookie>*pOffset, uint stride, uint count)
+inline T* IStream::WriteAndLinkStrided(this auto &self, OffsetSizeAndStride_t<T,nCookie>*pOffset, uint stride, uint count)
 {
 	pOffset->size = count;
 	pOffset->stride = stride;
 	if(count)
 	{
-		T* p = WriteWithCookieStrided<T,nCookie>(count, stride);
-		Link(&pOffset->offset, p);
+		T* p = self.template WriteWithCookieStrided<T,nCookie>(count, stride);
+		self.Link(&pOffset->offset, p);
 		return p;
 	}
 	else
@@ -411,11 +372,10 @@ inline T* IStream::WriteAndLinkStrided(OffsetSizeAndStride_t<T,nCookie>*pOffset,
 }
 
 
+template <typename Stream_t>
 struct DataLinkerBasicStreamRange_t
 {
-	DataLinker::IBasicStream *m_pStream;
-	DataLinkerBasicStreamRange_t(DataLinker::IBasicStream  *pStream, const char *name): m_pStream(pStream){pStream->Begin(name);}
+	Stream_t *m_pStream;
+	DataLinkerBasicStreamRange_t(Stream_t *pStream, const char *name): m_pStream(pStream){pStream->Begin(name);}
 	~DataLinkerBasicStreamRange_t(){m_pStream->End();}
 };
-
-#define DATALINKER_RANGE(STREAM,NAME) DataLinkerBasicStreamRange_t dataLinker_basicStreamRange##__LINE((STREAM),(NAME))

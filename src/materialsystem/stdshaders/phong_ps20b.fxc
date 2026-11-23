@@ -216,7 +216,7 @@ sampler SelfIllumMaskSampler	: register( s14 );	// selfillummask
 
 struct PS_INPUT
 {
-#if defined( SHADER_MODEL_PS_3_0 ) || defined( _X360 )
+#if defined( SHADER_MODEL_PS_3_0 )
 	float2 vPos													: VPOS;		// Normalized Screenpos, call ComputeScreenPos() to get useful 2D coordinates
 #endif
 
@@ -241,7 +241,7 @@ struct PS_INPUT
 	#endif
 };
 
-#if ( CASCADED_SHADOW_MAPPING ) && !defined( _X360 ) && !defined( _PS3 ) && !defined( SHADER_MODEL_PS_2_B )
+#if ( CASCADED_SHADOW_MAPPING ) && !defined( SHADER_MODEL_PS_2_B )
 	const bool g_bCSMEnabled : register(b0);
 	#undef CASCADE_SIZE
 	#define CASCADE_SIZE 1
@@ -506,18 +506,18 @@ float4_color_return_type main( PS_INPUT i ) : COLOR
 	float flDirectionalShadow = 1.0f;
 	#if ( CSM_ENABLED )
 	{
-#if !defined( _X360 ) && !defined( _PS3 ) && !defined( SHADER_MODEL_PS_2_B )
+#if !defined( SHADER_MODEL_PS_2_B )
 		if ( g_bCSMEnabled )
 		{
 #endif	
 
-#if !defined( _X360 ) && !defined( _PS3 ) && defined( SHADER_MODEL_PS_2_B )
+#if defined( SHADER_MODEL_PS_2_B )
 			flDirectionalShadow = CSMComputeShadowing( vWorldPos, i.csmXform0or1_csmXform2.xy, i.csmXform0or1_csmXform2.zw, i.staticLight_csmXform0z.w );
 #else
 			flDirectionalShadow = CSMComputeShadowing( vWorldPos );
 #endif
 
-#if !defined( _X360 ) && !defined( _PS3 ) && !defined( SHADER_MODEL_PS_2_B )
+#if !defined( SHADER_MODEL_PS_2_B )
 		}
 #endif	
 	}

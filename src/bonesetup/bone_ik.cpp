@@ -11,7 +11,6 @@ import ks.math.ssequaternion;
 import ks.math.vector;
 import ks.math.vmatrix;
 import ks.platform;
-import ks.simd;
 import ks.tier1.exprevaluator;
 #include "bone_setup.h"
 

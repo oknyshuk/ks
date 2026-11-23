@@ -4,6 +4,8 @@
 #include <rocketui/rmlui.h>
 
 #include "rocketuiimpl.h"
+#include "engine_entry.h"
+#include "../adapters/rmlui/rocketui_adapter.h"
 #include "rocketfilesystem.h"
 #include "rocketrender.h"
 #include "rocketsystem.h"
@@ -18,7 +20,6 @@ import ks.core.types;
 import ks.tier1.convar;
 import ks.tier1.iappsystem;
 import ks.tier1.iconvar;
-import ks.tier1.createinterface;
 import ks.tier1.interfaces;
 import ks.tier1.strtools;
 
@@ -38,7 +39,35 @@ static int GetRmlKeyModifierState() {
 }
 
 RocketUIImpl RocketUIImpl::m_Instance;
-static InterfaceReg s_Reg_RocketUIImpl_IRocketUI( []() -> void * { return static_cast<IRocketUI *>( &RocketUIImpl::m_Instance ); }, ROCKETUI_INTERFACE_VERSION );;
+static IRocketUI s_RocketUI;
+IRocketUI *g_pRocketUI = &s_RocketUI;
+
+// Defined by the linked shader API (shaderapidx9 or shaderapiempty)
+extern IShaderDeviceMgr *g_pShaderDeviceMgr;
+extern IShaderAPI *g_pShaderAPI;
+
+// IRocketUI is the public face of the one RocketUIImpl.
+bool IRocketUI::Connect() { return RocketUIImpl::m_Instance.Connect(); }
+void IRocketUI::Disconnect() { RocketUIImpl::m_Instance.Disconnect(); }
+InitReturnVal_t IRocketUI::Init() { return RocketUIImpl::m_Instance.Init(); }
+void IRocketUI::Shutdown() { RocketUIImpl::m_Instance.Shutdown(); }
+void IRocketUI::RunFrame( float time ) { RocketUIImpl::m_Instance.RunFrame( time ); }
+bool IRocketUI::ReloadDocuments() { return RocketUIImpl::m_Instance.ReloadDocuments(); }
+bool IRocketUI::HandleInputEvent( const InputEvent_t &event ) { return RocketUIImpl::m_Instance.HandleInputEvent( event ); }
+bool IRocketUI::IsConsumingInput( void ) { return RocketUIImpl::m_Instance.IsConsumingInput(); }
+void IRocketUI::SetInputHook( InputHookFn hookFunc ) { RocketUIImpl::m_Instance.SetInputHook( hookFunc ); }
+Rml::ElementDocument *IRocketUI::LoadDocumentFile( RocketDesinationContext_t ctx, const char *filepath, LoadDocumentFn loadDocumentFunc, UnloadDocumentFn unloadDocumentFunc )
+{
+  return RocketUIImpl::m_Instance.LoadDocumentFile( ctx, filepath, loadDocumentFunc, unloadDocumentFunc );
+}
+void *IRocketUI::RecordHUD() { return RocketUIImpl::m_Instance.RecordHUD(); }
+void *IRocketUI::RecordMenu() { return RocketUIImpl::m_Instance.RecordMenu(); }
+void IRocketUI::RenderHUDFrame( void *cmdList ) { RocketUIImpl::m_Instance.RenderHUDFrame( cmdList ); }
+void IRocketUI::RenderMenuFrame( void *cmdList ) { RocketUIImpl::m_Instance.RenderMenuFrame( cmdList ); }
+Rml::Context *IRocketUI::AccessHudContext() { return RocketUIImpl::m_Instance.AccessHudContext(); }
+Rml::Context *IRocketUI::AccessMenuContext() { return RocketUIImpl::m_Instance.AccessMenuContext(); }
+void IRocketUI::AddDeviceDependentObject( IShaderDeviceDependentObject *pObject ) { RocketUIImpl::m_Instance.AddDeviceDependentObject( pObject ); }
+void IRocketUI::RemoveDeviceDependentObject( IShaderDeviceDependentObject *pObject ) { RocketUIImpl::m_Instance.RemoveDeviceDependentObject( pObject ); }
 
 ConVar rocket_enable("rocket_enable", "1", 0, "Enables RocketUI");
 
@@ -79,26 +108,17 @@ RocketUIImpl::RocketUIImpl()
       m_pInputHook(nullptr) {
 }
 
-bool RocketUIImpl::Connect(CreateInterfaceFn factory) {
-  if (!factory)
-    return false;
-
-  if (!BaseClass::Connect(factory))
-    return false;
-
+bool RocketUIImpl::Connect() {
   // Nothing in this library reaches the console without this: a ConVar or
   // CON_COMMAND in a shared library is only a local object until it is published
   // to g_pCVar. rocket_enable, rocket_reload, rocket_debug and rocket_input_owner
   // were all invisible (and unsettable) before this call existed.
   ConVar_Register();
 
-  m_pLauncherMgr = (ILauncherMgr *)factory(SDLMGR_INTERFACE_VERSION, nullptr);
-
-  m_pShaderDeviceMgr =
-      (IShaderDeviceMgr *)factory(SHADER_DEVICE_MGR_INTERFACE_VERSION, nullptr);
-  m_pEngine =
-      (IVEngineClient *)factory(VENGINE_CLIENT_INTERFACE_VERSION, nullptr);
-  m_pShaderAPI = (IShaderAPI *)factory(SHADERAPI_INTERFACE_VERSION, nullptr);
+  m_pLauncherMgr = g_pLauncherMgr;
+  m_pShaderDeviceMgr = g_pShaderDeviceMgr;
+  m_pEngine = &ks::eng::engine_client();
+  m_pShaderAPI = g_pShaderAPI;
 
   if (!m_pShaderDeviceMgr || !m_pEngine || !m_pShaderAPI) {
     Warning("RocketUI: missing expected interface\n");
@@ -123,17 +143,6 @@ void RocketUIImpl::Disconnect() {
   m_pShaderDeviceMgr = nullptr;
   m_pEngine = nullptr;
   m_pShaderAPI = nullptr;
-
-  BaseClass::Disconnect();
-}
-
-void *RocketUIImpl::QueryInterface(const char *pInterfaceName) {
-  if (!V_strncmp(pInterfaceName, ROCKETUI_INTERFACE_VERSION,
-                 V_strlen(ROCKETUI_INTERFACE_VERSION) + 1)) {
-    return (IRocketUI *)&RocketUIImpl::m_Instance;
-  }
-
-  return BaseClass::QueryInterface(pInterfaceName);
 }
 
 Rml::Context *RocketUIImpl::AccessHudContext() { return m_ctxHud; }
@@ -184,9 +193,7 @@ Rml::ElementDocument *RocketUIImpl::LoadDocumentFile(
 }
 
 InitReturnVal_t RocketUIImpl::Init(void) {
-  InitReturnVal_t nRetVal = BaseClass::Init();
-  if (nRetVal != INIT_OK)
-    return nRetVal;
+  ConVar_Register();
 
   // Register a callback with the ShaderDeviceMgr
   m_pDeviceCallbacks = new DeviceCallbacks();
@@ -201,9 +208,7 @@ InitReturnVal_t RocketUIImpl::Init(void) {
   // Allocate and store system cursors so we can swap to them on the fly
   RocketSystem::m_Instance.InitCursors();
 
-  Rml::SetFileInterface(&RocketFileSystem::m_Instance);
-  Rml::SetRenderInterface(&RocketRenderD3D9::m_Instance);
-  Rml::SetSystemInterface(&RocketSystem::m_Instance);
+  RocketInstallRmlInterfaces();
 
   if (!Rml::Initialise()) {
     Warning("RocketUI: Initialise() failed!\n");
@@ -250,7 +255,7 @@ void RocketUIImpl::Shutdown() {
 
   m_ctxCurrent = nullptr;
 
-  BaseClass::Shutdown();
+  ConVar_Unregister();
 }
 
 // Hidden and closed documents render nothing.

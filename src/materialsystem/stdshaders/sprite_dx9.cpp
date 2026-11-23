@@ -9,6 +9,7 @@ import std;
 #include "sprite_vs20.inc"
 #include "sprite_ps20.inc"
 #include "sprite_ps20b.inc"
+#include "shader_classes.h"
 import ks.core.dbg;
 import ks.core.platform;
 import ks.math.mathlib;
@@ -108,7 +109,7 @@ BEGIN_VS_SHADER( Sprite_DX9,
 #define SHADER_USE_VERTEX_COLOR		1
 #define SHADER_USE_CONSTANT_COLOR	2
 
-	void SetSpriteCommonShadowState( unsigned int shaderFlags, IMaterialVar **params )
+	void CShader::SetSpriteCommonShadowState( unsigned int shaderFlags, IMaterialVar **params )
 	{
 		IShaderShadow *pShaderShadow = s_pShaderShadow;
 		s_pShaderShadow->EnableTexture( SHADER_SAMPLER0, true );
@@ -131,7 +132,7 @@ BEGIN_VS_SHADER( Sprite_DX9,
 		SET_STATIC_VERTEX_SHADER_COMBO( SRGB,  bSRGB );
 		SET_STATIC_VERTEX_SHADER( sprite_vs20 );
 
-		if( g_pHardwareConfig->SupportsPixelShaders_2_b() || g_pHardwareConfig->ShouldAlwaysUseShaderModel2bShaders() ) // Always send OpenGL down this path
+		if( g_pHardwareConfig->SupportsPixelShaders_2_b() )
 		{
 			DECLARE_STATIC_PIXEL_SHADER( sprite_ps20b );
 			SET_STATIC_PIXEL_SHADER_COMBO( VERTEXCOLOR,  ( shaderFlags &  SHADER_USE_VERTEX_COLOR ) ? true : false );
@@ -155,7 +156,7 @@ BEGIN_VS_SHADER( Sprite_DX9,
 		s_pShaderShadow->EnableSRGBWrite( false );
 	}
 
-	void SetSpriteCommonDynamicState( unsigned int shaderFlags )
+	void CShader::SetSpriteCommonDynamicState( unsigned int shaderFlags )
 	{
 		IShaderDynamicAPI *pShaderAPI = s_pShaderAPI;
 		bool bSRGB = s_ppParams[NOSRGB]->GetIntValue() == 0;
@@ -165,7 +166,7 @@ BEGIN_VS_SHADER( Sprite_DX9,
 		DECLARE_DYNAMIC_VERTEX_SHADER( sprite_vs20 );
 		SET_DYNAMIC_VERTEX_SHADER( sprite_vs20 );
 
-		if( g_pHardwareConfig->SupportsPixelShaders_2_b() || g_pHardwareConfig->ShouldAlwaysUseShaderModel2bShaders() ) // Always send OpenGL down this path
+		if( g_pHardwareConfig->SupportsPixelShaders_2_b() )
 		{
 			DECLARE_DYNAMIC_PIXEL_SHADER( sprite_ps20b );
 			SET_DYNAMIC_PIXEL_SHADER_COMBO( HDRENABLED, IsHDREnabled() );
@@ -368,7 +369,7 @@ BEGIN_VS_SHADER( Sprite_DX9,
 					DECLARE_DYNAMIC_VERTEX_SHADER( sprite_vs20 );
 					SET_DYNAMIC_VERTEX_SHADER( sprite_vs20 );
 
-					if( g_pHardwareConfig->SupportsPixelShaders_2_b() || g_pHardwareConfig->ShouldAlwaysUseShaderModel2bShaders() ) // Always send GL down this path
+					if( g_pHardwareConfig->SupportsPixelShaders_2_b() )
 					{
 						DECLARE_DYNAMIC_PIXEL_SHADER( sprite_ps20b );
 						SET_DYNAMIC_PIXEL_SHADER_COMBO( HDRENABLED,  IsHDREnabled() );
@@ -420,7 +421,7 @@ BEGIN_VS_SHADER( Sprite_DX9,
 					DECLARE_DYNAMIC_VERTEX_SHADER( sprite_vs20 );
 					SET_DYNAMIC_VERTEX_SHADER( sprite_vs20 );
 
-					if( g_pHardwareConfig->SupportsPixelShaders_2_b() || g_pHardwareConfig->ShouldAlwaysUseShaderModel2bShaders() ) // Always send OpenGL down this path
+					if( g_pHardwareConfig->SupportsPixelShaders_2_b() )
 					{
 						DECLARE_DYNAMIC_PIXEL_SHADER( sprite_ps20b );
 						SET_DYNAMIC_PIXEL_SHADER_COMBO( HDRENABLED,  IsHDREnabled() );

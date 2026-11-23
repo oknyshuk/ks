@@ -12,7 +12,6 @@ import ks.core.basetypes;
 import ks.core.types;
 import ks.core.vprof;
 import ks.platform;
-import ks.simd;
 import ks.tier1.bitbuf;
 import ks.tier1.checksum_crc;
 import ks.tier1.convar;
@@ -25,6 +24,10 @@ import ks.tier1.playerid;
 import std;
 #include "userid.h"
 #include "netmessages.h"
+#include "net.h"
+#include "event_system.h"
+#include "clientframe.h"
+#include <soundinfo.h>
 
 // class CClientFrame;
 class CBaseServer;
@@ -35,6 +38,56 @@ class CEventInfo;
 class CCommand;
 struct NetMessageCvar_t;
 class CHLTVServer;
+class CEventInfo;
+struct edict_t;
+struct SoundInfo_t;
+
+struct HltvReplayStats_t
+{
+	enum FailEnum_t
+	{
+		FAILURE_ALREADY_IN_REPLAY,
+		FAILURE_TOO_FREQUENT,
+		FAILURE_NO_FRAME,
+		FAILURE_NO_FRAME2,
+		FAILURE_CANNOT_MATCH_DELAY,
+		FAILURE_FRAME_NOT_READY,
+		NUM_FAILURES
+	};
+	uint nClients;
+	uint nStartRequests;
+	uint nSuccessfulStarts;
+	uint nStopRequests;
+	uint nAbortStopRequests;
+	uint nUserCancels;
+	uint nFullReplays;
+	uint nNetAbortReplays;
+	uint nFailedReplays[NUM_FAILURES];
+	HltvReplayStats_t()
+	{
+		Reset();
+	}
+
+	void Reset()
+	{
+		V_memset( this, 0, sizeof( *this ) );
+		nClients = 1;
+	}
+	void operator += ( const HltvReplayStats_t &other )
+	{
+		this->nClients			+= other.nClients;
+		this->nStartRequests	+= other.nStartRequests;
+		this->nSuccessfulStarts	+= other.nSuccessfulStarts;
+		this->nStopRequests		+= other.nStopRequests;
+		this->nUserCancels		+= other.nUserCancels;
+		this->nAbortStopRequests += other.nAbortStopRequests;
+		this->nFullReplays		+= other.nFullReplays;
+		this->nNetAbortReplays += other.nNetAbortReplays;
+		for ( int i = 0; i < NUM_FAILURES; ++i )
+			this->nFailedReplays[i] += other.nFailedReplays[i];
+	}
+	const char *AsString()const;
+};
 
 struct Spike_t
 {
@@ -62,7 +115,7 @@ public:
 };
 
 
-class CBaseClient : public IClient
+class CBaseClient : public CClientFrameManager
 {
 	typedef struct CustomFile_s
 	{
@@ -73,7 +126,9 @@ class CBaseClient : public IClient
 public:
 	enum class client_kind_t : unsigned char { game, hltv };
 
-	explicit CBaseClient( client_kind_t kind );
+	CBaseClient( client_kind_t kind, int slot, CBaseServer *pServer );
+	CBaseClient( const CBaseClient & ) = delete;
+	CBaseClient &operator=( const CBaseClient & ) = delete;
 	~CBaseClient();
 
 	// Deletes the object as the class it really is
@@ -86,7 +141,7 @@ public:
 	const USERID_t	GetNetworkID() const;
 	const char		*GetClientName() const { return m_Name; };
 	INetChannel		*GetNetChannel() { return m_NetChannel; };
-	IServer			*GetServer() { return (IServer*)m_Server; };
+	CBaseServer			*GetServer() { return (CBaseServer*)m_Server; };
 	CHLTVServer		*GetHltvServer();
 	CHLTVServer		*GetAnyConnectedHltvServer();
 	const char		*GetUserSetting(const char *cvar) const;
@@ -245,9 +300,9 @@ public: // Message Handlers
 	void	ConnectionStop();
 
 public: // game event listener
-	void	FireGameEvent( IGameEvent *event ) { SendGameEvent( event, false ); }
+	void	FireGameEvent( IGameEvent *event );
 	void	SendGameEvent( IGameEvent *event, bool bPassthrough );
-	// What the event manager calls for this client; CGameClient rebinds it to its own FireGameEvent.
+	// What the event manager calls for this client; CBaseClient rebinds it to its own FireGameEvent.
 	GameEventCallback_t	m_GameEventCallback;
 
 public:
@@ -313,7 +368,7 @@ public:
 	
 	void			FillSignOnFullServerInfo( class CNETMsg_SignonState_t& state );
 	bool			IsSplitScreenPartner( const CBaseClient *pOther ) const;
-	IClient	*GetSplitScreenOwner() { return m_pAttachedTo; }
+	CBaseClient	*GetSplitScreenOwner() { return m_pAttachedTo; }
 	
 	int		GetNumPlayers();
 	bool StartHltvReplay( const HltvReplayParams_t &params );
@@ -352,7 +407,7 @@ public:
 
 public:
 
-	client_kind_t	m_client_kind;		// the class this object really is (see facade/baseclient.inl)
+	client_kind_t	m_client_kind;		// game client or HLTV relay client
 
 	// One of the subservient split screen users?
 	bool			m_bSplitScreenUser;
@@ -449,4 +504,135 @@ public:
 
 
 	CNetworkStatTrace	m_Trace;
+
+
+// Game client part (m_client_kind == game)
+public:
+	void	game_Init( int slot, CBaseServer *pServer );
+	void game_ConnectionClosing( const char *reason );
+	void game_ConnectionCrashed(const char *reason);
+	void game_PacketStart(int incoming_sequence, int outgoing_acknowledged);
+	void game_PacketEnd( void );
+	void game_FileReceived( const char *fileName, unsigned int transferID, bool bIsReplayDemoFile = false );
+	void game_FileRequested(const char *fileName, unsigned int transferID, bool bIsReplayDemoFile = false );
+	void game_FileDenied( const char *fileName, unsigned int transferID, bool bIsReplayDemoFile = false );
+	void game_FileSent( const char *fileName, unsigned int transferID, bool bIsReplayDemoFile = false );
+	void	game_Connect(const char * szName, int nUserID, INetChannel *pNetChannel, bool bFakePlayer, CrossPlayPlatform_t clientPlatform, const ks::net::CMsg_CVars *pVecCvars );
+	void	game_Inactivate( void );
+	void	game_Reconnect( void );
+	void	game_Disconnect( const char *reason );
+	bool	game_CheckConnect( void );
+	void	game_SetRate( int nRate, bool bForce );
+	void	game_SetUpdateRate( float fUpdateRate, bool bForce );
+	bool	game_IsHearingClient( int index ) const;
+	bool	game_IsProximityHearingClient( int index ) const;
+	void	game_Clear( void );
+	bool	game_SendNetMsg( INetMessage &msg, bool bForceReliable = false, bool bVoice = false );
+	bool	game_ExecuteStringCommand( const char *s );
+	void	game_FireGameEvent( IGameEvent *event );
+	bool game_CLCMsg_ClientInfo( const ks::net::CCLCMsg_ClientInfo& msg );
+	bool game_CLCMsg_Move( const ks::net::CCLCMsg_Move& msg );
+	bool game_CLCMsg_VoiceData( const ks::net::CCLCMsg_VoiceData& msg );
+	bool game_CLCMsg_RespondCvarValue( const ks::net::CCLCMsg_RespondCvarValue& msg );
+	bool game_CLCMsg_FileCRCCheck( const ks::net::CCLCMsg_FileCRCCheck& msg );
+	bool game_CLCMsg_CmdKeyValues( const ks::net::CCLCMsg_CmdKeyValues& msg );
+	bool game_CLCMsg_HltvReplay( const ks::net::CCLCMsg_HltvReplay &msg );
+	bool game_SVCMsg_UserMessage( const ks::net::CSVCMsg_UserMessage &msg );
+	void	game_UpdateUserSettings( void );
+	bool	game_UpdateAcknowledgedFramecount(int tick);
+	void	game_WriteGameSounds( bf_write &buf, int nMaxSounds );
+	bool	game_ProcessSignonStateMsg(int state, int spawncount);
+	bool	game_SendSnapshot( CClientFrame *pFrame );
+	bool	SendHltvReplaySnapshot( CClientFrame * pFrame );
+	bool	game_ShouldSendMessages( void );
+	void	game_SpawnPlayer( void );
+	bool	game_SendSignonData( void );
+	void	game_ActivatePlayer( void );
+	void	SetupHltvFrame( int nServerTick );
+	void	SetupPackInfo( CFrameSnapshot *pSnapshot );
+	void	SetupPrevPackInfo();
+	void	DownloadCustomizations();
+	void	WriteViewAngleUpdate( void );
+	CClientFrame *game_GetDeltaFrame( int nTick );
+	CClientFrame *GetSendFrame();
+	void	SendSound( SoundInfo_t &sound, bool isReliable );
+	void	GetReplayData( int& ticks, int& entity);
+	bool	game_IgnoreTempEntity( CEventInfo *event );
+	const CCheckTransmitInfo* GetPrevPackInfo();
+	bool game_StartHltvReplay( const HltvReplayParams_t &params );
+	bool game_CanStartHltvReplay();
+	void game_ResetReplayRequestTime();
+	void StepHltvReplayStatus( int nServerTick );
+	int game_GetHltvReplayDelay() { return m_nHltvReplayDelay; }
+	const char * game_GetHltvReplayStatus()const { return m_HltvReplayStats.AsString(); }
+	void game_StopHltvReplay();
+	bool	IsHltvReplay() { return m_nHltvReplayDelay > 0; }
+	CBaseClient *game_GetPropCullClient();
+	void	game_PerformDisconnection( const char *pReason );
+	bool	IsEngineClientCommand( const CCommand &args ) const;
+	int		FillSoundsMessage( ks::net::CSVCMsg_Sounds &msg, int nMaxSounds );
+	bool								m_bVoiceLoopback;
+	CPlayerBitVec						m_VoiceStreams;
+	CPlayerBitVec						m_VoiceProximity;
+	int						m_LastMovementTick;
+	int						m_nSoundSequence;
+	edict_t					*edict;
+	std::vector< SoundInfo_t >	m_Sounds;
+	const edict_t			*m_pViewEntity;
+	CClientFrame			*m_pCurrentFrame;
+	CCheckTransmitInfo		m_PackInfo;
+	bool					m_bIsInReplayMode;
+	CCheckTransmitInfo		m_PrevPackInfo;
+	std::bitset<MAX_EDICTS>		m_PrevTransmitEdict;
+	float					m_flTimeClientBecameFullyConnected;
+	double					m_flLastClientCommandQuotaStart;
+	int						m_numClientCommandsInQuota;
+	int					m_nHltvReplayDelay;
+	CHLTVServer			*m_pHltvReplayServer;
+	int					m_nHltvReplayStopAt;
+	int					m_nHltvReplayStartAt;
+	int					m_nHltvReplaySlowdownBeginAt;
+	int					m_nHltvReplaySlowdownEndAt;
+	float				m_flHltvReplaySlowdownRate;
+	int					m_nHltvLastSendTick;
+	float				m_flHltvLastReplayRequestTime;
+	std::vector< std::unique_ptr< INetMessage, INetMessageDeleter > > m_HltvQueuedMessages;
+	HltvReplayStats_t	m_HltvReplayStats;
+
+// HLTV client part (m_client_kind == hltv)
+public:
+	void	hltv_Init( int slot, CBaseServer *pServer );
+	void hltv_ConnectionClosing( const char *reason );
+	void hltv_ConnectionCrashed(const char *reason);
+	void hltv_PacketStart(int incoming_sequence, int outgoing_acknowledged);
+	void hltv_PacketEnd( void );
+	void hltv_FileReceived( const char *fileName, unsigned int transferID, bool bIsReplayDemoFile = false );
+	void hltv_FileRequested(const char *fileName, unsigned int transferID, bool bIsReplayDemoFile = false );
+	void hltv_FileDenied(const char *fileName, unsigned int transferID, bool bIsReplayDemoFile = false );
+	void hltv_FileSent(const char *fileName, unsigned int transferID, bool bIsReplayDemoFile = false );
+	bool	hltv_ExecuteStringCommand( const char *s );
+	void	hltv_SpawnPlayer( void );
+	bool	hltv_ShouldSendMessages( void );
+	bool	hltv_SendSnapshot( CClientFrame * pFrame );
+	bool	hltv_SendSignonData( void );
+	void	hltv_SetRate( int nRate, bool bForce );
+	void	hltv_SetUpdateRate( float fUpdaterate, bool bForce );
+	void	hltv_UpdateUserSettings();
+	bool hltv_CLCMsg_RespondCvarValue( const ks::net::CCLCMsg_RespondCvarValue& msg );
+	bool hltv_CLCMsg_FileCRCCheck( const ks::net::CCLCMsg_FileCRCCheck& msg );
+	bool hltv_NETMsg_SetConVar( const ks::net::CNETMsg_SetConVar& msg );
+	bool hltv_NETMsg_PlayerAvatarData( const ks::net::CNETMsg_PlayerAvatarData& msg ) { return true; }
+	bool hltv_CLCMsg_Move( const ks::net::CCLCMsg_Move& msg );
+	bool hltv_CLCMsg_ClientInfo( const ks::net::CCLCMsg_ClientInfo& msg );
+	bool hltv_CLCMsg_VoiceData( const ks::net::CCLCMsg_VoiceData& msg );
+	bool hltv_CLCMsg_ListenEvents( const ks::net::CCLCMsg_ListenEvents& msg );
+	CClientFrame *hltv_GetDeltaFrame( int nTick );
+	bool	hltv_ProcessSignonStateMsg(int state, int spawncount);
+	CHLTVServer *m_pHLTV;
+	int		m_nLastSendTick;
+	double	m_fLastSendTime;
+	char	m_szPassword[128];
+	double	m_flLastChatTime;
+	bool	m_bNoChat;
+	char	m_szChatGroup[128];
 };

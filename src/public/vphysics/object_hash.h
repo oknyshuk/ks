@@ -2,6 +2,8 @@
 // SPDX-License-Identifier: LicenseRef-Valve-Source-1-SDK
 // Copyright (c) 1996-2005 Valve Corporation
 
+import std;
+
 class IPhysicsObjectPairHash
 {
 public:
@@ -14,4 +16,9 @@ public:
 	// Used to iterate over all pairs an object is part of
 	int GetPairCountForObject( void *pObject0 );
 	int GetPairListForObject( void *pObject0, int nMaxCount, void **ppObjectList );
+
+private:
+	using Neighbours = std::unordered_set< void * >;
+	const Neighbours *Find( void *pObject ) const;
+	std::unordered_map< void *, Neighbours > m_Pairs;
 };

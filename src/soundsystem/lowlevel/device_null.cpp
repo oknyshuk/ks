@@ -1,8 +1,9 @@
+#include <SDL3/SDL.h>	// before any import: device_kinds.h sees the SDL device
+#include "device_kinds.h"
 import ks.core.dbg;
 import ks.core.platform;
 import ks.core.wchartypes;
 import ks.platform;
-import ks.simd;
 import ks.tier1.strtools;
 import std;
 #include "soundsystem/lowlevel.h"
@@ -11,44 +12,93 @@ std::atomic<int> g_nDetectedAudioError(0);
 std::atomic<int> g_nDetectedBufferStarvation( 0 );
 uint g_nDeviceStamp = 0x100;
 
-class CAudioDeviceNull2 : public IAudioDevice2
+// The null device's behaviour is IAudioDevice2's default implementation.
+const wchar_t *IAudioDevice2::GetDeviceID_Impl() const
 {
-public:
-	CAudioDeviceNull2()
-	{
-		m_pName = "Sound Disabled";
-		m_nChannels = 2;
-		m_nSampleBits = 16;
-		m_nSampleRate = int(MIX_DEFAULT_SAMPLING_RATE);
-		m_bIsActive = false;
-		m_bIsHeadphone = false;
-		m_bSupportsBufferStarvationDetection = false;
-		m_bIsCaptureDevice = false;
-	}
+	static wchar_t deviceID[4] = {0};
+	return deviceID;
+}
 
-	virtual ~CAudioDeviceNull2() {}
-	virtual void		OutputBuffer( int nChannels, CAudioMixBuffer *pChannelArray ) {}
-	virtual void		Shutdown() {}
-	virtual int			QueuedBufferCount() { return 0; }
-	virtual int			EmptyBufferCount() { return 0; }
-	virtual void		CancelOutput() {}
-	virtual void		WaitForComplete() {}
-	virtual void		UpdateFocus( bool bWindowHasFocus ) {}
-	virtual void		ClearBuffer() {}
-	virtual const wchar_t	*GetDeviceID() const
-	{
-		static wchar_t deviceID[4] = {0};
-		return deviceID;
-	}
-	virtual void		OutputDebugInfo() const 
-	{
-		Msg( "Sound Disabled.\n" );
-	}
-	virtual bool		SetShouldPlayWhenNotInFocus( bool bPlayEvenWhenNotInFocus ) override
-	{
-		return true;
-	}
-};
+void IAudioDevice2::OutputDebugInfo_Impl() const
+{
+	Msg( "Sound Disabled.\n" );
+}
+
+CAudioDeviceNull2::CAudioDeviceNull2() : IAudioDevice2( AudioDeviceKinds::kind_of< CAudioDeviceNull2 > )
+{
+	m_pName = "Sound Disabled";
+	m_nChannels = 2;
+	m_nSampleBits = 16;
+	m_nSampleRate = int(MIX_DEFAULT_SAMPLING_RATE);
+	m_bIsActive = false;
+	m_bIsHeadphone = false;
+	m_bSupportsBufferStarvationDetection = false;
+	m_bIsCaptureDevice = false;
+}
+
+// IAudioDevice2 dispatch.
+void IAudioDevice2::OutputBuffer( int nChannels, CAudioMixBuffer *pChannelArray )
+{
+	AudioDeviceKinds::dispatch< ^^IAudioDevice2::OutputBuffer_Impl >( this, m_kind, nChannels, pChannelArray );
+}
+
+void IAudioDevice2::Shutdown( void )
+{
+	AudioDeviceKinds::dispatch< ^^IAudioDevice2::Shutdown_Impl >( this, m_kind );
+}
+
+int IAudioDevice2::QueuedBufferCount()
+{
+	return AudioDeviceKinds::dispatch< ^^IAudioDevice2::QueuedBufferCount_Impl >( this, m_kind );
+}
+
+int IAudioDevice2::EmptyBufferCount()
+{
+	return AudioDeviceKinds::dispatch< ^^IAudioDevice2::EmptyBufferCount_Impl >( this, m_kind );
+}
+
+void IAudioDevice2::CancelOutput( void )
+{
+	AudioDeviceKinds::dispatch< ^^IAudioDevice2::CancelOutput_Impl >( this, m_kind );
+}
+
+void IAudioDevice2::WaitForComplete()
+{
+	AudioDeviceKinds::dispatch< ^^IAudioDevice2::WaitForComplete_Impl >( this, m_kind );
+}
+
+void IAudioDevice2::UpdateFocus( bool bWindowHasFocus )
+{
+	AudioDeviceKinds::dispatch< ^^IAudioDevice2::UpdateFocus_Impl >( this, m_kind, bWindowHasFocus );
+}
+
+void IAudioDevice2::ClearBuffer()
+{
+	AudioDeviceKinds::dispatch< ^^IAudioDevice2::ClearBuffer_Impl >( this, m_kind );
+}
+
+const wchar_t *IAudioDevice2::GetDeviceID() const
+{
+	return AudioDeviceKinds::dispatch< ^^IAudioDevice2::GetDeviceID_Impl >( this, m_kind );
+}
+
+void IAudioDevice2::OutputDebugInfo() const
+{
+	AudioDeviceKinds::dispatch< ^^IAudioDevice2::OutputDebugInfo_Impl >( this, m_kind );
+}
+
+bool IAudioDevice2::SetShouldPlayWhenNotInFocus( bool bPlayEvenWhenNotInFocus )
+{
+	return AudioDeviceKinds::dispatch< ^^IAudioDevice2::SetShouldPlayWhenNotInFocus_Impl >( this, m_kind, bPlayEvenWhenNotInFocus );
+}
+
+void IAudioDevice2::Destroy( IAudioDevice2 *pDevice )
+{
+	if ( !pDevice )
+		return;
+
+	AudioDeviceKinds::visit( pDevice->m_kind, [&]< class T >() { delete static_cast< T * >( pDevice ); } );
+}
 
 
 IAudioDevice2 *Audio_CreateNullDevice()

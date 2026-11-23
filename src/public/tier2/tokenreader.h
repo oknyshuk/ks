@@ -5,7 +5,6 @@
 import ks.core.dbg;
 import ks.core.platform;
 import ks.platform;
-import ks.simd;
 import std;
 
 typedef enum

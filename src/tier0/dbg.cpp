@@ -10,7 +10,6 @@ import ks.core.platform;
 import ks.core.types;
 import ks.core.wchartypes;
 import ks.platform;
-import ks.simd;
 
 import std;
 
@@ -346,6 +345,10 @@ void AssertImpl( const tchar *pMsg, bool bFatal, const std::source_location &loc
 // Under `enforce` the runtime terminates after this returns. AssertImpl's bFatal path is not used:
 // whether a failure stops the program is the evaluation semantic's decision, made per build.
 //-----------------------------------------------------------------------------
+#ifdef __SANITIZE_ADDRESS__
+extern "C" void __sanitizer_print_stack_trace();
+#endif
+
 void handle_contract_violation( const std::contracts::contract_violation &violation )
 {
 	static constinit std::atomic_flag s_bReporting;
@@ -366,4 +369,8 @@ void handle_contract_violation( const std::contracts::contract_violation &violat
 	char szMessage[512];
 	std::snprintf( szMessage, sizeof( szMessage ), "Assertion Failed: %s", violation.comment() );
 	AssertImpl( szMessage, false, loc );
+#ifdef __SANITIZE_ADDRESS__
+	// Where it came from: once per location, same as the report.
+	__sanitizer_print_stack_trace();
+#endif
 }

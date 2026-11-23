@@ -10,7 +10,6 @@ import ks.math.compressed_vector;
 import ks.math.mathlib;
 import ks.math.vector;
 import ks.platform;
-import ks.simd;
 import ks.tier1.convar;
 import ks.tier1.interfaces;
 import ks.tier1.keyvalues;
@@ -29,6 +28,7 @@ import ks.tier1.strtools;
 
 #include "sos_op.h"
 #include "sos_op_source_info.h"
+#include "sos_op_kinds.h"
 
 #include "snd_dma.h"
 #include "soundinfo.h"
@@ -58,7 +58,7 @@ SOS_REGISTER_OUTPUT_FLOAT( CSosOperatorSourceInfo, m_flOutSourceCount, SO_SINGLE
 SOS_REGISTER_INPUT_FLOAT( CSosOperatorSourceInfo, m_flInputSourceIndex, SO_SINGLE, "input_source_index" );
 SOS_END_OPERATOR_CONSTRUCTOR( CSosOperatorSourceInfo, "get_source_info"  )
 
-void CSosOperatorSourceInfo::SetDefaults( void *pVoidMem ) const
+void CSosOperatorSourceInfo::SetDefaults_Impl( void *pVoidMem ) const
 {
 	CSosOperatorSourceInfo_t *pStructMem = (CSosOperatorSourceInfo_t *)pVoidMem;
 
@@ -75,7 +75,7 @@ void CSosOperatorSourceInfo::SetDefaults( void *pVoidMem ) const
 	pStructMem->m_bGameExtraOrigins = true;
 }
 
-void CSosOperatorSourceInfo::Execute( void *pVoidMem, channel_t *pChannel, CScratchPad *pScratchPad, CSosOperatorStack *pStack, int nOpIndex ) const
+void CSosOperatorSourceInfo::Execute_Impl( void *pVoidMem, channel_t *pChannel, CScratchPad *pScratchPad, CSosOperatorStack *pStack, int nOpIndex ) const
 {
 	CSosOperatorSourceInfo_t *pStructMem = (CSosOperatorSourceInfo_t *)pVoidMem;
 
@@ -262,7 +262,7 @@ void CSosOperatorSourceInfo::Execute( void *pVoidMem, channel_t *pChannel, CScra
 
 
 
-void CSosOperatorSourceInfo::Print( void *pVoidMem, CSosOperatorStack *pStack, int nOpIndex, int nLevel ) const
+void CSosOperatorSourceInfo::Print_Impl( void *pVoidMem, CSosOperatorStack *pStack, int nOpIndex, int nLevel ) const
 {
 	CSosOperatorSourceInfo_t *pStructMem = (CSosOperatorSourceInfo_t *)pVoidMem;
 	PrintBaseParams( pVoidMem, pStack, nOpIndex, nLevel );
@@ -277,11 +277,11 @@ void CSosOperatorSourceInfo::Print( void *pVoidMem, CSosOperatorStack *pStack, i
 		break;
 	}
 }
-void CSosOperatorSourceInfo::OpHelp( ) const
+void CSosOperatorSourceInfo::OpHelp_Impl( ) const
 {
 }
 
-void CSosOperatorSourceInfo::ParseKV( CSosOperatorStack *pStack, void *pVoidMem, KeyValues *pOpKeys ) const
+void CSosOperatorSourceInfo::ParseKV_Impl( CSosOperatorStack *pStack, void *pVoidMem, KeyValues *pOpKeys ) const
 {
 	CSosOperatorSourceInfo_t *pStructMem = (CSosOperatorSourceInfo_t *)pVoidMem;
 

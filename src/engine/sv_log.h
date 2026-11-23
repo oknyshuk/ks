@@ -9,7 +9,6 @@
 import std;
 import ks.core.types;
 import ks.platform;
-import ks.simd;
 import ks.tier1.keyvalues;
 import ks.tier1.netadr;
 #include "filesystem.h"

@@ -10,7 +10,6 @@ import ks.math.compressed_vector;
 import ks.math.vector;
 import ks.math.vplane;
 import ks.platform;
-import ks.simd;
 #include "cmodel.h"
 #include "cmodel_private.h"
 import std;

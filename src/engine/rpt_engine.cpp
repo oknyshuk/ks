@@ -7,7 +7,6 @@
 
 import std;
 import ks.platform;
-import ks.simd;
 
 #include "common.h"
 #include "qlimits.h"

@@ -11,9 +11,6 @@ module;
 #include "vphysics_interface.h"
 #include "../../ai_criteria.h"
 #include "../../baseentity.h"
-#include "../../entity_dispatch.h"
-#include "../../entity_dispatch_list.h"
-#include "../../entity_kinds_dump.h"
 #include "../../reflect_sendtable.h"
 #include "../../util.h"
 #include "engine/IEngineSound.h"
@@ -21,37 +18,57 @@ module;
 module ks.server;
 
 import std;
+import :improv_kinds;
 import ks.core.random;
 import ks.math.compressed_vector;
 import ks.math.mathlib;
 import ks.math.ssemath;
 import ks.math.vector;
 import ks.platform;
-import ks.simd;
 import ks.tier1.convar;
 import ks.tier1.exprevaluator;
 import ks.tier1.fmtstr;
 import ks.tier1.interfaces;
 import ks.tier1.reflect_wirevar;
-import :fish;
-import ks.game.ai_activity;
-import :vscript;
-import :sharedvar;
-import :baseentity;
+import :shared_defs;
+import :game_system;
+import :entity_handle;
+import :entity_io;
+import :physics;
+import :animating;
+import :flex;
+import :combat_character;
+import :breakable;
+import :brush;
+import :env;
+import :effects;
+import :tempent;
+import :logic;
 import :player;
+import :gamerules;
+import :nav;
+import ks.game.ai_activity;
+import :vscript_glue;
+import :weapon_info;
+import :entity_list;
+import :props;
+import :triggers;
+import :entity;
+import :sharedvar;
+import :sound;
+import :reflect_fields;
 import :cstrike15.Effects.chicken;
 import :cstrike15.bot.bot;
-import :cstrike15.cs_player;
+import :cstrike15.weapons;
+import :cstrike15.gamerules;
+import :cstrike15.nav;
+import :cstrike15.player;
+import :cstrike15.stats;
 import :cstrike15.hostage.cs_simple_hostage;
-import :entity_dispatch;
-import :entity_kind;
-import :nav_4;
-import :entity_2;
+import :phys_objects;
 import ks.game.shareddefs;
 import :cstrike15.bot.cs_bot;
-import :cstrike15.cs_player_2;
-import :cstrike15.cs_playeranimstate;
-import :entityutil;
+import :functors;
 import ks.game.gamemovement;
 import ks.game.mapentities_shared;
 import ks.core.numeric;
@@ -61,6 +78,7 @@ import ks.tier1.createinterface;
 import ks.tier1.registry;
 import ks.tier1.strtools;
 import :econ.econ_item_schema_minimal;
+import :entity_kinds;
 
 class CBaseEntity;
 class CBasePlayer;
@@ -79,7 +97,7 @@ using namespace ::ks::reflect;
 IMPLEMENT_REFLECT_SERVERCLASS( CChicken, DT_CChicken )
 
 LINK_ENTITY_TO_CLASS( chicken, CChicken );
-PRECACHE_REGISTER( chicken );
+PRECACHE_REGISTER( SERVERGLOBAL, chicken );
 
 
 extern ConVar hostage_debug;
@@ -90,7 +108,7 @@ static constexpr auto CHICKEN_DISTANCE_RUN = 200.0f;
 static constexpr auto CHICKEN_DISTANCE_WALK = 100.0f;
 
 //-----------------------------------------------------------------------
-CChicken::CChicken() : CImprovLocomotor( CImprovLocomotor::Kind::Chicken )
+CChicken::CChicken() : CImprovLocomotor( ImprovKinds::kind_of< CChicken > )
 {
 }
 
@@ -359,7 +377,7 @@ int CChicken::OnTakeDamage_Impl( const CTakeDamageInfo &info )
 		{
 			if ( (gpGlobals->curtime - m_flWhenZombified) > CHICKEN_ZOMBIE_SPAWN_DURATION )
 			{
-				return BaseClass::OnTakeDamage( info );
+				return BaseClass::OnTakeDamage_Impl( info );
 			}
 			else
 			{
@@ -412,7 +430,7 @@ int CChicken::OnTakeDamage_Impl( const CTakeDamageInfo &info )
 			}
 			else
 			{
-				return BaseClass::OnTakeDamage( info );
+				return BaseClass::OnTakeDamage_Impl( info );
 			}
 		}
 	}
@@ -494,7 +512,7 @@ void CChicken::Idle()
 }
 
 //-----------------------------------------------------------------------
-void CChicken::Walk()
+void CChicken::Walk_Impl()
 {
 
 	m_activity = ACT_WALK;
@@ -827,7 +845,7 @@ void CChicken::UpdateFollowing( float deltaT )
 			const float minStuckJumpTime = 1.0f;
 			if ( ( m_pathFollower.GetStuckDuration( ) > minStuckJumpTime ) && ( flDist > CHICKEN_DISTANCE_RUN * 2 ) )
 			{
-				Jump( );
+				CImprovLocomotor::Jump();
 			}
 
 			if ( hostage_debug.GetBool( ) )
@@ -1050,7 +1068,7 @@ void CChicken::ChickenThink( void )
 
 				if ( DotProduct( followVector, Up( ) ) >= .9f ) // the path goal is overhead
 				{
-					Jump( );
+					CImprovLocomotor::Jump();
 				}
 				
 				if ( obstacleTurnRate != 0.0f ) 
@@ -1078,7 +1096,7 @@ void CChicken::ChickenThink( void )
 	StudioFrameAdvance();
 }
 
-const Vector &CChicken::GetCentroid( void ) const
+const Vector &CChicken::GetCentroid_Impl( void ) const
 {
 	static Vector centroid;
 
@@ -1092,7 +1110,7 @@ const Vector &CChicken::GetCentroid( void ) const
 /**
 * Return position of "feet" - point below centroid of improv at feet level
 */
-const Vector &CChicken::GetFeet( void ) const
+const Vector &CChicken::GetFeet_Impl( void ) const
 {
 	static Vector feet;
 
@@ -1102,7 +1120,7 @@ const Vector &CChicken::GetFeet( void ) const
 }
 
 //-----------------------------------------------------------------------------------------------------
-const Vector &CChicken::GetEyes( void ) const
+const Vector &CChicken::GetEyes_Impl( void ) const
 {
 	static Vector eyes;
 
@@ -1115,13 +1133,13 @@ const Vector &CChicken::GetEyes( void ) const
 /**
 * Return direction of movement
 */
-float CChicken::GetMoveAngle( void ) const
+float CChicken::GetMoveAngle_Impl( void ) const
 {
 	return GetAbsAngles( ).y;
 }
 
 //-----------------------------------------------------------------------------------------------------
-CNavArea *CChicken::GetLastKnownArea( void ) const
+CNavArea *CChicken::GetLastKnownArea_Impl( void ) const
 {
 	return m_lastKnownArea;
 }
@@ -1130,7 +1148,7 @@ CNavArea *CChicken::GetLastKnownArea( void ) const
 /**
 * Find "simple" ground height, treating current nav area as part of the floo
 */
-bool CChicken::GetSimpleGroundHeightWithFloor( const Vector &pos, float *height, Vector *normal )
+bool CChicken::GetSimpleGroundHeightWithFloor_Impl( const Vector &pos, float *height, Vector *normal )
 {
 	if ( TheNavMesh->GetSimpleGroundHeight( pos, height, normal ) )
 	{
@@ -1147,7 +1165,7 @@ bool CChicken::GetSimpleGroundHeightWithFloor( const Vector &pos, float *height,
 }
 
 //-----------------------------------------------------------------------------------------------------
-void CChicken::Crouch( void )
+void CChicken::Crouch_Impl( void )
 {
 // 	m_isCrouching = true;
 }
@@ -1156,13 +1174,13 @@ void CChicken::Crouch( void )
 /**
 * un-crouch
 */
-void CChicken::StandUp( void )
+void CChicken::StandUp_Impl( void )
 {
 // 	m_isCrouching = false;
 }
 
 //-----------------------------------------------------------------------------------------------------
-bool CChicken::IsCrouching( void ) const
+bool CChicken::IsCrouching_Impl( void ) const
 {
 	return false;
 }
@@ -1171,7 +1189,7 @@ bool CChicken::IsCrouching( void ) const
 /**
 * Initiate a jump
 */
-void CChicken::Jump( void )
+void CChicken::Jump_Impl( void )
 {
 	float flJumpPower = 250.0f; /*RandomFloat( 10.0f, 200.0f );*/ /*RemapValClamped( flTimeSinceLastJump, 3.0, 20.0, 200.0f, 30.0f );*/
 
@@ -1212,7 +1230,7 @@ void CChicken::Jump( float flVelocity )
 }
 
 //-----------------------------------------------------------------------------------------------------
-bool CChicken::IsJumping( void ) const
+bool CChicken::IsJumping_Impl( void ) const
 {
 	//return m_bInJump;
 
@@ -1228,7 +1246,7 @@ bool CChicken::CanJump( void ) const
 /**
 * Set movement speed to running
 */
-void CChicken::Run( void )
+void CChicken::Run_Impl( void )
 {
 //	m_isRunning = true;
 
@@ -1245,13 +1263,13 @@ void CChicken::Run( void )
 // /**
 // * Set movement speed to walking
 // */
-// void CChicken::Walk( void )
+// void CChicken::Walk_Impl( void )
 // {
 // 	m_isRunning = false;
 // }
 
 //-----------------------------------------------------------------------------------------------------
-bool CChicken::IsRunning( void ) const
+bool CChicken::IsRunning_Impl( void ) const
 {
 	return false;
 }
@@ -1260,7 +1278,7 @@ bool CChicken::IsRunning( void ) const
 /**
 * Invoked when a ladder is encountered while following a path
 */
-void CChicken::StartLadder( const CNavLadder *ladder, NavTraverseType how, const Vector &approachPos, const Vector &departPos )
+void CChicken::StartLadder_Impl( const CNavLadder *ladder, NavTraverseType how, const Vector &approachPos, const Vector &departPos )
 {
 }
 
@@ -1268,19 +1286,19 @@ void CChicken::StartLadder( const CNavLadder *ladder, NavTraverseType how, const
 /**
 * Traverse given ladder
 */
-bool CChicken::TraverseLadder( const CNavLadder *ladder, NavTraverseType how, const Vector &approachPos, const Vector &departPos, float deltaT )
+bool CChicken::TraverseLadder_Impl( const CNavLadder *ladder, NavTraverseType how, const Vector &approachPos, const Vector &departPos, float deltaT )
 {
 	return false;
 }
 
 //-----------------------------------------------------------------------------------------------------
-bool CChicken::IsUsingLadder( void ) const
+bool CChicken::IsUsingLadder_Impl( void ) const
 {
 	return false;
 }
 
 //-----------------------------------------------------------------------------------------------------
-void CChicken::TrackPath( const Vector &pathGoal, float deltaT )
+void CChicken::TrackPath_Impl( const Vector &pathGoal, float deltaT )
 {
 	m_vecPathGoal = pathGoal;
 	
@@ -1290,7 +1308,7 @@ void CChicken::TrackPath( const Vector &pathGoal, float deltaT )
 /**
 * Invoked when an improv reaches its MoveTo goal
 */
-void CChicken::OnMoveToSuccess( const Vector &goal )
+void CChicken::OnMoveToSuccess_Impl( const Vector &goal )
 {
 }
 
@@ -1298,7 +1316,7 @@ void CChicken::OnMoveToSuccess( const Vector &goal )
 /**
 * Invoked when an improv fails to reach a MoveTo goal
 */
-void CChicken::OnMoveToFailure( const Vector &goal, MoveToFailureType reason )
+void CChicken::OnMoveToFailure_Impl( const Vector &goal, MoveToFailureType reason )
 {
 }
 
@@ -1319,12 +1337,12 @@ using namespace ::ks::reflect;
 IMPLEMENT_REFLECT_SERVERCLASS( CInferno, DT_Inferno )
 
 LINK_ENTITY_TO_CLASS( inferno, CInferno );
-PRECACHE_REGISTER( inferno );
+PRECACHE_REGISTER( SERVERGLOBAL, inferno );
 
 IMPLEMENT_REFLECT_SERVERCLASS( CFireCrackerBlast, DT_FireCrackerBlast )
 
 LINK_ENTITY_TO_CLASS( fire_cracker_blast, CFireCrackerBlast );
-PRECACHE_REGISTER( fire_cracker_blast );
+PRECACHE_REGISTER( SERVERGLOBAL, fire_cracker_blast );
 
 ConVar InfernoPerFlameSpawnDuration( side_registry(), "inferno_per_flame_spawn_duration", "3", FCVAR_CHEAT, "Duration each new flame will attempt to spawn new flames" );
 ConVar InfernoInitialSpawnInterval( side_registry(), "inferno_initial_spawn_interval", "0.02", FCVAR_CHEAT, "Time between spawning flames for first fire" );
@@ -1597,8 +1615,9 @@ void CInferno::StartBurning( const Vector &pos, const Vector &normal, const Vect
 
 class CInfernoLOSTraceFilter : public CTraceFilter
 {
+public:
 	// Find which objects can block molotov spreads
-	virtual bool ShouldHitEntity( IHandleEntity *pHandleEntity, int contentsMask )
+	bool ShouldHitEntity( IHandleEntity *pHandleEntity, int contentsMask )
 	{
 		CBaseEntity *pEntity = EntityFromEntityHandle( pHandleEntity );
 
@@ -1783,7 +1802,7 @@ bool CInferno::IsFirePosInSmokeCloud( const Vector &pos ) const
 	int iNumEntities = UTIL_EntitiesInSphere( pEntities, INFERNO_SEARCH_ENTS, pos, SmokeGrenadeRadius, FL_GRENADE );
 	for ( int i = 0; i < iNumEntities; i++ )
 	{
-		CSmokeGrenadeProjectile *pGrenade = dynamic_cast< CSmokeGrenadeProjectile * >( pEntities[ i ] );
+		CSmokeGrenadeProjectile *pGrenade = entity_cast<CSmokeGrenadeProjectile>( pEntities[ i ] );
 		if ( pGrenade && pGrenade->m_bDidSmokeEffect
 			&& BCheckFirePointInSmokeCloud( pos, pGrenade->GetAbsOrigin() ) )
 		{

@@ -9,7 +9,6 @@ import ks.core.minidump;
 import ks.core.platform;
 import ks.core.types;
 import ks.platform;
-import ks.simd;
 import std;
 
 constexpr auto DEF_REGION = 0;
@@ -385,10 +384,9 @@ void IMemAlloc::SetStatsExtraInfo( const char *pMapName, const char *pComment )
 {
 }
 
-// Frees go straight to the underlying allocator, so there is nothing of our own
-// to compact. Kept as no-ops because IMemAlloc exposes them and the engine calls
-// CompactHeap() on level transitions. Deliberately not malloc_trim(): with an
-// allocator swapped in that would trim a heap we are not allocating from.
+// Frees go straight to the underlying allocator, so there is nothing to compact. Kept as no-ops
+// because IMemAlloc exposes them. Not malloc_trim(): with a swapped-in allocator it would trim a
+// heap we do not allocate from.
 void IMemAlloc::CompactHeap()
 {
 }

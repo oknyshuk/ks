@@ -3,9 +3,11 @@
 // Copyright (c) 1996-2005 Valve Corporation
 
 #include "itextureinternal.h"
+import std;
+import ks.tier1.map_ops;
 class ITexture;
-class ITextureInternal;
 class IVTFTexture;
+class CSolidTexture;
 
 enum
 {
@@ -21,6 +23,10 @@ enum
 class ITextureManager
 {
 public:
+	ITextureManager();
+	ITextureManager( const ITextureManager & ) = delete;
+	ITextureManager &operator=( const ITextureManager & ) = delete;
+
 	// Initialization + shutdown
 	void Init( int nFlags );
 	void Shutdown();
@@ -38,7 +44,7 @@ public:
 	// NOTE: Using compressed textures is not allowed; also 
 	// Also, you may not get a texture with the requested size or format;
 	// you'll get something close though.
-	ITextureInternal *CreateProceduralTexture( 
+	ITexture *CreateProceduralTexture( 
 		const char			*pTextureName, 
 		const char			*pTextureGroupName,
 		int					w,
@@ -48,7 +54,7 @@ public:
 		int					nFlags );
 
 	// Creates a texture which is a render target
-	ITextureInternal *CreateRenderTargetTexture( 
+	ITexture *CreateRenderTargetTexture( 
 		const char				*pRTName,	// NULL for auto-generated name
 		int						w, 
 		int						h, 
@@ -60,7 +66,7 @@ public:
 		bool					bMultipleTargets );
 
 	// Loads a texture from disk
-	ITextureInternal *FindOrLoadTexture( const char *pTextureName, const char *pTextureGroupName, int nAdditionalCreationFlags = 0 );
+	ITexture *FindOrLoadTexture( const char *pTextureName, const char *pTextureGroupName, int nAdditionalCreationFlags = 0 );
 
 	// Call this to reset the filtering state
 	void ResetTextureFilteringState();
@@ -81,21 +87,21 @@ public:
 	int	RequestNextTextureID();
 
 	// Get at a couple standard textures
-	ITextureInternal *ErrorTexture();
-	ITextureInternal *NormalizationCubemap();
-	ITextureInternal *SignedNormalizationCubemap();
-	ITextureInternal *ColorCorrectionTexture( int index );
-	ITextureInternal *ShadowNoise2D();
-	ITextureInternal *SSAONoise2D();	
-	ITextureInternal *IdentityLightWarp();
-	ITextureInternal *FullFrameDepthTexture();
-	ITextureInternal *StereoParamTexture(); 
+	ITexture *ErrorTexture();
+	ITexture *NormalizationCubemap();
+	ITexture *SignedNormalizationCubemap();
+	ITexture *ColorCorrectionTexture( int index );
+	ITexture *ShadowNoise2D();
+	ITexture *SSAONoise2D();	
+	ITexture *IdentityLightWarp();
+	ITexture *FullFrameDepthTexture();
+	ITexture *StereoParamTexture(); 
 
 	// Generates an error texture pattern
 	void GenerateErrorTexture( ITexture *pTexture, IVTFTexture *pVTFTexture );
 
 	// Updates the color correction state
-	void SetColorCorrectionTexture( int i, ITextureInternal *pTexture );
+	void SetColorCorrectionTexture( int i, ITexture *pTexture );
 
 	void ForceAllTexturesIntoHardware( void );
 
@@ -103,7 +109,7 @@ public:
 	
 	bool GetTextureInformation( char const *szTextureName, MaterialTextureInfo_t &info );
 
-	void RemoveTexture( ITextureInternal *pTexture );
+	void RemoveTexture( ITexture *pTexture );
 
 	void AddTextureAlias( const char *pAlias, const char *pRealName );
 	void RemoveTextureAlias( const char *pAlias );
@@ -117,6 +123,44 @@ public:
 
 	// See CL_HandlePureServerWhitelist for a description of the pure server stuff.
 	void ReloadFilesInList( IFileList *pFilesToReload );
+
+protected:
+	ITexture *FindTexture( const char *textureName );
+	ITexture *LoadTexture( const char *textureName, const char *pTextureGroupName, int nAdditionalCreationFlags = 0 );
+
+	// Restores a single texture
+	void RestoreTexture( ITexture* pTex );
+
+	// Names may repeat (procedural textures); every texture must stay tracked.
+	std::multimap< std::string, ITexture *, ks::iless > m_TextureList;
+	ks::idict< std::string > m_TextureAliases;
+	ks::idict< int > m_TextureExcludes;	
+
+	bool m_bUsingWeaponModelCache;
+
+	int m_iNextTexID;
+	int m_nFlags;
+
+	ITexture *m_pErrorTexture;
+	ITexture *m_pBlackTexture;
+	ITexture *m_pWhiteTexture;
+	ITexture *m_pGreyTexture;
+	ITexture *m_pGreyAlphaZeroTexture;
+	ITexture *m_pNormalizationCubemap;
+	ITexture *m_pFullScreenTexture;
+	ITexture *m_pSignedNormalizationCubemap;
+	ITexture *m_pShadowNoise2D;
+	ITexture *m_pSSAONoise2D;
+	ITexture *m_pIdentityLightWarp;
+	ITexture *m_pColorCorrectionTextures[ COLOR_CORRECTION_MAX_TEXTURES ];
+	ITexture *m_pFullScreenDepthTexture;
+	ITexture *m_pStereoParamTexture;
+
+	// Used to generate various error texture patterns when necessary
+	CSolidTexture *m_pErrorRegen;
+
+private:
+	bool ParseTextureExcludeScript( const char *pScriptName );
 };
 
 

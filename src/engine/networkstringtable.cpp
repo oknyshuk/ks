@@ -11,7 +11,6 @@ import ks.core.vprof;
 import ks.core.wchartypes;
 import ks.math.mathlib;
 import ks.platform;
-import ks.simd;
 import ks.tier1.bitbuf;
 import ks.tier1.byte_reader;
 import ks.tier1.byte_writer;
@@ -28,6 +27,7 @@ import ks.tier1.strtools;
 import ks.tier1.timeutils;
 import ks.tier1.uniqueid;
 #include "host.h"
+#include "modelloader.h"
 #include "sysexternal.h"
 #include "networkstringtable.h"
 #include "netmessages.h"
@@ -42,9 +42,6 @@ import std;
 #include "server.h"
 #include "eiface.h"
 #include "cdll_engine_int.h"
-#include "facade/inetworkstringtable.inl"
-#include "facade/inetworkstringtablecontainer.inl"
-
 ConVar sv_dumpstringtables( "sv_dumpstringtables", "0", FCVAR_CHEAT );
 
 inline constexpr const char *BSPPACK_STRINGTABLE_DICTIONARY = "stringtable_dictionary.dct";
@@ -103,107 +100,41 @@ static int GetBestPreviousString( std::vector< StringHistoryEntry >& history, ch
 
 
 static ConVar stringtable_usedictionaries( "stringtable_usedictionaries", 
-										   "1",	// On CS:GO we disable stringtable dictionaries for community servers for maps to be downloadable in code (see: CNetworkStringTable::WriteUpdate)
+										   "1",	// On CS:GO we disable stringtable dictionaries for community servers for maps to be downloadable in code (see: INetworkStringTable::WriteUpdate)
 										   0, "Use dictionaries for string table networking\n" );
 static ConVar stringtable_alwaysrebuilddictionaries( "stringtable_alwaysrebuilddictionaries", "0", 0, "Rebuild dictionary file on every level load\n" );
 static ConVar stringtable_showsizes( "stringtable_showsizes", "0", 0, "Show sizes of string tables when building for signon\n" );
 
 
 
-class CNetworkStringTableDictionaryManager: public INetworkStringTableDictionaryMananger
+CRC32_t INetworkStringTableDictionaryMananger::GetCRC()
+{ return m_CRC; }
+
+CRC32_t INetworkStringTableDictionaryMananger::HashStringCaselessIgnoreSlashes( char const *pString ) const
 {
-public:
-
-	CNetworkStringTableDictionaryManager();
-
-	// INetworkStringTableDictionaryMananger
-	bool OnLevelLoadStart( char const *pchMapName, CRC32_t *pStringTableCRC );
-	void OnBSPFullyUnloaded();
-	CRC32_t GetCRC() { return m_CRC; }
-
-	// Returns -1 if string can't be found in db
-	int	 Find( char const *pchString ) const;
-	char const *Lookup( int index ) const;
-
-	int		GetEncodeBits() const;
-	bool	ShouldRecreateDictionary( char const *pchMapName );
-	bool	IsValid() const;
-	void	ProcessBuffer( ks::byte_reader &buf );
-	void	SetLoadedFallbacks( bool bLoadedFromFallbacks );
-
-	bool	WriteDictionaryToBSP( char const *pchMapName, std::span< const std::byte > buf, bool bCreatingFor360 );
-	void	CacheNewStringTableForWriteToBSPOnLevelShutdown( char const *pchMapName, std::span< const std::byte > buf, bool bCreatingFor360 );
-
-public:
-
-	void LoadMapStrings( char const *pchMapName, bool bServer );
-	void Clear();
-	std::optional< std::vector< std::byte > > LoadDictionaryFile( char const *pchMapName );
-
-	CRC32_t HashStringCaselessIgnoreSlashes( char const *pString ) const
+	if ( !pString )
 	{
-		if ( !pString )
-		{
-			pString = "";
-		}
-
-		int len = V_strlen( pString ) + 1;
-		ks::ScratchArena<> scratch;
-		char *name = (char *)scratch.AllocBytes( len );
-		V_strncpy( name, pString, len );
-		V_FixSlashes( name );
-		V_strlower( name );
-
-		return CRC32_ProcessSingleBuffer( (const void *)name, len );
+		pString = "";
 	}
 
-	std::string							m_sCurrentMap;
+	int len = V_strlen( pString ) + 1;
+	ks::ScratchArena<> scratch;
+	char *name = (char *)scratch.AllocBytes( len );
+	V_strncpy( name, pString, len );
+	V_FixSlashes( name );
+	V_strlower( name );
 
-	// NOTE NOTE:  These need to be 'persistent' objects since our code stores off raw ptrs to these strings when 
-	//  precaching, etc.  Can't be constructed on stack buffer or with va( "%s", xxx ), etc.!!!!!
-	// Otherwise we could use FileNameHandle_t type stuff.
-
-	// Raw strings in order from the data file
-	std::vector< std::string >			m_Strings;
-	// Mapping of string back to index in CUtlVector
-	std::map< CRC32_t, int >				m_StringHashToIndex;
-	CRC32_t								m_CRC;
-	int									m_nEncodeBits;
-	bool								m_bForceRebuildDictionaries;
-	bool								m_bLoadedFallbacks;
-
-	struct CStringTableDictionaryCache
-	{
-		CStringTableDictionaryCache() 
-		{ 
-			Reset();
-		}
-
-		void Reset()
-		{
-			m_bActive = false;
-			m_sBSPName = "";
-			m_bCreatingForX360 = false;
-			m_Buffer.clear();
-		}
-
-		bool		m_bActive;
-		std::string	m_sBSPName;
-		std::vector< std::byte >	m_Buffer;
-		bool		m_bCreatingForX360;
-	};
-
-	CStringTableDictionaryCache		m_BuildStringTableDictionaryCache;
-};
-
-#include "facade/inetworkstringdictmgr.inl"
+	return CRC32_ProcessSingleBuffer( (const void *)name, len );
+}
 
 
-static CNetworkStringTableDictionaryManager g_StringTableDictionary;
+
+
+static INetworkStringTableDictionaryMananger g_StringTableDictionary;
 // Expose to rest of engine
 INetworkStringTableDictionaryMananger *g_pStringTableDictionary = &g_StringTableDictionary;
 
-CNetworkStringTableDictionaryManager::CNetworkStringTableDictionaryManager() : 
+INetworkStringTableDictionaryMananger::INetworkStringTableDictionaryMananger() : 
 	m_nEncodeBits( 1 ),
 	m_bForceRebuildDictionaries( false ),
 	m_bLoadedFallbacks( false ),
@@ -211,7 +142,7 @@ CNetworkStringTableDictionaryManager::CNetworkStringTableDictionaryManager() :
 {
 }
 
-void CNetworkStringTableDictionaryManager::Clear()
+void INetworkStringTableDictionaryMananger::Clear()
 {
 	m_StringHashToIndex.clear();
 	m_Strings.clear(); m_Strings.shrink_to_fit();
@@ -219,22 +150,22 @@ void CNetworkStringTableDictionaryManager::Clear()
 	m_nEncodeBits = 1;
 }
 
-bool CNetworkStringTableDictionaryManager::IsValid() const
+bool INetworkStringTableDictionaryMananger::IsValid() const
 {
 	return !m_Strings.empty();
 }
 
-int CNetworkStringTableDictionaryManager::GetEncodeBits() const
+int INetworkStringTableDictionaryMananger::GetEncodeBits() const
 {
 	return m_nEncodeBits;
 }
 
-void CNetworkStringTableDictionaryManager::SetLoadedFallbacks( bool bLoadedFromFallbacks )
+void INetworkStringTableDictionaryMananger::SetLoadedFallbacks( bool bLoadedFromFallbacks )
 {
 	m_bLoadedFallbacks = bLoadedFromFallbacks;
 }
 
-bool CNetworkStringTableDictionaryManager::OnLevelLoadStart( char const *pchMapName, CRC32_t *pStringTableCRC )
+bool INetworkStringTableDictionaryMananger::OnLevelLoadStart( char const *pchMapName, CRC32_t *pStringTableCRC )
 {
 	m_BuildStringTableDictionaryCache.Reset();
 
@@ -258,7 +189,7 @@ bool CNetworkStringTableDictionaryManager::OnLevelLoadStart( char const *pchMapN
 	return true;
 }
 
-bool CNetworkStringTableDictionaryManager::ShouldRecreateDictionary( char const *pchMapName )
+bool INetworkStringTableDictionaryMananger::ShouldRecreateDictionary( char const *pchMapName )
 {
 	// INFESTED_DLL	 - disable string dictionaries for Alien Swarm random maps.  TODO: Move a check for this into the game interface
 	static char gamedir[MAX_OSPATH];
@@ -294,7 +225,7 @@ inline char const *GetStringTableDictionaryFileName( bool bIsFallback )
 	return BSPPACK_STRINGTABLE_DICTIONARY;
 }
 
-std::optional< std::vector< std::byte > > CNetworkStringTableDictionaryManager::LoadDictionaryFile( char const *pchMapName )
+std::optional< std::vector< std::byte > > INetworkStringTableDictionaryMananger::LoadDictionaryFile( char const *pchMapName )
 {
 	m_bLoadedFallbacks = false;
 
@@ -337,7 +268,7 @@ std::optional< std::vector< std::byte > > CNetworkStringTableDictionaryManager::
 	return std::nullopt;
 }
 
-void CNetworkStringTableDictionaryManager::ProcessBuffer( ks::byte_reader &buf )
+void INetworkStringTableDictionaryMananger::ProcessBuffer( ks::byte_reader &buf )
 {
 	Clear();
 
@@ -361,7 +292,7 @@ void CNetworkStringTableDictionaryManager::ProcessBuffer( ks::byte_reader &buf )
 	m_nEncodeBits = Q_log2( std::ssize( m_Strings ) ) + 1;
 }
 
-void CNetworkStringTableDictionaryManager::LoadMapStrings( char const *pchMapName, bool bServer )
+void INetworkStringTableDictionaryMananger::LoadMapStrings( char const *pchMapName, bool bServer )
 {
 	if ( m_sCurrentMap == pchMapName )
 		return;
@@ -370,7 +301,7 @@ void CNetworkStringTableDictionaryManager::LoadMapStrings( char const *pchMapNam
 	Clear();
 
 	// On the client we need to add the bsp to the file search path before loading the dictionary file...
-	// It's added on the server in CGameServer::SpawnServer
+	// It's added on the server in CBaseServer::SpawnServer
 	char szModelName[MAX_PATH];
 	char szNameOnDisk[MAX_PATH];
 	V_snprintf( szModelName, sizeof( szModelName ), "maps/%s.bsp", pchMapName );
@@ -408,7 +339,7 @@ void CNetworkStringTableDictionaryManager::LoadMapStrings( char const *pchMapNam
 	}
 }
 
-int CNetworkStringTableDictionaryManager::Find( char const *pchString ) const
+int INetworkStringTableDictionaryMananger::Find( char const *pchString ) const
 {
 	CRC32_t hash = HashStringCaselessIgnoreSlashes( pchString );
 	// Note that a string can contain subparts that together both exist as a valid filename, but they may be from separate paths
@@ -418,7 +349,7 @@ int CNetworkStringTableDictionaryManager::Find( char const *pchString ) const
 	return idx->second;
 }
 
-char const *CNetworkStringTableDictionaryManager::Lookup( int index ) const
+char const *INetworkStringTableDictionaryMananger::Lookup( int index ) const
 {
 	if ( index < 0 || index >= std::ssize( m_Strings ) )
 	{
@@ -429,7 +360,7 @@ char const *CNetworkStringTableDictionaryManager::Lookup( int index ) const
 	return string.c_str();
 }
 
-void CNetworkStringTableDictionaryManager::OnBSPFullyUnloaded()
+void INetworkStringTableDictionaryMananger::OnBSPFullyUnloaded()
 {
 	if ( !m_BuildStringTableDictionaryCache.m_bActive )
 		return;
@@ -437,7 +368,7 @@ void CNetworkStringTableDictionaryManager::OnBSPFullyUnloaded()
 	m_BuildStringTableDictionaryCache.Reset();
 }
 
-bool CNetworkStringTableDictionaryManager::WriteDictionaryToBSP( char const *pchMapName, std::span< const std::byte > buf, bool bCreatingFor360 )
+bool INetworkStringTableDictionaryMananger::WriteDictionaryToBSP( char const *pchMapName, std::span< const std::byte > buf, bool bCreatingFor360 )
 {
 	char mapPath[ MAX_PATH ];
 	V_snprintf( mapPath, sizeof( mapPath ), "maps/%s.bsp", pchMapName );
@@ -457,7 +388,7 @@ bool CNetworkStringTableDictionaryManager::WriteDictionaryToBSP( char const *pch
 		CreateInterfaceFn factory = Sys_GetFactory( pModule );
 		if ( factory )
 		{
-			iBSPPack = ( IBSPPack * )factory( IBSPPACK_VERSION_STRING, nullptr );
+			iBSPPack = IBSPPack::Wrap( factory( IBSPPACK_VERSION_STRING, nullptr ) );
 		}
 	}
 
@@ -489,7 +420,7 @@ bool CNetworkStringTableDictionaryManager::WriteDictionaryToBSP( char const *pch
 	return true;
 }
 
-void CNetworkStringTableDictionaryManager::CacheNewStringTableForWriteToBSPOnLevelShutdown( char const *pchMapName, std::span< const std::byte > buf, bool bCreatingFor360 )
+void INetworkStringTableDictionaryMananger::CacheNewStringTableForWriteToBSPOnLevelShutdown( char const *pchMapName, std::span< const std::byte > buf, bool bCreatingFor360 )
 {
 	m_BuildStringTableDictionaryCache.m_bActive = true;
 	m_BuildStringTableDictionaryCache.m_sBSPName = ks::nz( pchMapName );
@@ -500,158 +431,111 @@ void CNetworkStringTableDictionaryManager::CacheNewStringTableForWriteToBSPOnLev
 //-----------------------------------------------------------------------------
 // Implementation for general purpose strings
 //-----------------------------------------------------------------------------
-class CNetworkStringDict : public INetworkStringDict
+void INetworkStringDict::CTableItem::Update()
 {
-public:
-	CNetworkStringDict( bool bUseDictionary ) : 
+	m_DictionaryIndex = g_StringTableDictionary.Find( m_Name.c_str() );
+	ComputeHash();
+}
+
+void INetworkStringDict::CTableItem::SetName( bool bUseDictionary, char const *pString )
+{
+	m_Name = ks::nz( pString );
+	m_DictionaryIndex = bUseDictionary ? g_StringTableDictionary.Find( pString ) : -1;
+	ComputeHash();
+}
+
+void INetworkStringDict::CTableItem::ComputeHash()
+{
+	char const *pName = GetName();
+
+	int len = V_strlen( pName ) + 1;
+	ks::ScratchArena<> scratch;
+	char *name = (char *)scratch.AllocBytes( len );
+	V_strncpy( name, pName, len );
+	V_FixSlashes( name );
+	V_strlower( name );
+
+	m_StringHash = CRC32_ProcessSingleBuffer( (const void *)name, len );
+}
+
+INetworkStringDict::INetworkStringDict( bool bUseDictionary ) : 
 		m_bUseDictionary( bUseDictionary )
-	{
-	}
+{
+}
 
-	~CNetworkStringDict() 
-	{ 
-		Purge();
-	}
+INetworkStringDict::~INetworkStringDict()
+{ 
+	Purge();
+}
 
-	unsigned int Count()
-	{
-		return (unsigned int)m_Items.size();
-	}
+unsigned int INetworkStringDict::Count()
+{
+	return (unsigned int)m_Items.size();
+}
 
-	void Purge()
-	{
-		m_Items.clear();
-		m_ItemsByHash.clear();
-	}
+void INetworkStringDict::Purge()
+{
+	m_Items.clear();
+	m_ItemsByHash.clear();
+}
 
-	const char *String( int index )
-	{
-		return m_Items[index].key.GetName();
-	}
+const char *INetworkStringDict::String( int index )
+{
+	return m_Items[index].key.GetName();
+}
 
-	bool IsValidIndex( int index )
-	{
-		return index >= 0 && index < (int)m_Items.size();
-	}
+bool INetworkStringDict::IsValidIndex( int index )
+{
+	return index >= 0 && index < (int)m_Items.size();
+}
 
-	int Insert( const char *pString )
-	{
-		int index = (int)m_Items.size();
-		CTableItem &item = m_Items.emplace_back().key;
-		item.SetName( m_bUseDictionary, pString );
-		m_ItemsByHash.emplace( item.GetHash(), index );
-		return index;
-	}
+int INetworkStringDict::Insert( const char *pString )
+{
+	int index = (int)m_Items.size();
+	CTableItem &item = m_Items.emplace_back().key;
+	item.SetName( m_bUseDictionary, pString );
+	m_ItemsByHash.emplace( item.GetHash(), index );
+	return index;
+}
 
-	int Find( const char *pString )
-	{
-		CTableItem search;
-		search.SetName( false, pString );
-		auto it = m_ItemsByHash.find( search.GetHash() );
-		return it == m_ItemsByHash.end() ? -1 : it->second;
-	}
+int INetworkStringDict::Find( const char *pString )
+{
+	CTableItem search;
+	search.SetName( false, pString );
+	auto it = m_ItemsByHash.find( search.GetHash() );
+	return it == m_ItemsByHash.end() ? -1 : it->second;
+}
 
-	CNetworkStringTableItem	&Element( int index )
-	{
-		return m_Items[index].value;
-	}
+CNetworkStringTableItem &INetworkStringDict::Element( int index )
+{
+	return m_Items[index].value;
+}
 
-	const CNetworkStringTableItem &Element( int index ) const
-	{
-		return m_Items[index].value;
-	}
+const CNetworkStringTableItem &INetworkStringDict::Element( int index ) const
+{
+	return m_Items[index].value;
+}
 
-	void UpdateDictionary( int index )
-	{
-		if ( !m_bUseDictionary )
-			return;
+void INetworkStringDict::UpdateDictionary( int index )
+{
+	if ( !m_bUseDictionary )
+		return;
 
-		m_Items[index].key.Update();	// refreshes the dictionary slot; the hash (name only) is unchanged
-	}
+	m_Items[index].key.Update();	// refreshes the dictionary slot; the hash (name only) is unchanged
+}
 
-	int DictionaryIndex( int index )
-	{
-		if ( !m_bUseDictionary )
-			return -1;
+int INetworkStringDict::DictionaryIndex( int index )
+{
+	if ( !m_bUseDictionary )
+		return -1;
 
-		return m_Items[index].key.GetDictionaryIndex();
-	}
-
-public:
-	bool	m_bUseDictionary;
-
-	// We use this type of item to avoid having two copies of the strings in memory --
-	//  either we have a dictionary slot and point to that, or we have a m_Name std::string that gets
-	//  wiped between levels
-	class CTableItem
-	{
-	public:
-
-		CTableItem() : m_DictionaryIndex( -1 ), m_StringHash( 0u )
-		{
-		}
-
-		char const *GetName() const
-		{
-			return m_Name.c_str();
-		}
-
-		void Update()
-		{
-			m_DictionaryIndex = g_StringTableDictionary.Find( m_Name.c_str() );
-			ComputeHash();
-		}
-
-		int GetDictionaryIndex() const
-		{
-			return m_DictionaryIndex;
-		}
-
-		void SetName( bool bUseDictionary, char const *pString )
-		{
-			m_Name = ks::nz( pString );
-			m_DictionaryIndex = bUseDictionary ? g_StringTableDictionary.Find( pString ) : -1;
-			ComputeHash();
-		}
-
-		CRC32_t GetHash() const
-		{
-			return m_StringHash;
-		}
-		
-	public:
-
-		void					ComputeHash()
-		{
-			char const *pName = GetName();
-
-			int len = V_strlen( pName ) + 1;
-			ks::ScratchArena<> scratch;
-			char *name = (char *)scratch.AllocBytes( len );
-			V_strncpy( name, pName, len );
-			V_FixSlashes( name );
-			V_strlower( name );
-
-			m_StringHash = CRC32_ProcessSingleBuffer( (const void *)name, len );
-		}
-
-		int						m_DictionaryIndex;
-		std::string				m_Name;
-		CRC32_t					m_StringHash;
-	};
-	struct Entry
-	{
-		CTableItem key;
-		CNetworkStringTableItem value;
-	};
-	std::deque< Entry > m_Items;					// index = network string number; deque: items never move
-	std::multimap< CRC32_t, int > m_ItemsByHash;
-};
-
-#include "facade/inetworkstringdict.inl"
+	return m_Items[index].key.GetDictionaryIndex();
+}
 
 
-void CNetworkStringTable::CheckDictionary( int stringNumber )
+
+
+void INetworkStringTable::CheckDictionary( int stringNumber )
 {
 	m_pItems->UpdateDictionary( stringNumber );
 }
@@ -662,7 +546,7 @@ void CNetworkStringTable::CheckDictionary( int stringNumber )
 //			*tableName - 
 //			maxentries - 
 //-----------------------------------------------------------------------------
-CNetworkStringTable::CNetworkStringTable( TABLEID id, const char *tableName, int maxentries, int userdatafixedsize, int userdatanetworkbits, int flags ) :
+INetworkStringTable::INetworkStringTable( TABLEID id, const char *tableName, int maxentries, int userdatafixedsize, int userdatanetworkbits, int flags ) :
 	m_bAllowClientSideAddString( false ),
 	m_pItemsClientSide( nullptr ),
 	m_nFlags( flags )
@@ -716,10 +600,10 @@ CNetworkStringTable::CNetworkStringTable( TABLEID id, const char *tableName, int
 		Host_Error( "String tables must be powers of two in size!, %i is not a power of 2 [%s]\n", maxentries, tableName );
 	}
 
-	m_pItems = new CNetworkStringDict( m_nFlags & NSF_DICTIONARY_ENABLED );
+	m_pItems = new INetworkStringDict( m_nFlags & NSF_DICTIONARY_ENABLED );
 }
 
-void CNetworkStringTable::SetAllowClientSideAddString( bool state )
+void INetworkStringTable::SetAllowClientSideAddString( bool state )
 {
 	if ( state == m_bAllowClientSideAddString )
 		return;
@@ -733,7 +617,7 @@ void CNetworkStringTable::SetAllowClientSideAddString( bool state )
 
 	if ( m_bAllowClientSideAddString )
 	{
-		m_pItemsClientSide = new CNetworkStringDict( NSF_NONE );
+		m_pItemsClientSide = new INetworkStringDict( NSF_NONE );
 		m_pItemsClientSide->Insert( "___clientsideitemsplaceholder0___" ); // 0 slot can't be used
 		m_pItemsClientSide->Insert( "___clientsideitemsplaceholder1___" ); // -1 can't be used since it looks like the "invalid" index from other string lookups
 	}
@@ -743,12 +627,12 @@ void CNetworkStringTable::SetAllowClientSideAddString( bool state )
 // Purpose: 
 // Output : Returns true on success, false on failure.
 //-----------------------------------------------------------------------------
-bool CNetworkStringTable::IsUserDataFixedSize() const
+bool INetworkStringTable::IsUserDataFixedSize() const
 {
 	return m_bUserDataFixedSize;
 }
 
-bool CNetworkStringTable::IsUsingDictionary() const
+bool INetworkStringTable::IsUsingDictionary() const
 {
 	return m_nFlags & NSF_DICTIONARY_ENABLED;
 }
@@ -756,7 +640,7 @@ bool CNetworkStringTable::IsUsingDictionary() const
 //-----------------------------------------------------------------------------
 // Purpose: 
 //-----------------------------------------------------------------------------
-int	CNetworkStringTable::GetUserDataSize() const
+int	INetworkStringTable::GetUserDataSize() const
 {
 	return m_nUserDataSize;
 }
@@ -764,7 +648,7 @@ int	CNetworkStringTable::GetUserDataSize() const
 //-----------------------------------------------------------------------------
 // Purpose: 
 //-----------------------------------------------------------------------------
-int	CNetworkStringTable::GetUserDataSizeBits() const
+int	INetworkStringTable::GetUserDataSizeBits() const
 {
 	return m_nUserDataSizeBits;
 }
@@ -772,7 +656,7 @@ int	CNetworkStringTable::GetUserDataSizeBits() const
 //-----------------------------------------------------------------------------
 // Purpose: 
 //-----------------------------------------------------------------------------
-CNetworkStringTable::~CNetworkStringTable( void )
+INetworkStringTable::~INetworkStringTable( void )
 {
 	delete[] m_pszTableName;
 	delete m_pItems;
@@ -782,15 +666,15 @@ CNetworkStringTable::~CNetworkStringTable( void )
 //-----------------------------------------------------------------------------
 // Purpose: 
 //-----------------------------------------------------------------------------
-void CNetworkStringTable::DeleteAllStrings( void )
+void INetworkStringTable::DeleteAllStrings( void )
 {
 	delete m_pItems;
-	m_pItems = new CNetworkStringDict( m_nFlags & NSF_DICTIONARY_ENABLED );
+	m_pItems = new INetworkStringDict( m_nFlags & NSF_DICTIONARY_ENABLED );
 
 	if ( m_pItemsClientSide )
 	{
 		delete m_pItemsClientSide;
-		m_pItemsClientSide = new CNetworkStringDict( NSF_NONE );
+		m_pItemsClientSide = new INetworkStringDict( NSF_NONE );
 		m_pItemsClientSide->Insert( "___clientsideitemsplaceholder0___" ); // 0 slot can't be used
 		m_pItemsClientSide->Insert( "___clientsideitemsplaceholder1___" ); // -1 can't be used since it looks like the "invalid" index from other string lookups
 	}
@@ -801,7 +685,7 @@ void CNetworkStringTable::DeleteAllStrings( void )
 // Input  : i - 
 // Output : CNetworkStringTableItem
 //-----------------------------------------------------------------------------
-CNetworkStringTableItem *CNetworkStringTable::GetItem( int i )
+CNetworkStringTableItem *INetworkStringTable::GetItem( int i )
 {
 	if ( i >= 0 )
 	{
@@ -816,7 +700,7 @@ CNetworkStringTableItem *CNetworkStringTable::GetItem( int i )
 // Purpose: Returns the table identifier
 // Output : TABLEID
 //-----------------------------------------------------------------------------
-TABLEID CNetworkStringTable::GetTableId( void ) const
+TABLEID INetworkStringTable::GetTableId( void ) const
 {
 	return m_id;
 }
@@ -825,7 +709,7 @@ TABLEID CNetworkStringTable::GetTableId( void ) const
 // Purpose: Returns the max size of the table
 // Output : int
 //-----------------------------------------------------------------------------
-int CNetworkStringTable::GetMaxStrings( void ) const
+int INetworkStringTable::GetMaxStrings( void ) const
 {
 	return m_nMaxEntries;
 }
@@ -834,7 +718,7 @@ int CNetworkStringTable::GetMaxStrings( void ) const
 // Purpose: Returns a table, by name
 // Output : const char
 //-----------------------------------------------------------------------------
-const char *CNetworkStringTable::GetTableName( void ) const
+const char *INetworkStringTable::GetTableName( void ) const
 {
 	return m_pszTableName;
 }
@@ -843,26 +727,26 @@ const char *CNetworkStringTable::GetTableName( void ) const
 // Purpose: Returns the number of bits needed to encode an entry index
 // Output : int
 //-----------------------------------------------------------------------------
-int CNetworkStringTable::GetEntryBits( void ) const
+int INetworkStringTable::GetEntryBits( void ) const
 {
 	return m_nEntryBits;
 }
 
 
-void CNetworkStringTable::SetTick(int tick_count)
+void INetworkStringTable::SetTick(int tick_count)
 {
 	contract_assert( tick_count >= m_nTickCount );
 	m_nTickCount = tick_count;
 }
 
-bool CNetworkStringTable::Lock(	bool bLock )
+bool INetworkStringTable::Lock(	bool bLock )
 {
 	bool bState = m_bLocked;
 	m_bLocked = bLock;
 	return bState;
 }
 
-pfnStringChanged CNetworkStringTable::GetCallback()
+pfnStringChanged INetworkStringTable::GetCallback()
 { 
 	return m_changeFunc; 
 }
@@ -870,20 +754,20 @@ pfnStringChanged CNetworkStringTable::GetCallback()
 //-----------------------------------------------------------------------------
 // Purpose: 
 //-----------------------------------------------------------------------------
-void CNetworkStringTable::EnableRollback()
+void INetworkStringTable::EnableRollback()
 {
 	// stringtable must be empty 
 	contract_assert( m_pItems->Count() == 0 );
 	m_bChangeHistoryEnabled = true;
 }
 
-void CNetworkStringTable::SetMirrorTable(uint nIndex, INetworkStringTable *table)
+void INetworkStringTable::SetMirrorTable(uint nIndex, INetworkStringTable *table)
 {
 	contract_assert( nIndex < MIRROR_TABLE_MAX_COUNT );
 	m_pMirrorTable[ nIndex ] = table;
 }
 
-void CNetworkStringTable::RestoreTick(int tick)
+void INetworkStringTable::RestoreTick(int tick)
 {
 	// TODO optimize this, most of the time the tables doens't really change
 
@@ -905,7 +789,7 @@ void CNetworkStringTable::RestoreTick(int tick)
 // Purpose: updates the mirror table, if set one
 // Output : return true if some entries were updates
 //-----------------------------------------------------------------------------
-void CNetworkStringTable::UpdateMirrorTable( int tick_ack  )
+void INetworkStringTable::UpdateMirrorTable( int tick_ack  )
 {
 	for ( int nMirrorTableIndex = 0; nMirrorTableIndex < MIRROR_TABLE_MAX_COUNT; ++nMirrorTableIndex )
 	{
@@ -950,7 +834,7 @@ void CNetworkStringTable::UpdateMirrorTable( int tick_ack  )
 	}
 }
 
-int CNetworkStringTable::WriteUpdate( CBaseClient *client, bf_write &buf, int tick_ack ) const
+int INetworkStringTable::WriteUpdate( CBaseClient *client, bf_write &buf, int tick_ack ) const
 {
 	std::vector< StringHistoryEntry > history;
 
@@ -1117,7 +1001,7 @@ int CNetworkStringTable::WriteUpdate( CBaseClient *client, bf_write &buf, int ti
 //-----------------------------------------------------------------------------
 // Purpose: Parse string update
 //-----------------------------------------------------------------------------
-void CNetworkStringTable::ParseUpdate( bf_read &buf, int entries )
+void INetworkStringTable::ParseUpdate( bf_read &buf, int entries )
 {
 	int lastEntry = -1;
 	int lastDictionaryIndex = -1;
@@ -1233,7 +1117,7 @@ void CNetworkStringTable::ParseUpdate( bf_read &buf, int entries )
 				
 			if ( pEntry == nullptr )
 			{
-				Msg("CNetworkStringTable::ParseUpdate: NULL pEntry, table %s, index %i\n", GetTableName(), entryIndex );
+				Msg("INetworkStringTable::ParseUpdate: NULL pEntry, table %s, index %i\n", GetTableName(), entryIndex );
 				pEntry = "";// avoid crash because of NULL strings
 			}
 
@@ -1251,7 +1135,7 @@ void CNetworkStringTable::ParseUpdate( bf_read &buf, int entries )
 	}
 }
 
-void CNetworkStringTable::CopyStringTable(CNetworkStringTable * table)
+void INetworkStringTable::CopyStringTable(INetworkStringTable * table)
 {
 	contract_assert( m_pItems->Count() == 0 ); // table must be empty before coping
 
@@ -1265,7 +1149,7 @@ void CNetworkStringTable::CopyStringTable(CNetworkStringTable * table)
 	}
 }
 
-void CNetworkStringTable::TriggerCallbacks( int tick_ack )
+void INetworkStringTable::TriggerCallbacks( int tick_ack )
 {
 	if ( m_changeFunc == nullptr )
 		return;
@@ -1296,7 +1180,7 @@ void CNetworkStringTable::TriggerCallbacks( int tick_ack )
 // Purpose: 
 // Input  : changeFunc - 
 //-----------------------------------------------------------------------------
-void CNetworkStringTable::SetStringChangedCallback( void *object, pfnStringChanged changeFunc )
+void INetworkStringTable::SetStringChangedCallback( void *object, pfnStringChanged changeFunc )
 {
 	m_changeFunc = changeFunc;
 	m_pObject = object;
@@ -1307,7 +1191,7 @@ void CNetworkStringTable::SetStringChangedCallback( void *object, pfnStringChang
 // Input  : *client - 
 // Output : Returns true on success, false on failure.
 //-----------------------------------------------------------------------------
-bool CNetworkStringTable::ChangedSinceTick( int tick ) const
+bool INetworkStringTable::ChangedSinceTick( int tick ) const
 {
 	return ( m_nLastChangedTick > tick );
 }
@@ -1316,7 +1200,7 @@ bool CNetworkStringTable::ChangedSinceTick( int tick ) const
 // Input  : *value - 
 // Output : int
 //-----------------------------------------------------------------------------
-int CNetworkStringTable::AddString( bool bIsServer, const char *string, int length /*= -1*/, const void *userdata /*= NULL*/ )
+int INetworkStringTable::AddString( bool bIsServer, const char *string, int length /*= -1*/, const void *userdata /*= NULL*/ )
 {
 	bool bHasChanged;
 	CNetworkStringTableItem *item;
@@ -1331,7 +1215,7 @@ int CNetworkStringTable::AddString( bool bIsServer, const char *string, int leng
 #ifdef _DEBUG
 	if ( m_bLocked )
 	{
-		DevMsg("Warning! CNetworkStringTable::AddString: adding '%s' while locked.\n", string );
+		DevMsg("Warning! INetworkStringTable::AddString: adding '%s' while locked.\n", string );
 	}
 #endif
 
@@ -1349,7 +1233,7 @@ int CNetworkStringTable::AddString( bool bIsServer, const char *string, int leng
 			// some extra value in and then the server comes along and uses that slot, then all hell breaks loose (probably).  
 			// SetAllowClientSideAddString was added to allow for client side only precaching to be in a separate chunk of the table -- it should be used in this case.
 			// TODO:  Make this a Sys_Error?
-			DevMsg( "CNetworkStringTable::AddString:  client added string which server didn't put into table (consider SetAllowClientSideAddString?): %s %s\n", GetTableName(), string );
+			DevMsg( "INetworkStringTable::AddString:  client added string which server didn't put into table (consider SetAllowClientSideAddString?): %s %s\n", GetTableName(), string );
 		}
 	}
 
@@ -1470,7 +1354,7 @@ int CNetworkStringTable::AddString( bool bIsServer, const char *string, int leng
 // Input  : stringNumber - 
 // Output : const char
 //-----------------------------------------------------------------------------
-const char *CNetworkStringTable::GetString( int stringNumber ) const
+const char *INetworkStringTable::GetString( int stringNumber ) const
 {
 	INetworkStringDict *dict = m_pItems;
 	if ( m_pItemsClientSide && stringNumber < -1 )
@@ -1494,12 +1378,12 @@ const char *CNetworkStringTable::GetString( int stringNumber ) const
 //			length - 
 //			*userdata - 
 //-----------------------------------------------------------------------------
-void CNetworkStringTable::SetStringUserData( int stringNumber, int length /*=0*/, const void *userdata /*= 0*/ )
+void INetworkStringTable::SetStringUserData( int stringNumber, int length /*=0*/, const void *userdata /*= 0*/ )
 {
 #ifdef _DEBUG
 	if ( m_bLocked )
 	{
-		DevMsg("Warning! CNetworkStringTable::SetStringUserData: changing entry %i while locked.\n", stringNumber );
+		DevMsg("Warning! INetworkStringTable::SetStringUserData: changing entry %i while locked.\n", stringNumber );
 	}
 #endif
 
@@ -1527,7 +1411,7 @@ void CNetworkStringTable::SetStringUserData( int stringNumber, int length /*=0*/
 // Purpose: 
 // Input  : *item - 
 //-----------------------------------------------------------------------------
-void CNetworkStringTable::DataChanged( int stringNumber, CNetworkStringTableItem *item )
+void INetworkStringTable::DataChanged( int stringNumber, CNetworkStringTableItem *item )
 {
 	contract_assert( item );
 
@@ -1548,7 +1432,7 @@ void CNetworkStringTable::DataChanged( int stringNumber, CNetworkStringTableItem
 
 }
 
-void CNetworkStringTable::WriteStringTable( bf_write& buf )
+void INetworkStringTable::WriteStringTable( bf_write& buf )
 {
 	int numstrings = m_pItems->Count();
 	buf.WriteWord( numstrings );
@@ -1599,7 +1483,7 @@ void CNetworkStringTable::WriteStringTable( bf_write& buf )
 	}
 }
 
-bool CNetworkStringTable::ReadStringTable( bf_read& buf )
+bool INetworkStringTable::ReadStringTable( bf_read& buf )
 {
 	DeleteAllStrings();
 
@@ -1681,7 +1565,7 @@ bool CNetworkStringTable::ReadStringTable( bf_read& buf )
 //			length - 
 // Output : const void
 //-----------------------------------------------------------------------------
-const void *CNetworkStringTable::GetStringUserData( int stringNumber, int *length ) const
+const void *INetworkStringTable::GetStringUserData( int stringNumber, int *length ) const
 {
 	INetworkStringDict *dict = m_pItems;
 	if ( m_pItemsClientSide && stringNumber < -1 )
@@ -1702,7 +1586,7 @@ const void *CNetworkStringTable::GetStringUserData( int stringNumber, int *lengt
 // Purpose: 
 // Output : int
 //-----------------------------------------------------------------------------
-int CNetworkStringTable::GetNumStrings( void ) const
+int INetworkStringTable::GetNumStrings( void ) const
 {
 	return m_pItems->Count();
 }
@@ -1713,7 +1597,7 @@ int CNetworkStringTable::GetNumStrings( void ) const
 //			*string - 
 // Output : int
 //-----------------------------------------------------------------------------
-int CNetworkStringTable::FindStringIndex( char const *string )
+int INetworkStringTable::FindStringIndex( char const *string )
 {
 	int i = m_pItems->Find( string );
 	if ( m_pItems->IsValidIndex( i ) )
@@ -1729,7 +1613,7 @@ int CNetworkStringTable::FindStringIndex( char const *string )
 	return INVALID_STRING_INDEX;
 }
 
-void CNetworkStringTable::UpdateDictionaryString( int stringNumber )
+void INetworkStringTable::UpdateDictionaryString( int stringNumber )
 {
 	if ( !IsUsingDictionary() )
 	{
@@ -1746,7 +1630,7 @@ void CNetworkStringTable::UpdateDictionaryString( int stringNumber )
 //-----------------------------------------------------------------------------
 // Purpose: 
 //-----------------------------------------------------------------------------
-void CNetworkStringTable::Dump( void )
+void INetworkStringTable::Dump( void )
 {
 	ConMsg( "Table %s\n", GetTableName() );
 	ConMsg( "  %i/%i items\n", GetNumStrings(), GetMaxStrings() );
@@ -1783,10 +1667,8 @@ void CNetworkStringTable::Dump( void )
 
 static ConVar sv_temp_baseline_string_table_buffer_size( "sv_temp_baseline_string_table_buffer_size", "131072", 0, "Buffer size for writing string table baselines" );
 
-bool CNetworkStringTable::WriteBaselines( CSVCMsg_CreateStringTable_t &msg )
+bool INetworkStringTable::WriteBaselines( ks::net::CSVCMsg_CreateStringTable &msg )
 {
-	msg.Clear();
-
 	// allocate the temp buffer for the packet ents
 	msg.string_data.mut().resize( sv_temp_baseline_string_table_buffer_size.GetInt() );
 	bf_write string_data_buf( &(msg.string_data.mut())[0], msg.string_data->size() );
@@ -1812,7 +1694,7 @@ bool CNetworkStringTable::WriteBaselines( CSVCMsg_CreateStringTable_t &msg )
 //-----------------------------------------------------------------------------
 // Purpose: 
 //-----------------------------------------------------------------------------
-CNetworkStringTableContainer::CNetworkStringTableContainer( void )
+INetworkStringTableContainer::INetworkStringTableContainer( void )
 {
 	m_bAllowCreation = false;
 	m_bLocked = true;
@@ -1823,7 +1705,7 @@ CNetworkStringTableContainer::CNetworkStringTableContainer( void )
 //-----------------------------------------------------------------------------
 // Purpose: 
 //-----------------------------------------------------------------------------
-CNetworkStringTableContainer::~CNetworkStringTableContainer( void )
+INetworkStringTableContainer::~INetworkStringTableContainer( void )
 {
 	RemoveAllTables();
 }
@@ -1831,12 +1713,12 @@ CNetworkStringTableContainer::~CNetworkStringTableContainer( void )
 //-----------------------------------------------------------------------------
 // Purpose: 
 //-----------------------------------------------------------------------------
-void CNetworkStringTableContainer::AllowCreation( bool state )
+void INetworkStringTableContainer::AllowCreation( bool state )
 {
 	m_bAllowCreation = state;
 }
 
-bool  CNetworkStringTableContainer::Lock( bool bLock )
+bool  INetworkStringTableContainer::Lock( bool bLock )
 {
 	bool oldLock = m_bLocked;
 
@@ -1845,18 +1727,18 @@ bool  CNetworkStringTableContainer::Lock( bool bLock )
 	// Determine if an update is needed
 	for ( int i = 0; i < std::ssize( m_Tables ); i++ )
 	{
-		CNetworkStringTable *table = (CNetworkStringTable*) GetTable( i );
+		INetworkStringTable *table = GetTable( i );
 
 		table->Lock( bLock );
 	}
 	return oldLock;
 }
 
-void CNetworkStringTableContainer::SetAllowClientSideAddString( INetworkStringTable *table, bool bAllowClientSideAddString )
+void INetworkStringTableContainer::SetAllowClientSideAddString( INetworkStringTable *table, bool bAllowClientSideAddString )
 {
 	for ( int i = 0; i < std::ssize( m_Tables ); i++ )
 	{
-		CNetworkStringTable *t = (CNetworkStringTable*) GetTable( i );
+		INetworkStringTable *t = GetTable( i );
 		if ( t == table )
 		{
 			t->SetAllowClientSideAddString( bAllowClientSideAddString );
@@ -1871,7 +1753,7 @@ void CNetworkStringTableContainer::SetAllowClientSideAddString( INetworkStringTa
 //			maxentries - 
 // Output : TABLEID
 //-----------------------------------------------------------------------------
-INetworkStringTable *CNetworkStringTableContainer::CreateStringTable( const char *tableName, int maxentries, int userdatafixedsize /*= 0*/, int userdatanetworkbits /*= 0*/, int flags /*= NSF_NONE*/ )
+INetworkStringTable *INetworkStringTableContainer::CreateStringTable( const char *tableName, int maxentries, int userdatafixedsize /*= 0*/, int userdatanetworkbits /*= 0*/, int flags /*= NSF_NONE*/ )
 {
 	if ( !m_bAllowCreation )
 	{
@@ -1879,7 +1761,7 @@ INetworkStringTable *CNetworkStringTableContainer::CreateStringTable( const char
 		return nullptr;
 	}
 
-	CNetworkStringTable *pTable = (CNetworkStringTable*) FindTable( tableName );
+	INetworkStringTable *pTable = FindTable( tableName );
 
 	if ( pTable != nullptr )
 	{
@@ -1895,7 +1777,7 @@ INetworkStringTable *CNetworkStringTableContainer::CreateStringTable( const char
 
 	TABLEID id = std::ssize( m_Tables );
 
-	pTable = new CNetworkStringTable( id, tableName, maxentries, userdatafixedsize, userdatanetworkbits, flags );
+	pTable = new INetworkStringTable( id, tableName, maxentries, userdatafixedsize, userdatanetworkbits, flags );
 
 	contract_assert( pTable );
 
@@ -1915,7 +1797,7 @@ INetworkStringTable *CNetworkStringTableContainer::CreateStringTable( const char
 // Purpose: 
 // Input  : *tableName - 
 //-----------------------------------------------------------------------------
-INetworkStringTable *CNetworkStringTableContainer::FindTable( const char *tableName ) const
+INetworkStringTable *INetworkStringTableContainer::FindTable( const char *tableName ) const
 {
 	for ( int i = 0; i < std::ssize( m_Tables ); i++ )
 	{
@@ -1932,7 +1814,7 @@ INetworkStringTable *CNetworkStringTableContainer::FindTable( const char *tableN
 // Input  : stringTable - 
 // Output : CNetworkStringTableServer
 //-----------------------------------------------------------------------------
-INetworkStringTable *CNetworkStringTableContainer::GetTable( TABLEID stringTable ) const
+INetworkStringTable *INetworkStringTableContainer::GetTable( TABLEID stringTable ) const
 {
 	if ( stringTable < 0 || stringTable >= std::ssize( m_Tables ) )
 		return nullptr;
@@ -1940,7 +1822,7 @@ INetworkStringTable *CNetworkStringTableContainer::GetTable( TABLEID stringTable
 	return m_Tables[ stringTable ];
 }
 
-int CNetworkStringTableContainer::GetNumTables( void ) const
+int INetworkStringTableContainer::GetNumTables( void ) const
 {
 	return std::ssize( m_Tables );
 }
@@ -1948,7 +1830,7 @@ int CNetworkStringTableContainer::GetNumTables( void ) const
 //-----------------------------------------------------------------------------
 // Purpose: 
 //-----------------------------------------------------------------------------
-void CNetworkStringTableContainer::WriteBaselines( char const *pchMapName, bf_write &buf )
+void INetworkStringTableContainer::WriteBaselines( char const *pchMapName, bf_write &buf )
 {
 	if ( g_StringTableDictionary.ShouldRecreateDictionary( pchMapName ) )
 	{
@@ -1960,9 +1842,10 @@ void CNetworkStringTableContainer::WriteBaselines( char const *pchMapName, bf_wr
 
 	for ( int i = 0 ; i < std::ssize( m_Tables ) ; i++ )
 	{
-		CNetworkStringTable *table = (CNetworkStringTable*) GetTable( i );
+		INetworkStringTable *table = GetTable( i );
 
 		int before = buf.GetNumBytesWritten();
+		msg.Clear();
 		if ( !table->WriteBaselines( msg ) )
 		{
 			Host_Error( "Index error writing string table baseline %s\n", table->GetTableName() );
@@ -1975,25 +1858,25 @@ void CNetworkStringTableContainer::WriteBaselines( char const *pchMapName, bf_wr
 		int after = buf.GetNumBytesWritten();
 		if ( sv_dumpstringtables.GetBool() )
 		{
-			DevMsg( "CNetworkStringTableContainer::WriteBaselines wrote %d bytes for table %s [space remaining %d bytes]\n", after - before, table->GetTableName(), buf.GetNumBytesLeft() );
+			DevMsg( "INetworkStringTableContainer::WriteBaselines wrote %d bytes for table %s [space remaining %d bytes]\n", after - before, table->GetTableName(), buf.GetNumBytesLeft() );
 		}
 	}
 }
 
-void CNetworkStringTableContainer::WriteStringTables( bf_write& buf )
+void INetworkStringTableContainer::WriteStringTables( bf_write& buf )
 {
 	int numTables = std::ssize( m_Tables );
 
 	buf.WriteByte( numTables );
 	for ( int i = 0; i < numTables; i++ )
 	{
-		CNetworkStringTable *table = m_Tables[ i ];
+		INetworkStringTable *table = m_Tables[ i ];
 		buf.WriteString( table->GetTableName() );
 		table->WriteStringTable( buf );
 	}
 }
 
-bool CNetworkStringTableContainer::ReadStringTables( bf_read& buf )
+bool INetworkStringTableContainer::ReadStringTables( bf_read& buf )
 {
 	int numTables = buf.ReadByte();
 	for ( int i = 0 ; i < numTables; i++ )
@@ -2002,7 +1885,7 @@ bool CNetworkStringTableContainer::ReadStringTables( bf_read& buf )
 		buf.ReadString( tablename, sizeof( tablename ) );
 
 		// Find this table by name
-		CNetworkStringTable *table = (CNetworkStringTable*)FindTable( tablename );
+		INetworkStringTable *table = FindTable( tablename );
 		contract_assert( table );
 
 		// Now read the data for the table
@@ -2020,9 +1903,9 @@ bool CNetworkStringTableContainer::ReadStringTables( bf_read& buf )
 // Input  : *cl - 
 //			*msg - 
 //-----------------------------------------------------------------------------
-void CNetworkStringTableContainer::WriteUpdateMessage( CBaseClient *client, int tick_ack, bf_write &buf )
+void INetworkStringTableContainer::WriteUpdateMessage( CBaseClient *client, int tick_ack, bf_write &buf )
 {
-	CVProfScope _( "CNetworkStringTableContainer::WriteUpdateMessage", 0, VPROF_BUDGETGROUP_OTHER_NETWORKING, false, BUDGETFLAG_OTHER );
+	CVProfScope _( "INetworkStringTableContainer::WriteUpdateMessage", 0, VPROF_BUDGETGROUP_OTHER_NETWORKING, false, BUDGETFLAG_OTHER );
 
 	//a working buffer to build our string tables into. Note that this is on the stack, so sanity check that the size doesn't get too large (hence the compile assert below).
 	//If it does, a heap allocated solution will be needed
@@ -2032,7 +1915,7 @@ void CNetworkStringTableContainer::WriteUpdateMessage( CBaseClient *client, int 
 	// Determine if an update is needed
 	for ( int i = 0; i < std::ssize( m_Tables ); i++ )
 	{
-		CNetworkStringTable *table = (CNetworkStringTable*) GetTable( i );
+		INetworkStringTable *table = GetTable( i );
 
 		if ( !table )
 			continue;
@@ -2073,14 +1956,14 @@ void CNetworkStringTableContainer::WriteUpdateMessage( CBaseClient *client, int 
 // Input  : *cl - 
 //			*msg - 
 //-----------------------------------------------------------------------------
-void CNetworkStringTableContainer::DirectUpdate( int tick_ack )
+void INetworkStringTableContainer::DirectUpdate( int tick_ack )
 {
-	CVProfScope _( "CNetworkStringTableContainer::DirectUpdate", 0, VPROF_BUDGETGROUP_OTHER_NETWORKING, false, BUDGETFLAG_OTHER );
+	CVProfScope _( "INetworkStringTableContainer::DirectUpdate", 0, VPROF_BUDGETGROUP_OTHER_NETWORKING, false, BUDGETFLAG_OTHER );
 
 	// Determine if an update is needed
 	for ( int i = 0; i < std::ssize( m_Tables ); i++ )
 	{
-		CNetworkStringTable *table = (CNetworkStringTable*) GetTable( i );
+		INetworkStringTable *table = GetTable( i );
 
 		contract_assert( table );
 		
@@ -2091,7 +1974,7 @@ void CNetworkStringTableContainer::DirectUpdate( int tick_ack )
 	}
 }
 
-void CNetworkStringTableContainer::EnableRollback( bool bState )
+void INetworkStringTableContainer::EnableRollback( bool bState )
 {
 	// we can't dis/enable rollback if we already created tabled
 	contract_assert( std::ssize( m_Tables ) == 0 );
@@ -2100,11 +1983,11 @@ void CNetworkStringTableContainer::EnableRollback( bool bState )
 }
 
 
-void CNetworkStringTableContainer::RestoreTick( int tick )
+void INetworkStringTableContainer::RestoreTick( int tick )
 {
 	for ( int i = 0; i < std::ssize( m_Tables ); i++ )
 	{
-		CNetworkStringTable *table = (CNetworkStringTable*) GetTable( i );
+		INetworkStringTable *table = GetTable( i );
 
 		contract_assert( table );
 
@@ -2112,12 +1995,12 @@ void CNetworkStringTableContainer::RestoreTick( int tick )
 	}
 }
 
-void CNetworkStringTableContainer::TriggerCallbacks( int tick_ack )
+void INetworkStringTableContainer::TriggerCallbacks( int tick_ack )
 {
 	// Determine if an update is needed
 	for ( int i = 0; i < std::ssize( m_Tables ); i++ )
 	{
-		CNetworkStringTable *table = (CNetworkStringTable*) GetTable( i );
+		INetworkStringTable *table = GetTable( i );
 
 		contract_assert( table );
 
@@ -2128,7 +2011,7 @@ void CNetworkStringTableContainer::TriggerCallbacks( int tick_ack )
 	}
 }
 
-void CNetworkStringTableContainer::SetTick( int tick_count)
+void INetworkStringTableContainer::SetTick( int tick_count)
 {
 	// Assert( tick_count > 0 );
 
@@ -2137,7 +2020,7 @@ void CNetworkStringTableContainer::SetTick( int tick_count)
 	// Determine if an update is needed
 	for ( int i = 0; i < std::ssize( m_Tables ); i++ )
 	{
-		CNetworkStringTable *table = (CNetworkStringTable*) GetTable( i );
+		INetworkStringTable *table = GetTable( i );
 
 		contract_assert( table );
 
@@ -2148,11 +2031,11 @@ void CNetworkStringTableContainer::SetTick( int tick_count)
 //-----------------------------------------------------------------------------
 // Purpose: 
 //-----------------------------------------------------------------------------
-void CNetworkStringTableContainer::RemoveAllTables( void )
+void INetworkStringTableContainer::RemoveAllTables( void )
 {
 	while ( !m_Tables.empty() )
 	{
-		CNetworkStringTable *table = m_Tables[ 0 ];
+		INetworkStringTable *table = m_Tables[ 0 ];
 		m_Tables.erase( m_Tables.begin() + 0 );
 		delete table;
 	}
@@ -2161,7 +2044,7 @@ void CNetworkStringTableContainer::RemoveAllTables( void )
 //-----------------------------------------------------------------------------
 // Purpose: 
 //-----------------------------------------------------------------------------
-void CNetworkStringTableContainer::Dump( void )
+void INetworkStringTableContainer::Dump( void )
 {
 	for ( int i = 0; i < std::ssize( m_Tables ); i++ )
 	{
@@ -2169,7 +2052,7 @@ void CNetworkStringTableContainer::Dump( void )
 	}
 }
 
-void CNetworkStringTableContainer::CreateDictionary( char const *pchMapName )
+void INetworkStringTableContainer::CreateDictionary( char const *pchMapName )
 {
 	// Don't do this on Game Consoles!!!
 
@@ -2192,7 +2075,7 @@ void CNetworkStringTableContainer::CreateDictionary( char const *pchMapName )
 
 	for ( int i = 0; i < std::ssize( m_Tables ); ++i )
 	{
-		CNetworkStringTable *table = m_Tables[ i ];
+		INetworkStringTable *table = m_Tables[ i ];
 
 		if ( !table->IsUsingDictionary() )
 			continue;
@@ -2211,11 +2094,11 @@ void CNetworkStringTableContainer::CreateDictionary( char const *pchMapName )
 	g_StringTableDictionary.CacheNewStringTableForWriteToBSPOnLevelShutdown( pchMapName, buf.bytes(), false ); 
 }
 
-void CNetworkStringTableContainer::UpdateDictionaryStrings()
+void INetworkStringTableContainer::UpdateDictionaryStrings()
 {
 	for ( int i = 0; i < std::ssize( m_Tables ); ++i )
 	{
-		CNetworkStringTable *table = m_Tables[ i ];
+		INetworkStringTable *table = m_Tables[ i ];
 
 		if ( !table->IsUsingDictionary() )
 			continue;

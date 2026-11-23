@@ -7,7 +7,6 @@ export module ks.tier1.diff;
 import std;
 import ks.core.types;
 import ks.platform;
-import ks.simd;
 
 export extern "C++" {
 

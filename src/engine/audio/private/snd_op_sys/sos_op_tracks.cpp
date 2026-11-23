@@ -10,7 +10,6 @@ import ks.core.logging;
 import ks.math.mathlib;
 import ks.math.vector;
 import ks.platform;
-import ks.simd;
 import ks.tier1.convar;
 import ks.tier1.iconvar;
 import ks.tier1.interfaces;
@@ -35,6 +34,7 @@ import ks.tier1.strtools;
 
 #include "sos_op.h"
 #include "sos_op_tracks.h"
+#include "sos_op_kinds.h"
 
 extern Color OpColor;
 extern Color ConnectColor;
@@ -56,7 +56,7 @@ SOS_BEGIN_OPERATOR_CONSTRUCTOR( CSosOperatorGetTrackSyncPoint, "get_track_syncpo
  	SOS_REGISTER_OUTPUT_FLOAT( CSosOperatorGetTrackSyncPoint, m_flOutputTimeToNextSync, SO_SINGLE, "output_time_to_next_syncpoint" )
 	SOS_END_OPERATOR_CONSTRUCTOR( CSosOperatorGetTrackSyncPoint,  "get_track_syncpoint" )
 
-void CSosOperatorGetTrackSyncPoint::SetDefaults( void *pVoidMem ) const
+void CSosOperatorGetTrackSyncPoint::SetDefaults_Impl( void *pVoidMem ) const
 {
 	CSosOperatorGetTrackSyncPoint_t *pStructMem = (CSosOperatorGetTrackSyncPoint_t *)pVoidMem;
  	V_strncpy( pStructMem->m_nMatchEntryName, "", sizeof(pStructMem->m_nMatchEntryName) );
@@ -91,7 +91,7 @@ static int ChannelLongestElapsedTimeSortFunc( const int *nChannelIndexA, const i
 // 	return ( S_GetElapsedTimeByGuid( channels[ *nChannelIndexA ]. ) < S_GetElapsedTimeByGuid( channels[ *nChannelIndexB ].guid ) );
 // }
 
-void CSosOperatorGetTrackSyncPoint::Execute( void *pVoidMem, channel_t *pChannel, CScratchPad *pScratchPad, CSosOperatorStack *pStack, int nOpIndex ) const
+void CSosOperatorGetTrackSyncPoint::Execute_Impl( void *pVoidMem, channel_t *pChannel, CScratchPad *pScratchPad, CSosOperatorStack *pStack, int nOpIndex ) const
 {
 
 	CSosOperatorGetTrackSyncPoint_t *pStructMem = (CSosOperatorGetTrackSyncPoint_t *)pVoidMem;
@@ -229,7 +229,7 @@ void CSosOperatorGetTrackSyncPoint::Execute( void *pVoidMem, channel_t *pChannel
 
 }
 
-void CSosOperatorGetTrackSyncPoint::Print( void *pVoidMem, CSosOperatorStack *pStack, int nOpIndex, int nLevel ) const
+void CSosOperatorGetTrackSyncPoint::Print_Impl( void *pVoidMem, CSosOperatorStack *pStack, int nOpIndex, int nLevel ) const
 {
 	CSosOperatorGetTrackSyncPoint_t *pStructMem = (CSosOperatorGetTrackSyncPoint_t *)pVoidMem;
 	PrintBaseParams( pVoidMem, pStack, nOpIndex, nLevel );
@@ -245,12 +245,12 @@ void CSosOperatorGetTrackSyncPoint::Print( void *pVoidMem, CSosOperatorStack *pS
 
 
 }
-void CSosOperatorGetTrackSyncPoint::OpHelp( ) const
+void CSosOperatorGetTrackSyncPoint::OpHelp_Impl( ) const
 {
 
 }
 
-void CSosOperatorGetTrackSyncPoint::ParseKV( CSosOperatorStack *pStack, void *pVoidMem, KeyValues *pOpKeys ) const
+void CSosOperatorGetTrackSyncPoint::ParseKV_Impl( CSosOperatorStack *pStack, void *pVoidMem, KeyValues *pOpKeys ) const
 {
 	CSosOperatorGetTrackSyncPoint_t *pStructMem = (CSosOperatorGetTrackSyncPoint_t *)pVoidMem;
 
@@ -347,7 +347,7 @@ SOS_BEGIN_OPERATOR_CONSTRUCTOR( CSosOperatorQueueToTrack, "track_queue" )
 	SOS_REGISTER_OUTPUT_FLOAT( CSosOperatorQueueToTrack, m_flOutputTimeToStart, SO_SINGLE, "output_time_to_start" )
 	SOS_END_OPERATOR_CONSTRUCTOR( CSosOperatorQueueToTrack,  "track_queue" )
 
-	void CSosOperatorQueueToTrack::SetDefaults( void *pVoidMem ) const
+	void CSosOperatorQueueToTrack::SetDefaults_Impl( void *pVoidMem ) const
 {
 	CSosOperatorQueueToTrack_t *pStructMem = (CSosOperatorQueueToTrack_t *)pVoidMem;
 	V_strncpy( pStructMem->m_nSyncPointListName, "", sizeof(pStructMem->m_nSyncPointListName ) );
@@ -357,7 +357,7 @@ SOS_BEGIN_OPERATOR_CONSTRUCTOR( CSosOperatorQueueToTrack, "track_queue" )
 
 }
 
-void CSosOperatorQueueToTrack::Execute( void *pVoidMem, channel_t *pChannel, CScratchPad *pScratchPad, CSosOperatorStack *pStack, int nOpIndex ) const
+void CSosOperatorQueueToTrack::Execute_Impl( void *pVoidMem, channel_t *pChannel, CScratchPad *pScratchPad, CSosOperatorStack *pStack, int nOpIndex ) const
 {
 
 	CSosOperatorQueueToTrack_t *pStructMem = (CSosOperatorQueueToTrack_t *)pVoidMem;
@@ -478,18 +478,18 @@ void CSosOperatorQueueToTrack::Execute( void *pVoidMem, channel_t *pChannel, CSc
 
 }
 
-void CSosOperatorQueueToTrack::Print( void *pVoidMem, CSosOperatorStack *pStack, int nOpIndex, int nLevel ) const
+void CSosOperatorQueueToTrack::Print_Impl( void *pVoidMem, CSosOperatorStack *pStack, int nOpIndex, int nLevel ) const
 {
 	CSosOperatorQueueToTrack_t *pStructMem = (CSosOperatorQueueToTrack_t *)pVoidMem;
 	PrintBaseParams( pVoidMem, pStack, nOpIndex, nLevel );
 	Log_Msg( LOG_SND_OPERATORS, OpColor, "%*ssyncpoint_list: %s\n", nLevel, "    ", pStructMem->m_nSyncPointListName );
 }
-void CSosOperatorQueueToTrack::OpHelp( ) const
+void CSosOperatorQueueToTrack::OpHelp_Impl( ) const
 {
 
 }
 
-void CSosOperatorQueueToTrack::ParseKV( CSosOperatorStack *pStack, void *pVoidMem, KeyValues *pOpKeys ) const
+void CSosOperatorQueueToTrack::ParseKV_Impl( CSosOperatorStack *pStack, void *pVoidMem, KeyValues *pOpKeys ) const
 {
 	CSosOperatorQueueToTrack_t *pStructMem = (CSosOperatorQueueToTrack_t *)pVoidMem;
 
@@ -529,7 +529,7 @@ void CSosOperatorQueueToTrack::ParseKV( CSosOperatorStack *pStack, void *pVoidMe
 SOS_BEGIN_OPERATOR_CONSTRUCTOR( CSosOperatorPlayOnTrack, "track_update" )
 	SOS_END_OPERATOR_CONSTRUCTOR( CSosOperatorPlayOnTrack,  "track_update" )
 
-void CSosOperatorPlayOnTrack::SetDefaults( void *pVoidMem ) const
+void CSosOperatorPlayOnTrack::SetDefaults_Impl( void *pVoidMem ) const
 {
 	CSosOperatorPlayOnTrack_t *pStructMem = (CSosOperatorPlayOnTrack_t *)pVoidMem;
 	pStructMem->m_nAutoQueueEndPointScriptHash = SOUNDEMITTER_INVALID_HASH;
@@ -539,7 +539,7 @@ void CSosOperatorPlayOnTrack::SetDefaults( void *pVoidMem ) const
 
 }
 
-void CSosOperatorPlayOnTrack::Execute( void *pVoidMem, channel_t *pChannel, CScratchPad *pScratchPad, CSosOperatorStack *pStack, int nOpIndex ) const
+void CSosOperatorPlayOnTrack::Execute_Impl( void *pVoidMem, channel_t *pChannel, CScratchPad *pScratchPad, CSosOperatorStack *pStack, int nOpIndex ) const
 {
 
 	if( !pChannel )
@@ -616,17 +616,17 @@ void CSosOperatorPlayOnTrack::Execute( void *pVoidMem, channel_t *pChannel, CScr
 	}
 }
 
-void CSosOperatorPlayOnTrack::Print( void *pVoidMem, CSosOperatorStack *pStack, int nOpIndex, int nLevel ) const
+void CSosOperatorPlayOnTrack::Print_Impl( void *pVoidMem, CSosOperatorStack *pStack, int nOpIndex, int nLevel ) const
 {
 //	CSosOperatorPlayOnTrack_t *pStructMem = (CSosOperatorPlayOnTrack_t *)pVoidMem;
 	PrintBaseParams( pVoidMem, pStack, nOpIndex, nLevel );
 }
-void CSosOperatorPlayOnTrack::OpHelp( ) const
+void CSosOperatorPlayOnTrack::OpHelp_Impl( ) const
 {
 
 }
 
-void CSosOperatorPlayOnTrack::ParseKV( CSosOperatorStack *pStack, void *pVoidMem, KeyValues *pOpKeys ) const
+void CSosOperatorPlayOnTrack::ParseKV_Impl( CSosOperatorStack *pStack, void *pVoidMem, KeyValues *pOpKeys ) const
 {
 	CSosOperatorPlayOnTrack_t *pStructMem = (CSosOperatorPlayOnTrack_t *)pVoidMem;
 
@@ -704,13 +704,13 @@ void CSosOperatorPlayOnTrack::ParseKV( CSosOperatorStack *pStack, void *pVoidMem
 SOS_BEGIN_OPERATOR_CONSTRUCTOR( CSosOperatorStopTrack, "track_stop" )
 SOS_END_OPERATOR_CONSTRUCTOR( CSosOperatorStopTrack,  "track_stop" )
 
-void CSosOperatorStopTrack::SetDefaults( void *pVoidMem ) const
+void CSosOperatorStopTrack::SetDefaults_Impl( void *pVoidMem ) const
 {
 	CSosOperatorStopTrack_t *pStructMem = (CSosOperatorStopTrack_t *)pVoidMem;
 	pStructMem->m_nTrackName[0] = 0;
 }
 
-void CSosOperatorStopTrack::Execute( void *pVoidMem, channel_t *pChannel, CScratchPad *pScratchPad, CSosOperatorStack *pStack, int nOpIndex ) const
+void CSosOperatorStopTrack::Execute_Impl( void *pVoidMem, channel_t *pChannel, CScratchPad *pScratchPad, CSosOperatorStack *pStack, int nOpIndex ) const
 {
 	CSosOperatorStopTrack_t *pStructMem = (CSosOperatorStopTrack_t *)pVoidMem;
 	g_pSoundOperatorSystem->StopChannelOnTrack( pStructMem->m_nTrackName );
@@ -719,18 +719,18 @@ void CSosOperatorStopTrack::Execute( void *pVoidMem, channel_t *pChannel, CScrat
 	//	g_pSoundOperatorSystem->StopChannelOnTrack( pStructMem->m_nTrackName, bStopAllQueued, flDelay );
 }
 
-void CSosOperatorStopTrack::Print( void *pVoidMem, CSosOperatorStack *pStack, int nOpIndex, int nLevel ) const
+void CSosOperatorStopTrack::Print_Impl( void *pVoidMem, CSosOperatorStack *pStack, int nOpIndex, int nLevel ) const
 {
 	CSosOperatorStopTrack_t *pStructMem = (CSosOperatorStopTrack_t *)pVoidMem;
 	PrintBaseParams( pVoidMem, pStack, nOpIndex, nLevel );
 	Log_Msg( LOG_SND_OPERATORS, OpColor, "%*strack: %s\n", nLevel, "    ", pStructMem->m_nTrackName );
 }
-void CSosOperatorStopTrack::OpHelp( ) const
+void CSosOperatorStopTrack::OpHelp_Impl( ) const
 {
 
 }
 
-void CSosOperatorStopTrack::ParseKV( CSosOperatorStack *pStack, void *pVoidMem, KeyValues *pOpKeys ) const
+void CSosOperatorStopTrack::ParseKV_Impl( CSosOperatorStack *pStack, void *pVoidMem, KeyValues *pOpKeys ) const
 {
 	CSosOperatorStopTrack_t *pStructMem = (CSosOperatorStopTrack_t *)pVoidMem;
 

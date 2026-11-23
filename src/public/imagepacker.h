@@ -4,7 +4,6 @@
 
 import std;
 import ks.platform;
-import ks.simd;
 
 inline constexpr auto MAX_MAX_LIGHTMAP_WIDTH = 2048;
 

@@ -146,8 +146,11 @@ struct HardwareCaps_t : public MaterialAdapterInfo_t
 //-----------------------------------------------------------------------------
 // Contains the hardware configuration for the current device
 //-----------------------------------------------------------------------------
-class CHardwareConfig
+class CHardwareConfig : public IHardwareConfigInternal
 {
+	friend IMaterialSystemHardwareConfig;
+	friend IHardwareConfigInternal;
+
 public:
 	CHardwareConfig();
 
@@ -159,98 +162,17 @@ public:
 	HardwareCaps_t& ActualCapsForEdit() { return m_ActualCaps; }
 	HardwareCaps_t& CapsForEdit() { return m_Caps; }
 
-	// Members of IMaterialSystemHardwareConfig
+	// The members of IMaterialSystemHardwareConfig are defined in hardwareconfig.cpp on this object
 	bool HasStencilBuffer() const;
-	int	 GetFrameBufferColorDepth() const;
-	int  GetSamplerCount() const;
-	bool HasSetDeviceGammaRamp() const;
-	VertexCompressionType_t SupportsCompressedVertices() const;
-	bool SupportsBorderColor() const;
-	bool SupportsFetch4() const;
-	bool SupportsStaticControlFlow() const;
-	int  MaximumAnisotropicLevel() const;
-	int  MaxTextureWidth() const;
-	int  MaxTextureHeight() const;
-	int	 TextureMemorySize() const;
-	bool SupportsMipmappedCubemaps() const;
-	int	 NumVertexShaderConstants() const;
 	int	 NumBooleanVertexShaderConstants() const;
 	int	 NumIntegerVertexShaderConstants() const;
-	int	 NumPixelShaderConstants() const;
 	int	 NumBooleanPixelShaderConstants() const;
 	int	 NumIntegerPixelShaderConstants() const;
-	int	 MaxNumLights() const;
-	int  MaxTextureAspectRatio() const;
-	int	 MaxVertexShaderBlendMatrices() const;
-	int	 MaxUserClipPlanes() const;
-	bool UseFastClipping() const;
-	int  GetDXSupportLevel() const;
-	const char *GetShaderDLLName() const;
-	bool ReadPixelsFromFrontBuffer() const;
-	bool PreferDynamicTextures() const;
-	bool SupportsHDR() const;
-	bool NeedsAAClamp() const;
-	bool NeedsATICentroidHack() const;
-	int	 GetMaxDXSupportLevel() const;
-	bool SpecifiesFogColorInLinearSpace() const;
-	bool SupportsSRGB() const;
-	bool FakeSRGBWrite() const;
-	bool CanDoSRGBReadFromRTs() const;
-	bool SupportsGLMixedSizeTargets() const;
-	bool IsAAEnabled() const;
-	int  GetVertexSamplerCount() const;
-	int  GetMaxVertexTextureDimension() const;
-	int  MaxTextureDepth() const;
-	HDRType_t GetHDRType() const;
-	HDRType_t GetHardwareHDRType() const;
-	bool SupportsStreamOffset() const;
-	int  StencilBufferBits() const;
-	int  MaxViewports() const;
-	void OverrideStreamOffsetSupport( bool bOverrideEnabled, bool bEnableSupport );
-	
-	// PS30 only supports shadow filter modes 0-2 (there's no use supporting mode 3, which is the ATI_NOPCF pass only used on low end), while PS20B supports all modes
-	ShadowFilterMode_t GetShadowFilterMode( bool bForceLowQualityShadows, bool bPS30 ) const;
-
-	int NeedsShaderSRGBConversion() const;
-	bool UsesSRGBCorrectBlending() const;
-	bool HasFastVertexTextures() const;
-	int MaxHWMorphBatchCount() const;
-	float GetShadowDepthBias() const;
-	float GetShadowSlopeScaleDepthBias() const;
-	bool PreferZPrepass() const;
-	bool SuppressPixelShaderCentroidHackFixup() const;
-	bool PreferTexturesInHWMemory() const;
-	bool PreferHardwareSync() const;
-	bool ActualHasFastVertexTextures() const;
-	bool SupportsShadowDepthTextures( void ) const;
-	ImageFormat GetShadowDepthTextureFormat( void ) const;
-	ImageFormat GetHighPrecisionShadowDepthTextureFormat( void ) const;
-	ImageFormat GetNullTextureFormat( void ) const;
-	int	GetMinDXSupportLevel() const;
-	bool IsUnsupported() const;
-
-	const char *GetHWSpecificShaderDLLName() const;
 	int GetActualSamplerCount() const;
 	int GetActualVertexSamplerCount() const;
 
-	bool SupportsHDRMode( HDRType_t nHDRMode ) const;
-
 	const HardwareCaps_t& ActualCaps() const { return m_ActualCaps; }
 	const HardwareCaps_t& Caps() const { return m_Caps; }
-	bool GetHDREnabled( void ) const;
-	void SetHDREnabled( bool bEnable );
-
-	float GetLightMapScaleFactor( void ) const;
-	
-	bool SupportsCascadedShadowMapping( void ) const;
-	CSMQualityMode_t GetCSMQuality() const;
-	bool SupportsBilinearPCFSampling() const;
-	CSMShaderMode_t GetCSMShaderMode( CSMQualityMode_t nQualityLevel ) const;
-	bool GetCSMAccurateBlending() const;
-	void SetCSMAccurateBlending( bool bEnable );
-
-	bool SupportsResolveDepth() const;
-	bool HasFullResolutionDepthTexture() const;
 
 protected:
 	// Gets the recommended configuration associated with a particular dx level

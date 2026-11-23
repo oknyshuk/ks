@@ -2,12 +2,12 @@
 // Copyright (c) Valve Corporation
 
 import std;
+import std.compat;
 
 
 import ks.core.color;
 import ks.core.logging;
 import ks.platform;
-import ks.simd;
 import ks.tier1.convar;
 import ks.tier1.strtools;
 import ks.tier1.vector_ops;
@@ -445,11 +445,11 @@ void CSosOperator::OffsetConnections( void *pVoidMem, std::size_t nOffset ) cons
 	}
 }
 
-void CSosOperator::StackInit( void *pVoidMem, CSosOperatorStack *pStack, int nOpIndex )
+void CSosOperator::StackInit_Impl( void *pVoidMem, CSosOperatorStack *pStack, int nOpIndex )
 {
 
 }
-void CSosOperator::StackShutdown( void *pVoidMem, CSosOperatorStack *pStack, int nOpIndex )
+void CSosOperator::StackShutdown_Impl( void *pVoidMem, CSosOperatorStack *pStack, int nOpIndex )
 {
 	if ( snd_sos_show_operator_shutdown.GetInt() )
 	{

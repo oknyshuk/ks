@@ -39,8 +39,18 @@ import ks.tier1.map_ops;
 #include "tier2/renderutils.h"
 #include "host.h"
 
-class CVoxelTree;
 class CIntersectSweptBox;
+
+
+// The partition's implementation types are nested in ISpatialPartition
+using Voxel_t = ISpatialPartition::Voxel_t;
+using EntityInfo_t = ISpatialPartition::EntityInfo_t;
+using CVoxelTree = ISpatialPartition::CVoxelTree;
+using CLeafList = ISpatialPartition::CLeafList;
+using CPartitionVisits = ISpatialPartition::CPartitionVisits;
+using LeafListData_t = ISpatialPartition::LeafListData_t;
+using enum ISpatialPartition::PartitionTrees_t;
+using enum ISpatialPartition::EntityInfoFlags_t;
 
 constexpr auto SPHASH_LEVEL_SKIP = 2;
 
@@ -53,47 +63,12 @@ constexpr auto SPHASH_BUCKET_COUNT = 512;
 
 constexpr auto SPHASH_EPS = 0.03125f;
 
-enum PartitionTrees_t
-{
-	CLIENT_TREE,
-	SERVER_TREE,
-	NUM_TREES,
-};
 
 class CPartitionVisitor;
 
-union Voxel_t
-{
-	struct
-	{
-		unsigned int x:11;
-		unsigned int y:11;
-		unsigned int z:10;
-	} bitsVoxel;
-	unsigned int uiVoxel;  
-};
-
-enum EntityInfoFlags_t
-{
-	ENTITY_HIDDEN	=	( 1 << 0 ),
-	IN_CLIENT_TREE	=	( 1 << 1 ),
-	IN_SERVER_TREE	=	( 1 << 2 ),
-};
 
 
-struct EntityInfo_t
-{
-	Vector						m_vecMin;			// Min/Max of entity
-	Voxel_t						m_voxelMin;
-	Vector						m_vecMax;
-	Voxel_t						m_voxelMax;
-	IHandleEntity *				m_pHandleEntity;	// Entity handle.
-	unsigned short				m_fList;			// Which lists is it in?
-	uint8						m_flags;
-	char						m_nLevel[NUM_TREES];	// Which level voxel tree is it in?
-	unsigned short				m_nVisitBit[NUM_TREES];
-	int							m_iLeafList[NUM_TREES];	// Head of the entity's leaf chain in the leaf pool (m_aLeafList).
-};
+
 
 
 struct VoxelHashFunc
@@ -104,15 +79,7 @@ struct VoxelHashFunc
 // Voxel -> head of its entity list (m_aEntityList).
 typedef std::unordered_map<unsigned int, int, VoxelHashFunc> CVoxelHashTable;
 
-struct LeafListData_t
-{
-	CVoxelHashTable::value_type	*m_pVoxel;	// Voxel the entity is in (nodes are stable).
-	int						m_iEntity;	// Entity list index for voxel
-};
 
-typedef ks::chain_pool< LeafListData_t, int >	CLeafList;
-
-typedef std::vector< bool > CPartitionVisits;
 
 //-----------------------------------------------------------------------------
 // Used when rendering the various levels of the voxel hash
@@ -163,15 +130,15 @@ public:
 	CVoxelHash();
 	~CVoxelHash();
 
-	// Call this to clear out the spatial partition and to re-initialize it given a particular world size (ISpatialPartitionInternal)
+	// Call this to clear out the spatial partition and to re-initialize it given a particular world size
 	void Init( CVoxelTree *pPartition, const Vector& worldmin, const Vector& worldmax, int nLevel );
 	void Shutdown();
 
 	// Gets all entities in a particular volume...
 	// returns false if the enumerator broke early
-	bool EnumerateElementsInBox( SpatialPartitionListMask_t listMask, Voxel_t vmin, Voxel_t vmax, const Vector& mins, const Vector& maxs, IPartitionEnumerator* pIterator );
-	bool EnumerateElementsAlongRay( SpatialPartitionListMask_t listMask, const Ray_t& ray, const Vector &vecInvDelta, const Vector &vecEnd, IPartitionEnumerator* pIterator );
-	bool EnumerateElementsAtPoint( SpatialPartitionListMask_t listMask, Voxel_t v, const Vector& pt, IPartitionEnumerator* pIterator );
+	bool EnumerateElementsInBox( SpatialPartitionListMask_t listMask, Voxel_t vmin, Voxel_t vmax, const Vector& mins, const Vector& maxs, PartitionEnumFn pIterator );
+	bool EnumerateElementsAlongRay( SpatialPartitionListMask_t listMask, const Ray_t& ray, const Vector &vecInvDelta, const Vector &vecEnd, PartitionEnumFn pIterator );
+	bool EnumerateElementsAtPoint( SpatialPartitionListMask_t listMask, Voxel_t v, const Vector& pt, PartitionEnumFn pIterator );
 	
 	// Inserts/Removes a handle from the tree.
 	void InsertIntoTree( SpatialPartitionHandle_t hPartition, Voxel_t voxelMin, Voxel_t voxelMax );
@@ -207,15 +174,15 @@ public:
 	void LeafListExtrudedRaySetup( const Ray_t &ray, const Vector &vecInvDelta, const Vector &vecMin, const Vector &vecMax, int iVoxelMin[3], int iVoxelMax[3], int *pStep, float *pMin, float *pMax, float *pDelta );
 
 	// Main enumeration method
-	template <class T> bool EnumerateElementsInVoxel( Voxel_t voxel, const T &intersectTest, SpatialPartitionListMask_t listMask, IPartitionEnumerator* pIterator );
+	template <class T> bool EnumerateElementsInVoxel( Voxel_t voxel, const T &intersectTest, SpatialPartitionListMask_t listMask, PartitionEnumFn pIterator );
 
 	// Enumeration method when only 1 voxel is ever visited
-	template <class T> bool EnumerateElementsInSingleVoxel( Voxel_t voxel, const T &intersectTest, SpatialPartitionListMask_t listMask, IPartitionEnumerator* pIterator );
+	template <class T> bool EnumerateElementsInSingleVoxel( Voxel_t voxel, const T &intersectTest, SpatialPartitionListMask_t listMask, PartitionEnumFn pIterator );
 
-	bool EnumerateElementsAlongRay_ExtrudedRaySlice( SpatialPartitionListMask_t listMask, IPartitionEnumerator *pIterator, const CIntersectSweptBox &intersectSweptBox,	int voxelMin[3], int voxelMax[3], int iAxis, int *pStep );
+	bool EnumerateElementsAlongRay_ExtrudedRaySlice( SpatialPartitionListMask_t listMask, PartitionEnumFn pIterator, const CIntersectSweptBox &intersectSweptBox,	int voxelMin[3], int voxelMax[3], int iAxis, int *pStep );
 private:
-	bool EnumerateElementsAlongRay_Ray( SpatialPartitionListMask_t listMask, const Ray_t &ray, const Vector &vecInvDelta, const Vector &vecEnd, IPartitionEnumerator* pIterator );
-	bool EnumerateElementsAlongRay_ExtrudedRay( SpatialPartitionListMask_t listMask, const Ray_t &ray, const Vector &vecInvDelta, const Vector &vecEnd, IPartitionEnumerator* pIterator );
+	bool EnumerateElementsAlongRay_Ray( SpatialPartitionListMask_t listMask, const Ray_t &ray, const Vector &vecInvDelta, const Vector &vecEnd, PartitionEnumFn pIterator );
+	bool EnumerateElementsAlongRay_ExtrudedRay( SpatialPartitionListMask_t listMask, const Ray_t &ray, const Vector &vecInvDelta, const Vector &vecEnd, PartitionEnumFn pIterator );
 
 	inline void PackVoxel( int iX, int iY, int iZ, Voxel_t &voxel );
 
@@ -229,255 +196,50 @@ private:
 	uint											m_nLevelShift;
 };
 
-class CSpatialPartition;
 
 //-----------------------------------------------------------------------------
 // 
 //-----------------------------------------------------------------------------
 
-class CVoxelTree
-{
-public:
-	// constructor, destructor
-	CVoxelTree();
-	~CVoxelTree();
-
-	// Inherited from ISpatialPartition
-	void Init(  CSpatialPartition *pOwner, int iTree, const Vector& worldmin, const Vector& worldmax );
-
-	void ElementMoved( SpatialPartitionHandle_t handle, const Vector& mins, const Vector& maxs );
-	void EnumerateElementsInBox( SpatialPartitionListMask_t listMask, const Vector& mins, const Vector& maxs, bool coarseTest, IPartitionEnumerator* pIterator );
-	void EnumerateElementsInSphere( SpatialPartitionListMask_t listMask, const Vector& origin, float radius, bool coarseTest, IPartitionEnumerator* pIterator );
-	void EnumerateElementsAlongRay( SpatialPartitionListMask_t listMask, const Ray_t& ray, bool coarseTest, IPartitionEnumerator* pIterator );
-	void EnumerateElementsAtPoint( SpatialPartitionListMask_t listMask, const Vector& pt, bool coarseTest, IPartitionEnumerator* pIterator );
-
-	void RenderAllObjectsInTree( float flTime );
-	void RenderObjectsInPlayerLeafs( const Vector &vecPlayerMin, const Vector &vecPlayerMax, float flTime );
-
-	void ReportStats( const char *pFileName );
-	void DrawDebugOverlays();
-
-	EntityInfo_t &EntityInfo( SpatialPartitionHandle_t hPartition );
-	CLeafList &LeafList();
-
-	int GetTreeId() const;
-
-	CPartitionVisits *BeginVisit();
-	CPartitionVisits *GetVisits();
-	void EndVisit( CPartitionVisits * );
-
-	// Shut down the allocated memory
-	void Shutdown( void );
-
-	// Insert into the appropriate tree
-	void InsertIntoTree( SpatialPartitionHandle_t hPartition, const Vector& mins, const Vector& maxs, bool bReinsert );
-
-	// Remove from appropriate tree
-	void RemoveFromTree( SpatialPartitionHandle_t hPartition );
-	void UpdateListMask( SpatialPartitionHandle_t hPartition );
-
-	void LockForWrite()		{ m_lock.LockForWrite(); }
-	void UnlockWrite()		{ m_lock.UnlockWrite(); }
-
-	void LockForRead()		{ m_lock.LockForRead(); }
-	void UnlockRead()		{ m_lock.UnlockRead(); }
-
-	// Ray casting
-	bool EnumerateElementsAlongRay_Ray( SpatialPartitionListMask_t listMask, const Ray_t &ray, const Vector &vecInvDelta, const Vector &vecEnd, IPartitionEnumerator *pIterator );
-	bool EnumerateElementsAlongRay_ExtrudedRay( SpatialPartitionListMask_t listMask, 
-		const Ray_t &ray, const Vector &vecInvDelta, const Vector &vecEnd, IPartitionEnumerator *pIterator );
-
-	bool EnumerateRayStartVoxels( SpatialPartitionListMask_t listMask, IPartitionEnumerator *pIterator, CIntersectSweptBox &intersectSweptBox, int voxelBounds[4][2][3] );
-
-	// Purpose:
-	void ComputeSweptRayBounds( const Ray_t &ray, const Vector &vecStartMin, const Vector &vecStartMax, Vector *pVecMin, Vector *pVecMax );
-
-public:
-
-	int									m_nLevelCount;
-	CVoxelHash*							m_pVoxelHash;
-	CLeafList							m_aLeafList;								// Pool - chain of leaves per entity (head in EntityInfo_t::m_iLeafList).
-	int									m_TreeId;
-	CPartitionVisits *                  m_pVisits[MAX_THREADS_SUPPORTED];
-	CSpatialPartition *					m_pOwner;
-	std::vector< unsigned short >			m_AvailableVisitBits;
-	unsigned short						m_nNextVisitBit;
-	CTSPool<CPartitionVisits>			m_FreeVisits;
-	CThreadSpinRWLock					m_lock;
-};
 
 //-----------------------------------------------------------------------------
 // The spatial partition
 //-----------------------------------------------------------------------------
 
-class CSpatialPartition : public ISpatialPartitionInternal
-{
-public:
-	CSpatialPartition();
-	~CSpatialPartition();
 
-	enum 
-	{ 
-		MAX_QUERY_CALLBACK = 3 
-	};
-
-	// Inherited from ISpatialPartition
-	void Init( const Vector& worldmin, const Vector& worldmax );
-	void Shutdown( void );
-
-	SpatialPartitionHandle_t CreateHandle( IHandleEntity *pHandleEntity );
-	SpatialPartitionHandle_t CreateHandle( IHandleEntity *pHandleEntity, SpatialPartitionListMask_t listMask, const Vector& mins, const Vector& maxs ); 
-	void DestroyHandle( SpatialPartitionHandle_t handle );
-
-	void Insert( SpatialPartitionListMask_t listMask, SpatialPartitionHandle_t handle );
-	void Remove( SpatialPartitionListMask_t listMask, SpatialPartitionHandle_t handle );
-	void RemoveAndInsert( SpatialPartitionListMask_t removeMask, SpatialPartitionListMask_t insertMask, SpatialPartitionHandle_t handle );
-	void Remove( SpatialPartitionHandle_t handle );
-
-	SpatialTempHandle_t HideElement( SpatialPartitionHandle_t handle );
-	void UnhideElement( SpatialPartitionHandle_t handle, SpatialTempHandle_t tempHandle );
-
-	void InstallQueryCallback( IPartitionQueryCallback *pCallback );
-	void RemoveQueryCallback( IPartitionQueryCallback *pCallback );
-
-	void SuppressLists( SpatialPartitionListMask_t nListMask, bool bSuppress );
-	SpatialPartitionListMask_t GetSuppressedLists( void );
-
-	void RenderLeafsForRayTraceStart( float flTime )	{ }
-	void RenderLeafsForRayTraceEnd( void )				{ }
-	void RenderLeafsForHullTraceStart( float flTime )	{ }
-	void RenderLeafsForHullTraceEnd( void )				{ }
-	void RenderLeafsForBoxStart( float flTime )			{ }
-	void RenderLeafsForBoxEnd( void )					{ }
-	void RenderLeafsForSphereStart( float flTime )		{ }
-	void RenderLeafsForSphereEnd( void )				{ }
-
-	void RenderObjectsInBox( const Vector &vecMin, const Vector &vecMax, float flTime );
-	void RenderObjectsInSphere( const Vector &vecCenter, float flRadius, float flTime );
-	void RenderObjectsAlongRay( const Ray_t& ray, float flTime );
-
-	void ElementMoved( SpatialPartitionHandle_t handle, const Vector& mins, const Vector& maxs );
-	void EnumerateElementsInBox( SpatialPartitionListMask_t listMask, const Vector& mins, const Vector& maxs, bool coarseTest, IPartitionEnumerator* pIterator );
-	void EnumerateElementsInSphere( SpatialPartitionListMask_t listMask, const Vector& origin, float radius, bool coarseTest, IPartitionEnumerator* pIterator );
-	void EnumerateElementsAlongRay( SpatialPartitionListMask_t listMask, const Ray_t& ray, bool coarseTest, IPartitionEnumerator* pIterator );
-	void EnumerateElementsAtPoint( SpatialPartitionListMask_t listMask, const Vector& pt, bool coarseTest, IPartitionEnumerator* pIterator );
-
-	void RenderAllObjectsInTree( float flTime );
-	void RenderObjectsInPlayerLeafs( const Vector &vecPlayerMin, const Vector &vecPlayerMax, float flTime );
-	void ReportStats( const char *pFileName );
-	void DrawDebugOverlays();
-
-	// Gets entity info (for enumerations).
-	EntityInfo_t &EntityInfo( SpatialPartitionHandle_t hPartition );
-
-	void InsertIntoTree( SpatialPartitionHandle_t hPartition, const Vector& mins, const Vector& maxs );
-	void RemoveFromTree( SpatialPartitionHandle_t hPartition );
-
-	CVoxelTree * VoxelTree( SpatialPartitionListMask_t listMask );
-	CVoxelTree * VoxelTreeForHandle( SpatialPartitionHandle_t handle );
-
-public:
-	void UpdateListMask( SpatialPartitionHandle_t hPartition, uint16 nListMask );
-	// Invokes the pre-query callbacks.
-	void InvokeQueryCallbacks( SpatialPartitionListMask_t listMask, bool = false );
-
-	// Entity info per handle. Storage is reserved up front and never moves: enumerations on other threads
-	// read entries while CreateHandle/DestroyHandle run under m_HandlesMutex. Freed handles are reused most-recent first.
-	class CHandleList
-	{
-	public:
-		static constexpr std::size_t MAX_HANDLES = PARTITION_INVALID_HANDLE;
-
-		CHandleList()								{ Purge(); }
-		void Purge()
-		{
-			std::vector< EntityInfo_t >().swap( m_Entries );
-			std::vector< uint8 >().swap( m_bLive );
-			m_Entries.reserve( MAX_HANDLES );
-			m_bLive.reserve( MAX_HANDLES );
-			m_Free.clear();
-			m_nCount = 0;
-		}
-		SpatialPartitionHandle_t Alloc()
-		{
-			SpatialPartitionHandle_t h;
-			if ( !m_Free.empty() )
-			{
-				h = m_Free.back();
-				m_Free.pop_back();
-				m_Entries[h] = EntityInfo_t();
-			}
-			else
-			{
-				if ( m_Entries.size() >= MAX_HANDLES )
-					Error( "CSpatialPartition: out of handles (%d)\n", (int)MAX_HANDLES );
-				h = SpatialPartitionHandle_t( m_Entries.size() );
-				m_Entries.emplace_back();
-				m_bLive.push_back( 0 );
-			}
-			m_bLive[h] = 1;
-			++m_nCount;
-			return h;
-		}
-		void Free( SpatialPartitionHandle_t h )		{ m_bLive[h] = 0; m_Free.push_back( h ); --m_nCount; }
-		bool IsValidIndex( SpatialPartitionHandle_t h ) const	{ return h < m_bLive.size() && m_bLive[h]; }
-		EntityInfo_t &operator[]( SpatialPartitionHandle_t h )	{ return m_Entries[h]; }
-		int Count() const							{ return m_nCount; }
-
-	public:
-		std::vector< EntityInfo_t > m_Entries;
-		std::vector< uint8 > m_bLive;
-		std::vector< SpatialPartitionHandle_t > m_Free;
-		int m_nCount;
-	};
-
-public:
-	CHandleList												m_aHandles;  								// Stores all unique elements (1 per entity in tree).
-	std::recursive_mutex										m_HandlesMutex;
-
-	CVoxelTree												m_VoxelTrees[NUM_TREES];
-
-	IPartitionQueryCallback									*m_pQueryCallback[MAX_QUERY_CALLBACK];		// Query callbacks.
-	int														m_nQueryCallbackCount;						// Number of query callbacks.
-
-	// Debug!
-	SpatialPartitionListMask_t								m_nSuppressedListMask;
-};
-
-#include "facade/ispatialpartition.inl"
 
 
 //-----------------------------------------------------------------------------
 // Spatial partition inline methods
 //-----------------------------------------------------------------------------
 // Gets entity info (for enumerations).
-inline EntityInfo_t &CSpatialPartition::EntityInfo( SpatialPartitionHandle_t hPartition )		
+inline EntityInfo_t &ISpatialPartition::EntityInfo( SpatialPartitionHandle_t hPartition )		
 { 
 	return m_aHandles[hPartition]; 
 }
 
-inline EntityInfo_t &CVoxelTree::EntityInfo( SpatialPartitionHandle_t hPartition )
+inline EntityInfo_t &ISpatialPartition::CVoxelTree::EntityInfo( SpatialPartitionHandle_t hPartition )
 {
 	return m_pOwner->EntityInfo( hPartition );
 }
 
-inline CLeafList &CVoxelTree::LeafList() 
+inline CLeafList &ISpatialPartition::CVoxelTree::LeafList() 
 { 
 	return m_aLeafList; 
 }
 
-inline int CVoxelTree::GetTreeId() const
+inline int ISpatialPartition::CVoxelTree::GetTreeId() const
 {
 	return m_TreeId;
 }
 
-inline CPartitionVisits *CVoxelTree::GetVisits()
+inline CPartitionVisits *ISpatialPartition::CVoxelTree::GetVisits()
 {
 	int nThread = g_nThreadID;
 	return m_pVisits[nThread];
 }
 
-inline CPartitionVisits *CVoxelTree::BeginVisit()
+inline CPartitionVisits *ISpatialPartition::CVoxelTree::BeginVisit()
 {
 	int nThread = g_nThreadID;
 	CPartitionVisits *pPrev = m_pVisits[nThread];
@@ -494,20 +256,20 @@ inline CPartitionVisits *CVoxelTree::BeginVisit()
 	return pPrev;
 }
 
-inline void CVoxelTree::EndVisit( CPartitionVisits *pPrev )
+inline void ISpatialPartition::CVoxelTree::EndVisit( CPartitionVisits *pPrev )
 {
 	int nThread = g_nThreadID;
 	m_FreeVisits.PutObject( m_pVisits[nThread] );
 	m_pVisits[nThread] = pPrev;
 }
 
-inline CVoxelTree *CSpatialPartition::VoxelTree( SpatialPartitionListMask_t listMask )
+inline CVoxelTree *ISpatialPartition::VoxelTree( SpatialPartitionListMask_t listMask )
 {
 	int iTree = ( ( listMask & PARTITION_ALL_CLIENT_EDICTS ) == 0 ) ? SERVER_TREE : CLIENT_TREE;
 	return &m_VoxelTrees[iTree];
 }
 
-inline CVoxelTree *CSpatialPartition::VoxelTreeForHandle( SpatialPartitionHandle_t handle )
+inline CVoxelTree *ISpatialPartition::VoxelTreeForHandle( SpatialPartitionHandle_t handle )
 {
 	return VoxelTree( m_aHandles[handle].m_fList );
 }
@@ -985,7 +747,7 @@ private:
 // Purpose:
 //-----------------------------------------------------------------------------
 template <class T> 
-bool CVoxelHash::EnumerateElementsInVoxel( Voxel_t voxel, const T &intersectTest, SpatialPartitionListMask_t listMask, IPartitionEnumerator* pIterator )
+bool CVoxelHash::EnumerateElementsInVoxel( Voxel_t voxel, const T &intersectTest, SpatialPartitionListMask_t listMask, PartitionEnumFn pIterator )
 {
 	// If the voxel doesn't exist, nothing to iterate over
 	const int *pHead = ks::find_ptr( m_aVoxelHash, voxel.uiVoxel );
@@ -1018,7 +780,7 @@ bool CVoxelHash::EnumerateElementsInVoxel( Voxel_t voxel, const T &intersectTest
 			continue;
 
 		// Okay, this one is good...
-		if ( pIterator->EnumElement( hInfo.m_pHandleEntity ) == ITERATION_STOP )
+		if ( pIterator( hInfo.m_pHandleEntity ) == ITERATION_STOP )
 			return false;
 	}
 
@@ -1031,7 +793,7 @@ bool CVoxelHash::EnumerateElementsInVoxel( Voxel_t voxel, const T &intersectTest
 //-----------------------------------------------------------------------------
 template <class T> 
 bool CVoxelHash::EnumerateElementsInSingleVoxel( Voxel_t voxel, const T &intersectTest, 
-	SpatialPartitionListMask_t listMask, IPartitionEnumerator* pIterator )
+	SpatialPartitionListMask_t listMask, PartitionEnumFn pIterator )
 {
 	// NOTE: We don't have to do the enum id checking, nor do we have to up the
 	// nesting level, since this only visits 1 voxel.
@@ -1060,7 +822,7 @@ bool CVoxelHash::EnumerateElementsInSingleVoxel( Voxel_t voxel, const T &interse
 				continue;
 
 			// Okay, this one is good...
-			if ( pIterator->EnumElement( hInfo.m_pHandleEntity ) == ITERATION_STOP )
+			if ( pIterator( hInfo.m_pHandleEntity ) == ITERATION_STOP )
 				return false;
 		}
 	}
@@ -1072,7 +834,7 @@ bool CVoxelHash::EnumerateElementsInSingleVoxel( Voxel_t voxel, const T &interse
 // Purpose:
 //-----------------------------------------------------------------------------
 bool CVoxelHash::EnumerateElementsInBox( SpatialPartitionListMask_t listMask, 
-	Voxel_t vmin, Voxel_t vmax, const Vector& mins, const Vector& maxs, IPartitionEnumerator* pIterator )
+	Voxel_t vmin, Voxel_t vmax, const Vector& mins, const Vector& maxs, PartitionEnumFn pIterator )
 {
 	CVProfScope _( "BoxTest/SphereTest", 1, VPROF_BUDGETGROUP_OTHER_UNACCOUNTED, false, 0 );
 
@@ -1120,7 +882,7 @@ bool CVoxelHash::EnumerateElementsInBox( SpatialPartitionListMask_t listMask,
 // Purpose:
 //-----------------------------------------------------------------------------
 bool CVoxelHash::EnumerateElementsAlongRay( SpatialPartitionListMask_t listMask, 
-	const Ray_t &ray, const Vector &vecInvDelta, const Vector &vecEnd, IPartitionEnumerator *pIterator )
+	const Ray_t &ray, const Vector &vecInvDelta, const Vector &vecEnd, PartitionEnumFn pIterator )
 {
 	contract_assert( ray.m_IsSwept );
 
@@ -1135,7 +897,7 @@ bool CVoxelHash::EnumerateElementsAlongRay( SpatialPartitionListMask_t listMask,
 // Purpose:
 //-----------------------------------------------------------------------------
 bool CVoxelHash::EnumerateElementsAlongRay_Ray( SpatialPartitionListMask_t listMask, 
-	const Ray_t &ray, const Vector &vecInvDelta, const Vector &vecEnd, IPartitionEnumerator *pIterator )
+	const Ray_t &ray, const Vector &vecInvDelta, const Vector &vecEnd, PartitionEnumFn pIterator )
 {
 #ifdef _DEBUG
 	// For drawing debug objects.
@@ -1276,7 +1038,7 @@ inline int MinIndex( float v1, float v2, float v3 )
 // Purpose:
 //-----------------------------------------------------------------------------
 bool CVoxelHash::EnumerateElementsAlongRay_ExtrudedRay( SpatialPartitionListMask_t listMask, 
-	const Ray_t &ray, const Vector &vecInvDelta, const Vector &vecEnd, IPartitionEnumerator *pIterator )
+	const Ray_t &ray, const Vector &vecInvDelta, const Vector &vecEnd, PartitionEnumFn pIterator )
 {
 	// Check the starting position, then proceed with the sweep.
 	Vector vecMin, vecMax;
@@ -1435,7 +1197,7 @@ void CVoxelHash::LeafListExtrudedRaySetup( const Ray_t &ray, const Vector &vecIn
 // Purpose:
 //-----------------------------------------------------------------------------
 bool CVoxelHash::EnumerateElementsAlongRay_ExtrudedRaySlice( SpatialPartitionListMask_t listMask,
-	IPartitionEnumerator *pIterator, const CIntersectSweptBox &intersectSweptBox,
+	PartitionEnumFn pIterator, const CIntersectSweptBox &intersectSweptBox,
 	int voxelMin[3], int voxelMax[3], int iAxis, int *pStep )
 {
 	int mins[3] = { voxelMin[0], voxelMin[1], voxelMin[2] };
@@ -1474,7 +1236,7 @@ bool CVoxelHash::EnumerateElementsAlongRay_ExtrudedRaySlice( SpatialPartitionLis
 // Purpose:
 //-----------------------------------------------------------------------------
 bool CVoxelHash::EnumerateElementsAtPoint( SpatialPartitionListMask_t listMask,
-	Voxel_t v, const Vector& pt, IPartitionEnumerator* pIterator )
+	Voxel_t v, const Vector& pt, PartitionEnumFn pIterator )
 {
 	// NOTE: We don't have to do the enum id checking, nor do we have to up the
 	// nesting level, since this only visits 1 voxel.
@@ -1503,7 +1265,7 @@ bool CVoxelHash::EnumerateElementsAtPoint( SpatialPartitionListMask_t listMask,
 				continue;
 
 			// Okay, this one is good...
-			if ( pIterator->EnumElement( hInfo.m_pHandleEntity ) == ITERATION_STOP )
+			if ( pIterator( hInfo.m_pHandleEntity ) == ITERATION_STOP )
 				return false;
 		}
 	}
@@ -1754,7 +1516,7 @@ void CVoxelHash::RenderObjectsInPlayerLeafs( const Vector &vecPlayerMin, const V
 // Purpose: Constructor
 //-----------------------------------------------------------------------------
 
-CVoxelTree::CVoxelTree() : m_pVoxelHash( nullptr ), m_pOwner( nullptr ), m_nNextVisitBit( 0 )
+ISpatialPartition::CVoxelTree::CVoxelTree() : m_pVoxelHash( nullptr ), m_pOwner( nullptr ), m_nNextVisitBit( 0 )
 {
 	// Compute max number of levels
 	m_nLevelCount = 0;
@@ -1775,7 +1537,7 @@ CVoxelTree::CVoxelTree() : m_pVoxelHash( nullptr ), m_pOwner( nullptr ), m_nNext
 //-----------------------------------------------------------------------------
 // 
 //-----------------------------------------------------------------------------
-CVoxelTree::~CVoxelTree()
+ISpatialPartition::CVoxelTree::~CVoxelTree()
 {
 	delete[] m_pVoxelHash;
 }
@@ -1794,7 +1556,7 @@ void ClampVector( Vector &out, const Vector &mins, const Vector &maxs )
 //   Input: worldmin - 
 //          worldmax - 
 //-----------------------------------------------------------------------------
-void CVoxelTree::Init( CSpatialPartition *pOwner, int iTree, const Vector &worldmin, const Vector &worldmax )
+void ISpatialPartition::CVoxelTree::Init( ISpatialPartition *pOwner, int iTree, const Vector &worldmin, const Vector &worldmax )
 {
 	m_pOwner = pOwner;
 	m_TreeId = iTree;
@@ -1815,7 +1577,7 @@ void CVoxelTree::Init( CSpatialPartition *pOwner, int iTree, const Vector &world
 //-----------------------------------------------------------------------------
 // Purpose:
 //-----------------------------------------------------------------------------
-void CVoxelTree::Shutdown( void )
+void ISpatialPartition::CVoxelTree::Shutdown( void )
 {
 	m_aLeafList.clear();
 	for ( int i = 0; i < m_nLevelCount; ++i )
@@ -1827,7 +1589,7 @@ void CVoxelTree::Shutdown( void )
 //-----------------------------------------------------------------------------
 // Insert into the appropriate tree
 //-----------------------------------------------------------------------------
-void CVoxelTree::InsertIntoTree( SpatialPartitionHandle_t hPartition, const Vector& mins, const Vector& maxs, bool bReinsert )
+void ISpatialPartition::CVoxelTree::InsertIntoTree( SpatialPartitionHandle_t hPartition, const Vector& mins, const Vector& maxs, bool bReinsert )
 {
 	contract_assert( hPartition != PARTITION_INVALID_HANDLE );
 
@@ -1909,7 +1671,7 @@ void CVoxelTree::InsertIntoTree( SpatialPartitionHandle_t hPartition, const Vect
 //-----------------------------------------------------------------------------
 // Remove from appropriate tree
 //-----------------------------------------------------------------------------
-void CVoxelTree::RemoveFromTree( SpatialPartitionHandle_t hPartition )
+void ISpatialPartition::CVoxelTree::RemoveFromTree( SpatialPartitionHandle_t hPartition )
 {
 	contract_assert( hPartition != PARTITION_INVALID_HANDLE );
 	EntityInfo_t &info = EntityInfo( hPartition );
@@ -1936,7 +1698,7 @@ void CVoxelTree::RemoveFromTree( SpatialPartitionHandle_t hPartition )
 	}
 }
 
-void CVoxelTree::UpdateListMask( SpatialPartitionHandle_t hPartition )
+void ISpatialPartition::CVoxelTree::UpdateListMask( SpatialPartitionHandle_t hPartition )
 {
 	EntityInfo_t &info = EntityInfo( hPartition );
 	int nLevel = info.m_nLevel[GetTreeId()];
@@ -1952,7 +1714,7 @@ void CVoxelTree::UpdateListMask( SpatialPartitionHandle_t hPartition )
 //-----------------------------------------------------------------------------
 // Called when an element moves
 //-----------------------------------------------------------------------------
-void CVoxelTree::ElementMoved( SpatialPartitionHandle_t hPartition, const Vector& mins, const Vector& maxs )
+void ISpatialPartition::CVoxelTree::ElementMoved( SpatialPartitionHandle_t hPartition, const Vector& mins, const Vector& maxs )
 {
 	if ( hPartition != PARTITION_INVALID_HANDLE )
 	{
@@ -1973,9 +1735,9 @@ void CVoxelTree::ElementMoved( SpatialPartitionHandle_t hPartition, const Vector
 //-----------------------------------------------------------------------------
 // Purpose:
 //-----------------------------------------------------------------------------
-void CVoxelTree::EnumerateElementsInBox( SpatialPartitionListMask_t listMask, 
+void ISpatialPartition::CVoxelTree::EnumerateElementsInBox( SpatialPartitionListMask_t listMask, 
 										const Vector& vecMins, const Vector& vecMaxs, 
-										bool coarseTest, IPartitionEnumerator* pIterator )
+										bool coarseTest, PartitionEnumFn pIterator )
 {
 	CVProfScope _( "BoxTest/SphereTest", 1, VPROF_BUDGETGROUP_OTHER_UNACCOUNTED, false, 0 );
 
@@ -2037,8 +1799,8 @@ void CVoxelTree::EnumerateElementsInBox( SpatialPartitionListMask_t listMask,
 //-----------------------------------------------------------------------------
 // Purpose:
 //-----------------------------------------------------------------------------
-void CVoxelTree::EnumerateElementsInSphere( SpatialPartitionListMask_t listMask, 
-										   const Vector& origin, float radius, bool coarseTest, IPartitionEnumerator* pIterator )
+void ISpatialPartition::CVoxelTree::EnumerateElementsInSphere( SpatialPartitionListMask_t listMask, 
+										   const Vector& origin, float radius, bool coarseTest, PartitionEnumFn pIterator )
 {
 	// Otherwise they might as well just walk the entire ent list!!!
 	contract_assert( radius <= MAX_COORD_FLOAT );
@@ -2053,8 +1815,8 @@ void CVoxelTree::EnumerateElementsInSphere( SpatialPartitionListMask_t listMask,
 //-----------------------------------------------------------------------------
 // Purpose:
 //-----------------------------------------------------------------------------
-bool CVoxelTree::EnumerateElementsAlongRay_Ray( SpatialPartitionListMask_t listMask, 
-											   const Ray_t &ray, const Vector &vecInvDelta, const Vector &vecEnd, IPartitionEnumerator *pIterator )
+bool ISpatialPartition::CVoxelTree::EnumerateElementsAlongRay_Ray( SpatialPartitionListMask_t listMask, 
+											   const Ray_t &ray, const Vector &vecInvDelta, const Vector &vecEnd, PartitionEnumFn pIterator )
 {
 	// Find the voxel start + end
 	Voxel_t voxelStart = m_pVoxelHash[0].VoxelIndexFromPoint( ray.m_Start );
@@ -2161,7 +1923,7 @@ bool CVoxelTree::EnumerateElementsAlongRay_Ray( SpatialPartitionListMask_t listM
 //-----------------------------------------------------------------------------
 // Purpose:
 //-----------------------------------------------------------------------------
-void CVoxelTree::ComputeSweptRayBounds( const Ray_t &ray, const Vector &vecStartMin, const Vector &vecStartMax, Vector *pVecMin, Vector *pVecMax )
+void ISpatialPartition::CVoxelTree::ComputeSweptRayBounds( const Ray_t &ray, const Vector &vecStartMin, const Vector &vecStartMax, Vector *pVecMin, Vector *pVecMax )
 {
 	if ( ray.m_Delta.x < 0 )
 	{
@@ -2197,7 +1959,7 @@ void CVoxelTree::ComputeSweptRayBounds( const Ray_t &ray, const Vector &vecStart
 	}
 }
 
-bool CVoxelTree::EnumerateRayStartVoxels( SpatialPartitionListMask_t listMask, IPartitionEnumerator *pIterator, CIntersectSweptBox &intersectSweptBox, int voxelBounds[4][2][3] )
+bool ISpatialPartition::CVoxelTree::EnumerateRayStartVoxels( SpatialPartitionListMask_t listMask, PartitionEnumFn pIterator, CIntersectSweptBox &intersectSweptBox, int voxelBounds[4][2][3] )
 {
 	// Iterate over all voxels that intersect the box around the starting ray point
 	int nMinX = voxelBounds[0][0][0];
@@ -2251,8 +2013,8 @@ bool CVoxelTree::EnumerateRayStartVoxels( SpatialPartitionListMask_t listMask, I
 //-----------------------------------------------------------------------------
 // Purpose:
 //-----------------------------------------------------------------------------
-bool CVoxelTree::EnumerateElementsAlongRay_ExtrudedRay( SpatialPartitionListMask_t listMask, 
-													   const Ray_t &ray, const Vector &vecInvDelta, const Vector &vecEnd, IPartitionEnumerator *pIterator )
+bool ISpatialPartition::CVoxelTree::EnumerateElementsAlongRay_ExtrudedRay( SpatialPartitionListMask_t listMask, 
+													   const Ray_t &ray, const Vector &vecInvDelta, const Vector &vecEnd, PartitionEnumFn pIterator )
 {
 	// Check the starting position, then proceed with the sweep.
 	Vector vecMin, vecMax;
@@ -2363,8 +2125,8 @@ thread_local int g_DebugTracesRemainingBeforeTrap(0);
 //-----------------------------------------------------------------------------
 // Purpose:
 //-----------------------------------------------------------------------------
-void CVoxelTree::EnumerateElementsAlongRay( SpatialPartitionListMask_t listMask, 
-										   const Ray_t &ray, bool coarseTest, IPartitionEnumerator *pIterator )
+void ISpatialPartition::CVoxelTree::EnumerateElementsAlongRay( SpatialPartitionListMask_t listMask, 
+										   const Ray_t &ray, bool coarseTest, PartitionEnumFn pIterator )
 {
 	CVProfScope _( "EnumerateElementsAlongRay", 1, VPROF_BUDGETGROUP_OTHER_UNACCOUNTED, false, 0 );
 	if ( DEBUG_THINK_TRACE_COUNTER_ALLOWED() && think_trace_limit.GetInt() != 0 && g_DebugTracesRemainingBeforeTrap > 0 )
@@ -2448,8 +2210,8 @@ void CVoxelTree::EnumerateElementsAlongRay( SpatialPartitionListMask_t listMask,
 //-----------------------------------------------------------------------------
 // Purpose:
 //-----------------------------------------------------------------------------
-void CVoxelTree::EnumerateElementsAtPoint( SpatialPartitionListMask_t listMask, 
-										  const Vector& pt, bool coarseTest, IPartitionEnumerator* pIterator )
+void ISpatialPartition::CVoxelTree::EnumerateElementsAtPoint( SpatialPartitionListMask_t listMask, 
+										  const Vector& pt, bool coarseTest, PartitionEnumFn pIterator )
 {
 	// If this assertion fails, you're using a list at a point where the spatial partition elements aren't set up!
 	//	Assert( ( listMask & m_nSuppressedListMask ) == 0 );
@@ -2490,7 +2252,7 @@ void CVoxelTree::EnumerateElementsAtPoint( SpatialPartitionListMask_t listMask,
 //-----------------------------------------------------------------------------
 // Purpose: Debug! Render boxes around objects in tree.
 //-----------------------------------------------------------------------------
-void CVoxelTree::RenderAllObjectsInTree( float flTime )
+void ISpatialPartition::CVoxelTree::RenderAllObjectsInTree( float flTime )
 {
 	MDLCACHE_CRITICAL_SECTION_(g_pMDLCache);
 	m_lock.LockForRead();
@@ -2506,7 +2268,7 @@ void CVoxelTree::RenderAllObjectsInTree( float flTime )
 //-----------------------------------------------------------------------------
 // Purpose:
 //-----------------------------------------------------------------------------
-void CVoxelTree::RenderObjectsInPlayerLeafs( const Vector &vecPlayerMin, const Vector &vecPlayerMax, float flTime )
+void ISpatialPartition::CVoxelTree::RenderObjectsInPlayerLeafs( const Vector &vecPlayerMin, const Vector &vecPlayerMax, float flTime )
 {
 	MDLCACHE_CRITICAL_SECTION_(g_pMDLCache);
 	m_lock.LockForRead();
@@ -2519,15 +2281,16 @@ void CVoxelTree::RenderObjectsInPlayerLeafs( const Vector &vecPlayerMin, const V
 
 
 //-----------------------------------------------------------------------------
-// Expose CSpatialPartition to the game + client DLL.
+// Expose ISpatialPartition to the game + client DLL.
 //-----------------------------------------------------------------------------
-static CSpatialPartition	g_SpatialPartition;
-static InterfaceReg s_Reg_CSpatialPartition_ISpatialPartition( []() -> void * { return static_cast<ISpatialPartition *>( &g_SpatialPartition ); }, INTERFACEVERSION_SPATIALPARTITION );;
+static ISpatialPartition	g_SpatialPartition;
+#include "engine_entry.h"
+ISpatialPartition &ks::eng::spatial_partition() { return g_SpatialPartition; }
 
 //-----------------------------------------------------------------------------
-// Expose ISpatialPartitionInternal to the engine.
+// Expose the spatial partition to the engine.
 //-----------------------------------------------------------------------------
-ISpatialPartitionInternal *SpatialPartition()
+ISpatialPartition *SpatialPartition()
 {
 	return &g_SpatialPartition;
 }
@@ -2536,13 +2299,13 @@ ISpatialPartitionInternal *SpatialPartition()
 //-----------------------------------------------------------------------------
 // Purpose: Constructor
 //-----------------------------------------------------------------------------
-CSpatialPartition::CSpatialPartition()
+ISpatialPartition::ISpatialPartition()
 {
 	m_nQueryCallbackCount = 0;
 }
 
 
-CSpatialPartition::~CSpatialPartition()
+ISpatialPartition::~ISpatialPartition()
 {
 	Shutdown();
 }
@@ -2552,7 +2315,7 @@ CSpatialPartition::~CSpatialPartition()
 //   Input: worldmin - 
 //          worldmax - 
 //-----------------------------------------------------------------------------
-void CSpatialPartition::Init( const Vector &worldmin, const Vector &worldmax )
+void ISpatialPartition::Init( const Vector &worldmin, const Vector &worldmax )
 {
 	// Clear the handle list and ensure some new memory.
 	m_aHandles.Purge();
@@ -2566,7 +2329,7 @@ void CSpatialPartition::Init( const Vector &worldmin, const Vector &worldmax )
 //-----------------------------------------------------------------------------
 // Purpose:
 //-----------------------------------------------------------------------------
-void CSpatialPartition::Shutdown( void )
+void ISpatialPartition::Shutdown( void )
 {
 	for ( int i = 0; i < NUM_TREES; i++ )
 	{
@@ -2581,7 +2344,7 @@ void CSpatialPartition::Shutdown( void )
 //          right before a query occurs.
 //   Input: pCallback - pointer to the callback function to add
 //-----------------------------------------------------------------------------
-void CSpatialPartition::InstallQueryCallback( IPartitionQueryCallback *pCallback )
+void ISpatialPartition::InstallQueryCallback( IPartitionQueryCallback pCallback )
 {
 	// Verify data.
 	contract_assert( pCallback && m_nQueryCallbackCount < MAX_QUERY_CALLBACK );
@@ -2597,7 +2360,7 @@ void CSpatialPartition::InstallQueryCallback( IPartitionQueryCallback *pCallback
 // Purpose: Remove a callback from the query callback list.
 //   Input: pCallback - pointer to the callback function to remove
 //-----------------------------------------------------------------------------
-void CSpatialPartition::RemoveQueryCallback( IPartitionQueryCallback *pCallback )
+void ISpatialPartition::RemoveQueryCallback( IPartitionQueryCallback pCallback )
 {
 	// Verify data.
 	if ( !pCallback )
@@ -2618,17 +2381,17 @@ void CSpatialPartition::RemoveQueryCallback( IPartitionQueryCallback *pCallback 
 //-----------------------------------------------------------------------------
 // Purpose: Invokes the pre-query callbacks.
 //-----------------------------------------------------------------------------
-void CSpatialPartition::InvokeQueryCallbacks( SpatialPartitionListMask_t listMask, bool bDone )
+void ISpatialPartition::InvokeQueryCallbacks( SpatialPartitionListMask_t listMask, bool bDone )
 {
 	for ( int iQuery = 0; iQuery < m_nQueryCallbackCount; ++iQuery )
 	{
 		if ( !bDone )
 		{
-			m_pQueryCallback[iQuery]->OnPreQuery( listMask );
+			m_pQueryCallback[iQuery].OnPreQuery( listMask );
 		}
 		else
 		{
-			m_pQueryCallback[iQuery]->OnPostQuery( listMask );
+			m_pQueryCallback[iQuery].OnPostQuery( listMask );
 		}
 	}
 }
@@ -2637,7 +2400,7 @@ void CSpatialPartition::InvokeQueryCallbacks( SpatialPartitionListMask_t listMas
 // Purpose: Create spatial partition object handle.
 //   Input: pHandleEntity - entity handle of the object to create a spatial partition handle for
 //-----------------------------------------------------------------------------
-SpatialPartitionHandle_t CSpatialPartition::CreateHandle( IHandleEntity *pHandleEntity )
+SpatialPartitionHandle_t ISpatialPartition::CreateHandle( IHandleEntity *pHandleEntity )
 {
 	m_HandlesMutex.lock();
 	SpatialPartitionHandle_t hPartition = m_aHandles.Alloc();
@@ -2663,7 +2426,7 @@ SpatialPartitionHandle_t CSpatialPartition::CreateHandle( IHandleEntity *pHandle
 // Purpose: Destroy spatial partition object handle.
 //   Input: handle - handle of the spatial partition object handle to destroy
 //-----------------------------------------------------------------------------
-void CSpatialPartition::DestroyHandle( SpatialPartitionHandle_t hPartition )
+void ISpatialPartition::DestroyHandle( SpatialPartitionHandle_t hPartition )
 {
 	if ( hPartition != PARTITION_INVALID_HANDLE )
 	{
@@ -2682,7 +2445,7 @@ void CSpatialPartition::DestroyHandle( SpatialPartitionHandle_t hPartition )
 //          mins - 
 //          maxs -
 //-----------------------------------------------------------------------------
-SpatialPartitionHandle_t CSpatialPartition::CreateHandle( IHandleEntity *pHandleEntity, 
+SpatialPartitionHandle_t ISpatialPartition::CreateHandle( IHandleEntity *pHandleEntity, 
 															  SpatialPartitionListMask_t listMask, 
 														      const Vector &mins, const Vector &maxs )
 {
@@ -2696,7 +2459,7 @@ SpatialPartitionHandle_t CSpatialPartition::CreateHandle( IHandleEntity *pHandle
 }
 
 
-void CSpatialPartition::UpdateListMask( SpatialPartitionHandle_t hPartition, uint16 nListMask )
+void ISpatialPartition::UpdateListMask( SpatialPartitionHandle_t hPartition, uint16 nListMask )
 {
 	EntityInfo_t &entityInfo = EntityInfo( hPartition );
 	if ( entityInfo.m_fList != nListMask )
@@ -2719,7 +2482,7 @@ void CSpatialPartition::UpdateListMask( SpatialPartitionHandle_t hPartition, uin
 //   Input: listId - list(s) to insert the object handle into
 //          handle - object handle to be inserted into list
 //-----------------------------------------------------------------------------
-void CSpatialPartition::Insert( SpatialPartitionListMask_t listId, SpatialPartitionHandle_t handle )
+void ISpatialPartition::Insert( SpatialPartitionListMask_t listId, SpatialPartitionHandle_t handle )
 {
 	contract_assert( m_aHandles.IsValidIndex( handle ) );
 	contract_assert( listId <= std::numeric_limits<unsigned short>::max() );
@@ -2731,7 +2494,7 @@ void CSpatialPartition::Insert( SpatialPartitionListMask_t listId, SpatialPartit
 //   Input: listId - list(s) to remove the object handle from
 //          handle - object handle to be removed from list
 //-----------------------------------------------------------------------------
-void CSpatialPartition::Remove( SpatialPartitionListMask_t listId, SpatialPartitionHandle_t handle )
+void ISpatialPartition::Remove( SpatialPartitionListMask_t listId, SpatialPartitionHandle_t handle )
 {
 	contract_assert( m_aHandles.IsValidIndex( handle ) );
 	contract_assert( listId <= std::numeric_limits<unsigned short>::max() );
@@ -2741,7 +2504,7 @@ void CSpatialPartition::Remove( SpatialPartitionListMask_t listId, SpatialPartit
 //-----------------------------------------------------------------------------
 // Purpose:
 //-----------------------------------------------------------------------------
-void CSpatialPartition::RemoveAndInsert( SpatialPartitionListMask_t removeMask, SpatialPartitionListMask_t insertMask, 
+void ISpatialPartition::RemoveAndInsert( SpatialPartitionListMask_t removeMask, SpatialPartitionListMask_t insertMask, 
 											 SpatialPartitionHandle_t handle )
 {
 	contract_assert( m_aHandles.IsValidIndex( handle ) );
@@ -2756,7 +2519,7 @@ void CSpatialPartition::RemoveAndInsert( SpatialPartitionListMask_t removeMask, 
 // Purpose: Remove object handle from all groups.
 //   Input: handle - object handle to be removed from all lists
 //-----------------------------------------------------------------------------
-void CSpatialPartition::Remove( SpatialPartitionHandle_t handle )
+void ISpatialPartition::Remove( SpatialPartitionHandle_t handle )
 {
 	contract_assert( m_aHandles.IsValidIndex( handle ) );
 	UpdateListMask( handle, 0 );
@@ -2766,7 +2529,7 @@ void CSpatialPartition::Remove( SpatialPartitionHandle_t handle )
 // Purpose: Fast way to re-add (set) a group that was removed (and saved) via the
 //          HideElement call.
 //-----------------------------------------------------------------------------
-void CSpatialPartition::UnhideElement( SpatialPartitionHandle_t handle, SpatialTempHandle_t tempHandle )
+void ISpatialPartition::UnhideElement( SpatialPartitionHandle_t handle, SpatialTempHandle_t tempHandle )
 {
 	contract_assert( m_aHandles.IsValidIndex( handle ) );
 
@@ -2781,7 +2544,7 @@ void CSpatialPartition::UnhideElement( SpatialPartitionHandle_t handle, SpatialT
 // Purpose: Remove handle quickly saving the old list data, to be restored later
 //          via the UnhideElement call.
 //-----------------------------------------------------------------------------
-SpatialTempHandle_t CSpatialPartition::HideElement( SpatialPartitionHandle_t handle )
+SpatialTempHandle_t ISpatialPartition::HideElement( SpatialPartitionHandle_t handle )
 {
 	contract_assert( m_aHandles.IsValidIndex( handle ) );
 	m_HandlesMutex.lock();
@@ -2796,7 +2559,7 @@ SpatialTempHandle_t CSpatialPartition::HideElement( SpatialPartitionHandle_t han
 //   Input: nListMask - lists to suppress/unsuppress
 //          bSuppress - (true/false) suppress/unsuppress
 //-----------------------------------------------------------------------------
-void CSpatialPartition::SuppressLists( SpatialPartitionListMask_t nListMask, bool bSuppress )
+void ISpatialPartition::SuppressLists( SpatialPartitionListMask_t nListMask, bool bSuppress )
 {
 	if ( bSuppress )
 	{
@@ -2812,7 +2575,7 @@ void CSpatialPartition::SuppressLists( SpatialPartitionListMask_t nListMask, boo
 // Purpose: (Debugging) Get the suppression list.
 //  Output: spatial partition suppression list
 //-----------------------------------------------------------------------------
-SpatialPartitionListMask_t CSpatialPartition::GetSuppressedLists( void )
+SpatialPartitionListMask_t ISpatialPartition::GetSuppressedLists( void )
 {
 	return m_nSuppressedListMask;
 }
@@ -2820,7 +2583,7 @@ SpatialPartitionListMask_t CSpatialPartition::GetSuppressedLists( void )
 //-----------------------------------------------------------------------------
 // Purpose:
 //-----------------------------------------------------------------------------
-void CSpatialPartition::ElementMoved( SpatialPartitionHandle_t handle, const Vector& mins, const Vector& maxs )
+void ISpatialPartition::ElementMoved( SpatialPartitionHandle_t handle, const Vector& mins, const Vector& maxs )
 {
 	EntityInfo_t &entityInfo = EntityInfo( handle );
 	SpatialPartitionListMask_t listMask = entityInfo.m_fList;
@@ -2850,7 +2613,7 @@ void CSpatialPartition::ElementMoved( SpatialPartitionHandle_t handle, const Vec
 //-----------------------------------------------------------------------------
 // Purpose:
 //-----------------------------------------------------------------------------
-void CSpatialPartition::EnumerateElementsInBox( SpatialPartitionListMask_t listMask, const Vector& mins, const Vector& maxs, bool coarseTest, IPartitionEnumerator* pIterator )
+void ISpatialPartition::EnumerateElementsInBox( SpatialPartitionListMask_t listMask, const Vector& mins, const Vector& maxs, bool coarseTest, PartitionEnumFn pIterator )
 {
 	MDLCACHE_CRITICAL_SECTION_(g_pMDLCache);
 	CVoxelTree *pTree = VoxelTree( listMask );
@@ -2862,7 +2625,7 @@ void CSpatialPartition::EnumerateElementsInBox( SpatialPartitionListMask_t listM
 //-----------------------------------------------------------------------------
 // Purpose:
 //-----------------------------------------------------------------------------
-void CSpatialPartition::EnumerateElementsInSphere( SpatialPartitionListMask_t listMask, const Vector& origin, float radius, bool coarseTest, IPartitionEnumerator* pIterator )
+void ISpatialPartition::EnumerateElementsInSphere( SpatialPartitionListMask_t listMask, const Vector& origin, float radius, bool coarseTest, PartitionEnumFn pIterator )
 {
 	MDLCACHE_CRITICAL_SECTION_(g_pMDLCache);
 	CVoxelTree *pTree = VoxelTree( listMask );
@@ -2874,7 +2637,7 @@ void CSpatialPartition::EnumerateElementsInSphere( SpatialPartitionListMask_t li
 //-----------------------------------------------------------------------------
 // Purpose:
 //-----------------------------------------------------------------------------
-void CSpatialPartition::EnumerateElementsAlongRay( SpatialPartitionListMask_t listMask, const Ray_t& ray, bool coarseTest, IPartitionEnumerator* pIterator )
+void ISpatialPartition::EnumerateElementsAlongRay( SpatialPartitionListMask_t listMask, const Ray_t& ray, bool coarseTest, PartitionEnumFn pIterator )
 {
 	MDLCACHE_CRITICAL_SECTION_(g_pMDLCache);
 	CVoxelTree *pTree = VoxelTree( listMask );
@@ -2886,7 +2649,7 @@ void CSpatialPartition::EnumerateElementsAlongRay( SpatialPartitionListMask_t li
 //-----------------------------------------------------------------------------
 // Purpose:
 //-----------------------------------------------------------------------------
-void CSpatialPartition::EnumerateElementsAtPoint( SpatialPartitionListMask_t listMask, const Vector& pt, bool coarseTest, IPartitionEnumerator* pIterator )
+void ISpatialPartition::EnumerateElementsAtPoint( SpatialPartitionListMask_t listMask, const Vector& pt, bool coarseTest, PartitionEnumFn pIterator )
 {
 	MDLCACHE_CRITICAL_SECTION_(g_pMDLCache);
 	CVoxelTree *pTree = VoxelTree( listMask );
@@ -2899,7 +2662,7 @@ void CSpatialPartition::EnumerateElementsAtPoint( SpatialPartitionListMask_t lis
 //-----------------------------------------------------------------------------
 // Purpose:
 //-----------------------------------------------------------------------------
-void CSpatialPartition::InsertIntoTree( SpatialPartitionHandle_t hPartition, const Vector& mins, const Vector& maxs ) 
+void ISpatialPartition::InsertIntoTree( SpatialPartitionHandle_t hPartition, const Vector& mins, const Vector& maxs ) 
 {
 	EntityInfo_t &entityInfo = EntityInfo( hPartition );
 	SpatialPartitionListMask_t listMask = entityInfo.m_fList;
@@ -2928,7 +2691,7 @@ void CSpatialPartition::InsertIntoTree( SpatialPartitionHandle_t hPartition, con
 //-----------------------------------------------------------------------------
 // Purpose:
 //-----------------------------------------------------------------------------
-void CSpatialPartition::RemoveFromTree( SpatialPartitionHandle_t hPartition ) 
+void ISpatialPartition::RemoveFromTree( SpatialPartitionHandle_t hPartition ) 
 { 
 	EntityInfo_t &entityInfo = EntityInfo( hPartition );
 
@@ -2948,7 +2711,7 @@ void CSpatialPartition::RemoveFromTree( SpatialPartitionHandle_t hPartition )
 //-----------------------------------------------------------------------------
 // Purpose:
 //-----------------------------------------------------------------------------
-void CSpatialPartition::RenderObjectsInBox( const Vector &vecMin, const Vector &vecMax, float flTime )
+void ISpatialPartition::RenderObjectsInBox( const Vector &vecMin, const Vector &vecMax, float flTime )
 {
 }
 
@@ -2956,12 +2719,12 @@ void CSpatialPartition::RenderObjectsInBox( const Vector &vecMin, const Vector &
 //-----------------------------------------------------------------------------
 // Purpose:
 //-----------------------------------------------------------------------------
-void CSpatialPartition::RenderObjectsInSphere( const Vector &vecCenter, float flRadius, float flTime )
+void ISpatialPartition::RenderObjectsInSphere( const Vector &vecCenter, float flRadius, float flTime )
 {
 }
 
 
-void CSpatialPartition::RenderObjectsAlongRay( const Ray_t& ray, float flTime )
+void ISpatialPartition::RenderObjectsAlongRay( const Ray_t& ray, float flTime )
 {
 }
 
@@ -2969,7 +2732,7 @@ void CSpatialPartition::RenderObjectsAlongRay( const Ray_t& ray, float flTime )
 //-----------------------------------------------------------------------------
 // Report stats
 //-----------------------------------------------------------------------------
-void CSpatialPartition::RenderAllObjectsInTree( float flTime )
+void ISpatialPartition::RenderAllObjectsInTree( float flTime )
 {
 	for ( int i = 0; i < NUM_TREES; i++ )
 	{
@@ -2977,7 +2740,7 @@ void CSpatialPartition::RenderAllObjectsInTree( float flTime )
 	}
 }
 
-void CSpatialPartition::RenderObjectsInPlayerLeafs( const Vector &vecPlayerMin, const Vector &vecPlayerMax, float flTime )
+void ISpatialPartition::RenderObjectsInPlayerLeafs( const Vector &vecPlayerMin, const Vector &vecPlayerMax, float flTime )
 {
 	for ( int i = 0; i < NUM_TREES; i++ )
 	{
@@ -2988,7 +2751,7 @@ void CSpatialPartition::RenderObjectsInPlayerLeafs( const Vector &vecPlayerMin, 
 //-----------------------------------------------------------------------------
 // Report stats
 //-----------------------------------------------------------------------------
-void CVoxelTree::ReportStats( const char *pFileName )
+void ISpatialPartition::CVoxelTree::ReportStats( const char *pFileName )
 {
 	Msg( "Histogram : Entities per level\n" );
 	for ( int i = 0; i < m_nLevelCount; ++i )
@@ -2997,7 +2760,7 @@ void CVoxelTree::ReportStats( const char *pFileName )
 	}
 }
 
-void CSpatialPartition::ReportStats( const char *pFileName )
+void ISpatialPartition::ReportStats( const char *pFileName )
 {
 	Msg( "Handle Count %d (%d bytes)\n", m_aHandles.Count(), (int)( m_aHandles.Count() * ( sizeof(EntityInfo_t) + 2 * sizeof(SpatialPartitionHandle_t) ) ) );
 	for ( int i = 0; i < NUM_TREES; i++ )
@@ -3008,7 +2771,7 @@ void CSpatialPartition::ReportStats( const char *pFileName )
 
 static ConVar r_partition_level( "r_partition_level", "-1", FCVAR_CHEAT, "Displays a particular level of the spatial partition system. Use -1 to disable it." );
 
-void CVoxelTree::DrawDebugOverlays()
+void ISpatialPartition::CVoxelTree::DrawDebugOverlays()
 {
 	int nLevel = r_partition_level.GetInt();
 	if ( nLevel < 0 )
@@ -3026,7 +2789,7 @@ void CVoxelTree::DrawDebugOverlays()
 	m_lock.UnlockRead();
 }
 
-void CSpatialPartition::DrawDebugOverlays()
+void ISpatialPartition::DrawDebugOverlays()
 {
 	for ( int i = 0; i < NUM_TREES; i++ )
 	{
@@ -3037,7 +2800,7 @@ void CSpatialPartition::DrawDebugOverlays()
 //=============================================================================
 ISpatialPartition *CreateSpatialPartition( const Vector& worldmin, const Vector& worldmax )
 {
-	CSpatialPartition *pResult = new CSpatialPartition;
+	ISpatialPartition *pResult = new ISpatialPartition;
 	pResult->Init( worldmin, worldmax );
 	return pResult;
 }

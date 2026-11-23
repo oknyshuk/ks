@@ -7,7 +7,6 @@ import ks.core.threadtools;
 import ks.core.types;
 import ks.core.vprof;
 import ks.platform;
-import ks.simd;
 import ks.tier1.convar;
 import ks.tier1.iconvar;
 import ks.tier1.ns_address;
@@ -20,75 +19,34 @@ import std;
 ConVar net_queued_packet_thread( "net_queued_packet_thread", "1", 0, "Use a high priority thread to send queued packets out instead of sending them each frame." );
 ConVar net_queue_trace( "net_queue_trace", "0", FCVAR_ACCESSIBLE_FROM_THREADS );
 
-class CQueuedPacketSender : public CThread, public IQueuedPacketSender
-{
-public:
-	CQueuedPacketSender();
-	~CQueuedPacketSender();
-
-	// IQueuedPacketSender
-
-	bool Setup();
-	void Shutdown();
-	bool IsRunning() { return CThread::IsAlive(); }
-
-	void ClearQueuedPacketsForChannel( INetChannel *pChan );
-	void QueuePacket( INetChannel *pChan, SOCKET s, const char  *buf, int len, const ns_address &to, uint32 msecDelay );
-	bool HasQueuedPackets( const INetChannel *pChan ) const;
-public:
-
-	bool Start( unsigned int nBytesStack = 0 );
-	int Run();
-
-public:
-
-	class CQueuedPacket
-	{
-	public:
-		uint32				m_unSendTime;
-		const void 			*m_pChannel;  // We don't actually use the channel
-		SOCKET				m_Socket;
-		ns_address			to;
-		std::vector< char >	buf;
-
-		// We want the list sorted in ascending order, so note that we return > rather than <
-		static bool LessFunc( const std::unique_ptr< CQueuedPacket > &lhs, const std::unique_ptr< CQueuedPacket > &rhs )
-		{
-			return lhs->m_unSendTime > rhs->m_unSendTime;
-		}
-	};
-
-	std::vector< std::unique_ptr< CQueuedPacket > > m_QueuedPackets;	// heap by LessFunc (ks::heap_*)
-	mutable std::recursive_mutex m_QueuedPacketsCS;
-	CThreadEvent m_hThreadEvent;
-	std::atomic<bool> m_bThreadShouldExit;
-};
-
-#include "facade/iqueuedpacketsender.inl"
+bool IQueuedPacketSender::IsRunning()
+{ return CThread::IsAlive(); }
 
 
-static CQueuedPacketSender g_QueuedPacketSender;
+
+
+static IQueuedPacketSender g_QueuedPacketSender;
 IQueuedPacketSender *g_pQueuedPackedSender = &g_QueuedPacketSender;
 
 
-CQueuedPacketSender::CQueuedPacketSender() :
+IQueuedPacketSender::IQueuedPacketSender() :
 	CThread( [this] { return Run(); } )
 {
 	SetName( "QueuedPacketSender" );
 	m_bThreadShouldExit = false;
 }
 
-CQueuedPacketSender::~CQueuedPacketSender()
+IQueuedPacketSender::~IQueuedPacketSender()
 {
 	Shutdown();
 }
 
-bool CQueuedPacketSender::Setup()
+bool IQueuedPacketSender::Setup()
 {
 	return Start();
 }
 
-bool CQueuedPacketSender::Start( unsigned nBytesStack )
+bool IQueuedPacketSender::Start( unsigned nBytesStack )
 {
 	Shutdown();
 
@@ -107,7 +65,7 @@ bool CQueuedPacketSender::Start( unsigned nBytesStack )
 	}
 }
 
-void CQueuedPacketSender::Shutdown()
+void IQueuedPacketSender::Shutdown()
 {
 	if ( !IsAlive() )
 		return;
@@ -122,7 +80,7 @@ void CQueuedPacketSender::Shutdown()
 	m_QueuedPackets.shrink_to_fit();
 }
 
-void CQueuedPacketSender::ClearQueuedPacketsForChannel( INetChannel *pChan )
+void IQueuedPacketSender::ClearQueuedPacketsForChannel( INetChannel *pChan )
 {
 	std::scoped_lock lock( m_QueuedPacketsCS );
 
@@ -135,7 +93,7 @@ void CQueuedPacketSender::ClearQueuedPacketsForChannel( INetChannel *pChan )
 	}
 }
 
-bool CQueuedPacketSender::HasQueuedPackets( const INetChannel *pChan ) const
+bool IQueuedPacketSender::HasQueuedPackets( const INetChannel *pChan ) const
 {
 	std::scoped_lock lock( m_QueuedPacketsCS );
 
@@ -150,7 +108,7 @@ bool CQueuedPacketSender::HasQueuedPackets( const INetChannel *pChan ) const
 	return false;
 }
 
-void CQueuedPacketSender::QueuePacket( INetChannel *pChan, SOCKET s, const char  *buf, int len, const ns_address &to, uint32 msecDelay )
+void IQueuedPacketSender::QueuePacket( INetChannel *pChan, SOCKET s, const char  *buf, int len, const ns_address &to, uint32 msecDelay )
 {
 	std::scoped_lock lock( m_QueuedPacketsCS );
 
@@ -182,9 +140,9 @@ void CQueuedPacketSender::QueuePacket( INetChannel *pChan, SOCKET s, const char 
 	m_hThreadEvent.Set();
 }
 
-extern int NET_SendToImpl( SOCKET s, const char  * buf, int len, const ns_address &to, int iGameDataLength );
+extern int NET_SendToImpl( SOCKET s, const char  * buf, int len, const ns_address &to );
 
-int CQueuedPacketSender::Run()
+int IQueuedPacketSender::Run()
 {
 	 // Normally TT_INFINITE but we wakeup every 500ms just in case.
 	uint32 waitIntervalNoPackets = 500;
@@ -235,14 +193,7 @@ int CQueuedPacketSender::Run()
 						Warning( "SQ:  sending %d bytes at %f\n", (int)std::ssize( pPacket->buf ), Plat_FloatTime() );
 					}
 
-					NET_SendToImpl
-					( 
-						pPacket->m_Socket, 
-						pPacket->buf.data(), 
-						std::ssize( pPacket->buf ), 
-						pPacket->to,
-						-1 
-					);
+					NET_SendToImpl( pPacket->m_Socket, pPacket->buf.data(), std::ssize( pPacket->buf ), pPacket->to );
 				}	
 				
 				ks::heap_pop( m_QueuedPackets, CQueuedPacket::LessFunc );

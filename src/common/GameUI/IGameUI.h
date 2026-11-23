@@ -4,7 +4,6 @@
 
 import std;
 import ks.platform;
-import ks.simd;
 import ks.tier1.convar;
 import ks.tier1.createinterface;
 import ks.tier1.interfaces;
@@ -36,68 +35,45 @@ enum ECommandMsgBoxSlot
 };
 
 //-----------------------------------------------------------------------------
-// Purpose: contains all the functions that the GameUI dll exports
+// Purpose: the GameUI entry points the engine calls. CGameUI is a concrete class inside the
+// client; the client installs one static GameUIHooks (returned by ks::client::game_ui_hooks(), see
+// game_entry.h) and the engine calls through it.
 //-----------------------------------------------------------------------------
-class IGameUI 
+struct GameUIHooks
 {
-public:
 	// initialization/shutdown
-	virtual void Initialize( CreateInterfaceFn appFactory ) = 0;
-	virtual void PostInit() = 0;
+	void ( *Initialize )( CreateInterfaceFn appFactory );
+	void ( *PostInit )();
 
-	// connect to other interfaces at the same level (gameui.dll/server.dll/client.dll)
-	virtual void Connect( CreateInterfaceFn gameFactory ) = 0;
+	// connect to other interfaces at the same level (client.dll/server.dll)
+	void ( *Connect )( CreateInterfaceFn gameFactory );
 
-	virtual void Start() = 0;
-	virtual void Shutdown() = 0;
-	virtual void RunFrame() = 0;
+	void ( *Start )();
+	void ( *Shutdown )();
+	void ( *RunFrame )();
 
 	// notifications
-	virtual void OnGameUIActivated() = 0;
-	virtual void OnGameUIHidden() = 0;
-	
-	// OLD: Use OnConnectToServer2
-	virtual void OLD_OnConnectToServer(const char *game, int IP, int port) = 0; 
-	
-	virtual void OnLevelLoadingStarted( const char *levelName, bool bShowProgressDialog ) = 0;
-	virtual void OnLevelLoadingFinished(bool bError, const char *failureReason, const char *extendedReason) = 0;
-	virtual void StartLoadingScreenForCommand( const char* command ) = 0;
-	virtual void StartLoadingScreenForKeyValues( KeyValues* keyValues ) = 0;
+	void ( *OnGameUIActivated )();
+	void ( *OnGameUIHidden )();
+
+	void ( *OnLevelLoadingStarted )( const char *levelName, bool bShowProgressDialog );
+	void ( *OnLevelLoadingFinished )( bool bError, const char *failureReason, const char *extendedReason );
+	void ( *StartLoadingScreenForCommand )( const char *command );
+	void ( *StartLoadingScreenForKeyValues )( KeyValues *keyValues );
 
 	// level loading progress, returns true if the screen needs updating
-	virtual bool UpdateProgressBar(float progress, const char *statusText, bool showDialog = true ) = 0;
+	bool ( *UpdateProgressBar )( float progress, const char *statusText, bool showDialog );
 	// Shows progress desc, returns previous setting... (used with custom progress bars )
-	virtual bool SetShowProgressText( bool show ) = 0;
-	virtual bool UpdateSecondaryProgressBar(float progress, const wchar_t *desc ) = 0;
+	bool ( *SetShowProgressText )( bool show );
+	bool ( *UpdateSecondaryProgressBar )( float progress, const wchar_t *desc );
 
-	// !!!!!!!!!members added after "GameUI011" initial release!!!!!!!!!!!!!!!!!!!
-	// Allows the level loading progress to show map-specific info
-	virtual void SetProgressLevelName( const char *levelName ) = 0;
-	
-	// Xbox 360
-	virtual void ShowMessageDialog( const char* messageID, const char* titleID ) = 0;
+	void ( *OnConnectToServer2 )( const char *game, int IP, int connectionPort );
+	void ( *OnDisconnectFromServer )();
 
-	virtual void CreateCommandMsgBox( const char* pszTitle, const char* pszMessage, bool showOk = true, bool showCancel = false, const char* okCommand = nullptr, const char* cancelCommand = nullptr, const char* closedCommand = nullptr, const char* pszLegend = nullptr ) = 0;
-	virtual void CreateCommandMsgBoxInSlot( ECommandMsgBoxSlot slot, const char* pszTitle, const char* pszMessage, bool showOk = true, bool showCancel = false, const char* okCommand = nullptr, const char* cancelCommand = nullptr, const char* closedCommand = nullptr, const char* pszLegend = nullptr ) = 0;
+	void ( *NeedConnectionProblemWaitScreen )();
 
-	virtual void OnConnectToServer2(const char *game, int IP, int connectionPort) = 0;
+	bool ( *LoadingProgressWantsIsolatedRender )( bool bContextValid );
 
-	virtual void SetProgressOnStart() = 0;
-	virtual void OnDisconnectFromServer() = 0;
-
-	virtual void NeedConnectionProblemWaitScreen() = 0;
-	virtual void ShowPasswordUI( char const *pchCurrentPW ) = 0;
-
-
-	virtual bool LoadingProgressWantsIsolatedRender( bool bContextValid ) = 0;
-
-	virtual bool IsPlayingFullScreenVideo() = 0;
-
-	virtual bool IsTransitionEffectEnabled() = 0;
-
-	virtual bool IsInLevel() = 0;
-
-	virtual void RestoreTopLevelMenu() = 0;
+	bool ( *IsPlayingFullScreenVideo )();
 };
 
-inline constexpr const char *GAMEUI_INTERFACE_VERSION = "GameUI011";

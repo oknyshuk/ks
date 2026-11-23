@@ -4,9 +4,8 @@
 
 import std;
 import ks.platform;
-import ks.simd;
 
-class CGameClient;
+class CBaseClient;
 class CPerClientLogoInfo;	// (private to this module)
 class CServerLogoInfo;
 
@@ -15,11 +14,11 @@ class CServerLogoInfo;
 // void SV_LogoFile_DeletePerClientLogoInfo( CPerClientLogoInfo *pInfo );
 
 // Called when a client's netchan is going away.
-// void SV_LogoFile_HandleClientDisconnect( CGameClient *pClient );
+// void SV_LogoFile_HandleClientDisconnect( CBaseClient *pClient );
 
 // Register whatever messages the logo files use.
-// void SV_LogoFile_NewConnection( INetChannel *chan, CGameClient *pGameClient );
+// void SV_LogoFile_NewConnection( INetChannel *chan, CBaseClient *pGameClient );
 
 // Called when the client connects. The client sends its logo file CRC to the server. If the server
 // already has it, then it's fine.
-// void SV_LogoFile_OnConnect( CGameClient *pClient, bool bValid, CRC32_t crcValue );
+// void SV_LogoFile_OnConnect( CBaseClient *pClient, bool bValid, CRC32_t crcValue );

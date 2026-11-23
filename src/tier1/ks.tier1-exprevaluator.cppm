@@ -8,7 +8,6 @@ import std;
 import ks.core.basetypes;
 import ks.core.tslist;
 import ks.platform;
-import ks.simd;
 
 export extern "C++" {
 

@@ -6,7 +6,6 @@ export module ks.tier1.envelope;
 import std;
 import ks.core.basetypes;
 import ks.platform;
-import ks.simd;
 export import ks.tier1.small_vector;
 export import ks.tier1.string_ops;
 

@@ -3,11 +3,14 @@
 
 module ks.server;
 import ks.platform;
-import ks.simd;
 import ks.tier1.convar;
 import ks.tier1.createinterface;
 import ks.tier1.registry;
-import :entity_2;
+import :shared_defs;
+import :reflect_fields;
+import :entity_io;
+import :entity;
+import :gamerules;
 
 namespace
 {
@@ -17,7 +20,3 @@ namespace
 
 ks::registry &side_registry() { return s_registry; }
 
-void *ks::server::create_interface( const char *pName, int *pReturnCode )
-{
-	return s_registry.create_interface( pName, pReturnCode );
-}

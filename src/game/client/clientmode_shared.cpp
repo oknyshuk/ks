@@ -2,9 +2,6 @@
 // Copyright (c) 1996-2005 Valve Corporation
 
 module;
-#include <math.h>
-#include <stdlib.h>
-#include <string.h>
 #include <wchar.h>
 #include "edict.h"
 #include "engine/IEngineSound.h"
@@ -19,6 +16,7 @@ module;
 module ks.client;
 
 import std;
+import std.compat;
 import ks.core.cmdline;
 import ks.core.dbg;
 import ks.core.platform;
@@ -28,7 +26,6 @@ import ks.math.mathlib;
 import ks.math.vector;
 import ks.math.vector2d;
 import ks.platform;
-import ks.simd;
 import ks.tier1.convar;
 import ks.tier1.iconvar;
 import ks.tier1.createinterface;
@@ -38,15 +35,33 @@ import ks.tier1.reflect_wirevar;
 import ks.tier1.registry;
 import ks.tier1.string_ops;
 import ks.tier1.strtools;
-import :particlemgr;
-import :iinput;
-import :props;
-import :baseanimatedtextureproxy;
-import :baseentity;
-import :sharedvar;
-import :util;
-import :cstrike15.cs_player;
-import :cstrike15.cs_shareddefs;
+import :animating;
+import :brush;
+import :clientmode;
+import :combat_character;
+import :core_types;
+import :cstrike15.gamerules;
+import :cstrike15.hud;
+import :cstrike15.player;
+import :cstrike15.stats;
+import :cstrike15.weapons;
+import :effects;
+import :entity;
+import :entity_core;
+import :entity_handle;
+import :entity_list;
+import :env_lighting;
+import :flex;
+import :game_system;
+import :gamerules;
+import :hud_core;
+import :particles;
+import :player;
+import :reflect_fields;
+import :render;
+import :shared_defs;
+import :vscript_glue;
+import :weapon_info;
 import :cstrike15.gameui.bonusmapsdatabase;
 import :game_controls.baseviewport;
 import :precache;
@@ -55,7 +70,6 @@ import :achievements_and_stats_interface;
 import :econ.econ_item_schema_minimal;
 import ks.game.gamemovement;
 import ks.game.mapentities_shared;
-import :noopanimcontroller;
 
 class CBaseHudChat;
 class CBaseHudWeaponSelection;
@@ -152,7 +166,7 @@ ClientModeShared::ClientModeShared()
 //-----------------------------------------------------------------------------
 // Purpose: 
 //-----------------------------------------------------------------------------
-ClientModeShared::~ClientModeShared()
+ClientModeShared::~ClientModeShared() noexcept
 {
 	// UI_Shutdown() should have deleted/NULL'd
 	contract_assert( !m_pViewport );
@@ -161,7 +175,7 @@ ClientModeShared::~ClientModeShared()
 //-----------------------------------------------------------------------------
 // Purpose: 
 //-----------------------------------------------------------------------------
-void ClientModeShared::Init()
+void ClientModeShared::Init_Impl()
 {
 	InitChatHudElement();
 
@@ -200,7 +214,7 @@ void ClientModeShared::InitWeaponSelectionHudElement()
 	contract_assert( m_pWeaponSelection );
 }
 
-void ClientModeShared::InitViewport()
+void ClientModeShared::InitViewport_Impl()
 {
 }
 
@@ -333,7 +347,7 @@ void ClientModeShared::OverrideMouseInput( float *x, float *y )
 //-----------------------------------------------------------------------------
 // Purpose: 
 //-----------------------------------------------------------------------------
-bool ClientModeShared::ShouldDrawViewModel()
+bool ClientModeShared::ShouldDrawViewModel_Impl()
 {
 	return true;
 }
@@ -381,7 +395,7 @@ void ClientModeShared::AdjustEngineViewport( int& x, int& y, int& width, int& he
 //-----------------------------------------------------------------------------
 // Purpose: 
 //-----------------------------------------------------------------------------
-void ClientModeShared::PreRender( CViewSetup *pSetup )
+void ClientModeShared::PreRender_Impl( CViewSetup *pSetup )
 {
 }
 
@@ -394,14 +408,14 @@ void ClientModeShared::PostRender()
 	ParticleMgr()->PostRender();
 }
 
-void ClientModeShared::PostRenderVGui()
+void ClientModeShared::PostRenderVGui_Impl()
 {
 }
 
 //-----------------------------------------------------------------------------
 // Purpose: 
 //-----------------------------------------------------------------------------
-void ClientModeShared::Update()
+void ClientModeShared::Update_Impl()
 {
 	UpdateRumbleEffects( XBX_GetActiveUserId() );
 }
@@ -418,7 +432,7 @@ void ClientModeShared::ProcessInput(bool bActive)
 //-----------------------------------------------------------------------------
 // Purpose: We've received a keypress from the engine. Return 1 if the engine is allowed to handle it.
 //-----------------------------------------------------------------------------
-int	ClientModeShared::KeyInput( int down, ButtonCode_t keynum, const char *pszCurrentBinding )
+int	ClientModeShared::KeyInput_Impl( int down, ButtonCode_t keynum, const char *pszCurrentBinding )
 {
 	if ( engine->Con_IsVisible() )
 		return 1;
@@ -659,7 +673,7 @@ void ClientModeShared::LevelInit( const char *newmap )
 	// Tell the Chat Interface
 	if ( m_pChatElement )
 	{
-		m_pChatElement->LevelInit( newmap );
+		m_pChatElement->LevelInitMap( newmap );
 	}
 
 	// we have to fake this event clientside, because clients connect after that
@@ -678,7 +692,7 @@ void ClientModeShared::LevelInit( const char *newmap )
 //-----------------------------------------------------------------------------
 // Purpose: 
 //-----------------------------------------------------------------------------
-void ClientModeShared::LevelShutdown( void )
+void ClientModeShared::LevelShutdown_Impl( void )
 {
 	if ( m_pChatElement )
 	{
@@ -1043,7 +1057,7 @@ void ClientModeShared::FireGameEvent( IGameEvent *event )
 		int iMethod = event->GetInt( "method" );
 		int iItemDef = event->GetInt( "itemdef" );
 		CBasePlayer *pPlayer = UTIL_PlayerByIndex( iPlayerIndex );
-		const GameItemDefinition_t *pItemDefinition = dynamic_cast<const GameItemDefinition_t *>( GetItemSchema()->GetItemDefinition( iItemDef ) );
+		const GameItemDefinition_t *pItemDefinition = static_cast<const GameItemDefinition_t *>( GetItemSchema()->GetItemDefinition( iItemDef ) );
 
 		if ( !pPlayer || !pItemDefinition )
 			return;

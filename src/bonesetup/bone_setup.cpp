@@ -29,9 +29,6 @@ import std;
 #include "posedebugger.h"
 #include "mathlib/softbody.h"
 
-#ifdef CLIENT_DLL
-	#include "posedebugger.h"
-#endif
 
 #include "bone_utils.h"
 
@@ -597,7 +594,7 @@ void CBoneSetup::AddLocalLayers(
 // Purpose: my sleezy attempt at an interface only class
 //-----------------------------------------------------------------------------
 
-IBoneSetup::IBoneSetup( const CStudioHdr *pStudioHdr, int boneMask, const float poseParameter[], IPoseDebugger *pPoseDebugger )
+IBoneSetup::IBoneSetup( const CStudioHdr *pStudioHdr, int boneMask, const float poseParameter[], IPoseDebugger pPoseDebugger )
 {
 	m_pBoneSetup = new CBoneSetup( pStudioHdr, boneMask, poseParameter, pPoseDebugger );
 }
@@ -636,7 +633,7 @@ CStudioHdr *IBoneSetup::GetStudioHdr()
 	return (CStudioHdr *)m_pBoneSetup->m_pStudioHdr;
 }
 
-CBoneSetup::CBoneSetup( const CStudioHdr *pStudioHdr, int boneMask, const float poseParameter[], IPoseDebugger *pPoseDebugger )
+CBoneSetup::CBoneSetup( const CStudioHdr *pStudioHdr, int boneMask, const float poseParameter[], IPoseDebugger pPoseDebugger )
 {
 	m_pStudioHdr = pStudioHdr;
 	m_boneMask = boneMask;
@@ -696,7 +693,7 @@ void CBoneSetup::AccumulatePose(
 	// Trigger pose debugger
 	if (m_pPoseDebugger)
 	{
-		m_pPoseDebugger->AccumulatePose( m_pStudioHdr, pIKContext, pos, q, sequence, cycle, m_flPoseParameter, m_boneMask, flWeight, flTime );
+		m_pPoseDebugger.AccumulatePose( m_pStudioHdr, pIKContext, pos, q, sequence, cycle, m_flPoseParameter, m_boneMask, flWeight, flTime );
 	}
 
 	mstudioseqdesc_t	&seqdesc = ((CStudioHdr *)m_pStudioHdr)->pSeqdesc( sequence );

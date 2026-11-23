@@ -2,10 +2,6 @@
 // Copyright (c) 1996-2007 Valve Corporation
 
 module;
-#include <math.h>
-#include <stdlib.h>
-#include <time.h>
-#include <string.h>
 #include "const.h"
 #include "icliententity.h"
 #include "materialsystem/imaterialvar.h"
@@ -35,8 +31,12 @@ module;
 #include "vphysics_interface.h"
 #include "datamap.h"
 module ks.client;
+import :sprite;
 
+
+import :entity_kinds;
 import std;
+import std.compat;
 import ks.core.basetypes;
 import ks.core.dbg;
 import ks.core.types;
@@ -47,7 +47,6 @@ import ks.math.mathlib;
 import ks.math.vector;
 import ks.math.vector2d;
 import ks.platform;
-import ks.simd;
 import ks.tier1.convar;
 import ks.tier1.exprevaluator;
 import ks.tier1.iconvar;
@@ -57,20 +56,38 @@ import ks.tier1.keyvalues;
 import ks.tier1.reflect_wirevar;
 import ks.tier1.registry;
 import ks.tier1.strtools;
-import :iinput;
-import :particlemgr;
-import :props;
-import :baseanimatedtextureproxy;
-import :baseentity;
-import :sharedvar;
-import :util;
+import :animating;
+import :brush;
+import :clientmode;
+import :combat_character;
+import :core_types;
+import :cstrike15.gamerules;
+import :cstrike15.hud;
+import :cstrike15.player;
+import :cstrike15.stats;
+import :cstrike15.weapons;
+import :effects;
+import :entity;
+import :entity_core;
+import :entity_handle;
+import :entity_list;
+import :env_lighting;
+import :flex;
+import :game_system;
+import :gamerules;
+import :hud_core;
+import :particles;
+import :player;
+import :reflect_fields;
+import :render;
+import :shared_defs;
+import :vscript_glue;
+import :weapon_info;
 import ks.game.mapentities_shared;
 import :precache;
 import :achievements_and_stats_interface;
-import :cstrike15.cs_player;
 import ks.game.gamemovement;
 import ks.game.shareddefs;
-import :noopanimcontroller;
 import ks.tier1.vector_ops;
 import ks.core.platform;
 import ks.core.numeric;
@@ -267,16 +284,8 @@ float CSpriteRenderer::GlowBlend( CEngineSprite *psprite, const Vector& entorigi
 {
 	pixelvis_queryparams_t params;
 	float aspect = SpriteAspect(psprite);
-	params.Init( entorigin, PIXELVIS_DEFAULT_PROXY_SIZE, aspect );
-	return StandardGlowBlend( params, &m_queryHandle, rendermode, renderfx, alpha, pscale );
-}
-
-// since sprites can network down a glow proxy size, handle that here
-float CSprite::GlowBlend( CEngineSprite *psprite, const Vector& entorigin, int rendermode, int renderfx, int alpha, float *pscale )
-{
-	pixelvis_queryparams_t params;
-	float aspect = SpriteAspect(psprite);
-	params.Init( entorigin, m_flGlowProxySize, aspect );
+	// since sprites can network down a glow proxy size, use it for them
+	params.Init( entorigin, m_bUseGlowProxySize ? m_flGlowProxySize : PIXELVIS_DEFAULT_PROXY_SIZE, aspect );
 	return StandardGlowBlend( params, &m_queryHandle, rendermode, renderfx, alpha, pscale );
 }
 
@@ -513,14 +522,14 @@ int CSpriteRenderer::DrawSprite(
 //-----------------------------------------------------------------------------
 // Purpose: 
 //-----------------------------------------------------------------------------
-void CSprite::GetToolRecordingState( KeyValues *msg )
+void CSprite::GetToolRecordingState_Impl( KeyValues *msg )
 {
 	if ( !ToolsEnabled() )
 		return;
 
 	CVProfScope _( "CSprite::GetToolRecordingState", 0, VPROF_BUDGETGROUP_TOOLS, false, BUDGETFLAG_OTHER );
 
-	BaseClass::GetToolRecordingState( msg );
+	BaseClass::GetToolRecordingState_Impl( msg );
 
 	// Use attachment point
 	if ( m_hAttachedToEntity )
@@ -626,7 +635,7 @@ const char *CSprite::ParseClientsideEntity( const char *pEntData )
 	if ( !V_strcmp( className, "env_sprite_clientside" ))
 	{
 		// always force clientside entities placed in maps
-		CSprite *pEntity = new CSprite(); 
+		CSprite *pEntity = NewEntity< CSprite >(  ); 
 
 		if ( pEntity )
 		{	
@@ -657,7 +666,7 @@ const char *CSprite::ParseClientsideEntity( const char *pEntData )
 	return entData.CurrentBufferPosition();
 }
 
-bool CSprite::KeyValue( const char *szKeyName, const char *szValue ) 
+bool CSprite::KeyValue_Impl( const char *szKeyName, const char *szValue ) 
 {
 	if ( FStrEq( szKeyName, "scale" ) )
 	{
@@ -689,7 +698,7 @@ bool CSprite::KeyValue( const char *szKeyName, const char *szValue )
 	}
 	else
 	{
-		return BaseClass::KeyValue( szKeyName, szValue );
+		return BaseClass::KeyValue_Impl( szKeyName, szValue );
 	}
 
 	return true;
@@ -764,11 +773,12 @@ extern std::vector< CSprite * > g_ClientsideSprites;
 CSprite::CSprite()
 {
 	m_bClientOnly = false;
+	m_bUseGlowProxySize = true;
 	m_flGlowProxySize = 2.0f;
 	m_flHDRColorScale = 1.0f;
 }
 
-CSprite::~CSprite()
+CSprite::~CSprite() noexcept
 {
 	if ( m_bClientOnly )
 	{
@@ -779,7 +789,7 @@ CSprite::~CSprite()
 //-----------------------------------------------------------------------------
 // Purpose: 
 //-----------------------------------------------------------------------------
-void CSprite::Spawn( void )
+void CSprite::Spawn_Impl( void )
 {
 	SetSolid( SOLID_NONE );
 	SetMoveType( MOVETYPE_NONE );
@@ -835,7 +845,7 @@ void CSprite::EnableWorldSpaceScale( bool bEnable )
 //-----------------------------------------------------------------------------
 // Purpose: Initialize absmin & absmax to the appropriate box
 //-----------------------------------------------------------------------------
-void CSprite::ComputeWorldSpaceSurroundingBox( Vector *pVecWorldMins, Vector *pVecWorldMaxs )
+void CSprite::ComputeWorldSpaceSurroundingBox_Impl( Vector *pVecWorldMins, Vector *pVecWorldMaxs )
 {
 	float flScale = m_flSpriteScale * 0.5f;
 
@@ -872,7 +882,7 @@ void CSprite::SetModel( const char *szModelName )
 //-----------------------------------------------------------------------------
 // Purpose: 
 //-----------------------------------------------------------------------------
-void CSprite::Precache( void )
+void CSprite::Precache_Impl( void )
 {
 	if ( GetModelName() != NULL_STRING )
 	{
@@ -887,7 +897,7 @@ void CSprite::Precache( void )
 //-----------------------------------------------------------------------------
 void CSprite::SpriteInit( const char *pSpriteName, const Vector &origin )
 {
-	SetModelName( MAKE_STRING(pSpriteName) );
+	SetModelName( AllocPooledString( pSpriteName ) );
 	SetLocalOrigin( origin );
 	Spawn();
 }
@@ -1079,7 +1089,7 @@ float CSprite::GetMaxRenderScale( void )
 //-----------------------------------------------------------------------------
 // Purpose: Get the rendered extents of the sprite
 //-----------------------------------------------------------------------------
-void CSprite::GetRenderBounds( Vector &vecMins, Vector &vecMaxs )
+void CSprite::GetRenderBounds_Impl( Vector &vecMins, Vector &vecMaxs )
 {
 	// NOTE: Don't call GetRenderScale here because the bounds will get cached
 	// if we don't blow away that cache every time the interpolant (curtime) changes
@@ -1126,9 +1136,9 @@ int	CSprite::GetRenderBrightness( void )
 //-----------------------------------------------------------------------------
 // Purpose: 
 //-----------------------------------------------------------------------------
-void CSprite::OnDataChanged( DataUpdateType_t updateType )
+void CSprite::OnDataChanged_Impl( DataUpdateType_t updateType )
 {
-	BaseClass::OnDataChanged( updateType );
+	BaseClass::OnDataChanged_Impl( updateType );
 	if ( updateType == DATA_UPDATE_CREATED )
 	{
 		m_flStartScale = m_flDestScale = m_flSpriteScale;
@@ -1147,7 +1157,7 @@ void CSprite::OnDataChanged( DataUpdateType_t updateType )
 	}
 }
 
-void CSprite::ClientThink( void )
+void CSprite::ClientThink_Impl( void )
 {
 	bool bDisableThink = true;
 	// Module render colors over time
@@ -1183,7 +1193,7 @@ extern ConVar r_drawviewmodel;
 // Input  : flags - 
 // Output : int
 //-----------------------------------------------------------------------------
-int CSprite::DrawModel( int flags, const RenderableInstance_t &instance )
+int CSprite::DrawModel_Impl( int flags, const RenderableInstance_t &instance )
 {
 	CVProfScope _( "CSprite::DrawModel", 0, VPROF_BUDGETGROUP_PARTICLE_RENDERING, false, BUDGETFLAG_OTHER );
 	//See if we should draw
@@ -1242,7 +1252,7 @@ int CSprite::DrawModel( int flags, const RenderableInstance_t &instance )
 	return drawn;
 }
 
-const Vector& CSprite::GetRenderOrigin()
+const Vector& CSprite::GetRenderOrigin_Impl()
 {
 	static Vector vOrigin;
 	vOrigin = GetAbsOrigin();
@@ -1269,7 +1279,7 @@ const Vector& CSprite::GetRenderOrigin()
 IMPLEMENT_REFLECT_CLIENTCLASS( CSpriteOriented, DT_SpriteOriented, CSpriteOriented )
 LINK_ENTITY_TO_CLASS_ALIASED( env_sprite_oriented, SpriteOriented );
 
-RenderableTranslucencyType_t CSpriteOriented::ComputeTranslucencyType()
+RenderableTranslucencyType_t CSpriteOriented::ComputeTranslucencyType_Impl()
 {
 	return RENDERABLE_IS_TRANSLUCENT;
 }
@@ -1286,25 +1296,6 @@ void ResetParticlePerformanceCounters( void );
 //-----------------------------------------------------------------------------
 // Purpose: 
 //-----------------------------------------------------------------------------
-class CParticlePerformanceMonitor : public CBaseEntity
-{
-	[[= ks::reflect::NetTable{ .name = "DT_ParticlePerformanceMonitor" } ]]
-	static constexpr bool ks_class = true;
-
-	DECLARE_CLASS( CParticlePerformanceMonitor, CBaseEntity );
-public:
-	DECLARE_CLIENTCLASS();
-
-	CParticlePerformanceMonitor();
-	~CParticlePerformanceMonitor();
-	virtual void	OnDataChanged( DataUpdateType_t updateType );
-
-private:
-	[[= ks::reflect::Net{} ]] bool m_bDisplayPerf;
-	[[= ks::reflect::Net{} ]] bool m_bMeasurePerf;
-private:
-	CParticlePerformanceMonitor( const CParticlePerformanceMonitor & );
-};
 
 IMPLEMENT_REFLECT_CLIENTCLASS( CParticlePerformanceMonitor, DT_ParticlePerformanceMonitor, CParticlePerformanceMonitor )
 
@@ -1320,7 +1311,7 @@ CParticlePerformanceMonitor::CParticlePerformanceMonitor( void )
 //-----------------------------------------------------------------------------
 // Purpose: 
 //-----------------------------------------------------------------------------
-CParticlePerformanceMonitor::~CParticlePerformanceMonitor( void )
+CParticlePerformanceMonitor::~CParticlePerformanceMonitor() noexcept
 {
 	g_bMeasureParticlePerformance = false;
 	g_bDisplayParticlePerformance = false;
@@ -1329,9 +1320,9 @@ CParticlePerformanceMonitor::~CParticlePerformanceMonitor( void )
 //-----------------------------------------------------------------------------
 // Purpose: 
 //-----------------------------------------------------------------------------
-void CParticlePerformanceMonitor::OnDataChanged( DataUpdateType_t updateType )
+void CParticlePerformanceMonitor::OnDataChanged_Impl( DataUpdateType_t updateType )
 {
-	BaseClass::OnDataChanged(updateType);
+	BaseClass::OnDataChanged_Impl(updateType);
 
 	if ( m_bMeasurePerf && ( ! g_bMeasureParticlePerformance ) )
 		ResetParticlePerformanceCounters();
@@ -1386,17 +1377,17 @@ CSpriteTrail::CSpriteTrail( void )
 	m_flEndWidth = -1.0f;
 }
 
-void CSpriteTrail::Spawn( void )
+void CSpriteTrail::Spawn_Impl( void )
 {
-	BaseClass::Spawn();
+	BaseClass::Spawn_Impl();
 }
 
 //-----------------------------------------------------------------------------
 // Sets parameters of the sprite trail
 //-----------------------------------------------------------------------------
-void CSpriteTrail::Precache( void ) 
+void CSpriteTrail::Precache_Impl( void ) 
 {
-	BaseClass::Precache();
+	BaseClass::Precache_Impl();
 
 	if ( m_iszSpriteName != NULL_STRING )
 	{
@@ -1480,16 +1471,16 @@ bool CSpriteTrail::IsInSkybox() const
 //-----------------------------------------------------------------------------
 // On data update
 //-----------------------------------------------------------------------------
-void CSpriteTrail::OnPreDataChanged( DataUpdateType_t updateType )
+void CSpriteTrail::OnPreDataChanged_Impl( DataUpdateType_t updateType )
 {
-	BaseClass::OnPreDataChanged( updateType );
+	BaseClass::OnPreDataChanged_Impl( updateType );
 	m_vecPrevSkyboxOrigin = m_vecSkyboxOrigin;
 	m_flPrevSkyboxScale = m_flSkyboxScale;
 }
 
-void CSpriteTrail::OnDataChanged( DataUpdateType_t updateType )
+void CSpriteTrail::OnDataChanged_Impl( DataUpdateType_t updateType )
 {
-	BaseClass::OnDataChanged( updateType );
+	BaseClass::OnDataChanged_Impl( updateType );
 	if ( updateType == DATA_UPDATE_CREATED )
 	{
 		SetNextClientThink( CLIENT_THINK_ALWAYS );
@@ -1506,7 +1497,7 @@ void CSpriteTrail::OnDataChanged( DataUpdateType_t updateType )
 //-----------------------------------------------------------------------------
 // Compute position	+ bounding box
 //-----------------------------------------------------------------------------
-void CSpriteTrail::ClientThink()
+void CSpriteTrail::ClientThink_Impl()
 {
 	// Update the trail + bounding box
 	UpdateTrail();
@@ -1516,7 +1507,7 @@ void CSpriteTrail::ClientThink()
 //-----------------------------------------------------------------------------
 // Render bounds
 //-----------------------------------------------------------------------------
-void CSpriteTrail::GetRenderBounds( Vector& mins, Vector& maxs )
+void CSpriteTrail::GetRenderBounds_Impl( Vector& mins, Vector& maxs )
 {
 	mins = m_vecRenderMins;
 	maxs = m_vecRenderMaxs;
@@ -1636,7 +1627,7 @@ void CSpriteTrail::UpdateTrail( void )
 //-----------------------------------------------------------------------------
 // Purpose: 
 //-----------------------------------------------------------------------------
-int CSpriteTrail::DrawModel( int flags, const RenderableInstance_t &instance )
+int CSpriteTrail::DrawModel_Impl( int flags, const RenderableInstance_t &instance )
 {
 	CVProfScope _( "CSpriteTrail::DrawModel", 0, VPROF_BUDGETGROUP_PARTICLE_RENDERING, false, BUDGETFLAG_OTHER );
 	
@@ -1740,7 +1731,7 @@ int CSpriteTrail::DrawModel( int flags, const RenderableInstance_t &instance )
 // Purpose: 
 // Output : Vector const&
 //-----------------------------------------------------------------------------
-const Vector &CSpriteTrail::GetRenderOrigin( void )
+const Vector &CSpriteTrail::GetRenderOrigin_Impl( void )
 {
 	static Vector vOrigin;
 	vOrigin = GetAbsOrigin();
@@ -1758,7 +1749,7 @@ const Vector &CSpriteTrail::GetRenderOrigin( void )
 	return vOrigin;
 }
 
-const QAngle &CSpriteTrail::GetRenderAngles( void )
+const QAngle &CSpriteTrail::GetRenderAngles_Impl( void )
 {
 	return vec3_angle;
 }
@@ -2246,105 +2237,11 @@ using namespace ::ks::reflect;
 static constexpr auto STEAM_NORMAL = 0;
 static constexpr auto STEAM_HEATWAVE = 1;
 
-static constexpr auto STEAMJET_NUMRAMPS = 5;
-static constexpr auto SF_EMISSIVE = 0x00000001;
 
 //==================================================
 // CSteamJet
 //==================================================
 
-class CSteamJet : public CBaseParticleEntity, public IPrototypeAppEffect
-{
-	[[= ks::reflect::NetTable{ .name = "DT_SteamJet" } ]]
-	[[= ks::reflect::From<"m_SpreadSpeed", ks::reflect::Net{}>{} ]]
-	[[= ks::reflect::From<"m_Speed", ks::reflect::Net{}>{} ]]
-	[[= ks::reflect::From<"m_StartSize", ks::reflect::Net{}>{} ]]
-	[[= ks::reflect::From<"m_EndSize", ks::reflect::Net{}>{} ]]
-	[[= ks::reflect::From<"m_Rate", ks::reflect::Net{}>{} ]]
-	[[= ks::reflect::From<"m_JetLength", ks::reflect::Net{}>{} ]]
-	[[= ks::reflect::From<"m_bEmit", ks::reflect::Net{}>{} ]]
-	[[= ks::reflect::From<"m_bFaceLeft", ks::reflect::Net{}>{} ]]
-	[[= ks::reflect::From<"m_nType", ks::reflect::Net{}>{} ]]
-	[[= ks::reflect::From<"m_spawnflags", ks::reflect::Net{}>{} ]]
-	[[= ks::reflect::From<"m_flRollSpeed", ks::reflect::Net{}>{} ]]
-	static constexpr bool ks_class = true;
-
-public:
-	DECLARE_CLIENTCLASS();
-	DECLARE_CLASS( CSteamJet, CBaseParticleEntity );
-
-	CSteamJet();
-	~CSteamJet();
-
-	class SteamJetParticle : public Particle
-	{
-	public:
-		Vector			m_Velocity;
-		float			m_flRoll;
-		float			m_flRollDelta;
-		float			m_Lifetime;
-		float			m_DieTime;
-		unsigned char	m_uchStartSize;
-		unsigned char	m_uchEndSize;
-	};
-
-	int IsEmissive( void ) { return ( m_spawnflags & SF_EMISSIVE ); }
-
-//CBaseEntity
-public:
-
-	virtual void	OnDataChanged( DataUpdateType_t updateType );
-
-//IPrototypeAppEffect
-public:
-	virtual void		Start(CParticleMgr *pParticleMgr, IPrototypeArgAccess *pArgs);
-	virtual bool		GetPropEditInfo(RecvTable **ppTable, void **ppObj);
-
-//IParticleEffect
-public:
-	virtual void	Update(float fTimeDelta);
-	virtual void RenderParticles( CParticleRenderIterator *pIterator );
-	virtual void SimulateParticles( CParticleSimulateIterator *pIterator );
-
-//Stuff from the datatable
-public:
-
-	float			m_SpreadSpeed;
-	float			m_Speed;
-	float			m_StartSize;
-	float			m_EndSize;
-	float			m_Rate;
-	float			m_JetLength;	// Length of the jet. Lifetime is derived from this.
-
-	int				m_bEmit;		// Emit particles?
-	int				m_nType;		// Type of particles to emit
-	bool			m_bFaceLeft;	// For support of legacy env_steamjet entity, which faced left instead of forward.
-
-	int				m_spawnflags;
-	float			m_flRollSpeed;
-
-private:
-
-	void			UpdateLightingRamp();
-
-private:
-
-	// Stored the last time it updates the lighting ramp, so it can cache the values.
-	Vector			m_vLastRampUpdatePos;
-	QAngle			m_vLastRampUpdateAngles;
-
-	float			m_Lifetime;		// Calculated from m_JetLength / m_Speed;
-
-	// We sample the world to get these colors and ramp the particles.
-	Vector			m_Ramps[STEAMJET_NUMRAMPS];
-
-	CParticleMgr		*m_pParticleMgr;
-	PMaterialHandle	m_MaterialHandle;
-	TimedEvent		m_ParticleSpawn;
-
-private:
-					CSteamJet( const CSteamJet & );
-};
 
 // ------------------------------------------------------------------------- //
 // Tables.
@@ -2377,7 +2274,7 @@ CSteamJet::CSteamJet()
 	m_vLastRampUpdateAngles.Init( 1e24, 1e24, 1e24 );
 }
 
-CSteamJet::~CSteamJet()
+CSteamJet::~CSteamJet() noexcept
 {
 	if(m_pParticleMgr)
 		m_pParticleMgr->RemoveEffect( &m_ParticleEffect );
@@ -2387,9 +2284,9 @@ CSteamJet::~CSteamJet()
 // Purpose: Called after a data update has occured
 // Input  : bnewentity - 
 //-----------------------------------------------------------------------------
-void CSteamJet::OnDataChanged(DataUpdateType_t updateType)
+void CSteamJet::OnDataChanged_Impl(DataUpdateType_t updateType)
 {
-	CBaseEntity::OnDataChanged(updateType);
+	CBaseEntity::OnDataChanged_Impl(updateType);
 
 	if(updateType == DATA_UPDATE_CREATED)
 	{
@@ -2406,7 +2303,7 @@ void CSteamJet::OnDataChanged(DataUpdateType_t updateType)
 // Input  : *pParticleMgr - 
 //			*pArgs - 
 //-----------------------------------------------------------------------------
-void CSteamJet::Start(CParticleMgr *pParticleMgr, IPrototypeArgAccess *pArgs)
+void CSteamJet::Start_Impl(CParticleMgr *pParticleMgr, IPrototypeArgAccess *pArgs)
 {
 	pParticleMgr->AddEffect( &m_ParticleEffect, this );
 	
@@ -2435,7 +2332,7 @@ void CSteamJet::Start(CParticleMgr *pParticleMgr, IPrototypeArgAccess *pArgs)
 //			**ppObj - 
 // Output : Returns true on success, false on failure.
 //-----------------------------------------------------------------------------
-bool CSteamJet::GetPropEditInfo( RecvTable **ppTable, void **ppObj )
+bool CSteamJet::GetPropEditInfo_Impl( RecvTable **ppTable, void **ppObj )
 {
 	*ppTable = &REFERENCE_RECV_TABLE(DT_SteamJet);
 	*ppObj = this;
@@ -2479,7 +2376,7 @@ void CalcFastApproximateRenderBoundsAABB( CBaseEntity *pEnt, float flBloatSize, 
 // Input  : fTimeDelta - 
 //-----------------------------------------------------------------------------
 
-void CSteamJet::Update(float fTimeDelta)
+void CSteamJet::Update_Impl(float fTimeDelta)
 {
 	if(!m_pParticleMgr)
 	{
@@ -2601,7 +2498,7 @@ inline void RenderParticle_ColorSizePerturbNormal(
  	pBuilder->AdvanceVertex();
 }
 
-void CSteamJet::RenderParticles( CParticleRenderIterator *pIterator )
+void CSteamJet::RenderParticles_Impl( CParticleRenderIterator *pIterator )
 {
 	const SteamJetParticle *pParticle = (const SteamJetParticle*)pIterator->GetFirst();
 	while ( pParticle )
@@ -2648,7 +2545,7 @@ void CSteamJet::RenderParticles( CParticleRenderIterator *pIterator )
 	}
 }
 
-void CSteamJet::SimulateParticles( CParticleSimulateIterator *pIterator )
+void CSteamJet::SimulateParticles_Impl( CParticleSimulateIterator *pIterator )
 {
 	//Don't simulate if we're emiting particles...
 	//This fixes the cases where looking away from a steam jet and then looking back would cause a break on the stream.
@@ -2749,9 +2646,9 @@ using namespace ::ks::reflect;
 extern IPhysicsSurfaceProps *physprops;
 IPhysicsObject *GetWorldPhysObject( void );
 
-extern ITempEnts* tempents;
+extern CTempEnts* tempents;
 
-class CRagdollBoltEnumerator : public IPartitionEnumerator
+class CRagdollBoltEnumerator
 {
 public:
 	//Forced constructor   
@@ -2783,7 +2680,7 @@ public:
 		{
 			if ( pModel->m_pRagdoll )
 			{
-				CRagdoll *pCRagdoll = dynamic_cast < CRagdoll * > ( pModel->m_pRagdoll );
+				CRagdoll *pCRagdoll = static_cast<CRagdoll *>( pModel->m_pRagdoll );
 
 				if ( pCRagdoll )
 				{
@@ -2914,13 +2811,13 @@ CSun::CSun()
 	m_GlowOverlay.m_bInSky = true;
 }
 
-CSun::~CSun()
+CSun::~CSun() noexcept
 {
 }
 
-void CSun::OnDataChanged( DataUpdateType_t updateType )
+void CSun::OnDataChanged_Impl( DataUpdateType_t updateType )
 {
-	BaseClass::OnDataChanged( updateType );
+	BaseClass::OnDataChanged_Impl( updateType );
 
 	// We have to do special setup on our colors because we're tinting an additive material.
 	// If we don't have at least one component at full strength, the luminosity of the material
@@ -3007,7 +2904,7 @@ void CSun::OnDataChanged( DataUpdateType_t updateType )
 	}
 }
 
-void CSunGlowOverlay::CalcSpriteColorAndSize( float flDot, CGlowSprite *pSprite, float *flHorzSize, float *flVertSize, Vector *vColor)
+void CSunGlowOverlay::CalcSpriteColorAndSize_Impl( float flDot, CGlowSprite *pSprite, float *flHorzSize, float *flVertSize, Vector *vColor)
 {
 	if ( m_bModulateByDot )
 	{
@@ -3039,48 +2936,12 @@ ConVar cl_sunlight_depthbias( side_registry(), "cl_sunlight_depthbias", "0.02" )
 //------------------------------------------------------------------------------
 // Purpose : Sunlights shadow control entity
 //------------------------------------------------------------------------------
-class CSunlightShadowControl : public CBaseEntity
-{
-	[[= ks::reflect::NetTable{ .name = "DT_SunlightShadowControl" } ]]
-	static constexpr bool ks_class = true;
-
-public:
-	DECLARE_CLASS( CSunlightShadowControl, CBaseEntity );
-
-	DECLARE_CLIENTCLASS();
-
-	virtual ~CSunlightShadowControl();
-
-	void OnDataChanged( DataUpdateType_t updateType );
-	void Spawn();
-	bool ShouldDraw();
-
-	void ClientThink();
-
-private:
-	[[= ks::reflect::Net{} ]] Vector m_shadowDirection;
-	[[= ks::reflect::Net{} ]] bool m_bEnabled;
-	[[= ks::reflect::Net{} ]] char m_TextureName[ MAX_PATH ];
-	CTextureReference m_SpotlightTexture;
-	[[= ks::reflect::Net{} ]] [[= ks::reflect::Proxy<RecvProxy_Int32ToColor32, ks::reflect::WireSide::Recv>{} ]] color32	m_LightColor;
-	Vector m_CurrentLinearFloatLightColor;
-	float m_flCurrentLinearFloatLightAlpha;
-	[[= ks::reflect::Net{} ]] float m_flColorTransitionTime;
-	[[= ks::reflect::Net{} ]] float m_flSunDistance;
-	[[= ks::reflect::Net{} ]] float m_flFOV;
-	[[= ks::reflect::Net{} ]] float m_flNearZ;
-	[[= ks::reflect::Net{} ]] float m_flNorthOffset;
-	[[= ks::reflect::Net{} ]] bool m_bEnableShadows;
-	bool m_bOldEnableShadows;
-
-	static ClientShadowHandle_t m_LocalFlashlightHandle;
-};
 
 ClientShadowHandle_t CSunlightShadowControl::m_LocalFlashlightHandle = CLIENTSHADOW_INVALID_HANDLE;
 
 IMPLEMENT_REFLECT_CLIENTCLASS( CSunlightShadowControl, DT_SunlightShadowControl, CSunlightShadowControl )
 
-CSunlightShadowControl::~CSunlightShadowControl()
+CSunlightShadowControl::~CSunlightShadowControl() noexcept
 {
 	if ( m_LocalFlashlightHandle != CLIENTSHADOW_INVALID_HANDLE )
 	{
@@ -3089,19 +2950,19 @@ CSunlightShadowControl::~CSunlightShadowControl()
 	}
 }
 
-void CSunlightShadowControl::OnDataChanged( DataUpdateType_t updateType )
+void CSunlightShadowControl::OnDataChanged_Impl( DataUpdateType_t updateType )
 {
 	if ( updateType == DATA_UPDATE_CREATED )
 	{
 		m_SpotlightTexture.Init( m_TextureName, TEXTURE_GROUP_OTHER, true );
 	}
 
-	BaseClass::OnDataChanged( updateType );
+	BaseClass::OnDataChanged_Impl( updateType );
 }
 
-void CSunlightShadowControl::Spawn()
+void CSunlightShadowControl::Spawn_Impl()
 {
-	BaseClass::Spawn();
+	BaseClass::Spawn_Impl();
 
 	m_bOldEnableShadows = m_bEnableShadows;
 
@@ -3111,13 +2972,13 @@ void CSunlightShadowControl::Spawn()
 //------------------------------------------------------------------------------
 // We don't draw...
 //------------------------------------------------------------------------------
-bool CSunlightShadowControl::ShouldDraw()
+bool CSunlightShadowControl::ShouldDraw_Impl()
 {
 	return false;
 }
 
 extern ConVar r_flashlightdepthres;
-void CSunlightShadowControl::ClientThink()
+void CSunlightShadowControl::ClientThink_Impl()
 {
 	CVProfScope _( "CSunlightShadowControl::ClientThink", 1, VPROF_BUDGETGROUP_OTHER_UNACCOUNTED, false, 0 );
 	if ( m_bEnabled )
@@ -3231,7 +3092,7 @@ void CSunlightShadowControl::ClientThink()
 		m_LocalFlashlightHandle = CLIENTSHADOW_INVALID_HANDLE;
 	}
 
-	BaseClass::ClientThink();
+	BaseClass::ClientThink_Impl();
 }
 
 using namespace ::ks::reflect;

@@ -4,7 +4,6 @@
 // main precompiled header for client files
 
 import ks.platform;
-import ks.simd;
 import ks.tier1.interfaces;
 import ks.tier1.keyvalues;
 import ks.tier1.strtools;
@@ -44,70 +43,15 @@ import std;
 //-----------------------------------------------------------------------------
 // Purpose: 
 //-----------------------------------------------------------------------------
-class CDemoActionManager : public IDemoActionManager
-{
-public:
-
-	CDemoActionManager();
-	~CDemoActionManager();
-
-// Public interface
-public:
-
-	void		Init( void );
-	void		Shutdown( void );
-
-	void		StartPlaying( char const *demfilename );
-	void		StopPlaying();
-
-	void		Update( bool newframe, int demotick, float demotime );
-
-	void		SaveToBuffer( ks::text_writer& buf );
-	void		SaveToFile( void );
-
-	char const	*GetCurrentDemoFile( void );
-
-	int			GetActionCount( void );
-	CBaseDemoAction *GetAction( int index );
-	void		AddAction( CBaseDemoAction *action );
-	void		RemoveAction( CBaseDemoAction *action );
-
-	bool		IsDirty( void ) const;
-	void		SetDirty( bool dirty );
-
-	void		ReloadFromDisk( void );
-
-	void		DispatchEvents();
-	void		InsertFireEvent( CBaseDemoAction *action );
-
-	bool		OverrideView( democmdinfo_t& info, int tick );
-public:
-	void				OnVDMLoaded( char const *demfilename );
-	void				ClearAll();
-
-	std::vector< CBaseDemoAction * >	m_ActionStack;
-	std::vector< CBaseDemoAction * >	m_PendingFireActionStack;
 
 
-	int					m_nPrevTick;
-	float				m_flPrevTime;
-
-
-	bool				m_bDirty;
-	char				m_szCurrentFile[ MAX_OSPATH ];
-	long				m_lFileTime;
-};
-
-#include "facade/idemoactionmanager.inl"
-
-
-static CDemoActionManager g_DemoActionManager;
+static IDemoActionManager g_DemoActionManager;
 IDemoActionManager *demoaction = ( IDemoActionManager * )&g_DemoActionManager;
 
 //-----------------------------------------------------------------------------
 // Purpose: 
 //-----------------------------------------------------------------------------
-CDemoActionManager::CDemoActionManager()
+IDemoActionManager::IDemoActionManager()
 {
 	m_nPrevTick = 0;
 	m_flPrevTime = 0.0f;
@@ -119,21 +63,21 @@ CDemoActionManager::CDemoActionManager()
 //-----------------------------------------------------------------------------
 // Purpose: 
 //-----------------------------------------------------------------------------
-CDemoActionManager::~CDemoActionManager()
+IDemoActionManager::~IDemoActionManager()
 {
 }
 
 //-----------------------------------------------------------------------------
 // Purpose: 
 //-----------------------------------------------------------------------------
-void CDemoActionManager::Init( void )
+void IDemoActionManager::Init( void )
 {
 }
 
 //-----------------------------------------------------------------------------
 // Purpose: 
 //-----------------------------------------------------------------------------
-void CDemoActionManager::Shutdown( void )
+void IDemoActionManager::Shutdown( void )
 {
 	StopPlaying();
 	ClearAll();
@@ -144,7 +88,7 @@ void CDemoActionManager::Shutdown( void )
 //-----------------------------------------------------------------------------
 // Purpose: Reload without saving
 //-----------------------------------------------------------------------------
-void CDemoActionManager::ReloadFromDisk( void )
+void IDemoActionManager::ReloadFromDisk( void )
 {
 	char metafile[ 512 ];
 	V_StripExtension( m_szCurrentFile, metafile, sizeof( metafile ) );
@@ -217,7 +161,7 @@ void CDemoActionManager::ReloadFromDisk( void )
 // Purpose: 
 // Input  : *demfilename - 
 //-----------------------------------------------------------------------------
-void CDemoActionManager::StartPlaying( char const *demfilename )
+void IDemoActionManager::StartPlaying( char const *demfilename )
 {
 	contract_assert( demfilename );
 
@@ -251,7 +195,7 @@ void CDemoActionManager::StartPlaying( char const *demfilename )
 //-----------------------------------------------------------------------------
 // Purpose: 
 //-----------------------------------------------------------------------------
-void CDemoActionManager::ClearAll()
+void IDemoActionManager::ClearAll()
 {
 	m_PendingFireActionStack.clear();
 
@@ -266,7 +210,7 @@ void CDemoActionManager::ClearAll()
 //-----------------------------------------------------------------------------
 // Purpose: 
 //-----------------------------------------------------------------------------
-void CDemoActionManager::StopPlaying()
+void IDemoActionManager::StopPlaying()
 {
 	int count = std::ssize( m_ActionStack );
 	for ( int i = 0; i < count; i++ )
@@ -287,7 +231,7 @@ void CDemoActionManager::StopPlaying()
 // Input  : demoframe - 
 //			demotime - 
 //-----------------------------------------------------------------------------
-void CDemoActionManager::Update(  bool newframe, int demotick, float demotime )
+void IDemoActionManager::Update(  bool newframe, int demotick, float demotime )
 {
 	// Nothing to do?
 	int count = std::ssize( m_ActionStack );
@@ -320,7 +264,7 @@ void CDemoActionManager::Update(  bool newframe, int demotick, float demotime )
 // Purpose: 
 // Input  : buf - 
 //-----------------------------------------------------------------------------
-void CDemoActionManager::SaveToBuffer( ks::text_writer& buf )
+void IDemoActionManager::SaveToBuffer( ks::text_writer& buf )
 {
 	buf.put( "demoactions\n" );
 	buf.put( "{\n" );
@@ -344,7 +288,7 @@ void CDemoActionManager::SaveToBuffer( ks::text_writer& buf )
 // Purpose: 
 // Input  : *demfilename - 
 //-----------------------------------------------------------------------------
-void CDemoActionManager::SaveToFile( void )
+void IDemoActionManager::SaveToFile( void )
 {
 	// Nothing loaded
 	if ( m_szCurrentFile[ 0 ] == 0 )
@@ -381,13 +325,13 @@ void CDemoActionManager::SaveToFile( void )
 // Purpose: 
 // Input  : *demfilename - 
 //-----------------------------------------------------------------------------
-void CDemoActionManager::OnVDMLoaded( char const *demfilename )
+void IDemoActionManager::OnVDMLoaded( char const *demfilename )
 {
 	// Notify UI?
 }
 
 
-char const *CDemoActionManager::GetCurrentDemoFile( void )
+char const *IDemoActionManager::GetCurrentDemoFile( void )
 {
 	return m_szCurrentFile;
 }
@@ -396,7 +340,7 @@ char const *CDemoActionManager::GetCurrentDemoFile( void )
 // Purpose: 
 // Output : int
 //-----------------------------------------------------------------------------
-int CDemoActionManager::GetActionCount( void )
+int IDemoActionManager::GetActionCount( void )
 {
 	int count = std::ssize( m_ActionStack );
 	return count;
@@ -407,7 +351,7 @@ int CDemoActionManager::GetActionCount( void )
 // Input  : index - 
 // Output : CBaseDemoAction
 //-----------------------------------------------------------------------------
-CBaseDemoAction *CDemoActionManager::GetAction( int index )
+CBaseDemoAction *IDemoActionManager::GetAction( int index )
 {
 	int count = std::ssize( m_ActionStack );
 	if ( index < 0 || index >= count )
@@ -420,7 +364,7 @@ CBaseDemoAction *CDemoActionManager::GetAction( int index )
 // Purpose: 
 // Input  : *action - 
 //-----------------------------------------------------------------------------
-void CDemoActionManager::AddAction( CBaseDemoAction *action )
+void IDemoActionManager::AddAction( CBaseDemoAction *action )
 {
 	m_bDirty = true;
 	contract_assert( action );
@@ -431,7 +375,7 @@ void CDemoActionManager::AddAction( CBaseDemoAction *action )
 // Purpose: 
 // Input  : *action - 
 //-----------------------------------------------------------------------------
-void CDemoActionManager::RemoveAction( CBaseDemoAction *action )
+void IDemoActionManager::RemoveAction( CBaseDemoAction *action )
 {
 	contract_assert( action );
 	m_bDirty = true;
@@ -444,7 +388,7 @@ void CDemoActionManager::RemoveAction( CBaseDemoAction *action )
 // Purpose: 
 // Output : Returns true on success, false on failure.
 //-----------------------------------------------------------------------------
-bool CDemoActionManager::IsDirty( void ) const
+bool IDemoActionManager::IsDirty( void ) const
 {
 	return m_bDirty;
 }
@@ -453,7 +397,7 @@ bool CDemoActionManager::IsDirty( void ) const
 // Purpose: 
 // Input  : dirty - 
 //-----------------------------------------------------------------------------
-void CDemoActionManager::SetDirty( bool dirty )
+void IDemoActionManager::SetDirty( bool dirty )
 {
 	m_bDirty = true;
 }
@@ -462,7 +406,7 @@ void CDemoActionManager::SetDirty( bool dirty )
 // Purpose: 
 // Input  : *action - 
 //-----------------------------------------------------------------------------
-void CDemoActionManager::InsertFireEvent( CBaseDemoAction *action )
+void IDemoActionManager::InsertFireEvent( CBaseDemoAction *action )
 {
 	// BUGBUG: Sometimes this can get called multiple times for the same event before DispatchEvents() is called.  Why?
 	// If that gets fixed, remove this hack.
@@ -475,7 +419,7 @@ void CDemoActionManager::InsertFireEvent( CBaseDemoAction *action )
 //-----------------------------------------------------------------------------
 // Purpose: 
 //-----------------------------------------------------------------------------
-void CDemoActionManager::DispatchEvents()
+void IDemoActionManager::DispatchEvents()
 {
 	int c = std::ssize( m_PendingFireActionStack );
 	int i;
@@ -490,7 +434,7 @@ void CDemoActionManager::DispatchEvents()
 	m_PendingFireActionStack.clear();
 }
 
-bool CDemoActionManager::OverrideView( democmdinfo_t& info, int tick )
+bool IDemoActionManager::OverrideView( democmdinfo_t& info, int tick )
 {
 	// override view
 	return false;

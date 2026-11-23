@@ -9,7 +9,6 @@ import ks.core.platform;
 import ks.core.types;
 import ks.core.wchartypes;
 import ks.platform;
-import ks.simd;
 import ks.tier1.circularbuffer;
 import ks.tier1.convar;
 import ks.tier1.iconvar;
@@ -48,6 +47,7 @@ import std;
 #include "../../cl_splitscreen.h"
 #include "engineui.h"
 #include "demo.h"
+#include "cl_demo.h"
 
 extern IVEngineClient *engineClient;
 
@@ -196,7 +196,7 @@ static float	g_LocalPlayerTalkingTimeout[ MAX_SPLITSCREEN_CLIENTS ];
 
 // Voice recorder. Can be waveIn, DSound, or whatever.
 static IVoiceRecord *g_pVoiceRecord = nullptr;
-static IVoiceCodec  *g_pEncodeCodec = nullptr;
+static CVoiceCodec  *g_pEncodeCodec = nullptr;
 
 static bool			g_bVoiceRecording = false;	// Are we recording at the moment?
 
@@ -386,7 +386,7 @@ public:
 	int								m_nMinDesiredLeadSamples; // Healthy amount of buffering.  This is simply the time padding value passed to init, times the expected sample rate
 	int								m_nMaxDesiredLeadSamples; // Excessive amount of buffering.  Too much more and we risk overflowing the buffer.
 
-	IVoiceCodec						*m_pVoiceCodec;	// Each channel gets is own IVoiceCodec instance so the codec can maintain state.
+	CVoiceCodec						*m_pVoiceCodec;	// Each channel gets is own CVoiceCodec instance so the codec can maintain state.
 
 	CGainManager					m_GainManager;
 
@@ -783,20 +783,16 @@ bool Voice_Init(const char *pCodecName, int iVersion )
 	EngineUI()->UpdateProgressBar( PROGRESS_DEFAULT );
 
 	// Get the codec.
-	CreateInterfaceFn createCodecFn = nullptr;
 	//
 	// The codec name arrives in a server string, so only our own built-in codec
 	// is ever accepted. See security issue disclosed 12-Jan-2016
 	//
-	if ( !V_strcmp( pCodecName, "vaudio_celt" ) )
-	{
-		createCodecFn = Sys_GetFactoryThis();
-	}
+	const bool bBuiltinCodec = !V_strcmp( pCodecName, "vaudio_celt" );
 
 	EngineUI()->UpdateProgressBar( PROGRESS_DEFAULT );
 
-	if ( !createCodecFn ||
-		 (g_pEncodeCodec = (IVoiceCodec*)createCodecFn(pCodecName, nullptr)) == nullptr || !g_pEncodeCodec->Init( iVersion ) )
+	if ( !bBuiltinCodec ||
+		 (g_pEncodeCodec = new CVoiceCodec) == nullptr || !g_pEncodeCodec->Init( iVersion ) )
 	{
 		Msg("Unable to load voice codec '%s'. Voice disabled.\n", pCodecName);
 		Voice_Deinit();
@@ -809,7 +805,7 @@ bool Voice_Init(const char *pCodecName, int iVersion )
 
 		EngineUI()->UpdateProgressBar( PROGRESS_DEFAULT );
 
-		if((pChannel->m_pVoiceCodec = (IVoiceCodec*)createCodecFn(pCodecName, nullptr)) == nullptr || !pChannel->m_pVoiceCodec->Init( iVersion ))
+		if((pChannel->m_pVoiceCodec = new CVoiceCodec) == nullptr || !pChannel->m_pVoiceCodec->Init( iVersion ))
 		{
 			Voice_Deinit();
 			return false;
@@ -1212,7 +1208,7 @@ int Voice_GetCompressedData(char *pchDest, int nCount, bool bFinal, VoiceFormat_
 	if ( pnOutUncompressedSampleOffset )
 		*pnOutUncompressedSampleOffset = 0;
 
-	IVoiceCodec *pCodec = g_pEncodeCodec;
+	CVoiceCodec *pCodec = g_pEncodeCodec;
 	if( g_pVoiceRecord && pCodec )
 	{
 

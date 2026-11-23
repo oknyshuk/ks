@@ -5,10 +5,8 @@ module;
 #include "view_shared.h"
 module ks.client:cstrike15.cs_view_scene;
 
-import :particlemgr;
-import :util;
+import :entity_core;
 
-class CViewRender;
 
 //-----------------------------------------------------------------------------
 // Purpose: Implements the interview to view rendering for the client .dll
@@ -18,12 +16,12 @@ class CCSViewRender : public CViewRender
 public:
 	CCSViewRender();
 
-	virtual void Init( void );
+	void Init( void );
 
-	virtual void Render2DEffectsPreHUD( const CViewSetup &view );
-	virtual void Render2DEffectsPostHUD( const CViewSetup &view );
-	virtual void RenderPlayerSprites( void );
-	virtual void RenderSmokeOverlay( bool bPreViewModel = true );
+	void Render2DEffectsPreHUD( const CViewSetup &view );
+	void Render2DEffectsPostHUD( const CViewSetup &view );
+	void RenderPlayerSprites( void );
+	void RenderSmokeOverlay( bool bPreViewModel = true );
 
 private:
 

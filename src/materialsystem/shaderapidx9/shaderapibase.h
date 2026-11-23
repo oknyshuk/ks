@@ -11,18 +11,20 @@
 #define PIX_VALVE_ORANGE	0xFFF5940F
 
 //-----------------------------------------------------------------------------
-// The shader API as seen inside shaderapidx9: a stateless facade over CShaderAPIDx8
+// The shader API as seen inside shaderapidx9 (stateless; its members are defined on CShaderAPIDx8 in shaderapidx8.cpp)
 //-----------------------------------------------------------------------------
 class CShaderAPIBase : public IShaderAPI
 {
+protected:
+	// Only the backend object of this program derives from it (and its members downcast to that object).
+	CShaderAPIBase() = default;
+
 public:
 	// Called when the device is initializing or shutting down
 	bool OnDeviceInit();
 	void OnDeviceShutdown();
 
 	// Pix events
-	void BeginPIXEvent( unsigned long color, const char *szName );
-	void EndPIXEvent();
 	void AdvancePIXFrame();
 
 	// Release, reacquire objects
@@ -30,7 +32,6 @@ public:
 	void RestoreShaderObjects();
 
 	// Resets the render state to its well defined initial value
-	void ResetRenderState( bool bFullReset = true );
 
 	// Returns a d3d texture associated with a texture handle
 	IDirect3DBaseTexture* GetD3DTexture( ShaderAPITextureHandle_t hTexture );

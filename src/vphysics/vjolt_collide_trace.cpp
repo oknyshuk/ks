@@ -9,6 +9,7 @@
 //
 //=================================================================================================
 
+#include "vjolt_jolt.h"
 #include <Jolt/Jolt.h>
 #include <Jolt/RegisterTypes.h>
 #include <Jolt/Core/JobSystemWithBarrier.h>
@@ -47,7 +48,6 @@ import ks.math.mathlib;
 import ks.math.ssemath;
 import ks.math.vector;
 import ks.platform;
-import ks.simd;
 import ks.tier1.convar;
 import ks.tier1.iconvar;
 #include "bspfile.h"
@@ -56,6 +56,7 @@ import ks.tier1.iconvar;
 #include "vphysics/collision_set.h"
 #include "vjolt_interface.h"
 #include "vjolt_util.h"
+#include "../adapters/jolt/jolt_adapter.h"
 
 #include "coordsize.h" // DIST_EPSILON
 
@@ -120,29 +121,25 @@ static void PrintTrace( const trace_t *tr, JoltPhysicsDebugRenderer &debugRender
 #endif
 
 //
-// Source's trace API is driven by a contents mask; Jolt's is not. Bridging the two means
-// mapping the sub shape that was hit back to the game's contents bits, and that mapping is
-// the whole of the adaptation -- so it lives here once rather than in every collector.
+// Source's trace API uses a contents mask; Jolt's does not. Map the sub shape that was hit back to the game's
+// contents bits. The game data is on the leaf shape (per convex for brushes, per ledge for studio models);
+// geometry without an IConvexInfo, such as a displacement mesh, is simply solid.
 //
-// The game data lives on the leaf shape: per convex for brushes (SetConvexGameData) and per
-// ledge for studio models. Geometry that arrives without an IConvexInfo -- a displacement
-// mesh, for instance -- has nothing to map and is simply solid.
-//
-static uint32 SubShapeContents( const JPH::Shape *pShape, const JPH::SubShapeID &subShapeID, IConvexInfo *pConvexInfo )
+static uint32 SubShapeContents( const JPH::Shape *pShape, const JPH::SubShapeID &subShapeID, const ConvexContentsFn *pConvexInfo )
 {
 	const uint32 gameData = static_cast<uint32>( pShape->GetSubShapeUserData( subShapeID ) );
-	return pConvexInfo ? pConvexInfo->GetContents( gameData ) : CONTENTS_SOLID;
+	return pConvexInfo ? (*pConvexInfo)( gameData ) : CONTENTS_SOLID;
 }
 
 //
 // Shared state for the collectors below: what we are tracing against, what the caller asked
-// for, and the hit fields every one of them reports.
+// for, and the hit fields every one of them reports. Jolt calls them through the collector
+// adapters of adapters/jolt, which pass themselves for the early-out fraction.
 //
-template < typename CollectorBase >
-class ContentsCollector : public CollectorBase
+class ContentsCollector
 {
 public:
-	ContentsCollector( const JPH::Shape *pShape, uint32 contentsMask, IConvexInfo *pConvexInfo )
+	ContentsCollector( const JPH::Shape *pShape, uint32 contentsMask, const ConvexContentsFn *pConvexInfo )
 		: m_pShape( pShape ), m_ContentsMask( contentsMask ), m_pConvexInfo( pConvexInfo ) {}
 
 	// Outputs (only use if m_DidHit is true)
@@ -161,56 +158,62 @@ protected:
 private:
 	const JPH::Shape *	m_pShape = nullptr;
 	uint32				m_ContentsMask = 0;
-	IConvexInfo *		m_pConvexInfo = nullptr;
+	const ConvexContentsFn *	m_pConvexInfo = nullptr;
 };
 
 //
 // Filter for generic shape casts or collides
 // Ensures that objects which do not fit within the contents mask are excluded
 //
-class ContentsFilter_Shape final : public JPH::ShapeFilter
+class ContentsFilter_Shape final
 {
 public:
-	ContentsFilter_Shape( uint32 contentsMask, IConvexInfo *pConvexInfo )
+	ContentsFilter_Shape( uint32 contentsMask, const ConvexContentsFn *pConvexInfo )
 		: m_ContentsMask( contentsMask ), m_pConvexInfo( pConvexInfo ) {}
 
-	// Unlike the collectors, the shape here is the leaf being tested and the ID is relative
-	// to it, so the lookup starts from inShape2 rather than from the root of the trace.
-	bool ShouldCollide( const JPH::Shape *inShape2, const JPH::SubShapeID& inSubShapeID2 ) const override
+	// Jolt asks about every shape it reaches, not only leaves, and the ID leads from the root to
+	// inShape2. A compound (or a decorator around one) has not been descended yet, so the ID has
+	// no index for it to decode: its game data is on its leaves, which are each asked about in
+	// turn, so let those through. Only a leaf can be mapped to contents here.
+	bool ShouldCollide( const JPH::Shape *inShape2, const JPH::SubShapeID& inSubShapeID2 ) const
 	{
+		const JPH::EShapeType type = inShape2->GetType();
+		if ( type == JPH::EShapeType::Compound || type == JPH::EShapeType::Decorated )
+			return true;
+
 		return !!( SubShapeContents( inShape2, inSubShapeID2, m_pConvexInfo ) & m_ContentsMask );
 	}
 
-	bool ShouldCollide( const JPH::Shape *inShape1, const JPH::SubShapeID &inSubShapeIDOfShape1, const JPH::Shape *inShape2, const JPH::SubShapeID &inSubShapeIDOfShape2 ) const override
+	bool ShouldCollide( const JPH::Shape *inShape1, const JPH::SubShapeID &inSubShapeIDOfShape1, const JPH::Shape *inShape2, const JPH::SubShapeID &inSubShapeIDOfShape2 ) const
 	{
 		return ShouldCollide( inShape2, inSubShapeIDOfShape2 );
 	}
 
 private:
 	uint32				m_ContentsMask = 0;
-	IConvexInfo *		m_pConvexInfo = nullptr;
+	const ConvexContentsFn *	m_pConvexInfo = nullptr;
 };
 
 //
 // Collector for VJolt_CastRay
 // Returns the closest hit within the contents mask
 //
-class ContentsCollector_CastRay final : public ContentsCollector< JPH::CastRayCollector >
+class ContentsCollector_CastRay final : public ContentsCollector
 {
 public:
 	using ContentsCollector::ContentsCollector;
 
-	void AddHit( const JPH::RayCastResult &inResult ) override
+	void AddHit( JPH::CastRayCollector &collector, const JPH::RayCastResult &inResult )
 	{
 		// Test if this collision is closer than the previous one
 		const float theirEarlyOut = inResult.GetEarlyOutFraction();
-		if ( !m_DidHit || theirEarlyOut < GetEarlyOutFraction() )
+		if ( !m_DidHit || theirEarlyOut < collector.GetEarlyOutFraction() )
 		{
 			const uint32 contents = Contents( inResult.mSubShapeID2 );
 			if ( PassesMask( contents ) )
 			{
 				// Update our early out fraction
-				UpdateEarlyOutFraction( theirEarlyOut );
+				collector.UpdateEarlyOutFraction( theirEarlyOut );
 
 				// Store hit info locally
 				m_Fraction = inResult.mFraction;
@@ -229,12 +232,12 @@ public:
 // Collector for VJolt_CollidePoint
 // Returns the first hit within the contents mask
 //
-class ContentsCollector_CollidePoint final : public ContentsCollector< JPH::CollidePointCollector >
+class ContentsCollector_CollidePoint final : public ContentsCollector
 {
 public:
 	using ContentsCollector::ContentsCollector;
 
-	void AddHit( const JPH::CollidePointResult &inResult ) override
+	void AddHit( JPH::CollidePointCollector &, const JPH::CollidePointResult &inResult )
 	{
 		// Return the first hit only
 		if ( m_DidHit )
@@ -254,12 +257,12 @@ public:
 //
 // Collector for generic shape casts
 //
-class ContentsCollector_CastShape final : public ContentsCollector< JPH::CastShapeCollector >
+class ContentsCollector_CastShape final : public ContentsCollector
 {
 public:
 	using ContentsCollector::ContentsCollector;
 
-	void AddHit( const JPH::ShapeCastResult &inResult ) override
+	void AddHit( JPH::CastShapeCollector &collector, const JPH::ShapeCastResult &inResult )
 	{
 		const uint32 contents = Contents( inResult.mSubShapeID2 );
 
@@ -268,10 +271,10 @@ public:
 
 		// Test if this collision is closer than the previous one
 		const float theirEarlyOut = inResult.GetEarlyOutFraction();
-		if ( !m_DidHit || theirEarlyOut < GetEarlyOutFraction() )
+		if ( !m_DidHit || theirEarlyOut < collector.GetEarlyOutFraction() )
 		{
 			// Update our early out fraction
-			UpdateEarlyOutFraction( theirEarlyOut );
+			collector.UpdateEarlyOutFraction( theirEarlyOut );
 
 			m_Fraction = inResult.mFraction;
 			m_ResultContents = contents;
@@ -296,21 +299,21 @@ public:
 //
 // Collector for generic shape collides
 //
-class ContentsCollector_CollideShape final : public ContentsCollector< JPH::CollideShapeCollector >
+class ContentsCollector_CollideShape final : public ContentsCollector
 {
 public:
 	using ContentsCollector::ContentsCollector;
 
 	// Called whenever a hit occurs, for compound objects this can be called multiple times
-	void AddHit( const JPH::CollideShapeResult &inResult ) override
+	void AddHit( JPH::CollideShapeCollector &collector, const JPH::CollideShapeResult &inResult )
 	{
 		const uint32 contents = Contents( inResult.mSubShapeID2 );
 
 		contract_assert( PassesMask( contents ) );
 
-		if ( inResult.GetEarlyOutFraction() < GetEarlyOutFraction() )
+		if ( inResult.GetEarlyOutFraction() < collector.GetEarlyOutFraction() )
 		{
-			UpdateEarlyOutFraction( inResult.GetEarlyOutFraction() );
+			collector.UpdateEarlyOutFraction( inResult.GetEarlyOutFraction() );
 
 			m_ResultContents = contents;
 			m_SubShapeID = inResult.mSubShapeID2;
@@ -331,10 +334,10 @@ public:
 //
 // Contents collector for simple collide operations (no contents)
 //
-class ContentsCollector_SimpleCollide final : public JPH::CollideShapeCollector
+class ContentsCollector_SimpleCollide final
 {
 public:
-	void AddHit( const ResultType &inResult ) override
+	void AddHit( JPH::CollideShapeCollector &, const JPH::CollideShapeResult &inResult )
 	{
 		intersection = true;
 	}
@@ -351,7 +354,7 @@ public:
 //
 // Casts a ray against a shape
 //
-static void CastRay( const Ray_t &ray, uint32 contentsMask, IConvexInfo *pConvexInfo, const CPhysCollide *pCollide, const Vector &collideOrigin, const QAngle &collideAngles, trace_t *pTrace )
+static void CastRay( const Ray_t &ray, uint32 contentsMask, const ConvexContentsFn *pConvexInfo, const CPhysCollide *pCollide, const Vector &collideOrigin, const QAngle &collideAngles, trace_t *pTrace )
 {
 	const JPH::Shape *pShape = pCollide->ToShape();
 
@@ -380,7 +383,8 @@ static void CastRay( const Ray_t &ray, uint32 contentsMask, IConvexInfo *pConvex
 
 	// Create our collector and cast away!
 	ContentsCollector_CastRay collector( pShape, contentsMask, pConvexInfo );
-	pShape->CastRay( joltRay, settings, JPH::SubShapeIDCreator(), collector );
+	ks::jolt::CastRayCollector joltCollector( collector );
+	pShape->CastRay( joltRay, settings, JPH::SubShapeIDCreator(), joltCollector );
 
 	if ( !collector.m_DidHit )
 	{
@@ -407,7 +411,7 @@ static void CastRay( const Ray_t &ray, uint32 contentsMask, IConvexInfo *pConvex
 #if defined JPH_DEBUG_RENDERER
 
 	// Debug trace visualizing
-	IVPhysicsDebugOverlay *pOverlay = JoltPhysicsInterface::GetInstance().GetDebugOverlay();
+	IVPhysicsDebugOverlay *pOverlay = IPhysics::GetInstance().GetDebugOverlay();
 	if ( vjolt_trace_debug.GetBool() && vjolt_trace_debug_castray.GetBool() && pOverlay )
 	{
 		JoltPhysicsDebugRenderer &debugRenderer = JoltPhysicsDebugRenderer::GetInstance();
@@ -420,10 +424,10 @@ static void CastRay( const Ray_t &ray, uint32 contentsMask, IConvexInfo *pConvex
 			rayColor.g = 255;
 
 			JPH::Vec3 normal = queryTransform.GetRotation() * pShape->GetSurfaceNormal( collector.m_SubShapeID, joltRay.GetPointOnRay( collector.m_Fraction ) );
-			debugRenderer.DrawArrow( queryTransform * ( joltRay.mOrigin + ( joltRay.mDirection * collector.GetEarlyOutFraction() ) ), queryTransform * ( joltRay.mOrigin + joltRay.mDirection * collector.GetEarlyOutFraction() ) + normal, JPH::Color::sRed, 0.3f );
+			debugRenderer.Jolt().DrawArrow( queryTransform * ( joltRay.mOrigin + ( joltRay.mDirection * joltCollector.GetEarlyOutFraction() ) ), queryTransform * ( joltRay.mOrigin + joltRay.mDirection * joltCollector.GetEarlyOutFraction() ) + normal, JPH::Color::sRed, 0.3f );
 		}
 
-		debugRenderer.DrawArrow( queryTransform * joltRay.mOrigin, queryTransform * ( joltRay.mOrigin + ( joltRay.mDirection * collector.GetEarlyOutFraction() ) ), rayColor, 0.3f );
+		debugRenderer.Jolt().DrawArrow( queryTransform * joltRay.mOrigin, queryTransform * ( joltRay.mOrigin + ( joltRay.mDirection * joltCollector.GetEarlyOutFraction() ) ), rayColor, 0.3f );
 	}
 
 #endif
@@ -432,7 +436,7 @@ static void CastRay( const Ray_t &ray, uint32 contentsMask, IConvexInfo *pConvex
 //
 // Collides a point against a shape
 //
-static void CollidePoint( const Ray_t &ray, uint32 contentsMask, IConvexInfo *pConvexInfo, const CPhysCollide *pCollide, const Vector &collideOrigin, const QAngle &collideAngles, trace_t *pTrace )
+static void CollidePoint( const Ray_t &ray, uint32 contentsMask, const ConvexContentsFn *pConvexInfo, const CPhysCollide *pCollide, const Vector &collideOrigin, const QAngle &collideAngles, trace_t *pTrace )
 {
 	const JPH::Shape *pShape = pCollide->ToShape();
 
@@ -443,7 +447,8 @@ static void CollidePoint( const Ray_t &ray, uint32 contentsMask, IConvexInfo *pC
 	JPH::Vec3 point = queryTransform.InversedRotationTranslation() * SourceToJolt::Distance(ray.m_Start);
 
 	ContentsCollector_CollidePoint collector( pShape, contentsMask, pConvexInfo );
-	pShape->CollidePoint( point, JPH::SubShapeIDCreator(), collector );
+	ks::jolt::CollidePointCollector joltCollector( collector );
+	pShape->CollidePoint( point, JPH::SubShapeIDCreator(), joltCollector );
 
 	// Populate pTrace's members
 	pTrace->fraction     = collector.m_DidHit ? 0.0f : 1.0f;
@@ -458,7 +463,7 @@ static void CollidePoint( const Ray_t &ray, uint32 contentsMask, IConvexInfo *pC
 #if defined JPH_DEBUG_RENDERER
 
 	// Debug trace visualizing
-	IVPhysicsDebugOverlay *pOverlay = JoltPhysicsInterface::GetInstance().GetDebugOverlay();
+	IVPhysicsDebugOverlay *pOverlay = IPhysics::GetInstance().GetDebugOverlay();
 	if ( vjolt_trace_debug.GetBool() && vjolt_trace_debug_collidepoint.GetBool() && pOverlay )
 	{
 		JoltPhysicsDebugRenderer &debugRenderer = JoltPhysicsDebugRenderer::GetInstance();
@@ -470,7 +475,7 @@ static void CollidePoint( const Ray_t &ray, uint32 contentsMask, IConvexInfo *pC
 			rayColor.a = 255;
 		}
 
-		debugRenderer.DrawMarker( point, rayColor, 0.3f );
+		debugRenderer.Jolt().DrawMarker( point, rayColor, 0.3f );
 	}
 
 #endif
@@ -500,7 +505,7 @@ static float CalculateSourceFraction( const Vector &rayDelta, float fraction, co
 //
 // Casts a box against a shape
 //
-static void CastBoxVsShape( const Ray_t &ray, uint32 contentsMask, IConvexInfo *pConvexInfo, const CPhysCollide *pCollide, const Vector &collideOrigin, const QAngle &collideAngles, trace_t *pTrace )
+static void CastBoxVsShape( const Ray_t &ray, uint32 contentsMask, const ConvexContentsFn *pConvexInfo, const CPhysCollide *pCollide, const Vector &collideOrigin, const QAngle &collideAngles, trace_t *pTrace )
 {
 	const JPH::Shape *pShape = pCollide->ToShape();
 
@@ -526,8 +531,10 @@ static void CastBoxVsShape( const Ray_t &ray, uint32 contentsMask, IConvexInfo *
 	settings.mReturnDeepestPoint = true;
 
 	ContentsFilter_Shape filter( contentsMask, pConvexInfo );
+	ks::jolt::ShapeFilter joltFilter( filter );
 	ContentsCollector_CastShape collector( pShape, contentsMask, pConvexInfo );
-	JPH::CollisionDispatch::sCastShapeVsShapeWorldSpace( shapeCast, settings, pShape, JPH::Vec3::sReplicate( 1.0f ), filter, queryTransform, JPH::SubShapeIDCreator(), JPH::SubShapeIDCreator(), collector );
+	ks::jolt::CastShapeCollector joltCollector( collector );
+	JPH::CollisionDispatch::sCastShapeVsShapeWorldSpace( shapeCast, settings, pShape, JPH::Vec3::sReplicate( 1.0f ), joltFilter, queryTransform, JPH::SubShapeIDCreator(), JPH::SubShapeIDCreator(), joltCollector );
 
 	if ( collector.m_DidHit )
 	{
@@ -567,7 +574,7 @@ static void CastBoxVsShape( const Ray_t &ray, uint32 contentsMask, IConvexInfo *
 #if defined JPH_DEBUG_RENDERER
 
 	// Debug trace visualizing
-	IVPhysicsDebugOverlay *pOverlay = JoltPhysicsInterface::GetInstance().GetDebugOverlay();
+	IVPhysicsDebugOverlay *pOverlay = IPhysics::GetInstance().GetDebugOverlay();
 	if ( vjolt_trace_debug.GetBool() && vjolt_trace_debug_castbox.GetBool() && pOverlay )
 	{
 		JoltPhysicsDebugRenderer &debugRenderer = JoltPhysicsDebugRenderer::GetInstance();
@@ -580,10 +587,10 @@ static void CastBoxVsShape( const Ray_t &ray, uint32 contentsMask, IConvexInfo *
 			color.g = 255;
 
 			JPH::Vec3 hitPos = origin + ( direction * collector.m_Fraction );
-			debugRenderer.DrawArrow( hitPos, hitPos + collector.m_PenetrationAxis, JPH::Color::sRed, 0.3f );
+			debugRenderer.Jolt().DrawArrow( hitPos, hitPos + collector.m_PenetrationAxis, JPH::Color::sRed, 0.3f );
 		}
 
-		boxShape.Draw( &debugRenderer, queryTransform, JPH::Vec3::sReplicate( 1.0f ), color, false, false );
+		boxShape.Draw( &debugRenderer.Jolt(), queryTransform, JPH::Vec3::sReplicate( 1.0f ), color, false, false );
 	}
 
 #endif
@@ -592,7 +599,7 @@ static void CastBoxVsShape( const Ray_t &ray, uint32 contentsMask, IConvexInfo *
 //
 // Collides a box against a shape
 //
-static void CollideBoxVsShape( const Ray_t &ray, uint32 contentsMask, IConvexInfo *pConvexInfo, const CPhysCollide *pCollide, const Vector &collideOrigin, const QAngle &collideAngles, trace_t *pTrace )
+static void CollideBoxVsShape( const Ray_t &ray, uint32 contentsMask, const ConvexContentsFn *pConvexInfo, const CPhysCollide *pCollide, const Vector &collideOrigin, const QAngle &collideAngles, trace_t *pTrace )
 {
 	const JPH::Shape *pShape = pCollide->ToShape();
 
@@ -611,12 +618,13 @@ static void CollideBoxVsShape( const Ray_t &ray, uint32 contentsMask, IConvexInf
 	//settings.mBackFaceMode = JPH::EBackFaceMode::CollideWithBackFaces;
 
 	ContentsCollector_CollideShape collector( pShape, contentsMask, pConvexInfo );
+	ks::jolt::CollideShapeCollector joltCollector( collector );
 	JPH::CollisionDispatch::sCollideShapeVsShape(
 		&boxShape, pShape,
 		JPH::Vec3::sReplicate( 1.0f ), JPH::Vec3::sReplicate( 1.0f ),
 		JPH::Mat44::sIdentity(), queryTransform,
 		JPH::SubShapeIDCreator(), JPH::SubShapeIDCreator(),
-		settings, collector );
+		settings, joltCollector );
 
 	pTrace->fraction = collector.m_DidHit ? 0.0f : 1.0f;
 	pTrace->startpos = ray.m_Start + ray.m_StartOffset;
@@ -636,7 +644,7 @@ static void CollideBoxVsShape( const Ray_t &ray, uint32 contentsMask, IConvexInf
 #if defined JPH_DEBUG_RENDERER
 
 	// Debug trace visualizing
-	IVPhysicsDebugOverlay *pOverlay = JoltPhysicsInterface::GetInstance().GetDebugOverlay();
+	IVPhysicsDebugOverlay *pOverlay = IPhysics::GetInstance().GetDebugOverlay();
 	if ( vjolt_trace_debug.GetBool() && vjolt_trace_debug_collidebox.GetBool() && pOverlay )
 	{
 		JoltPhysicsDebugRenderer &debugRenderer = JoltPhysicsDebugRenderer::GetInstance();
@@ -649,7 +657,7 @@ static void CollideBoxVsShape( const Ray_t &ray, uint32 contentsMask, IConvexInf
 			color.g = 255;
 		}
 
-		boxShape.Draw( &debugRenderer, queryTransform, JPH::Vec3::sReplicate( 1.0f ), color, false, false );
+		boxShape.Draw( &debugRenderer.Jolt(), queryTransform, JPH::Vec3::sReplicate( 1.0f ), color, false, false );
 	}
 
 #endif
@@ -697,7 +705,7 @@ static void CollideShapeVsShape( const Vector &start, const Vector &end, const C
 		JPH::AABox collideAABB = pCollideShape->GetWorldSpaceBounds( collideTransform, JPH::Vec3::sReplicate( 1.0f ) );
 
 		// Debug trace visualizing
-		IVPhysicsDebugOverlay *pOverlay = JoltPhysicsInterface::GetInstance().GetDebugOverlay();
+		IVPhysicsDebugOverlay *pOverlay = IPhysics::GetInstance().GetDebugOverlay();
 		if ( vjolt_trace_debug.GetBool() && pOverlay && !pTrace->allsolid )
 		{
 			Vector mins, maxs;
@@ -719,13 +727,14 @@ static void CollideShapeVsShape( const Vector &start, const Vector &end, const C
 		}
 
 		ContentsCollector_SimpleCollide collector;
+		ks::jolt::CollideShapeCollector joltCollector( collector );
 
 		JPH::CollisionDispatch::sCollideShapeVsShape(
 			pSweepShape, pCollideShape,
 			JPH::Vec3::sReplicate( 1.0f ), JPH::Vec3::sReplicate( 1.0f ),
 			sweepTransform, collideTransform,
 			JPH::SubShapeIDCreator(), JPH::SubShapeIDCreator(),
-			JPH::CollideShapeSettings(), collector );
+			JPH::CollideShapeSettings(), joltCollector );
 
 		if ( collector.intersection )
 		{
@@ -741,7 +750,7 @@ static void CollideShapeVsShape( const Vector &start, const Vector &end, const C
 //
 //-------------------------------------------------------------------------------------------------
 
-static void TraceBase( const Ray_t &ray, uint32 contentsMask, IConvexInfo *pConvexInfo, const CPhysCollide *pCollide, const Vector &collideOrigin, const QAngle &collideAngles, trace_t *pTrace )
+static void TraceBase( const Ray_t &ray, uint32 contentsMask, const ConvexContentsFn *pConvexInfo, const CPhysCollide *pCollide, const Vector &collideOrigin, const QAngle &collideAngles, trace_t *pTrace )
 {
 	contract_assert( pCollide && pTrace );
 
@@ -785,24 +794,24 @@ static void TraceBase( const Ray_t &ray, uint32 contentsMask, IConvexInfo *pConv
 //
 //-------------------------------------------------------------------------------------------------
 
-void JoltPhysicsCollision::TraceBox( const Vector &start, const Vector &end, const Vector &mins, const Vector &maxs, const CPhysCollide *pCollide, const Vector &collideOrigin, const QAngle &collideAngles, trace_t *ptr )
+void IPhysicsCollision::TraceBox( const Vector &start, const Vector &end, const Vector &mins, const Vector &maxs, const CPhysCollide *pCollide, const Vector &collideOrigin, const QAngle &collideAngles, trace_t *ptr )
 {
 	Ray_t ray;
 	ray.Init( start, end, mins, maxs );
 	VJoltTrace::TraceBase( ray, MASK_ALL, nullptr, pCollide, collideOrigin, collideAngles, ptr );
 }
 
-void JoltPhysicsCollision::TraceBox( const Ray_t &ray, const CPhysCollide *pCollide, const Vector &collideOrigin, const QAngle &collideAngles, trace_t *ptr )
+void IPhysicsCollision::TraceBox( const Ray_t &ray, const CPhysCollide *pCollide, const Vector &collideOrigin, const QAngle &collideAngles, trace_t *ptr )
 {
 	VJoltTrace::TraceBase( ray, MASK_ALL, nullptr, pCollide, collideOrigin, collideAngles, ptr );
 }
 
-void JoltPhysicsCollision::TraceBox( const Ray_t &ray, unsigned int contentsMask, IConvexInfo *pConvexInfo, const CPhysCollide *pCollide, const Vector &collideOrigin, const QAngle &collideAngles, trace_t *ptr )
+void IPhysicsCollision::TraceBox( const Ray_t &ray, unsigned int contentsMask, const ConvexContentsFn *pConvexInfo, const CPhysCollide *pCollide, const Vector &collideOrigin, const QAngle &collideAngles, trace_t *ptr )
 {
 	VJoltTrace::TraceBase( ray, contentsMask, pConvexInfo, pCollide, collideOrigin, collideAngles, ptr );
 }
 
-void JoltPhysicsCollision::TraceCollide( const Vector &start, const Vector &end, const CPhysCollide *pSweepCollide, const QAngle &sweepAngles, const CPhysCollide *pCollide, const Vector &collideOrigin, const QAngle &collideAngles, trace_t *pTrace )
+void IPhysicsCollision::TraceCollide( const Vector &start, const Vector &end, const CPhysCollide *pSweepCollide, const QAngle &sweepAngles, const CPhysCollide *pCollide, const Vector &collideOrigin, const QAngle &collideAngles, trace_t *pTrace )
 {
 	VJoltTrace::CollideShapeVsShape( start, end, pSweepCollide, sweepAngles, pCollide, collideOrigin, collideAngles, pTrace );
 }

@@ -643,6 +643,7 @@ void GetDispNodeTriVerts( CCoreDispInfo *pDisp, int nodeIndex, int triIndex, Vec
 //-----------------------------------------------------------------------------
 //-----------------------------------------------------------------------------
 CCoreDispInfo::CCoreDispInfo()
+	: CDispUtilsHelper( KindOf( this ) )
 {
 	m_pVerts = nullptr;
 	m_RenderIndices = nullptr;
@@ -831,22 +832,22 @@ void CCoreDispInfo::SetDispUtilsHelperInfo( CCoreDispInfo **ppListBase, int list
 	m_ListSize = listSize;
 }
 
-const CPowerInfo* CCoreDispInfo::GetPowerInfo() const
+const CPowerInfo* CCoreDispInfo::GetPowerInfo_Impl() const
 {
 	return ::GetPowerInfo( GetPower() );
 }
 
-CDispNeighbor* CCoreDispInfo::GetEdgeNeighbor( int index )
+CDispNeighbor* CCoreDispInfo::GetEdgeNeighbor_Impl( int index )
 {
 	return GetSurface()->GetEdgeNeighbor( index );
 }
 
-CDispCornerNeighbors* CCoreDispInfo::GetCornerNeighbors( int index )
+CDispCornerNeighbors* CCoreDispInfo::GetCornerNeighbors_Impl( int index )
 {
 	return GetSurface()->GetCornerNeighbors( index );
 }
 
-CDispUtilsHelper* CCoreDispInfo::GetDispUtilsByIndex( int index )
+CDispUtilsHelper* CCoreDispInfo::GetDispUtilsByIndex_Impl( int index )
 {
 	contract_assert( m_ppListBase );
 	return index == 0xFFFF ? 0 : m_ppListBase[index];

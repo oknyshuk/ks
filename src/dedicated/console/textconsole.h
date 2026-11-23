@@ -6,35 +6,32 @@
 #if !defined TEXTCONSOLE_H
 #define TEXTCONSOLE_H
 
+import ks.platform;
+import std;
+
 #define MAX_CONSOLE_TEXTLEN 256
 #define MAX_BUFFER_LINES	30
 
 //class IBaseSystem;
 
-class CTextConsole  
+class CTextConsole
 {
 public:
-	virtual ~CTextConsole()
-	{
-	};
+	bool		Init();
+	void		ShutDown( void );
+	void		Print( char * pszMsg );
 
-	virtual bool		Init ( /*IBaseSystem * system*/ );
-	virtual void		ShutDown( void );
-	virtual void		Print( char * pszMsg );
+	void		SetTitle( char * pszTitle )			{ };
+	void		SetStatusLine( char * pszStatus )	{ };
+	void		UpdateStatus()						{ };
 
-	virtual void		SetTitle( char * pszTitle )			{ };
-	virtual void		SetStatusLine( char * pszStatus )	{ };
-	virtual void		UpdateStatus()						{ };
+	void		PrintRaw( char * pszMsg, int nChars = 0 );
+	void		Echo( char * pszMsg, int nChars = 0 );
+	char *		GetLine( void );
+	int			GetWidth( void );
 
-	// Must be provided by children
-	virtual void		PrintRaw( char * pszMsg, int nChars = 0 )	= 0;
-	virtual void		Echo( char * pszMsg, int nChars = 0 )	= 0;
-	virtual char *		GetLine( void )								= 0;
-	virtual int			GetWidth( void )							= 0;
-
-	virtual void		SetVisible( bool visible );
-	virtual bool		IsVisible();
-
+	void		SetVisible( bool visible );
+	bool		IsVisible();
 
 protected:
 	char	m_szConsoleText[ MAX_CONSOLE_TEXTLEN ];						// console text buffer
@@ -62,6 +59,14 @@ protected:
 	void	ReceiveDownArrow( void );
 	void	ReceiveLeftArrow( void );
 	void	ReceiveRightArrow( void );
+
+	bool	InitBase();
+	int		kbhit( void );
+
+	bool m_bConDebug;
+
+	ks::platform::terminal_state *termStored = nullptr;
+	std::FILE *tty;
 };
 
 #endif // !defined

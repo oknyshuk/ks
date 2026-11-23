@@ -2,43 +2,58 @@
 // Copyright (c) 1996-2005 Valve Corporation
 
 module;
-#include <stdio.h>
-#include <string.h>
 #include <wchar.h>
-#include <math.h>
-#include <stdlib.h>
 #include "localize/ilocalize.h"
 #include "utils/common/scriplib.h"
 module ks.client;
 
+
+import :entity_kinds;
 import std;
+import std.compat;
 import ks.core.platform;
 import ks.platform;
-import ks.simd;
 import ks.tier1.convar;
 import ks.tier1.interfaces;
 import ks.tier1.keyvalues;
 import ks.tier1.reflect_wirevar;
 import ks.tier1.strtools;
-import :props;
-import :baseanimatedtextureproxy;
-import :iinput;
-import :util;
+import :animating;
+import :brush;
+import :clientmode;
+import :combat_character;
+import :core_types;
+import :cstrike15.gamerules;
+import :cstrike15.hud;
+import :cstrike15.player;
+import :cstrike15.stats;
+import :cstrike15.weapons;
+import :effects;
+import :entity;
+import :entity_core;
+import :entity_handle;
+import :entity_list;
+import :env_lighting;
+import :flex;
+import :game_system;
+import :gamerules;
+import :hud_core;
+import :particles;
+import :player;
+import :reflect_fields;
+import :render;
+import :shared_defs;
+import :vscript_glue;
+import :weapon_info;
 import :cstrike15.bot.bot;
 import :cstrike15.buy_presets.buy;
-import :cstrike15.cs_player;
-import :cstrike15.cs_shareddefs;
 import :precache;
 import ks.game.shareddefs;
 import :achievements_and_stats_interface;
-import :baseentity;
-import :sharedvar;
 import :cstrike15.cs_player_shared;
 import :econ.econ_item_schema_minimal;
-import :particlemgr;
 import ks.tier1.createinterface;
 import ks.tier1.registry;
-import :noopanimcontroller;
 import ks.core.dbg;
 import ks.tier1.iconvar;
 import ks.game.gamemovement;
@@ -87,19 +102,19 @@ void BuyPresetManager::GetCurrentLoadout( WeaponSet *weaponSet )
 	weaponSet->m_helmet = player->HasHelmet();
 
 	// Grab current smoke grenade
-	pWeapon = dynamic_cast< CWeaponCSBase * >(player->GetCSWeapon( WEAPON_SMOKEGRENADE ));
+	pWeapon = entity_cast<CWeaponCSBase>(player->GetCSWeapon( WEAPON_SMOKEGRENADE ));
 	pInfo = GetWeaponInfo( WEAPON_SMOKEGRENADE );
 	int ammoType = (pInfo)?pInfo->GetPrimaryAmmoType():0;
 	weaponSet->m_smokeGrenade = (pWeapon && player->GetAmmoCount( ammoType ));
 
 	// Grab current HE grenade
-	pWeapon = dynamic_cast< CWeaponCSBase * >(player->GetCSWeapon( WEAPON_HEGRENADE ));
+	pWeapon = entity_cast<CWeaponCSBase>(player->GetCSWeapon( WEAPON_HEGRENADE ));
 	pInfo = GetWeaponInfo( WEAPON_HEGRENADE );
 	ammoType = (pInfo)?pInfo->GetPrimaryAmmoType():0;
 	weaponSet->m_HEGrenade = (pWeapon && player->GetAmmoCount( ammoType ));
 
 	// Grab current flashbangs
-	pWeapon = dynamic_cast< CWeaponCSBase * >(player->GetCSWeapon( WEAPON_FLASHBANG ));
+	pWeapon = entity_cast<CWeaponCSBase>(player->GetCSWeapon( WEAPON_FLASHBANG ));
 	pInfo = GetWeaponInfo( WEAPON_FLASHBANG );
 	ammoType = (pInfo)?pInfo->GetPrimaryAmmoType():0;
 	weaponSet->m_flashbangs = (!pWeapon) ? 0 : player->GetAmmoCount( ammoType );
@@ -221,7 +236,7 @@ void WeaponSet::GetCurrent( int& cost, WeaponSet& ws ) const
 
 	//-------------------------------------------------------------------------
 	// Smoke grenade
-	pWeapon = dynamic_cast< CWeaponCSBase * >(player->GetCSWeapon( WEAPON_SMOKEGRENADE ));
+	pWeapon = entity_cast<CWeaponCSBase>(player->GetCSWeapon( WEAPON_SMOKEGRENADE ));
 	pInfo = GetWeaponInfo( WEAPON_SMOKEGRENADE );
 	int ammoType = (pInfo)?pInfo->GetPrimaryAmmoType():0;
 
@@ -235,7 +250,7 @@ void WeaponSet::GetCurrent( int& cost, WeaponSet& ws ) const
 
 	//-------------------------------------------------------------------------
 	// HE grenade
-	pWeapon = dynamic_cast< CWeaponCSBase * >(player->GetCSWeapon( WEAPON_HEGRENADE ));
+	pWeapon = entity_cast<CWeaponCSBase>(player->GetCSWeapon( WEAPON_HEGRENADE ));
 	pInfo = GetWeaponInfo( WEAPON_HEGRENADE );
 	ammoType = (pInfo)?pInfo->GetPrimaryAmmoType():0;
 
@@ -249,7 +264,7 @@ void WeaponSet::GetCurrent( int& cost, WeaponSet& ws ) const
 
 	//-------------------------------------------------------------------------
 	// Flashbang grenades
-	pWeapon = dynamic_cast< CWeaponCSBase * >(player->GetCSWeapon( WEAPON_FLASHBANG ));
+	pWeapon = entity_cast<CWeaponCSBase>(player->GetCSWeapon( WEAPON_FLASHBANG ));
 	pInfo = GetWeaponInfo( WEAPON_FLASHBANG );
 	ammoType = (pInfo)?pInfo->GetPrimaryAmmoType():0;
 
@@ -777,7 +792,7 @@ BuyPreset::BuyPreset( const BuyPreset& other )
 }
 
 //--------------------------------------------------------------------------------------------------------------
-BuyPreset::~BuyPreset()
+BuyPreset::~BuyPreset() noexcept
 {
 }
 

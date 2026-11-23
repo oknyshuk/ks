@@ -9,7 +9,7 @@ class AchievementsAndStatsInterface
 public:
     AchievementsAndStatsInterface() { }
 
-    virtual void DisplayPanel() {}
-    virtual void ReleasePanel() {}
-	virtual int GetAchievementsPanelMinWidth( void ) const { return 0; }
+    void DisplayPanel() {}
+    void ReleasePanel() {}
+	int GetAchievementsPanelMinWidth( void ) const { return 0; }
 };

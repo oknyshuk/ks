@@ -2,12 +2,12 @@
 // Copyright (c) 1996-2005 Valve Corporation
 
 import ks.platform;
-import ks.simd;
 #include "BaseVSShader.h"
 import std;
 #include "filmgrain_vs20.inc"
 #include "hsl_filmgrain_pass2_ps20.inc"
 #include "hsl_filmgrain_pass2_ps20b.inc"
+#include "shader_classes.h"
 
 //
 // Second pass merely converts from HSL back to RGB space, noise was already applied in first pass

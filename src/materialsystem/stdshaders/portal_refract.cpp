@@ -3,6 +3,7 @@
 
 #include "BaseVSShader.h"
 #include "portal_refract_helper.h"
+#include "shader_classes.h"
 
 DEFINE_FALLBACK_SHADER( PortalRefract, PortalRefract_dx9 )
 BEGIN_VS_SHADER( PortalRefract_dx9, "PortalRefract" )
@@ -20,7 +21,7 @@ BEGIN_VS_SHADER( PortalRefract_dx9, "PortalRefract" )
 		SHADER_PARAM( USEONSTATICPROP, SHADER_PARAM_TYPE_BOOL, "0", "Activate special mode to use this shader on a static prop" )
 	END_SHADER_PARAMS
 
-	void SetupVarsPortalRefract( PortalRefractVars_t &info )
+	void CShader::SetupVarsPortalRefract( PortalRefractVars_t &info )
 	{
 		info.m_nStage = STAGE;
 		info.m_nPortalOpenAmount = PORTALOPENAMOUNT;
@@ -35,7 +36,7 @@ BEGIN_VS_SHADER( PortalRefract_dx9, "PortalRefract" )
 		info.m_nUseOnStaticProp = USEONSTATICPROP;
 	}
 
-	bool NeedsPowerOfTwoFrameBufferTexture( IMaterialVar **params, bool bCheckSpecificToThisFrame ) const 
+	bool CShader::NeedsPowerOfTwoFrameBufferTexture_Impl( IMaterialVar **params, bool bCheckSpecificToThisFrame ) const 
 	{
 		// For setting model flag at load time
 		if ( bCheckSpecificToThisFrame == false )

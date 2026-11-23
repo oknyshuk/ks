@@ -20,7 +20,6 @@ import ks.core.scratcharena;
 import ks.core.types;
 import ks.core.vprof;
 import ks.platform;
-import ks.simd;
 import ks.tier1.byte_reader;
 import ks.tier1.convar;
 import ks.tier1.diff;
@@ -81,7 +80,6 @@ constexpr auto SHADER_COMBO_SPEW_VERBOSE = 1;
 constexpr auto MAX_BONES = 3;
 
 // debugging aid
-constexpr auto MAX_SHADER_HISTORY = 16;
 
 inline constexpr char SHADER_FNAME_EXTENSION[] = ".vcs";
 
@@ -281,251 +279,24 @@ inline int FindShaderStaticCombo( uint32 nStaticComboID, const ShaderHeader_t& h
 	return BinarySearchCombos( nStaticComboID, header.m_nNumStaticCombos, pRecords );
 }
 
-// cache redundant i/o fetched components of the vcs files
-struct ShaderFileCache_t
+int ShaderFileCache_t::FindCombo( uint32 nStaticComboID )
 {
-	std::string_view	m_Name;			// views into m_ShaderSymbolTable
-	std::string_view	m_Filename;
-	ShaderHeader_t		m_Header;
-	bool				m_bVertexShader;
-
-	// valid for diff version only - contains the microcode used as the reference for diff algorithm
-	std::vector< std::byte >	m_ReferenceCombo;
-
-	// valid for ver5 only - contains the directory
-	std::vector< StaticComboRecord_t >	m_StaticComboRecords;
-	std::vector< StaticComboAliasRecord_t > m_StaticComboDupRecords;
-
-	ShaderFileCache_t()
-	{
-		// invalid until version established
-		m_Header.m_nVersion = 0;
-	}
-
-	bool IsValid() const
-	{
-		return m_Header.m_nVersion != 0;
-	}
-
-	bool IsOldVersion() const
-	{
-		return m_Header.m_nVersion < 5;
-	}
-
-	int IsVersion6() const
-	{
-		return ( m_Header.m_nVersion == 6 );
-	}
-
-	int FindCombo( uint32 nStaticComboID )
-	{
-		int nSearchAliases = BinarySearchCombos( nStaticComboID, std::ssize( m_StaticComboDupRecords ), m_StaticComboDupRecords.data() );
-		if ( nSearchAliases != -1 )
-			nStaticComboID = m_StaticComboDupRecords[nSearchAliases].m_nSourceStaticCombo;
-		return FindShaderStaticCombo( nStaticComboID, m_Header, m_StaticComboRecords.data() );
-	}
-
-	bool operator==( const ShaderFileCache_t& a ) const
-	{
-		return m_Name.data() == a.m_Name.data() && m_bVertexShader == a.m_bVertexShader;
-	}
-};
-
-
-//-----------------------------------------------------------------------------
-// Vertex + pixel shader manager
-//-----------------------------------------------------------------------------
-class CShaderManager
-{
-public:
-	CShaderManager();
-	~CShaderManager();
-
-	// Methods of IShaderManager
-	void				Init();
-	void				Shutdown();
-	// Sets which dynamic version of the vertex + pixel shader to use
-	void				SetVertexShaderIndex( int vshIndex ) { m_nVertexShaderIndex = vshIndex; }
-	void				SetPixelShaderIndex( int pshIndex ) { m_nPixelShaderIndex = pshIndex; }
-	IShaderBuffer		*CompileShader( const char *pProgram, std::size_t nBufLen, const char *pShaderVersion );
-	VertexShaderHandle_t CreateVertexShader( IShaderBuffer* pShaderBuffer );
-	void				DestroyVertexShader( VertexShaderHandle_t hShader );
-	PixelShaderHandle_t CreatePixelShader( IShaderBuffer* pShaderBuffer );
-	void				DestroyPixelShader( PixelShaderHandle_t hShader );
-	VertexShader_t		CreateVertexShader( const char *pVertexShaderFile, int nStaticVshIndex = 0, char *debugLabel = nullptr );
-	PixelShader_t		CreatePixelShader( const char *pPixelShaderFile, int nStaticPshIndex = 0, char *debugLabel = nullptr );
-	void				SetVertexShader( VertexShader_t shader );
-	void				SetPixelShader( PixelShader_t shader );
-	void				BindVertexShader( VertexShaderHandle_t shader );
-	void				BindPixelShader( PixelShaderHandle_t shader );
-	void				*GetCurrentVertexShader();
-	void				*GetCurrentPixelShader();
-	void				ResetShaderState();
-	void				FlushShaders();
-	void				ClearVertexAndPixelShaderRefCounts();
-	void				PurgeUnusedVertexAndPixelShaders();
-	void						SpewVertexAndPixelShaders();
-	const char					*GetActiveVertexShaderName();
-	const char					*GetActivePixelShaderName();
-	bool						CreateDynamicCombos_Ver4( void *pContext, uint8 *pComboBuffer );
-	bool						CreateDynamicCombos_Ver5( void *pContext, uint8 *pComboBuffer, char *debugLabel = nullptr );
-
-
-	HardwareShader_t	GetVertexShader( VertexShader_t vs, int dynIdx );
-	HardwareShader_t	GetPixelShader( PixelShader_t ps, int dynIdx );
-
-	// Destroys all shaders
-	void						DestroyAllShaders();
-
-	void				AddShaderComboInformation( const ShaderComboSemantics_t *pSemantics );
-
-	void SetPixelShaderState_Internal( HardwareShader_t shader, DataCacheHandle_t hCachedShader  );
-	void SetVertexShaderState_Internal( HardwareShader_t shader, DataCacheHandle_t hCachedShader );
-
-
-private:
-	struct ShaderStaticCombos_t
-	{
-		int					m_nCount;
-		int					m_nNumDynamicCombosAfterSkips;
-
-		HardwareShader_t	*m_pHardwareShaders;
-		struct ShaderCreationData_t
-		{
-			std::vector< uint8 > 	ByteCode;
-			uint32 				iCentroidMask;
-		};
-
-		ShaderCreationData_t *m_pCreationData;
-	};
-	
-	struct ShaderLookup_t
-	{
-		std::string_view		m_Name;			// view into m_ShaderSymbolTable
-		int						m_nStaticIndex;
-		ShaderStaticCombos_t	m_ShaderStaticCombos;
-		DWORD					m_Flags;
-		int						m_nRefCount;
-		ShaderFileCache_t		*m_pShaderFileCache;
-
-		// for queued loading, bias an aligned optimal buffer forward to correct location
-		int						m_nDataOffset;
-
-		// diff version, valid during load only
-		ShaderDictionaryEntry_t	*m_pComboDictionary;
-
-		ShaderLookup_t()
-		{
-			m_Flags = 0;
-			m_nRefCount = 0;
-			m_ShaderStaticCombos.m_nCount = 0;
-			m_ShaderStaticCombos.m_pHardwareShaders = 0;
-			m_ShaderStaticCombos.m_pCreationData = 0;
-			m_ShaderStaticCombos.m_nNumDynamicCombosAfterSkips = 0;
-			m_pComboDictionary = nullptr;
-		}
-		void IncRefCount()
-		{
-			m_nRefCount++;
-		}
-		bool operator==( const ShaderLookup_t& a ) const
-		{
-			return m_Name.data() == a.m_Name.data() && m_nStaticIndex == a.m_nStaticIndex;
-		}
-	};
-
-private:
-	void					CreateStaticShaders();
-	void					DestroyStaticShaders();
-
-	// The low-level dx call to set the vertex shader state
-	inline void				SetVertexShaderState( HardwareShader_t shader, DataCacheHandle_t hCachedShader = DC_INVALID_HANDLE )
-	{
-		if ( m_HardwareVertexShader != shader )
-		{
-			SetVertexShaderState_Internal( shader, hCachedShader );
-		}
-	}
-
-	// The low-level dx call to set the pixel shader state
-	inline void				SetPixelShaderState( HardwareShader_t shader, DataCacheHandle_t hCachedShader = DC_INVALID_HANDLE )
-	{
-		if ( m_HardwarePixelShader != shader )
-		{
-			SetPixelShaderState_Internal( shader, hCachedShader );
-		}
-	}
-
-	typedef std::list< ShaderLookup_t > ShaderDict_t;
-
-	// VertexShader_t/PixelShader_t handles are the addresses of dictionary entries
-	static ShaderLookup_t	&ShaderLookup( intp hShader ) { return *(ShaderLookup_t *)hShader; }
-	static intp				ShaderHandle( ShaderLookup_t &lookup ) { return (intp)&lookup; }
-
-	// Destroy a particular vertex shader; returns the next entry
-	ShaderDict_t::iterator	DestroyVertexShader( ShaderDict_t::iterator shader );
-	// Destroy a particular pixel shader; returns the next entry
-	ShaderDict_t::iterator	DestroyPixelShader( ShaderDict_t::iterator shader );
-
-	bool					LoadAndCreateShaders( ShaderLookup_t &lookup, bool bVertexShader, char *debugLabel = nullptr );
-	bool					DoesShaderCRCMatchSourceCode( const char *pFileName, uint32 crc32, uint32 &sourceCRC );
-	FileHandle_t			OpenFileAndLoadHeader( const char *pFileName, ShaderHeader_t *pHeader );
-
-	void					DisassembleShader( ShaderLookup_t *pLookup, int dynamicCombo, uint8 *pByteCode );
-	void					WriteTranslatedFile( ShaderLookup_t *pLookup, int dynamicCombo, char *pFileContents, char *pFileExtension );
-
-	// OSX only, no-op otherwise
-	void					SaveShaderCache( char *cacheName );	// query GLM pair cache for all active shader pairs and write them to disk in named file
-	bool					LoadShaderCache( char *cacheName );	// read named file, establish compiled shader sets for each vertex+static and pixel+static, then link pairs as listed in table
-
-	// The current vertex and pixel shader index
-	int m_nVertexShaderIndex;
-	int m_nPixelShaderIndex;
-
-	// lists: handles point at the entries, which must not move
-	ShaderDict_t m_VertexShaderDict;
-	ShaderDict_t m_PixelShaderDict;
-
-	ks::intern_pool m_ShaderSymbolTable;
-
-	// The current vertex and pixel shader
-	HardwareShader_t	m_HardwareVertexShader;
-	HardwareShader_t	m_HardwarePixelShader;
-
-	// Entries are only added or purged all at once; a deque so lookups can point at them
-	std::deque< ShaderFileCache_t > m_ShaderFileCache;
-
-	// false, creates during init.
-	// true, creates on access, helps reduce d3d memory for tools, but causes i/o hitches.
-	bool m_bCreateShadersOnDemand;
-
-#if defined( _DEBUG )
-	// for debugging (can't resolve UtlSym)
-	// need some history because 360 d3d has rips related to sequencing
-	char	vshDebugName[MAX_SHADER_HISTORY][64];
-	int		vshDebugIndex;
-	char	pshDebugName[MAX_SHADER_HISTORY][64];
-	int		pshDebugIndex;
-#endif
-
-};
-
+	int nSearchAliases = BinarySearchCombos( nStaticComboID, std::ssize( m_StaticComboDupRecords ), m_StaticComboDupRecords.data() );
+	if ( nSearchAliases != -1 )
+		nStaticComboID = m_StaticComboDupRecords[nSearchAliases].m_nSourceStaticCombo;
+	return FindShaderStaticCombo( nStaticComboID, m_Header, m_StaticComboRecords.data() );
+}
 
 //-----------------------------------------------------------------------------
 // Singleton accessor
 //-----------------------------------------------------------------------------
-static CShaderManager s_ShaderManager;
-
-// IShaderManager is a stateless facade that forwards to the one shader manager.
-static IShaderManager s_ShaderManagerFacade;
-IShaderManager *g_pShaderManager = &s_ShaderManagerFacade;
-static CShaderManager &ShaderManagerImpl() { return s_ShaderManager; }
-#include "ishadermanager_facade.inl"
+static IShaderManager s_ShaderManager;
+IShaderManager *g_pShaderManager = &s_ShaderManager;
 
 //-----------------------------------------------------------------------------
 // Constructor, destructor
 //-----------------------------------------------------------------------------
-CShaderManager::CShaderManager() : 
+IShaderManager::IShaderManager() : 
 	m_ShaderSymbolTable( true /* caseInsensitive */ )
 {
 	m_bCreateShadersOnDemand = false;
@@ -536,7 +307,7 @@ CShaderManager::CShaderManager() :
 #endif
 }
 
-CShaderManager::~CShaderManager()
+IShaderManager::~IShaderManager()
 {
 }
 
@@ -549,7 +320,7 @@ inline constexpr char REMOTE_SHADER_COMPILE_PORT[] = "20000";
 //-----------------------------------------------------------------------------
 // Initialization, shutdown
 //-----------------------------------------------------------------------------
-void CShaderManager::Init()
+void IShaderManager::Init()
 {
 	// incompatible with the 360, violates loading system
 	// only used by PC to help tools reduce d3d footprint
@@ -559,7 +330,7 @@ void CShaderManager::Init()
 
 }
 
-void CShaderManager::Shutdown()
+void IShaderManager::Shutdown()
 {
 
 
@@ -571,7 +342,7 @@ void CShaderManager::Shutdown()
 //-----------------------------------------------------------------------------
 // Compiles shaders
 //-----------------------------------------------------------------------------
-IShaderBuffer *CShaderManager::CompileShader( const char *pProgram, std::size_t nBufLen, const char *pShaderVersion )
+IShaderBuffer *IShaderManager::CompileShader( const char *pProgram, std::size_t nBufLen, const char *pShaderVersion )
 {
 
 	DevWarning( "ERROR: CompileShader called in a non-DYNAMIC_SHADER_COMPILE build!\n" );
@@ -581,7 +352,7 @@ IShaderBuffer *CShaderManager::CompileShader( const char *pProgram, std::size_t 
 }
 
 
-VertexShaderHandle_t CShaderManager::CreateVertexShader( IShaderBuffer* pShaderBuffer )
+VertexShaderHandle_t IShaderManager::CreateVertexShader( IShaderBuffer* pShaderBuffer )
 {
 	// Create the vertex shader
 	IDirect3DVertexShader9 *pVertexShader = nullptr;
@@ -598,7 +369,7 @@ VertexShaderHandle_t CShaderManager::CreateVertexShader( IShaderBuffer* pShaderB
 	return (VertexShaderHandle_t)pVertexShader;
 }
 
-void CShaderManager::DestroyVertexShader( VertexShaderHandle_t hShader )
+void IShaderManager::DestroyVertexShader( VertexShaderHandle_t hShader )
 {
 	if ( hShader == VERTEX_SHADER_HANDLE_INVALID )
 		return;
@@ -610,7 +381,7 @@ void CShaderManager::DestroyVertexShader( VertexShaderHandle_t hShader )
 	( pVertexShader->Release() );
 }
 
-PixelShaderHandle_t CShaderManager::CreatePixelShader( IShaderBuffer* pShaderBuffer )
+PixelShaderHandle_t IShaderManager::CreatePixelShader( IShaderBuffer* pShaderBuffer )
 {
 	// Create the vertex shader
 	IDirect3DPixelShader9 *pPixelShader = nullptr;
@@ -627,7 +398,7 @@ PixelShaderHandle_t CShaderManager::CreatePixelShader( IShaderBuffer* pShaderBuf
 	return (PixelShaderHandle_t)pPixelShader;
 }
 
-void CShaderManager::DestroyPixelShader( PixelShaderHandle_t hShader )
+void IShaderManager::DestroyPixelShader( PixelShaderHandle_t hShader )
 {
 	if ( hShader == PIXEL_SHADER_HANDLE_INVALID )
 		return;
@@ -648,7 +419,7 @@ HardwareShader_t s_pIllegalMaterialPS = INVALID_HARDWARE_SHADER;
 //-----------------------------------------------------------------------------
 // Static methods
 //-----------------------------------------------------------------------------
-void CShaderManager::CreateStaticShaders()
+void IShaderManager::CreateStaticShaders()
 {
 
 	// GR - hack for illegal materials
@@ -661,7 +432,7 @@ void CShaderManager::CreateStaticShaders()
 	Dx9Device()->CreatePixelShader( psIllegalMaterial, ( IDirect3DPixelShader9 ** )&s_pIllegalMaterialPS );
 }
 
-void CShaderManager::DestroyStaticShaders()
+void IShaderManager::DestroyStaticShaders()
 {
 	// GR - invalid material hack
 	// destroy internal shader
@@ -675,7 +446,7 @@ void CShaderManager::DestroyStaticShaders()
 //-----------------------------------------------------------------------------
 // Open the shader file, optionally gets the header
 //-----------------------------------------------------------------------------
-FileHandle_t CShaderManager::OpenFileAndLoadHeader( const char *pFileName, ShaderHeader_t *pHeader )
+FileHandle_t IShaderManager::OpenFileAndLoadHeader( const char *pFileName, ShaderHeader_t *pHeader )
 {
 	FileHandle_t fp = g_pFullFileSystem->Open( pFileName, "rb", "PLATFORM" );
 	if ( fp == FILESYSTEM_INVALID_HANDLE )
@@ -714,7 +485,7 @@ FileHandle_t CShaderManager::OpenFileAndLoadHeader( const char *pFileName, Shade
 //---------------------------------------------------------------------------------------------------------
 // Writes text files named for looked-up shaders.  Used by GL shader translator to dump code for debugging
 //---------------------------------------------------------------------------------------------------------
-void CShaderManager::WriteTranslatedFile( ShaderLookup_t *pLookup, int dynamicCombo, char *pFileContents, char *pFileExtension )
+void IShaderManager::WriteTranslatedFile( ShaderLookup_t *pLookup, int dynamicCombo, char *pFileContents, char *pFileExtension )
 {
 	const char *pName = pLookup->m_Name.data();
 	int nNumChars = V_strlen( pFileContents );
@@ -728,14 +499,14 @@ void CShaderManager::WriteTranslatedFile( ShaderLookup_t *pLookup, int dynamicCo
 //-----------------------------------------------------------------------------
 // Disassemble a shader for debugging. Writes .asm files.
 //-----------------------------------------------------------------------------
-void CShaderManager::DisassembleShader( ShaderLookup_t *pLookup, int dynamicCombo, uint8 *pByteCode )
+void IShaderManager::DisassembleShader( ShaderLookup_t *pLookup, int dynamicCombo, uint8 *pByteCode )
 {
 }
 
 //-----------------------------------------------------------------------------
 // Create dynamic combos
 //-----------------------------------------------------------------------------
-bool CShaderManager::CreateDynamicCombos_Ver4( void *pContext, uint8 *pComboBuffer )
+bool IShaderManager::CreateDynamicCombos_Ver4( void *pContext, uint8 *pComboBuffer )
 {
 	ks::ScratchArena<> scratch;
 	ShaderLookup_t* pLookup = (ShaderLookup_t *)pContext;
@@ -852,7 +623,7 @@ static uint32 NextULONG( uint8 * &pData )
 	pData += sizeof( nRet );
 	return nRet;
 }
-bool CShaderManager::CreateDynamicCombos_Ver5( void *pContext, uint8 *pComboBuffer, char *debugLabel )
+bool IShaderManager::CreateDynamicCombos_Ver5( void *pContext, uint8 *pComboBuffer, char *debugLabel )
 {
 	ShaderLookup_t* pLookup = (ShaderLookup_t *)pContext;
 	ShaderFileCache_t *pFileCache = pLookup->m_pShaderFileCache;
@@ -1093,7 +864,7 @@ void PrintComboDesc( const char *pShaderName, int nStaticComboID, int nDynamicCo
 //-----------------------------------------------------------------------------
 // Loads all shaders
 //-----------------------------------------------------------------------------
-bool CShaderManager::LoadAndCreateShaders( ShaderLookup_t &lookup, bool bVertexShader, char *debugLabel )
+bool IShaderManager::LoadAndCreateShaders( ShaderLookup_t &lookup, bool bVertexShader, char *debugLabel )
 {
 	const char *pName = lookup.m_Name.data();
 
@@ -1277,7 +1048,7 @@ bool CShaderManager::LoadAndCreateShaders( ShaderLookup_t &lookup, bool bVertexS
 	lookup.m_nDataOffset = nStartingOffset - nAlignedOffset;
 
 	bool bOK = true;
-	//printf("\n CShaderManager::LoadAndCreateShaders - reading %d bytes from file offset %d", nAlignedBytesToRead, nAlignedOffset);
+	//printf("\n IShaderManager::LoadAndCreateShaders - reading %d bytes from file offset %d", nAlignedBytesToRead, nAlignedOffset);
 	// single optimal read of all dynamic combos into monolithic buffer
 	uint8 *pOptimalBuffer = (uint8 *)g_pFullFileSystem->AllocOptimalReadBuffer( hFile, nAlignedBytesToRead, nAlignedOffset );
 	g_pFullFileSystem->Seek( hFile, nAlignedOffset, FILESYSTEM_SEEK_HEAD );
@@ -1374,12 +1145,12 @@ int KeyValueNameCompare( const PKEYVALUES *pLeft, const PKEYVALUES *pRight )
 }
 
 
-void	CShaderManager::SaveShaderCache( char *cacheName )
+void	IShaderManager::SaveShaderCache( char *cacheName )
 {
 
 }
 
-bool	CShaderManager::LoadShaderCache( char *cacheName )
+bool	IShaderManager::LoadShaderCache( char *cacheName )
 {
 	return false;	// have to return a value on Windows build to appease compiler
 }
@@ -1389,7 +1160,7 @@ bool	CShaderManager::LoadShaderCache( char *cacheName )
 //-----------------------------------------------------------------------------
 // Creates and destroys vertex shaders
 //-----------------------------------------------------------------------------
-VertexShader_t CShaderManager::CreateVertexShader( const char *pFileName, int nStaticVshIndex, char *debugLabel )
+VertexShader_t IShaderManager::CreateVertexShader( const char *pFileName, int nStaticVshIndex, char *debugLabel )
 {
 
 	if ( !pFileName )
@@ -1408,7 +1179,7 @@ VertexShader_t CShaderManager::CreateVertexShader( const char *pFileName, int nS
 	}
 	else
 	{
-		//printf("\nCShaderManager::CreateVertexShader( filename = %s, staticVshIndex = %d - not in cache", pFileName, nStaticVshIndex );
+		//printf("\nIShaderManager::CreateVertexShader( filename = %s, staticVshIndex = %d - not in cache", pFileName, nStaticVshIndex );
 	
 		shader = ShaderHandle( m_VertexShaderDict.emplace_back( lookup ) );
 		if ( !LoadAndCreateShaders( ShaderLookup( shader ), true, debugLabel ) )
@@ -1423,7 +1194,7 @@ VertexShader_t CShaderManager::CreateVertexShader( const char *pFileName, int nS
 //-----------------------------------------------------------------------------
 // Create pixel shader
 //-----------------------------------------------------------------------------
-PixelShader_t CShaderManager::CreatePixelShader( const char *pFileName, int nStaticPshIndex, char *debugLabel )
+PixelShader_t IShaderManager::CreatePixelShader( const char *pFileName, int nStaticPshIndex, char *debugLabel )
 {
 
 	if ( !pFileName )
@@ -1455,7 +1226,7 @@ PixelShader_t CShaderManager::CreatePixelShader( const char *pFileName, int nSta
 //-----------------------------------------------------------------------------
 // Clear the refCounts to zero
 //-----------------------------------------------------------------------------
-void CShaderManager::ClearVertexAndPixelShaderRefCounts()
+void IShaderManager::ClearVertexAndPixelShaderRefCounts()
 {
 	for ( ShaderLookup_t &vshIndexLookup : m_VertexShaderDict )
 	{
@@ -1473,7 +1244,7 @@ void CShaderManager::ClearVertexAndPixelShaderRefCounts()
 //-----------------------------------------------------------------------------
 // Destroy all shaders that have no reference
 //-----------------------------------------------------------------------------
-void CShaderManager::PurgeUnusedVertexAndPixelShaders()
+void IShaderManager::PurgeUnusedVertexAndPixelShaders()
 {
 	
 	// iterate vertex shaders
@@ -1501,12 +1272,12 @@ void CShaderManager::PurgeUnusedVertexAndPixelShaders()
 
 
 
-void* CShaderManager::GetCurrentVertexShader()
+void* IShaderManager::GetCurrentVertexShader()
 {
 	return (void*)m_HardwareVertexShader;
 }
 
-void* CShaderManager::GetCurrentPixelShader()
+void* IShaderManager::GetCurrentPixelShader()
 {
 	return (void*)m_HardwarePixelShader;
 }
@@ -1515,7 +1286,7 @@ void* CShaderManager::GetCurrentPixelShader()
 //-----------------------------------------------------------------------------
 // The low-level dx call to set the vertex shader state
 //-----------------------------------------------------------------------------
-void CShaderManager::SetVertexShaderState_Internal( HardwareShader_t shader, DataCacheHandle_t hCachedShader )
+void IShaderManager::SetVertexShaderState_Internal( HardwareShader_t shader, DataCacheHandle_t hCachedShader )
 {
 	if ( m_HardwareVertexShader != shader )
 	{
@@ -1527,7 +1298,7 @@ void CShaderManager::SetVertexShaderState_Internal( HardwareShader_t shader, Dat
 	}
 }
 
-void CShaderManager::BindVertexShader( VertexShaderHandle_t hVertexShader )
+void IShaderManager::BindVertexShader( VertexShaderHandle_t hVertexShader )
 {
 	HardwareShader_t hHardwareShader = (HardwareShader_t)hVertexShader;
 	SetVertexShaderState( hHardwareShader );
@@ -1537,7 +1308,7 @@ void CShaderManager::BindVertexShader( VertexShaderHandle_t hVertexShader )
 //-----------------------------------------------------------------------------
 // Sets a particular vertex shader as the current shader
 //-----------------------------------------------------------------------------
-void CShaderManager::SetVertexShader( VertexShader_t shader )
+void IShaderManager::SetVertexShader( VertexShader_t shader )
 {
 	// Determine which vertex shader to use...
 	if ( shader == INVALID_SHADER )
@@ -1587,7 +1358,7 @@ void CShaderManager::SetVertexShader( VertexShader_t shader )
 			s_bFirst = false;
 
 			DevWarning( "*************************************************\n" );
-			DevWarning( "!!!!!Using invalid shader combo!!!!!  Consult a programmer and tell them to build debug materialsystem.dll and stdshader*.dll.  Run with \"mat_bufferprimitives 0\" and look for CMaterial in the call stack and see what m_pDebugName is.  You are likely using a shader combo that has been skipped.\n" );
+			DevWarning( "!!!!!Using invalid shader combo!!!!!  Consult a programmer and tell them to build debug materialsystem.dll and stdshader*.dll.  Run with \"mat_bufferprimitives 0\" and look for IMaterial in the call stack and see what m_pDebugName is.  You are likely using a shader combo that has been skipped.\n" );
 			DevWarning( "Shader: %s static: %d dynamic: %d\n", vshLookup.m_Name.data(), vshLookup.m_nStaticIndex, m_nVertexShaderIndex );
 			BitchAboutSkippedCombo( vshLookup.m_Name.data(), vshLookup.m_nStaticIndex, m_nVertexShaderIndex );
 			DevWarning( "*************************************************\n" );
@@ -1601,7 +1372,7 @@ void CShaderManager::SetVertexShader( VertexShader_t shader )
 //-----------------------------------------------------------------------------
 // The low-level dx call to set the pixel shader state
 //-----------------------------------------------------------------------------
-void CShaderManager::SetPixelShaderState_Internal( HardwareShader_t shader, DataCacheHandle_t hCachedShader )
+void IShaderManager::SetPixelShaderState_Internal( HardwareShader_t shader, DataCacheHandle_t hCachedShader )
 {
 	if ( m_HardwarePixelShader != shader )
 	{		
@@ -1611,7 +1382,7 @@ void CShaderManager::SetPixelShaderState_Internal( HardwareShader_t shader, Data
 	}
 }
 
-void CShaderManager::BindPixelShader( PixelShaderHandle_t hPixelShader )
+void IShaderManager::BindPixelShader( PixelShaderHandle_t hPixelShader )
 {
 	HardwareShader_t hHardwareShader = (HardwareShader_t)hPixelShader;
 	SetPixelShaderState( hHardwareShader );
@@ -1620,7 +1391,7 @@ void CShaderManager::BindPixelShader( PixelShaderHandle_t hPixelShader )
 //-----------------------------------------------------------------------------
 // Sets a particular pixel shader as the current shader
 //-----------------------------------------------------------------------------
-void CShaderManager::SetPixelShader( PixelShader_t shader )
+void IShaderManager::SetPixelShader( PixelShader_t shader )
 {
 
 	if ( shader == INVALID_SHADER )
@@ -1673,7 +1444,7 @@ void CShaderManager::SetPixelShader( PixelShader_t shader )
 			s_bFirst = false;
 
 			DevWarning( "*************************************************\n" );
-			DevWarning( "!!!!!Using invalid pixel shader combo!!!!!  Consult a programmer and tell them to build debug materialsystem.dll and stdshader*.dll.  Run with \"mat_bufferprimitives 0\" and look for CMaterial in the call stack and see what m_pDebugName is.  You are likely using a shader combo that has been skipped.\n" );
+			DevWarning( "!!!!!Using invalid pixel shader combo!!!!!  Consult a programmer and tell them to build debug materialsystem.dll and stdshader*.dll.  Run with \"mat_bufferprimitives 0\" and look for IMaterial in the call stack and see what m_pDebugName is.  You are likely using a shader combo that has been skipped.\n" );
 			DevWarning( "Shader: %s static: %d dynamic: %d\n", pshLookup.m_Name.data(), pshLookup.m_nStaticIndex, m_nPixelShaderIndex );
 			BitchAboutSkippedCombo( pshLookup.m_Name.data(), pshLookup.m_nStaticIndex, m_nPixelShaderIndex );
 			DevWarning( "*************************************************\n" );
@@ -1687,7 +1458,7 @@ void CShaderManager::SetPixelShader( PixelShader_t shader )
 //-----------------------------------------------------------------------------
 // Resets the shader state
 //-----------------------------------------------------------------------------
-void CShaderManager::ResetShaderState()
+void IShaderManager::ResetShaderState()
 {
 	// This will force the calls to SetVertexShader + SetPixelShader to actually set the state
 	m_HardwareVertexShader = (HardwareShader_t)-1;
@@ -1700,7 +1471,7 @@ void CShaderManager::ResetShaderState()
 //-----------------------------------------------------------------------------
 // Destroy a particular vertex shader
 //-----------------------------------------------------------------------------
-CShaderManager::ShaderDict_t::iterator CShaderManager::DestroyVertexShader( ShaderDict_t::iterator shader )
+IShaderManager::ShaderDict_t::iterator IShaderManager::DestroyVertexShader( ShaderDict_t::iterator shader )
 {
 	ShaderStaticCombos_t &combos = shader->m_ShaderStaticCombos;
 	int i;
@@ -1728,7 +1499,7 @@ CShaderManager::ShaderDict_t::iterator CShaderManager::DestroyVertexShader( Shad
 //-----------------------------------------------------------------------------
 // Destroy a particular pixel shader
 //-----------------------------------------------------------------------------
-CShaderManager::ShaderDict_t::iterator CShaderManager::DestroyPixelShader( ShaderDict_t::iterator pixelShader )
+IShaderManager::ShaderDict_t::iterator IShaderManager::DestroyPixelShader( ShaderDict_t::iterator pixelShader )
 {
 	ShaderStaticCombos_t &combos = pixelShader->m_ShaderStaticCombos;
 	int i;
@@ -1753,7 +1524,7 @@ CShaderManager::ShaderDict_t::iterator CShaderManager::DestroyPixelShader( Shade
 	return m_PixelShaderDict.erase( pixelShader );
 }
 
-HardwareShader_t CShaderManager::GetVertexShader( VertexShader_t vs, int dynIdx )
+HardwareShader_t IShaderManager::GetVertexShader( VertexShader_t vs, int dynIdx )
 {
 	ShaderLookup_t &vshLookup = ShaderLookup( vs );
 	if ( !vshLookup.m_ShaderStaticCombos.m_pHardwareShaders )
@@ -1765,7 +1536,7 @@ HardwareShader_t CShaderManager::GetVertexShader( VertexShader_t vs, int dynIdx 
 	return dxshader;
 }
 
-HardwareShader_t CShaderManager::GetPixelShader( PixelShader_t ps, int dynIdx )
+HardwareShader_t IShaderManager::GetPixelShader( PixelShader_t ps, int dynIdx )
 {
 	ShaderLookup_t &pshLookup = ShaderLookup( ps );
 	if ( !pshLookup.m_ShaderStaticCombos.m_pHardwareShaders )
@@ -1780,7 +1551,7 @@ HardwareShader_t CShaderManager::GetPixelShader( PixelShader_t ps, int dynIdx )
 //-----------------------------------------------------------------------------
 // Destroys all shaders
 //-----------------------------------------------------------------------------
-void CShaderManager::DestroyAllShaders( void )
+void IShaderManager::DestroyAllShaders( void )
 {
 
 	for ( auto vshIndex = m_VertexShaderDict.begin(); vshIndex != m_VertexShaderDict.end(); )
@@ -1802,7 +1573,7 @@ void CShaderManager::DestroyAllShaders( void )
 //-----------------------------------------------------------------------------
 // print all vertex and pixel shaders along with refcounts to the console
 //-----------------------------------------------------------------------------
-void CShaderManager::SpewVertexAndPixelShaders( void )
+void IShaderManager::SpewVertexAndPixelShaders( void )
 {
 	// only spew a populated shader file cache
 	Msg( "\nShader File Cache:\n" );
@@ -1864,10 +1635,10 @@ static void mat_spewvertexandpixelshaders( const CCommand &args );
 static ConCommand mat_spewvertexandpixelshaders_command( "mat_spewvertexandpixelshaders", mat_spewvertexandpixelshaders, "Print all vertex and pixel shaders currently loaded to the console" );
 static void mat_spewvertexandpixelshaders( const CCommand &args )
 {
-	( ( CShaderManager * )ShaderManager() )->SpewVertexAndPixelShaders();
+	ShaderManager()->SpewVertexAndPixelShaders();
 }
 
-const char *CShaderManager::GetActiveVertexShaderName()
+const char *IShaderManager::GetActiveVertexShaderName()
 {
 #if !defined( _DEBUG )
 	return "";
@@ -1880,7 +1651,7 @@ const char *CShaderManager::GetActiveVertexShaderName()
 #endif
 }
 
-const char *CShaderManager::GetActivePixelShaderName()
+const char *IShaderManager::GetActivePixelShaderName()
 {
 #if !defined( _DEBUG )
 	return "";
@@ -1893,7 +1664,7 @@ const char *CShaderManager::GetActivePixelShaderName()
 #endif
 }
 
-void CShaderManager::FlushShaders( void )
+void IShaderManager::FlushShaders( void )
 {
 }
 
@@ -1908,10 +1679,10 @@ static void mat_shadercount( const CCommand &args )
 
 void DestroyAllVertexAndPixelShaders( void )
 {
-	( ( CShaderManager * )ShaderManager() )->DestroyAllShaders();
+	ShaderManager()->DestroyAllShaders();
 }
 
-void CShaderManager::AddShaderComboInformation( const ShaderComboSemantics_t *pSemantics )
+void IShaderManager::AddShaderComboInformation( const ShaderComboSemantics_t *pSemantics )
 {
 	s_ShaderComboInfoByName.try_emplace( pSemantics->pShaderName, pSemantics );
 }

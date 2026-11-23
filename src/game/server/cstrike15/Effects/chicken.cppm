@@ -8,29 +8,72 @@ module;
 #include "reflect_annotations.h"
 #include "server_class.h"
 #include "coordsize.h"
+// headers the original (pre-split) context of these declarations included
+#include <stddef.h>
+#include "studio.h"
+#include "animation.h"
+#include "bone_setup.h"
+#include "datacache/idatacache.h"
+#include "eiface.h"
+#include "responserules/response_types.h"
+#include "vscript/ivscript.h"
+#include "baseentity.h"
+#include "predictable_entity.h"
+#include "vscript_game.h"
+#include "gamestringpool.h"
+#include "vphysics/constraints.h"
+#include "vphysics_interface.h"
+#include "props_shared.h"
+#include "bone_accessor.h"
+#include "vcollide_parse.h"
+#include "filesystem.h"
+#include "materialsystem/imaterial.h"
+
 module ks.server:cstrike15.Effects.chicken;
 
+import ks.tier1.closed_set;
 import ks.math.compressed_vector;
 import ks.math.vector;
 import ks.platform;
-import ks.simd;
 import ks.tier1.reflect_wirevar;
-import :vscript;
 import ks.game.ai_activity;
-import :cstrike15.bot.bot;
-import :cstrike15.cs_player;
-import :baseentity;
-import :fish;
-import :nav_4;
 import ks.game.shareddefs;
+import :animating;
+import :breakable;
+import :brush;
+import :combat_character;
+import :core_types;
+import :cstrike15.bot.bot;
+import :cstrike15.gamerules;
+import :cstrike15.nav;
+import :cstrike15.player;
+import :cstrike15.stats;
+import :cstrike15.weapons;
+import :effects;
+import :entity;
+import :entity_core;
+import :entity_handle;
+import :entity_io;
+import :entity_list;
+import :env;
+import :flex;
+import :game_system;
+import :gamerules;
+import :logic;
+import :nav;
+import :phys_objects;
+import :physics;
+import :player;
+import :props;
+import :reflect_fields;
+import :shared_defs;
 import :sharedvar;
+import :sound;
+import :tempent;
+import :triggers;
+import :vscript_glue;
+import :weapon_info;
 
-class CBaseEntity;
-class CCSPlayer;
-class CImprovLocomotor;
-class CNavArea;
-class CNavLadder;
-class CTakeDamageInfo;
 
 using namespace ::ks::reflect;
 
@@ -41,6 +84,7 @@ using namespace ::ks::reflect;
 
 class CChicken : public CDynamicProp, public CGameEventListener, public CImprovLocomotor
 {
+	[[no_unique_address]] ks::kind_stamp< CChicken > m_kindStamp{ this };
 	[[= ks::reflect::NetTable{ .name = "DT_CChicken" } ]]
 	static constexpr bool ks_class = true;
 
@@ -49,18 +93,18 @@ public:
 	DECLARE_SERVERCLASS();
 
 	CChicken();
-	virtual ~CChicken();
+	~CChicken();
 
 	void Precache_Impl( void );
 	void Spawn_Impl( void );
-	virtual void ChickenTouch( CBaseEntity *pOther );
+	void ChickenTouch( CBaseEntity *pOther );
 
 	int OnTakeDamage_Impl( const CTakeDamageInfo &info );
 	void Event_Killed_Impl( const CTakeDamageInfo &info );
 
 	void FireGameEvent( IGameEvent *event );
 
-	virtual bool IsAlive( void ) { return true; }
+	bool IsAlive_Impl( void ) { return true; }
 
 	void ChickenThink( void );
 
@@ -80,39 +124,41 @@ public:
 
 public:
 	// begin CImprovLocomotor -----------------------------------------------------------------------------------------------------------------
-	const Vector &GetCentroid( void ) const;
-	const Vector &GetFeet( void ) const;			// return position of "feet" - point below centroid of improv at feet level
-	const Vector &GetEyes( void ) const;
-	float GetMoveAngle( void ) const;				// return direction of movement
+	const Vector &GetCentroid_Impl( void ) const;
+	const Vector &GetFeet_Impl( void ) const;			// return position of "feet" - point below centroid of improv at feet level
+	const Vector &GetEyes_Impl( void ) const;
+	float GetMoveAngle_Impl( void ) const;				// return direction of movement
 
-	CNavArea *GetLastKnownArea( void ) const;
-	bool GetSimpleGroundHeightWithFloor( const Vector &pos, float *height, Vector *normal = nullptr );	// find "simple" ground height, treating current nav area as part of the floor
+	CNavArea *GetLastKnownArea_Impl( void ) const;
+	bool GetSimpleGroundHeightWithFloor_Impl( const Vector &pos, float *height, Vector *normal = nullptr );	// find "simple" ground height, treating current nav area as part of the floor
 
-	void Crouch( void );
-	void StandUp( void );							// "un-crouch"
-	bool IsCrouching( void ) const;
+	void Crouch_Impl( void );
+	void StandUp_Impl( void );							// "un-crouch"
+	bool IsCrouching_Impl( void ) const;
 
-	void Jump( void );								// initiate a jump
-	bool IsJumping( void ) const;
+	void Jump_Impl( void );								// initiate a jump
+	bool IsJumping_Impl( void ) const;
 
 	bool		CanJump( void ) const;
 	void		Jump( float flVelocity );
 
-	void Run( void );								// set movement speed to running
- 	void Walk( void );								// set movement speed to walking
-	bool IsRunning( void ) const;
+	void Run_Impl( void );								// set movement speed to running
+ 	void Walk_Impl( void );								// set movement speed to walking
+	bool IsRunning_Impl( void ) const;
 
-	void StartLadder( const CNavLadder *ladder, NavTraverseType how, const Vector &approachPos, const Vector &departPos );	// invoked when a ladder is encountered while following a path
-	bool TraverseLadder( const CNavLadder *ladder, NavTraverseType how, const Vector &approachPos, const Vector &departPos, float deltaT );	// traverse given ladder
-	bool IsUsingLadder( void ) const;
+	void StartLadder_Impl( const CNavLadder *ladder, NavTraverseType how, const Vector &approachPos, const Vector &departPos );	// invoked when a ladder is encountered while following a path
+	bool TraverseLadder_Impl( const CNavLadder *ladder, NavTraverseType how, const Vector &approachPos, const Vector &departPos, float deltaT );	// traverse given ladder
+	bool IsUsingLadder_Impl( void ) const;
 
-	void TrackPath( const Vector &pathGoal, float deltaT );		// move along path by following "pathGoal"
-	void OnMoveToSuccess( const Vector &goal );					// invoked when an improv reaches its MoveTo goal
-	void OnMoveToFailure( const Vector &goal, MoveToFailureType reason );	// invoked when an improv fails to reach a MoveTo goal
+	void TrackPath_Impl( const Vector &pathGoal, float deltaT );		// move along path by following "pathGoal"
+	void OnMoveToSuccess_Impl( const Vector &goal );					// invoked when an improv reaches its MoveTo goal
+	void OnMoveToFailure_Impl( const Vector &goal, MoveToFailureType reason );	// invoked when an improv fails to reach a MoveTo goal
 	// end CImprovLocomotor -------------------------------------------------------------------------------------------------------------------
 
 protected:
-	virtual void ChickenUse( CBaseEntity *pActivator, CBaseEntity *pCaller, USE_TYPE useType, float value );
+	public:
+	void ChickenUse( CBaseEntity *pActivator, CBaseEntity *pCaller, USE_TYPE useType, float value );
+protected:
 	void SetChickenStartFollowingPlayer( CCSPlayer *pPlayer );
 
 private:
@@ -144,8 +190,8 @@ private:
 
 	float m_flWhenZombified;
 
-	CNetworkVar( bool, m_jumpedThisFrame, [[= ks::reflect::Net{} ]] );
-	CNetworkVar( EHANDLE, m_leader, [[= ks::reflect::Net{} ]] );						// the player we are following
+	[[= ks::reflect::Net{} ]] ks::net::var< bool > m_jumpedThisFrame{ this };
+	[[= ks::reflect::Net{} ]] ks::net::var< EHANDLE > m_leader{ this };						// the player we are following
 
 	void UpdateFollowing( float deltaT );					// do following behavior
 	int m_lastLeaderID;
@@ -173,10 +219,6 @@ private:
 	float m_flActiveFollowStartTime;						// when the current follow started
 };
 
-class CBaseEntity;
-class CCSWeaponInfo;
-class CNavArea;
-struct Extent;
 
 using namespace ::ks::reflect;
 
@@ -202,6 +244,7 @@ enum
 
 class CInferno : public CBaseEntity, public CGameEventListener
 {
+	[[no_unique_address]] ks::kind_stamp< CInferno > m_kindStamp{ this };
 	[[= ks::reflect::NetTable{ .name = "DT_Inferno" } ]]
 	static constexpr bool ks_class = true;
 
@@ -210,7 +253,7 @@ public:
 	DECLARE_SERVERCLASS();
 
 	CInferno();
-	virtual ~CInferno();
+	~CInferno();
 
 	void Precache_Impl( void );
 
@@ -232,16 +275,18 @@ public:
 
 	bool WasCreatedInSmoke( void ) const { return m_bWasCreatedInSmoke; }
 
-	virtual int		GetDamageType()	{ return DMG_BURN; }
-	virtual float	GetDamagePerSecond();
+	int GetDamageType() { return DMG_BURN; }
+	float GetDamagePerSecond();
 
 	// I've moved some functionality into these member functions in order to 
 	// make the insect swarm easier to implement (sjb)
-	virtual const char *GetParticleEffectName();
-	virtual const char *GetImpactParticleEffectName();
-	virtual float		GetFlameLifetime() const;
-	virtual bool		CanHarm( CBaseEntity *pEnt ) const { return true; }
-	virtual float		GetFlameSpreadDelay() { return 0.0f; }
+	const char * GetParticleEffectName();
+	const char * GetParticleEffectName_Impl();
+	const char * GetImpactParticleEffectName();
+	const char * GetImpactParticleEffectName_Impl();
+	float GetFlameLifetime() const;
+	bool CanHarm( CBaseEntity *pEnt ) const { return true; }
+	float GetFlameSpreadDelay() { return 0.0f; }
 
 	int GetInfernoType() const		{ return m_nInfernoType; }
 	void SetInfernoType( int type )	{ m_nInfernoType = type; }
@@ -272,13 +317,13 @@ private:
 		k_ECreateFireResult_InSmoke,
 		k_ECreateFireResult_AllSolid,
 	};
-	CNetworkArray( int, m_fireXDelta, MAX_INFERNO_FIRES, [[= ks::reflect::Net{ .bits = COORD_INTEGER_BITS+1 } ]] );
-	CNetworkArray( int, m_fireYDelta, MAX_INFERNO_FIRES, [[= ks::reflect::Net{ .bits = COORD_INTEGER_BITS+1 } ]] );
-	CNetworkArray( int, m_fireZDelta, MAX_INFERNO_FIRES, [[= ks::reflect::Net{ .bits = COORD_INTEGER_BITS+1 } ]] );
-	CNetworkArray( bool, m_bFireIsBurning, MAX_INFERNO_FIRES, [[= ks::reflect::Net{} ]] );
-	CNetworkArray( Vector, m_BurnNormal, MAX_INFERNO_FIRES );
-	CNetworkVar( int, m_fireCount, [[= ks::reflect::Net{ .bits = 7, .flags = SPROP_UNSIGNED } ]] );				// total number of flames spawned
-	CNetworkVar( int, m_nInfernoType );
+	[[= ks::reflect::Net{ .bits = COORD_INTEGER_BITS+1 } ]] ks::net::array< int, MAX_INFERNO_FIRES > m_fireXDelta{ this };
+	[[= ks::reflect::Net{ .bits = COORD_INTEGER_BITS+1 } ]] ks::net::array< int, MAX_INFERNO_FIRES > m_fireYDelta{ this };
+	[[= ks::reflect::Net{ .bits = COORD_INTEGER_BITS+1 } ]] ks::net::array< int, MAX_INFERNO_FIRES > m_fireZDelta{ this };
+	[[= ks::reflect::Net{} ]] ks::net::array< bool, MAX_INFERNO_FIRES > m_bFireIsBurning{ this };
+	ks::net::array< Vector, MAX_INFERNO_FIRES > m_BurnNormal{ this };
+	[[= ks::reflect::Net{ .bits = 7, .flags = SPROP_UNSIGNED } ]] ks::net::var< int > m_fireCount{ this };				// total number of flames spawned
+	ks::net::var< int > m_nInfernoType{ this };
 
 	bool m_bWasCreatedInSmoke;
 
@@ -327,6 +372,7 @@ private:
 
 class CFireCrackerBlast : public CInferno
 {
+	[[no_unique_address]] ks::kind_stamp< CFireCrackerBlast > m_kindStamp{ this };
 	[[= ks::reflect::NetTable{ .name = "DT_FireCrackerBlast" } ]]
 	static constexpr bool ks_class = true;
 
@@ -336,6 +382,6 @@ public:
 
 	void	Spawn_Impl();
 
-	virtual const char *GetParticleEffectName();
-	virtual const char *GetImpactParticleEffectName();
+	const char *GetParticleEffectName_Impl();
+	const char *GetImpactParticleEffectName_Impl();
 };

@@ -12,7 +12,6 @@ import ks.math.vector2d;
 import ks.math.vector4d;
 import ks.math.vmatrix;
 import ks.platform;
-import ks.simd;
 import ks.tier1.iappsystem;
 import ks.tier1.createinterface;
 import ks.tier1.interfaces;
@@ -312,31 +311,71 @@ struct GetTriangles_Output_t
 public:;
 };
 
-//-----------------------------------------------------------------------------
-// Cache Callback Function
-// implementation can either statically persist data (tools) or lru cache (engine) it.
-// caller returns base pointer to resident data.
-// code expectes data to be dynamic and invokes cache callback prior to iterative access.
-// virtualModel is member passed in via studiohdr_t and passed back for model identification.
-//-----------------------------------------------------------------------------
-inline constexpr const char *STUDIO_DATA_CACHE_INTERFACE_VERSION = "VStudioDataCache005";
- 
-class IStudioDataCache
-{
-public:
-	//--------------------------------------------------------
-	// App system protocol. Not an IAppSystem: CAppSystemGroup drives it by kind (see AppSystemRef).
-	//--------------------------------------------------------
-	bool Connect( CreateInterfaceFn factory );
-	void Disconnect();
-	void *QueryInterface( const char *pInterfaceName );
-	InitReturnVal_t Init();
-	void Shutdown();
-	const AppSystemInfo_t *GetDependencies() { return nullptr; }
-	void Reconnect( CreateInterfaceFn factory, const char *pInterfaceName ) { ReconnectInterface( factory, pInterfaceName ); }
 
-	bool VerifyHeaders( studiohdr_t *pStudioHdr );
-	vertexFileHeader_t *CacheVertexData( studiohdr_t *pStudioHdr );
+
+//-----------------------------------------------------------------------------
+// Implementation state of IStudioRender
+//-----------------------------------------------------------------------------
+#define MAXLOCALLIGHTS 4
+inline constexpr auto MAXLIGHTCOMPUTE = 16;
+inline constexpr auto MAX_MAT_OVERRIDES = 4;
+
+class CMeshBuilder;
+class ICallQueue;
+class IMatRenderContext;
+namespace OptimizedModel
+{
+	struct FileHeader_t;
+	struct MeshHeader_t;
+	struct StripGroupHeader_t;
+	struct Vertex_t;
+	struct ModelLODHeader_t;
+}
+
+struct lightpos_t
+{
+	Vector	delta;		// unit vector from vertex to light
+	float	falloff;	// light distance falloff
+	float	dot;		// light direction * delta;
+
+	lightpos_t() {}
+
+private:
+	// Copy constructors are not allowed
+	lightpos_t( const lightpos_t& src );
+};
+
+//-----------------------------------------------------------------------------
+// Internal config structure
+//-----------------------------------------------------------------------------
+struct StudioRenderConfigInternal_t : public StudioRenderConfig_t
+{
+	bool m_bSupportsVertexAndPixelShaders : 1;
+	bool m_bSupportsOverbright : 1;
+	bool m_bEnableHWMorph : 1;
+};
+
+
+//-----------------------------------------------------------------------------
+// All the data needed to render a studiomodel
+//-----------------------------------------------------------------------------
+struct StudioRenderContext_t
+{
+	StudioRenderConfigInternal_t	m_Config;
+	Vector					m_ViewTarget;
+	Vector					m_ViewOrigin;
+	Vector					m_ViewRight;
+	Vector					m_ViewUp;
+	Vector					m_ViewPlaneNormal;
+	Vector4D				m_LightBoxColors[6];
+	LightDesc_t				m_LocalLights[MAXLOCALLIGHTS];
+	int						m_NumLocalLights;
+	float					m_ColorMod[3];
+	float					m_AlphaMod;
+	IMaterial*				m_pForcedMaterial[MAX_MAT_OVERRIDES];
+	OverrideType_t			m_nForcedMaterialType;
+	int						m_nForcedMaterialIndex[MAX_MAT_OVERRIDES];
+	int						m_nForcedMaterialIndexCount;
 };
 
 
@@ -347,15 +386,12 @@ class IStudioRender
 {
 public:
 	//--------------------------------------------------------
-	// App system protocol. Not an IAppSystem: CAppSystemGroup drives it by kind (see AppSystemRef).
+	// Lifetime: the startup code calls Connect, Init, Shutdown, Disconnect in a fixed order.
 	//--------------------------------------------------------
-	bool Connect( CreateInterfaceFn factory );
+	bool Connect();
 	void Disconnect();
-	void *QueryInterface( const char *pInterfaceName );
 	InitReturnVal_t Init();
 	void Shutdown();
-	const AppSystemInfo_t *GetDependencies() { return nullptr; }
-	void Reconnect( CreateInterfaceFn factory, const char *pInterfaceName ) { ReconnectInterface( factory, pInterfaceName ); }
 
 	void BeginFrame( void );
 	void EndFrame( void );
@@ -471,6 +507,74 @@ public:
 
 	typedef void ( * FaceInfoCallbackFunc_t )( int nTopN, FacesRenderedInfo_t *pRenderedFaceInfo, int nTotalFaces );
 	void GatherRenderedFaceInfo( FaceInfoCallbackFunc_t pFunc );
+
+	IStudioRender();
+	~IStudioRender();
+	IStudioRender( const IStudioRender & ) = delete;
+	IStudioRender &operator=( const IStudioRender & ) = delete;
+
+private:
+	// Load, unload materials
+	void LoadMaterials( studiohdr_t *phdr, OptimizedModel::FileHeader_t *, studioloddata_t &lodData, int lodID );
+
+	// Determines material flags
+	void ComputeMaterialFlags( studiohdr_t *phdr, IMaterial *pMaterial );
+
+	// Creates, destroys static meshes
+	void R_StudioCreateStaticMeshes( studiohdr_t *pStudioHdr, OptimizedModel::FileHeader_t* pVtxHdr,
+		studiohwdata_t *pStudioHWData, int lodID, int *pColorMeshID );
+	void R_StudioCreateSingleMesh( studiohdr_t *pStudioHdr, studioloddata_t *pStudioLodData, 
+		mstudiomesh_t* pMesh, OptimizedModel::MeshHeader_t* pVtxMesh, int numBones, 
+		studiomeshdata_t* pMeshData, int *pColorMeshID );
+	void R_StudioDestroyStaticMeshes( int numStudioMeshes, studiomeshdata_t **ppStudioMeshes );
+
+	// Determine if any strip groups shouldn't be morphed
+	void DetermineHWMorphing( mstudiomodel_t *pModel, OptimizedModel::ModelLODHeader_t *pVtxLOD );
+
+	// Count deltas affecting a particular stripgroup
+	int CountDeltaFlexedStripGroups( mstudiomodel_t *pModel, OptimizedModel::ModelLODHeader_t *pVtxLOD );
+
+	// Count vertices affected by deltas in a particular strip group
+	int CountFlexedVertices( mstudiomesh_t* pMesh, OptimizedModel::StripGroupHeader_t* pStripGroup );
+
+	// Builds morph data
+	void R_StudioBuildMorph( studiohdr_t *pStudioHdr, studiomeshgroup_t* pMeshGroup,	mstudiomesh_t* pMesh,
+		OptimizedModel::StripGroupHeader_t *pStripGroup );
+
+	// Builds the decal bone remap for a particular mesh
+	void ComputeHWMorphDecalBoneRemap( studiohdr_t *pStudioHdr, OptimizedModel::FileHeader_t *pVtxHdr, studiohwdata_t *pStudioHWData, int nLOD );
+	void BuildDecalBoneMap( studiohdr_t *pStudioHdr, int *pUsedBones, int *pBoneRemap, int *pMaxBoneCount, mstudiomesh_t* pMesh, OptimizedModel::StripGroupHeader_t* pStripGroup );
+
+	// Helper methods used to construct static meshes
+	int GetNumBoneWeights( const OptimizedModel::StripGroupHeader_t *pGroup );
+	VertexFormat_t CalculateVertexFormat( const studiohdr_t *pStudioHdr, const studioloddata_t *pStudioLodData,
+										  const mstudiomesh_t* pMesh, OptimizedModel::StripGroupHeader_t *pGroup, bool bIsHwSkinned );
+	VertexStreamSpec_t *CalculateStreamSpec(	const studiohdr_t *pStudioHdr, const studioloddata_t *pStudioLodData,
+		const mstudiomesh_t* pMesh, OptimizedModel::StripGroupHeader_t *pGroup, bool bIsHwSkinned, VertexFormat_t *pVertexFormat );
+	bool MeshNeedsTangentSpace( studiohdr_t *pStudioHdr, studioloddata_t *pStudioLodData, mstudiomesh_t* pMesh );
+	void R_StudioBuildMeshGroup( const char *pModelName, bool bNeedsTangentSpace, studioloddata_t *pStudioLodData,
+		studiomeshgroup_t* pMeshGroup, OptimizedModel::StripGroupHeader_t *pStripGroup, mstudiomesh_t* pMesh,
+		studiohdr_t *pStudioHdr, VertexFormat_t vertexFormat, VertexStreamSpec_t *pStreamSpec );
+	void R_StudioBuildMeshStrips( studiomeshgroup_t* pMeshGroup,
+		OptimizedModel::StripGroupHeader_t *pStripGroup );
+	template <VertexCompressionType_t T> bool R_AddVertexToMesh( const char *pModelName, bool bNeedsTangentSpace, CMeshBuilder& meshBuilder, 
+		OptimizedModel::Vertex_t* pVertex, mstudiomesh_t* pMesh, const mstudio_meshvertexdata_t *vertData, bool hwSkin, bool bExtraUv );
+
+	// This will generate random flex data that has a specified # of non-zero values
+	void GenerateRandomFlexWeights( int nWeightCount, float* pWeights, float *pDelayedWeights );
+
+	// Computes LOD
+	int ComputeRenderLOD( IMatRenderContext *pRenderContext, const DrawModelInfo_t& info, const Vector &origin, float *pMetric );
+
+	// This invokes proxies of all materials that are queued to be rendered
+	void InvokeBindProxies( IMatRenderContext *pRenderContext, ICallQueue *pCallQueue, const DrawModelInfo_t &info );
+
+private:
+	StudioRenderContext_t m_RC;
+
+	// Used by the lighting computation methods,
+	// this is only here to prevent constructors in lightpos_t from being repeatedly run
+	lightpos_t m_pLightPos[MAXLIGHTCOMPUTE];
 };
 
 extern IStudioRender *g_pStudioRender;;

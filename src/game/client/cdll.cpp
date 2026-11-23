@@ -3,12 +3,12 @@
 
 module;
 #include <stddef.h>
-#include <string.h>
 #include <crtmemdebug.h>
 #include <ctype.h>
 #include <stdarg.h>
 #include <wchar.h>
 #include "IGameUIFuncs.h"
+#include "engine_entry.h"
 #include "cdll_int.h"
 #include "client_class.h"
 #include "datacache/iprecachesystem.h"
@@ -18,8 +18,6 @@ module;
 #include "engine/IStaticPropMgr.h"
 #include "engine/iblackbox.h"
 #include "engine/ivdebugoverlay.h"
-#include "game/client/IGameClientExports.h"
-#include "game/client/iviewport.h"
 #include "gametypes.h"
 #include "icliententity.h"
 #include "iefx.h"
@@ -29,6 +27,7 @@ module;
 #include "ivrenderview.h"
 #include "matchmaking/imatchframework.h"
 #include "materialsystem/imaterialproxy.h"
+#include "imaterialproxydict.h"
 #include "networkstringtabledefs.h"
 #include "particles/particles.h"
 #include "scenefilecache/ISceneFileCache.h"
@@ -51,10 +50,12 @@ module;
 #include "worldsize.h"
 module ks.client;
 
+
+import :entity_kinds;
 import std;
+import std.compat;
 import ks.core.basetypes;
 import ks.platform;
-import ks.simd;
 import ks.tier1.convar;
 import ks.tier1.convar_serverbounded;
 import ks.tier1.cvar;
@@ -62,13 +63,35 @@ import ks.tier1.iconvar;
 import ks.tier1.icvar;
 import ks.tier1.interfaces;
 import ks.tier1.reflect_wirevar;
-import :props;
-import :util;
+import :animating;
+import :brush;
+import :clientmode;
+import :combat_character;
+import :core_types;
+import :cstrike15.gamerules;
+import :cstrike15.hud;
+import :cstrike15.player;
+import :cstrike15.stats;
+import :cstrike15.weapons;
+import :effects;
+import :entity;
+import :entity_core;
+import :entity_handle;
+import :entity_list;
+import :env_lighting;
+import :flex;
+import :game_system;
+import :gamerules;
+import :hud_core;
+import :particles;
+import :player;
+import :reflect_fields;
+import :render;
+import :shared_defs;
+import :vscript_glue;
+import :weapon_info;
 import :precache;
 import :achievements_and_stats_interface;
-import :baseanimatedtextureproxy;
-import :baseentity;
-import :sharedvar;
 import ks.core.cmdline;
 import ks.core.dbg;
 import ks.core.platform;
@@ -93,18 +116,13 @@ import ks.tier1.registry;
 import ks.tier1.strtools;
 import ks.tier1.vector_ops;
 import ks.vstdlib.jobthread;
-import :particlemgr;
-import :iinput;
 import :cstrike15.RocketUI.rkconsole;
-import :cstrike15.cs_player;
 import :game_controls.baseviewport;
 import ks.game.shareddefs;
 import :triggers;
 import :cstrike15.cs_player_shared;
-import :cstrike15.cs_shareddefs;
 import ks.game.gamemovement;
 import ks.game.mapentities_shared;
-import :noopanimcontroller;
 import ks.core.wchartypes;
 import ks.math.compressed_vector;
 import ks.tier1.text_writer;
@@ -227,13 +245,13 @@ class CBaseEntity;
 class CBaseFlex;
 class CBasePlayer;
 class CCSPlayer;
-class IClientMode;
+class ClientModeShared;
 class IGameSystem;
 struct kbutton_t;
 
 using namespace ::ks::reflect;
 
-extern IClientMode *GetClientModeNormal();
+extern ClientModeShared *GetClientModeNormal();
 
 // IF YOU ADD AN INTERFACE, EXTERN IT IN THE HEADER FILE.
 IVEngineClient	*engine = nullptr;
@@ -253,7 +271,6 @@ IEngineSound *enginesound = nullptr;
 CUniformRandomStream *random_valve = nullptr;
 static CGaussianRandomStream s_GaussianRandomStream;
 CGaussianRandomStream *randomgaussian = &s_GaussianRandomStream;
-ISharedGameRules *sharedgamerules = nullptr;
 IEngineTrace *enginetrace = nullptr;
 CFileLoggingListener *filelogginglistener = nullptr;
 IGameUIFuncs *gameuifuncs = nullptr;
@@ -261,7 +278,6 @@ IGameEventManager2 *gameeventmanager = nullptr;
 ISoundEmitterSystemBase *soundemitterbase = nullptr;
 IInputSystem *inputsystem = nullptr;
 ISceneFileCache *scenefilecache = nullptr;
-IRenderToRTHelper *g_pRenderToRTHelper = nullptr;
 
 IUploadGameStats *gamestatsuploader = nullptr;
 IBlackBox *blackboxrecorder = nullptr;
@@ -271,7 +287,7 @@ AchievementsAndStatsInterface* g_pAchievementsAndStatsInterface = nullptr;
 IScriptManager *scriptmanager = nullptr;
 
 IGameSystem *SoundEmitterSystem();
-IViewRender *GetViewRenderInstance();
+CViewRender *GetViewRenderInstance();
 
 bool g_bEngineIsHLTV = false;
 
@@ -315,12 +331,13 @@ static CGlobalVarsBase dummyvars( true );
 CGlobalVarsBase *gpGlobals = &dummyvars;
 
 static CBaseEntityClassList *s_pClassLists = nullptr;
-CBaseEntityClassList::CBaseEntityClassList()
+CBaseEntityClassList::CBaseEntityClassList( void ( *pfnLevelShutdown )() )
+	: m_pfnLevelShutdown( pfnLevelShutdown )
 {
 	m_pNextClassList = s_pClassLists;
 	s_pClassLists = this;
 }
-CBaseEntityClassList::~CBaseEntityClassList()
+CBaseEntityClassList::~CBaseEntityClassList() noexcept
 {
 }
 
@@ -428,7 +445,7 @@ CSetActiveSplitScreenPlayerGuard::CSetActiveSplitScreenPlayerGuard( char const *
 	m_bSaveGetLocalPlayerAllowed = engine->SetLocalPlayerIsResolvable( pchContext, nLine, slot >= 0 );
 }
 
-CSetActiveSplitScreenPlayerGuard::~CSetActiveSplitScreenPlayerGuard()
+CSetActiveSplitScreenPlayerGuard::~CSetActiveSplitScreenPlayerGuard() noexcept
 {
 	if ( !m_bChanged )
 		return;
@@ -463,7 +480,7 @@ CHackForGetLocalPlayerAccessAllowedGuard::CHackForGetLocalPlayerAccessAllowedGua
 	m_bSaveGetLocalPlayerAllowed = engine->SetLocalPlayerIsResolvable( pszContext, 0, true );
 }
 
-CHackForGetLocalPlayerAccessAllowedGuard::~CHackForGetLocalPlayerAccessAllowedGuard()
+CHackForGetLocalPlayerAccessAllowedGuard::~CHackForGetLocalPlayerAccessAllowedGuard() noexcept
 {
 	if ( !m_bChanged )
 		return;
@@ -480,7 +497,7 @@ CUIScreenSizeSplitScreenPlayerGuard::CUIScreenSizeSplitScreenPlayerGuard( bool b
 	m_bNoRestore = true;
 }
 
-CUIScreenSizeSplitScreenPlayerGuard::~CUIScreenSizeSplitScreenPlayerGuard()
+CUIScreenSizeSplitScreenPlayerGuard::~CUIScreenSizeSplitScreenPlayerGuard() noexcept
 {
 }
 
@@ -489,154 +506,16 @@ CUIAbsPosSplitScreenPlayerGuard::CUIAbsPosSplitScreenPlayerGuard( int slot, int 
 	m_bNoRestore = true;
 }
 
-CUIAbsPosSplitScreenPlayerGuard::~CUIAbsPosSplitScreenPlayerGuard()
+CUIAbsPosSplitScreenPlayerGuard::~CUIAbsPosSplitScreenPlayerGuard() noexcept
 {
 }
 
-//-----------------------------------------------------------------------------
-// Purpose: interface for gameui to modify voice bans
-//-----------------------------------------------------------------------------
-class CGameClientExports : public IGameClientExports
-{
-public:
-	// ingame voice manipulation
-	bool IsPlayerGameVoiceMuted(int playerIndex)
-	{
-		return GetClientVoiceMgr()->IsPlayerBlocked(playerIndex);
-	}
 
-	void MutePlayerGameVoice(int playerIndex)
-	{
-		if ( !GetClientVoiceMgr()->IsPlayerBlocked( playerIndex ) )
-		{
-			GetClientVoiceMgr()->SetPlayerBlockedState( playerIndex );
-		}
-	}
-
-	void UnmutePlayerGameVoice(int playerIndex)
-	{
-		if ( GetClientVoiceMgr()->IsPlayerBlocked( playerIndex ) )
-		{
-			GetClientVoiceMgr()->SetPlayerBlockedState( playerIndex );
-		}
-	}
-	
-	void OnGameUIActivated( void )
-	{
-		IGameEvent *event = gameeventmanager->CreateEvent( "gameui_activated" );
-		if ( event )
-		{
-			gameeventmanager->FireEventClientSide( event );
-		}
-	}
-
-	void OnGameUIHidden( void )
-	{
-		IGameEvent *event = gameeventmanager->CreateEvent( "gameui_hidden" );
-		if ( event )
-		{
-			gameeventmanager->FireEventClientSide( event );
-		}
-	}
-
-	// if true, the gameui applies the blur effect
-	bool ClientWantsBlurEffect( void )
-	{
-		ACTIVE_SPLITSCREEN_PLAYER_GUARD( 0 );
-		if ( GetViewPortInterface()->GetActivePanel() && GetViewPortInterface()->GetActivePanel()->WantsBackgroundBlurred() )
-			return true;
-
-		return false;
-	}
-	
-    void DisplayAchievementPanel()
-    {
-        if (g_pAchievementsAndStatsInterface)
-        {
-            g_pAchievementsAndStatsInterface->DisplayPanel();
-        }
-    }
-
-    void ShutdownAchievementPanel()
-    {
-        if (g_pAchievementsAndStatsInterface)
-        {
-            g_pAchievementsAndStatsInterface->ReleasePanel();
-        }
-    }
-
-	int GetAchievementsPanelMinWidth( void ) const
-	{
-        if ( g_pAchievementsAndStatsInterface )
-        {
-            return g_pAchievementsAndStatsInterface->GetAchievementsPanelMinWidth();
-        }
-
-		return 0;
-	}
-};
-
-static CGameClientExports s_Singleton_CGameClientExports;
-static InterfaceReg s_Reg_CGameClientExports_IGameClientExports( side_registry(), []() -> void * { return static_cast<IGameClientExports *>( &s_Singleton_CGameClientExports ); }, GAMECLIENTEXPORTS_INTERFACE_VERSION );;
-
-class CClientDLLSharedAppSystems : public IClientDLLSharedAppSystems
-{
-public:
-	CClientDLLSharedAppSystems()
-	{
-		AddAppSystem( "engine" , SOUNDEMITTERSYSTEM_INTERFACE_VERSION );
-		AddAppSystem( "engine", SCENE_FILE_CACHE_INTERFACE_VERSION );
-		
-	}
-
-	virtual int	Count()
-	{
-		return std::ssize( m_Systems );
-	}
-	virtual char const *GetDllName( int idx )
-	{
-		return m_Systems[ idx ].m_pModuleName;
-	}
-	virtual char const *GetInterfaceName( int idx )
-	{
-		return m_Systems[ idx ].m_pInterfaceName;
-	}
-private:
-	void AddAppSystem( char const *moduleName, char const *interfaceName )
-	{
-		AppSystemInfo_t sys;
-		sys.m_pModuleName = moduleName;
-		sys.m_pInterfaceName = interfaceName;
-		m_Systems.push_back( sys );
-	}
-
-	std::vector< AppSystemInfo_t >	m_Systems;
-};
-
-static CClientDLLSharedAppSystems s_Singleton_CClientDLLSharedAppSystems;
-static InterfaceReg s_Reg_CClientDLLSharedAppSystems_IClientDLLSharedAppSystems( side_registry(), []() -> void * { return static_cast<IClientDLLSharedAppSystems *>( &s_Singleton_CClientDLLSharedAppSystems ); }, CLIENT_DLL_SHARED_APPSYSTEMS );;
 
 //-----------------------------------------------------------------------------
 // Helper interface for voice.
 //-----------------------------------------------------------------------------
-class CHLVoiceStatusHelper : public IVoiceStatusHelper
-{
-public:
-	virtual void GetPlayerTextColor(int entindex, int color[3])
-	{
-		color[0] = color[1] = color[2] = 128;
-	}
-
-	virtual void UpdateCursorState()
-	{
-	}
-
-	virtual bool			CanShowSpeakerLabels()
-	{
-		return true;
-	}
-};
-static CHLVoiceStatusHelper g_VoiceStatusHelper;
+static IVoiceStatusHelper g_VoiceStatusHelper;
 
 //-----------------------------------------------------------------------------
 // Code to display which entities are having their bones setup each frame.
@@ -666,188 +545,188 @@ void DisplayBoneSetupEnts()
 //-----------------------------------------------------------------------------
 // Purpose: engine to client .dll interface
 //-----------------------------------------------------------------------------
-class CHLClient : public IBaseClientDLL
+class CHLClient
 {
 public:
 	CHLClient();
 
-	virtual int						Connect( CreateInterfaceFn appSystemFactory, CGlobalVarsBase *pGlobals );
-	virtual void                    Disconnect();
-	virtual int						Init( CreateInterfaceFn appSystemFactory, CGlobalVarsBase *pGlobals );
+	int						Connect( CreateInterfaceFn appSystemFactory, CGlobalVarsBase *pGlobals );
+	void                    Disconnect();
+	int						Init( CreateInterfaceFn appSystemFactory, CGlobalVarsBase *pGlobals );
 
-	virtual void					PostInit();
-	virtual void					Shutdown( void );
+	void					PostInit();
+	void					Shutdown( void );
 
-	virtual void					LevelInitPreEntity( const char *pMapName );
-	virtual void					LevelInitPostEntity();
-	virtual void					LevelShutdown( void );
+	void					LevelInitPreEntity( const char *pMapName );
+	void					LevelInitPostEntity();
+	void					LevelShutdown( void );
 
-	virtual ClientClass				*GetAllClasses( void );
+	ClientClass				*GetAllClasses( void );
 
-	virtual int						HudVidInit( void );
-	virtual void					HudProcessInput( bool bActive );
-	virtual void					HudUpdate( bool bActive );
-	virtual void					HudReset( void );
-	virtual void					HudText( const char * message );
+	int						HudVidInit( void );
+	void					HudProcessInput( bool bActive );
+	void					HudUpdate( bool bActive );
+	void					HudReset( void );
+	void					HudText( const char * message );
 
 	// Mouse Input Interfaces
-	virtual void					IN_ActivateMouse( void );
-	virtual void					IN_DeactivateMouse( void );
-	virtual void					IN_Accumulate( void );
-	virtual void					IN_ClearStates( void );
-	virtual bool					IN_IsKeyDown( const char *name, bool& isdown );
+	void					IN_ActivateMouse( void );
+	void					IN_DeactivateMouse( void );
+	void					IN_Accumulate( void );
+	void					IN_ClearStates( void );
+	bool					IN_IsKeyDown( const char *name, bool& isdown );
 	// Raw signal
-	virtual int						IN_KeyEvent( int eventcode, ButtonCode_t keynum, const char *pszCurrentBinding );
-	virtual void					IN_SetSampleTime( float frametime );
+	int						IN_KeyEvent( int eventcode, ButtonCode_t keynum, const char *pszCurrentBinding );
+	void					IN_SetSampleTime( float frametime );
 	// Create movement command
-	virtual void					CreateMove ( int sequence_number, float input_sample_frametime, bool active );
-	virtual void					ExtraMouseSample( float frametime, bool active );
-	virtual bool					WriteUsercmdDeltaToBuffer( int nSlot, bf_write *buf, int from, int to, bool isnewcommand );	
-	virtual void					EncodeUserCmdToBuffer( int nSlot, bf_write& buf, int slot );
-	virtual void					DecodeUserCmdFromBuffer( int nSlot, bf_read& buf, int slot );
+	void					CreateMove ( int sequence_number, float input_sample_frametime, bool active );
+	void					ExtraMouseSample( float frametime, bool active );
+	bool					WriteUsercmdDeltaToBuffer( int nSlot, bf_write *buf, int from, int to, bool isnewcommand );	
+	void					EncodeUserCmdToBuffer( int nSlot, bf_write& buf, int slot );
+	void					DecodeUserCmdFromBuffer( int nSlot, bf_read& buf, int slot );
 
-	virtual void					View_Render( vrect_t *rect );
-	virtual void					RenderView( const CViewSetup &view, int nClearFlags, int whatToDraw );
-	virtual void					View_Fade( ScreenFade_t *pSF );
+	void					View_Render( vrect_t *rect );
+	void					RenderView( const CViewSetup &view, int nClearFlags, int whatToDraw );
+	void					View_Fade( ScreenFade_t *pSF );
 	
-	virtual void					SetCrosshairAngle( const QAngle& angle );
+	void					SetCrosshairAngle( const QAngle& angle );
 
-	virtual void					InitSprite( void *pSprite, const char *loadname );
-	virtual void					ShutdownSprite( void *pSprite );
+	void					InitSprite( void *pSprite, const char *loadname );
+	void					ShutdownSprite( void *pSprite );
 
-	virtual int						GetSpriteSize( void ) const;
+	int						GetSpriteSize( void ) const;
 
-	virtual void					VoiceStatus( int entindex, int iSsSlot, qboolean bTalking );
+	void					VoiceStatus( int entindex, int iSsSlot, qboolean bTalking );
 	
-	virtual bool					PlayerAudible( int iPlayerIndex );
+	bool					PlayerAudible( int iPlayerIndex );
 
-	virtual void					InstallStringTableCallback( const char *tableName );
+	void					InstallStringTableCallback( const char *tableName );
 
-	virtual void					FrameStageNotify( ClientFrameStage_t curStage );
+	void					FrameStageNotify( ClientFrameStage_t curStage );
 
-	virtual bool					DispatchUserMessage( int msg_type, int32 nFlags, int size, const void *msg );
+	bool					DispatchUserMessage( int msg_type, int32 nFlags, int size, const void *msg );
 
-	virtual void			DispatchOnRestore();
-	virtual void			WriteSaveGameScreenshot( const char *pFilename );
+	void			DispatchOnRestore();
+	void			WriteSaveGameScreenshot( const char *pFilename );
 
 	// Given a list of "S(wavname) S(wavname2)" tokens, look up the localized text and emit
 	//  the appropriate close caption if running with closecaption = 1
-	virtual void			EmitSentenceCloseCaption( char const *tokenstream );
-	virtual void			EmitCloseCaption( char const *captionname, float duration );
+	void			EmitSentenceCloseCaption( char const *tokenstream );
+	void			EmitCloseCaption( char const *captionname, float duration );
 
-	virtual CStandardRecvProxies* GetStandardRecvProxies();
+	CStandardRecvProxies* GetStandardRecvProxies();
 
-	virtual bool			CanRecordDemo( char *errorMsg, int length ) const;
-	virtual bool			CanStopRecordDemo( char *errorMsg, int length ) const;
+	bool			CanRecordDemo( char *errorMsg, int length ) const;
+	bool			CanStopRecordDemo( char *errorMsg, int length ) const;
 
-	virtual void			OnDemoRecordStart( char const* pDemoBaseName );
-	virtual void			OnDemoRecordStop();
-	virtual void			OnDemoPlaybackStart( char const* pDemoBaseName );
-	virtual void			OnDemoPlaybackRestart();
-	virtual void			OnDemoPlaybackStop();
-	virtual void			SetDemoPlaybackHighlightXuid( uint64 xuid, bool bLowlights );
-	virtual void			ShowHighlightSkippingMessage( bool bState, int nCurrentTick = 0, int nTickStart = 0, int nTickStop = 0 );
+	void			OnDemoRecordStart( char const* pDemoBaseName );
+	void			OnDemoRecordStop();
+	void			OnDemoPlaybackStart( char const* pDemoBaseName );
+	void			OnDemoPlaybackRestart();
+	void			OnDemoPlaybackStop();
+	void			SetDemoPlaybackHighlightXuid( uint64 xuid, bool bLowlights );
+	void			ShowHighlightSkippingMessage( bool bState, int nCurrentTick = 0, int nTickStart = 0, int nTickStop = 0 );
 
-	virtual void			RecordDemoPolishUserInput( int nCmdIndex );
+	void			RecordDemoPolishUserInput( int nCmdIndex );
 
 	// Cache replay ragdolls
-	virtual bool			CacheReplayRagdolls( const char* pFilename, int nStartTick );
+	bool			CacheReplayRagdolls( const char* pFilename, int nStartTick );
 
 	// Send a message to the replay browser
-	virtual void			ReplayUI_SendMessage( KeyValues *pMsg );
+	void			ReplayUI_SendMessage( KeyValues *pMsg );
 
 	// Get the client replay factory
-	virtual IReplayFactory *GetReplayFactory();
+	IReplayFactory *GetReplayFactory();
 
 	// Clear out the local player's replay pointer so it doesn't get deleted
-	virtual void			ClearLocalPlayerReplayPtr();
+	void			ClearLocalPlayerReplayPtr();
 
-	virtual bool			ShouldDrawDropdownConsole();
+	bool			ShouldDrawDropdownConsole();
 
 	// Get client screen dimensions
-	virtual int				GetScreenWidth();
-	virtual int				GetScreenHeight();
+	int				GetScreenWidth();
+	int				GetScreenHeight();
 
 	// save game screenshot writing
-	virtual void			WriteSaveGameScreenshotOfSize( const char *pFilename, int width, int height, bool bCreatePowerOf2Padded/*=false*/, bool bWriteVTF/*=false*/ );
+	void			WriteSaveGameScreenshotOfSize( const char *pFilename, int width, int height, bool bCreatePowerOf2Padded/*=false*/, bool bWriteVTF/*=false*/ );
 
 	// Write a .VTF screenshot to disk for the replay system
-	virtual void			WriteReplayScreenshot( WriteReplayScreenshotParams_t &params );
+	void			WriteReplayScreenshot( WriteReplayScreenshotParams_t &params );
 
 	// Reallocate memory for replay screenshots - called if user changes resolution or if the convar "replay_screenshotresolution" changes
-	virtual void			UpdateReplayScreenshotCache();
+	void			UpdateReplayScreenshotCache();
 
 	// Gets the location of the player viewpoint
-	virtual bool			GetPlayerView( CViewSetup &playerView );
+	bool			GetPlayerView( CViewSetup &playerView );
 
-	virtual bool			ShouldHideLoadingPlaque( void );
+	bool			ShouldHideLoadingPlaque( void );
 
-	virtual void			InvalidateMdlCache();
+	void			InvalidateMdlCache();
 
-	virtual void			OnActiveSplitscreenPlayerChanged( int nNewSlot );
-	virtual void			OnSplitScreenStateChanged();
-	virtual int 			GetSpectatorTarget( ClientDLLObserverMode_t* pObserverMode );
-	virtual void			CenterStringOff();
+	void			OnActiveSplitscreenPlayerChanged( int nNewSlot );
+	void			OnSplitScreenStateChanged();
+	int 			GetSpectatorTarget( ClientDLLObserverMode_t* pObserverMode );
+	void			CenterStringOff();
 
-	virtual void			OnScreenSizeChanged( int nOldWidth, int nOldHeight );
-	virtual IMaterialProxy *InstantiateMaterialProxy( const char *proxyName );
+	void			OnScreenSizeChanged( int nOldWidth, int nOldHeight );
+	IMaterialProxy *InstantiateMaterialProxy( const char *proxyName );
 
-	virtual void			MarkEntitiesAsTouching( IClientEntity *e1, IClientEntity *e2 );
-	virtual void			OnKeyBindingChanged( ButtonCode_t buttonCode, char const *pchKeyName, char const *pchNewBinding );
-	virtual bool			HandleGameUIEvent( const InputEvent_t &event );
+	void			MarkEntitiesAsTouching( IClientEntity *e1, IClientEntity *e2 );
+	void			OnKeyBindingChanged( ButtonCode_t buttonCode, char const *pchKeyName, char const *pchNewBinding );
+	bool			HandleGameUIEvent( const InputEvent_t &event );
 	
-	virtual bool			GetSoundSpatialization( SpatializationInfo_t& info );
+	bool			GetSoundSpatialization( SpatializationInfo_t& info );
 
 public:
 	void					PrecacheMaterial( const char *pMaterialName );
 	void					PrecacheMovie( const char *pMovieName );
 
-	virtual void			SetBlurFade( float scale );
+	void			SetBlurFade( float scale );
 	
-	virtual void			ResetHudCloseCaption();
+	void			ResetHudCloseCaption();
 
-	virtual void			Hud_SaveStarted();
+	void			Hud_SaveStarted();
 
-	virtual void			ShutdownMovies();
+	void			ShutdownMovies();
 
-	virtual void			GetStatus( char *buffer, int bufsize );
+	void			GetStatus( char *buffer, int bufsize );
 
-	virtual bool			IsChatRaised( void );
-	virtual bool			IsRadioPanelRaised( void );
-	virtual bool			IsBindMenuRaised( void );
-	virtual bool			IsTeamMenuRaised( void );
-	virtual bool			IsLoadingScreenRaised( void );
+	bool			IsChatRaised( void );
+	bool			IsRadioPanelRaised( void );
+	bool			IsBindMenuRaised( void );
+	bool			IsTeamMenuRaised( void );
+	bool			IsLoadingScreenRaised( void );
 
-	virtual bool			IsBuildWRThreaded( void );
-	virtual void			QueueBuildWorldListJob( CJob* pJob );
-	virtual void			CacheFrustumData( const Frustum_t& frustum, const std::vector< Frustum_t >& aeraFrustums );
-	virtual const Frustum_t* GetBuildViewFrustum( void ) const;
-	virtual const std::vector< Frustum_t >* GetBuildViewAeraFrustums( void ) const;
+	bool			IsBuildWRThreaded( void );
+	void			QueueBuildWorldListJob( CJob* pJob );
+	void			CacheFrustumData( const Frustum_t& frustum, const std::vector< Frustum_t >& aeraFrustums );
+	const Frustum_t* GetBuildViewFrustum( void ) const;
+	const std::vector< Frustum_t >* GetBuildViewAeraFrustums( void ) const;
 
-	virtual void RecordUIEvent( const char* szEvent );
-	virtual void OnHltvReplay( const ks::net::CSVCMsg_HltvReplay  &msg ) override { g_HltvReplaySystem.OnHltvReplay( msg ); }
-	virtual void OnHltvReplayTick() override { g_HltvReplaySystem.OnHltvReplayTick(); }
-	virtual int GetHltvReplayDelay() override { return g_HltvReplaySystem.GetHltvReplayDelay(); }
-	virtual void OnDemoPlaybackTimeJump();
+	void RecordUIEvent( const char* szEvent );
+	void OnHltvReplay( const ks::net::CSVCMsg_HltvReplay  &msg ) { g_HltvReplaySystem.OnHltvReplay( msg ); }
+	void OnHltvReplayTick() { g_HltvReplaySystem.OnHltvReplayTick(); }
+	int GetHltvReplayDelay() { return g_HltvReplaySystem.GetHltvReplayDelay(); }
+	void OnDemoPlaybackTimeJump();
 
 	// Inventory access
-	virtual float FindInventoryItemWithMaxAttributeValue( char const *szItemType, char const *szAttrClass );
+	float FindInventoryItemWithMaxAttributeValue( char const *szItemType, char const *szAttrClass );
 
 	// Overwatchsupport for engine
-	virtual bool ValidateSignedEvidenceHeader( char const *szKey, void const *pvHeader, CDemoPlaybackParameters_t *pPlaybackParameters );
-	virtual void PrepareSignedEvidenceData( void *pvData, int numBytes, CDemoPlaybackParameters_t const *pPlaybackParameters );
-	virtual bool ShouldSkipEvidencePlayback( CDemoPlaybackParameters_t const *pPlaybackParameters );
+	bool ValidateSignedEvidenceHeader( char const *szKey, void const *pvHeader, CDemoPlaybackParameters_t *pPlaybackParameters );
+	void PrepareSignedEvidenceData( void *pvData, int numBytes, CDemoPlaybackParameters_t const *pPlaybackParameters );
+	bool ShouldSkipEvidencePlayback( CDemoPlaybackParameters_t const *pPlaybackParameters );
 
-	virtual bool IsConnectedUserInfoChangeAllowed( ConVar *pCvar );
-	virtual void OnCommandDuringPlayback( char const *cmd );
+	bool IsConnectedUserInfoChangeAllowed( ConVar *pCvar );
+	void OnCommandDuringPlayback( char const *cmd );
 
-	virtual void RetireAllPlayerDecals( bool bRenderContextValid );
+	void RetireAllPlayerDecals( bool bRenderContextValid );
 
-	virtual void EngineGotvSyncPacket( const ks::net::CEngineGotvSyncPacket *pPkt ) override;
+	void EngineGotvSyncPacket( const ks::net::CEngineGotvSyncPacket *pPkt );
 
-	virtual void OnTickPre( int tickcount ) override;
+	void OnTickPre( int tickcount );
 
-	virtual int GetInEyeEntity() const;
+	int GetInEyeEntity() const;
 
 private:
 	void					UncacheAllMaterials();
@@ -859,9 +738,8 @@ private:
 };
 
 CHLClient gHLClient;
-IBaseClientDLL *clientdll = &gHLClient;
+IBaseClientDLL *clientdll = &BaseClientDLLEntry;
 
-static InterfaceReg s_Reg_CHLClient_IBaseClientDLL( side_registry(), []() -> void * { return static_cast<IBaseClientDLL *>( &gHLClient ); }, CLIENT_DLL_INTERFACE_VERSION );;
 
 //-----------------------------------------------------------------------------
 // Precaches a material
@@ -1189,65 +1067,36 @@ int CHLClient::Init( CreateInterfaceFn appSystemFactory, CGlobalVarsBase *pGloba
 	COM_TimestampedLog( "ClientDLL factories - Start" );
 	// We aren't happy unless we get all of our interfaces.
 	// please don't collapse this into one monolithic boolean expression (impossible to debug)
-	if ( (engine = (IVEngineClient *)appSystemFactory( VENGINE_CLIENT_INTERFACE_VERSION, nullptr )) == nullptr )
-		return false;
-	if ( (modelrender = (IVModelRender *)appSystemFactory( VENGINE_HUDMODEL_INTERFACE_VERSION, nullptr )) == nullptr )
-		return false;
-	if ( (effects = (IVEfx *)appSystemFactory( VENGINE_EFFECTS_INTERFACE_VERSION, nullptr )) == nullptr )
-		return false;
-	if ( (enginetrace = (IEngineTrace *)appSystemFactory( INTERFACEVERSION_ENGINETRACE_CLIENT, nullptr )) == nullptr )
-		return false;
-	if ( (filelogginglistener = (CFileLoggingListener *)appSystemFactory(FILELOGGINGLISTENER_INTERFACE_VERSION, nullptr)) == nullptr )
-		return false;
-	if ( (render = (IVRenderView *)appSystemFactory( VENGINE_RENDERVIEW_INTERFACE_VERSION, nullptr )) == nullptr )
-		return false;
-	if ( (debugoverlay = (IVDebugOverlay *)appSystemFactory( VDEBUG_OVERLAY_INTERFACE_VERSION, nullptr )) == nullptr )
-		return false;
-	if ( (datacache = (IDataCache*)appSystemFactory(DATACACHE_INTERFACE_VERSION, nullptr )) == nullptr )
-		return false;
+	engine = &ks::eng::engine_client();
+	modelrender = &ks::eng::model_render();
+	effects = &ks::eng::efx();
+	enginetrace = &ks::eng::trace_client();
+	filelogginglistener = &ks::eng::file_logging_listener();
+	render = &ks::eng::render_view();
+	debugoverlay = &ks::eng::debug_overlay();
+	datacache = g_pDataCache;
 	if ( !mdlcache )
 		return false;
-	if ( (modelinfo = (IVModelInfoClient *)appSystemFactory(VMODELINFO_CLIENT_INTERFACE_VERSION, nullptr )) == nullptr )
-		return false;
-	if ( (engineui = (IEngineUI *)appSystemFactory(VENGINE_UI_VERSION, nullptr )) == nullptr )
-		return false;
-	if ( (networkstringtable = (INetworkStringTableContainer *)appSystemFactory(INTERFACENAME_NETWORKSTRINGTABLECLIENT,nullptr)) == nullptr )
-		return false;
-	if ( (::partition = (ISpatialPartition *)appSystemFactory(INTERFACEVERSION_SPATIALPARTITION, nullptr)) == nullptr )
-		return false;
-	if ( (shadowmgr = (IShadowMgr *)appSystemFactory(ENGINE_SHADOWMGR_INTERFACE_VERSION, nullptr)) == nullptr )
-		return false;
-	if ( (staticpropmgr = (IStaticPropMgrClient *)appSystemFactory(INTERFACEVERSION_STATICPROPMGR_CLIENT, nullptr)) == nullptr )
-		return false;
-	if ( (enginesound = (IEngineSound *)appSystemFactory(IENGINESOUND_CLIENT_INTERFACE_VERSION, nullptr)) == nullptr )
-		return false;
-	if ( (filesystem = (IFileSystem *)appSystemFactory(FILESYSTEM_INTERFACE_VERSION, nullptr)) == nullptr )
-		return false;
-	if ( (random_valve = (CUniformRandomStream *)appSystemFactory(VENGINE_CLIENT_RANDOM_INTERFACE_VERSION, nullptr)) == nullptr )
-		return false;
-	if ( (gameuifuncs = (IGameUIFuncs * )appSystemFactory( VENGINE_GAMEUIFUNCS_VERSION, nullptr )) == nullptr )
-		return false;
-	if ( (gameeventmanager = (IGameEventManager2 *)appSystemFactory(INTERFACEVERSION_GAMEEVENTSMANAGER2,nullptr)) == nullptr )
-		return false;
-	if ( (soundemitterbase = (ISoundEmitterSystemBase *)appSystemFactory(SOUNDEMITTERSYSTEM_INTERFACE_VERSION, nullptr)) == nullptr )
-		return false;
-	if ( (inputsystem = (IInputSystem *)appSystemFactory(INPUTSYSTEM_INTERFACE_VERSION, nullptr)) == nullptr )
-		return false;
-	if ( (scenefilecache = (ISceneFileCache *)appSystemFactory( SCENE_FILE_CACHE_INTERFACE_VERSION, nullptr )) == nullptr )
-		return false;
-	if ( (blackboxrecorder = (IBlackBox *)appSystemFactory(BLACKBOX_INTERFACE_VERSION, nullptr)) == nullptr )
-		return false;
+	modelinfo = &ks::eng::model_info_client();
+	engineui = &ks::eng::engine_ui();
+	networkstringtable = &ks::eng::string_tables_client();
+	::partition = &ks::eng::spatial_partition();
+	shadowmgr = &ks::eng::shadow_mgr();
+	staticpropmgr = &ks::eng::static_props();
+	enginesound = &ks::eng::sound_client();
+	filesystem = g_pFullFileSystem;
+	random_valve = &GlobalUniformRandomStream();
+	gameuifuncs = &ks::eng::game_ui_funcs();
+	gameeventmanager = &ks::eng::game_events();
+	soundemitterbase = g_pSoundEmitterSystem;
+	inputsystem = g_pInputSystem;
+	scenefilecache = &g_SceneFileCache;
+	blackboxrecorder = &ks::eng::black_box();
 
-	if ( (g_pRenderToRTHelper = (IRenderToRTHelper *)appSystemFactory( RENDER_TO_RT_HELPER_INTERFACE_VERSION, nullptr )) == nullptr )
-		return false;
 	if ( !g_pRenderToRTHelper->Init() )
 		return false;
 
-	if ( ( g_pGameTypes = (IGameTypes *)appSystemFactory( VENGINE_GAMETYPES_VERSION, nullptr )) == nullptr )
-		return false;
-
-	if ( ( gamestatsuploader = (IUploadGameStats *)appSystemFactory( INTERFACEVERSION_UPLOADGAMESTATS, nullptr )) == nullptr )
-		return false;
+	gamestatsuploader = &ks::eng::upload_game_stats();
 
 	if ( !g_pMatchFramework )
 		return false;
@@ -1257,11 +1106,11 @@ int CHLClient::Init( CreateInterfaceFn appSystemFactory, CGlobalVarsBase *pGloba
 		return false;
 	if ( IMatchExtensions *pIMatchExtensions = g_pMatchFramework->GetMatchExtensions() )
 		pIMatchExtensions->RegisterExtensionInterface(
-		CLIENT_DLL_INTERFACE_VERSION, static_cast< IBaseClientDLL * >( this ) );
+		CLIENT_DLL_INTERFACE_VERSION, &BaseClientDLLEntry );
 
 	if ( !CommandLine()->CheckParm( "-noscripting") )
 	{
-		scriptmanager = (IScriptManager *)appSystemFactory( VSCRIPT_INTERFACE_VERSION, nullptr );
+		scriptmanager = &g_ScriptManager;
 	}
 
 	factorylist_t factories;
@@ -1270,7 +1119,7 @@ int CHLClient::Init( CreateInterfaceFn appSystemFactory, CGlobalVarsBase *pGloba
 
 	COM_TimestampedLog( "soundemitterbase->Connect" );
 	// Yes, both the client and game .dlls will try to Connect, the soundemittersystem.dll will handle this gracefully
-	if ( !soundemitterbase->Connect( appSystemFactory ) )
+	if ( !soundemitterbase->Connect() )
 	{
 		return false;
 	}
@@ -2370,9 +2219,10 @@ bool AddDataChangeEvent( IClientNetworkable *ent, DataUpdateType_t updateType, i
 
 	if ( updateType == DATA_UPDATE_POST_UPDATE )
 	{
+		// Post events are one-shot (queued and run inside ProcessOnDataChangedEvents) and cannot be
+		// cancelled or coalesced, so they need no stored-event slot: pStoredEvent may be null.
 		contract_assert( g_bDataChangedPostEventsAllowed );
-		*pStoredEvent = (int)g_DataChangedPostEvents.size();
-		g_DataChangedPostEvents.emplace_back( ent, updateType, pStoredEvent );
+		g_DataChangedPostEvents.emplace_back( ent, updateType, nullptr );
 		return true;
 	}
 
@@ -2436,9 +2286,6 @@ void ProcessOnDataChangedEvents()
 	for ( size_t i = 0; i < g_DataChangedPostEvents.size(); i++ )
 	{
 		CDataChangedEvent *pEvent = &g_DataChangedPostEvents[ i ];
-
-		// Reset their stored event identifier.		
-		*pEvent->m_pStoredEvent = -1;
 
 		IClientNetworkable *pEntity = pEvent->GetEntity();
 		if ( pEntity )
@@ -3058,7 +2905,7 @@ void CHLClient::OnScreenSizeChanged( int nOldWidth, int nOldHeight )
 
 IMaterialProxy *CHLClient::InstantiateMaterialProxy( const char *proxyName )
 {
-	return GetMaterialProxyDict().CreateProxy( proxyName );
+	return CreateMaterialProxy( proxyName );
 }
 
 // XBX_GetActiveUserId defined in platform.h
@@ -3081,88 +2928,9 @@ void CHLClient::MarkEntitiesAsTouching( IClientEntity *e1, IClientEntity *e2 )
 	}
 }
 
-class CKeyBindingListenerMgr : public IKeyBindingListenerMgr
-{
-public:
-	struct BindingListeners_t
-	{
-		BindingListeners_t()
-		{
-		}
-
-		BindingListeners_t( const BindingListeners_t &other )
-		{
-			m_List.assign( other.m_List.begin(), other.m_List.end() );
-		}
-
-		std::vector< IKeyBindingListener * > m_List;
-	};
-
-	// Callback when button is bound
-	virtual void AddListenerForCode( IKeyBindingListener *pListener, ButtonCode_t buttonCode )
-	{
-		std::vector< IKeyBindingListener * > &list = m_CodeListeners[ buttonCode ];
-		if ( ks::find_index( list, pListener ) != -1 )
-			return;
-		list.push_back( pListener );
-	}
-
-	// Callback whenver binding is set to a button
-	virtual void AddListenerForBinding( IKeyBindingListener *pListener, char const *pchBindingString )
-	{
-		std::vector< IKeyBindingListener * > &list = m_BindingListeners[ pchBindingString ].m_List;
-		if ( ks::find_index( list, pListener ) != -1 )
-			return;
-		list.push_back( pListener );
-	}
-
-	virtual void RemoveListener( IKeyBindingListener *pListener )
-	{
-		for ( int i = 0; i < std::size( m_CodeListeners ); ++i )
-		{
-			std::vector< IKeyBindingListener * > &list = m_CodeListeners[ i ];
-			ks::erase_first( list, pListener );
-		}
-
-		for ( auto &[binding, listeners] : m_BindingListeners )
-		{
-			std::vector< IKeyBindingListener * > &list = listeners.m_List;
-			ks::erase_first( list, pListener );
-		}
-	}
-
-	void OnKeyBindingChanged( ButtonCode_t buttonCode, char const *pchKeyName, char const *pchNewBinding )
-	{
-		int nSplitScreenSlot = GET_ACTIVE_SPLITSCREEN_SLOT();
-
-		std::vector< IKeyBindingListener * > &list = m_CodeListeners[ buttonCode ];
-		for ( int i = 0 ; i < std::ssize( list ); ++i )
-		{
-			list[ i ]->OnKeyBindingChanged( nSplitScreenSlot, buttonCode, pchKeyName, pchNewBinding );
-		}
-
-		auto idx = m_BindingListeners.find( pchNewBinding );
-		if ( idx != m_BindingListeners.end() )
-		{
-			std::vector< IKeyBindingListener * > &list = idx->second.m_List;
-			for ( int i = 0 ; i < std::ssize( list ); ++i )
-			{
-				list[ i ]->OnKeyBindingChanged( nSplitScreenSlot, buttonCode, pchKeyName, pchNewBinding );
-			}
-		}
-	}
-
-private:
-	std::vector< IKeyBindingListener * > m_CodeListeners[ BUTTON_CODE_COUNT ];
-	ks::idict< BindingListeners_t > m_BindingListeners;
-};
-
-static CKeyBindingListenerMgr g_KeyBindingListenerMgr;
-
-IKeyBindingListenerMgr *g_pKeyBindingListenerMgr = &g_KeyBindingListenerMgr;
+// No client code listens for key binding changes.
 void CHLClient::OnKeyBindingChanged( ButtonCode_t buttonCode, char const *pchKeyName, char const *pchNewBinding )
 {
-	g_KeyBindingListenerMgr.OnKeyBindingChanged( buttonCode, pchKeyName, pchNewBinding );
 }
 
 void CHLClient::SetBlurFade( float scale )
@@ -3209,18 +2977,7 @@ bool CHLClient::IsBindMenuRaised( void )
 
 bool CHLClient::IsTeamMenuRaised( void )
 {
-	if ( !GetViewPortInterface() )
-	{
-		return false;
-	}
-
-	IViewPortPanel * pTeam = GetViewPortInterface()->FindPanelByName( PANEL_TEAM );
-	if ( pTeam && pTeam->IsVisible() )
-	{
-		return true;
-	}
-
-	return false;
+	return false; // no viewport panels exist any more
 }
 
 bool CHLClient::IsLoadingScreenRaised( void )
@@ -3335,7 +3092,7 @@ void CHLClient::OnTickPre( int tickcount )
 {
 }
 
-extern IViewRender *view;
+extern CViewRender *view;
 
 class CEffectData;
 class CBaseEntity;
@@ -3437,7 +3194,7 @@ bool CanControlSpectatedTarget( void )
     if ( !player || ( player->GetPendingTeamNumber() != player->GetTeamNumber() ) )
         return false;
 
-	CCSPlayer * target = dynamic_cast<CCSPlayer*>(player->GetObserverTarget());
+	CCSPlayer * target = entity_cast<CCSPlayer>(player->GetObserverTarget());
 	if ( !target )
 		return false;
 
@@ -3459,7 +3216,7 @@ bool CanControlSpectatedTarget( void )
 
 	// need to duplicate some of the checks that CanControlBot already does so they match up....	
 	// Can't control a bot that is setting a bomb
-	const CC4 *pC4 = dynamic_cast<CC4*>( target->GetActiveWeapon() );
+	const CC4 *pC4 = entity_cast<CC4>( target->GetActiveWeapon() );
 	if ( pC4 && pC4->m_bStartedArming )
 		return false;
 
@@ -4516,4 +4273,540 @@ void UTIL_ClearTrace( trace_t &trace )
 	trace.fraction = 1.f;
 	trace.fractionleftsolid = 0;
 	trace.surface = g_NullSurface;
+}
+
+// The engine-facing entry points (cdll_int.h): the engine calls these, they forward to the client objects.
+extern "C++" {
+
+int IBaseClientDLL::Connect( CreateInterfaceFn appSystemFactory, CGlobalVarsBase *pGlobals )
+{
+	return gHLClient.Connect( appSystemFactory, pGlobals );
+}
+
+void IBaseClientDLL::Disconnect(  )
+{
+	gHLClient.Disconnect(  );
+}
+
+int IBaseClientDLL::Init( CreateInterfaceFn appSystemFactory, CGlobalVarsBase *pGlobals )
+{
+	return gHLClient.Init( appSystemFactory, pGlobals );
+}
+
+void IBaseClientDLL::PostInit(  )
+{
+	gHLClient.PostInit(  );
+}
+
+void IBaseClientDLL::Shutdown(  )
+{
+	gHLClient.Shutdown(  );
+}
+
+void IBaseClientDLL::LevelInitPreEntity( char const* pMapName )
+{
+	gHLClient.LevelInitPreEntity( pMapName );
+}
+
+void IBaseClientDLL::LevelInitPostEntity(  )
+{
+	gHLClient.LevelInitPostEntity(  );
+}
+
+void IBaseClientDLL::LevelShutdown(  )
+{
+	gHLClient.LevelShutdown(  );
+}
+
+ClientClass * IBaseClientDLL::GetAllClasses(  )
+{
+	return gHLClient.GetAllClasses(  );
+}
+
+int IBaseClientDLL::HudVidInit(  )
+{
+	return gHLClient.HudVidInit(  );
+}
+
+void IBaseClientDLL::HudProcessInput( bool bActive )
+{
+	gHLClient.HudProcessInput( bActive );
+}
+
+void IBaseClientDLL::HudUpdate( bool bActive )
+{
+	gHLClient.HudUpdate( bActive );
+}
+
+void IBaseClientDLL::HudReset(  )
+{
+	gHLClient.HudReset(  );
+}
+
+void IBaseClientDLL::HudText( const char * message )
+{
+	gHLClient.HudText( message );
+}
+
+bool IBaseClientDLL::ShouldDrawDropdownConsole(  )
+{
+	return gHLClient.ShouldDrawDropdownConsole(  );
+}
+
+void IBaseClientDLL::IN_ActivateMouse(  )
+{
+	gHLClient.IN_ActivateMouse(  );
+}
+
+void IBaseClientDLL::IN_DeactivateMouse(  )
+{
+	gHLClient.IN_DeactivateMouse(  );
+}
+
+void IBaseClientDLL::IN_Accumulate(  )
+{
+	gHLClient.IN_Accumulate(  );
+}
+
+void IBaseClientDLL::IN_ClearStates(  )
+{
+	gHLClient.IN_ClearStates(  );
+}
+
+bool IBaseClientDLL::IN_IsKeyDown( const char *name, bool& isdown )
+{
+	return gHLClient.IN_IsKeyDown( name, isdown );
+}
+
+int IBaseClientDLL::IN_KeyEvent( int eventcode, ButtonCode_t keynum, const char *pszCurrentBinding )
+{
+	return gHLClient.IN_KeyEvent( eventcode, keynum, pszCurrentBinding );
+}
+
+void IBaseClientDLL::CreateMove( int sequence_number, float input_sample_frametime, bool active )
+{
+	gHLClient.CreateMove( sequence_number, input_sample_frametime, active );
+}
+
+void IBaseClientDLL::ExtraMouseSample( float frametime, bool active )
+{
+	gHLClient.ExtraMouseSample( frametime, active );
+}
+
+bool IBaseClientDLL::WriteUsercmdDeltaToBuffer( int nSlot, bf_write *buf, int from, int to, bool isnewcommand )
+{
+	return gHLClient.WriteUsercmdDeltaToBuffer( nSlot, buf, from, to, isnewcommand );
+}
+
+void IBaseClientDLL::EncodeUserCmdToBuffer( int nSlot, bf_write& buf, int slot )
+{
+	gHLClient.EncodeUserCmdToBuffer( nSlot, buf, slot );
+}
+
+void IBaseClientDLL::DecodeUserCmdFromBuffer( int nSlot, bf_read& buf, int slot )
+{
+	gHLClient.DecodeUserCmdFromBuffer( nSlot, buf, slot );
+}
+
+void IBaseClientDLL::View_Render( vrect_t *rect )
+{
+	gHLClient.View_Render( rect );
+}
+
+void IBaseClientDLL::RenderView( const CViewSetup &view, int nClearFlags, int whatToDraw )
+{
+	gHLClient.RenderView( view, nClearFlags, whatToDraw );
+}
+
+void IBaseClientDLL::View_Fade( ScreenFade_t *pSF )
+{
+	gHLClient.View_Fade( pSF );
+}
+
+void IBaseClientDLL::SetCrosshairAngle( const QAngle& angle )
+{
+	gHLClient.SetCrosshairAngle( angle );
+}
+
+void IBaseClientDLL::InitSprite( void *pSprite, const char *loadname )
+{
+	gHLClient.InitSprite( pSprite, loadname );
+}
+
+void IBaseClientDLL::ShutdownSprite( void *pSprite )
+{
+	gHLClient.ShutdownSprite( pSprite );
+}
+
+int IBaseClientDLL::GetSpriteSize(  ) const
+{
+	return gHLClient.GetSpriteSize(  );
+}
+
+void IBaseClientDLL::VoiceStatus( int entindex, int iSsSlot, qboolean bTalking )
+{
+	gHLClient.VoiceStatus( entindex, iSsSlot, bTalking );
+}
+
+bool IBaseClientDLL::PlayerAudible( int iPlayerIndex )
+{
+	return gHLClient.PlayerAudible( iPlayerIndex );
+}
+
+void IBaseClientDLL::InstallStringTableCallback( char const *tableName )
+{
+	gHLClient.InstallStringTableCallback( tableName );
+}
+
+void IBaseClientDLL::FrameStageNotify( ClientFrameStage_t curStage )
+{
+	gHLClient.FrameStageNotify( curStage );
+}
+
+bool IBaseClientDLL::DispatchUserMessage( int msg_type, int32 nFlags, int size, const void *msg )
+{
+	return gHLClient.DispatchUserMessage( msg_type, nFlags, size, msg );
+}
+
+void IBaseClientDLL::DispatchOnRestore(  )
+{
+	gHLClient.DispatchOnRestore(  );
+}
+
+CStandardRecvProxies* IBaseClientDLL::GetStandardRecvProxies(  )
+{
+	return gHLClient.GetStandardRecvProxies(  );
+}
+
+void IBaseClientDLL::WriteSaveGameScreenshot( const char *pFilename )
+{
+	gHLClient.WriteSaveGameScreenshot( pFilename );
+}
+
+void IBaseClientDLL::EmitSentenceCloseCaption( char const *tokenstream )
+{
+	gHLClient.EmitSentenceCloseCaption( tokenstream );
+}
+
+void IBaseClientDLL::EmitCloseCaption( char const *captionname, float duration )
+{
+	gHLClient.EmitCloseCaption( captionname, duration );
+}
+
+bool IBaseClientDLL::CanRecordDemo( char *errorMsg, int length ) const
+{
+	return gHLClient.CanRecordDemo( errorMsg, length );
+}
+
+void IBaseClientDLL::OnDemoRecordStart( char const* pDemoBaseName )
+{
+	gHLClient.OnDemoRecordStart( pDemoBaseName );
+}
+
+void IBaseClientDLL::OnDemoRecordStop(  )
+{
+	gHLClient.OnDemoRecordStop(  );
+}
+
+void IBaseClientDLL::OnDemoPlaybackStart( char const* pDemoBaseName )
+{
+	gHLClient.OnDemoPlaybackStart( pDemoBaseName );
+}
+
+void IBaseClientDLL::OnDemoPlaybackRestart(  )
+{
+	gHLClient.OnDemoPlaybackRestart(  );
+}
+
+void IBaseClientDLL::OnDemoPlaybackStop(  )
+{
+	gHLClient.OnDemoPlaybackStop(  );
+}
+
+void IBaseClientDLL::SetDemoPlaybackHighlightXuid( uint64 xuid, bool bLowlights )
+{
+	gHLClient.SetDemoPlaybackHighlightXuid( xuid, bLowlights );
+}
+
+void IBaseClientDLL::ShowHighlightSkippingMessage( bool bState, int nCurrentTick, int nTickStart, int nTickStop )
+{
+	gHLClient.ShowHighlightSkippingMessage( bState, nCurrentTick, nTickStart, nTickStop );
+}
+
+void IBaseClientDLL::RecordDemoPolishUserInput( int nCmdIndex )
+{
+	gHLClient.RecordDemoPolishUserInput( nCmdIndex );
+}
+
+bool IBaseClientDLL::CacheReplayRagdolls( const char* pFilename, int nStartTick )
+{
+	return gHLClient.CacheReplayRagdolls( pFilename, nStartTick );
+}
+
+void IBaseClientDLL::ReplayUI_SendMessage( KeyValues *pMsg )
+{
+	gHLClient.ReplayUI_SendMessage( pMsg );
+}
+
+IReplayFactory * IBaseClientDLL::GetReplayFactory(  )
+{
+	return gHLClient.GetReplayFactory(  );
+}
+
+void IBaseClientDLL::ClearLocalPlayerReplayPtr(  )
+{
+	gHLClient.ClearLocalPlayerReplayPtr(  );
+}
+
+int IBaseClientDLL::GetScreenWidth(  )
+{
+	return gHLClient.GetScreenWidth(  );
+}
+
+int IBaseClientDLL::GetScreenHeight(  )
+{
+	return gHLClient.GetScreenHeight(  );
+}
+
+void IBaseClientDLL::WriteSaveGameScreenshotOfSize( const char *pFilename, int width, int height, bool bCreatePowerOf2Padded, bool bWriteVTF )
+{
+	gHLClient.WriteSaveGameScreenshotOfSize( pFilename, width, height, bCreatePowerOf2Padded, bWriteVTF );
+}
+
+void IBaseClientDLL::WriteReplayScreenshot( WriteReplayScreenshotParams_t &params )
+{
+	gHLClient.WriteReplayScreenshot( params );
+}
+
+void IBaseClientDLL::UpdateReplayScreenshotCache(  )
+{
+	gHLClient.UpdateReplayScreenshotCache(  );
+}
+
+bool IBaseClientDLL::GetPlayerView( CViewSetup &playerView )
+{
+	return gHLClient.GetPlayerView( playerView );
+}
+
+bool IBaseClientDLL::ShouldHideLoadingPlaque(  )
+{
+	return gHLClient.ShouldHideLoadingPlaque(  );
+}
+
+void IBaseClientDLL::InvalidateMdlCache(  )
+{
+	gHLClient.InvalidateMdlCache(  );
+}
+
+void IBaseClientDLL::IN_SetSampleTime( float frametime )
+{
+	gHLClient.IN_SetSampleTime( frametime );
+}
+
+void IBaseClientDLL::OnActiveSplitscreenPlayerChanged( int nNewSlot )
+{
+	gHLClient.OnActiveSplitscreenPlayerChanged( nNewSlot );
+}
+
+void IBaseClientDLL::OnSplitScreenStateChanged(  )
+{
+	gHLClient.OnSplitScreenStateChanged(  );
+}
+
+int IBaseClientDLL::GetSpectatorTarget( ClientDLLObserverMode_t* pObserverMode )
+{
+	return gHLClient.GetSpectatorTarget( pObserverMode );
+}
+
+void IBaseClientDLL::CenterStringOff(  )
+{
+	gHLClient.CenterStringOff(  );
+}
+
+void IBaseClientDLL::OnScreenSizeChanged( int nOldWidth, int nOldHeight )
+{
+	gHLClient.OnScreenSizeChanged( nOldWidth, nOldHeight );
+}
+
+IMaterialProxy * IBaseClientDLL::InstantiateMaterialProxy( const char *proxyName )
+{
+	return gHLClient.InstantiateMaterialProxy( proxyName );
+}
+
+void IBaseClientDLL::MarkEntitiesAsTouching( IClientEntity *e1, IClientEntity *e2 )
+{
+	gHLClient.MarkEntitiesAsTouching( e1, e2 );
+}
+
+void IBaseClientDLL::OnKeyBindingChanged( ButtonCode_t buttonCode, char const *pchKeyName, char const *pchNewBinding )
+{
+	gHLClient.OnKeyBindingChanged( buttonCode, pchKeyName, pchNewBinding );
+}
+
+void IBaseClientDLL::SetBlurFade( float scale )
+{
+	gHLClient.SetBlurFade( scale );
+}
+
+void IBaseClientDLL::ResetHudCloseCaption(  )
+{
+	gHLClient.ResetHudCloseCaption(  );
+}
+
+bool IBaseClientDLL::HandleGameUIEvent( const InputEvent_t &event )
+{
+	return gHLClient.HandleGameUIEvent( event );
+}
+
+bool IBaseClientDLL::GetSoundSpatialization( SpatializationInfo_t& info )
+{
+	return gHLClient.GetSoundSpatialization( info );
+}
+
+void IBaseClientDLL::Hud_SaveStarted(  )
+{
+	gHLClient.Hud_SaveStarted(  );
+}
+
+void IBaseClientDLL::ShutdownMovies(  )
+{
+	gHLClient.ShutdownMovies(  );
+}
+
+void IBaseClientDLL::GetStatus( char *buffer, int bufsize )
+{
+	gHLClient.GetStatus( buffer, bufsize );
+}
+
+bool IBaseClientDLL::IsChatRaised(  )
+{
+	return gHLClient.IsChatRaised(  );
+}
+
+bool IBaseClientDLL::IsRadioPanelRaised(  )
+{
+	return gHLClient.IsRadioPanelRaised(  );
+}
+
+bool IBaseClientDLL::IsBindMenuRaised(  )
+{
+	return gHLClient.IsBindMenuRaised(  );
+}
+
+bool IBaseClientDLL::IsTeamMenuRaised(  )
+{
+	return gHLClient.IsTeamMenuRaised(  );
+}
+
+bool IBaseClientDLL::IsLoadingScreenRaised(  )
+{
+	return gHLClient.IsLoadingScreenRaised(  );
+}
+
+bool IBaseClientDLL::IsBuildWRThreaded(  )
+{
+	return gHLClient.IsBuildWRThreaded(  );
+}
+
+void IBaseClientDLL::QueueBuildWorldListJob( CJob* pJob )
+{
+	gHLClient.QueueBuildWorldListJob( pJob );
+}
+
+void IBaseClientDLL::CacheFrustumData( const Frustum_t& frustum, const std::vector< Frustum_t >& aeraFrustums )
+{
+	gHLClient.CacheFrustumData( frustum, aeraFrustums );
+}
+
+const Frustum_t* IBaseClientDLL::GetBuildViewFrustum(  ) const
+{
+	return gHLClient.GetBuildViewFrustum(  );
+}
+
+const std::vector< Frustum_t >* IBaseClientDLL::GetBuildViewAeraFrustums(  ) const
+{
+	return gHLClient.GetBuildViewAeraFrustums(  );
+}
+
+void IBaseClientDLL::RecordUIEvent( const char* szEvent )
+{
+	gHLClient.RecordUIEvent( szEvent );
+}
+
+float IBaseClientDLL::FindInventoryItemWithMaxAttributeValue( char const *szItemType, char const *szAttrClass )
+{
+	return gHLClient.FindInventoryItemWithMaxAttributeValue( szItemType, szAttrClass );
+}
+
+bool IBaseClientDLL::ValidateSignedEvidenceHeader( char const *szKey, void const *pvHeader, CDemoPlaybackParameters_t *pPlaybackParameters )
+{
+	return gHLClient.ValidateSignedEvidenceHeader( szKey, pvHeader, pPlaybackParameters );
+}
+
+void IBaseClientDLL::PrepareSignedEvidenceData( void *pvData, int numBytes, CDemoPlaybackParameters_t const *pPlaybackParameters )
+{
+	gHLClient.PrepareSignedEvidenceData( pvData, numBytes, pPlaybackParameters );
+}
+
+bool IBaseClientDLL::ShouldSkipEvidencePlayback( CDemoPlaybackParameters_t const *pPlaybackParameters )
+{
+	return gHLClient.ShouldSkipEvidencePlayback( pPlaybackParameters );
+}
+
+bool IBaseClientDLL::IsConnectedUserInfoChangeAllowed( ConVar *pCvar )
+{
+	return gHLClient.IsConnectedUserInfoChangeAllowed( pCvar );
+}
+
+bool IBaseClientDLL::CanStopRecordDemo( char *errorMsg, int length ) const
+{
+	return gHLClient.CanStopRecordDemo( errorMsg, length );
+}
+
+void IBaseClientDLL::OnHltvReplay( const ks::net::CSVCMsg_HltvReplay &msg )
+{
+	gHLClient.OnHltvReplay( msg );
+}
+
+void IBaseClientDLL::OnHltvReplayTick(  )
+{
+	gHLClient.OnHltvReplayTick(  );
+}
+
+int IBaseClientDLL::GetHltvReplayDelay(  )
+{
+	return gHLClient.GetHltvReplayDelay(  );
+}
+
+void IBaseClientDLL::OnDemoPlaybackTimeJump(  )
+{
+	gHLClient.OnDemoPlaybackTimeJump(  );
+}
+
+void IBaseClientDLL::OnCommandDuringPlayback( char const *cmd )
+{
+	gHLClient.OnCommandDuringPlayback( cmd );
+}
+
+void IBaseClientDLL::RetireAllPlayerDecals( bool bRenderContextValid )
+{
+	gHLClient.RetireAllPlayerDecals( bRenderContextValid );
+}
+
+void IBaseClientDLL::EngineGotvSyncPacket( const ks::net::CEngineGotvSyncPacket *pPkt )
+{
+	gHLClient.EngineGotvSyncPacket( pPkt );
+}
+
+int IBaseClientDLL::GetInEyeEntity(  ) const
+{
+	return gHLClient.GetInEyeEntity(  );
+}
+
+void IBaseClientDLL::OnTickPre( int tickcount )
+{
+	gHLClient.OnTickPre( tickcount );
+}
+
+
 }

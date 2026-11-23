@@ -8,6 +8,7 @@
 //
 //=================================================================================================
 
+#include "vjolt_jolt.h"
 #include <Jolt/Jolt.h>
 #include <Jolt/RegisterTypes.h>
 #include <Jolt/Core/JobSystemWithBarrier.h>
@@ -44,7 +45,6 @@ import ks.math.mathlib;
 import ks.math.transform;
 import ks.math.vector;
 import ks.platform;
-import ks.simd;
 import ks.tier1.vector_ops;
 #include "cmodel.h"
 #include "vcollide_parse.h"
@@ -53,15 +53,15 @@ import ks.tier1.vector_ops;
 #include "vphysics/friction.h"
 #include "vphysics/performance.h"
 #include "vjolt_util.h"
+#include "../adapters/jolt/jolt_adapter.h"
 
 #include "vjolt_collide.h"
 #include "vjolt_surfaceprops.h"
-#include "vjolt_friction.h"
+#include "vphysics/friction.h"
 #include "vjolt_environment.h"
 #include "vjolt_layers.h"
 #include "vjolt_controller_shadow.h"
 #include "vjolt_controller_fluid.h"
-#include "vjolt_controller_motion.h"
 #include "vjolt_controller_player.h"
 #include "vjolt_controller_vehicle.h"
 #include "vjolt_constraints.h"
@@ -70,7 +70,7 @@ import ks.tier1.vector_ops;
 
 //-------------------------------------------------------------------------------------------------
 
-JoltPhysicsObject::JoltPhysicsObject( JPH::Body *pBody, JoltPhysicsEnvironment *pEnvironment, bool bStatic, int nMaterialIndex, const objectparams_t *pParams )
+IPhysicsObject::IPhysicsObject( JPH::Body *pBody, IPhysicsEnvironment *pEnvironment, bool bStatic, int nMaterialIndex, const objectparams_t *pParams )
 	: m_pBody( pBody )
 	, m_pEnvironment( pEnvironment )
 	, m_pPhysicsSystem( pEnvironment->GetPhysicsSystem() )
@@ -86,7 +86,7 @@ JoltPhysicsObject::JoltPhysicsObject( JPH::Body *pBody, JoltPhysicsEnvironment *
 	// Assert that m_pGameData is the first element, some games
 	// decide to just read this directly by offsetting by the vtable size
 	// instead of calling GetGameData().
-	//static_assert( offsetof( JoltPhysicsObject, m_pGameData ) == sizeof( void * ) );
+	//static_assert( offsetof( IPhysicsObject, m_pGameData ) == sizeof( void * ) );
 
 	// Set the body's userdata as ourselves
 	pBody->SetUserData( reinterpret_cast<uint64>( this ) );
@@ -100,7 +100,7 @@ JoltPhysicsObject::JoltPhysicsObject( JPH::Body *pBody, JoltPhysicsEnvironment *
 	UpdateMaterialProperties();
 }
 
-JoltPhysicsObject::JoltPhysicsObject( JPH::Body *pBody, JoltPhysicsEnvironment *pEnvironment, void *pGameData, JPH::StateRecorder &recorder )
+IPhysicsObject::IPhysicsObject( JPH::Body *pBody, IPhysicsEnvironment *pEnvironment, void *pGameData, JPH::StateRecorder &recorder )
 	: m_pBody( pBody )
 	, m_pEnvironment( pEnvironment )
 	, m_pPhysicsSystem( pEnvironment->GetPhysicsSystem() )
@@ -109,7 +109,7 @@ JoltPhysicsObject::JoltPhysicsObject( JPH::Body *pBody, JoltPhysicsEnvironment *
 	RestoreObjectState( recorder );
 }
 
-JoltPhysicsObject::~JoltPhysicsObject()
+IPhysicsObject::~IPhysicsObject()
 {
 	RemoveShadowController();
 
@@ -124,39 +124,39 @@ JoltPhysicsObject::~JoltPhysicsObject()
 	bodyInterface.DestroyBody( GetBodyID() );
 }
 
-bool JoltPhysicsObject::IsStatic() const
+bool IPhysicsObject::IsStatic() const
 {
 	// Whether this a static body to VPhysics and not
 	// to Jolt (static or motion disabled) itself.
 	return m_bStatic;
 }
 
-bool JoltPhysicsObject::IsAsleep() const
+bool IPhysicsObject::IsAsleep() const
 {
 	return !m_pBody->IsActive();
 }
 
-bool JoltPhysicsObject::IsTrigger() const
+bool IPhysicsObject::IsTrigger() const
 {
 	return m_pBody->IsSensor();
 }
 
-bool JoltPhysicsObject::IsFluid() const
+bool IPhysicsObject::IsFluid() const
 {
 	return m_pFluidController != nullptr;
 }
 
-bool JoltPhysicsObject::IsHinged() const
+bool IPhysicsObject::IsHinged() const
 {
 	return false;
 }
 
-bool JoltPhysicsObject::IsCollisionEnabled() const
+bool IPhysicsObject::IsCollisionEnabled() const
 {
 	return m_bCachedCollisionEnabled;
 }
 
-bool JoltPhysicsObject::IsGravityEnabled() const
+bool IPhysicsObject::IsGravityEnabled() const
 {
 	if ( !m_pBody->IsStatic() )
 	{
@@ -167,29 +167,29 @@ bool JoltPhysicsObject::IsGravityEnabled() const
 	return false;
 }
 
-bool JoltPhysicsObject::IsDragEnabled() const
+bool IPhysicsObject::IsDragEnabled() const
 {
 	return false;
 }
 
-bool JoltPhysicsObject::IsMotionEnabled() const
+bool IPhysicsObject::IsMotionEnabled() const
 {
 	return !m_bPinned;
 }
 
-bool JoltPhysicsObject::IsMoveable() const
+bool IPhysicsObject::IsMoveable() const
 {
 	return IsMotionEnabled() && !IsStatic();
 }
 
-bool JoltPhysicsObject::IsAttachedToConstraint( bool bExternalOnly ) const
+bool IPhysicsObject::IsAttachedToConstraint( bool bExternalOnly ) const
 {
 	return false;
 }
 
 //-------------------------------------------------------------------------------------------------
 
-void JoltPhysicsObject::EnableCollisions( bool enable )
+void IPhysicsObject::EnableCollisions( bool enable )
 {
 	// Josh:
 	// When collisions are disabled, they disable for EVERYTHING, including against the world.
@@ -197,7 +197,7 @@ void JoltPhysicsObject::EnableCollisions( bool enable )
 	UpdateLayer();
 }
 
-void JoltPhysicsObject::EnableGravity( bool enable )
+void IPhysicsObject::EnableGravity( bool enable )
 {
 	if ( !m_pBody->IsStatic() )
 	{
@@ -206,11 +206,11 @@ void JoltPhysicsObject::EnableGravity( bool enable )
 	}
 }
 
-void JoltPhysicsObject::EnableDrag( bool enable )
+void IPhysicsObject::EnableDrag( bool enable )
 {
 }
 
-void JoltPhysicsObject::EnableMotion( bool enable )
+void IPhysicsObject::EnableMotion( bool enable )
 {
 	if ( IsStatic() )
 		return;
@@ -226,51 +226,51 @@ void JoltPhysicsObject::EnableMotion( bool enable )
 
 //-------------------------------------------------------------------------------------------------
 
-void JoltPhysicsObject::SetGameData( void *pGameData )
+void IPhysicsObject::SetGameData( void *pGameData )
 {
 	m_pGameData = pGameData;
 }
 
-void *JoltPhysicsObject::GetGameData() const
+void *IPhysicsObject::GetGameData() const
 {
 	return m_pGameData;
 }
 
-void JoltPhysicsObject::SetGameFlags( unsigned short userFlags )
+void IPhysicsObject::SetGameFlags( unsigned short userFlags )
 {
 	m_gameFlags = userFlags;
 }
 
-unsigned short JoltPhysicsObject::GetGameFlags() const 
+unsigned short IPhysicsObject::GetGameFlags() const 
 {
 	return m_gameFlags;
 }
 
-void JoltPhysicsObject::SetGameIndex( unsigned short gameIndex )
+void IPhysicsObject::SetGameIndex( unsigned short gameIndex )
 {
 	m_gameIndex = gameIndex;
 }
 
-unsigned short JoltPhysicsObject::GetGameIndex() const
+unsigned short IPhysicsObject::GetGameIndex() const
 {
 	return m_gameIndex;
 }
 
 //-------------------------------------------------------------------------------------------------
 
-void JoltPhysicsObject::SetCallbackFlags( unsigned short callbackflags )
+void IPhysicsObject::SetCallbackFlags( unsigned short callbackflags )
 {
 	m_callbackFlags = callbackflags;
 }
 
-unsigned short JoltPhysicsObject::GetCallbackFlags() const
+unsigned short IPhysicsObject::GetCallbackFlags() const
 {
 	return m_callbackFlags;
 }
 
 //-------------------------------------------------------------------------------------------------
 
-void JoltPhysicsObject::Wake()
+void IPhysicsObject::Wake()
 {
 	if ( !m_pBody->IsStatic() )
 	{
@@ -284,7 +284,7 @@ void JoltPhysicsObject::Wake()
 	}
 }
 
-void JoltPhysicsObject::Sleep()
+void IPhysicsObject::Sleep()
 {
 	if ( !m_pBody->IsStatic() )
 	{
@@ -293,12 +293,12 @@ void JoltPhysicsObject::Sleep()
 	}
 }
 
-void JoltPhysicsObject::RecheckCollisionFilter()
+void IPhysicsObject::RecheckCollisionFilter()
 {
 	RecheckContactPoints();
 }
 
-void JoltPhysicsObject::RecheckContactPoints( bool bSearchForNewContacts /*= false*/ )
+void IPhysicsObject::RecheckContactPoints( bool bSearchForNewContacts /*= false*/ )
 {
 	JPH::BodyInterface& bodyInterface = m_pPhysicsSystem->GetBodyInterfaceNoLock();
 	bodyInterface.InvalidateContactCache( GetBodyID() );
@@ -306,7 +306,7 @@ void JoltPhysicsObject::RecheckContactPoints( bool bSearchForNewContacts /*= fal
 
 //-------------------------------------------------------------------------------------------------
 
-void JoltPhysicsObject::SetMass( float mass )
+void IPhysicsObject::SetMass( float mass )
 {
 	// To match regular VPhysics, allow 0 here but not at init.
 	mass = Clamp( mass, 0.0f, VPHYSICS_MAX_MASS );
@@ -332,23 +332,23 @@ void JoltPhysicsObject::SetMass( float mass )
 	}
 }
 
-float JoltPhysicsObject::GetMass() const
+float IPhysicsObject::GetMass() const
 {
 	return m_flCachedMass;
 }
 
-float JoltPhysicsObject::GetInvMass() const
+float IPhysicsObject::GetInvMass() const
 {
 	return m_flCachedInvMass;
 }
 
-Vector JoltPhysicsObject::GetInertia() const
+Vector IPhysicsObject::GetInertia() const
 {
 	Vector inv = GetInvInertia();
 	return Vector( 1.0f / inv.x, 1.0f / inv.y, 1.0f / inv.z );
 }
 
-Vector JoltPhysicsObject::GetInvInertia() const
+Vector IPhysicsObject::GetInvInertia() const
 {
 	if ( IsStatic() )
 		return Vector( 1.0f, 1.0f, 1.0f );
@@ -358,7 +358,7 @@ Vector JoltPhysicsObject::GetInvInertia() const
 	return Abs( JoltToSource::Unitless( inertia ) );
 }
 
-void JoltPhysicsObject::SetInertia( const Vector &inertia )
+void IPhysicsObject::SetInertia( const Vector &inertia )
 {
 	// TODO(Josh): Does anything use this?
 	// and if so, does this specify the local diagonal or rotated diagonal?
@@ -366,7 +366,7 @@ void JoltPhysicsObject::SetInertia( const Vector &inertia )
 
 //-------------------------------------------------------------------------------------------------
 
-void JoltPhysicsObject::SetDamping( const float *speed, const float *rot )
+void IPhysicsObject::SetDamping( const float *speed, const float *rot )
 {
 	if ( IsStatic() )
 		return;
@@ -378,7 +378,7 @@ void JoltPhysicsObject::SetDamping( const float *speed, const float *rot )
 		pMotionProperties->SetAngularDamping( *rot );
 }
 
-void JoltPhysicsObject::GetDamping( float *speed, float *rot ) const
+void IPhysicsObject::GetDamping( float *speed, float *rot ) const
 {
 	if ( IsStatic() )
 		return;
@@ -392,23 +392,23 @@ void JoltPhysicsObject::GetDamping( float *speed, float *rot ) const
 
 //-------------------------------------------------------------------------------------------------
 
-void JoltPhysicsObject::SetDragCoefficient( float *pDrag, float *pAngularDrag )
+void IPhysicsObject::SetDragCoefficient( float *pDrag, float *pAngularDrag )
 {
 }
 
-void JoltPhysicsObject::SetBuoyancyRatio( float ratio )
+void IPhysicsObject::SetBuoyancyRatio( float ratio )
 {
 	m_flBuoyancyRatio = ratio;
 }
 
 //-------------------------------------------------------------------------------------------------
 
-int JoltPhysicsObject::GetMaterialIndex() const
+int IPhysicsObject::GetMaterialIndex() const
 {
 	return m_materialIndex;
 }
 
-void JoltPhysicsObject::SetMaterialIndex( int materialIndex )
+void IPhysicsObject::SetMaterialIndex( int materialIndex )
 {
 	// Gotta clamp it, because we get -1 sometimes
 	materialIndex = Max( 0, materialIndex );
@@ -422,19 +422,19 @@ void JoltPhysicsObject::SetMaterialIndex( int materialIndex )
 
 //-------------------------------------------------------------------------------------------------
 
-unsigned int JoltPhysicsObject::GetContents() const
+unsigned int IPhysicsObject::GetContents() const
 {
 	return m_contents;
 }
 
-void JoltPhysicsObject::SetContents( unsigned int contents )
+void IPhysicsObject::SetContents( unsigned int contents )
 {
 	m_contents = contents;
 }
 
 //-------------------------------------------------------------------------------------------------
 
-float JoltPhysicsObject::GetSphereRadius() const
+float IPhysicsObject::GetSphereRadius() const
 {
 	if ( m_pBody->GetShape()->GetSubType() != JPH::EShapeSubType::Sphere )
 		return 0.0f;
@@ -443,7 +443,7 @@ float JoltPhysicsObject::GetSphereRadius() const
 	return JoltToSource::Distance( pSphereShape->GetRadius() );
 }
 
-void JoltPhysicsObject::SetSphereRadius( float radius )
+void IPhysicsObject::SetSphereRadius( float radius )
 {
 	if ( m_pBody->GetShape()->GetSubType() != JPH::EShapeSubType::Sphere )
 		return;
@@ -451,7 +451,7 @@ void JoltPhysicsObject::SetSphereRadius( float radius )
 	// Can't get this shape non-const... urg...
 }
 
-float JoltPhysicsObject::GetEnergy() const
+float IPhysicsObject::GetEnergy() const
 {
 	// 1/2 * mv^2
 	const float flKineticEnergy = 0.5f * m_flCachedMass * m_pBody->GetLinearVelocity().LengthSq();
@@ -465,14 +465,14 @@ float JoltPhysicsObject::GetEnergy() const
 	return JoltToSource::Energy( flKineticEnergy + flAngularEnergy );
 }
 
-Vector JoltPhysicsObject::GetMassCenterLocalSpace() const
+Vector IPhysicsObject::GetMassCenterLocalSpace() const
 {
 	return JoltToSource::Distance( m_pBody->GetShape()->GetCenterOfMass() );
 }
 
 //-------------------------------------------------------------------------------------------------
 
-void JoltPhysicsObject::SetPosition( const Vector &worldPosition, const QAngle &angles, bool isTeleport )
+void IPhysicsObject::SetPosition( const Vector &worldPosition, const QAngle &angles, bool isTeleport )
 {
 	JPH::Vec3 joltPosition = SourceToJolt::Distance( worldPosition );
 	JPH::Quat joltRotation = SourceToJolt::Angle( angles );
@@ -485,14 +485,14 @@ void JoltPhysicsObject::SetPosition( const Vector &worldPosition, const QAngle &
 		NotifyTeleported();
 }
 
-void JoltPhysicsObject::SetPositionMatrix( const matrix3x4_t &matrix, bool isTeleport )
+void IPhysicsObject::SetPositionMatrix( const matrix3x4_t &matrix, bool isTeleport )
 {
 	SetPosition( GetColumn( matrix, MatrixAxis::Origin ), ToQAngle( matrix ), isTeleport );
 }
 
 //-------------------------------------------------------------------------------------------------
 
-void JoltPhysicsObject::GetPosition( Vector *worldPosition, QAngle *angles ) const
+void IPhysicsObject::GetPosition( Vector *worldPosition, QAngle *angles ) const
 {
 	JPH::BodyInterface &bodyInterface = m_pPhysicsSystem->GetBodyInterfaceNoLock();
 
@@ -507,7 +507,7 @@ void JoltPhysicsObject::GetPosition( Vector *worldPosition, QAngle *angles ) con
 		*angles = JoltToSource::Angle( joltRotation );
 }
 
-void JoltPhysicsObject::GetPositionMatrix( matrix3x4_t *positionMatrix ) const
+void IPhysicsObject::GetPositionMatrix( matrix3x4_t *positionMatrix ) const
 {
 	matrix3x4_t matrix;
 	SetIdentityMatrix( matrix );
@@ -515,7 +515,7 @@ void JoltPhysicsObject::GetPositionMatrix( matrix3x4_t *positionMatrix ) const
 	*positionMatrix = matrix;
 }
 
-void JoltPhysicsObject::SetVelocity( const Vector *velocity, const AngularImpulse *angularVelocity )
+void IPhysicsObject::SetVelocity( const Vector *velocity, const AngularImpulse *angularVelocity )
 {
 	JPH::Vec3 joltLinearVelocity = velocity ? SourceToJolt::Distance( *velocity ) : JPH::Vec3{};
 	JPH::Vec3 joltAngularVelocity = angularVelocity ? SourceToJolt::AngularImpulse( *angularVelocity ) : JPH::Vec3{};
@@ -532,14 +532,14 @@ void JoltPhysicsObject::SetVelocity( const Vector *velocity, const AngularImpuls
 
 //-------------------------------------------------------------------------------------------------
 
-void JoltPhysicsObject::SetVelocityInstantaneous( const Vector *velocity, const AngularImpulse *angularVelocity )
+void IPhysicsObject::SetVelocityInstantaneous( const Vector *velocity, const AngularImpulse *angularVelocity )
 {
 	SetVelocity( velocity, angularVelocity );
 }
 
 //-------------------------------------------------------------------------------------------------
 
-void JoltPhysicsObject::GetVelocity( Vector *velocity, AngularImpulse *angularVelocity ) const
+void IPhysicsObject::GetVelocity( Vector *velocity, AngularImpulse *angularVelocity ) const
 {
 	JPH::BodyInterface &bodyInterface = m_pPhysicsSystem->GetBodyInterfaceNoLock();
 
@@ -556,7 +556,7 @@ void JoltPhysicsObject::GetVelocity( Vector *velocity, AngularImpulse *angularVe
 
 //-------------------------------------------------------------------------------------------------
 
-void JoltPhysicsObject::AddVelocity( const Vector *velocity, const AngularImpulse *angularVelocity )
+void IPhysicsObject::AddVelocity( const Vector *velocity, const AngularImpulse *angularVelocity )
 {
 	if ( !IsMoveable() )
 		return;
@@ -581,14 +581,14 @@ void JoltPhysicsObject::AddVelocity( const Vector *velocity, const AngularImpuls
 	}
 }
 
-void JoltPhysicsObject::GetVelocityAtPoint( const Vector &worldPosition, Vector *pVelocity ) const
+void IPhysicsObject::GetVelocityAtPoint( const Vector &worldPosition, Vector *pVelocity ) const
 {
 	contract_assert( pVelocity );
 
 	*pVelocity = JoltToSource::Distance( m_pPhysicsSystem->GetBodyInterfaceNoLock().GetPointVelocity( m_pBody->GetID(), SourceToJolt::Distance( worldPosition ) ) );
 }
 
-void JoltPhysicsObject::GetImplicitVelocity( Vector *velocity, AngularImpulse *angularVelocity ) const
+void IPhysicsObject::GetImplicitVelocity( Vector *velocity, AngularImpulse *angularVelocity ) const
 {
 	if ( velocity )
 		*velocity = vec3_origin;
@@ -597,7 +597,7 @@ void JoltPhysicsObject::GetImplicitVelocity( Vector *velocity, AngularImpulse *a
 		*angularVelocity = vec3_origin;
 }
 
-void JoltPhysicsObject::LocalToWorld( Vector *worldPosition, const Vector &localPosition ) const
+void IPhysicsObject::LocalToWorld( Vector *worldPosition, const Vector &localPosition ) const
 {
 	matrix3x4_t matrix;
 	GetPositionMatrix( &matrix );
@@ -605,7 +605,7 @@ void JoltPhysicsObject::LocalToWorld( Vector *worldPosition, const Vector &local
 	VectorTransform( Vector( localPosition ), matrix, *worldPosition );
 }
 
-void JoltPhysicsObject::WorldToLocal( Vector *localPosition, const Vector &worldPosition ) const
+void IPhysicsObject::WorldToLocal( Vector *localPosition, const Vector &worldPosition ) const
 {
 	matrix3x4_t matrix;
 	GetPositionMatrix( &matrix );
@@ -615,7 +615,7 @@ void JoltPhysicsObject::WorldToLocal( Vector *localPosition, const Vector &world
 
 //-------------------------------------------------------------------------------------------------
 
-void JoltPhysicsObject::LocalToWorldVector( Vector *worldVector, const Vector &localVector ) const
+void IPhysicsObject::LocalToWorldVector( Vector *worldVector, const Vector &localVector ) const
 {
 	matrix3x4_t matrix;
 	GetPositionMatrix( &matrix );
@@ -623,7 +623,7 @@ void JoltPhysicsObject::LocalToWorldVector( Vector *worldVector, const Vector &l
 	VectorRotate( Vector( localVector ), matrix, *worldVector );
 }
 
-void JoltPhysicsObject::WorldToLocalVector( Vector *localVector, const Vector &worldVector ) const
+void IPhysicsObject::WorldToLocalVector( Vector *localVector, const Vector &worldVector ) const
 {
 	matrix3x4_t matrix;
 	GetPositionMatrix( &matrix );
@@ -633,7 +633,7 @@ void JoltPhysicsObject::WorldToLocalVector( Vector *localVector, const Vector &w
 
 //-------------------------------------------------------------------------------------------------
 
-void JoltPhysicsObject::ApplyForceCenter( const Vector &forceVector )
+void IPhysicsObject::ApplyForceCenter( const Vector &forceVector )
 {
 	if ( !IsMoveable() )
 		return;
@@ -642,7 +642,7 @@ void JoltPhysicsObject::ApplyForceCenter( const Vector &forceVector )
 	bodyInterface.AddImpulse( m_pBody->GetID(), SourceToJolt::Distance( forceVector ) );
 }
 
-void JoltPhysicsObject::ApplyForceOffset( const Vector &forceVector, const Vector &worldPosition )
+void IPhysicsObject::ApplyForceOffset( const Vector &forceVector, const Vector &worldPosition )
 {
 	if ( !IsMoveable() )
 		return;
@@ -654,7 +654,7 @@ void JoltPhysicsObject::ApplyForceOffset( const Vector &forceVector, const Vecto
 	bodyInterface.AddImpulse( m_pBody->GetID(), impulse, point );
 }
 
-void JoltPhysicsObject::ApplyTorqueCenter( const AngularImpulse &torque )
+void IPhysicsObject::ApplyTorqueCenter( const AngularImpulse &torque )
 {
 	if ( !IsMoveable() )
 		return;
@@ -677,7 +677,7 @@ void JoltPhysicsObject::ApplyTorqueCenter( const AngularImpulse &torque )
 
 //-------------------------------------------------------------------------------------------------
 
-void JoltPhysicsObject::CalculateForceOffset( const Vector &forceVector, const Vector &worldPosition, Vector *centerForce, AngularImpulse *centerTorque ) const
+void IPhysicsObject::CalculateForceOffset( const Vector &forceVector, const Vector &worldPosition, Vector *centerForce, AngularImpulse *centerTorque ) const
 {
 	JPH::Vec3 pos = SourceToJolt::Distance( worldPosition );
 	JPH::Vec3 force = SourceToJolt::Distance( forceVector );
@@ -692,7 +692,7 @@ void JoltPhysicsObject::CalculateForceOffset( const Vector &forceVector, const V
 		*centerTorque = JoltToSource::AngularImpulse( cross );
 }
 
-void JoltPhysicsObject::CalculateVelocityOffset( const Vector &forceVector, const Vector &worldPosition, Vector *centerVelocity, AngularImpulse *centerAngularVelocity ) const
+void IPhysicsObject::CalculateVelocityOffset( const Vector &forceVector, const Vector &worldPosition, Vector *centerVelocity, AngularImpulse *centerAngularVelocity ) const
 {
 	// Convert force to SI units to multiply by mass for impulse.
 	JPH::Vec3 siForce = SourceToJolt::Distance( forceVector );
@@ -713,26 +713,26 @@ void JoltPhysicsObject::CalculateVelocityOffset( const Vector &forceVector, cons
 	}
 }
 
-float JoltPhysicsObject::CalculateLinearDrag( const Vector &unitDirection ) const
+float IPhysicsObject::CalculateLinearDrag( const Vector &unitDirection ) const
 {
 	return 0.0f;
 }
 
-float JoltPhysicsObject::CalculateAngularDrag( const Vector &objectSpaceRotationAxis ) const
+float IPhysicsObject::CalculateAngularDrag( const Vector &objectSpaceRotationAxis ) const
 {
 	return 0.0f;
 }
 
 //-------------------------------------------------------------------------------------------------
 
-bool JoltPhysicsObject::GetContactPoint( Vector *contactPoint, IPhysicsObject **contactObject ) const
+bool IPhysicsObject::GetContactPoint( Vector *contactPoint, IPhysicsObject **contactObject ) const
 {
 	return false;
 }
 
 //-------------------------------------------------------------------------------------------------
 
-void JoltPhysicsObject::SetShadow( float maxSpeed, float maxAngularSpeed, bool allowPhysicsMovement, bool allowPhysicsRotation )
+void IPhysicsObject::SetShadow( float maxSpeed, float maxAngularSpeed, bool allowPhysicsMovement, bool allowPhysicsRotation )
 {
 	if ( m_pShadowController )
 	{
@@ -742,12 +742,12 @@ void JoltPhysicsObject::SetShadow( float maxSpeed, float maxAngularSpeed, bool a
 	{
 		m_bShadowTemporarilyDisableGravity = false;
 
-		m_pShadowController = static_cast<JoltPhysicsShadowController *>( m_pEnvironment->CreateShadowController( this, allowPhysicsMovement, allowPhysicsRotation ) );
+		m_pShadowController = m_pEnvironment->CreateShadowController( this, allowPhysicsMovement, allowPhysicsRotation );
 		m_pShadowController->MaxSpeed( maxSpeed, maxAngularSpeed );
 	}
 }
 
-void JoltPhysicsObject::UpdateShadow( const Vector &targetPosition, const QAngle &targetAngles, bool tempDisableGravity, float timeOffset )
+void IPhysicsObject::UpdateShadow( const Vector &targetPosition, const QAngle &targetAngles, bool tempDisableGravity, float timeOffset )
 {
 	if ( m_pShadowController )
 	{
@@ -763,7 +763,7 @@ void JoltPhysicsObject::UpdateShadow( const Vector &targetPosition, const QAngle
 
 //-------------------------------------------------------------------------------------------------
 
-int JoltPhysicsObject::GetShadowPosition( Vector *position, QAngle *angles ) const
+int IPhysicsObject::GetShadowPosition( Vector *position, QAngle *angles ) const
 {
 	// Josh:
 	// If func_door_rotating, func_tracktrains are moving slowly,
@@ -800,12 +800,12 @@ int JoltPhysicsObject::GetShadowPosition( Vector *position, QAngle *angles ) con
 	return 1;
 }
 
-IPhysicsShadowController *JoltPhysicsObject::GetShadowController() const
+IPhysicsShadowController *IPhysicsObject::GetShadowController() const
 {
 	return m_pShadowController;
 }
 
-void JoltPhysicsObject::RemoveShadowController()
+void IPhysicsObject::RemoveShadowController()
 {
 	if ( m_pShadowController )
 	{
@@ -905,7 +905,7 @@ static float ComputeShadowController( JoltShadowControlParams &params, JPH::Vec3
 }
 
 
-float JoltPhysicsObject::ComputeShadowControl( const hlshadowcontrol_params_t &params, float flSecondsToArrival, float flDeltaTime )
+float IPhysicsObject::ComputeShadowControl( const hlshadowcontrol_params_t &params, float flSecondsToArrival, float flDeltaTime )
 {
 	JoltShadowControlParams joltParams =
 	{
@@ -946,25 +946,25 @@ float JoltPhysicsObject::ComputeShadowControl( const hlshadowcontrol_params_t &p
 
 //-------------------------------------------------------------------------------------------------
 
-const CPhysCollide *JoltPhysicsObject::GetCollide() const
+const CPhysCollide *IPhysicsObject::GetCollide() const
 {
 	const CPhysCollide *pCollide = CPhysCollide::FromShape( m_pBody->GetShape() );
 	return pCollide;
 }
 
-const char *JoltPhysicsObject::GetName() const
+const char *IPhysicsObject::GetName() const
 {
 	return m_pName;
 }
 
 //-------------------------------------------------------------------------------------------------
 
-void JoltPhysicsObject::BecomeTrigger()
+void IPhysicsObject::BecomeTrigger()
 {
 	m_pBody->SetIsSensor( true );
 }
 
-void JoltPhysicsObject::RemoveTrigger()
+void IPhysicsObject::RemoveTrigger()
 {
 	if ( !IsTrigger() )
 		return;
@@ -975,21 +975,21 @@ void JoltPhysicsObject::RemoveTrigger()
 	IPhysicsCollisionEvent *pEventListener = m_pEnvironment->GetContactListener()->GetGameListener();
 	if ( pEventListener && IsTrigger() )
 	{
-		class SourceTriggerCollector : public JPH::CollideShapeCollector
+		class SourceTriggerCollector
 		{
 		public:
-			SourceTriggerCollector( JPH::PhysicsSystem *pPhysicsSystem, IPhysicsCollisionEvent *pGameListener, JoltPhysicsObject *pTrigger )
+			SourceTriggerCollector( JPH::PhysicsSystem *pPhysicsSystem, IPhysicsCollisionEvent *pGameListener, IPhysicsObject *pTrigger )
 				: m_pPhysicsSystem( pPhysicsSystem )
 				, m_pGameListener ( pGameListener )
 				, m_pTrigger      ( pTrigger ) {}
 
-			void AddHit( const ResultType &inResult ) override
+			void AddHit( JPH::CollideShapeCollector &, const JPH::CollideShapeResult &inResult )
 			{
 				const JPH::BodyID inBodyID = inResult.mBodyID2;
 
 				JPH::BodyLockWrite lock( m_pPhysicsSystem->GetBodyLockInterface(), inBodyID );
 				JPH::Body &body = lock.GetBody();
-				JoltPhysicsObject *pObject = reinterpret_cast<JoltPhysicsObject *>( body.GetUserData() );
+				IPhysicsObject *pObject = reinterpret_cast<IPhysicsObject *>( body.GetUserData() );
 
 				if ( !pObject )
 					return;
@@ -1000,10 +1000,11 @@ void JoltPhysicsObject::RemoveTrigger()
 		private:
 			JPH::PhysicsSystem     *m_pPhysicsSystem;
 			IPhysicsCollisionEvent *m_pGameListener;
-			JoltPhysicsObject      *m_pTrigger;
+			IPhysicsObject      *m_pTrigger;
 		};
 
 		SourceTriggerCollector collector( m_pPhysicsSystem, pEventListener, this );
+		ks::jolt::CollideShapeCollector joltCollector( collector );
 
 		JPH::IgnoreSingleBodyFilter body_filter( GetBodyID() );
 
@@ -1016,7 +1017,7 @@ void JoltPhysicsObject::RemoveTrigger()
 		const JPH::Shape *pShape = GetCollide()->ToShape();
 
 		m_pPhysicsSystem->GetNarrowPhaseQueryNoLock().CollideShape(
-			pShape, JPH::Vec3::sReplicate( 1.0f ), queryTransform, collideSettings, JPH::Vec3::sZero(), collector,
+			pShape, JPH::Vec3::sReplicate( 1.0f ), queryTransform, collideSettings, JPH::Vec3::sZero(), joltCollector,
 			JPH::SpecifiedBroadPhaseLayerFilter( Layers::BroadPhase( Layers::MOVING ) ), JPH::SpecifiedObjectLayerFilter( Layers::MOVING ), body_filter );
 	}
 
@@ -1025,57 +1026,52 @@ void JoltPhysicsObject::RemoveTrigger()
 
 //-------------------------------------------------------------------------------------------------
 
-void JoltPhysicsObject::BecomeHinged( int localAxis )
+void IPhysicsObject::BecomeHinged( int localAxis )
 {
 }
 
-void JoltPhysicsObject::RemoveHinged()
-{
-}
-
-//-------------------------------------------------------------------------------------------------
-
-IPhysicsFrictionSnapshot *JoltPhysicsObject::CreateFrictionSnapshot()
-{
-	return new JoltPhysicsFrictionSnapshot;
-}
-
-void JoltPhysicsObject::DestroyFrictionSnapshot( IPhysicsFrictionSnapshot *pSnapshot )
-{
-	delete static_cast< JoltPhysicsFrictionSnapshot * >( pSnapshot );
-}
-
-//-------------------------------------------------------------------------------------------------
-
-void JoltPhysicsObject::OutputDebugInfo() const
+void IPhysicsObject::RemoveHinged()
 {
 }
 
 //-------------------------------------------------------------------------------------------------
 
-void JoltPhysicsObject::SetUseAlternateGravity( bool bSet )
+IPhysicsFrictionSnapshot *IPhysicsObject::CreateFrictionSnapshot()
+{
+	return new IPhysicsFrictionSnapshot;
+}
+
+void IPhysicsObject::DestroyFrictionSnapshot( IPhysicsFrictionSnapshot *pSnapshot )
+{
+	delete pSnapshot;
+}
+
+//-------------------------------------------------------------------------------------------------
+
+void IPhysicsObject::OutputDebugInfo() const
 {
 }
 
-void JoltPhysicsObject::SetCollisionHints( uint32 collisionHints )
+//-------------------------------------------------------------------------------------------------
+
+void IPhysicsObject::SetUseAlternateGravity( bool bSet )
+{
+}
+
+void IPhysicsObject::SetCollisionHints( uint32 collisionHints )
 {
 	m_collisionHints = collisionHints;
 	UpdateLayer();
 }
 
-uint32 JoltPhysicsObject::GetCollisionHints() const
+uint32 IPhysicsObject::GetCollisionHints() const
 {
 	return m_collisionHints;
 }
 
 //-------------------------------------------------------------------------------------------------
 
-IPredictedPhysicsObject *JoltPhysicsObject::GetPredictedInterface() const
-{
-	return nullptr;
-}
-
-void JoltPhysicsObject::SyncWith( IPhysicsObject *pOther )
+void IPhysicsObject::SyncWith( IPhysicsObject *pOther )
 {
 	if ( this->IsCollisionEnabled() != pOther->IsCollisionEnabled() )
 		EnableCollisions( pOther->IsCollisionEnabled() );
@@ -1092,18 +1088,18 @@ void JoltPhysicsObject::SyncWith( IPhysicsObject *pOther )
 
 //-------------------------------------------------------------------------------------------------
 
-void JoltPhysicsObject::UpdateEnvironment( JoltPhysicsEnvironment *pEnvironment )
+void IPhysicsObject::UpdateEnvironment( IPhysicsEnvironment *pEnvironment )
 {
 	m_pEnvironment = pEnvironment;
 	m_pPhysicsSystem = pEnvironment->GetPhysicsSystem();
 }
 
-void JoltPhysicsObject::AddListener( JoltObjectListener listener )
+void IPhysicsObject::AddListener( JoltObjectListener listener )
 {
 	m_Listeners.push_back( listener );
 }
 
-void JoltPhysicsObject::RemoveListener( JoltObjectListener listener )
+void IPhysicsObject::RemoveListener( JoltObjectListener listener )
 {
 	ks::erase_first( m_Listeners, listener );
 }
@@ -1112,7 +1108,7 @@ void JoltPhysicsObject::RemoveListener( JoltObjectListener listener )
 // the moves the solver could not have predicted, which is exactly when carrying impulses over
 // from the previous frame stops being a good guess. Jolt warns that resetting warm start when
 // nothing much changed leaves constraints soft, so this fires on teleports only.
-void JoltPhysicsObject::NotifyTeleported()
+void IPhysicsObject::NotifyTeleported()
 {
 	for ( const JoltObjectListener &listener : m_Listeners )
 	{
@@ -1124,7 +1120,7 @@ void JoltPhysicsObject::NotifyTeleported()
 	}
 }
 
-void JoltPhysicsObject::AddToPosition( JPH::Vec3Arg addPos )
+void IPhysicsObject::AddToPosition( JPH::Vec3Arg addPos )
 {
 	const JPH::BodyLockInterfaceNoLock &bodyLockInterface = m_pPhysicsSystem->GetBodyLockInterfaceNoLock();
 
@@ -1138,7 +1134,7 @@ void JoltPhysicsObject::AddToPosition( JPH::Vec3Arg addPos )
 	}
 }
 
-void JoltPhysicsObject::SetPosition( const Vector &worldPosition )
+void IPhysicsObject::SetPosition( const Vector &worldPosition )
 {
 	JPH::Vec3 joltPosition = SourceToJolt::Distance( worldPosition );
 
@@ -1147,19 +1143,19 @@ void JoltPhysicsObject::SetPosition( const Vector &worldPosition )
 	bodyInterface.SetPosition( m_pBody->GetID(), joltPosition, JPH::EActivation::DontActivate );
 }
 
-void JoltPhysicsObject::AddVelocity( const Vector &worldPosition )
+void IPhysicsObject::AddVelocity( const Vector &worldPosition )
 {
 	JPH::BodyInterface &bodyInterface = m_pPhysicsSystem->GetBodyInterfaceNoLock();
 	bodyInterface.AddLinearVelocity( m_pBody->GetID(), SourceToJolt::Distance( worldPosition ) );
 }
 
-Vector JoltPhysicsObject::GetVelocity()
+Vector IPhysicsObject::GetVelocity()
 {
 	JPH::BodyInterface &bodyInterface = m_pPhysicsSystem->GetBodyInterfaceNoLock();
 	return JoltToSource::Distance( bodyInterface.GetLinearVelocity( m_pBody->GetID() ) );
 }
 
-void JoltPhysicsObject::CalculateBuoyancy()
+void IPhysicsObject::CalculateBuoyancy()
 {
 	if ( m_flVolume != 0.0f )
 	{
@@ -1173,17 +1169,17 @@ void JoltPhysicsObject::CalculateBuoyancy()
 	}
 }
 
-float JoltPhysicsObject::GetMaterialDensity() const
+float IPhysicsObject::GetMaterialDensity() const
 {
 	return m_flMaterialDensity;
 }
 
-float JoltPhysicsObject::GetBuoyancyRatio() const
+float IPhysicsObject::GetBuoyancyRatio() const
 {
 	return m_flBuoyancyRatio; 
 }
 
-bool JoltPhysicsObject::IsControlledByGame() const
+bool IPhysicsObject::IsControlledByGame() const
 {
 	if ( m_pShadowController && !m_pShadowController->IsPhysicallyControlled() )
 		return true;
@@ -1194,7 +1190,7 @@ bool JoltPhysicsObject::IsControlledByGame() const
 	return false;
 }
 
-void JoltPhysicsObject::SaveObjectState( JPH::StateRecorder &recorder )
+void IPhysicsObject::SaveObjectState( JPH::StateRecorder &recorder )
 {
 	m_pBody->SaveState( recorder );
 
@@ -1220,7 +1216,7 @@ void JoltPhysicsObject::SaveObjectState( JPH::StateRecorder &recorder )
 	// Lets just not bother serializing these.
 }
 
-void JoltPhysicsObject::RestoreObjectState( JPH::StateRecorder &recorder )
+void IPhysicsObject::RestoreObjectState( JPH::StateRecorder &recorder )
 {
 	// Restore the body's state.
 	m_pBody->RestoreState( recorder );
@@ -1252,9 +1248,9 @@ void JoltPhysicsObject::RestoreObjectState( JPH::StateRecorder &recorder )
 
 //-------------------------------------------------------------------------------------------------
 
-void JoltPhysicsObject::UpdateMaterialProperties()
+void IPhysicsObject::UpdateMaterialProperties()
 {
-	const surfacedata_t *pSurface = JoltPhysicsSurfaceProps::GetInstance().GetSurfaceData( m_materialIndex );
+	const surfacedata_t *pSurface = IPhysicsSurfaceProps::GetInstance().GetSurfaceData( m_materialIndex );
 
 	m_pBody->SetRestitution( pSurface->physics.elasticity );
 	m_pBody->SetFriction( pSurface->physics.friction );
@@ -1263,7 +1259,7 @@ void JoltPhysicsObject::UpdateMaterialProperties()
 	CalculateBuoyancy();
 }
 
-void JoltPhysicsObject::UpdateLayer()
+void IPhysicsObject::UpdateLayer()
 {
 	JPH::BodyInterface &bodyInterface = m_pPhysicsSystem->GetBodyInterfaceNoLock();
 
@@ -1309,5 +1305,3 @@ void JoltPhysicsObject::UpdateLayer()
 }
 
 //-------------------------------------------------------------------------------------------------
-#include "facade/iphysicsobject.inl"
-#include "facade/ipredictedphysicsobject.inl"

@@ -5,7 +5,6 @@
 import std;
 import ks.core.memalloc;
 import ks.platform;
-import ks.simd;
 import ks.tier1.null_mutex;
 
 //-----------------------------------------------------------------------------
@@ -19,7 +18,7 @@ import ks.tier1.null_mutex;
 //-----------------------------------------------------------------------------
 // Forward declarations
 //-----------------------------------------------------------------------------
-class IShaderUtil;
+class IMaterialSystem;
 class CShaderDeviceBase;
 class CShaderDeviceMgrBase;
 class CShaderAPIBase;
@@ -29,8 +28,8 @@ class IShaderShadow;
 //-----------------------------------------------------------------------------
 // Global interfaces
 //-----------------------------------------------------------------------------
-extern IShaderUtil* g_pShaderUtil;
-inline IShaderUtil* ShaderUtil()
+extern IMaterialSystem* g_pShaderUtil;
+inline IMaterialSystem* ShaderUtil()
 {
 	return g_pShaderUtil;
 }

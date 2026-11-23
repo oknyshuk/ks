@@ -6,7 +6,6 @@
 
 import ks.core.basetypes;
 import ks.platform;
-import ks.simd;
 #include "sound.h"
 import std;
 #include "soundservice.h"
@@ -24,11 +23,12 @@ import std;
 #include "snd_wave_mixer_adpcm.h"
 
 #include "audio/private/posix_stubs.h"
+#include "snd_audio_mixer_kinds.h"
 
 // max size of ADPCM block in bytes
 #define MAX_BLOCK_SIZE	4096
 
-CAudioMixerWaveADPCM::CAudioMixerWaveADPCM( IWaveData *data ) : CAudioMixerWave( AudioMixerKind::WaveADPCM, data ) 
+CAudioMixerWaveADPCM::CAudioMixerWaveADPCM( IWaveData *data ) : CAudioMixerWave( AudioMixerKinds::kind_of< CAudioMixerWaveADPCM >, data ) 
 {
 	m_pSamples = nullptr;
 	m_sampleCount = 0;
@@ -71,7 +71,7 @@ int	CAudioMixerWaveADPCM::NumChannels( void )
 	return 0;
 }
 
-void CAudioMixerWaveADPCM::Mix( channel_t *pChannel, void *pData, int outputOffset, int inputOffset, fixedint fracRate, int outCount, int timecompress )
+void CAudioMixerWaveADPCM::Mix_Impl( channel_t *pChannel, void *pData, int outputOffset, int inputOffset, fixedint fracRate, int outCount, int timecompress )
 {
 	if ( NumChannels() == 1 )
 	{
@@ -374,7 +374,7 @@ bool CAudioMixerWaveADPCM::DecodeBlock( void )
 //			sampleCount - number of samples (or pairs)
 // Output : int - available samples (zero to stop decoding)
 //-----------------------------------------------------------------------------
-int CAudioMixerWaveADPCM::GetOutputData( void **pData, int sampleCount, char copyBuf[AUDIOSOURCE_COPYBUF_SIZE] )
+int CAudioMixerWaveADPCM::GetOutputData_Impl( void **pData, int sampleCount, char copyBuf[AUDIOSOURCE_COPYBUF_SIZE] )
 {
 	if ( m_samplePosition >= m_sampleCount )
 	{
@@ -403,7 +403,7 @@ int CAudioMixerWaveADPCM::GetOutputData( void **pData, int sampleCount, char cop
 	return 0;
 }
 
-bool CAudioMixerWaveADPCM::IsSetSampleStartSupported() const
+bool CAudioMixerWaveADPCM::IsSetSampleStartSupported_Impl() const
 {
 	return true;
 }
@@ -414,10 +414,10 @@ bool CAudioMixerWaveADPCM::IsSetSampleStartSupported() const
 //			any data.
 // Input  : newPosition - new position in the sample clocks of this sample
 //-----------------------------------------------------------------------------
-void CAudioMixerWaveADPCM::SetSampleStart( int newPosition )
+void CAudioMixerWaveADPCM::SetSampleStart_Impl( int newPosition )
 {
 	// cascade to base wave to update sample counter
-	CAudioMixerWave::SetSampleStart( newPosition );
+	CAudioMixerWave::SetSampleStart_Impl( newPosition );
 	
 	// which block is the desired starting sample in?
 	int blockStart = newPosition / m_pFormat->wSamplesPerBlock;

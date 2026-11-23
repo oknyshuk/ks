@@ -38,6 +38,7 @@ struct CoreServices
 	int ( *CollisionGroup )( const CEntityCore *pEntity );
 	int ( *TeamNumber )( const CEntityCore *pEntity );
 	unsigned int ( *SolidMask )( const CEntityCore *pEntity );
+	const CBaseHandle &( *RefEHandle )( const CEntityCore *pEntity );
 };
 
 // The side-free part of an entity. CBaseEntity on the server and on the client derive from it, so
@@ -76,9 +77,8 @@ public:
 	float GetGravity() const { return m_flGravity; }
 	void SetGravity( float flGravity ) { m_flGravity = flGravity; }
 
-	const CBaseHandle &GetRefEHandle() const { return m_RefEHandle; }
-
 	// Answered by the side.
+	const CBaseHandle &GetCoreEHandle() const { return m_pServices->RefEHandle( this ); }
 	const Vector &GetAbsOrigin() const { return m_pServices->AbsOrigin( this ); }
 	const Vector &GetAbsVelocity() const { return m_pServices->AbsVelocity( this ); }
 	const QAngle &GetAbsAngles() const { return m_pServices->AbsAngles( this ); }
@@ -111,7 +111,6 @@ protected:
 	unsigned char m_nWaterType;
 	float m_flGroundChangeTime; // time that the ground entity changed
 	matrix3x4_t m_rgflCoordinateFrame;
-	CBaseHandle m_RefEHandle; // reference ehandle, used to generate ehandles off this entity
 
 	// World-space transform, derived from the local one and the move parent.
 	Vector m_vecAbsOrigin;
@@ -121,19 +120,19 @@ protected:
 	float m_flGravity; // gravity scale
 
 	// Networked by the server, predicted by the client; each side says how in its own class.
-	CNetworkVar( unsigned char, m_MoveType ); // MOVETYPE_*
-	CNetworkVar( unsigned char, m_MoveCollide ); // MOVECOLLIDE_*
-	CNetworkVectorXY_SeparateZ( m_vecOrigin ); // local, relative to the move parent
-	CNetworkQAngleXYZ( m_angRotation );
+	ks::net::var< unsigned char > m_MoveType{ this }; // MOVETYPE_*
+	ks::net::var< unsigned char > m_MoveCollide{ this }; // MOVECOLLIDE_*
+	ks::net::vec_xy_z< Vector > m_vecOrigin{ this }; // local, relative to the move parent
+	ks::net::vec_xyz< QAngle > m_angRotation{ this };
 
 	// Sent only by the derived classes that switch them on (players, grenades, movelinear).
-	CNetworkVarForDerived( int, m_fFlags ); // FL_*
-	CNetworkVectorXYZForDerived( m_vecVelocity ); // local
-	CNetworkVectorForDerived( m_vecBaseVelocity );
-	CNetworkVectorXYZForDerived( m_vecViewOffset ); // eye position, relative to the origin
-	CNetworkVarForDerived( float, m_flFriction );
-	CNetworkVarForDerived( unsigned char, m_nWaterLevel );
-	CNetworkVarForDerived( CBaseHandle, m_hGroundEntity ); // each side resolves it to its entity
+	ks::net::var< int, ks::net::for_derived > m_fFlags{ this }; // FL_*
+	ks::net::vec_xyz< Vector, ks::net::for_derived > m_vecVelocity{ this }; // local
+	ks::net::vec< Vector, ks::net::for_derived > m_vecBaseVelocity{ this };
+	ks::net::vec_xyz< Vector, ks::net::for_derived > m_vecViewOffset{ this }; // eye position, relative to the origin
+	ks::net::var< float, ks::net::for_derived > m_flFriction{ this };
+	ks::net::var< unsigned char, ks::net::for_derived > m_nWaterLevel{ this };
+	ks::net::var< CBaseHandle, ks::net::for_derived > m_hGroundEntity{ this }; // each side resolves it to its entity
 };
 
 // What player movement needs from the side, for a player. As CoreServices.
@@ -259,22 +258,22 @@ public:
 	int m_nStepside; // step sound side flip/flop
 	int m_nOldButtons; // previous button state
 
-	CNetworkVar( int, m_nDuckTimeMsecs ); // time left in the duck transition
-	CNetworkVar( int, m_nDuckJumpTimeMsecs );
-	CNetworkVar( int, m_nJumpTimeMsecs ); // time left until the auto unduck after a jump
-	CNetworkVar( float, m_flFallVelocity ); // velocity when the player hit the ground
-	CNetworkVar( float, m_flStepSize );
+	ks::net::var< int > m_nDuckTimeMsecs{ this }; // time left in the duck transition
+	ks::net::var< int > m_nDuckJumpTimeMsecs{ this };
+	ks::net::var< int > m_nJumpTimeMsecs{ this }; // time left until the auto unduck after a jump
+	ks::net::var< float > m_flFallVelocity{ this }; // velocity when the player hit the ground
+	ks::net::var< float > m_flStepSize{ this };
 
-	CNetworkQAngle( m_viewPunchAngle ); // auto-decaying view angle adjustment
-	CNetworkQAngle( m_aimPunchAngle ); // auto-decaying aim angle adjustment
-	CNetworkQAngle( m_aimPunchAngleVel );
+	ks::net::vec< QAngle > m_viewPunchAngle{ this }; // auto-decaying view angle adjustment
+	ks::net::vec< QAngle > m_aimPunchAngle{ this }; // auto-decaying aim angle adjustment
+	ks::net::vec< QAngle > m_aimPunchAngleVel{ this };
 
-	CNetworkVar( bool, m_bDucked ); // fully ducked
-	CNetworkVar( bool, m_bDucking ); // in a duck transition
-	CNetworkVar( float, m_flLastDuckTime ); // to handle duck spam
-	CNetworkVar( bool, m_bInDuckJump );
-	CNetworkVar( bool, m_bAllowAutoMovement );
-	CNetworkVar( bool, m_bSlowMovement );
+	ks::net::var< bool > m_bDucked{ this }; // fully ducked
+	ks::net::var< bool > m_bDucking{ this }; // in a duck transition
+	ks::net::var< float > m_flLastDuckTime{ this }; // to handle duck spam
+	ks::net::var< bool > m_bInDuckJump{ this };
+	ks::net::var< bool > m_bAllowAutoMovement{ this };
+	ks::net::var< bool > m_bSlowMovement{ this };
 };
 
 inline float CPlayerMoveCore::GetStepSize() const { return m_pMoveLocal->m_flStepSize; }

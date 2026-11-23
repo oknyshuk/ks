@@ -11,7 +11,6 @@ import ks.core.vprof;
 import ks.core.wchartypes;
 import ks.math.compressed_vector;
 import ks.platform;
-import ks.simd;
 #include "responserules/response_types.h"
 import std;
 

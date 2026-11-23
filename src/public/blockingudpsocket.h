@@ -4,7 +4,6 @@
 
 import std;
 import ks.platform;
-import ks.simd;
 import ks.tier1.netadr;
 
 
@@ -12,7 +11,7 @@ class CBlockingUDPSocket
 {
 public:
 	explicit CBlockingUDPSocket();
-	virtual ~CBlockingUDPSocket();
+	~CBlockingUDPSocket();
 
 	bool WaitForMessage( float timeOutInSeconds );
 	unsigned int ReceiveSocketMessage( ks::platform::address *packet_from, unsigned char *buf, std::size_t bufsize );

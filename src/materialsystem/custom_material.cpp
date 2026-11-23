@@ -2,9 +2,9 @@
 // Copyright (c) 1996-2013 Valve Corporation
 
 
+import ks.tier1.closed_set;
 import ks.core.dbg;
 import ks.platform;
-import ks.simd;
 import ks.tier1.convar;
 import ks.tier1.interfaces;
 import ks.tier1.keyvalues;
@@ -22,23 +22,13 @@ import std;
 
 //#define DEBUG_CUSTOMMATERIALS
 
-int CCustomMaterial::m_nMaterialCount = 0;
+int ICustomMaterial::m_nMaterialCount = 0;
 
 //
 // Material applied to the item to give it a custom look
 //
 
-// ICustomMaterial: non-virtual facade over CCustomMaterial
-int ICustomMaterial::AddRef() { return static_cast< CCustomMaterial * >( this )->AddRef(); }
-int ICustomMaterial::Release() { return static_cast< CCustomMaterial * >( this )->Release(); }
-IMaterial *ICustomMaterial::GetMaterial() { return static_cast< CCustomMaterial * >( this )->GetMaterial(); }
-void ICustomMaterial::AddTexture( ICompositeTexture *pTexture ) { static_cast< CCustomMaterial * >( this )->AddTexture( pTexture ); }
-ICompositeTexture *ICustomMaterial::GetTexture( int nIndex ) { return static_cast< CCustomMaterial * >( this )->GetTexture( nIndex ); }
-bool ICustomMaterial::IsValid() const { return static_cast< const CCustomMaterial * >( this )->IsValid(); }
-bool ICustomMaterial::CheckRegenerate( int nSize ) { return static_cast< CCustomMaterial * >( this )->CheckRegenerate( nSize ); }
-const char *ICustomMaterial::GetBaseMaterialName( void ) { return static_cast< CCustomMaterial * >( this )->GetBaseMaterialName(); }
-
-CCustomMaterial::CCustomMaterial( KeyValues *pKeyValues )
+ICustomMaterial::ICustomMaterial( KeyValues *pKeyValues )
 	: m_bValid( false )
 	, m_nModelMaterialIndex( -1 )
 	, m_szBaseMaterialName( nullptr)
@@ -47,14 +37,13 @@ CCustomMaterial::CCustomMaterial( KeyValues *pKeyValues )
 	m_pVMTKeyValues = ( pKeyValues != nullptr ) ? pKeyValues->MakeCopy() : nullptr;
 }
 
-CCustomMaterial::~CCustomMaterial()
+ICustomMaterial::~ICustomMaterial()
 {
 	Shutdown();
 }
 
-void CCustomMaterial::AddTexture( ICompositeTexture * pTextureInterface )
+void ICustomMaterial::AddTexture( ICompositeTexture *pTexture )
 {
-	CCompositeTexture *pTexture = static_cast< CCompositeTexture * >( pTextureInterface );
 	if ( pTexture )
 	{
 		m_pTextures.push_back( pTexture );
@@ -62,7 +51,7 @@ void CCustomMaterial::AddTexture( ICompositeTexture * pTextureInterface )
 	}
 }
 
-ICompositeTexture *CCustomMaterial::GetTexture( int nIndex )
+ICompositeTexture *ICustomMaterial::GetTexture( int nIndex )
 {
 	if ( nIndex >= 0 && nIndex < std::ssize( m_pTextures ) )
 	{
@@ -71,7 +60,7 @@ ICompositeTexture *CCustomMaterial::GetTexture( int nIndex )
 	return nullptr;
 }
 
-bool CCustomMaterial::CheckRegenerate( int nSize )
+bool ICustomMaterial::CheckRegenerate( int nSize )
 {
 	if ( !m_pTextures.empty() )
 	{
@@ -81,13 +70,13 @@ bool CCustomMaterial::CheckRegenerate( int nSize )
 	return false;
 }
 
-void CCustomMaterial::SetBaseMaterialName( const char* szName )
+void ICustomMaterial::SetBaseMaterialName( const char* szName )
 {
 	contract_assert( !m_szBaseMaterialName );
 	m_szBaseMaterialName = __builtin_strdup( szName );
 }
 
-void CCustomMaterial::Shutdown()
+void ICustomMaterial::Shutdown()
 {
 	DestroyProceduralMaterial();
 
@@ -111,7 +100,7 @@ void CCustomMaterial::Shutdown()
 	m_pTextures.clear();
 }
 
-void CCustomMaterial::Usage( int& nTextures, int& nBackingTextures )
+void ICustomMaterial::Usage( int& nTextures, int& nBackingTextures )
 {
 	for ( int i = 0; i < std::ssize( m_pTextures ); i++ )
 	{
@@ -119,7 +108,7 @@ void CCustomMaterial::Usage( int& nTextures, int& nBackingTextures )
 	}
 }
 
-bool CCustomMaterial::TexturesReady() const
+bool ICustomMaterial::TexturesReady() const
 {
 	if ( m_pTextures.empty() )
 	{
@@ -137,7 +126,7 @@ bool CCustomMaterial::TexturesReady() const
 	return true;
 }
 
-void CCustomMaterial::RegenerateTextures()
+void ICustomMaterial::RegenerateTextures()
 {
 	for ( int i = 0; i < std::ssize( m_pTextures ); i++ )
 	{
@@ -145,29 +134,12 @@ void CCustomMaterial::RegenerateTextures()
 	}
 }
 
-bool CCustomMaterial::ShouldRelease()
+bool ICustomMaterial::ShouldRelease()
 {
 	return ( ( GetRefCount() == 1 ) && IsValid() );
 }
 
-bool CCustomMaterial::Compare( const std::vector< SCompositeTextureInfo > &vecTextures )
-{
-	if ( std::ssize( m_pTextures ) == std::ssize( vecTextures ) )
-	{
-		for ( int i = 0; i < std::ssize( m_pTextures ); i++ )
-		{
-			if ( !m_pTextures[ i ]->Compare( vecTextures[ i ] ) )
-			{
-				return false;
-			}
-		}
-		return true;
-	}
-
-	return false;
-}
-
-void CCustomMaterial::Finalize()
+void ICustomMaterial::Finalize()
 {
 	char szUniqueMaterialName[ 256 ];
 	V_snprintf( szUniqueMaterialName, sizeof( szUniqueMaterialName ), "cs_custom_material_%i", m_nMaterialCount++ );
@@ -198,7 +170,7 @@ void CCustomMaterial::Finalize()
 	}
 }
 
-void CCustomMaterial::CreateProceduralMaterial( const char *pMaterialName, KeyValues *pVMTKeyValues )
+void ICustomMaterial::CreateProceduralMaterial( const char *pMaterialName, KeyValues *pVMTKeyValues )
 {
 	// Replace parts of existing material key values
 	// loop over m_pTextures and set the material params
@@ -211,7 +183,7 @@ void CCustomMaterial::CreateProceduralMaterial( const char *pMaterialName, KeyVa
 	m_Material->Refresh();
 }
 
-void CCustomMaterial::DestroyProceduralMaterial()
+void ICustomMaterial::DestroyProceduralMaterial()
 {
 	m_Material.Shutdown( true );
 }
@@ -282,7 +254,7 @@ void CCustomMaterialManager::Shutdown()
 #endif
 }
 
-bool CCustomMaterialManager::GetVMTKeyValues( const char *pszVMTName, KeyValues **ppVMTKeyValues )
+bool CCustomMaterialManager::GetVMTKeyValues_Impl( const char *pszVMTName, KeyValues **ppVMTKeyValues )
 {
 	// lookup VMT KeyValues in container
 	auto it = m_mapVMTKeyValues.find( pszVMTName );
@@ -296,7 +268,7 @@ bool CCustomMaterialManager::GetVMTKeyValues( const char *pszVMTName, KeyValues 
 }
 
 // handles finalizing materials once all the textures are ready, swapping materials that are pending swap and ready, and cleans up materials that are no longer used
-bool CCustomMaterialManager::Process()
+bool CCustomMaterialManager::Process_Impl()
 {
 
 	for ( int i = 0; i < std::ssize( m_pCustomMaterials ); ++i )
@@ -333,51 +305,11 @@ bool CCustomMaterialManager::Process()
 	return false;
 }
 
-ICustomMaterial * CCustomMaterialManager::GetOrCreateCustomMaterial( KeyValues *pKeyValues, const std::vector< SCompositeTextureInfo > &vecTextureInfos, bool bIgnorePicMip /*= false */ )
-{
-#if defined( DEDICATED ) || defined( DISABLE_CUSTOM_MATERIAL_GENERATION )
-	return nullptr;
-#endif
-
-	for ( int i = 0; i < std::ssize( m_pCustomMaterials ); ++i )
-	{
-		CCustomMaterial *pMaterial = m_pCustomMaterials[ i ];
-		if ( pMaterial && pMaterial->Compare( vecTextureInfos ) )
-		{
-			return pMaterial;
-		}
-	}
-
-	CCustomMaterial *pMaterial = new CCustomMaterial( pKeyValues );
-	pMaterial->SetValid( false );
-	pMaterial->SetBaseMaterialName( vecTextureInfos[ 0 ].m_pVisualsDataProcessor->GetOriginalMaterialBaseName() );
-
-	for ( const SCompositeTextureInfo &textureInfo : vecTextureInfos )
-	{
-		ICompositeTexture *pTexture = g_pMaterialSystem->GetCompositeTextureGenerator()->GetCompositeTexture( textureInfo );
-		if ( pTexture )
-		{
-			pMaterial->AddTexture( pTexture );
-		}
-		else
-		{
-			contract_assert( ( pTexture != nullptr ) && "Unable to get/create composite texture for custom material!" );
-			pMaterial->Release();
-			return nullptr;
-		}
-	}
-
-	m_pCustomMaterials.push_back( pMaterial );
-
-	// The material may not be complete yet, but it will be completed over the next few frames via Process()
-	return pMaterial;
-}
-
 void CCustomMaterialManager::ReloadAllMaterials( const CCommand &args )
 {
 	for ( int i = 0; i < std::ssize( m_pCustomMaterials ); ++i )
 	{
-		CCustomMaterial *pMaterial = m_pCustomMaterials[ i ];
+		ICustomMaterial *pMaterial = m_pCustomMaterials[ i ];
 		if ( pMaterial )
 		{
 			pMaterial->RegenerateTextures();
@@ -389,13 +321,13 @@ void CCustomMaterialManager::ReloadVmtCache( const CCommand &args )
 {
 }
 
-int CCustomMaterialManager::DebugGetNumActiveCustomMaterials( )
+int CCustomMaterialManager::DebugGetNumActiveCustomMaterials_Impl( )
 {
 	int nActive = 0;
 
 	for ( int i = 0; i < std::ssize( m_pCustomMaterials ); ++i )
 	{
-		CCustomMaterial *pMaterial = m_pCustomMaterials[ i ];
+		ICustomMaterial *pMaterial = m_pCustomMaterials[ i ];
 
 		if ( pMaterial && pMaterial->IsValid() )
 		{
@@ -413,7 +345,7 @@ void CCustomMaterialManager::Usage( const CCommand &args )
 
 	for ( int i = 0; i < std::ssize( m_pCustomMaterials ); ++i )
 	{
-		CCustomMaterial *pMaterial = m_pCustomMaterials[ i ];
+		ICustomMaterial *pMaterial = m_pCustomMaterials[ i ];
 
 		if ( pMaterial && pMaterial->IsValid() )
 		{
@@ -439,4 +371,24 @@ void CCustomMaterialManager::DestroyMaterials( void )
 		}
 	}
 	m_pCustomMaterials.clear();
+}
+
+// ICustomMaterialManager has one implementation, CCustomMaterialManager: its former virtuals dispatch to it statically.
+static constexpr std::meta::info kCustomMaterialManagerKinds[] = { ^^CCustomMaterialManager };
+using CustomMaterialManagerKinds = ks::closed_set< ^^ICustomMaterialManager, kCustomMaterialManagerKinds >;
+
+// the former virtuals of ICustomMaterialManager, dispatched to CCustomMaterialManager
+auto ICustomMaterialManager::DebugGetNumActiveCustomMaterials(  ) -> int
+{
+	return CustomMaterialManagerKinds::dispatch< ^^ICustomMaterialManager::DebugGetNumActiveCustomMaterials_Impl >( this, CustomMaterialManagerKinds::kind_of< CCustomMaterialManager > );
+}
+
+auto ICustomMaterialManager::GetVMTKeyValues( const char *pszVMTName, KeyValues **ppVMTKeyValues ) -> bool
+{
+	return CustomMaterialManagerKinds::dispatch< ^^ICustomMaterialManager::GetVMTKeyValues_Impl >( this, CustomMaterialManagerKinds::kind_of< CCustomMaterialManager >, pszVMTName, ppVMTKeyValues );
+}
+
+auto ICustomMaterialManager::Process(  ) -> bool
+{
+	return CustomMaterialManagerKinds::dispatch< ^^ICustomMaterialManager::Process_Impl >( this, CustomMaterialManagerKinds::kind_of< CCustomMaterialManager > );
 }

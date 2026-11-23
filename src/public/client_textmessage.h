@@ -6,7 +6,6 @@ import std;
 import ks.core.basetypes;
 import ks.core.wchartypes;
 import ks.platform;
-import ks.simd;
 import ks.tier1.icvar;
 
 struct client_textmessage_t

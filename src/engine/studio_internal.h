@@ -4,4 +4,3 @@
 
 import std;
 import ks.platform;
-import ks.simd;

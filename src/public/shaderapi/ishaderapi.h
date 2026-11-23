@@ -12,7 +12,6 @@ import ks.math.vector;
 import ks.math.vector4d;
 import ks.math.vmatrix;
 import ks.platform;
-import ks.simd;
 import ks.tier1.exprevaluator;
 import ks.tier1.interfaces;
 #include "shaderapi/ishaderdynamic.h"
@@ -23,7 +22,7 @@ import ks.tier1.interfaces;
 //-----------------------------------------------------------------------------
 // forward declarations
 //-----------------------------------------------------------------------------
-class IShaderUtil;
+class IMaterialSystem;
 class IFileSystem;
 class CPixelWriter;
 class CMeshBuilder;
@@ -89,36 +88,6 @@ enum CreateTextureFlags_t
 	TEXTURE_CREATE_REUSEHANDLES		   = 0x80000,	// hint to re-use supplied texture handles
 };
 
-//-----------------------------------------------------------------------------
-// Viewport structure
-//-----------------------------------------------------------------------------
-inline constexpr auto SHADER_VIEWPORT_VERSION = 1;
-struct ShaderViewport_t
-{
-	int m_nVersion;
-	int m_nTopLeftX;
-	int m_nTopLeftY;
-	int m_nWidth;
-	int m_nHeight;
-	float m_flMinZ;
-	float m_flMaxZ;
-
-	ShaderViewport_t() : m_nVersion( SHADER_VIEWPORT_VERSION ) {}
-
-	void Init()
-	{
-		std::memset( this, 0, sizeof(ShaderViewport_t) );
-		m_nVersion = SHADER_VIEWPORT_VERSION;
-	}
-
-	void Init( int x, int y, int nWidth, int nHeight, float flMinZ = 0.0f, float flMaxZ = 1.0f )
-	{
-		m_nVersion = SHADER_VIEWPORT_VERSION;
-		m_nTopLeftX = x; m_nTopLeftY = y; m_nWidth = nWidth; m_nHeight = nHeight;
-		m_flMinZ = flMinZ;
-		m_flMaxZ = flMaxZ;
-	}
-};
 
 
 //-----------------------------------------------------------------------------
@@ -243,9 +212,12 @@ struct ExternalMeshData_t
 //-----------------------------------------------------------------------------
 // This is what the material system gets to see.
 //-----------------------------------------------------------------------------
-inline constexpr const char *SHADERAPI_INTERFACE_VERSION = "ShaderApi029";
 class IShaderAPI : public IShaderDynamicAPI
 {
+protected:
+	// Only the backend object of this program derives from it (and its members downcast to that object).
+	IShaderAPI() = default;
+
 public:
 	//
 	// NOTE: These methods have been ported to DX10
@@ -431,7 +403,6 @@ public:
 	void TexSetPriority( int priority );
 
 	// Sets the texture state
-	void BindTexture( Sampler_t sampler, TextureBindFlags_t nBindFlags, ShaderAPITextureHandle_t textureHandle );
 
 	// Set the render target to a texID.
 	// Set to SHADER_RENDERTARGET_BACKBUFFER if you want to use the regular framebuffer.
@@ -471,7 +442,6 @@ public:
 	void SetFogZ( float fogZ );	
 	// Scene fog state.
 	void SceneFogColor3ub( unsigned char r, unsigned char g, unsigned char b );
-	void GetSceneFogColor( unsigned char *rgb );
 	void SceneFogMode( MaterialFogMode_t fogMode );
 
 	// Can we download textures?
@@ -523,9 +493,7 @@ public:
 
 	void SetFlashlightState( const FlashlightState_t &state, const VMatrix &worldToTexture );
 			
-	bool IsCascadedShadowMapping() const;
 	void SetCascadedShadowMappingState( const CascadedShadowMappingState_t &state, ITexture *pDepthTextureAtlas );
-	const CascadedShadowMappingState_t &GetCascadedShadowMappingState( ITexture **pDepthTextureAtlas, bool bLightMapScale = false ) const;
 
 	void ClearVertexAndPixelShaderRefCounts();
 	void PurgeUnusedVertexAndPixelShaders();
@@ -565,13 +533,7 @@ public:
 
 	// Rendering parameters control special drawing modes withing the material system, shader
 	// system, shaders, and engine. renderparm.h has their definitions.
-	void SetFloatRenderingParameter(int parm_number, float value);
-	void SetIntRenderingParameter(int parm_number, int value);
-	void SetVectorRenderingParameter(int parm_number, Vector const &value);
 
-	float GetFloatRenderingParameter(int parm_number) const;
-	int GetIntRenderingParameter(int parm_number) const;
-	Vector GetVectorRenderingParameter(int parm_number) const;
 
 	void SetFastClipPlane( const float *pPlane );
 	void EnableFastClip( bool bEnable );
@@ -667,7 +629,6 @@ public:
 	void FogMaxDensity( float flMaxDensity );
 
 	void *GetD3DTexturePtr( ShaderAPITextureHandle_t hTexture );
-	bool IsStandardTextureHandleValid( StandardTextureId_t textureId );
 
 	// Create a multi-frame texture (equivalent to calling "CreateTexture" multiple times, but more efficient)
 	void CreateTextures( 

@@ -22,7 +22,7 @@ struct VS_OUTPUT
 	
 	float4 vDiffuse		: COLOR0;
 
-#if !defined( _X360 ) && !defined( SHADER_MODEL_VS_3_0 )
+#if !defined( SHADER_MODEL_VS_3_0 )
 	float  fog			: FOG;
 #endif
 };
@@ -41,7 +41,7 @@ VS_OUTPUT main( const VS_INPUT v )
 	o.vProjPos = mul( float4( worldPos, 1 ), cViewProj );
 	
 
-#if !defined( _X360 ) && !defined( SHADER_MODEL_VS_3_0 )
+#if !defined( SHADER_MODEL_VS_3_0 )
 	o.fog = CalcFixedFunctionFog( worldPos, g_FogType );
 #endif
 

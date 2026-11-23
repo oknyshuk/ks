@@ -6,7 +6,6 @@ import ks.core.basetypes;
 import ks.core.platform;
 import ks.core.wchartypes;
 import ks.platform;
-import ks.simd;
 import ks.tier1.keyvalues;
 import std;
 #include "datacache/imdlcache.h"
@@ -49,7 +48,7 @@ typedef struct SAtlasGroup
 } TAtlasGroup;
 
 
-typedef struct SCombinedStudioData
+struct TCombinedStudioData
 {
 	studiodata_t						*m_pPlaceholderStudioData;
 	MDLHandle_t							m_PlaceholderHandle;
@@ -83,7 +82,7 @@ typedef struct SCombinedStudioData
 	// returned results
 	TCombinedResults					m_Results;
 
-} TCombinedStudioData;
+};
 
 
 enum

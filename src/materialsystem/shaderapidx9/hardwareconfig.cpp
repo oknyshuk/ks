@@ -6,7 +6,6 @@ import ks.core.cmdline;
 import ks.core.dbg;
 import ks.math.mathlib;
 import ks.platform;
-import ks.simd;
 import ks.tier1.convar;
 import ks.tier1.iconvar;
 import ks.tier1.createinterface;
@@ -31,13 +30,12 @@ static ConVar developer( "developer", "0", FCVAR_MATERIAL_SYSTEM_THREAD | FCVAR_
 //-----------------------------------------------------------------------------
 static CHardwareConfig s_HardwareConfig;
 CHardwareConfig *g_pHardwareConfigDx8 = &s_HardwareConfig;
+IHardwareConfigInternal *g_pHWConfig = &s_HardwareConfig;
+IMaterialSystemHardwareConfig *g_pMaterialSystemHardwareConfig = &s_HardwareConfig;
 
-// The hardware config interfaces are stateless facades that forward to the one implementation.
-static IHardwareConfigInternal s_HardwareConfigFacade;
-static CHardwareConfig &HardwareConfigImpl() { return s_HardwareConfig; }
-#include "../shaderapi_facade/hardwareconfig.inl"
-
-static InterfaceReg s_Reg_CHardwareConfig_IMaterialSystemHardwareConfig( []() -> void * { return static_cast<IMaterialSystemHardwareConfig *>( &s_HardwareConfigFacade ); }, MATERIALSYSTEM_HARDWARECONFIG_INTERFACE_VERSION );;
+// Every IMaterialSystemHardwareConfig in this program is the base of s_HardwareConfig, so the downcast is valid.
+static CHardwareConfig &Self( IMaterialSystemHardwareConfig *p ) { return static_cast<CHardwareConfig &>( *p ); }
+static const CHardwareConfig &Self( const IMaterialSystemHardwareConfig *p ) { return static_cast<const CHardwareConfig &>( *p ); }
 
 
 CHardwareConfig::CHardwareConfig()
@@ -56,16 +54,18 @@ CHardwareConfig::CHardwareConfig()
 
 //-----------------------------------------------------------------------------
 
-bool CHardwareConfig::GetHDREnabled( void ) const
+bool IMaterialSystemHardwareConfig::GetHDREnabled( void ) const
 {
+	auto &self = Self( this );
 //	printf("\n CHardwareConfig::GetHDREnabled returning m_bHDREnabled value of %s on %8x", m_bHDREnabled?"true":"false", this );
-	return m_bHDREnabled;
+	return self.m_bHDREnabled;
 }
 
-void CHardwareConfig::SetHDREnabled( bool bEnable )
+void IMaterialSystemHardwareConfig::SetHDREnabled( bool bEnable )
 {
+	auto &self = Self( this );
 //	printf("\n CHardwareConfig::SetHDREnabled setting m_bHDREnabled to value of %s on %8x", bEnable?"true":"false",  this );
-	m_bHDREnabled = bEnable;
+	self.m_bHDREnabled = bEnable;
 }
 
 
@@ -109,20 +109,7 @@ void CHardwareConfig::ForceCapsToDXLevel( HardwareCaps_t *pCaps, int nDxLevel, c
 
 		// 2b gets four lights (iff supports static control flow otherwise 2), 2.0 gets two...
 		pCaps->m_SupportsShaderModel_3_0 = false;
-		if ( IsOpenGL() )
-		{
-            {
-                pCaps->m_bSupportsStaticControlFlow = !CommandLine()->CheckParm( "-noglslcontrolflow" );
-            }
-            
-			pCaps->m_MaxUserClipPlanes = 2;
-			pCaps->m_UseFastClipping = false;
-			pCaps->m_MaxNumLights = pCaps->m_bSupportsStaticControlFlow ? 4 : 2;
-		}
-		else
-		{
-			pCaps->m_MaxNumLights = MAX_NUM_LIGHTS;
-		}
+		pCaps->m_MaxNumLights = MAX_NUM_LIGHTS;
 
 		pCaps->m_nMaxViewports = 1;
 		pCaps->m_NumPixelShaderConstants = 32;
@@ -140,39 +127,11 @@ void CHardwareConfig::ForceCapsToDXLevel( HardwareCaps_t *pCaps, int nDxLevel, c
 		pCaps->m_bDX10Blending = false;
 		pCaps->m_nMaxViewports = 1;
 		pCaps->m_bSupportsBorderColor = false;
-            
-        if ( IsOpenGL() )
-        {
-            {
-                pCaps->m_bSupportsStaticControlFlow = !CommandLine()->CheckParm( "-noglslcontrolflow" );
-            }
-                
-            pCaps->m_MaxUserClipPlanes = 2;
-            pCaps->m_UseFastClipping = false;
-            pCaps->m_MaxNumLights = pCaps->m_bSupportsStaticControlFlow ? 4 : 2;
-        }
-        else
-        {
-            pCaps->m_MaxNumLights = MAX_NUM_LIGHTS;
-        }
-
+		pCaps->m_MaxNumLights = MAX_NUM_LIGHTS;
 		break;
 
 	case 100:
-        if ( IsOpenGL() )
-        {
-            {
-                pCaps->m_bSupportsStaticControlFlow = !CommandLine()->CheckParm( "-noglslcontrolflow" );
-            }
-                
-            pCaps->m_MaxUserClipPlanes = 2;
-            pCaps->m_UseFastClipping = false;
-            pCaps->m_MaxNumLights = pCaps->m_bSupportsStaticControlFlow ? 4 : 2;
-        }
-        else
-        {
-            pCaps->m_MaxNumLights = MAX_NUM_LIGHTS;
-        }
+		pCaps->m_MaxNumLights = MAX_NUM_LIGHTS;
 		break;
 
 	default:
@@ -222,12 +181,6 @@ void CHardwareConfig::SetupHardwareCaps( int nDXLevel, const HardwareCaps_t &act
 	
 	// Slam the support level to what we were requested
 	m_Caps.m_nDXSupportLevel = nDXLevel;
-	int nMaxDXLevel = CommandLine()->ParmValue( "-maxdxlevel", m_Caps.m_nMaxDXSupportLevel );
-	if ( IsOpenGL() )
-	{
-		// Prevent customers from ever trying to slam the dxlevel too low in GL mode.
-		nMaxDXLevel = std::max( nMaxDXLevel, 90 );
-	}
 	{
 		// We're falling back to some other dx level
 		ForceCapsToDXLevel( &m_Caps, m_Caps.m_nDXSupportLevel, m_ActualCaps );
@@ -256,12 +209,6 @@ void CHardwareConfig::SetupHardwareCaps( int nDXLevel, const HardwareCaps_t &act
 		m_Caps.m_MaxNumLights = MAX_NUM_LIGHTS-2;
 	}
 
-	if ( IsOpenGL() )
-	{
-		m_Caps.m_MaxNumLights = std::min( m_Caps.m_bSupportsStaticControlFlow ? MAX_NUM_LIGHTS : 2, m_Caps.m_MaxNumLights );
-		m_Caps.m_bSupportsShadowDepthTextures = true;
-	}
-	
 	m_Caps.m_MaxNumLights = std::min<int>( m_Caps.m_MaxNumLights, MAX_NUM_LIGHTS );
 
 	memcpy( &m_UnOverriddenCaps, &m_Caps, sizeof(HardwareCaps_t) );
@@ -278,20 +225,21 @@ void CHardwareConfig::SetupHardwareCaps( const ShaderDeviceInfo_t& mode, const H
 }
 
 
-void CHardwareConfig::OverrideStreamOffsetSupport( bool bOverrideEnabled, bool bEnableSupport )
+void IMaterialSystemHardwareConfig::OverrideStreamOffsetSupport( bool bOverrideEnabled, bool bEnableSupport )
 {
+	auto &self = Self( this );
 	if ( bOverrideEnabled )
 	{
-		m_Caps.m_bSupportsStreamOffset = bEnableSupport;
-		if ( !m_ActualCaps.m_bSupportsStreamOffset )
+		self.m_Caps.m_bSupportsStreamOffset = bEnableSupport;
+		if ( !self.m_ActualCaps.m_bSupportsStreamOffset )
 		{
-			m_Caps.m_bSupportsStreamOffset = false;
+			self.m_Caps.m_bSupportsStreamOffset = false;
 		}
 	}
 	else
 	{
 		// Go back to default
-		m_Caps.m_bSupportsStreamOffset = m_UnOverriddenCaps.m_bSupportsStreamOffset;
+		self.m_Caps.m_bSupportsStreamOffset = self.m_UnOverriddenCaps.m_bSupportsStreamOffset;
 	}
 }
 
@@ -304,94 +252,107 @@ bool CHardwareConfig::HasStencilBuffer() const
 	return StencilBufferBits() > 0;
 }
 
-int	 CHardwareConfig::GetFrameBufferColorDepth() const
+int	 IMaterialSystemHardwareConfig::GetFrameBufferColorDepth() const
 {
 	if ( !g_pShaderDeviceBase )
 		return 0;
 	return ShaderUtil()->ImageFormatInfo( g_pShaderDeviceBase->GetBackBufferFormat() ).m_nNumBytes;
 }
 
-int CHardwareConfig::GetSamplerCount() const
+int IMaterialSystemHardwareConfig::GetSamplerCount() const
 {
-	return m_Caps.m_NumSamplers;
+	auto &self = Self( this );
+	return self.m_Caps.m_NumSamplers;
 }
 
-int CHardwareConfig::GetVertexSamplerCount() const
+int IMaterialSystemHardwareConfig::GetVertexSamplerCount() const
 {
-	return m_Caps.m_NumVertexSamplers;
+	auto &self = Self( this );
+	return self.m_Caps.m_NumVertexSamplers;
 }
 
-bool CHardwareConfig::HasSetDeviceGammaRamp() const
+bool IMaterialSystemHardwareConfig::HasSetDeviceGammaRamp() const
 {
-	return m_Caps.m_HasSetDeviceGammaRamp;
+	auto &self = Self( this );
+	return self.m_Caps.m_HasSetDeviceGammaRamp;
 }
 
-VertexCompressionType_t CHardwareConfig::SupportsCompressedVertices() const
+VertexCompressionType_t IMaterialSystemHardwareConfig::SupportsCompressedVertices() const
 {
-	return m_Caps.m_SupportsCompressedVertices;
+	auto &self = Self( this );
+	return self.m_Caps.m_SupportsCompressedVertices;
 }
 
-bool CHardwareConfig::SupportsBorderColor() const
+bool IMaterialSystemHardwareConfig::SupportsBorderColor() const
 {
-	return m_Caps.m_bSupportsBorderColor;
+	auto &self = Self( this );
+	return self.m_Caps.m_bSupportsBorderColor;
 }
 
-bool CHardwareConfig::SupportsFetch4() const
+bool IMaterialSystemHardwareConfig::SupportsFetch4() const
 {
-	return m_Caps.m_bSupportsFetch4;
+	auto &self = Self( this );
+	return self.m_Caps.m_bSupportsFetch4;
 }
 
-float CHardwareConfig::GetShadowDepthBias() const
+float IMaterialSystemHardwareConfig::GetShadowDepthBias() const
 {
 	// FIXME: Should these not use convars?
 	return mat_depthbias_shadowmap.GetFloat();
 }
 
-float CHardwareConfig::GetShadowSlopeScaleDepthBias() const
+float IMaterialSystemHardwareConfig::GetShadowSlopeScaleDepthBias() const
 {
 	// FIXME: Should these not use convars?
 	return mat_slopescaledepthbias_shadowmap.GetFloat();
 }
 
-bool CHardwareConfig::PreferZPrepass() const
+bool IMaterialSystemHardwareConfig::PreferZPrepass() const
 {
-	return m_Caps.m_bPreferZPrepass;
+	auto &self = Self( this );
+	return self.m_Caps.m_bPreferZPrepass;
 }
 
-bool CHardwareConfig::SuppressPixelShaderCentroidHackFixup() const
+bool IMaterialSystemHardwareConfig::SuppressPixelShaderCentroidHackFixup() const
 {
-	return m_Caps.m_bSuppressPixelShaderCentroidHackFixup;
+	auto &self = Self( this );
+	return self.m_Caps.m_bSuppressPixelShaderCentroidHackFixup;
 }
 
-bool CHardwareConfig::PreferTexturesInHWMemory() const
+bool IMaterialSystemHardwareConfig::PreferTexturesInHWMemory() const
 {
-	return m_Caps.m_bPreferTexturesInHWMemory;
+	auto &self = Self( this );
+	return self.m_Caps.m_bPreferTexturesInHWMemory;
 }
 
-bool CHardwareConfig::PreferHardwareSync() const
+bool IMaterialSystemHardwareConfig::PreferHardwareSync() const
 {
-	return m_Caps.m_bPreferHardwareSync;
+	auto &self = Self( this );
+	return self.m_Caps.m_bPreferHardwareSync;
 }
 
-bool CHardwareConfig::SupportsStaticControlFlow() const
+bool IMaterialSystemHardwareConfig::SupportsStaticControlFlow() const
 {
-	return m_Caps.m_bSupportsStaticControlFlow;
+	auto &self = Self( this );
+	return self.m_Caps.m_bSupportsStaticControlFlow;
 }
 
-bool CHardwareConfig::IsUnsupported() const
+bool IMaterialSystemHardwareConfig::IsUnsupported() const
 {
-	return m_Caps.m_bUnsupported;
+	auto &self = Self( this );
+	return self.m_Caps.m_bUnsupported;
 }
 
-ShadowFilterMode_t CHardwareConfig::GetShadowFilterMode( bool bForceLowQualityShadows, bool bPS30 ) const
+ShadowFilterMode_t IMaterialSystemHardwareConfig::GetShadowFilterMode( bool bForceLowQualityShadows, bool bPS30 ) const
 {
+	auto &self = Self( this );
 	static ConVarRef gpu_level( "gpu_level" );
 	int nGPULevel = gpu_level.GetInt();
 	
     const bool bUseLowQualityShadows = ( nGPULevel < 2 ) || ( bForceLowQualityShadows );
 	
 	// Currently Mac or PS3
-	if ( !m_Caps.m_bSupportsShadowDepthTextures )
+	if ( !self.m_Caps.m_bSupportsShadowDepthTextures )
 		return SHADOWFILTERMODE_DEFAULT;
 
 
@@ -401,8 +362,9 @@ ShadowFilterMode_t CHardwareConfig::GetShadowFilterMode( bool bForceLowQualitySh
 static ConVar r_shader_srgb( "r_shader_srgb", "0", FCVAR_MATERIAL_SYSTEM_THREAD, "-1 = use hardware caps. 0 = use hardware srgb. 1 = use shader srgb(software lookup)" );		// -1=use caps 0=off 1=on
 static ConVar r_shader_srgbread( "r_shader_srgbread", "0", FCVAR_MATERIAL_SYSTEM_THREAD, "1 = use shader srgb texture reads, 0 = use HW" );
 
-int CHardwareConfig::NeedsShaderSRGBConversion() const
+int IMaterialSystemHardwareConfig::NeedsShaderSRGBConversion() const
 {
+	auto &self = Self( this );
 
 
 	int cValue = r_shader_srgb.GetInt();
@@ -415,20 +377,21 @@ int CHardwareConfig::NeedsShaderSRGBConversion() const
 			return true;
 
 		default:
-			return m_ActualCaps.m_bDX10Blending;			// !!! change to return false after portal depot built!!!!!
+			return self.m_ActualCaps.m_bDX10Blending;			// !!! change to return false after portal depot built!!!!!
 	}
 }
 
-bool CHardwareConfig::UsesSRGBCorrectBlending() const
+bool IMaterialSystemHardwareConfig::UsesSRGBCorrectBlending() const
 {
+	auto &self = Self( this );
 	int cValue = r_shader_srgb.GetInt();
-	return ( cValue == 0 ) && ( m_ActualCaps.m_bDX10Blending );
+	return ( cValue == 0 ) && ( self.m_ActualCaps.m_bDX10Blending );
 }
 
 static ConVar mat_disablehwmorph( "mat_disablehwmorph", "0", FCVAR_MATERIAL_SYSTEM_THREAD | FCVAR_DEVELOPMENTONLY, "Disables HW morphing for particular mods" );
 static int s_bEnableFastVertexTextures = -1;
 static bool s_bDisableHWMorph = false;
-bool CHardwareConfig::HasFastVertexTextures() const
+bool IMaterialSystemHardwareConfig::HasFastVertexTextures() const
 {
 	// NOTE: This disallows you to change mat_disablehwmorph on the fly
 	if ( s_bEnableFastVertexTextures < 0 )
@@ -444,7 +407,7 @@ bool CHardwareConfig::HasFastVertexTextures() const
 	return ( s_bEnableFastVertexTextures != 0 ) && ( !s_bDisableHWMorph ) && ( GetDXSupportLevel() >= 100 );
 }
 
-bool CHardwareConfig::ActualHasFastVertexTextures() const
+bool IMaterialSystemHardwareConfig::ActualHasFastVertexTextures() const
 {
 	// NOTE: This disallows you to change mat_disablehwmorph on the fly
 	if ( s_bEnableFastVertexTextures < 0 )
@@ -460,39 +423,45 @@ bool CHardwareConfig::ActualHasFastVertexTextures() const
 	return ( s_bEnableFastVertexTextures != 0 ) && ( !s_bDisableHWMorph ) && ( GetMaxDXSupportLevel() >= 100 );
 }
 
-int CHardwareConfig::MaxHWMorphBatchCount() const
+int IMaterialSystemHardwareConfig::MaxHWMorphBatchCount() const
 {
 	return ShaderUtil()->MaxHWMorphBatchCount();
 }
 
-int CHardwareConfig::MaximumAnisotropicLevel() const
+int IMaterialSystemHardwareConfig::MaximumAnisotropicLevel() const
 {
-	return m_Caps.m_nMaxAnisotropy;
+	auto &self = Self( this );
+	return self.m_Caps.m_nMaxAnisotropy;
 }
 
-int CHardwareConfig::MaxTextureWidth() const
+int IMaterialSystemHardwareConfig::MaxTextureWidth() const
 {
-	return m_Caps.m_MaxTextureWidth;
+	auto &self = Self( this );
+	return self.m_Caps.m_MaxTextureWidth;
 }
 
-int CHardwareConfig::MaxTextureHeight() const
+int IMaterialSystemHardwareConfig::MaxTextureHeight() const
 {
-	return m_Caps.m_MaxTextureHeight;
+	auto &self = Self( this );
+	return self.m_Caps.m_MaxTextureHeight;
 }
 
-int	CHardwareConfig::TextureMemorySize() const
+int	IMaterialSystemHardwareConfig::TextureMemorySize() const
 {
-	return m_Caps.m_TextureMemorySize;
+	auto &self = Self( this );
+	return self.m_Caps.m_TextureMemorySize;
 }
 
-bool CHardwareConfig::SupportsMipmappedCubemaps() const
+bool IMaterialSystemHardwareConfig::SupportsMipmappedCubemaps() const
 {
-	return m_Caps.m_SupportsMipmappedCubemaps;
+	auto &self = Self( this );
+	return self.m_Caps.m_SupportsMipmappedCubemaps;
 }
 
-int	 CHardwareConfig::NumVertexShaderConstants() const
+int	 IMaterialSystemHardwareConfig::NumVertexShaderConstants() const
 {
-	return m_Caps.m_NumVertexShaderConstants;
+	auto &self = Self( this );
+	return self.m_Caps.m_NumVertexShaderConstants;
 }
 
 int	 CHardwareConfig::NumBooleanVertexShaderConstants() const
@@ -505,9 +474,10 @@ int	 CHardwareConfig::NumIntegerVertexShaderConstants() const
 	return m_Caps.m_NumIntegerVertexShaderConstants;
 }
 
-int	 CHardwareConfig::NumPixelShaderConstants() const
+int	 IMaterialSystemHardwareConfig::NumPixelShaderConstants() const
 {
-	return m_Caps.m_NumPixelShaderConstants;
+	auto &self = Self( this );
+	return self.m_Caps.m_NumPixelShaderConstants;
 }
 
 int	 CHardwareConfig::NumBooleanPixelShaderConstants() const
@@ -520,162 +490,182 @@ int	 CHardwareConfig::NumIntegerPixelShaderConstants() const
 	return m_Caps.m_NumIntegerPixelShaderConstants;
 }
 
-int	 CHardwareConfig::MaxNumLights() const
+int	 IMaterialSystemHardwareConfig::MaxNumLights() const
 {
-	return m_Caps.m_MaxNumLights;
+	auto &self = Self( this );
+	return self.m_Caps.m_MaxNumLights;
 }
 
-int CHardwareConfig::MaxTextureAspectRatio() const
+int IMaterialSystemHardwareConfig::MaxTextureAspectRatio() const
 {
-	return m_Caps.m_MaxTextureAspectRatio;
+	auto &self = Self( this );
+	return self.m_Caps.m_MaxTextureAspectRatio;
 }
 
-int	 CHardwareConfig::MaxVertexShaderBlendMatrices() const
+int	 IMaterialSystemHardwareConfig::MaxVertexShaderBlendMatrices() const
 {
-	return m_Caps.m_MaxVertexShaderBlendMatrices;
+	auto &self = Self( this );
+	return self.m_Caps.m_MaxVertexShaderBlendMatrices;
 }
 
 // Useful for testing fastclip on Windows
 extern ConVar mat_fastclip;
 
-int CHardwareConfig::MaxUserClipPlanes() const
+int IMaterialSystemHardwareConfig::MaxUserClipPlanes() const
 {
+	auto &self = Self( this );
 	if ( mat_fastclip.GetBool() )
 		return 0;
 
-	return m_Caps.m_MaxUserClipPlanes;
+	return self.m_Caps.m_MaxUserClipPlanes;
 }
 
-bool CHardwareConfig::UseFastClipping() const
+bool IMaterialSystemHardwareConfig::UseFastClipping() const
 {
+	auto &self = Self( this );
 	// rbarris broke this up for easier view of outcome in debugger
 	bool fastclip = mat_fastclip.GetBool();
 	
-	bool result = m_Caps.m_UseFastClipping || fastclip;
+	bool result = self.m_Caps.m_UseFastClipping || fastclip;
 	
 	return result;
 }
 
-int CHardwareConfig::MaxTextureDepth() const
+int IMaterialSystemHardwareConfig::MaxTextureDepth() const
 {
-	return m_Caps.m_MaxTextureDepth;
+	auto &self = Self( this );
+	return self.m_Caps.m_MaxTextureDepth;
 }
 
-int CHardwareConfig::GetDXSupportLevel() const
+int IMaterialSystemHardwareConfig::GetDXSupportLevel() const
 {
-	return m_Caps.m_nDXSupportLevel;
+	auto &self = Self( this );
+	return self.m_Caps.m_nDXSupportLevel;
 }
 
-const char *CHardwareConfig::GetShaderDLLName() const
+const char *IMaterialSystemHardwareConfig::GetShaderDLLName() const
 {
-	return ( m_Caps.m_pShaderDLL && m_Caps.m_pShaderDLL[0] ) ? m_Caps.m_pShaderDLL : "DEFAULT";
+	auto &self = Self( this );
+	return ( self.m_Caps.m_pShaderDLL && self.m_Caps.m_pShaderDLL[0] ) ? self.m_Caps.m_pShaderDLL : "DEFAULT";
 }
 
-bool CHardwareConfig::ReadPixelsFromFrontBuffer() const
+bool IMaterialSystemHardwareConfig::ReadPixelsFromFrontBuffer() const
 {
 
 	// GR - in DX 9.0a can blit from MSAA back buffer
 	return false;
 }
 
-bool CHardwareConfig::PreferDynamicTextures() const
+bool IMaterialSystemHardwareConfig::PreferDynamicTextures() const
 {
+	auto &self = Self( this );
 
-	return m_Caps.m_PreferDynamicTextures;
+	return self.m_Caps.m_PreferDynamicTextures;
 }
 
-bool CHardwareConfig::SupportsHDR() const
+bool IMaterialSystemHardwareConfig::SupportsHDR() const
 {
 	// This is a deprecated function. . use GetHDRType instead.  For shipping HL2, this always being false is correct.
 	contract_assert( 0 );
 	return false;
 }
 
-bool CHardwareConfig::SupportsHDRMode( HDRType_t nHDRType ) const
+bool IMaterialSystemHardwareConfig::SupportsHDRMode( HDRType_t nHDRType ) const
 {
+	auto &self = Self( this );
 	switch( nHDRType )
 	{
 		case HDR_TYPE_NONE:
 			return true;
 
 		case HDR_TYPE_INTEGER:
-			return ( m_Caps.m_MaxHDRType == HDR_TYPE_INTEGER ) || ( m_Caps.m_MaxHDRType == HDR_TYPE_FLOAT );
+			return ( self.m_Caps.m_MaxHDRType == HDR_TYPE_INTEGER ) || ( self.m_Caps.m_MaxHDRType == HDR_TYPE_FLOAT );
 
 		case HDR_TYPE_FLOAT:
-			return ( m_Caps.m_MaxHDRType == HDR_TYPE_FLOAT );
+			return ( self.m_Caps.m_MaxHDRType == HDR_TYPE_FLOAT );
 			
 	}
 	return false;
 
 }
 
-bool CHardwareConfig::NeedsAAClamp() const
+bool IMaterialSystemHardwareConfig::NeedsAAClamp() const
 {
 	return false;
 }
 
-bool CHardwareConfig::NeedsATICentroidHack() const
+bool IMaterialSystemHardwareConfig::NeedsATICentroidHack() const
 {
-	return m_Caps.m_bNeedsATICentroidHack;
+	auto &self = Self( this );
+	return self.m_Caps.m_bNeedsATICentroidHack;
 }
 
 // This is the max dx support level supported by the card
-int CHardwareConfig::GetMaxDXSupportLevel() const
+int IMaterialSystemHardwareConfig::GetMaxDXSupportLevel() const
 {
-	return m_ActualCaps.m_nMaxDXSupportLevel;
+	auto &self = Self( this );
+	return self.m_ActualCaps.m_nMaxDXSupportLevel;
 }
 
-int	CHardwareConfig::GetMinDXSupportLevel() const
+int	IMaterialSystemHardwareConfig::GetMinDXSupportLevel() const
 {
-	return ( developer.GetInt() > 0 ) ? 90 : m_ActualCaps.m_nMinDXSupportLevel;
+	auto &self = Self( this );
+	return ( developer.GetInt() > 0 ) ? 90 : self.m_ActualCaps.m_nMinDXSupportLevel;
 }
 
-bool CHardwareConfig::SpecifiesFogColorInLinearSpace() const
+bool IMaterialSystemHardwareConfig::SpecifiesFogColorInLinearSpace() const
 {
-	return m_Caps.m_bFogColorSpecifiedInLinearSpace;
+	auto &self = Self( this );
+	return self.m_Caps.m_bFogColorSpecifiedInLinearSpace;
 }
 
-bool CHardwareConfig::SupportsSRGB() const
+bool IMaterialSystemHardwareConfig::SupportsSRGB() const
 {
-	return m_Caps.m_SupportsSRGB;
+	auto &self = Self( this );
+	return self.m_Caps.m_SupportsSRGB;
 }
 
-bool CHardwareConfig::FakeSRGBWrite() const
+bool IMaterialSystemHardwareConfig::FakeSRGBWrite() const
 {
-	return m_Caps.m_FakeSRGBWrite;
+	auto &self = Self( this );
+	return self.m_Caps.m_FakeSRGBWrite;
 }
 
-bool CHardwareConfig::CanDoSRGBReadFromRTs() const
+bool IMaterialSystemHardwareConfig::CanDoSRGBReadFromRTs() const
 {
-	return m_Caps.m_CanDoSRGBReadFromRTs;
+	auto &self = Self( this );
+	return self.m_Caps.m_CanDoSRGBReadFromRTs;
 }
 
-bool CHardwareConfig::SupportsGLMixedSizeTargets() const
+bool IMaterialSystemHardwareConfig::SupportsGLMixedSizeTargets() const
 {
-	return m_Caps.m_bSupportsGLMixedSizeTargets;
+	auto &self = Self( this );
+	return self.m_Caps.m_bSupportsGLMixedSizeTargets;
 }
 
-bool CHardwareConfig::IsAAEnabled() const
+bool IMaterialSystemHardwareConfig::IsAAEnabled() const
 {
 	return g_pShaderDeviceBase ? g_pShaderDeviceBase->IsAAEnabled() : false;
 //	bool bAntialiasing = ( m_PresentParameters.MultiSampleType != D3DMULTISAMPLE_NONE );
 //	return bAntialiasing;
 }
 
-int CHardwareConfig::GetMaxVertexTextureDimension() const
+int IMaterialSystemHardwareConfig::GetMaxVertexTextureDimension() const
 {
-	return m_Caps.m_nMaxVertexTextureDimension;
+	auto &self = Self( this );
+	return self.m_Caps.m_nMaxVertexTextureDimension;
 }
 
-HDRType_t CHardwareConfig::GetHDRType() const
+HDRType_t IMaterialSystemHardwareConfig::GetHDRType() const
 {
+	auto &self = Self( this );
 	// On MacOS / Linux, this value comes down from the engine, which read it from the registry...which doesn't exist, so we're slamming to true here
 	g_pHardwareConfigDx8->SetHDREnabled( true );
 
-	bool enabled = m_bHDREnabled;
+	bool enabled = self.m_bHDREnabled;
 	int dxlev = GetDXSupportLevel();
 	int dxsupp = dxlev >= 90;
-	HDRType_t caps_hdr = m_Caps.m_HDRType;
+	HDRType_t caps_hdr = self.m_Caps.m_HDRType;
 	HDRType_t result = HDR_TYPE_NONE;
 	
 	//printf("\nCHardwareConfig::GetHDRType...");
@@ -699,7 +689,7 @@ HDRType_t CHardwareConfig::GetHDRType() const
 */
 }
 
-float CHardwareConfig::GetLightMapScaleFactor( void ) const
+float IMaterialSystemHardwareConfig::GetLightMapScaleFactor( void ) const
 {
 	switch( GetHDRType() )
 	{
@@ -716,24 +706,27 @@ float CHardwareConfig::GetLightMapScaleFactor( void ) const
 	}
 }
 
-HDRType_t CHardwareConfig::GetHardwareHDRType() const
+HDRType_t IMaterialSystemHardwareConfig::GetHardwareHDRType() const
 {
-	return m_Caps.m_HDRType;
+	auto &self = Self( this );
+	return self.m_Caps.m_HDRType;
 }
 
-bool CHardwareConfig::SupportsStreamOffset() const
+bool IMaterialSystemHardwareConfig::SupportsStreamOffset() const
 {
-	return m_Caps.m_bSupportsStreamOffset;
+	auto &self = Self( this );
+	return self.m_Caps.m_bSupportsStreamOffset;
 }
 
-int CHardwareConfig::StencilBufferBits() const
+int IMaterialSystemHardwareConfig::StencilBufferBits() const
 {
 	return g_pShaderDeviceBase ? g_pShaderDeviceBase->StencilBufferBits() : 0;
 }
 
-int CHardwareConfig:: MaxViewports() const
+int IMaterialSystemHardwareConfig::MaxViewports() const
 {
-	return m_Caps.m_nMaxViewports;
+	auto &self = Self( this );
+	return self.m_Caps.m_nMaxViewports;
 }
 
 int CHardwareConfig::GetActualSamplerCount() const
@@ -746,48 +739,54 @@ int CHardwareConfig::GetActualVertexSamplerCount() const
 	return m_ActualCaps.m_NumVertexSamplers;
 }
 
-const char *CHardwareConfig::GetHWSpecificShaderDLLName()	const
+const char *IHardwareConfigInternal::GetHWSpecificShaderDLLName()	const
 {
-	return m_Caps.m_pShaderDLL && m_Caps.m_pShaderDLL[0] ? m_Caps.m_pShaderDLL : nullptr;
+	auto &self = Self( this );
+	return self.m_Caps.m_pShaderDLL && self.m_Caps.m_pShaderDLL[0] ? self.m_Caps.m_pShaderDLL : nullptr;
 }
 
-bool CHardwareConfig::SupportsShadowDepthTextures( void ) const
+bool IMaterialSystemHardwareConfig::SupportsShadowDepthTextures( void ) const
 {
-	return m_Caps.m_bSupportsShadowDepthTextures;
+	auto &self = Self( this );
+	return self.m_Caps.m_bSupportsShadowDepthTextures;
 }
 
-ImageFormat CHardwareConfig::GetShadowDepthTextureFormat( void ) const
+ImageFormat IMaterialSystemHardwareConfig::GetShadowDepthTextureFormat( void ) const
 {
-	return m_Caps.m_ShadowDepthTextureFormat;
+	auto &self = Self( this );
+	return self.m_Caps.m_ShadowDepthTextureFormat;
 }
 
-ImageFormat CHardwareConfig::GetHighPrecisionShadowDepthTextureFormat( void ) const
+ImageFormat IMaterialSystemHardwareConfig::GetHighPrecisionShadowDepthTextureFormat( void ) const
 {
-	return m_Caps.m_HighPrecisionShadowDepthTextureFormat;
+	auto &self = Self( this );
+	return self.m_Caps.m_HighPrecisionShadowDepthTextureFormat;
 }
 
-ImageFormat CHardwareConfig::GetNullTextureFormat( void ) const
+ImageFormat IMaterialSystemHardwareConfig::GetNullTextureFormat( void ) const
 {
-	return m_Caps.m_NullTextureFormat;
+	auto &self = Self( this );
+	return self.m_Caps.m_NullTextureFormat;
 }
 
-bool CHardwareConfig::SupportsCascadedShadowMapping( void ) const
+bool IMaterialSystemHardwareConfig::SupportsCascadedShadowMapping( void ) const
 {
-    return m_Caps.m_bSupportsCascadedShadowMapping && ( GetDXSupportLevel() >= 95 );
+	auto &self = Self( this );
+    return self.m_Caps.m_bSupportsCascadedShadowMapping && ( GetDXSupportLevel() >= 95 );
 }
 
-CSMQualityMode_t CHardwareConfig::GetCSMQuality( void ) const
+CSMQualityMode_t IMaterialSystemHardwareConfig::GetCSMQuality( void ) const
 {
-	return (CSMQualityMode_t)m_Caps.m_nCSMQuality;
+	auto &self = Self( this );
+	return (CSMQualityMode_t)self.m_Caps.m_nCSMQuality;
 }
 
-bool CHardwareConfig::SupportsBilinearPCFSampling() const
+bool IMaterialSystemHardwareConfig::SupportsBilinearPCFSampling() const
 {
+	auto &self = Self( this );
 	return true;
-	if( IsOpenGL() )
-		return true;
 
-	if ( ( m_Caps.m_VendorID == VENDORID_NVIDIA ) || ( m_Caps.m_VendorID == VENDORID_INTEL ) )
+	if ( ( self.m_Caps.m_VendorID == VENDORID_NVIDIA ) || ( self.m_Caps.m_VendorID == VENDORID_INTEL ) )
 		return true;
 	
 	static bool bForceATIFetch4 = CommandLine()->CheckParm( "-forceatifetch4" ) ? true : false;
@@ -795,14 +794,14 @@ bool CHardwareConfig::SupportsBilinearPCFSampling() const
 		return false;
 
 	// Non-DX10 class ATI cards (pre-X2000) don't support bilinear PCF in hardware.
-	if ( ( m_Caps.m_VendorID == VENDORID_ATI ) && ( m_Caps.m_bDX10Card ) )
+	if ( ( self.m_Caps.m_VendorID == VENDORID_ATI ) && ( self.m_Caps.m_bDX10Card ) )
 		return true;
 
 	return false;
 }
 
 // Returns the CSM static combo to select given the current card's capablities and the configured CSM quality level.
-CSMShaderMode_t CHardwareConfig::GetCSMShaderMode( CSMQualityMode_t nQualityLevel ) const
+CSMShaderMode_t IMaterialSystemHardwareConfig::GetCSMShaderMode( CSMQualityMode_t nQualityLevel ) const
 {
 
 	// Special case for ATI DX9-class (pre ATI HD 2xxx) cards that don't support NVidia-style PCF filtering - always set to CSMSHADERMODE_ATIFETCH4.
@@ -818,17 +817,19 @@ CSMShaderMode_t CHardwareConfig::GetCSMShaderMode( CSMQualityMode_t nQualityLeve
 	return static_cast< CSMShaderMode_t >( nMode );
 }
 
-bool CHardwareConfig::GetCSMAccurateBlending( void ) const
+bool IMaterialSystemHardwareConfig::GetCSMAccurateBlending( void ) const
 {
-	return m_bCSMAccurateBlending;
+	auto &self = Self( this );
+	return self.m_bCSMAccurateBlending;
 }
 
-void CHardwareConfig::SetCSMAccurateBlending( bool bEnable )
+void IMaterialSystemHardwareConfig::SetCSMAccurateBlending( bool bEnable )
 {
-	m_bCSMAccurateBlending = bEnable;
+	auto &self = Self( this );
+	self.m_bCSMAccurateBlending = bEnable;
 }
 
-bool CHardwareConfig::SupportsResolveDepth( void ) const
+bool IMaterialSystemHardwareConfig::SupportsResolveDepth( void ) const
 {
 	static ConVarRef mat_resolveFullFrameDepth( "mat_resolveFullFrameDepth" );
 	static ConVarRef gpu_level( "gpu_level" );
@@ -846,7 +847,7 @@ bool CHardwareConfig::SupportsResolveDepth( void ) const
 	}
 }
 
-bool CHardwareConfig::HasFullResolutionDepthTexture(void) const
+bool IMaterialSystemHardwareConfig::HasFullResolutionDepthTexture(void) const
 {
 	static ConVarRef mat_resolveFullFrameDepth( "mat_resolveFullFrameDepth" );
 

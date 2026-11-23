@@ -3,17 +3,9 @@
 
 // Purpose: A registry of strings and associated ints
 
-#if defined(CLIENT_DLL)
-#include "rocketui/rmlui.h"
-#elif defined(GAME_DLL)
-#endif
 import std;
 import ks.platform;
-import ks.simd;
 import ks.tier1.map_ops;
-#if defined(CLIENT_DLL)
-#elif defined(GAME_DLL)
-#endif
 #include "stringregistry.h"
 
 //-----------------------------------------------------------------------------

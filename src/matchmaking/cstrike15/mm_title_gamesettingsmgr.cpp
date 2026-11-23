@@ -4,7 +4,6 @@
 import ks.core.dbg;
 import ks.core.platform;
 import ks.platform;
-import ks.simd;
 import ks.tier1.fmtstr;
 import ks.tier1.interfaces;
 import ks.tier1.keyvalues;
@@ -16,7 +15,7 @@ import ks.tier1.strtools;
 import std;
 
 #include "filesystem.h"
-#include "gametypes/igametypes.h"
+#include "gametypes.h"
 #include "mathlib/expressioncalculator.h"
 
 #include "csgo.spa.h"
@@ -25,7 +24,6 @@ import std;
 #include "inputsystem/iinputsystem.h"
 
 
-extern IGameTypes *g_pGameTypes;
 
 struct AggregateSkillProperty
 {
@@ -45,50 +43,21 @@ static AggregateSkillProperty g_AggregateSkillProperties[] =
 	nullptr,
 };
 
-class CMatchTitleGameSettingsMgr : public IMatchTitleGameSettingsMgr
-{
-public:
-	// Extends server game details
-	void ExtendServerDetails( KeyValues *pDetails, KeyValues *pRequest );
 
-	// Adds the essential part of game details to be broadcast
-	void ExtendLobbyDetailsTemplate( KeyValues *pDetails, char const *szReason, KeyValues *pFullSettings );
 
-	// Extends game settings update packet before it gets merged with
-	// session settings and networked to remote clients
-	void ExtendGameSettingsUpdateKeys( KeyValues *pSettings, KeyValues *pUpdateDeleteKeys );
-
-	// Executes the command on the session settings, this function on host
-	// is allowed to modify Members/Game subkeys and has to fill in modified players KeyValues
-	// When running on a remote client "ppPlayersUpdated" is NULL and players cannot
-	// be modified
-	void ExecuteCommand( KeyValues *pCommand, KeyValues *pSessionSystemData, KeyValues *pSettings, KeyValues **ppPlayersUpdated );
-
-	// Prepares the lobby for game or adjust settings of new players who
-	// join a game in progress, this function is allowed to modify
-	// Members/Game subkeys and has to fill in modified players KeyValues
-	void PrepareLobbyForGame( KeyValues *pSettings, KeyValues **ppPlayersUpdated );
-
-	// Initializes full game settings from potentially abbreviated game settings
-	void InitializeGameSettings( KeyValues *pSettings, char const *szReason );
-
-	// Sets the bspname key given a mapgroup
-	void SetBspnameFromMapgroup( KeyValues *pSettings );
-};
-
-CMatchTitleGameSettingsMgr g_MatchTitleGameSettingsMgr;
+IMatchTitleGameSettingsMgr g_MatchTitleGameSettingsMgr;
 IMatchTitleGameSettingsMgr *g_pIMatchTitleGameSettingsMgr = &g_MatchTitleGameSettingsMgr;
 
 
 //
-// Implementation of CMatchTitleGameSettingsMgr
+// Implementation of IMatchTitleGameSettingsMgr
 //
 
 // Extends server game details
-void CMatchTitleGameSettingsMgr::ExtendServerDetails( KeyValues *pDetails, KeyValues *pRequest )
+void IMatchTitleGameSettingsMgr::ExtendServerDetails( KeyValues *pDetails, KeyValues *pRequest )
 {
 	// Query server info
-	INetSupport::ServerInfo_t si;
+	CNetSupport::ServerInfo_t si;
 	g_pMatchExtensions->GetINetSupport()->GetServerInfo( &si );
 
 	// Server is always in game
@@ -119,7 +88,7 @@ void CMatchTitleGameSettingsMgr::ExtendServerDetails( KeyValues *pDetails, KeyVa
 }
 
 // Adds the essential part of game details to be broadcast
-void CMatchTitleGameSettingsMgr::ExtendLobbyDetailsTemplate( KeyValues *pDetails, char const *szReason, KeyValues *pFullSettings )
+void IMatchTitleGameSettingsMgr::ExtendLobbyDetailsTemplate( KeyValues *pDetails, char const *szReason, KeyValues *pFullSettings )
 {
 	static KeyValues *pkvExt = KeyValues::FromString(
 		"settings",
@@ -143,7 +112,7 @@ void CMatchTitleGameSettingsMgr::ExtendLobbyDetailsTemplate( KeyValues *pDetails
 }
 
 // Initializes full game settings from potentially abbreviated game settings
-void CMatchTitleGameSettingsMgr::InitializeGameSettings( KeyValues *pSettings, const char *szReason )
+void IMatchTitleGameSettingsMgr::InitializeGameSettings( KeyValues *pSettings, const char *szReason )
 {
 	if ( KeyValues *kv = pSettings->FindKey( "game", true ) )
 	{
@@ -201,7 +170,7 @@ void CMatchTitleGameSettingsMgr::InitializeGameSettings( KeyValues *pSettings, c
 	}
 }
 
-void CMatchTitleGameSettingsMgr::SetBspnameFromMapgroup( KeyValues *pSettings )
+void IMatchTitleGameSettingsMgr::SetBspnameFromMapgroup( KeyValues *pSettings )
 {
 	const char *pMapGroupName = pSettings->GetString( "game/mapgroupname", nullptr );
 	const char *pMapName = pSettings->GetString( "game/map", nullptr );
@@ -217,7 +186,7 @@ void CMatchTitleGameSettingsMgr::SetBspnameFromMapgroup( KeyValues *pSettings )
 
 // Extends game settings update packet before it gets merged with
 // session settings and networked to remote clients
-void CMatchTitleGameSettingsMgr::ExtendGameSettingsUpdateKeys( KeyValues *pSettings, KeyValues *pUpdateDeleteKeys )
+void IMatchTitleGameSettingsMgr::ExtendGameSettingsUpdateKeys( KeyValues *pSettings, KeyValues *pUpdateDeleteKeys )
 {
 	if ( char const *szMmQueueUpdate = pUpdateDeleteKeys->GetString( "update/game/mmqueue", nullptr ) )
 	{
@@ -241,7 +210,7 @@ void CMatchTitleGameSettingsMgr::ExtendGameSettingsUpdateKeys( KeyValues *pSetti
 // Prepares the lobby for game or adjust settings of new players who
 // join a game in progress, this function is allowed to modify
 // Members/Game subkeys and has to write modified players XUIDs
-void CMatchTitleGameSettingsMgr::PrepareLobbyForGame( KeyValues *pSettings, KeyValues **ppPlayersUpdated )
+void IMatchTitleGameSettingsMgr::PrepareLobbyForGame( KeyValues *pSettings, KeyValues **ppPlayersUpdated )
 {
 	// set player avatar/teams, etc	
 }
@@ -337,7 +306,7 @@ void UpdateAggregateMembersSettings( KeyValues *pFullGameSettings, KeyValues *pU
 // is allowed to modify Members/Game subkeys and has to fill in modified players KeyValues
 // When running on a remote client "ppPlayersUpdated" is NULL and players cannot
 // be modified
-void CMatchTitleGameSettingsMgr::ExecuteCommand( KeyValues *pCommand, KeyValues *pSessionSystemData, KeyValues *pSettings, KeyValues **ppPlayersUpdated )
+void IMatchTitleGameSettingsMgr::ExecuteCommand( KeyValues *pCommand, KeyValues *pSessionSystemData, KeyValues *pSettings, KeyValues **ppPlayersUpdated )
 {
 	char const *szCommand = pCommand->GetName();
 
@@ -393,4 +362,3 @@ void CMatchTitleGameSettingsMgr::ExecuteCommand( KeyValues *pCommand, KeyValues 
 }
 
 //-----------------------------------------------------------------------------
-#include "../facade/imatchtitlegamesettingsmgr.inl"

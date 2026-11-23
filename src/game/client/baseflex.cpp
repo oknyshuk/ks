@@ -2,7 +2,6 @@
 // Copyright (c) 1996-2005 Valve Corporation
 
 module;
-#include <string.h>
 #include "bone_setup.h"
 #include "choreoactor.h"
 #include "choreoscene.h"
@@ -20,8 +19,13 @@ module;
 #include "vphysics_interface.h"
 #include "baseentity.h"
 module ks.client;
+import :gamesystem_kinds;
+import :baseflex;
 
+
+import :entity_kinds;
 import std;
+import std.compat;
 import ks.core.basetypes;
 import ks.core.dbg;
 import ks.core.memalloc;
@@ -34,7 +38,6 @@ import ks.math.mathlib;
 import ks.math.transform;
 import ks.math.vector;
 import ks.platform;
-import ks.simd;
 import ks.tier1.convar;
 import ks.tier1.createinterface;
 import ks.tier1.interfaces;
@@ -44,16 +47,35 @@ import ks.tier1.reflect_wirevar;
 import ks.tier1.registry;
 import ks.tier1.strtools;
 import ks.tier1.vector_ops;
-import :baseentity;
-import :props;
-import :baseanimatedtextureproxy;
-import :util;
-import :particlemgr;
+import :animating;
+import :brush;
+import :clientmode;
+import :combat_character;
+import :core_types;
+import :cstrike15.gamerules;
+import :cstrike15.hud;
+import :cstrike15.player;
+import :cstrike15.stats;
+import :cstrike15.weapons;
+import :effects;
+import :entity;
+import :entity_core;
+import :entity_handle;
+import :entity_list;
+import :env_lighting;
+import :flex;
+import :game_system;
+import :gamerules;
+import :hud_core;
+import :particles;
+import :player;
+import :reflect_fields;
+import :render;
+import :shared_defs;
+import :vscript_glue;
+import :weapon_info;
 import :precache;
-import :noopanimcontroller;
-import :iinput;
 import :achievements_and_stats_interface;
-import :sharedvar;
 import ks.game.mapentities_shared;
 import ks.game.shareddefs;
 import ks.game.gamemovement;
@@ -147,7 +169,7 @@ CBaseFlex::CBaseFlex() :
 
 }
 
-CBaseFlex::~CBaseFlex()
+CBaseFlex::~CBaseFlex() noexcept
 {
 	if ( m_flFlexDelayedWeight )
 	{
@@ -158,9 +180,9 @@ CBaseFlex::~CBaseFlex()
 	m_LocalToGlobal.clear();
 }
 
-void CBaseFlex::Spawn()
+void CBaseFlex::Spawn_Impl()
 {
-	BaseClass::Spawn();
+	BaseClass::Spawn_Impl();
 
 	InitPhonemeMappings();
 }
@@ -189,10 +211,10 @@ void CBaseFlex::SetupMappings( char const *pchFileRoot )
 //----------------------------------------------------------------------------
 // Hooks into the fast path render system
 //----------------------------------------------------------------------------
-IClientModelRenderable*	CBaseFlex::GetClientModelRenderable()
+IClientModelRenderable*	CBaseFlex::GetClientModelRenderable_Impl()
 { 
 	// Cannot participate if it has a render clip plane
-	if ( !BaseClass::GetClientModelRenderable() )
+	if ( !BaseClass::GetClientModelRenderable_Impl() )
 		return nullptr;
 
 	// No flexes allowed for fast path atm
@@ -206,9 +228,9 @@ IClientModelRenderable*	CBaseFlex::GetClientModelRenderable()
 //-----------------------------------------------------------------------------
 // Purpose: initialize fast lookups when model changes
 //-----------------------------------------------------------------------------
-CStudioHdr *CBaseFlex::OnNewModel()
+CStudioHdr *CBaseFlex::OnNewModel_Impl()
 {
-	CStudioHdr *hdr = BaseClass::OnNewModel();
+	CStudioHdr *hdr = BaseClass::OnNewModel_Impl();
 	
 	// init to invalid setting
 	m_iBlink = -1;
@@ -248,9 +270,9 @@ CStudioHdr *CBaseFlex::OnNewModel()
 	return hdr;
 }
 
-void CBaseFlex::StandardBlendingRules( CStudioHdr *hdr, BoneVector pos[], BoneQuaternionAligned q[], float currentTime, int boneMask )
+void CBaseFlex::StandardBlendingRules_Impl( CStudioHdr *hdr, BoneVector pos[], BoneQuaternionAligned q[], float currentTime, int boneMask )
 {
-	BaseClass::StandardBlendingRules( hdr, pos, q, currentTime, boneMask );
+	BaseClass::StandardBlendingRules_Impl( hdr, pos, q, currentTime, boneMask );
 
 }
 
@@ -258,9 +280,9 @@ void CBaseFlex::StandardBlendingRules( CStudioHdr *hdr, BoneVector pos[], BoneQu
 // Purpose: place "voice" sounds on mouth
 //-----------------------------------------------------------------------------
 
-bool CBaseFlex::GetSoundSpatialization( SpatializationInfo_t& info )
+bool CBaseFlex::GetSoundSpatialization_Impl( SpatializationInfo_t& info )
 {
-	bool bret = BaseClass::GetSoundSpatialization( info );
+	bool bret = BaseClass::GetSoundSpatialization_Impl( info );
 	// Default things it's audible, put it at a better spot?
 	if ( bret )
 	{
@@ -315,163 +337,6 @@ void CBaseFlex::RunFlexRules( CStudioHdr *hdr, const float *pGlobalFlexWeight, f
 	hdr->RunFlexRules( pGlobalFlexWeight, dest );
 }
 
-class CFlexSceneFileManager : CAutoGameSystem
-{
-public:
-
-	CFlexSceneFileManager() : CAutoGameSystem( "CFlexSceneFileManager" )
-	{
-	}
-
-	virtual bool InitRecursive( const char *pFolder )
-	{
-		if ( pFolder == nullptr )
-		{
-			pFolder = "expressions";
-
-		}
-
-		char directory[ MAX_PATH ];
-		V_snprintf( directory, sizeof( directory ), "%s/*.*", pFolder );
-
-		FileFindHandle_t fh;
-		const char *fn;
-		
-		for (fn = g_pFullFileSystem->FindFirst( directory, &fh ); fn; fn = g_pFullFileSystem->FindNext( fh ) )
-		{
-			if ( !stricmp( fn, ".") || !stricmp( fn, "..") )
-			{
-				continue;
-			}
-
-			if ( g_pFullFileSystem->FindIsDirectory( fh ) )
-			{
-				char folderpath[MAX_PATH];
-				V_snprintf( folderpath, sizeof( folderpath ), "%s/%s", pFolder, fn );
-
-				InitRecursive( folderpath );
-				continue;
-			}
-
-			const char *pExt = V_GetFileExtension( fn );
-			if ( pExt && V_stricmp( pExt, "vfe" ) )
-			{
-				continue;
-			}
-
-			char fullFileName[MAX_PATH];
-			V_snprintf( fullFileName, sizeof(fullFileName), "%s/%s", pFolder, fn );
-
-			// strip default folder and extension
-			int index = V_strlen( "expressions/" );
-			char vfeName[ MAX_PATH ];
-			V_StripExtension( &fullFileName[index], vfeName, sizeof( vfeName ) );
-			V_FixSlashes( vfeName );
-
-			FindSceneFile( nullptr, vfeName, true );
-		}
-		return true;
-	}
-
-	virtual bool Init()
-	{
-		// Trakcer 16692:  Preload these at startup to avoid hitch first time we try to load them during actual gameplay
-		FindSceneFile( nullptr, "phonemes", true );
-		FindSceneFile( nullptr, "phonemes_weak", true );
-		FindSceneFile(nullptr,  "phonemes_strong", true );
-
-		InitRecursive( nullptr );
-		return true;
-	}
-
-	// Tracker 14992:  We used to load 18K of .vfes for every CBaseFlex who lipsynced, but now we only load those files once globally.
-	// Note, we could wipe these between levels, but they don't ever load more than the weak/normal/strong phoneme classes that I can tell
-	//  so I'll just leave them loaded forever for now
-	virtual void Shutdown()
-	{
-		DeleteSceneFiles();
-	}
-
-	//-----------------------------------------------------------------------------
-	// Purpose: Sets up translations
-	// Input  : *instance - 
-	//			*pSettinghdr - 
-	// Output : 	void
-	//-----------------------------------------------------------------------------
-	void EnsureTranslations( CBaseFlex *instance, const flexsettinghdr_t *pSettinghdr )
-	{
-		// The only time instance is NULL is in Init() above, where we're just loading the .vfe files off of the hard disk.
-		if ( instance )
-		{
-			instance->EnsureTranslations( pSettinghdr );
-		}
-	}
-
-	const void *FindSceneFile( CBaseFlex *instance, const char *filename, bool allowBlockingIO )
-	{
-		char szFilename[MAX_PATH];
-		V_strcpy( szFilename, filename );
-		
-		V_FixSlashes( szFilename );
-
-		// See if it's already loaded
-		int i;
-		for ( i = 0; i < std::ssize( m_FileList ); i++ )
-		{
-			CFlexSceneFile *file = m_FileList[ i ];
-			if ( file && !V_stricmp( file->filename, szFilename ) )
-			{
-				// Make sure translations (local to global flex controller) are set up for this instance
-				EnsureTranslations( instance, ( const flexsettinghdr_t * )file->buffer );
-				return file->buffer;
-			}
-		}
-		
-		if ( !allowBlockingIO )
-		{
-			return nullptr;
-		}
-
-		// Load file into memory
-		void *buffer = nullptr;
-		int len = filesystem->ReadFileEx( VarArgs( "expressions/%s.vfe", szFilename ), "GAME", &buffer );
-
-		if ( !len )
-			return nullptr;
-
-		// Create scene entry
-		CFlexSceneFile *pfile = new CFlexSceneFile;
-		// Remember filename
-		V_strncpy( pfile->filename, szFilename, sizeof( pfile->filename ) );
-		// Remember data pointer
-		pfile->buffer = buffer;
-		// Add to list
-		m_FileList.push_back( pfile );
-
-		// Swap the entire file
-
-		// Fill in translation table
-		EnsureTranslations( instance, ( const flexsettinghdr_t * )pfile->buffer );
-
-		// Return data
-		return pfile->buffer;
-	}
-
-private:
-
-	void DeleteSceneFiles()
-	{
-		while ( !m_FileList.empty() )
-		{
-			CFlexSceneFile *file = m_FileList[ 0 ];
-			m_FileList.erase( m_FileList.begin() + 0 );
-			delete[] ( byte * )file->buffer;
-			delete file;
-		}
-	}
-
-	std::vector< CFlexSceneFile * > m_FileList;
-};
 
 CFlexSceneFileManager g_FlexSceneFileManager;
 
@@ -950,14 +815,14 @@ void CBaseFlex::ProcessVisemes( Emphasized_Phoneme *classes, float *pGlobalFlexW
 // Purpose: fill keyvalues message with flex state
 // Input  :
 //-----------------------------------------------------------------------------
-void CBaseFlex::GetToolRecordingState( KeyValues *msg )
+void CBaseFlex::GetToolRecordingState_Impl( KeyValues *msg )
 {
 	if ( !ToolsEnabled() )
 		return;
 
 	CVProfScope _( "CBaseFlex::GetToolRecordingState", 0, VPROF_BUDGETGROUP_TOOLS, false, BUDGETFLAG_OTHER );
 
-	BaseClass::GetToolRecordingState( msg );
+	BaseClass::GetToolRecordingState_Impl( msg );
 
 	CStudioHdr *hdr = GetModelPtr();
 	if ( !hdr )
@@ -1079,7 +944,7 @@ void CBaseFlex::GetToolRecordingState( KeyValues *msg )
 //-----------------------------------------------------------------------------
 // Purpose: 
 //-----------------------------------------------------------------------------
-void CBaseFlex::OnThreadedDrawSetup()
+void CBaseFlex::OnThreadedDrawSetup_Impl()
 {
 	if (m_iEyeAttachment < 0)
 		return;
@@ -1095,7 +960,7 @@ void CBaseFlex::OnThreadedDrawSetup()
 //-----------------------------------------------------------------------------
 // Should we use delayed flex weights?
 //-----------------------------------------------------------------------------
-bool CBaseFlex::UsesFlexDelayedWeights()
+bool CBaseFlex::UsesFlexDelayedWeights_Impl()
 {
 	return ( m_flFlexDelayedWeight && g_CV_FlexSmooth.GetBool() );
 }
@@ -1114,7 +979,7 @@ bool CBaseFlex::IsFlexCacheValid() const
 // Purpose: Use the local bone positions to set flex control weights
 //          via boneflexdrivers specified in the model
 //-----------------------------------------------------------------------------
-void CBaseFlex::BuildTransformations( CStudioHdr *pStudioHdr, BoneVector *pos, BoneQuaternion q[], const matrix3x4_t& cameraTransform, int boneMask, CBoneBitList &boneComputed )
+void CBaseFlex::BuildTransformations_Impl( CStudioHdr *pStudioHdr, BoneVector *pos, BoneQuaternion q[], const matrix3x4_t& cameraTransform, int boneMask, CBoneBitList &boneComputed )
 {
 	const int nBoneFlexDriverCount = pStudioHdr->BoneFlexDriverCount();
 
@@ -1133,13 +998,13 @@ void CBaseFlex::BuildTransformations( CStudioHdr *pStudioHdr, BoneVector *pos, B
 		}
 	}
 
-	BaseClass::BuildTransformations( pStudioHdr, pos, q, cameraTransform, boneMask, boneComputed );
+	BaseClass::BuildTransformations_Impl( pStudioHdr, pos, q, cameraTransform, boneMask, boneComputed );
 }
 
 //-----------------------------------------------------------------------------
 // Purpose: 
 //-----------------------------------------------------------------------------
-void CBaseFlex::SetupWeights( const matrix3x4_t *pBoneToWorld, int nFlexWeightCount, float *pFlexWeights, float *pFlexDelayedWeights )
+void CBaseFlex::SetupWeights_Impl( const matrix3x4_t *pBoneToWorld, int nFlexWeightCount, float *pFlexWeights, float *pFlexDelayedWeights )
 {
 	CStudioHdr *hdr = GetModelPtr();
 	if ( !hdr )
@@ -2239,9 +2104,9 @@ void CBaseGrenade ::TumbleThink( void )
 	}
 }
 
-void CBaseGrenade::Precache( void )
+void CBaseGrenade::Precache_Impl( void )
 {
-	BaseClass::Precache( );
+	BaseClass::Precache_Impl( );
 
 	PrecacheScriptSound( "BaseGrenade.Explode" );
 }
@@ -2278,7 +2143,7 @@ void CBaseGrenade::SetThrower( CBaseCombatCharacter *pThrower )
 // Input  :
 // Output :
 //-----------------------------------------------------------------------------
-CBaseGrenade::~CBaseGrenade(void)
+CBaseGrenade::~CBaseGrenade() noexcept
 {
 };
 
@@ -2299,3 +2164,15 @@ CBaseGrenade::CBaseGrenade(void)
 
 	SetSimulatedEveryTick( true );
 };
+
+CFlexSceneFileManager::CFlexSceneFileManager() : CAutoGameSystem( "CFlexSceneFileManager" )
+{
+	m_kind = GameSystemKindIds::kind_of< CFlexSceneFileManager >;
+}
+
+// the former virtuals of CBaseGrenade, dispatched over the entity kinds (entity_kinds.cppm)
+auto CBaseGrenade::GetGrenadeType(  ) -> GrenadeType_t
+{
+	return EntityKinds::dispatch< ^^CBaseGrenade::GetGrenadeType_Impl >( this, m_kind );
+}
+

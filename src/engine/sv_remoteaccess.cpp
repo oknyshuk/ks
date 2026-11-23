@@ -12,7 +12,6 @@ import ks.core.logging;
 import ks.core.platform;
 import ks.core.scratcharena;
 import ks.platform;
-import ks.simd;
 import ks.tier1.byte_reader;
 import ks.tier1.byte_writer;
 import ks.tier1.convar;
@@ -28,6 +27,7 @@ import ks.tier1.text_writer;
 import ks.tier1.timeutils;
 import ks.tier1.uniqueid;
 import std;
+import std.compat;
 
 #include "common.h"
 #include "qlimits.h"
@@ -60,11 +60,10 @@ import std;
 #include "zip/XZip.h"
 #endif
 #include "cl_main.h"
-#include "facade/igameserverdata.inl"
 
 extern IServerGameDLL	*serverGameDLL;
 
-CServerRemoteAccess g_ServerRemoteAccess;
+IGameServerData g_ServerRemoteAccess;
 
 ConVar sv_rcon_log( "sv_rcon_log", "1", 0, "Enable/disable rcon logging." );
 
@@ -84,7 +83,7 @@ static ConCommand stats("stats", Host_Stats_f, "Prints server performance variab
 //-----------------------------------------------------------------------------
 // Purpose: Constructor
 //-----------------------------------------------------------------------------
-CServerRemoteAccess::CServerRemoteAccess()
+IGameServerData::IGameServerData()
 {
 	m_iBytesSent = 0;
 	m_iBytesReceived = 0;
@@ -97,7 +96,7 @@ CServerRemoteAccess::CServerRemoteAccess()
 //-----------------------------------------------------------------------------
 // Purpose: unique id to associate data transfers with sessions
 //-----------------------------------------------------------------------------
-ra_listener_id CServerRemoteAccess::GetNextListenerID( bool authConnection, const netadr_t *adr )
+ra_listener_id IGameServerData::GetNextListenerID( bool authConnection, const netadr_t *adr )
 {
 	int i = std::ssize( m_ListenerIDs );
 	ListenerStore_t &store = m_ListenerIDs.emplace_back();
@@ -128,7 +127,7 @@ bool GetStringHelper( ks::byte_reader & cmd, char *outBuf, int bufSize )
 //-----------------------------------------------------------------------------
 // Purpose: handles a request
 //-----------------------------------------------------------------------------
-void CServerRemoteAccess::WriteDataRequest( CRConServer *pNetworkListener, ra_listener_id listener, const void *buffer, int bufferSize)
+void IGameServerData::WriteDataRequest( CRConServer *pNetworkListener, ra_listener_id listener, const void *buffer, int bufferSize)
 {
 	m_iBytesReceived += bufferSize;
 	// ConMsg("RemoteAccess: bytes received: %d\n", m_iBytesReceived);
@@ -292,7 +291,7 @@ void CServerRemoteAccess::WriteDataRequest( CRConServer *pNetworkListener, ra_li
 			case SERVERDATA_TAKE_SCREENSHOT:
 #ifndef DEDICATED
 				m_nScreenshotListener = listener;
-				CL_TakeJpeg( );
+				CL_TakeRemoteScreenshot();
 #endif
 				break;
 
@@ -391,12 +390,12 @@ void CServerRemoteAccess::WriteDataRequest( CRConServer *pNetworkListener, ra_li
 }
 
 // NOTE: This version is used by the server DLL or server plugins
-void CServerRemoteAccess::WriteDataRequest( ra_listener_id listener, const void *buffer, int bufferSize )
+void IGameServerData::WriteDataRequest( ra_listener_id listener, const void *buffer, int bufferSize )
 {
 	WriteDataRequest( &RCONServer(), listener, buffer, bufferSize );
 }
 
-void CServerRemoteAccess::RemoteBug( const char *pBugPath )
+void IGameServerData::RemoteBug( const char *pBugPath )
 {
 	if ( m_nBugListener < 0 )
 		return;
@@ -416,7 +415,7 @@ void CServerRemoteAccess::RemoteBug( const char *pBugPath )
 //-----------------------------------------------------------------------------
 // Uploads a screenshot to a particular listener
 //-----------------------------------------------------------------------------
-void CServerRemoteAccess::UploadScreenshot( const char *pFileName )
+void IGameServerData::UploadScreenshot( const char *pFileName )
 {
 #ifndef DEDICATED
 	if ( m_nScreenshotListener < 0 )
@@ -427,7 +426,7 @@ void CServerRemoteAccess::UploadScreenshot( const char *pFileName )
 		HZIP hZip = CreateZipZ( 0, 1024 * 1024, ZIP_MEMORY );
 		void *pMem = nullptr;
 		unsigned long nLen;
-		ZipAdd( hZip, "screenshot.jpg", buf->data(), buf->size(), ZIP_MEMORY );
+		ZipAdd( hZip, "screenshot.tga", buf->data(), buf->size(), ZIP_MEMORY );
 		ZipGetMemory( hZip, &pMem, &nLen );
 		SendResponseToClient( m_nScreenshotListener, SERVERDATA_SCREENSHOT_RESPONSE, pMem, nLen );
 		CloseZipZ( hZip );
@@ -446,7 +445,7 @@ void CServerRemoteAccess::UploadScreenshot( const char *pFileName )
 //-----------------------------------------------------------------------------
 // Purpose: log information about a command that ran
 //-----------------------------------------------------------------------------
-void CServerRemoteAccess::LogCommand( ra_listener_id listener, const char *msg )
+void IGameServerData::LogCommand( ra_listener_id listener, const char *msg )
 {
 	if ( !sv_rcon_log.GetBool() )
 		return;
@@ -464,7 +463,7 @@ void CServerRemoteAccess::LogCommand( ra_listener_id listener, const char *msg )
 //-----------------------------------------------------------------------------
 // Purpose: checks if this user has provided the correct password
 //-----------------------------------------------------------------------------
-void CServerRemoteAccess::CheckPassword( CRConServer *pNetworkListener, ra_listener_id listener, int requestID, const char *password )
+void IGameServerData::CheckPassword( CRConServer *pNetworkListener, ra_listener_id listener, int requestID, const char *password )
 {
 	// If the pw does not match, then not authed
 	if ( !pNetworkListener->IsPassword( password ) )
@@ -491,7 +490,7 @@ void CServerRemoteAccess::CheckPassword( CRConServer *pNetworkListener, ra_liste
 //-----------------------------------------------------------------------------
 // Purpose: returns true if this connection has provided the correct password
 //-----------------------------------------------------------------------------
-bool CServerRemoteAccess::IsAuthenticated( ra_listener_id listener )
+bool IGameServerData::IsAuthenticated( ra_listener_id listener )
 {
 	contract_assert( listener >= 0 && listener < (ra_listener_id)std::ssize( m_ListenerIDs ) );
 	return m_ListenerIDs[listener].authenticated;
@@ -503,7 +502,7 @@ extern ConVar sv_rcon_maxfailures;
 // Purpose: send a bad password packet
 // Returns true if socket was closed
 //-----------------------------------------------------------------------------
-void CServerRemoteAccess::BadPassword( CRConServer *pNetworkListener, ra_listener_id listener )
+void IGameServerData::BadPassword( CRConServer *pNetworkListener, ra_listener_id listener )
 {
 	ListenerStore_t& listenerStore = m_ListenerIDs[listener];
 
@@ -537,7 +536,7 @@ void CServerRemoteAccess::BadPassword( CRConServer *pNetworkListener, ra_listene
 //-----------------------------------------------------------------------------
 // Purpose: returns the number of bytes read
 //-----------------------------------------------------------------------------
-int CServerRemoteAccess::GetDataResponseSize( ra_listener_id listener )
+int IGameServerData::GetDataResponseSize( ra_listener_id listener )
 {
 	for( DataResponse_t &resp : m_ResponsePackets )
 	{
@@ -551,7 +550,7 @@ int CServerRemoteAccess::GetDataResponseSize( ra_listener_id listener )
 	return 0;
 }
 
-int CServerRemoteAccess::ReadDataResponse( ra_listener_id listener, void *buffer, int bufferSize )
+int IGameServerData::ReadDataResponse( ra_listener_id listener, void *buffer, int bufferSize )
 {
 	for( auto it = m_ResponsePackets.begin(); it != m_ResponsePackets.end(); ++it )
 	{
@@ -588,7 +587,7 @@ int CServerRemoteAccess::ReadDataResponse( ra_listener_id listener, void *buffer
 //-----------------------------------------------------------------------------
 // Purpose: looks up a cvar and posts a return value
 //-----------------------------------------------------------------------------
-void CServerRemoteAccess::RequestValue( ra_listener_id listener, int requestID, const char *variable)
+void IGameServerData::RequestValue( ra_listener_id listener, int requestID, const char *variable)
 {
 	// look up the cvar
 	ks::text_writer value;
@@ -614,7 +613,7 @@ void CServerRemoteAccess::RequestValue( ra_listener_id listener, int requestID, 
 //-----------------------------------------------------------------------------
 // Purpose: looks up a cvar and posts a return value
 //-----------------------------------------------------------------------------
-void CServerRemoteAccess::RespondString( ra_listener_id listener, int requestID, const char *pString )
+void IGameServerData::RespondString( ra_listener_id listener, int requestID, const char *pString )
 {
 	// allocate a spot in the list for the response
 	DataResponse_t &newResponse = m_ResponsePackets.emplace_back();
@@ -632,7 +631,7 @@ void CServerRemoteAccess::RespondString( ra_listener_id listener, int requestID,
 //-----------------------------------------------------------------------------
 // Purpose: Sets a cvar or value
 //-----------------------------------------------------------------------------
-void CServerRemoteAccess::SetValue(const char *variable, const char *value)
+void IGameServerData::SetValue(const char *variable, const char *value)
 {
 	// check for special types
 	if (!stricmp(variable, "map"))
@@ -675,7 +674,7 @@ void CServerRemoteAccess::SetValue(const char *variable, const char *value)
 //-----------------------------------------------------------------------------
 // Purpose: execs a command
 //-----------------------------------------------------------------------------
-void CServerRemoteAccess::ExecCommand(const char *cmdString)
+void IGameServerData::ExecCommand(const char *cmdString)
 {
 	Cbuf_AddText(CBUF_SERVER, (char *)cmdString);
 	Cbuf_AddText(CBUF_SERVER, "\n");
@@ -685,7 +684,7 @@ void CServerRemoteAccess::ExecCommand(const char *cmdString)
 //-----------------------------------------------------------------------------
 // Purpose: Finds the value of a particular server variable
 //-----------------------------------------------------------------------------
-bool CServerRemoteAccess::LookupValue(const char *variable, ks::text_writer &value)
+bool IGameServerData::LookupValue(const char *variable, ks::text_writer &value)
 {
 	ks::ScratchArena<> scratch;
 	// first see if it's a cvar
@@ -771,7 +770,7 @@ bool CServerRemoteAccess::LookupValue(const char *variable, ks::text_writer &val
 //-----------------------------------------------------------------------------
 // Purpose: Finds the value of a particular server variable for simple string values
 //-----------------------------------------------------------------------------
-const char *CServerRemoteAccess::LookupStringValue(const char *variable)
+const char *IGameServerData::LookupStringValue(const char *variable)
 {
 	static char s_ReturnBuf[32];
 	ConVar *pVar = g_pCVar->FindVar( variable );
@@ -807,7 +806,7 @@ const char *CServerRemoteAccess::LookupStringValue(const char *variable)
 //-----------------------------------------------------------------------------
 // Purpose: fills a buffer with a list of all banned IP addresses
 //-----------------------------------------------------------------------------
-void CServerRemoteAccess::GetUserBanList(ks::text_writer &value)
+void IGameServerData::GetUserBanList(ks::text_writer &value)
 {
 	// add user bans
 	int i;
@@ -827,7 +826,7 @@ void CServerRemoteAccess::GetUserBanList(ks::text_writer &value)
 	value.put('\0');
 }
 
-void CServerRemoteAccess::GetStatsString(char *buf, int bufSize)
+void IGameServerData::GetStatsString(char *buf, int bufSize)
 {
 	float avgIn=0,avgOut=0;
 
@@ -849,7 +848,7 @@ void CServerRemoteAccess::GetStatsString(char *buf, int bufSize)
 //-----------------------------------------------------------------------------
 // Purpose: Fills buffer with details on everyone in the server
 //-----------------------------------------------------------------------------
-void CServerRemoteAccess::GetPlayerList(ks::text_writer &value)
+void IGameServerData::GetPlayerList(ks::text_writer &value)
 {
 	if ( !serverGameClients )
 	{
@@ -858,7 +857,7 @@ void CServerRemoteAccess::GetPlayerList(ks::text_writer &value)
 
 	for ( int i=0 ; i< sv.GetClientCount() ; i++ )
 	{
-		CGameClient *client = sv.Client(i);
+		CBaseClient *client = sv.Client(i);
 		if ( !client || !client->IsActive() )
 			continue;
 
@@ -895,7 +894,7 @@ void CServerRemoteAccess::GetPlayerList(ks::text_writer &value)
 //-----------------------------------------------------------------------------
 // Purpose: Fills buffer with list of maps from this mod
 //-----------------------------------------------------------------------------
-void CServerRemoteAccess::GetMapList(ks::text_writer &value)
+void IGameServerData::GetMapList(ks::text_writer &value)
 {
 	// search the directory structure.
 	char mapwild[MAX_QPATH];
@@ -937,7 +936,7 @@ void CServerRemoteAccess::GetMapList(ks::text_writer &value)
 //-----------------------------------------------------------------------------
 // Purpose: sends a message to all the watching admin UI's
 //-----------------------------------------------------------------------------
-void CServerRemoteAccess::SendMessageToAdminUI( ra_listener_id listenerID, const char *message)
+void IGameServerData::SendMessageToAdminUI( ra_listener_id listenerID, const char *message)
 {
 	if ( listenerID != m_AdminUIID )
 	{
@@ -959,7 +958,7 @@ void CServerRemoteAccess::SendMessageToAdminUI( ra_listener_id listenerID, const
 //-----------------------------------------------------------------------------
 // Purpose: Sends a response to the client
 //-----------------------------------------------------------------------------
-void CServerRemoteAccess::SendResponseToClient( ra_listener_id listenerID, ServerDataResponseType_t type, void *pData, int nDataLen )
+void IGameServerData::SendResponseToClient( ra_listener_id listenerID, ServerDataResponseType_t type, void *pData, int nDataLen )
 {
 	// allocate a spot in the list for the response
 	DataResponse_t &newResponse = m_ResponsePackets.emplace_back();
@@ -977,13 +976,13 @@ void CServerRemoteAccess::SendResponseToClient( ra_listener_id listenerID, Serve
 //-----------------------------------------------------------------------------
 // Purpose: sends an opaque blob of data from VProf to a remote rcon listener
 //-----------------------------------------------------------------------------
-void CServerRemoteAccess::SendVProfData( ra_listener_id listenerID, bool bGroupData, void *data, int len )
+void IGameServerData::SendVProfData( ra_listener_id listenerID, bool bGroupData, void *data, int len )
 {
 	SendResponseToClient( listenerID, bGroupData ? SERVERDATA_VPROF_GROUPS : SERVERDATA_VPROF_DATA, data, len );
 }
 
 //-----------------------------------------------------------------------------
-// Purpose: C function for rest of engine to access CServerRemoteAccess class
+// Purpose: C function for rest of engine to access IGameServerData class
 //-----------------------------------------------------------------------------
 extern "C" void NotifyDedicatedServerUI(const char *message)
 {

@@ -2,6 +2,7 @@
 // Copyright 2022 Joshua Ashton and Josh Dowell (Slartibarty)
 
 
+#include "vjolt_jolt.h"
 #include <Jolt/Jolt.h>
 #include <Jolt/Core/JobSystemWithBarrier.h>
 #include <Jolt/Core/Factory.h>
@@ -21,7 +22,6 @@ import std;
 import ks.math.compressed_vector;
 import ks.math.vector;
 import ks.platform;
-import ks.simd;
 #include "cmodel.h"
 #include "vphysics_interface.h"
 #include "vjolt_util.h"
@@ -30,14 +30,16 @@ import ks.simd;
 
 //-------------------------------------------------------------------------------------------------
 
-JoltCollisionQuery::JoltCollisionQuery( JPH::Shape *pShape )
+ICollisionQuery::ICollisionQuery( JPH::Shape *pShape )
 	: m_pShape ( pShape )
 {
 }
 
+ICollisionQuery::~ICollisionQuery() = default;
+
 //-------------------------------------------------------------------------------------------------
 
-int JoltCollisionQuery::ConvexCount()
+int ICollisionQuery::ConvexCount()
 {
 	const JPH::StaticCompoundShape *pCompoundShape = GetCompoundShape( m_pShape );
 	if ( pCompoundShape )
@@ -47,7 +49,7 @@ int JoltCollisionQuery::ConvexCount()
 	return 1;
 }
 
-int JoltCollisionQuery::TriangleCount( int convexIndex )
+int ICollisionQuery::TriangleCount( int convexIndex )
 {
 	return ActOnSubShape<int, JPH::Shape>( m_pShape, convexIndex, []( const JPH::Shape* pShape ) -> int
 	{
@@ -58,14 +60,14 @@ int JoltCollisionQuery::TriangleCount( int convexIndex )
 
 //-------------------------------------------------------------------------------------------------
 
-unsigned int JoltCollisionQuery::GetGameData( int convexIndex )
+unsigned int ICollisionQuery::GetGameData( int convexIndex )
 {
 	return static_cast< unsigned int >( m_pShape->GetUserData() );
 }
 
 //-------------------------------------------------------------------------------------------------
 
-void JoltCollisionQuery::GetTriangleVerts( int convexIndex, int triangleIndex, Vector *verts )
+void ICollisionQuery::GetTriangleVerts( int convexIndex, int triangleIndex, Vector *verts )
 {
 	ActOnSubShape<int, JPH::Shape>( m_pShape, convexIndex, [&]( const JPH::Shape* pShape ) -> int
 	{
@@ -97,22 +99,21 @@ void JoltCollisionQuery::GetTriangleVerts( int convexIndex, int triangleIndex, V
 
 }
 
-void JoltCollisionQuery::SetTriangleVerts( int convexIndex, int triangleIndex, const Vector *verts )
+void ICollisionQuery::SetTriangleVerts( int convexIndex, int triangleIndex, const Vector *verts )
 {
 }
 
 //-------------------------------------------------------------------------------------------------
 
-int JoltCollisionQuery::GetTriangleMaterialIndex( int convexIndex, int triangleIndex )
+int ICollisionQuery::GetTriangleMaterialIndex( int convexIndex, int triangleIndex )
 {
 	return 0;
 }
 
-void JoltCollisionQuery::SetTriangleMaterialIndex( int convexIndex, int triangleIndex, int index7bits )
+void ICollisionQuery::SetTriangleMaterialIndex( int convexIndex, int triangleIndex, int index7bits )
 {
 }
 
 //-------------------------------------------------------------------------------------------------
 
 //-------------------------------------------------------------------------------------------------
-#include "facade/icollisionquery.inl"

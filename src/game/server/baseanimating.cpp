@@ -2,7 +2,6 @@
 // Copyright (c) 1996-2005 Valve Corporation
 
 module;
-#include <math.h>
 #include "bone_setup.h"
 #include "eiface.h"
 #include "igameevents.h"
@@ -18,15 +17,13 @@ module;
 #include "reflect_datamap.h"
 #include "reflect_sendtable.h"
 #include "vscript_game.h"
-#include "vscript_shared.h"
 #include "datacache/idatacache.h"
 #include "reflect_annotations.h"
 #include "predictable_entity.h"
-#include "entity_dispatch.h"
 module ks.server;
 
-import :entity_dispatch;
 import std;
+import std.compat;
 import ks.core.basetypes;
 import ks.core.dbg;
 import ks.core.random;
@@ -41,7 +38,6 @@ import ks.math.transform;
 import ks.math.vector;
 import ks.math.vmatrix;
 import ks.platform;
-import ks.simd;
 import ks.tier1.convar;
 import ks.tier1.exprevaluator;
 import ks.tier1.iconvar;
@@ -51,17 +47,39 @@ import ks.tier1.keyvalues;
 import ks.tier1.reflect_wirevar;
 import ks.tier1.registry;
 import ks.tier1.strtools;
+import :shared_defs;
+import :game_system;
+import :entity_io;
+import :entity;
 import :sharedvar;
-import :vscript;
-import :baseentity;
-import ks.game.ai_activity;
-import :fish;
+import :physics;
+import :animating;
+import :combat_character;
+import :triggers;
+import :env;
+import :effects;
+import :sound;
+import :tempent;
+import :logic;
+import :gamerules;
+import :vscript_glue;
+import :weapon_info;
+import :entity_list;
+import :breakable;
+import :props;
 import :player;
-import :nav_4;
-import :entity_2;
+import :reflect_fields;
+import :entity_handle;
+import :nav;
+import ks.game.ai_activity;
+import :flex;
+import :brush;
+import :phys_objects;
 import ks.game.shareddefs;
 import ks.game.mapentities_shared;
 import ks.tier1.datamanager;
+import :entity_kinds;
+import :baseanimating_ents;
 
 class CBaseAnimating;
 class CBaseEntity;
@@ -85,13 +103,15 @@ void *SendProxy_ClientSideAnimation( const SendProp *pProp, const void *pStruct,
 // SendTable stuff.
 IMPLEMENT_REFLECT_SERVERCLASS( CBaseAnimating, DT_BaseAnimating )
 
-BEGIN_ENT_SCRIPTDESC( CBaseAnimating, CBaseEntity, "Animating models" )
+BEGIN_SCRIPTDESC( CBaseAnimating, CBaseEntity, "Animating models" )
 	DEFINE_SCRIPTFUNC( LookupAttachment, "Get the named attachement id"  )
 	DEFINE_SCRIPTFUNC_NAMED( ScriptGetAttachmentOrigin, "GetAttachmentOrigin", "Get the attachement id's origin vector"  )
 	DEFINE_SCRIPTFUNC_NAMED( ScriptGetAttachmentAngles, "GetAttachmentAngles", "Get the attachement id's angles as a p,y,r vector"  )
 	DEFINE_SCRIPTFUNC( IsSequenceFinished, "Ask whether the main sequence is done playing" )
 	DEFINE_SCRIPTFUNC( SetBodygroup, "Sets a bodygroup")
 END_SCRIPTDESC();
+
+ScriptClassDesc_t *CBaseAnimating::GetScriptDesc_Impl() { return ::GetScriptDesc( this ); }
 
 CBaseAnimating::CBaseAnimating()
 {
@@ -294,7 +314,7 @@ void CBaseAnimating::StudioFrameAdvanceManual( float flInterval )
 //=========================================================
 // StudioFrameAdvance - advance the animation frame up some interval (default 0.1) into the future
 //=========================================================
-void CBaseAnimating::StudioFrameAdvance()
+void CBaseAnimating::StudioFrameAdvance_Impl()
 {
 	CStudioHdr *pStudioHdr = GetModelPtr();
 
@@ -639,7 +659,7 @@ bool CBaseAnimating::BecomeRagdollOnClient( const Vector &force )
 		SetThink( &CBaseEntity::SUB_Remove );
 
 		// Remove our flame entity if it's attached to us
-		CEntityFlame *pFireChild = dynamic_cast<CEntityFlame *>( GetEffectEntity() );
+		CEntityFlame *pFireChild = entity_cast<CEntityFlame>( GetEffectEntity() );
 		if ( pFireChild )
 		{
 			pFireChild->SetThink( &CBaseEntity::SUB_Remove );
@@ -651,7 +671,7 @@ bool CBaseAnimating::BecomeRagdollOnClient( const Vector &force )
 	return false;
 }
 
-bool CBaseAnimating::IsRagdoll()
+bool CBaseAnimating::IsRagdoll_Impl()
 {
 	return m_bClientSideRagdoll;
 }
@@ -840,7 +860,7 @@ bool CBaseAnimating::HasAnimEvent( int nSequence, int nEvent )
 //=========================================================
 // DispatchAnimEvents
 //=========================================================
-void CBaseAnimating::DispatchAnimEvents ( CBaseAnimating *eventHandler )
+void CBaseAnimating::DispatchAnimEvents_Impl ( CBaseAnimating *eventHandler )
 {
 	// don't fire events if the framerate is 0
 	if (GetPlaybackRate() == 0.0)
@@ -940,7 +960,7 @@ void CBaseAnimating::DispatchAnimEvents ( CBaseAnimating *eventHandler )
 //-----------------------------------------------------------------------------
 // Purpose: 
 //-----------------------------------------------------------------------------
-void CBaseAnimating::HandleAnimEvent( animevent_t *pEvent )
+void CBaseAnimating::HandleAnimEvent_Impl( animevent_t *pEvent )
 {
 	int nEvent = pEvent->Event();
 	
@@ -1316,26 +1336,6 @@ void CBaseAnimating::GetBoneTransform( int iBone, matrix3x4_t &pBoneToWorld )
 	MatrixCopy( *pmatrix, pBoneToWorld );
 }
 
-class CTraceFilterSkipNPCs : public CTraceFilterSimple
-{
-public:
-	CTraceFilterSkipNPCs( const IHandleEntity *passentity, int collisionGroup )
-		: CTraceFilterSimple( passentity, collisionGroup )
-	{
-	}
-
-	virtual bool ShouldHitEntity( IHandleEntity *pServerEntity, int contentsMask )
-	{
-		if ( CTraceFilterSimple::ShouldHitEntity(pServerEntity, contentsMask) )
-		{
-			CBaseEntity *pEntity = EntityFromEntityHandle( pServerEntity );
-			
-
-			return true;
-		}
-		return false;
-	}
-};
 
 //-----------------------------------------------------------------------------
 // Purpose: Receives the clients IK floor position
@@ -1471,7 +1471,7 @@ void CBaseAnimating::CalculateIKLocks( float currentTime )
 					VectorMA( estGround, pTarget->est.height, up, p1 );
 					VectorMA( estGround, -pTarget->est.height, up, p2 );
 
-					float r = std::max<std::common_type_t<float, int>>(pTarget->est.radius,1);
+					float r = std::max(pTarget->est.radius, 1.0f);
 
 					// don't IK to other characters
 					ray.Init( p1, p2, Vector(-r,-r,0), Vector(r,r,1) );
@@ -1549,7 +1549,7 @@ bool CBaseAnimating::CanSkipAnimation( void )
 	}
 }
 
-void CBaseAnimating::SetupBones( matrix3x4a_t *pBoneToWorld, int boneMask )
+void CBaseAnimating::SetupBones_Impl( matrix3x4a_t *pBoneToWorld, int boneMask )
 {
 	std::scoped_lock lock( m_BoneSetupMutex );
 	
@@ -2779,7 +2779,7 @@ CBaseAnimating* CBaseAnimating::FindFollowedEntity()
 //=========================================================
 //=========================================================
 
-void CBaseAnimating::GetSkeleton( CStudioHdr *pStudioHdr, BoneVector pos[], BoneQuaternionAligned q[], int boneMask )
+void CBaseAnimating::GetSkeleton_Impl( CStudioHdr *pStudioHdr, BoneVector pos[], BoneQuaternionAligned q[], int boneMask )
 {
 	if(!pStudioHdr)
 	{
@@ -3349,7 +3349,7 @@ float CBaseAnimating::GetModelHierarchyScale()
 
 //-----------------------------------------------------------------------------
 //-----------------------------------------------------------------------------
-void CBaseAnimating::Ignite( float flFlameLifetime, bool bNPCOnly, float flSize, bool bCalledByLevelDesigner )
+void CBaseAnimating::Ignite_Impl( float flFlameLifetime, bool bNPCOnly, float flSize, bool bCalledByLevelDesigner )
 {
 	if( IsOnFire() )
 		return;
@@ -3360,7 +3360,7 @@ void CBaseAnimating::IgniteLifetime( float flFlameLifetime )
 	if( !IsOnFire() )
 		Ignite( 30, false, 0.0f, true );
 
-	CEntityFlame *pFlame = dynamic_cast<CEntityFlame*>( GetEffectEntity() );
+	CEntityFlame *pFlame = entity_cast<CEntityFlame>( GetEffectEntity() );
 
 	if ( !pFlame )
 		return;
@@ -3375,7 +3375,7 @@ void CBaseAnimating::IgniteUseCheapEffect( bool bUseCheapEffect )
 		Ignite( 30, false, 0.0f, true );
 	}
 
-	CEntityFlame *pFlame = dynamic_cast<CEntityFlame*>( GetEffectEntity() );
+	CEntityFlame *pFlame = entity_cast<CEntityFlame>( GetEffectEntity() );
 
 	if ( !pFlame )
 		return;
@@ -3505,7 +3505,7 @@ void CBaseAnimating::ToggleFreeze()
 //-----------------------------------------------------------------------------
 // Freezes this NPC
 //-----------------------------------------------------------------------------
-void CBaseAnimating::Freeze( float flFreezeAmount, CBaseEntity *pFreezer, Ray_t *pFreezeRay ) 
+void CBaseAnimating::Freeze_Impl( float flFreezeAmount, CBaseEntity *pFreezer, Ray_t *pFreezeRay ) 
 {
 }
 
@@ -3573,7 +3573,7 @@ CBaseEntity *CBaseAnimating::GetLightingOrigin()
 	return m_hLightingOrigin;
 }
 
-void CBaseAnimating::SetLightingOriginRelative( CBaseEntity *pLightingOriginRelative )
+void CBaseAnimating::SetLightingOriginRelative_Impl( CBaseEntity *pLightingOriginRelative )
 {
 	m_hLightingOriginRelative = pLightingOriginRelative;
 }
@@ -3602,4 +3602,9 @@ void CBaseAnimating::ForceCycle( float flCycle )
 	m_flLastEventCheck = flCycle;
 }
 
-KS_ENTITY_ABSTRACT_KIND( CBaseAnimating )
+
+CTraceFilterSkipNPCs::~CTraceFilterSkipNPCs() = default;
+
+CTraceFilterSkipNPCs::CTraceFilterSkipNPCs( const IHandleEntity *passentity, int collisionGroup) : CTraceFilterSimple( passentity, collisionGroup )
+{
+}

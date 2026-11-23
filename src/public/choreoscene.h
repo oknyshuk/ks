@@ -8,7 +8,6 @@ import ks.core.basetypes;
 import ks.core.time;
 import ks.core.types;
 import ks.platform;
-import ks.simd;
 import ks.tier1.byte_reader;
 import ks.tier1.byte_writer;
 import ks.tier1.keyvalues;
@@ -22,7 +21,6 @@ import ks.tier1.uniqueid;
 class CChoreoEvent;
 class CChoreoChannel;
 class CChoreoActor;
-class IChoreoEventCallback;
 class CEventRelativeTag;
 class CFlexAnimationTrack;
 class ISceneTokenProcessor;
@@ -30,6 +28,7 @@ class IChoreoStringPool;
 
 #include "expressionsample.h"
 #include "choreoevent.h"
+#include "ichoreoeventcallback.h"
 
 inline constexpr auto DEFAULT_SCENE_FPS = 60;
 inline constexpr auto MIN_SCENE_FPS = 10;
@@ -41,20 +40,20 @@ inline constexpr auto SCENE_BINARY_VERSION = 0x04;
 //-----------------------------------------------------------------------------
 // Purpose: Container for choreographed scene of events for actors
 //-----------------------------------------------------------------------------
-class CChoreoScene : public ICurveDataAccessor
+class CChoreoScene
 {
 public:
 	// Construction
-					CChoreoScene( IChoreoEventCallback *callback );
+					CChoreoScene( IChoreoEventCallback callback );
 					~CChoreoScene( void );
 
 	// Assignment
 	CChoreoScene&	operator=(const CChoreoScene& src );
 
-	// ICurveDataAccessor methods
-	virtual float	GetDuration() { return FindStopTime(); };
-	virtual bool	CurveHasEndTime();
-	virtual int		GetDefaultCurveType();
+	// CCurveDataAccessor methods
+	float			GetDuration() { return FindStopTime(); };
+	bool			CurveHasEndTime();
+	int				GetDefaultCurveType();
 
 	// Binary serialization
 	bool			SaveBinary( char const *pszBinaryFileName, char const *pPathID, unsigned int nTextVersionCRC, IChoreoStringPool *pStringPool );
@@ -72,7 +71,7 @@ public:
 	};
 
 	// Event callback handler
-	void			SetEventCallbackInterface( IChoreoEventCallback *callback );
+	void			SetEventCallbackInterface( IChoreoEventCallback callback );
 
 	// Loading
 	bool			ParseFromBuffer( char const *pFilename, ISceneTokenProcessor *tokenizer );
@@ -269,7 +268,7 @@ private:
 	void			choreoprintf( int level, const char *fmt, ... );
 
 	// Initialize scene
-	void			Init( IChoreoEventCallback *callback );
+	void			Init( IChoreoEventCallback callback );
 
 	float			FindAdjustedStartTime( void );
 	float			FindAdjustedEndTime( void );
@@ -347,7 +346,7 @@ private:
 	// Print callback function
 	void ( *m_pfnPrint )( const char *fmt, ... );
 
-	IChoreoEventCallback			*m_pIChoreoEventCallback;
+	IChoreoEventCallback			m_pIChoreoEventCallback;
 
 	ISceneTokenProcessor			*m_pTokenizer;
 
@@ -392,16 +391,33 @@ void CChoreoScene::SetRestoring( bool bRestoring )
 }
 
 
+// A non-owning handle to the string pool of binary VCDs: any object with
+//	short FindOrAddString( const char *pString );
+//	bool GetString( short stringId, char *buff, int buffSize );
 class IChoreoStringPool
 {
 public:
-	virtual short	FindOrAddString( const char *pString ) = 0;
-	virtual bool	GetString( short stringId, char *buff, int buffSize ) = 0; 	
+	template < class T >
+		requires ( !std::is_same_v< std::remove_cvref_t< T >, IChoreoStringPool > )
+	explicit IChoreoStringPool( T &pool )
+		: m_pPool( &pool ),
+		  m_pfnFindOrAddString( []( void *p, const char *pString ) -> short { return static_cast< T * >( p )->FindOrAddString( pString ); } ),
+		  m_pfnGetString( []( void *p, short stringId, char *buff, int buffSize ) -> bool { return static_cast< T * >( p )->GetString( stringId, buff, buffSize ); } )
+	{
+	}
+
+	short	FindOrAddString( const char *pString ) { return m_pfnFindOrAddString( m_pPool, pString ); }
+	bool	GetString( short stringId, char *buff, int buffSize ) { return m_pfnGetString( m_pPool, stringId, buff, buffSize ); }
+
+private:
+	void *m_pPool;
+	short ( *m_pfnFindOrAddString )( void *, const char * );
+	bool ( *m_pfnGetString )( void *, short, char *, int );
 };
 
 CChoreoScene *ChoreoLoadScene( 
 	char const *filename,
-	IChoreoEventCallback *callback, 
+	IChoreoEventCallback callback, 
 	ISceneTokenProcessor *tokenizer,
 	void ( *pfn ) ( const char *fmt, ... ) );
 

@@ -6,7 +6,6 @@ import ks.core.platform;
 import ks.core.types;
 import ks.core.vprof;
 import ks.platform;
-import ks.simd;
 import ks.tier1.bitbuf;
 import ks.tier1.strtools;
 #include "dt.h"
@@ -15,7 +14,9 @@ import ks.tier1.strtools;
 #include "dt_instrumentation.h"
 #include "dt_stack.h"
 import std;
+import std.compat;
 #include "dt_recv_decoder.h"
+#include "engine/net/ffi.rs.h"
 #include "dt_common_eng.h"
 #include "serializedentity.h"
 #include "netmessages.h"
@@ -490,6 +491,45 @@ static void CopySendPropsToRecvProps(
 	}
 }
 
+void RecvSchemaDeleter::operator()( ks::net::Schema *p ) const
+{
+	rust::Box<ks::net::Schema>::from_raw( p );
+}
+
+static bool BuildSchema( CRecvDecoder *pDecoder )
+{
+	rust::Box<ks::net::Schema> schema = ks::net::new_schema();
+	const std::vector< const SendProp * > &props = pDecoder->m_Precalc.m_Props;
+	std::vector< const SendProp * > elements;
+	auto add = [&]( const SendProp *pProp ) {
+		int element = -1;
+		if ( pProp->GetType() == DPT_Array )
+		{
+			const SendProp *pElement = pProp->GetArrayProp();
+			if ( !pElement )
+				return false;
+			auto it = std::find( elements.begin(), elements.end(), pElement );
+			element = int( props.size() + ( it - elements.begin() ) );
+			if ( it == elements.end() )
+				elements.push_back( pElement );
+		}
+		if ( schema->add_prop( pProp->GetType(), pProp->GetFlags(), pProp->m_nBits, pProp->GetType() == DPT_Array ? pProp->GetNumArrayLengthBits() : 0, element ) )
+			return true;
+		Warning( "RecvTable_CreateDecoders: undecodable send prop '%s' (type %d, flags 0x%x, %d bits)\n", pProp->GetName(), pProp->GetType(), pProp->GetFlags(), pProp->m_nBits );
+		return false;
+	};
+	for ( const SendProp *pProp : props )
+		if ( !add( pProp ) )
+			return false;
+	for ( std::size_t i = 0; i < elements.size(); ++i )
+		if ( !add( elements[i] ) )
+			return false;
+	if ( !schema->seal( props.size() ) )
+		return false;
+	pDecoder->m_pSchema.reset( schema.into_raw() );
+	return true;
+}
+
 bool RecvTable_CreateDecoders( const CStandardSendProxies *pSendProxies, bool bAllowMismatches, bool *pAnyMismatches )
 {
 	DTI_Init();
@@ -542,6 +582,12 @@ bool RecvTable_CreateDecoders( const CStandardSendProxies *pSendProxies, bool bA
 			for ( int iProp = 0; iProp < std::ssize( pDecoder->m_Props ); iProp++ )
 				pDecoder->m_bHasVectorLengths |= pDecoder->IsVectorLength( iProp );
 		
+			if ( !BuildSchema( pDecoder ) )
+			{
+				Warning( "RecvTable_CreateDecoders: bad send props in '%s'\n", pDecoder->GetName() );
+				return false;
+			}
+
 			DTI_HookRecvDecoder( pDecoder );
 		}
 	}
@@ -774,15 +820,35 @@ bool RecvTable_ReadFieldList_Guts(
 
 	pEntity->Clear();
 
+	if ( !pTable )
+		Error( "RecvTable_ReadFieldList: Missing RecvTable for class\n" );
+	CRecvDecoder *pDecoder = pTable->m_pDecoder;
+	if ( !pDecoder )
+		Error( "RecvTable_ReadFieldList: table '%s' missing a decoder.", pTable->GetName() );
+
+	if ( !bDTIEnabled && pDecoder->m_pSchema )
+	{
+		static thread_local std::array< uint16, MAX_DATATABLE_PROPS > paths;
+		static thread_local std::array< uint32, MAX_DATATABLE_PROPS > offsets;
+		std::size_t nStart = buf.GetNumBitsRead();
+		std::size_t nEnd = nStart + buf.GetNumBitsLeft();
+		const int nFields = ks::net::read_fields( *pDecoder->m_pSchema, { (const uint8_t *)buf.GetBasePointer(), std::size_t( buf.TotalBytesAvailable() ) }, nStart, nEnd, { paths.data(), paths.size() }, { offsets.data(), offsets.size() } );
+		if ( nFields < 0 )
+		{
+			buf.SetOverflowFlag();
+			return false;
+		}
+		for ( int i = 0; i < nFields; ++i )
+			pEntity->AddPathAndOffset( paths[i], offsets[i] );
+		buf.Seek( nStart );
+		pEntity->PackWithFieldData( buf, nEnd - nStart );
+		buf.Seek( nEnd );
+		return true;
+	}
+
+	// Unvalidated legacy parser, only for the developer-only DTI statistics.
 	std::vector< int > fieldBits;
 	pEntity->ReadFieldPaths( &buf, bDTIEnabled ? &fieldBits : nullptr );
-
-	if ( !( pTable ) ) Error("RecvTable_ReadFieldListt: Missing RecvTable for class\n" );
-	if ( !pTable )
-		return false;
-
-	CRecvDecoder *pDecoder = pTable->m_pDecoder;
-	if ( !( pDecoder ) ) Error("RecvTable_ReadFieldList: table '%s' missing a decoder.", pTable->GetName());
 
 	// Remember where the "data" payload started
 	int nStartBit = buf.GetNumBitsRead();

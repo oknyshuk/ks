@@ -9,7 +9,6 @@ import ks.core.threadtools;
 import ks.core.types;
 import ks.math.mathlib;
 import ks.platform;
-import ks.simd;
 import ks.tier1.convar;
 import ks.tier1.cvar;
 import ks.tier1.icvar;
@@ -41,6 +40,14 @@ import std;
 CShaderDeviceBase *g_pShaderDeviceBase;
 CShaderAPIBase *g_pShaderAPIBase;
 CShaderDeviceMgrBase *g_pShaderDeviceMgrBase;
+
+// Every IShaderDeviceMgr in this program is a base of the one CShaderDeviceMgrDx8, so the downcast is valid.
+static CShaderDeviceMgrBase &Self( IShaderDeviceMgr *p ) { return static_cast<CShaderDeviceMgrBase &>( *p ); }
+static const CShaderDeviceMgrBase &Self( const IShaderDeviceMgr *p ) { return static_cast<const CShaderDeviceMgrBase &>( *p ); }
+
+// Every IShaderDevice in this program is a base of the one CShaderAPIDx8 (derived from CShaderDeviceBase).
+static CShaderDeviceBase &Self( IShaderDevice *p ) { return static_cast<CShaderDeviceBase &>( *p ); }
+static const CShaderDeviceBase &Self( const IShaderDevice *p ) { return static_cast<const CShaderDeviceBase &>( *p ); }
 
 bool g_bUseShaderMutex = false;	// Shader mutex globals
 bool g_bShaderAccessDisallowed;
@@ -77,52 +84,16 @@ CShaderDeviceMgrBase::~CShaderDeviceMgrBase()
 
 
 //-----------------------------------------------------------------------------
-// Factory used to get at internal interfaces (used by shaderapi + shader dlls)
-//-----------------------------------------------------------------------------
-static CreateInterfaceFn s_TempFactory;
-void *ShaderDeviceFactory( const char *pName, int *pReturnCode )
-{
-	if (pReturnCode)
-	{
-		*pReturnCode = IFACE_OK;
-	}
-
-	void *pInterface = s_TempFactory( pName, pReturnCode );
-	if ( pInterface )
-		return pInterface;
-
-	pInterface = Sys_GetFactoryThis()( pName, pReturnCode );
-	if ( pInterface )
-		return pInterface;
-
-	if ( pReturnCode )
-	{
-		*pReturnCode = IFACE_FAILED;
-	}
-	return nullptr;	
-}
-
-//-----------------------------------------------------------------------------
 // Connect, disconnect
 //-----------------------------------------------------------------------------
-bool CShaderDeviceMgrBase::Connect( CreateInterfaceFn factory )
+bool CShaderDeviceMgrBase::BaseConnect()
 {
 
 	contract_assert( !g_pShaderDeviceMgrBase );
 
-	s_TempFactory = factory;
-
-	// Connection/convar registration
-	CreateInterfaceFn actualFactory = ShaderDeviceFactory;
-	ConnectTier1Libraries( &actualFactory, 1 );
 	InitShaderAPICVars();
-	ConnectTier2Libraries( &actualFactory, 1 );
-	if ( !g_pShaderUtil )
-		g_pShaderUtil = (IShaderUtil*)ShaderDeviceFactory( SHADER_UTIL_INTERFACE_VERSION, nullptr );
 
 	g_pShaderDeviceMgrBase = this;
-
-	s_TempFactory = nullptr;
 
 	if ( !g_pShaderUtil || !g_pFullFileSystem || !g_pShaderDeviceMgrBase )
 	{
@@ -135,32 +106,17 @@ bool CShaderDeviceMgrBase::Connect( CreateInterfaceFn factory )
 	return true;
 }
 
-void CShaderDeviceMgrBase::Disconnect()
+void CShaderDeviceMgrBase::BaseDisconnect()
 {
 
 	g_pShaderDeviceMgrBase = nullptr;
-	g_pShaderUtil = nullptr;
-	DisconnectTier2Libraries();
 	ConVar_Unregister();
-	DisconnectTier1Libraries();
 
 	if ( m_pDXSupport )
 	{
 		m_pDXSupport->deleteThis();
 		m_pDXSupport = nullptr;
 	}
-}
-
-
-//-----------------------------------------------------------------------------
-// Query interface
-//-----------------------------------------------------------------------------
-void *CShaderDeviceMgrBase::QueryInterface( const char *pInterfaceName )
-{
-	if ( !V_stricmp( pInterfaceName, SHADER_DEVICE_MGR_INTERFACE_VERSION ) ||
-		 !V_stricmp( pInterfaceName, MATERIALSYSTEM_HARDWARECONFIG_INTERFACE_VERSION ) )
-		return Sys_GetFactoryThis()( pInterfaceName, nullptr );
-	return nullptr;
 }
 
 
@@ -622,23 +578,25 @@ bool CShaderDeviceMgrBase::GetRecommendedConfigurationInfo( int nAdapter, int nD
 //-----------------------------------------------------------------------------
 // Gets recommended congifuration for a particular adapter at a particular dx level
 //-----------------------------------------------------------------------------
-bool CShaderDeviceMgrBase::GetRecommendedVideoConfig( int nAdapter, KeyValues *pCongifuration )
+bool IShaderDeviceMgr::GetRecommendedVideoConfig( int nAdapter, KeyValues *pCongifuration )
 {
+	auto &self = Self( this );
 	contract_assert( nAdapter >= 0 && nAdapter <= GetAdapterCount() );
 	MaterialAdapterInfo_t info;
 	GetAdapterInfo( nAdapter, info );
-	return GetRecommendedVideoConfig( nAdapter, info.m_VendorID, info.m_DeviceID, pCongifuration );
+	return self.GetRecommendedVideoConfig( nAdapter, info.m_VendorID, info.m_DeviceID, pCongifuration );
 }
 
 //-----------------------------------------------------------------------------
 // Gets recommended congifuration for a particular adapter at a particular dx level
 //-----------------------------------------------------------------------------
-bool CShaderDeviceMgrBase::GetRecommendedConfigurationInfo( int nAdapter, int nDXLevel, KeyValues *pCongifuration )
+bool IShaderDeviceMgr::GetRecommendedConfigurationInfo( int nAdapter, int nDXLevel, KeyValues *pCongifuration )
 {
+	auto &self = Self( this );
 	contract_assert( nAdapter >= 0 && nAdapter <= GetAdapterCount() );
 	MaterialAdapterInfo_t info;
 	GetAdapterInfo( nAdapter, info );
-	return GetRecommendedConfigurationInfo( nAdapter, nDXLevel, info.m_VendorID, info.m_DeviceID, pCongifuration );
+	return self.GetRecommendedConfigurationInfo( nAdapter, nDXLevel, info.m_VendorID, info.m_DeviceID, pCongifuration );
 }
 
 
@@ -660,15 +618,17 @@ int CShaderDeviceMgrBase::GetClosestActualDXLevel( int nDxLevel ) const
 //-----------------------------------------------------------------------------
 // Mode change callback
 //-----------------------------------------------------------------------------
-void CShaderDeviceMgrBase::AddModeChangeCallback( ShaderModeChangeCallbackFunc_t func )
+void IShaderDeviceMgr::AddModeChangeCallback( ShaderModeChangeCallbackFunc_t func )
 {
-	contract_assert( func && ks::find_index( m_ModeChangeCallbacks, func ) < 0 );
-	m_ModeChangeCallbacks.push_back( func );
+	auto &self = Self( this );
+	contract_assert( func && ks::find_index( self.m_ModeChangeCallbacks, func ) < 0 );
+	self.m_ModeChangeCallbacks.push_back( func );
 }
 
-void CShaderDeviceMgrBase::RemoveModeChangeCallback( ShaderModeChangeCallbackFunc_t func )
+void IShaderDeviceMgr::RemoveModeChangeCallback( ShaderModeChangeCallbackFunc_t func )
 {
-	ks::erase_first( m_ModeChangeCallbacks, func );
+	auto &self = Self( this );
+	ks::erase_first( self.m_ModeChangeCallbacks, func );
 }
 
 void CShaderDeviceMgrBase::InvokeModeChangeCallbacks( int screenWidth, int screenHeight )
@@ -686,20 +646,22 @@ void CShaderDeviceMgrBase::InvokeModeChangeCallbacks( int screenWidth, int scree
 	}
 }
 
-void CShaderDeviceMgrBase::AddDeviceDependentObject( IShaderDeviceDependentObject *pObject )
+void IShaderDeviceMgr::AddDeviceDependentObject( IShaderDeviceDependentObject *pObject )
 {
+	auto &self = Self( this );
 	if ( pObject )
 	{
-		contract_assert( pObject && ks::find_index( m_DeviceDependentObjects, pObject ) < 0 );
-		m_DeviceDependentObjects.push_back( pObject );
+		contract_assert( pObject && ks::find_index( self.m_DeviceDependentObjects, pObject ) < 0 );
+		self.m_DeviceDependentObjects.push_back( pObject );
 	}
 }
 
-void CShaderDeviceMgrBase::RemoveDeviceDependentObject( IShaderDeviceDependentObject *pObject )
+void IShaderDeviceMgr::RemoveDeviceDependentObject( IShaderDeviceDependentObject *pObject )
 {
+	auto &self = Self( this );
 	if ( pObject )
 	{
-		ks::erase_first( m_DeviceDependentObjects, pObject );
+		ks::erase_first( self.m_DeviceDependentObjects, pObject );
 	}
 }
 
@@ -720,29 +682,6 @@ void CShaderDeviceMgrBase::InvokeDeviceResetNotifications( IDirect3DDevice9 *pDe
 		m_DeviceDependentObjects[i]->DeviceReset( ( void * )pDevice, ( void * )pPresentParameters, pHWnd );
 	}
 }
-
-//-----------------------------------------------------------------------------
-// Factory to return from SetMode
-//-----------------------------------------------------------------------------
-void* CShaderDeviceMgrBase::ShaderInterfaceFactory( const char *pInterfaceName, int *pReturnCode )
-{
-	if ( pReturnCode )
-	{
-		*pReturnCode = IFACE_OK;
-	}
-	// The facades registered by the shader API classes
-	if ( !V_stricmp( pInterfaceName, SHADER_DEVICE_INTERFACE_VERSION ) ||
-		 !V_stricmp( pInterfaceName, SHADERAPI_INTERFACE_VERSION ) ||
-		 !V_stricmp( pInterfaceName, SHADERSHADOW_INTERFACE_VERSION ) )
-		return Sys_GetFactoryThis()( pInterfaceName, pReturnCode );
-
-	if ( pReturnCode )
-	{
-		*pReturnCode = IFACE_FAILED;
-	}
-	return nullptr;
-}
-
 
 //-----------------------------------------------------------------------------
 //
@@ -837,7 +776,7 @@ int CShaderDeviceBase::FindView( void* hWnd ) const
 //-----------------------------------------------------------------------------
 // Creates a child window
 //-----------------------------------------------------------------------------
-bool CShaderDeviceBase::AddView( void* hWnd )
+bool IShaderDevice::AddView( void* hWnd )
 {
 	/*
 	// If we haven't created a device yet
@@ -864,7 +803,7 @@ bool CShaderDeviceBase::AddView( void* hWnd )
 	return true;
 }
 
-void CShaderDeviceBase::RemoveView( void* hWnd )
+void IShaderDevice::RemoveView( void* hWnd )
 {
 	/*
 	// Look for the view in the list of views
@@ -880,15 +819,16 @@ void CShaderDeviceBase::RemoveView( void* hWnd )
 //-----------------------------------------------------------------------------
 // Activates a child window
 //-----------------------------------------------------------------------------
-void CShaderDeviceBase::SetView( void* hWnd )
+void IShaderDevice::SetView( void* hWnd )
 {
+	auto &self = Self( this );
 
 	ShaderViewport_t viewport;
 	g_pShaderAPIBase->GetViewports( &viewport, 1 );
 
 	// Get the window (*not* client) rect of the view window
-	m_ViewHWnd = (VD3DHWND)hWnd;
-	GetWindowSize( m_nWindowWidth, m_nWindowHeight );
+	self.m_ViewHWnd = (VD3DHWND)hWnd;
+	GetWindowSize( self.m_nWindowWidth, self.m_nWindowHeight );
 
 	// Reset the viewport (takes into account the view rect)
 	// Don't need to set the viewport if it's not ready
@@ -899,7 +839,7 @@ void CShaderDeviceBase::SetView( void* hWnd )
 //-----------------------------------------------------------------------------
 // Gets the window size
 //-----------------------------------------------------------------------------
-void CShaderDeviceBase::GetWindowSize( int& nWidth, int& nHeight ) const
+void IShaderDevice::GetWindowSize( int& nWidth, int& nHeight ) const
 {
 
 	// this matches up to what the threaded material system does

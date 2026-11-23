@@ -1,20 +1,15 @@
-// SPDX-License-Identifier: LicenseRef-Valve-Source-1-SDK
-// Copyright (c) 1996-2008 Valve Corporation
+// SPDX-License-Identifier: MIT
+// Copyright (c) 2026 oknyshuk
 
 #pragma once
 
-#define EXPOSE_MATERIAL_PROXY( className, proxyName )						\
-	static IMaterialProxy *C##className##Factory( void )					\
-	{																		\
-		return static_cast< IMaterialProxy * >( new className );			\
-	};																		\
-	class C##proxyName##Foo													\
-	{																		\
-	public:																	\
-		C##proxyName##Foo( void )											\
-		{																	\
-			GetMaterialProxyDict().Add( #proxyName,							\
-				&C##className##Factory );									\
-		}																	\
-	};																		\
-	static C##proxyName##Foo g_C##proxyName##Foo;
+#include "reflect_annotations.h"
+
+// Client material proxies are a closed set (ProxyKinds, material_proxy_kinds.cppm). A proxy class carries
+// the name materials use for it:
+//   class [[= MaterialProxyName{ .name = "Abs" } ]] CAbsProxy : public CFunctionProxy
+// and CreateMaterialProxy finds it by that name.
+struct MaterialProxyName { ks::reflect::name_t name; };
+
+// Instantiates the proxy registered under proxyName (case-insensitive), or nullptr.
+IMaterialProxy *CreateMaterialProxy( const char *proxyName );

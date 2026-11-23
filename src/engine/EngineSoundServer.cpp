@@ -6,7 +6,6 @@ import ks.core.vprof;
 import ks.math.compressed_vector;
 import ks.math.vector;
 import ks.platform;
-import ks.simd;
 import ks.tier1.createinterface;
 import ks.tier1.keyvalues;
 import ks.tier1.strtools;
@@ -34,8 +33,9 @@ import std;
 //-----------------------------------------------------------------------------
 // Client-server neutral sound interface accessor
 //-----------------------------------------------------------------------------
-static CEngineSoundServer s_EngineSoundServer;
-static InterfaceReg s_Reg_CEngineSoundServer_IEngineSound( []() -> void * { return static_cast<IEngineSound *>( &s_EngineSoundServer ); }, IENGINESOUND_SERVER_INTERFACE_VERSION );;
+static IEngineSound s_EngineSoundServer{ IEngineSound::kind_t::server };
+#include "engine_entry.h"
+IEngineSound &ks::eng::sound_server() { return s_EngineSoundServer; }
 
 IEngineSound *EngineSoundServer()
 {
@@ -44,23 +44,12 @@ IEngineSound *EngineSoundServer()
 
 
 
-//-----------------------------------------------------------------------------
-// constructor, destructor
-//-----------------------------------------------------------------------------
-CEngineSoundServer::CEngineSoundServer() :
-	IEngineSound( kind_t::server )
-{
-}
-
-CEngineSoundServer::~CEngineSoundServer()
-{
-}
 
 
 //-----------------------------------------------------------------------------
 // Precache a particular sample
 //-----------------------------------------------------------------------------
-bool CEngineSoundServer::PrecacheSound( const char *pSample, bool bPreload, bool bIsUISound )
+bool sound_sv::PrecacheSound( const char *pSample, bool bPreload, bool bIsUISound )
 {
 #ifndef DEDICATED
 	EngineUI()->UpdateProgressBar( PROGRESS_DEFAULT ); 
@@ -92,7 +81,7 @@ bool CEngineSoundServer::PrecacheSound( const char *pSample, bool bPreload, bool
 // Input  : *pSample - 
 // Output : Returns true on success, false on failure.
 //-----------------------------------------------------------------------------
-bool CEngineSoundServer::IsSoundPrecached( const char *pSample )
+bool sound_sv::IsSoundPrecached( const char *pSample )
 {
 	if ( pSample && TestSoundChar(pSample, CHAR_SENTENCE) )
 	{
@@ -108,7 +97,7 @@ bool CEngineSoundServer::IsSoundPrecached( const char *pSample )
 	return true;
 }
 
-void CEngineSoundServer::PrefetchSound( const char *pSample )
+void sound_sv::PrefetchSound( const char *pSample )
 {
 	if ( pSample && TestSoundChar(pSample, CHAR_SENTENCE) )
 	{
@@ -131,7 +120,7 @@ void CEngineSoundServer::PrefetchSound( const char *pSample )
 //-----------------------------------------------------------------------------
 // Stops a sound
 //-----------------------------------------------------------------------------
-void CEngineSoundServer::EmitSoundInternal( IRecipientFilter& filter, int iEntIndex, int iChannel, const char *pSoundEntry, HSOUNDSCRIPTHASH iSoundEntryHash, const char *pSample, 
+void sound_sv::EmitSoundInternal( IRecipientFilter& filter, int iEntIndex, int iChannel, const char *pSoundEntry, HSOUNDSCRIPTHASH iSoundEntryHash, const char *pSample, 
 	float flVolume, soundlevel_t iSoundLevel, int nSeed, int iFlags, int iPitch, 
 	const Vector *pOrigin, const Vector *pDirection, std::vector< Vector >* pUtlVecOrigins, bool bUpdatePositions, float soundtime /*= 0.0f*/, int speakerentity /*=-1*/ )
 {
@@ -165,7 +154,7 @@ void CEngineSoundServer::EmitSoundInternal( IRecipientFilter& filter, int iEntIn
 //-----------------------------------------------------------------------------
 // Plays a sentence
 //-----------------------------------------------------------------------------
-void CEngineSoundServer::EmitSentenceByIndex( IRecipientFilter& filter, int iEntIndex, int iChannel, 
+void sound_sv::EmitSentenceByIndex( IRecipientFilter& filter, int iEntIndex, int iChannel, 
 	int iSentenceIndex, float flVolume, soundlevel_t iSoundLevel, int nSeed, int iFlags, int iPitch,
 	const Vector *pOrigin, const Vector *pDirection, std::vector< Vector >* pUtlVecOrigins, bool bUpdatePositions, float soundtime /*= 0.0f*/, int speakerentity /*= -1*/ )
 {
@@ -182,7 +171,7 @@ void CEngineSoundServer::EmitSentenceByIndex( IRecipientFilter& filter, int iEnt
 //-----------------------------------------------------------------------------
 // Emits a sound
 //-----------------------------------------------------------------------------
-int CEngineSoundServer::EmitSound( IRecipientFilter& filter, int iEntIndex, int iChannel, const char *pSoundEntry, HSOUNDSCRIPTHASH iSoundEntryHash, const char *pSample, 
+int sound_sv::EmitSound( IRecipientFilter& filter, int iEntIndex, int iChannel, const char *pSoundEntry, HSOUNDSCRIPTHASH iSoundEntryHash, const char *pSample, 
 	float flVolume, float flAttenuation, int nSeed, int iFlags, int iPitch, 
 	const Vector *pOrigin, const Vector *pDirection, std::vector< Vector >* pUtlVecOrigins, bool bUpdatePositions, float soundtime /*= 0.0f*/, int speakerentity /*= -1*/ )
 {
@@ -192,7 +181,7 @@ int CEngineSoundServer::EmitSound( IRecipientFilter& filter, int iEntIndex, int 
 	return -1;	// Negative for unsupported feature.
 }
 
-int CEngineSoundServer::EmitSound( IRecipientFilter& filter, int iEntIndex, int iChannel, const char *pSoundEntry, HSOUNDSCRIPTHASH iSoundEntryHash, const char *pSample, 
+int sound_sv::EmitSound( IRecipientFilter& filter, int iEntIndex, int iChannel, const char *pSoundEntry, HSOUNDSCRIPTHASH iSoundEntryHash, const char *pSample, 
 	float flVolume, soundlevel_t iSoundLevel, int nSeed, int iFlags, int iPitch, 
 	const Vector *pOrigin, const Vector *pDirection, std::vector< Vector >* pUtlVecOrigins, bool bUpdatePositions, float soundtime /*= 0.0f*/, int speakerentity /*= -1*/ )
 {
@@ -228,7 +217,7 @@ void BuildRecipientList( std::vector< edict_t * >& list, const IRecipientFilter&
 		if ( playerindex < 1 || playerindex > sv.GetClientCount() )
 			continue;
 
-		CGameClient *cl = sv.Client( playerindex - 1 );
+		CBaseClient *cl = sv.Client( playerindex - 1 );
 		// Never output to bots
 		if ( cl->IsFakeClient() )
 			continue;
@@ -245,7 +234,7 @@ void BuildRecipientList( std::vector< edict_t * >& list, const IRecipientFilter&
 // Input  : filter - 
 //			roomType - 
 //-----------------------------------------------------------------------------
-void CEngineSoundServer::SetRoomType( IRecipientFilter& filter, int roomType )
+void sound_sv::SetRoomType( IRecipientFilter& filter, int roomType )
 {
 	std::vector< edict_t * > players;
 	BuildRecipientList( players, filter );
@@ -262,7 +251,7 @@ void CEngineSoundServer::SetRoomType( IRecipientFilter& filter, int roomType )
 // Input  : filter - 
 //			dspType - 
 //-----------------------------------------------------------------------------
-void CEngineSoundServer::SetPlayerDSP( IRecipientFilter& filter, int dspType, bool fastReset )
+void sound_sv::SetPlayerDSP( IRecipientFilter& filter, int dspType, bool fastReset )
 {
 	contract_assert( !fastReset );
 	if ( fastReset )
@@ -283,16 +272,16 @@ void CEngineSoundServer::SetPlayerDSP( IRecipientFilter& filter, int dspType, bo
 	}
 }
 
-void CEngineSoundServer::StopAllSounds(bool bClearBuffers)
+void sound_sv::StopAllSounds(bool bClearBuffers)
 {
 	contract_assert( false && "Not supported" );
 }
-// bool CEngineSoundServer::GetPreventSound( void )
+// bool sound_sv::GetPreventSound( void )
 // {
 // 	AssertMsg( 0, "Not supported" );
 // }
 
-int CEngineSoundServer::EmitAmbientSound( const char *pSample, float flVolume, int iPitch, int flags, float soundtime /*= 0.0f*/ )
+int sound_sv::EmitAmbientSound( const char *pSample, float flVolume, int iPitch, int flags, float soundtime /*= 0.0f*/ )
 {
 	contract_assert( false && "Not supported" );
 	return 0;
@@ -301,7 +290,7 @@ int CEngineSoundServer::EmitAmbientSound( const char *pSample, float flVolume, i
 //-----------------------------------------------------------------------------
 // Stops a sound
 //-----------------------------------------------------------------------------
-void CEngineSoundServer::StopSound( int iEntIndex, int iChannel, const char *pSample, HSOUNDSCRIPTHASH nSoundEntryHash )
+void sound_sv::StopSound( int iEntIndex, int iChannel, const char *pSample, HSOUNDSCRIPTHASH nSoundEntryHash )
 {
 	CEngineRecipientFilter filter;
 	filter.AddAllPlayers();
@@ -329,12 +318,12 @@ float SV_GetSoundDuration( const char *pSample )
 // Input  : *pSample - 
 // Output : float
 //-----------------------------------------------------------------------------
-float CEngineSoundServer::GetSoundDuration( const char *pSample )
+float sound_sv::GetSoundDuration( const char *pSample )
 {
 	return Host_GetSoundDuration( pSample );
 }
 
-float CEngineSoundServer::GetDistGainFromSoundLevel( soundlevel_t soundlevel, float dist )
+float sound_sv::GetDistGainFromSoundLevel( soundlevel_t soundlevel, float dist )
 {
 	return S_GetGainFromSoundLevel( soundlevel, dist );
 }
@@ -378,3 +367,89 @@ void Host_RestartAmbientSounds()
 	}
 #endif
 } */
+
+bool sound_sv::IsLoopingSound( const char *pSample )
+{
+	Warning( "Can't call IsLoopingSound from server\n" );
+	return false;
+}
+
+int		sound_sv::GetGuidForLastSoundEmitted()
+{
+	Warning( "Can't call GetGuidForLastSoundEmitted from server\n" );
+	return 0;
+}
+
+bool	sound_sv::IsSoundStillPlaying( int guid )
+{
+	Warning( "Can't call IsSoundStillPlaying from server\n" );
+	return false;
+}
+
+void	sound_sv::StopSoundByGuid( int guid, bool bForce )
+{
+	Warning( "Can't call StopSoundByGuid from server\n" );
+	return;
+}
+
+void	sound_sv::GetActiveSounds( std::vector< SndInfo_t >& sndlist )
+{
+	Warning( "Can't call GetActiveSounds from server\n" );
+	return;
+}
+
+void	sound_sv::SetVolumeByGuid( int guid, float fvol )
+{
+	Warning( "Can't call SetVolumeByGuid from server\n" );
+	return;
+}
+
+float sound_sv::GetElapsedTimeByGuid( int guid)
+{
+	Warning( "Can't call GetElapsedTimeByGuid from server\n" );
+	return 0.0;
+}
+
+void	sound_sv::PrecacheSentenceGroup( const char *pGroupName )
+{
+	VOX_PrecacheSentenceGroup( EngineSoundServer(), pGroupName );
+}
+
+void	sound_sv::NotifyBeginMoviePlayback()
+{
+	contract_assert( false && "Not supported" );
+}
+
+void	sound_sv::NotifyEndMoviePlayback()
+{
+	contract_assert( false && "Not supported" );
+}
+
+bool	sound_sv::IsMoviePlaying()
+{
+	contract_assert( false && "Not supported" );
+	return false;
+}
+
+bool	sound_sv::GetSoundChannelVolume( const char* sound, float &flVolumeLeft, float &flVolumeRight )
+{
+	Warning( "Can't call GetSoundChannelVolume from server\n" );
+	return false;
+}
+
+bool sound_sv::GetPreventSound( )
+{
+	contract_assert( false && "Not supported" );
+	return false;
+}
+
+void sound_sv::SetReplaySoundFade( float flReplayVolume )
+{
+	contract_assert( !"Client-only service" );
+}
+
+float sound_sv::GetReplaySoundFade()
+{
+	contract_assert( !"Client-only service" );
+	return 0.0f;
+}

@@ -5,7 +5,6 @@ export module ks.game.iplayeranimstate;
 
 import ks.math.vector;
 import ks.platform;
-import ks.simd;
 
 export
 {
@@ -42,37 +41,4 @@ enum PlayerAnimEvent_t
 	PLAYERANIMEVENT_COUNT
 };
 
-class IPlayerAnimState
-{
-public:
-	virtual void Release() = 0;
-
-	// Update() and DoAnimationEvent() together maintain the entire player's animation state.
-	//
-	// Update() maintains the the lower body animation (the player's m_nSequence)
-	// and the upper body overlay based on the player's velocity and look direction.
-	//
-	// It also modulates these based on events triggered by DoAnimationEvent.
-	virtual void Update( float eyeYaw, float eyePitch ) = 0;
-
-	virtual void ModifyTauntDuration( float flTimingChange ) {}
-
-	// This is called by the client when a new player enters the PVS to clear any events
-	// the dormant version of the entity may have been playing.
-	virtual void ClearAnimationState() = 0;
-
-	// The client uses this to figure out what angles to render the entity with (since as the guy turns,
-	// it will change his body_yaw pose parameter before changing his rendered angle).
-	virtual const QAngle& GetRenderAngles() = 0;
-
-	virtual void SetForceAimYaw( bool bForce ) = 0;
-
-	// This is called by both the client and the server in the same way to trigger events for
-	// players firing, jumping, throwing grenades, etc.
-	virtual void DoAnimationEvent( PlayerAnimEvent_t event, int nData = 0 ) = 0;
-
-	// Returns true if we're playing the grenade prime or throw animation.
-	virtual bool IsThrowingGrenade() = 0;
-	virtual bool ShouldHideGrenadeDuringThrow() = 0;
-};
 }

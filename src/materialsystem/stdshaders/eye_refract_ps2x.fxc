@@ -463,7 +463,7 @@ float4_color_return_type main( PS_INPUT i ) : COLOR
 
 	// Screen-space dynamic ambient occlusion on PC
 	float fAmbientOcclusion = 1.0f;
-	#if ( !defined( _X360 ) && defined( SHADER_MODEL_PS_3_0 ) )
+	#if ( defined( SHADER_MODEL_PS_3_0 ) )
 	{
 		fAmbientOcclusion = lerp( 1.0f, tex2D( g_tAmbientOcclusionSampler, ComputeScreenPos( i.vPos ) ).r, g_cAmbientOcclColor.w );
 	}

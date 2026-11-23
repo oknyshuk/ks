@@ -6,34 +6,13 @@
 #include <tier2/tier2.h>
 #include <filesystem_init.h>
 import ks.platform;
-import ks.simd;
 import ks.tier1.iappsystem;
-import ks.tier1.createinterface;
 import ks.tier1.interfaces;
 
 
-static CSysModule *g_pFullFileSystemModule = nullptr;
-
-void* DefaultCreateInterfaceFn(const char *pName, int *pReturnCode)
-{
-	if ( pReturnCode )
-	{
-		*pReturnCode = 0;
-	}
-	return nullptr;
-}
-
 void InitDefaultFileSystem( void )
 {
-	contract_assert( ( !g_pFullFileSystem ) && "Already set up the file system" );
-
-	if ( !Sys_LoadInterface( "filesystem_stdio", FILESYSTEM_INTERFACE_VERSION,
-		&g_pFullFileSystemModule, (void**)&g_pFullFileSystem ) )
-	{
-		std::exit(0);
-	}
-
-	if ( !g_pFullFileSystem->Connect( DefaultCreateInterfaceFn ) )
+	if ( !g_pFullFileSystem->Connect() )
 	{
 		std::exit(0);
 	}
@@ -50,8 +29,6 @@ void InitDefaultFileSystem( void )
 
 void ShutdownDefaultFileSystem(void)
 {
-	contract_assert( g_pFullFileSystem && "File system not set up" );
 	g_pFullFileSystem->Shutdown();
 	g_pFullFileSystem->Disconnect();
-	Sys_UnloadModule( g_pFullFileSystemModule );
 }

@@ -1,6 +1,5 @@
 import ks.core.dbg;
 import ks.platform;
-import ks.simd;
 import ks.tier1.interfaces;
 // SPDX-License-Identifier: LicenseRef-Valve-Source-1-SDK
 // Copyright (c) 1996-2005 Valve Corporation
@@ -49,11 +48,26 @@ bool IsUsingGraphics();
 #define USE_SOFTWARE_VERTEX_SHADER(name) \
 	m_SoftwareVertexShader = SoftwareVertexShader_ ## name
 
+// The members every shader class declares (in stdshaders/shader_classes.h) and defines with the
+// macros below in its .cpp, inside the namespace BEGIN_SHADER opens.
+#define SHADER_MEMBERS \
+	char const* GetName_Impl() const; \
+	int GetFlags_Impl() const; \
+	int GetParamCount_Impl() const; \
+	const ShaderParamInfo_t& GetParamInfo_Impl( int param ) const; \
+	void OnInitShaderInstance_Impl( IMaterialVar **params, IShaderSystem *pShaderInit, const char *pMaterialName ); \
+	void OnDrawElements_Impl( IMaterialVar **params, IShaderShadow* pShaderShadow, IShaderDynamicAPI* pShaderAPI, VertexCompressionType_t vertexCompression, CBasePerMaterialContextData **pContextDataPtr );
+#define INHERITED_SHADER_MEMBERS \
+	char const* GetName_Impl() const; \
+	int GetFlags_Impl() const;
+#define SHADER_INIT_PARAMS_MEMBER void OnInitShaderParams_Impl( IMaterialVar **params, const char *pMaterialName );
+#define SHADER_FALLBACK_MEMBER char const* GetFallbackShader_Impl( IMaterialVar** params ) const;
+
 #define SHADER_INIT_PARAMS()			\
-	virtual void OnInitShaderParams( IMaterialVar **params, const char *pMaterialName )
+	void CShader::OnInitShaderParams_Impl( IMaterialVar **params, const char *pMaterialName )
 
 #define SHADER_FALLBACK			\
-	virtual char const* GetFallbackShader( IMaterialVar** params ) const
+	char const* CShader::GetFallbackShader_Impl( IMaterialVar** params ) const
 
 // Typesafe flag setting
 inline void CShader_SetFlags( IMaterialVar **params, MaterialVarFlags_t _flag )
@@ -184,41 +198,36 @@ inline bool CShader_IsFlag2Set( IMaterialVar **params, MaterialVarFlags2_t _flag
 	// Resolved: add the "::" so compiler knows that reference is to the enum, not to the name of the object being made.
 	
 	
-#define END_SHADER_PARAMS \
-	class CShader : public CBaseClass\
-	{\
-	public:
-			
-#define END_SHADER }; \
-	static CShader s_ShaderInstance;\
-} // namespace
+#define END_SHADER_PARAMS
 
+#define END_SHADER } // namespace
 
-#define SHADER_INIT						\
-	char const* GetName() const			\
-	{									\
-		return s_Name;					\
-	}									\
-	int GetFlags() const				\
-	{									\
-		return s_nFlags;				\
-	}									\
-	int GetParamCount() const			\
-	{\
-		return CBaseClass::GetParamCount() + std::ssize( s_ShaderParams );\
-	}\
-	const ShaderParamInfo_t& GetParamInfo( int param ) const \
-	{\
-		int nBaseClassParamCount = CBaseClass::GetParamCount( );	\
-		if (param < nBaseClassParamCount)					\
-			return CBaseClass::GetParamInfo( param );		\
-		else												\
-			return s_ShaderParams[param - nBaseClassParamCount]->GetInfo();	\
-	}\
-	void OnInitShaderInstance( IMaterialVar **params, IShaderInit *pShaderInit, const char *pMaterialName )
+#define SHADER_INIT \
+	char const* CShader::GetName_Impl() const \
+	{ \
+		return s_Name; \
+	} \
+	int CShader::GetFlags_Impl() const \
+	{ \
+		return s_nFlags; \
+	} \
+	int CShader::GetParamCount_Impl() const \
+	{ \
+		return CBaseClass::GetParamCount_Impl() + std::ssize( s_ShaderParams ); \
+	} \
+	const ShaderParamInfo_t& CShader::GetParamInfo_Impl( int param ) const \
+	{ \
+		int nBaseClassParamCount = CBaseClass::GetParamCount_Impl(); \
+		if ( param < nBaseClassParamCount ) \
+			return CBaseClass::GetParamInfo_Impl( param ); \
+		else \
+			return s_ShaderParams[param - nBaseClassParamCount]->GetInfo(); \
+	} \
+	void CShader::OnInitShaderInstance_Impl( IMaterialVar **params, IShaderSystem *pShaderInit, const char *pMaterialName )
 
 #define SHADER_DRAW \
-	void OnDrawElements( IMaterialVar **params, IShaderShadow* pShaderShadow, IShaderDynamicAPI* pShaderAPI, VertexCompressionType_t vertexCompression, CBasePerMaterialContextData **pContextDataPtr )
+	void CShader::OnDrawElements_Impl( IMaterialVar **params, IShaderShadow* pShaderShadow, IShaderDynamicAPI* pShaderAPI, VertexCompressionType_t vertexCompression, CBasePerMaterialContextData **pContextDataPtr )
+
 
 #define SHADOW_STATE if (pShaderShadow)
 #define DYNAMIC_STATE if (pShaderAPI)
@@ -267,17 +276,14 @@ inline bool CShader_IsFlag2Set( IMaterialVar **params, MaterialVarFlags2_t _flag
 			static const char *s_Name = #_name; \
 			static const char *s_HelpString = _help;\
 			static int s_nFlags = _flags;\
-			class CShader : public _base::CShader\
-			{\
-			public:\
-				char const* GetName() const			\
-				{									\
-					return s_Name;					\
-				}									\
-				int GetFlags() const				\
-				{									\
-					return s_nFlags;				\
-				}
+			char const* CShader::GetName_Impl() const \
+			{ \
+				return s_Name; \
+			} \
+			int CShader::GetFlags_Impl() const \
+			{ \
+				return s_nFlags; \
+			}
 
 #define BEGIN_INHERITED_SHADER( _name, _base, _help ) BEGIN_INHERITED_SHADER_FLAGS( _name, _base, _help, 0 )
 #define END_INHERITED_SHADER END_SHADER }

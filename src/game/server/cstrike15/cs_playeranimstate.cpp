@@ -3,7 +3,6 @@
 // Copyright (c) Valve Corporation
 
 module;
-#include <math.h>
 #include "datacache/imdlcache.h"
 #include "declare_class.h"
 #include "edict.h"
@@ -18,18 +17,18 @@ module;
 #include "server_class.h"
 #include "vphysics_interface.h"
 #include "../ai_criteria.h"
-#include "../entity_dispatch.h"
-#include "../entity_dispatch_list.h"
-#include "../entity_kinds_dump.h"
 #include "../reflect_sendtable.h"
 #include "../util.h"
 #include "datamodel/dmattributetypes.h"
-#include "inetchannelinfo.h"
+#include "inetchannel.h"
 #include "../vote_controller.h"
 #include "datamap.h"
 module ks.server;
 
+import ks.tier1.closed_set;
+
 import std;
+import std.compat;
 import ks.core.basetypes;
 import ks.core.dbg;
 import ks.core.types;
@@ -39,7 +38,6 @@ import ks.math.compressed_vector;
 import ks.math.mathlib;
 import ks.math.vector;
 import ks.platform;
-import ks.simd;
 import ks.tier1.convar;
 import ks.tier1.iconvar;
 import ks.tier1.createinterface;
@@ -47,38 +45,58 @@ import ks.tier1.map_ops;
 import ks.tier1.reflect_wirevar;
 import ks.tier1.registry;
 import ks.tier1.strtools;
-import :fish;
-import ks.game.ai_activity;
-import :vscript;
-import :sharedvar;
+import :shared_defs;
+import :game_system;
+import :entity_handle;
+import :entity_io;
+import :physics;
+import :animating;
+import :flex;
+import :combat_character;
+import :breakable;
+import :brush;
+import :env;
+import :effects;
+import :tempent;
+import :logic;
 import :player;
-import :cstrike15.cs_player;
-import :cstrike15.cs_playeranimstate;
+import :gamerules;
+import :nav;
+import ks.game.ai_activity;
+import :vscript_glue;
+import :weapon_info;
+import :entity_list;
+import :props;
+import :triggers;
+import :entity;
+import :sharedvar;
+import :sound;
+import :cstrike15.weapons;
+import :cstrike15.gamerules;
+import :cstrike15.nav;
+import :cstrike15.player;
+import :cstrike15.stats;
 import :cstrike15.hostage.cs_simple_hostage;
-import :baseentity;
-import :nav_4;
+import :reflect_fields;
+import :phys_objects;
 import ks.game.shareddefs;
 import :cstrike15.bot.cs_bot;
-import :cstrike15.cs_player_2;
-import :entity_2;
 import ks.tier1.interfaces;
 import :cstrike15.bot.bot;
-import :entityutil;
+import :functors;
 import ks.game.gamemovement;
 import ks.core.scratcharena;
 import ks.math.ssemath;
 import ks.game.mapentities_shared;
 import ks.core.random;
 import :econ.econ_item_schema_minimal;
-import :cstrike15.cs_team;
-import :entity_dispatch;
-import :entity_kind;
 import ks.game.cstrike15.cstrike15_gcconstants;
 import ks.tier1.fmtstr;
 import ks.tier1.keyvalues;
 import ks.core.platform;
 import ks.tier1.playerid;
 import ks.tier1.checksum_crc;
+import :entity_kinds;
 
 class CAnimationLayer;
 class CBaseAnimatingOverlay;
@@ -136,164 +154,8 @@ ConVar hostage_feetyawrate( side_registry(), "hostage_feetyawrate", "720", FCVAR
 // CCSPlayerAnimState declaration.
 // ------------------------------------------------------------------------------------------------ //
 
-class CCSPlayerAnimState : public CBasePlayerAnimState
-{
-public:
-	DECLARE_CLASS( CCSPlayerAnimState, CBasePlayerAnimState );
-	friend IPlayerAnimState* CreatePlayerAnimState( CBaseAnimatingOverlay *pEntity, ICSPlayerAnimStateHelpers *pHelpers, LegAnimType_t legAnimType, bool bUseAimSequences );
 
-	CCSPlayerAnimState();
-
-	virtual void DoAnimationEvent( PlayerAnimEvent_t animEvent, int nData );
-	virtual bool IsThrowingGrenade();
-	virtual bool ShouldHideGrenadeDuringThrow();
-	virtual int CalcAimLayerSequence( float *flCycle, float *flAimSequenceWeight, bool bForceIdle );
-	virtual void ClearAnimationState();
-	virtual bool CanThePlayerMove();
-	virtual float GetCurrentMaxGroundSpeed();
-	virtual Activity CalcMainActivity();
-	virtual void DebugShowAnimState( int iStartLine );
-	virtual void ComputeSequences( CStudioHdr *pStudioHdr );
-	virtual void ClearAnimationLayers();
-	virtual int SelectWeightedSequence( Activity activity );
-	// Calculate the playback rate for movement layer
-	virtual float CalcMovementPlaybackRate( bool *bIsMoving );
-	
-	virtual void Update( float eyeYaw, float eyePitch );
-
-	virtual void ModifyTauntDuration( float flTimingChange );
-
-	void InitCS( CBaseAnimatingOverlay *pPlayer, ICSPlayerAnimStateHelpers *pHelpers, LegAnimType_t legAnimType, bool bUseAimSequences );
-	
-protected:
-
-	int CalcFireLayerSequence(PlayerAnimEvent_t animEvent);
-	void ComputeFireSequence( CStudioHdr *pStudioHdr );
-
-	void ComputeDeploySequence( CStudioHdr *pStudioHdr );
-	int CalcDeployLayerSequence( void );
-
-	void ComputeReloadSequence( CStudioHdr *pStudioHdr );
-	int CalcReloadLayerSequence( PlayerAnimEvent_t animEvent );
-
-	void ComputeSilencerChangeSequence( CStudioHdr *pStudioHdr );
-	int CalcSilencerChangeLayerSequence( PlayerAnimEvent_t animEvent );
-
-	int CalcFlashedLayerSequence( CBaseCombatCharacter *pBaseCombatCharacter );
-	void ComputeFlashedSequence( CStudioHdr *pStudioHdr );
-
-	int CalcFlinchLayerSequence( CBaseCombatCharacter *pBaseCombatCharacter );
-	void ComputeFlinchSequence( CStudioHdr *pStudioHdr );
-
-	int CalcTauntLayerSequence( CBaseCombatCharacter *pBaseCombatCharacter );
-	void ComputeTauntSequence( CStudioHdr *pStudioHdr );
-
-	void ComputeFootPlantSequence(CStudioHdr *pStudioHdr);
-
-	bool IsOuterGrenadePrimed();
-	void ComputeGrenadeSequence( CStudioHdr *pStudioHdr );
-	int CalcGrenadePrimeSequence();
-	int CalcGrenadeThrowSequence( bool bUnderhand = false );
-	int GetOuterGrenadeThrowCounter();
-
-	const char* GetWeaponSuffix();
-	bool HandleJumping();
-
-	void UpdateLayerSequenceGeneric( CStudioHdr *pStudioHdr, int iLayer, bool &bEnabled, float &flCurCycle, int &iSequence, bool bWaitAtEnd, float flWeight = 1.0f );
-
-	virtual int CalcSequenceIndex( const char *pBaseName, ... );
-
-	bool ActiveWeaponIsDeployed();
-
-	float GetTimeSinceLastActChange();
-	void UpdateTimeSinceLastActChange();
-
-private:
-
-	// Current state variables.
-	bool m_bJumping;			// Set on a jump event.
-	float m_flJumpStartTime;
-	bool m_bFirstJumpFrame;
-	
-	float m_flPostLandCrouchEndTime;
-	
-	// Aim sequence plays reload while this is on.
-	bool m_bReloading;
-	float m_flReloadCycle;
-	int m_iReloadSequence;
-	float m_flReloadHoldEndTime;	// Intermediate shotgun reloads get held a fraction of a second
-
-	// Sequence for silencer changing
-	bool m_bSilencerChanging;
-	float m_flSilencerChangeCycle;
-	int m_iSilencerChangeSequence;
-
-	// Sequence for flashbang reaction
-	float m_flFlashedAmountDelayed;
-	float m_flFlashedAmount;
-	float m_flLastFlashDuration;
-	int m_iFlashedSequence;
-
-	// Sequence for flinches
-	float m_flFlinchStartTime;
-	float m_flFlinchLength;
-	int m_nFlinchSequence;
-
-	// Sequence for taunts
-	float m_flTauntStartTime;
-	float m_flTauntLength;
-	int m_nTauntSequence;
-
-	// Deploy sequence
-	bool m_bDeploying;
-	int m_iDeploySequence;
-	float m_flDeployCycle;
-
-	int m_iCurrentAimSequence;
-	float m_flTargetMaxSpeed;
-	float m_flCurrentMaxSpeed;
-
-	int m_iIdleFireSequence;
-
-	// This is set to true if ANY animation is being played in the fire layer.
-	bool m_bFiring;						// If this is on, then it'll continue the fire animation in the fire layer
-										// until it completes.
-	int m_iFireSequence;				// (For any sequences in the fire layer, including grenade throw).
-	float m_flFireCycle;
-	PlayerAnimEvent_t m_delayedFire;	// if we fire while reloading, delay the fire by one frame so we can cancel the reload first
-	PlayerAnimEvent_t m_activeFireEvent;// The current or last set fire event.
-
-	// These control grenade animations.
-	bool m_bThrowingGrenade;
-	bool m_bPrimingGrenade;
-	float m_flGrenadeCycle;
-	int m_iGrenadeSequence;
-	int m_iLastThrowGrenadeCounter;	// used to detect when the guy threw the grenade.
-
-	bool m_bTryingToRunAfterJump;		// State information that allows us to skip the transition animations to running right after a jump.
-	Activity m_CurrentActivity;
-
-	CCSPlayer *m_pPlayer;
-
-	// m_iDeployedWeaponID is the active weapon used for animations.  It does not necessarily line up with what the player has active
-	// since the animation system uses events that have higher latency than networked variables.
-	// Having our own weapon id will make sure we play animations with the correct weapon.
-	CSWeaponID m_iDeployedWeaponID;
-	float m_flWeaponSwitchTime;
-
-	ICSPlayerAnimStateHelpers *m_pHelpers;
-
-	void CheckCachedSequenceValidity( void );
-	void ClearAnimationLayer( int layer );
-
-	int m_sequenceCache[ ACT_CROUCHIDLE+1 ];	// Cache the first N sequences, since we don't have weights.
-	int m_cachedModelIndex;						// Model index for which the sequence cache is valid.
-
-	float m_flLastActChangeTime;
-	Activity m_LastActivity;
-};
-
-IPlayerAnimState* CreatePlayerAnimState( CBaseAnimatingOverlay *pEntity, ICSPlayerAnimStateHelpers *pHelpers, LegAnimType_t legAnimType, bool bUseAimSequences )
+CCSPlayerAnimState* CreatePlayerAnimState( CBaseAnimatingOverlay *pEntity, ICSPlayerAnimStateHelpers *pHelpers, LegAnimType_t legAnimType, bool bUseAimSequences )
 {
 	CCSPlayerAnimState *pRet = new CCSPlayerAnimState;
 	pRet->InitCS( pEntity, pHelpers, legAnimType, bUseAimSequences );
@@ -302,47 +164,29 @@ IPlayerAnimState* CreatePlayerAnimState( CBaseAnimatingOverlay *pEntity, ICSPlay
 
 //----------------------------------------------------------------------------------------------
 /**
- * Hostage animation mechanism
+ * Hostage animation mechanism: a CCSPlayerAnimState with m_bHostage set
  */
-class CCSHostageAnimState : public CCSPlayerAnimState
+CCSPlayerAnimState* CreateHostageAnimState( CBaseAnimatingOverlay *pEntity, ICSPlayerAnimStateHelpers *pHelpers, LegAnimType_t legAnimType, bool bUseAimSequences )
 {
-public:
-	DECLARE_CLASS( CCSHostageAnimState, CCSPlayerAnimState );
-
-	CCSHostageAnimState();
-
-	virtual Activity CalcMainActivity();
-	virtual float GetFeetYawRate( void )
-	{
-		return hostage_feetyawrate.GetFloat();
-	}
-
-private:
-	Activity mCurrentActivity;
-	// No need to cache sequences, and we *do* have multiple sequences per activity
-	//virtual int SelectWeightedSequence( Activity activity ) { return GetOuter()->SelectWeightedSequence( activity ); }
-};
-
-//----------------------------------------------------------------------------------------------
-IPlayerAnimState* CreateHostageAnimState( CBaseAnimatingOverlay *pEntity, ICSPlayerAnimStateHelpers *pHelpers, LegAnimType_t legAnimType, bool bUseAimSequences )
-{
-	CCSHostageAnimState *anim = new CCSHostageAnimState;
+	CCSPlayerAnimState *anim = new CCSPlayerAnimState;
+	anim->m_bHostage = true;
 	anim->InitCS( pEntity, pHelpers, legAnimType, bUseAimSequences );
 	return anim;
 }
 
 //----------------------------------------------------------------------------------------------
-//----------------------------------------------------------------------------------------------
-CCSHostageAnimState::CCSHostageAnimState()
+float CCSPlayerAnimState::GetFeetYawRate( void )
 {
-	mCurrentActivity = ACT_IDLE;
+	if ( m_bHostage )
+		return hostage_feetyawrate.GetFloat();
+	return BaseGetFeetYawRate();
 }
 
 //----------------------------------------------------------------------------------------------
 /**
  * Set hostage animation state
  */
-Activity CCSHostageAnimState::CalcMainActivity()
+Activity CCSPlayerAnimState::CalcHostageMainActivity()
 {
 	float flOuterSpeed = GetOuterXYSpeed();
 
@@ -352,7 +196,7 @@ Activity CCSHostageAnimState::CalcMainActivity()
 	}
 	else
 	{
-		contract_assert( dynamic_cast<CHostage*>( m_pOuter ) );
+		contract_assert( entity_cast<CHostage>( m_pOuter ) );
 		CHostage *me = (CHostage*)m_pOuter;
 		
 		// If we have no leader, hang out.
@@ -366,30 +210,30 @@ Activity CCSHostageAnimState::CalcMainActivity()
 		{
 			if ( flOuterSpeed > MOVING_MINIMUM_SPEED + SPEED_CHANGE_BUFFER )
 			{
-				mCurrentActivity = ACT_RUN_CROUCH;
+				m_HostageActivity = ACT_RUN_CROUCH;
 			}
 			else if ( flOuterSpeed < MOVING_MINIMUM_SPEED )
 			{
-				mCurrentActivity = ACT_COVER_LOW;
+				m_HostageActivity = ACT_COVER_LOW;
 			}
 		}
 		else
 		{
 			if ( flOuterSpeed > ARBITRARY_RUN_SPEED )
 			{
-				mCurrentActivity = ACT_RUN;
+				m_HostageActivity = ACT_RUN;
 			}
 			else if ( flOuterSpeed < ARBITRARY_RUN_SPEED - SPEED_CHANGE_BUFFER && flOuterSpeed > MOVING_MINIMUM_SPEED + SPEED_CHANGE_BUFFER )
 			{
-				mCurrentActivity = ACT_WALK;
+				m_HostageActivity = ACT_WALK;
 			}
 			else if ( flOuterSpeed < MOVING_MINIMUM_SPEED )
 			{
-				mCurrentActivity = targetIdle;
+				m_HostageActivity = targetIdle;
 			}
 		}
 
-		return mCurrentActivity;
+		return m_HostageActivity;
 	}
 }
 
@@ -399,6 +243,35 @@ Activity CCSHostageAnimState::CalcMainActivity()
 
 CCSPlayerAnimState::CCSPlayerAnimState()
 {
+	m_flEyeYaw = 0.0f;
+	m_flEyePitch = 0.0f;
+	m_bCurrentFeetYawInitialized = false;
+	m_flCurrentTorsoYaw = 0.0f;
+	m_flCurrentTorsoYaw = TURN_NONE;
+	m_flMaxGroundSpeed = 0.0f;
+	m_flStoredCycle = 0.0f;
+
+	m_flGaitYaw = 0.0f;
+	m_flGoalFeetYaw = 0.0f;
+	m_flCurrentFeetYaw = 0.0f;
+	m_bForceAimYaw = false;
+	m_flLastYaw = 0.0f;
+	m_flLastTurnTime = 0.0f;
+	m_angRender.Init();
+	m_vLastMovePose.Init();
+	m_iCurrent8WayIdleSequence = -1;
+	m_iCurrent8WayCrouchIdleSequence = -1;
+
+	m_pOuter = nullptr;
+	m_eCurrentMainSequenceActivity = ACT_IDLE;
+	m_flLastAnimationStateClearTime = 0.0f;
+	
+	m_bInFootPlantIdleTurn = false;
+	m_flFootPlantIdleTurnCycle = 0.0f;
+	m_bFootPlantIdleNeedToLiftFeet = false;
+
+	m_flPoseParamTargetDampenedScaleIdeal = 0.0f;
+
 	m_pOuter = nullptr;
 
 	m_bJumping = false;
@@ -462,6 +335,9 @@ CCSPlayerAnimState::CCSPlayerAnimState()
 
 	m_flLastActChangeTime = gpGlobals->curtime;
 	m_LastActivity = ACT_IDLE;
+
+	m_bHostage = false;
+	m_HostageActivity = ACT_IDLE;
 }
 
 void CCSPlayerAnimState::UpdateTimeSinceLastActChange()
@@ -497,11 +373,11 @@ void CCSPlayerAnimState::InitCS( CBaseAnimatingOverlay *pEntity, ICSPlayerAnimSt
 	config.m_LegAnimType = legAnimType;
 	config.m_bUseAimSequences = bUseAimSequences;
 
-	m_pPlayer = ToCSPlayer( pEntity );
+	m_pPlayer = static_cast< CCSPlayer * >( pEntity );
 
 	m_pHelpers = pHelpers;
 
-	BaseClass::Init( pEntity, config );
+	Init( pEntity, config );
 }
 
 void CCSPlayerAnimState::ModifyTauntDuration( float flTimingChange )
@@ -627,7 +503,7 @@ void CCSPlayerAnimState::ClearAnimationState()
 	
 	m_bTryingToRunAfterJump = false;
 
-	BaseClass::ClearAnimationState();
+	BaseClearAnimationState();
 }
 
 void CCSPlayerAnimState::DoAnimationEvent( PlayerAnimEvent_t animEvent, int nData )
@@ -991,7 +867,7 @@ bool CCSPlayerAnimState::IsOuterGrenadePrimed()
 	CBaseCombatCharacter *pChar = m_pOuter->MyCombatCharacterPointer();
 	if ( pChar )
 	{
-		CBaseCSGrenade *pGren = dynamic_cast<CBaseCSGrenade*>( pChar->GetActiveWeapon() );
+		CBaseCSGrenade *pGren = entity_cast<CBaseCSGrenade>( pChar->GetActiveWeapon() );
 		return pGren && pGren->IsPinPulled();
 	}
 	else
@@ -1016,7 +892,7 @@ void CCSPlayerAnimState::ComputeGrenadeSequence( CStudioHdr *pStudioHdr )
 		if ( m_pPlayer )
 		{
 			CBaseCombatWeapon *pWeapon = m_pPlayer->GetActiveWeapon();
-			CBaseCSGrenade *pGren = dynamic_cast<CBaseCSGrenade*>( pWeapon );
+			CBaseCSGrenade *pGren = entity_cast<CBaseCSGrenade>( pWeapon );
 			if ( !pGren )
 			{
 				// The player no longer has a grenade equipped. Bail.
@@ -1333,7 +1209,7 @@ void CCSPlayerAnimState::ComputeFootPlantSequence( CStudioHdr *pStudioHdr )
 
 	CVProfScope _( "CCSPlayerAnimState::ComputeFootPlantSequence", 1, VPROF_BUDGETGROUP_OTHER_UNACCOUNTED, false, 0 );
 
-	CBaseCombatCharacter *pBaseCombatCharacter = dynamic_cast<CBaseCombatCharacter*>(m_pOuter);
+	CBaseCombatCharacter *pBaseCombatCharacter = entity_cast<CBaseCombatCharacter>(m_pOuter);
 	if (!pBaseCombatCharacter)
 		return;
 
@@ -1345,7 +1221,7 @@ void CCSPlayerAnimState::ComputeFlinchSequence( CStudioHdr *pStudioHdr )
 {
 	CVProfScope _( "CCSPlayerAnimState::ComputeFlinchSequence", 1, VPROF_BUDGETGROUP_OTHER_UNACCOUNTED, false, 0 );
 
-	CBaseCombatCharacter *pBaseCombatCharacter = dynamic_cast< CBaseCombatCharacter* >( m_pOuter );
+	CBaseCombatCharacter *pBaseCombatCharacter = entity_cast<CBaseCombatCharacter>( m_pOuter );
 	if ( !pBaseCombatCharacter )
 		return;
 
@@ -1396,7 +1272,7 @@ void CCSPlayerAnimState::ComputeFlashedSequence( CStudioHdr *pStudioHdr )
 {
 	CVProfScope _( "CCSPlayerAnimState::ComputeFlashedSequence", 1, VPROF_BUDGETGROUP_OTHER_UNACCOUNTED, false, 0 );
 
-	CBaseCombatCharacter *pBaseCombatCharacter = dynamic_cast< CBaseCombatCharacter* >( m_pOuter );
+	CBaseCombatCharacter *pBaseCombatCharacter = entity_cast<CBaseCombatCharacter>( m_pOuter );
 	if ( !pBaseCombatCharacter )
 		return;
 
@@ -1477,7 +1353,7 @@ void CCSPlayerAnimState::ComputeTauntSequence( CStudioHdr *pStudioHdr )
 {
 	CVProfScope _( "CCSPlayerAnimState::ComputeFlinchSequence", 1, VPROF_BUDGETGROUP_OTHER_UNACCOUNTED, false, 0 );
 
-	CBaseCombatCharacter *pBaseCombatCharacter = dynamic_cast< CBaseCombatCharacter* >( m_pOuter );
+	CBaseCombatCharacter *pBaseCombatCharacter = entity_cast<CBaseCombatCharacter>( m_pOuter );
 	if ( !pBaseCombatCharacter )
 		return;
 
@@ -1677,7 +1553,7 @@ float CCSPlayerAnimState::GetCurrentMaxGroundSpeed()
 			CBaseCombatWeapon *activeWeapon = m_pPlayer->GetActiveWeapon();
 			if ( activeWeapon )
 			{
-				CWeaponCSBase *csWeapon = dynamic_cast< CWeaponCSBase * >( activeWeapon );
+				CWeaponCSBase *csWeapon = entity_cast<CWeaponCSBase>( activeWeapon );
 				if ( csWeapon )
 				{
 					m_flTargetMaxSpeed = csWeapon->GetMaxSpeed();
@@ -1735,6 +1611,9 @@ bool CCSPlayerAnimState::HandleJumping()
 
 Activity CCSPlayerAnimState::CalcMainActivity()
 {
+	if ( m_bHostage )
+		return CalcHostageMainActivity();
+
 	float flOuterSpeed = GetOuterXYSpeed();
 
 	if ( HandleJumping() )
@@ -1851,12 +1730,12 @@ void CCSPlayerAnimState::DebugShowAnimState( int iStartLine )
 	engine->Con_NPrintf( iStartLine++, "fire  : %s, cycle: %.2f\n", m_bFiring ? GetSequenceName( m_pOuter->GetModelPtr(), m_iFireSequence ) : "[not firing]", m_flFireCycle );
 	engine->Con_NPrintf( iStartLine++, "deploy  : %s, cycle: %.2f\n", m_bDeploying ? GetSequenceName( m_pOuter->GetModelPtr(), m_iDeploySequence ) : "[not deploying]", m_flDeployCycle );
 	engine->Con_NPrintf( iStartLine++, "reload: %s, cycle: %.2f\n", m_bReloading ? GetSequenceName( m_pOuter->GetModelPtr(), m_iReloadSequence ) : "[not reloading]", m_flReloadCycle );
-	BaseClass::DebugShowAnimState( iStartLine );
+	BaseDebugShowAnimState( iStartLine );
 }
 
 void CCSPlayerAnimState::ComputeSequences( CStudioHdr *pStudioHdr )
 {
-	BaseClass::ComputeSequences( pStudioHdr );
+	BaseComputeSequences( pStudioHdr );
 
 	CVProfScope _( "CCSPlayerAnimState::ComputeSequences", 1, VPROF_BUDGETGROUP_OTHER_UNACCOUNTED, false, 0 );
 	
@@ -2088,7 +1967,7 @@ void CCSPlayerAnimState::Update( float eyeYaw, float eyePitch )
 		}
 	}
 
-	BaseClass::Update(eyeYaw, eyePitch);
+	BaseUpdate(eyeYaw, eyePitch);
 }
 
 bool CCSPlayerAnimState::ActiveWeaponIsDeployed()
@@ -2136,20 +2015,8 @@ CMoveData *g_pMoveData = &g_MoveData;
 
 IPredictionSystem *IPredictionSystem::g_pPredictionSystems = nullptr;
 
-//-----------------------------------------------------------------------------
-// Sets up the move data for TF2
-//-----------------------------------------------------------------------------
-class CCSPlayerMove : public CPlayerMove
-{
-DECLARE_CLASS( CCSPlayerMove, CPlayerMove );
-
-public:
-	virtual void	SetupMove( CBasePlayer *player, CUserCmd *ucmd, IMoveHelper *pHelper, CMoveData *move );
-	virtual void	FinishMove( CBasePlayer *player, CUserCmd *ucmd, CMoveData *move );
-};
-
 // PlayerMove Interface
-static CCSPlayerMove g_PlayerMove;
+static CPlayerMove g_PlayerMove;
 
 //-----------------------------------------------------------------------------
 // Singleton accessor
@@ -2157,43 +2024,6 @@ static CCSPlayerMove g_PlayerMove;
 CPlayerMove *PlayerMove()
 {
 	return &g_PlayerMove;
-}
-
-//-----------------------------------------------------------------------------
-// Purpose: This is called pre player movement and copies all the data necessary
-//          from the player for movement. (Server-side, the client-side version
-//          of this code can be found in prediction.cpp.)
-//-----------------------------------------------------------------------------
-void CCSPlayerMove::SetupMove( CBasePlayer *player, CUserCmd *ucmd, IMoveHelper *pHelper, CMoveData *move )
-{
-	player->AvoidPhysicsProps( ucmd );
-
-	BaseClass::SetupMove( player, ucmd, pHelper, move );
-
-	
-}
-
-//-----------------------------------------------------------------------------
-// Purpose: This is called post player movement to copy back all data that
-//          movement could have modified and that is necessary for future
-//          movement. (Server-side, the client-side version of this code can 
-//          be found in prediction.cpp.)
-//-----------------------------------------------------------------------------
-void CCSPlayerMove::FinishMove( CBasePlayer *player, CUserCmd *ucmd, CMoveData *move )
-{
-	// Call the default FinishMove code.
-	BaseClass::FinishMove( player, ucmd, move );
-
-	
-
-	CCSPlayer *pPlayer = ToCSPlayer( player );
-
-	// Reset these... they get reset each frame.
-	pPlayer->m_bInBombZone = false;
-	pPlayer->m_bInBombZoneTrigger = false;
-	pPlayer->m_bInBuyZone = false;
-	pPlayer->m_bInHostageRescueZone = false;
-	pPlayer->m_bInNoDefuseArea = false;
 }
 
 class CBaseEntity;
@@ -2204,63 +2034,13 @@ using namespace ::ks::reflect;
 // Purpose: Note: This code integrated then adapted from TF:
 //			//ValveGames/staging/src/game/server/tf/tf_pushentity.cpp
 
-class CCSPhysicsPushEntities : public CPhysicsPushedEntities
-{
-public:
-
-	DECLARE_CLASS( CCSPhysicsPushEntities, CPhysicsPushedEntities );
-
-	// Constructor/Destructor.
-	CCSPhysicsPushEntities();
-	~CCSPhysicsPushEntities();
-
-protected:
-
-	// Speculatively checks to see if all entities in this list can be pushed
-	virtual bool SpeculativelyCheckRotPush( const RotatingPushMove_t &rotPushMove, CBaseEntity *pRoot ) override;
-	virtual bool SpeculativelyCheckLinearPush( const Vector &vecAbsPush ) override;
-	virtual void FinishRotPushedEntity( CBaseEntity *pPushedEntity, const RotatingPushMove_t &rotPushMove ) override;
-	
-private:
-
-	bool RotationPushCSPlayer( PhysicsPushedInfo_t &info, const Vector &vecAbsPush, const RotatingPushMove_t &rotPushMove, bool bRotationalPush, CBaseEntity *pRoot );
-	bool RotationCheckPush( PhysicsPushedInfo_t &info, bool bIgnoreTeammates );
-	bool LinearPushCSPlayer( PhysicsPushedInfo_t &info, const Vector &vecAbsPush, bool bRotationalPush );
-	bool LinearCheckPush( PhysicsPushedInfo_t &info, bool bIgnoreTeammates );
-	void EnsureValidPushWhileRiding( CBaseEntity *pBlocker, CBaseEntity *pPusher );
-
-	bool IsPlayerAABBIntersetingPusherOBB( CBaseEntity *pEntity, CBaseEntity *pRootEntity );
-
-	void MovePlayer( CBaseEntity *pBlocker, PhysicsPushedInfo_t &info, float flMoveScale, bool bPusherIsTrain, bool bIgnoreTeammates );
-	void FindNewPushDirection( Vector &vecCurrent, Vector &vecNormal, Vector &vecOutput );
-
-	float m_flPushDist;
-	Vector	m_vecPushVector;
-};
-
-CCSPhysicsPushEntities s_CSPushedEntities;
+static CPhysicsPushedEntities s_CSPushedEntities;
 CPhysicsPushedEntities *g_pPushedEntities = &s_CSPushedEntities;
-
-//-----------------------------------------------------------------------------
-// Purpose: Constructor.
-//-----------------------------------------------------------------------------
-CCSPhysicsPushEntities::CCSPhysicsPushEntities()
-{
-
-}
-
-//-----------------------------------------------------------------------------
-// Purpose: Destructor.
-//-----------------------------------------------------------------------------
-CCSPhysicsPushEntities::~CCSPhysicsPushEntities()
-{
-
-}
 
 //-----------------------------------------------------------------------------
 // Purpose:
 //-----------------------------------------------------------------------------
-bool CCSPhysicsPushEntities::SpeculativelyCheckRotPush( const RotatingPushMove_t &rotPushMove, CBaseEntity *pRoot )
+bool CPhysicsPushedEntities::SpeculativelyCheckRotPush( const RotatingPushMove_t &rotPushMove, CBaseEntity *pRoot )
 {
 
 	Vector vecAbsPush( 0.0f, 0.0f, 0.0f );
@@ -2288,7 +2068,6 @@ bool CCSPhysicsPushEntities::SpeculativelyCheckRotPush( const RotatingPushMove_t
 		}
 		else
 		{
-			// Keep this in sync with BaseClass::SpeculativelyCheckRotPush
 			ComputeRotationalPushDirection( m_rgMoved[i].m_pEntity, rotPushMove, &vecAbsPush, pRoot );
 			if ( !SpeculativelyCheckPush( m_rgMoved[i], vecAbsPush, true, pRoot ) )
 			{
@@ -2304,7 +2083,7 @@ bool CCSPhysicsPushEntities::SpeculativelyCheckRotPush( const RotatingPushMove_t
 //-----------------------------------------------------------------------------
 // Speculatively checks to see if all entities in this list can be pushed
 //-----------------------------------------------------------------------------
-bool CCSPhysicsPushEntities::SpeculativelyCheckLinearPush( const Vector &vecAbsPush )
+bool CPhysicsPushedEntities::SpeculativelyCheckLinearPush( const Vector &vecAbsPush )
 {
 
 	m_nBlocker = -1;
@@ -2330,7 +2109,6 @@ bool CCSPhysicsPushEntities::SpeculativelyCheckLinearPush( const Vector &vecAbsP
 		}
 		else
 		{
-			// Keep this in sync with BaseClass::SpeculativelyCheckLinearPush
 			if ( !SpeculativelyCheckPush( m_rgMoved[i], vecAbsPush, false, nullptr ) )
 			{
 				m_nBlocker = i;
@@ -2345,7 +2123,7 @@ bool CCSPhysicsPushEntities::SpeculativelyCheckLinearPush( const Vector &vecAbsP
 //-----------------------------------------------------------------------------
 // Purpose:
 //-----------------------------------------------------------------------------
-bool CCSPhysicsPushEntities::RotationPushCSPlayer( PhysicsPushedInfo_t &info, const Vector &vecAbsPush, const RotatingPushMove_t &rotPushMove, bool bRotationalPush, CBaseEntity* pRoot )
+bool CPhysicsPushedEntities::RotationPushCSPlayer( PhysicsPushedInfo_t &info, const Vector &vecAbsPush, const RotatingPushMove_t &rotPushMove, bool bRotationalPush, CBaseEntity* pRoot )
 {
 	const bool cbIgnoreTeammates = !CSGameRules() || !CSGameRules()->IsTeammateSolid();
 	contract_assert( cbIgnoreTeammates ); // This code doesn't behave if teammates are solid.
@@ -2395,7 +2173,7 @@ bool CCSPhysicsPushEntities::RotationPushCSPlayer( PhysicsPushedInfo_t &info, co
 //-----------------------------------------------------------------------------
 // Purpose:
 //-----------------------------------------------------------------------------
-bool CCSPhysicsPushEntities::RotationCheckPush( PhysicsPushedInfo_t &info, bool bIgnoreTeammates )
+bool CPhysicsPushedEntities::RotationCheckPush( PhysicsPushedInfo_t &info, bool bIgnoreTeammates )
 {
 	ks::ScratchArena<> scratch;
 	// Get the blocking and pushing entities.
@@ -2439,7 +2217,7 @@ bool CCSPhysicsPushEntities::RotationCheckPush( PhysicsPushedInfo_t &info, bool 
 //-----------------------------------------------------------------------------
 // Purpose:
 //-----------------------------------------------------------------------------
-bool CCSPhysicsPushEntities::LinearPushCSPlayer( PhysicsPushedInfo_t &info, const Vector &vecAbsPush, bool bRotationalPush )
+bool CPhysicsPushedEntities::LinearPushCSPlayer( PhysicsPushedInfo_t &info, const Vector &vecAbsPush, bool bRotationalPush )
 {
 	const bool cbIgnoreTeammates = !CSGameRules() || !CSGameRules()->IsTeammateSolid();
 	contract_assert( cbIgnoreTeammates ); // This code doesn't behave if teammates are solid.
@@ -2487,7 +2265,7 @@ bool CCSPhysicsPushEntities::LinearPushCSPlayer( PhysicsPushedInfo_t &info, cons
 //-----------------------------------------------------------------------------
 // Purpose:
 //-----------------------------------------------------------------------------
-bool CCSPhysicsPushEntities::LinearCheckPush( PhysicsPushedInfo_t &info, bool bIgnoreTeammates )
+bool CPhysicsPushedEntities::LinearCheckPush( PhysicsPushedInfo_t &info, bool bIgnoreTeammates )
 {
 	ks::ScratchArena<> scratch;
 	// Get the blocking and pushing entities.
@@ -2528,7 +2306,7 @@ bool CCSPhysicsPushEntities::LinearCheckPush( PhysicsPushedInfo_t &info, bool bI
 // Purpose: When riding atop a vehicle, try to ensure that the final push vector and 
 // push distance will land us in a valid location. 
 //-----------------------------------------------------------------------------
-void CCSPhysicsPushEntities::EnsureValidPushWhileRiding( CBaseEntity *pBlocker, CBaseEntity *pPusher )
+void CPhysicsPushedEntities::EnsureValidPushWhileRiding( CBaseEntity *pBlocker, CBaseEntity *pPusher )
 {
 	const bool cbIgnoreTeammates = !CSGameRules() || !CSGameRules()->IsTeammateSolid();
 	contract_assert( cbIgnoreTeammates ); // This code doesn't behave if teammates are solid.
@@ -2573,7 +2351,7 @@ void CCSPhysicsPushEntities::EnsureValidPushWhileRiding( CBaseEntity *pBlocker, 
 //-----------------------------------------------------------------------------
 // Purpose:
 //-----------------------------------------------------------------------------
-bool CCSPhysicsPushEntities::IsPlayerAABBIntersetingPusherOBB( CBaseEntity *pEntity, CBaseEntity *pRootEntity )
+bool CPhysicsPushedEntities::IsPlayerAABBIntersetingPusherOBB( CBaseEntity *pEntity, CBaseEntity *pRootEntity )
 {
 	// Get the player.
 	CCSPlayer *pPlayer = ToCSPlayer( pEntity );
@@ -2599,7 +2377,7 @@ bool CCSPhysicsPushEntities::IsPlayerAABBIntersetingPusherOBB( CBaseEntity *pEnt
 //-----------------------------------------------------------------------------
 // Purpose: 
 //-----------------------------------------------------------------------------
-void CCSPhysicsPushEntities::FindNewPushDirection( Vector &vecCurrent, Vector &vecNormal, Vector &vecOutput )
+void CPhysicsPushedEntities::FindNewPushDirection( Vector &vecCurrent, Vector &vecNormal, Vector &vecOutput )
 {
 	// Determine how far along plane to slide based on incoming direction.
 	float flBackOff = DotProduct( vecCurrent, vecNormal );
@@ -2621,7 +2399,7 @@ void CCSPhysicsPushEntities::FindNewPushDirection( Vector &vecCurrent, Vector &v
 //-----------------------------------------------------------------------------
 // Purpose: 
 //-----------------------------------------------------------------------------
-void CCSPhysicsPushEntities::MovePlayer( CBaseEntity *pBlocker, PhysicsPushedInfo_t &info, float flMoveScale, bool bPusherIsTrain, bool bIgnoreTeammates )
+void CPhysicsPushedEntities::MovePlayer( CBaseEntity *pBlocker, PhysicsPushedInfo_t &info, float flMoveScale, bool bPusherIsTrain, bool bIgnoreTeammates )
 {
 	// Find out how far we still need to move.
 	float flFractionLeft = 1.0f;
@@ -2669,7 +2447,7 @@ void CCSPhysicsPushEntities::MovePlayer( CBaseEntity *pBlocker, PhysicsPushedInf
 //-----------------------------------------------------------------------------
 // Causes all entities in the list to touch triggers from their prev position
 //-----------------------------------------------------------------------------
-void CCSPhysicsPushEntities::FinishRotPushedEntity( CBaseEntity *pPushedEntity, const RotatingPushMove_t &rotPushMove )
+void CPhysicsPushedEntities::FinishRotPushedEntity( CBaseEntity *pPushedEntity, const RotatingPushMove_t &rotPushMove )
 {
 	if ( !pPushedEntity->IsPlayer() )
 	{
@@ -3089,9 +2867,9 @@ CCSTeam *GetGlobalCSTeam( int iIndex )
 //-----------------------------------------------------------------------------
 // Purpose: Needed because this is an entity, but should never be used
 //-----------------------------------------------------------------------------
-void CCSTeam::Init( const char *pName, int iNumber )
+void CCSTeam::Init_Impl( const char *pName, int iNumber )
 {
-	BaseClass::Init( pName, iNumber );
+	BaseClass::Init_Impl( pName, iNumber );
 
 	// Only detect changes every half-second.
 	NetworkProp()->SetUpdateInterval( 0.75f );
@@ -3132,17 +2910,17 @@ void CCSTeam::OnRoundPreStart( void )
 //-----------------------------------------------------------------------------
 // Purpose: Add the specified player to this team. Remove them from their current team, if any.
 //-----------------------------------------------------------------------------
-void CCSTeam::AddPlayer( CBasePlayer *pPlayer )
+void CCSTeam::AddPlayer_Impl( CBasePlayer *pPlayer )
 {
-	BaseClass::AddPlayer( pPlayer );
+	BaseClass::AddPlayer_Impl( pPlayer );
 }
 
 //-----------------------------------------------------------------------------
 // Purpose: Clean up the player's objects when they leave
 //-----------------------------------------------------------------------------
-void CCSTeam::RemovePlayer( CBasePlayer *pPlayer )
+void CCSTeam::RemovePlayer_Impl( CBasePlayer *pPlayer )
 {
-	BaseClass::RemovePlayer( pPlayer );
+	BaseClass::RemovePlayer_Impl( pPlayer );
 }
 
 //------------------------------------------------------------------------------------------------------------------
@@ -3190,7 +2968,7 @@ ConVar sv_arms_race_vote_to_restart_disallowed_after( side_registry(), "sv_arms_
 //-----------------------------------------------------------------------------
 // Purpose: 
 //-----------------------------------------------------------------------------
-void CRestartGameIssue::ExecuteCommand( void )
+void CRestartGameIssue::ExecuteCommand_Impl( void )
 {
 	engine->ServerCommand( CFmtStr( "mp_restartgame 1;" ) );
 }
@@ -3198,7 +2976,7 @@ void CRestartGameIssue::ExecuteCommand( void )
 //-----------------------------------------------------------------------------
 // Purpose: 
 //-----------------------------------------------------------------------------
-bool CRestartGameIssue::IsEnabled( void )
+bool CRestartGameIssue::IsEnabled_Impl( void )
 {
 	if ( sv_vote_issue_restart_game_allowed.GetBool() )
 	{
@@ -3229,9 +3007,9 @@ bool CRestartGameIssue::IsEnabled( void )
 //-----------------------------------------------------------------------------
 // Purpose: 
 //-----------------------------------------------------------------------------
-bool CRestartGameIssue::CanCallVote( int iEntIndex, const char *pszTypeString, const char *pszDetails, vote_create_failed_t &nFailCode, int &nTime )
+bool CRestartGameIssue::CanCallVote_Impl( int iEntIndex, const char *pszTypeString, const char *pszDetails, vote_create_failed_t &nFailCode, int &nTime )
 {
-	if( !CBaseCSIssue::CanCallVote( iEntIndex, pszTypeString, pszDetails, nFailCode, nTime ) )
+	if( !CBaseCSIssue::CanCallVote_Impl( iEntIndex, pszTypeString, pszDetails, nFailCode, nTime ) )
 		return false;
 
 	if( !IsEnabled() )
@@ -3246,7 +3024,7 @@ bool CRestartGameIssue::CanCallVote( int iEntIndex, const char *pszTypeString, c
 //-----------------------------------------------------------------------------
 // Purpose: 
 //-----------------------------------------------------------------------------
-const char *CRestartGameIssue::GetDisplayString( void )
+const char *CRestartGameIssue::GetDisplayString_Impl( void )
 {
 	return "#SFUI_vote_restart_game";
 }
@@ -3254,7 +3032,7 @@ const char *CRestartGameIssue::GetDisplayString( void )
 //-----------------------------------------------------------------------------
 // Purpose: 
 //-----------------------------------------------------------------------------
-const char *CRestartGameIssue::GetVotePassedString( void )
+const char *CRestartGameIssue::GetVotePassedString_Impl( void )
 {
 	return "#SFUI_vote_passed_restart_game";
 }
@@ -3262,7 +3040,7 @@ const char *CRestartGameIssue::GetVotePassedString( void )
 //-----------------------------------------------------------------------------
 // Purpose: 
 //-----------------------------------------------------------------------------
-void CRestartGameIssue::ListIssueDetails( CBasePlayer *pForWhom )
+void CRestartGameIssue::ListIssueDetails_Impl( CBasePlayer *pForWhom )
 {
 	if( !sv_vote_issue_restart_game_allowed.GetBool() )
 		return;
@@ -3279,7 +3057,7 @@ ConVar sv_vote_kick_ban_duration( side_registry(), "sv_vote_kick_ban_duration", 
 //-----------------------------------------------------------------------------
 // Purpose: 
 //-----------------------------------------------------------------------------
-void CKickIssue::ExecuteCommand( void )
+void CKickIssue::ExecuteCommand_Impl( void )
 {
 	CCSPlayer *subject = nullptr;
 
@@ -3314,7 +3092,7 @@ void CKickIssue::ExecuteCommand( void )
 //-----------------------------------------------------------------------------
 // Purpose: 
 //-----------------------------------------------------------------------------
-bool CKickIssue::IsEnabled( void )
+bool CKickIssue::IsEnabled_Impl( void )
 {
 	return sv_vote_issue_kick_allowed.GetBool();
 }
@@ -3322,9 +3100,9 @@ bool CKickIssue::IsEnabled( void )
 //-----------------------------------------------------------------------------
 // Purpose: 
 //-----------------------------------------------------------------------------
-bool CKickIssue::CanCallVote( int iEntIndex, const char *pszTypeString, const char *pszDetails, vote_create_failed_t &nFailCode, int &nTime )
+bool CKickIssue::CanCallVote_Impl( int iEntIndex, const char *pszTypeString, const char *pszDetails, vote_create_failed_t &nFailCode, int &nTime )
 {
-	if ( !CBaseCSIssue::CanCallVote( iEntIndex, pszTypeString, pszDetails, nFailCode, nTime ) )
+	if ( !CBaseCSIssue::CanCallVote_Impl( iEntIndex, pszTypeString, pszDetails, nFailCode, nTime ) )
 		return false;
 
 	if ( CSGameRules() && CSGameRules()->IsPlayingCooperativeGametype() )
@@ -3404,9 +3182,9 @@ bool CKickIssue::CanCallVote( int iEntIndex, const char *pszTypeString, const ch
 //-----------------------------------------------------------------------------
 // Purpose: 
 //-----------------------------------------------------------------------------
-void CKickIssue::OnVoteFailed( void )
+void CKickIssue::OnVoteFailed_Impl( void )
 {
-	CBaseCSIssue::OnVoteFailed();
+	CBaseCSIssue::OnVoteFailed_Impl();
 
 	CCSPlayer *subject = nullptr;
 	uint32 unReason;// = kVoteKickBanPlayerReason_Other;
@@ -3419,7 +3197,7 @@ void CKickIssue::OnVoteFailed( void )
 //-----------------------------------------------------------------------------
 // Purpose: 
 //-----------------------------------------------------------------------------
- void CKickIssue::OnVoteStarted( void )
+ void CKickIssue::OnVoteStarted_Impl( void )
  {
 	 CCSPlayer *pSubject = nullptr;
 	 ExtractDataFromDetails(	m_szDetailsString, &pSubject );
@@ -3443,7 +3221,7 @@ void CKickIssue::OnVoteFailed( void )
 	 m_bPlayerCrashed = false;
 	 if ( pSubject )
 	 {
-		 INetChannelInfo *pNetChanInfo = engine->GetPlayerNetInfo( pSubject->entindex() );
+		 INetChannel *pNetChanInfo = engine->GetPlayerNetInfo( pSubject->entindex() );
 		 if ( !pNetChanInfo || pNetChanInfo->IsTimingOut() )
 		 {
 			 // don't ban the player
@@ -3458,7 +3236,7 @@ void CKickIssue::OnVoteFailed( void )
 //-----------------------------------------------------------------------------
 // Purpose: 
 //-----------------------------------------------------------------------------
-const char *CKickIssue::GetDisplayString( void )
+const char *CKickIssue::GetDisplayString_Impl( void )
 {
 	uint32 unReason = kVoteKickBanPlayerReason_Other;
 	ExtractDataFromDetails( m_szDetailsString, nullptr, &unReason );
@@ -3475,7 +3253,7 @@ const char *CKickIssue::GetDisplayString( void )
 //-----------------------------------------------------------------------------
 // Purpose: 
 //-----------------------------------------------------------------------------
-const char *CKickIssue::GetOtherTeamDisplayString( void )
+const char *CKickIssue::GetOtherTeamDisplayString_Impl( void )
 {
 	return "#SFUI_otherteam_vote_kick_player";
 }
@@ -3483,7 +3261,7 @@ const char *CKickIssue::GetOtherTeamDisplayString( void )
 //-----------------------------------------------------------------------------
 // Purpose: 
 //-----------------------------------------------------------------------------
-const char *CKickIssue::GetVotePassedString( void )
+const char *CKickIssue::GetVotePassedString_Impl( void )
 {
 	return "#SFUI_vote_passed_kick_player";
 }
@@ -3491,7 +3269,7 @@ const char *CKickIssue::GetVotePassedString( void )
 //-----------------------------------------------------------------------------
 // Purpose: 
 //-----------------------------------------------------------------------------
-const char *CKickIssue::GetDetailsString( void )
+const char *CKickIssue::GetDetailsString_Impl( void )
 {
 	int iUserID = 0;
 	const char *pReason = std::strstr( m_szDetailsString, " " );
@@ -3554,7 +3332,7 @@ void CKickIssue::ExtractDataFromDetails( const char *pszDetails, CCSPlayer **pSu
 //-----------------------------------------------------------------------------
 // Purpose: 
 //-----------------------------------------------------------------------------
-void CKickIssue::ListIssueDetails( CBasePlayer *pForWhom )
+void CKickIssue::ListIssueDetails_Impl( CBasePlayer *pForWhom )
 {
 	if( !sv_vote_issue_kick_allowed.GetBool() )
 		return;
@@ -3572,7 +3350,7 @@ ConVar sv_vote_issue_loadbackup_allowed( side_registry(), "sv_vote_issue_loadbac
 //-----------------------------------------------------------------------------
 // Purpose: 
 //-----------------------------------------------------------------------------
-void CLoadBackupIssue::ExecuteCommand( void )
+void CLoadBackupIssue::ExecuteCommand_Impl( void )
 {
 	CSGameRules()->LoadRoundDataInformation( m_szDetailsString );
 }
@@ -3580,7 +3358,7 @@ void CLoadBackupIssue::ExecuteCommand( void )
 //-----------------------------------------------------------------------------
 // Purpose: 
 //-----------------------------------------------------------------------------
-bool CLoadBackupIssue::IsEnabled( void )
+bool CLoadBackupIssue::IsEnabled_Impl( void )
 {
 	return sv_vote_issue_loadbackup_allowed.GetBool( );
 }
@@ -3588,9 +3366,9 @@ bool CLoadBackupIssue::IsEnabled( void )
 //-----------------------------------------------------------------------------
 // Purpose: 
 //-----------------------------------------------------------------------------
-bool CLoadBackupIssue::CanCallVote( int iEntIndex, const char *pszTypeString, const char *pszDetails, vote_create_failed_t &nFailCode, int &nTime )
+bool CLoadBackupIssue::CanCallVote_Impl( int iEntIndex, const char *pszTypeString, const char *pszDetails, vote_create_failed_t &nFailCode, int &nTime )
 {
-	if ( !CBaseCSIssue::CanCallVote( iEntIndex, pszTypeString, pszDetails, nFailCode, nTime ) )
+	if ( !CBaseCSIssue::CanCallVote_Impl( iEntIndex, pszTypeString, pszDetails, nFailCode, nTime ) )
 		return false;
 
 	if ( !IsEnabled() )
@@ -3605,15 +3383,15 @@ bool CLoadBackupIssue::CanCallVote( int iEntIndex, const char *pszTypeString, co
 //-----------------------------------------------------------------------------
 // Purpose: 
 //-----------------------------------------------------------------------------
-void CLoadBackupIssue::OnVoteFailed( void )
+void CLoadBackupIssue::OnVoteFailed_Impl( void )
 {
-	CBaseCSIssue::OnVoteFailed( );
+	CBaseCSIssue::OnVoteFailed_Impl( );
 }
 
 //-----------------------------------------------------------------------------
 // Purpose: 
 //-----------------------------------------------------------------------------
-const char *CLoadBackupIssue::GetDisplayString( void )
+const char *CLoadBackupIssue::GetDisplayString_Impl( void )
 {
 	return "#SFUI_vote_loadbackup";
 }
@@ -3621,7 +3399,7 @@ const char *CLoadBackupIssue::GetDisplayString( void )
 //-----------------------------------------------------------------------------
 // Purpose: 
 //-----------------------------------------------------------------------------
-const char *CLoadBackupIssue::GetVotePassedString( void )
+const char *CLoadBackupIssue::GetVotePassedString_Impl( void )
 {
 	return "#SFUI_vote_passed_loadbackup";
 }
@@ -3629,7 +3407,7 @@ const char *CLoadBackupIssue::GetVotePassedString( void )
 //-----------------------------------------------------------------------------
 // Purpose: 
 //-----------------------------------------------------------------------------
-const char *CLoadBackupIssue::GetDetailsString( void )
+const char *CLoadBackupIssue::GetDetailsString_Impl( void )
 {
 
 	// create human readable name
@@ -3658,7 +3436,7 @@ const char *CLoadBackupIssue::GetDetailsString( void )
 //-----------------------------------------------------------------------------
 // Purpose: 
 //-----------------------------------------------------------------------------
-void CLoadBackupIssue::ListIssueDetails( CBasePlayer *pForWhom )
+void CLoadBackupIssue::ListIssueDetails_Impl( CBasePlayer *pForWhom )
 {
 	if ( !sv_vote_issue_loadbackup_allowed.GetBool( ) )
 		return;
@@ -3677,7 +3455,7 @@ ConVar sv_vote_to_changelevel_before_match_point( side_registry(), "sv_vote_to_c
 //-----------------------------------------------------------------------------
 // Purpose: 
 //-----------------------------------------------------------------------------
-void CChangeLevelIssue::ExecuteCommand( void )
+void CChangeLevelIssue::ExecuteCommand_Impl( void )
 {
 	engine->ServerCommand( CFmtStr( "changelevel %s;", m_szDetailsString ) );
 }
@@ -3685,7 +3463,7 @@ void CChangeLevelIssue::ExecuteCommand( void )
 //-----------------------------------------------------------------------------
 // Purpose: 
 //-----------------------------------------------------------------------------
-bool CChangeLevelIssue::CanTeamCallVote( int iTeam ) const
+bool CChangeLevelIssue::CanTeamCallVote_Impl( int iTeam ) const
 {
 	return true;
 }
@@ -3693,7 +3471,7 @@ bool CChangeLevelIssue::CanTeamCallVote( int iTeam ) const
 //-----------------------------------------------------------------------------
 // Purpose: 
 //-----------------------------------------------------------------------------
-bool CChangeLevelIssue::IsEnabled( void )
+bool CChangeLevelIssue::IsEnabled_Impl( void )
 {
 	if ( sv_vote_issue_changelevel_allowed.GetBool() )
 	{			 		
@@ -3708,9 +3486,9 @@ bool CChangeLevelIssue::IsEnabled( void )
 //-----------------------------------------------------------------------------
 // Purpose: 
 //-----------------------------------------------------------------------------
-bool CChangeLevelIssue::CanCallVote( int iEntIndex, const char *pszTypeString, const char *pszDetails, vote_create_failed_t &nFailCode, int &nTime )
+bool CChangeLevelIssue::CanCallVote_Impl( int iEntIndex, const char *pszTypeString, const char *pszDetails, vote_create_failed_t &nFailCode, int &nTime )
 {
-	if( !CBaseCSIssue::CanCallVote( iEntIndex, pszTypeString, pszDetails, nFailCode, nTime ) )
+	if( !CBaseCSIssue::CanCallVote_Impl( iEntIndex, pszTypeString, pszDetails, nFailCode, nTime ) )
 		return false;
 
 	if( !IsEnabled() )
@@ -3761,7 +3539,7 @@ bool CChangeLevelIssue::CanCallVote( int iEntIndex, const char *pszTypeString, c
 //-----------------------------------------------------------------------------
 // Purpose: 
 //-----------------------------------------------------------------------------
-const char *CChangeLevelIssue::GetDisplayString( void )
+const char *CChangeLevelIssue::GetDisplayString_Impl( void )
 {
 	return "#SFUI_vote_changelevel";
 }
@@ -3769,7 +3547,7 @@ const char *CChangeLevelIssue::GetDisplayString( void )
 //-----------------------------------------------------------------------------
 // Purpose: 
 //-----------------------------------------------------------------------------
-const char *CChangeLevelIssue::GetVotePassedString( void )
+const char *CChangeLevelIssue::GetVotePassedString_Impl( void )
 {
 	return "#SFUI_vote_passed_changelevel";
 }
@@ -3777,7 +3555,7 @@ const char *CChangeLevelIssue::GetVotePassedString( void )
 //-----------------------------------------------------------------------------
 // Purpose: 
 //-----------------------------------------------------------------------------
-const char *CChangeLevelIssue::GetDetailsString( void )
+const char *CChangeLevelIssue::GetDetailsString_Impl( void )
 {
 	return m_szDetailsString;
 }
@@ -3785,7 +3563,7 @@ const char *CChangeLevelIssue::GetDetailsString( void )
 //-----------------------------------------------------------------------------
 // Purpose: 
 //-----------------------------------------------------------------------------
-void CChangeLevelIssue::ListIssueDetails( CBasePlayer *pForWhom )
+void CChangeLevelIssue::ListIssueDetails_Impl( CBasePlayer *pForWhom )
 {
 	if( !sv_vote_issue_changelevel_allowed.GetBool() )
 		return;
@@ -3798,7 +3576,7 @@ void CChangeLevelIssue::ListIssueDetails( CBasePlayer *pForWhom )
 //-----------------------------------------------------------------------------
 // Purpose: 
 //-----------------------------------------------------------------------------
-bool CChangeLevelIssue::IsYesNoVote( void )
+bool CChangeLevelIssue::IsYesNoVote_Impl( void )
 {
 	return true;
 }
@@ -3814,7 +3592,7 @@ ConVar sv_vote_issue_nextlevel_prevent_change( side_registry(), "sv_vote_issue_n
 //-----------------------------------------------------------------------------
 // Purpose: 
 //-----------------------------------------------------------------------------
-void CNextLevelIssue::ExecuteCommand( void )
+void CNextLevelIssue::ExecuteCommand_Impl( void )
 {
 	if ( V_strcmp( m_szDetailsString, "Extend current Map" ) == 0 )
 	{
@@ -3863,7 +3641,7 @@ void CNextLevelIssue::ExecuteCommand( void )
 //-----------------------------------------------------------------------------
 // Purpose: 
 //-----------------------------------------------------------------------------
-bool CNextLevelIssue::CanTeamCallVote( int iTeam ) const
+bool CNextLevelIssue::CanTeamCallVote_Impl( int iTeam ) const
 {
 	return true;
 }
@@ -3871,7 +3649,7 @@ bool CNextLevelIssue::CanTeamCallVote( int iTeam ) const
 //-----------------------------------------------------------------------------
 // Purpose: 
 //-----------------------------------------------------------------------------
-bool CNextLevelIssue::IsEnabled( void )
+bool CNextLevelIssue::IsEnabled_Impl( void )
 {
 	return sv_vote_issue_nextlevel_allowed.GetBool();
 }
@@ -3879,9 +3657,9 @@ bool CNextLevelIssue::IsEnabled( void )
 //-----------------------------------------------------------------------------
 // Purpose: 
 //-----------------------------------------------------------------------------
-bool CNextLevelIssue::CanCallVote( int iEntIndex, const char *pszTypeString, const char *pszDetails, vote_create_failed_t &nFailCode, int &nTime )
+bool CNextLevelIssue::CanCallVote_Impl( int iEntIndex, const char *pszTypeString, const char *pszDetails, vote_create_failed_t &nFailCode, int &nTime )
 {
-	if( !CBaseCSIssue::CanCallVote( iEntIndex, pszTypeString, pszDetails, nFailCode, nTime ) )
+	if( !CBaseCSIssue::CanCallVote_Impl( iEntIndex, pszTypeString, pszDetails, nFailCode, nTime ) )
 		return false;
 
 	// CSGameRules created vote
@@ -3953,7 +3731,7 @@ bool CNextLevelIssue::CanCallVote( int iEntIndex, const char *pszTypeString, con
 //-----------------------------------------------------------------------------
 // Purpose: 
 //-----------------------------------------------------------------------------
-const char *CNextLevelIssue::GetDisplayString( void )
+const char *CNextLevelIssue::GetDisplayString_Impl( void )
 {
 	// If we don't have a map passed in already...
 	if ( V_strcmp( m_szDetailsString, "" ) == 0 )
@@ -3970,7 +3748,7 @@ const char *CNextLevelIssue::GetDisplayString( void )
 //-----------------------------------------------------------------------------
 // Purpose: 
 //-----------------------------------------------------------------------------
-const char *CNextLevelIssue::GetVotePassedString( void )
+const char *CNextLevelIssue::GetVotePassedString_Impl( void )
 {
 	if ( V_strcmp( m_szDetailsString, STRING( gpGlobals->mapname ) ) == 0 )
 	{
@@ -3982,7 +3760,7 @@ const char *CNextLevelIssue::GetVotePassedString( void )
 //-----------------------------------------------------------------------------
 // Purpose: 
 //-----------------------------------------------------------------------------
-const char *CNextLevelIssue::GetDetailsString( void )
+const char *CNextLevelIssue::GetDetailsString_Impl( void )
 {
 	return m_szDetailsString;
 }
@@ -3990,7 +3768,7 @@ const char *CNextLevelIssue::GetDetailsString( void )
 //-----------------------------------------------------------------------------
 // Purpose: 
 //-----------------------------------------------------------------------------
-void CNextLevelIssue::ListIssueDetails( CBasePlayer *pForWhom )
+void CNextLevelIssue::ListIssueDetails_Impl( CBasePlayer *pForWhom )
 {
 	if( !sv_vote_issue_nextlevel_allowed.GetBool() )
 		return;
@@ -4006,7 +3784,7 @@ void CNextLevelIssue::ListIssueDetails( CBasePlayer *pForWhom )
 //-----------------------------------------------------------------------------
 // Purpose: 
 //-----------------------------------------------------------------------------
-bool CNextLevelIssue::IsYesNoVote( void )
+bool CNextLevelIssue::IsYesNoVote_Impl( void )
 {
 	// If we don't have a map name already, this will trigger a list of choices
 	if ( V_strcmp( m_szDetailsString, "" ) == 0 )
@@ -4021,7 +3799,7 @@ bool CNextLevelIssue::IsYesNoVote( void )
 //-----------------------------------------------------------------------------
 // Purpose: 
 //-----------------------------------------------------------------------------
-int CNextLevelIssue::GetNumberVoteOptions( void )
+int CNextLevelIssue::GetNumberVoteOptions_Impl( void )
 {
 	// If we don't have a map name already, this will trigger a list of choices
 	if ( V_strcmp( m_szDetailsString, "" ) == 0 )
@@ -4042,7 +3820,7 @@ ConVar sv_vote_issue_scramble_teams_allowed( side_registry(), "sv_vote_issue_scr
 //-----------------------------------------------------------------------------
 // Purpose: 
 //-----------------------------------------------------------------------------
-void CScrambleTeams::ExecuteCommand( void )
+void CScrambleTeams::ExecuteCommand_Impl( void )
 {
 	engine->ServerCommand( CFmtStr( "mp_scrambleteams 2;" ) );
 }
@@ -4050,7 +3828,7 @@ void CScrambleTeams::ExecuteCommand( void )
 //-----------------------------------------------------------------------------
 // Purpose: 
 //-----------------------------------------------------------------------------
-bool CScrambleTeams::IsEnabled( void )
+bool CScrambleTeams::IsEnabled_Impl( void )
 {
 	return sv_vote_issue_scramble_teams_allowed.GetBool();
 }
@@ -4058,9 +3836,9 @@ bool CScrambleTeams::IsEnabled( void )
 //-----------------------------------------------------------------------------
 // Purpose: 
 //-----------------------------------------------------------------------------
-bool CScrambleTeams::CanCallVote( int iEntIndex, const char *pszTypeString, const char *pszDetails, vote_create_failed_t &nFailCode, int &nTime )
+bool CScrambleTeams::CanCallVote_Impl( int iEntIndex, const char *pszTypeString, const char *pszDetails, vote_create_failed_t &nFailCode, int &nTime )
 {
-	if( !CBaseCSIssue::CanCallVote( iEntIndex, pszTypeString, pszDetails, nFailCode, nTime ) )
+	if( !CBaseCSIssue::CanCallVote_Impl( iEntIndex, pszTypeString, pszDetails, nFailCode, nTime ) )
 		return false;
 
 	if( !IsEnabled() )
@@ -4081,7 +3859,7 @@ bool CScrambleTeams::CanCallVote( int iEntIndex, const char *pszTypeString, cons
 //-----------------------------------------------------------------------------
 // Purpose: 
 //-----------------------------------------------------------------------------
-const char *CScrambleTeams::GetDisplayString( void )
+const char *CScrambleTeams::GetDisplayString_Impl( void )
 {
 	return "#SFUI_vote_scramble_teams";
 }
@@ -4089,7 +3867,7 @@ const char *CScrambleTeams::GetDisplayString( void )
 //-----------------------------------------------------------------------------
 // Purpose: 
 //-----------------------------------------------------------------------------
-const char *CScrambleTeams::GetVotePassedString( void )
+const char *CScrambleTeams::GetVotePassedString_Impl( void )
 {
 	return "#SFUI_vote_passed_scramble_teams";
 }
@@ -4097,7 +3875,7 @@ const char *CScrambleTeams::GetVotePassedString( void )
 //-----------------------------------------------------------------------------
 // Purpose: 
 //-----------------------------------------------------------------------------
-void CScrambleTeams::ListIssueDetails( CBasePlayer *pForWhom )
+void CScrambleTeams::ListIssueDetails_Impl( CBasePlayer *pForWhom )
 {
 	if( !sv_vote_issue_scramble_teams_allowed.GetBool() )
 		return;
@@ -4113,7 +3891,7 @@ ConVar sv_vote_issue_pause_match_allowed( side_registry(), "sv_vote_issue_pause_
 //-----------------------------------------------------------------------------
 // Purpose: 
 //-----------------------------------------------------------------------------
-void CPauseMatchIssue::ExecuteCommand( void )
+void CPauseMatchIssue::ExecuteCommand_Impl( void )
 {
 	engine->ServerCommand( CFmtStr( "mp_pause_match;" ) );
 
@@ -4134,7 +3912,7 @@ void CPauseMatchIssue::ExecuteCommand( void )
 //-----------------------------------------------------------------------------
 // Purpose: 
 //-----------------------------------------------------------------------------
-bool CPauseMatchIssue::IsEnabled( void )
+bool CPauseMatchIssue::IsEnabled_Impl( void )
 {
 	return CSGameRules()->IsPlayingAnyCompetitiveStrictRuleset() && sv_vote_issue_pause_match_allowed.GetBool();
 }
@@ -4142,9 +3920,9 @@ bool CPauseMatchIssue::IsEnabled( void )
 //-----------------------------------------------------------------------------
 // Purpose: 
 //-----------------------------------------------------------------------------
-bool CPauseMatchIssue::CanCallVote( int iEntIndex, const char *pszTypeString, const char *pszDetails, vote_create_failed_t &nFailCode, int &nTime )
+bool CPauseMatchIssue::CanCallVote_Impl( int iEntIndex, const char *pszTypeString, const char *pszDetails, vote_create_failed_t &nFailCode, int &nTime )
 {
-	if( !CBaseCSIssue::CanCallVote( iEntIndex, pszTypeString, pszDetails, nFailCode, nTime ) )
+	if( !CBaseCSIssue::CanCallVote_Impl( iEntIndex, pszTypeString, pszDetails, nFailCode, nTime ) )
 		return false;
 
 	if( !IsEnabled() )
@@ -4168,7 +3946,7 @@ bool CPauseMatchIssue::CanCallVote( int iEntIndex, const char *pszTypeString, co
 //-----------------------------------------------------------------------------
 // Purpose: 
 //-----------------------------------------------------------------------------
-const char *CPauseMatchIssue::GetDisplayString( void )
+const char *CPauseMatchIssue::GetDisplayString_Impl( void )
 {
 	return "#SFUI_vote_pause_match";
 }
@@ -4176,7 +3954,7 @@ const char *CPauseMatchIssue::GetDisplayString( void )
 //-----------------------------------------------------------------------------
 // Purpose: 
 //-----------------------------------------------------------------------------
-const char *CPauseMatchIssue::GetVotePassedString( void )
+const char *CPauseMatchIssue::GetVotePassedString_Impl( void )
 {
 	return "#SFUI_vote_passed_pause_match";
 }
@@ -4184,7 +3962,7 @@ const char *CPauseMatchIssue::GetVotePassedString( void )
 //-----------------------------------------------------------------------------
 // Purpose: 
 //-----------------------------------------------------------------------------
-void CPauseMatchIssue::ListIssueDetails( CBasePlayer *pForWhom )
+void CPauseMatchIssue::ListIssueDetails_Impl( CBasePlayer *pForWhom )
 {
 	if( !sv_vote_issue_pause_match_allowed.GetBool() )
 		return;
@@ -4199,7 +3977,7 @@ void CPauseMatchIssue::ListIssueDetails( CBasePlayer *pForWhom )
 //-----------------------------------------------------------------------------
 // Purpose: 
 //-----------------------------------------------------------------------------
-void CUnpauseMatchIssue::ExecuteCommand( void )
+void CUnpauseMatchIssue::ExecuteCommand_Impl( void )
 {
 	engine->ServerCommand( CFmtStr( "mp_unpause_match;" ) );
 }
@@ -4207,7 +3985,7 @@ void CUnpauseMatchIssue::ExecuteCommand( void )
 //-----------------------------------------------------------------------------
 // Purpose: 
 //-----------------------------------------------------------------------------
-bool CUnpauseMatchIssue::IsEnabled( void )
+bool CUnpauseMatchIssue::IsEnabled_Impl( void )
 {
 	return CSGameRules()->IsPlayingAnyCompetitiveStrictRuleset() && sv_vote_issue_pause_match_allowed.GetBool();
 }
@@ -4215,9 +3993,9 @@ bool CUnpauseMatchIssue::IsEnabled( void )
 //-----------------------------------------------------------------------------
 // Purpose: 
 //-----------------------------------------------------------------------------
-bool CUnpauseMatchIssue::CanCallVote( int iEntIndex, const char *pszTypeString, const char *pszDetails, vote_create_failed_t &nFailCode, int &nTime )
+bool CUnpauseMatchIssue::CanCallVote_Impl( int iEntIndex, const char *pszTypeString, const char *pszDetails, vote_create_failed_t &nFailCode, int &nTime )
 {
-	if ( !CBaseCSIssue::CanCallVote( iEntIndex, pszTypeString, pszDetails, nFailCode, nTime ) )
+	if ( !CBaseCSIssue::CanCallVote_Impl( iEntIndex, pszTypeString, pszDetails, nFailCode, nTime ) )
 		return false;
 
 	if ( !IsEnabled() )
@@ -4242,7 +4020,7 @@ bool CUnpauseMatchIssue::CanCallVote( int iEntIndex, const char *pszTypeString, 
 //-----------------------------------------------------------------------------
 // Purpose: 
 //-----------------------------------------------------------------------------
-const char *CUnpauseMatchIssue::GetDisplayString( void )
+const char *CUnpauseMatchIssue::GetDisplayString_Impl( void )
 {
 	return "#SFUI_vote_unpause_match";
 }
@@ -4250,7 +4028,7 @@ const char *CUnpauseMatchIssue::GetDisplayString( void )
 //-----------------------------------------------------------------------------
 // Purpose: 
 //-----------------------------------------------------------------------------
-const char *CUnpauseMatchIssue::GetVotePassedString( void )
+const char *CUnpauseMatchIssue::GetVotePassedString_Impl( void )
 {
 	return "#SFUI_vote_passed_unpause_match";
 }
@@ -4258,7 +4036,7 @@ const char *CUnpauseMatchIssue::GetVotePassedString( void )
 //-----------------------------------------------------------------------------
 // Purpose: 
 //-----------------------------------------------------------------------------
-void CUnpauseMatchIssue::ListIssueDetails( CBasePlayer *pForWhom )
+void CUnpauseMatchIssue::ListIssueDetails_Impl( CBasePlayer *pForWhom )
 {
 	if ( !sv_vote_issue_pause_match_allowed.GetBool() )
 		return;
@@ -4274,7 +4052,7 @@ ConVar sv_vote_issue_timeout_allowed( side_registry(), "sv_vote_issue_timeout_al
 //-----------------------------------------------------------------------------
 // Purpose: 
 //-----------------------------------------------------------------------------
-void CStartTimeOutIssue::ExecuteCommand( void )
+void CStartTimeOutIssue::ExecuteCommand_Impl( void )
 {
 	CBaseEntity *pVoteHolder = UTIL_EntityByIndex( m_pVoteController->GetCallingEntity( ) );
 	if ( !pVoteHolder )
@@ -4293,7 +4071,7 @@ void CStartTimeOutIssue::ExecuteCommand( void )
 //-----------------------------------------------------------------------------
 // Purpose: 
 //-----------------------------------------------------------------------------
-bool CStartTimeOutIssue::IsEnabled( void )
+bool CStartTimeOutIssue::IsEnabled_Impl( void )
 {
 	return CSGameRules()->IsPlayingAnyCompetitiveStrictRuleset() && sv_vote_issue_timeout_allowed.GetBool();
 }
@@ -4301,9 +4079,9 @@ bool CStartTimeOutIssue::IsEnabled( void )
 //-----------------------------------------------------------------------------
 // Purpose: 
 //-----------------------------------------------------------------------------
-bool CStartTimeOutIssue::CanCallVote( int iEntIndex, const char *pszTypeString, const char *pszDetails, vote_create_failed_t &nFailCode, int &nTime )
+bool CStartTimeOutIssue::CanCallVote_Impl( int iEntIndex, const char *pszTypeString, const char *pszDetails, vote_create_failed_t &nFailCode, int &nTime )
 {
-	if ( !CBaseCSIssue::CanCallVote( iEntIndex, pszTypeString, pszDetails, nFailCode, nTime ) )
+	if ( !CBaseCSIssue::CanCallVote_Impl( iEntIndex, pszTypeString, pszDetails, nFailCode, nTime ) )
 		return false;
 
 	if ( !IsEnabled() )
@@ -4330,7 +4108,7 @@ bool CStartTimeOutIssue::CanCallVote( int iEntIndex, const char *pszTypeString, 
 //-----------------------------------------------------------------------------
 // Purpose: 
 //-----------------------------------------------------------------------------
-bool CStartTimeOutIssue::CanTeamCallVote(int iTeam ) const
+bool CStartTimeOutIssue::CanTeamCallVote_Impl(int iTeam ) const
 {
 	if ( !CSGameRules() )
 		return false;
@@ -4353,7 +4131,7 @@ bool CStartTimeOutIssue::CanTeamCallVote(int iTeam ) const
 //-----------------------------------------------------------------------------
 // Purpose: 
 //-----------------------------------------------------------------------------
-const char *CStartTimeOutIssue::GetDisplayString( void )
+const char *CStartTimeOutIssue::GetDisplayString_Impl( void )
 {
 	return "#SFUI_vote_start_timeout";
 }
@@ -4361,12 +4139,12 @@ const char *CStartTimeOutIssue::GetDisplayString( void )
 //-----------------------------------------------------------------------------
 // Purpose: 
 //-----------------------------------------------------------------------------
-const char *CStartTimeOutIssue::GetVotePassedString( void )
+const char *CStartTimeOutIssue::GetVotePassedString_Impl( void )
 {
 	return "#SFUI_vote_passed_timeout";
 }
 
-vote_create_failed_t CStartTimeOutIssue::MakeVoteFailErrorCodeForClients( vote_create_failed_t eDefaultFailCode )
+vote_create_failed_t CStartTimeOutIssue::MakeVoteFailErrorCodeForClients_Impl( vote_create_failed_t eDefaultFailCode )
 {
 	switch ( eDefaultFailCode )
 	{
@@ -4388,7 +4166,7 @@ vote_create_failed_t CStartTimeOutIssue::MakeVoteFailErrorCodeForClients( vote_c
 //-----------------------------------------------------------------------------
 // Purpose: 
 //-----------------------------------------------------------------------------
-void CStartTimeOutIssue::ListIssueDetails( CBasePlayer *pForWhom )
+void CStartTimeOutIssue::ListIssueDetails_Impl( CBasePlayer *pForWhom )
 {
 	if ( !sv_vote_issue_pause_match_allowed.GetBool() )
 		return;
@@ -4403,7 +4181,7 @@ ConVar sv_vote_issue_matchready_allowed( side_registry(), "sv_vote_issue_matchre
 //-----------------------------------------------------------------------------
 // Purpose: 
 //-----------------------------------------------------------------------------
-void CReadyForMatchIssue::ExecuteCommand( void )
+void CReadyForMatchIssue::ExecuteCommand_Impl( void )
 {
 	CSGameRules()->SetWarmupPeriodStartTime( gpGlobals->curtime );
 
@@ -4413,7 +4191,7 @@ void CReadyForMatchIssue::ExecuteCommand( void )
 //-----------------------------------------------------------------------------
 // Purpose: 
 //-----------------------------------------------------------------------------
-bool CReadyForMatchIssue::IsEnabled( void )
+bool CReadyForMatchIssue::IsEnabled_Impl( void )
 {
 	return CSGameRules()->IsPlayingAnyCompetitiveStrictRuleset() && sv_vote_issue_matchready_allowed.GetBool();
 }
@@ -4421,9 +4199,9 @@ bool CReadyForMatchIssue::IsEnabled( void )
 //-----------------------------------------------------------------------------
 // Purpose: 
 //-----------------------------------------------------------------------------
-bool CReadyForMatchIssue::CanCallVote( int iEntIndex, const char *pszTypeString, const char *pszDetails, vote_create_failed_t &nFailCode, int &nTime )
+bool CReadyForMatchIssue::CanCallVote_Impl( int iEntIndex, const char *pszTypeString, const char *pszDetails, vote_create_failed_t &nFailCode, int &nTime )
 {
-	if ( !CBaseCSIssue::CanCallVote( iEntIndex, pszTypeString, pszDetails, nFailCode, nTime ) )
+	if ( !CBaseCSIssue::CanCallVote_Impl( iEntIndex, pszTypeString, pszDetails, nFailCode, nTime ) )
 		return false;
 
 	if ( !IsEnabled() )
@@ -4450,7 +4228,7 @@ bool CReadyForMatchIssue::CanCallVote( int iEntIndex, const char *pszTypeString,
 //-----------------------------------------------------------------------------
 // Purpose: 
 //-----------------------------------------------------------------------------
-const char *CReadyForMatchIssue::GetDisplayString( void )
+const char *CReadyForMatchIssue::GetDisplayString_Impl( void )
 {
 	return "#SFUI_vote_ready_for_match";
 }
@@ -4458,7 +4236,7 @@ const char *CReadyForMatchIssue::GetDisplayString( void )
 //-----------------------------------------------------------------------------
 // Purpose: 
 //-----------------------------------------------------------------------------
-const char *CReadyForMatchIssue::GetVotePassedString( void )
+const char *CReadyForMatchIssue::GetVotePassedString_Impl( void )
 {
 	return "#SFUI_vote_passed_ready_for_match";
 }
@@ -4466,7 +4244,7 @@ const char *CReadyForMatchIssue::GetVotePassedString( void )
 //-----------------------------------------------------------------------------
 // Purpose: 
 //-----------------------------------------------------------------------------
-void CReadyForMatchIssue::ListIssueDetails( CBasePlayer *pForWhom )
+void CReadyForMatchIssue::ListIssueDetails_Impl( CBasePlayer *pForWhom )
 {
 	if ( !sv_vote_issue_matchready_allowed.GetBool() )
 		return;
@@ -4481,7 +4259,7 @@ void CReadyForMatchIssue::ListIssueDetails( CBasePlayer *pForWhom )
 //-----------------------------------------------------------------------------
 // Purpose: 
 //-----------------------------------------------------------------------------
-void CNotReadyForMatchIssue::ExecuteCommand( void )
+void CNotReadyForMatchIssue::ExecuteCommand_Impl( void )
 {
 	engine->ServerCommand( CFmtStr( "mp_warmup_pausetimer 1;" ) );
 
@@ -4502,7 +4280,7 @@ void CNotReadyForMatchIssue::ExecuteCommand( void )
 //-----------------------------------------------------------------------------
 // Purpose: 
 //-----------------------------------------------------------------------------
-bool CNotReadyForMatchIssue::IsEnabled( void )
+bool CNotReadyForMatchIssue::IsEnabled_Impl( void )
 {
 	return CSGameRules()->IsPlayingAnyCompetitiveStrictRuleset() && sv_vote_issue_matchready_allowed.GetBool();
 }
@@ -4510,9 +4288,9 @@ bool CNotReadyForMatchIssue::IsEnabled( void )
 //-----------------------------------------------------------------------------
 // Purpose: 
 //-----------------------------------------------------------------------------
-bool CNotReadyForMatchIssue::CanCallVote( int iEntIndex, const char *pszTypeString, const char *pszDetails, vote_create_failed_t &nFailCode, int &nTime )
+bool CNotReadyForMatchIssue::CanCallVote_Impl( int iEntIndex, const char *pszTypeString, const char *pszDetails, vote_create_failed_t &nFailCode, int &nTime )
 {
-	if ( !CBaseCSIssue::CanCallVote( iEntIndex, pszTypeString, pszDetails, nFailCode, nTime ) )
+	if ( !CBaseCSIssue::CanCallVote_Impl( iEntIndex, pszTypeString, pszDetails, nFailCode, nTime ) )
 		return false;
 
 	if ( !IsEnabled() )
@@ -4533,7 +4311,7 @@ bool CNotReadyForMatchIssue::CanCallVote( int iEntIndex, const char *pszTypeStri
 //-----------------------------------------------------------------------------
 // Purpose: 
 //-----------------------------------------------------------------------------
-const char *CNotReadyForMatchIssue::GetDisplayString( void )
+const char *CNotReadyForMatchIssue::GetDisplayString_Impl( void )
 {
 	return "#SFUI_vote_not_ready_for_match";
 }
@@ -4541,7 +4319,7 @@ const char *CNotReadyForMatchIssue::GetDisplayString( void )
 //-----------------------------------------------------------------------------
 // Purpose: 
 //-----------------------------------------------------------------------------
-const char *CNotReadyForMatchIssue::GetVotePassedString( void )
+const char *CNotReadyForMatchIssue::GetVotePassedString_Impl( void )
 {
 	return "#SFUI_vote_passed_not_ready_for_match";
 }
@@ -4549,7 +4327,7 @@ const char *CNotReadyForMatchIssue::GetVotePassedString( void )
 //-----------------------------------------------------------------------------
 // Purpose: 
 //-----------------------------------------------------------------------------
-void CNotReadyForMatchIssue::ListIssueDetails( CBasePlayer *pForWhom )
+void CNotReadyForMatchIssue::ListIssueDetails_Impl( CBasePlayer *pForWhom )
 {
 	if ( !sv_vote_issue_matchready_allowed.GetBool() )
 		return;
@@ -4565,7 +4343,7 @@ ConVar sv_vote_issue_swap_teams_allowed( side_registry(), "sv_vote_issue_swap_te
 //-----------------------------------------------------------------------------
 // Purpose: 
 //-----------------------------------------------------------------------------
-void CSwapTeams::ExecuteCommand( void )
+void CSwapTeams::ExecuteCommand_Impl( void )
 {
 	engine->ServerCommand( CFmtStr( "mp_swapteams;" ) );
 }
@@ -4573,7 +4351,7 @@ void CSwapTeams::ExecuteCommand( void )
 //-----------------------------------------------------------------------------
 // Purpose: 
 //-----------------------------------------------------------------------------
-bool CSwapTeams::IsEnabled( void )
+bool CSwapTeams::IsEnabled_Impl( void )
 {
 	return sv_vote_issue_swap_teams_allowed.GetBool();
 }
@@ -4581,9 +4359,9 @@ bool CSwapTeams::IsEnabled( void )
 //-----------------------------------------------------------------------------
 // Purpose: 
 //-----------------------------------------------------------------------------
-bool CSwapTeams::CanCallVote( int iEntIndex, const char *pszTypeString, const char *pszDetails, vote_create_failed_t &nFailCode, int &nTime )
+bool CSwapTeams::CanCallVote_Impl( int iEntIndex, const char *pszTypeString, const char *pszDetails, vote_create_failed_t &nFailCode, int &nTime )
 {
-	if ( !CBaseCSIssue::CanCallVote( iEntIndex, pszTypeString, pszDetails, nFailCode, nTime ) )
+	if ( !CBaseCSIssue::CanCallVote_Impl( iEntIndex, pszTypeString, pszDetails, nFailCode, nTime ) )
 		return false;
 
 	if ( !IsEnabled() )
@@ -4604,7 +4382,7 @@ bool CSwapTeams::CanCallVote( int iEntIndex, const char *pszTypeString, const ch
 //-----------------------------------------------------------------------------
 // Purpose: 
 //-----------------------------------------------------------------------------
-const char *CSwapTeams::GetDisplayString( void )
+const char *CSwapTeams::GetDisplayString_Impl( void )
 {
 	return "#SFUI_vote_swap_teams";
 }
@@ -4612,7 +4390,7 @@ const char *CSwapTeams::GetDisplayString( void )
 //-----------------------------------------------------------------------------
 // Purpose: 
 //-----------------------------------------------------------------------------
-const char *CSwapTeams::GetVotePassedString( void )
+const char *CSwapTeams::GetVotePassedString_Impl( void )
 {
 	return "#SFUI_vote_passed_swap_teams";
 }
@@ -4620,7 +4398,7 @@ const char *CSwapTeams::GetVotePassedString( void )
 //-----------------------------------------------------------------------------
 // Purpose: 
 //-----------------------------------------------------------------------------
-void CSwapTeams::ListIssueDetails( CBasePlayer *pForWhom )
+void CSwapTeams::ListIssueDetails_Impl( CBasePlayer *pForWhom )
 {
 	if ( !sv_vote_issue_swap_teams_allowed.GetBool() )
 		return;
@@ -4636,7 +4414,7 @@ ConVar sv_vote_issue_surrender_allowed( side_registry(), "sv_vote_issue_surrrend
 //-----------------------------------------------------------------------------
 // Purpose: 
 //-----------------------------------------------------------------------------
-void CSurrender::ExecuteCommand( void )
+void CSurrender::ExecuteCommand_Impl( void )
 {
 	CBaseEntity *pVoteHolder = UTIL_EntityByIndex( m_pVoteController->GetCallingEntity( ) );
 	if ( !pVoteHolder )
@@ -4684,7 +4462,7 @@ void CSurrender::ExecuteCommand( void )
 //-----------------------------------------------------------------------------
 // Purpose: 
 //-----------------------------------------------------------------------------
-bool CSurrender::IsEnabled( void )
+bool CSurrender::IsEnabled_Impl( void )
 {
 	return sv_vote_issue_surrender_allowed.GetBool();
 }
@@ -4692,9 +4470,9 @@ bool CSurrender::IsEnabled( void )
 //-----------------------------------------------------------------------------
 // Purpose: 
 //-----------------------------------------------------------------------------
-bool CSurrender::CanCallVote( int iEntIndex, const char *pszTypeString, const char *pszDetails, vote_create_failed_t &nFailCode, int &nTime )
+bool CSurrender::CanCallVote_Impl( int iEntIndex, const char *pszTypeString, const char *pszDetails, vote_create_failed_t &nFailCode, int &nTime )
 {
-	if ( !CBaseCSIssue::CanCallVote( iEntIndex, pszTypeString, pszDetails, nFailCode, nTime ) )
+	if ( !CBaseCSIssue::CanCallVote_Impl( iEntIndex, pszTypeString, pszDetails, nFailCode, nTime ) )
 		return false;
 
 	if ( CSGameRules() && CSGameRules()->IsQueuedMatchmaking() )
@@ -4734,7 +4512,7 @@ bool CSurrender::CanCallVote( int iEntIndex, const char *pszTypeString, const ch
 	return true;
 }
 
-bool CSurrender::CanTeamCallVote( int iTeam ) const
+bool CSurrender::CanTeamCallVote_Impl( int iTeam ) const
 {
 	if ( !CSGameRules() || !CSGameRules()->IsQueuedMatchmaking() )
 		return false;
@@ -4758,7 +4536,7 @@ bool CSurrender::CanTeamCallVote( int iTeam ) const
 //-----------------------------------------------------------------------------
 // Purpose: 
 //-----------------------------------------------------------------------------
-const char *CSurrender::GetDisplayString( void )
+const char *CSurrender::GetDisplayString_Impl( void )
 {
 	return "#SFUI_vote_surrender";
 }
@@ -4766,7 +4544,7 @@ const char *CSurrender::GetDisplayString( void )
 //-----------------------------------------------------------------------------
 // Purpose: 
 //-----------------------------------------------------------------------------
-const char *CSurrender::GetOtherTeamDisplayString( void )
+const char *CSurrender::GetOtherTeamDisplayString_Impl( void )
 {
 	return "#SFUI_otherteam_vote_surrender";
 }
@@ -4774,7 +4552,7 @@ const char *CSurrender::GetOtherTeamDisplayString( void )
 //-----------------------------------------------------------------------------
 // Purpose: 
 //-----------------------------------------------------------------------------
-const char *CSurrender::GetVotePassedString( void )
+const char *CSurrender::GetVotePassedString_Impl( void )
 {
 	return ( CSGameRules() && CSGameRules()->IsQueuedMatchmaking() ) ?  "#SFUI_vote_passed_surrender_q" : "#SFUI_vote_passed_surrender";
 }
@@ -4782,7 +4560,7 @@ const char *CSurrender::GetVotePassedString( void )
 //-----------------------------------------------------------------------------
 // Purpose: 
 //-----------------------------------------------------------------------------
-void CSurrender::ListIssueDetails( CBasePlayer *pForWhom )
+void CSurrender::ListIssueDetails_Impl( CBasePlayer *pForWhom )
 {
 	if ( !sv_vote_issue_surrender_allowed.GetBool() )
 		return;
@@ -4935,7 +4713,7 @@ void LoadEquipmentData()
 	for ( int i = 0; i < std::size( g_EquipmentInfo ); ++i )
 	{
 		WEAPON_FILE_INFO_HANDLE handle = g_WeaponDatabase.FindOrCreateWeaponInfo(g_EquipmentInfo[i].szClassName);
-		CCSWeaponInfo* pInfo = dynamic_cast<CCSWeaponInfo*>( g_WeaponDatabase.GetFileWeaponInfoFromHandle( handle ) );
+		CCSWeaponInfo* pInfo = static_cast<CCSWeaponInfo *>( g_WeaponDatabase.GetFileWeaponInfoFromHandle( handle ) );
 		if ( pInfo )
 		{
 			pInfo->m_weaponId = WeaponIdFromString( pInfo->szClassName );
@@ -4961,7 +4739,7 @@ const CCSWeaponInfo* GetWeaponInfo( CSWeaponID weaponID )
 		return nullptr;
 	}
 
-	CCSWeaponInfo *pWeaponInfo = dynamic_cast< CCSWeaponInfo* >( g_WeaponDatabase.GetFileWeaponInfoFromHandle( hWpnInfo ) );
+	CCSWeaponInfo *pWeaponInfo = static_cast<CCSWeaponInfo *>( g_WeaponDatabase.GetFileWeaponInfoFromHandle( hWpnInfo ) );
 
 	return pWeaponInfo;
 }
@@ -5001,7 +4779,7 @@ CSWeaponType WeaponClassFromWeaponID( CSWeaponID weaponID )
 	WEAPON_FILE_INFO_HANDLE	hWpnInfo = LookupWeaponInfoSlot(weaponStr  );
 	if ( hWpnInfo != GetInvalidWeaponInfoHandle() )
 	{
-		CCSWeaponInfo *pWeaponInfo = dynamic_cast< CCSWeaponInfo* >( GetFileWeaponInfoFromHandle( hWpnInfo ) );
+		CCSWeaponInfo *pWeaponInfo = static_cast<CCSWeaponInfo *>( GetFileWeaponInfoFromHandle( hWpnInfo ) );
 		if ( pWeaponInfo )
 		{
 			return pWeaponInfo->GetWeaponType();
@@ -5129,7 +4907,7 @@ int ParseEnumeration( KeyValues* pKeyValuesData, const char* szKeyName, const En
 	return iDefaultValue;
 }
 
-FileWeaponInfo_t* CreateWeaponInfo()
+CCSWeaponInfo* CreateWeaponInfo()
 {
 	return new CCSWeaponInfo;
 }
@@ -5142,6 +4920,57 @@ void ZeroObject( T* p )
 
 CCSWeaponInfo::CCSWeaponInfo()
 {
+	bParsedScript = false;
+	bLoadedHudElements = false;
+	szClassName[0] = 0;
+	szPrintName[0] = 0;
+
+	szViewModel[0] = 0;
+	szWorldModel[0] = 0;
+	szAnimationPrefix[0] = 0;
+	iSlot = 0;
+	iPosition = 0;
+	iMaxClip1 = 0;
+	iMaxClip2 = 0;
+	iDefaultClip1 = 0;
+	iDefaultClip2 = 0;
+	iWeight = 0;
+	iRumbleEffect = -1;
+	bAutoSwitchTo = false;
+	bAutoSwitchFrom = false;
+	iFlags = 0;
+	szAmmo1[0] = 0;
+	szAmmo2[0] = 0;
+	szAIAddOn[0] = 0;
+	std::memset( aShootSounds, 0, sizeof( aShootSounds ) );
+	iAmmoType = 0;
+	iAmmo2Type = 0;
+	m_bMeleeWeapon = false;
+	iSpriteCount = 0;
+	iconActive = 0;
+	iconInactive = 0;
+	iconAmmo = 0;
+	iconAmmo2 = 0;
+	iconCrosshair = 0;
+	iconAutoaim = 0;
+	iconZoomedCrosshair = 0;
+	iconZoomedAutoaim = 0;
+	bShowUsageHint = false;
+	m_bAllowFlipping = true;
+	m_bBuiltRightHanded = true;
+
+	if ( !ms_bWeaponInfoLookupInitialized )
+	{
+		ms_vecWeaponInfoLookup.push_back( new WeaponInfoLookup( __builtin_offsetof( CCSWeaponInfo, iMaxClip1 ), FIELD_INTEGER, "primary clip size" ) );
+		ms_vecWeaponInfoLookup.push_back( new WeaponInfoLookup( __builtin_offsetof( CCSWeaponInfo, iMaxClip2 ), FIELD_INTEGER, "secondary clip size" ) );
+		ms_vecWeaponInfoLookup.push_back( new WeaponInfoLookup( __builtin_offsetof( CCSWeaponInfo, iDefaultClip1 ), FIELD_INTEGER, "primary default clip size" ) );
+		ms_vecWeaponInfoLookup.push_back( new WeaponInfoLookup( __builtin_offsetof( CCSWeaponInfo, iDefaultClip2 ), FIELD_INTEGER, "secondary default clip size" ) );
+		ms_vecWeaponInfoLookup.push_back( new WeaponInfoLookup( __builtin_offsetof( CCSWeaponInfo, iSlot ), FIELD_INTEGER, "bucket slot" ) );
+
+		std::ranges::stable_sort( ms_vecWeaponInfoLookup, CWeaponInfoLookupListLess() );
+		ms_bWeaponInfoLookupInitialized = true;
+	}
+
 	m_weaponId = WEAPON_NONE;
 	m_flMaxSpeed[0] = m_flMaxSpeed[1] = 1; // This should always be set in the script.
 	m_iZoomLevels = 0;
@@ -5295,6 +5124,10 @@ CCSWeaponInfo::CCSWeaponInfo()
 
 }
 
+CCSWeaponInfo::~CCSWeaponInfo() noexcept
+{
+}
+
 bool CCSWeaponInfo::m_bCSWeaponInfoLookupInitialized;
 
 CSWeaponType CCSWeaponInfo::GetWeaponType( const CEconItemView* ) const
@@ -5364,7 +5197,7 @@ const std::vector< WeaponPaintableMaterial_t >* CCSWeaponInfo::GetPaintData( con
 
 void CCSWeaponInfo::Parse( KeyValues *pKeyValuesData, const char *szWeaponName )
 {
-	BaseClass::Parse( pKeyValuesData, szWeaponName );
+	BaseParse( pKeyValuesData, szWeaponName );
 
 	m_weaponId = WeaponIdFromString( szWeaponName );
 
@@ -5856,10 +5689,10 @@ GET_WEAPON_ATTR_FUNC( float,	GetRecoilMagnitude,				"recoil magnitude" )
 GET_WEAPON_ATTR_FUNC( float,	GetRecoilMagnitudeVariance,		"recoil magnitude variance" )
 GET_WEAPON_ATTR_FUNC( int,		GetTracerFrequency,				"tracer frequency" )
 
-GET_WEAPON_ATTR_FUNC( int,		GetPrimaryClipSize,				"primary clip size" )
-GET_WEAPON_ATTR_FUNC( int,		GetSecondaryClipSize,			"secondary clip size" )
-GET_WEAPON_ATTR_FUNC( int,		GetDefaultPrimaryClipSize,		"primary default clip size" )
-GET_WEAPON_ATTR_FUNC( int,		GetDefaultSecondaryClipSize,	"secondary default clip size" )
+GET_WEAPON_ATTR_FUNC( int,		GetPrimaryClipSize, 				"primary clip size" )
+GET_WEAPON_ATTR_FUNC( int,		GetSecondaryClipSize, 			"secondary clip size" )
+GET_WEAPON_ATTR_FUNC( int,		GetDefaultPrimaryClipSize, 		"primary default clip size" )
+GET_WEAPON_ATTR_FUNC( int,		GetDefaultSecondaryClipSize, 	"secondary default clip size" )
 
 GET_WEAPON_ATTR_FUNC( int,		GetKillAward,					"kill award" )
 GET_WEAPON_ATTR_FUNC( bool,		HasBurstMode,					"has burst mode" )
@@ -5883,8 +5716,8 @@ GET_WEAPON_ATTR_FUNC( float,	GetZoomTime0,					"zoom time 0" )
 GET_WEAPON_ATTR_FUNC( float,	GetZoomTime1,					"zoom time 1" )
 GET_WEAPON_ATTR_FUNC( float,	GetZoomTime2,					"zoom time 2" )
 
-GET_WEAPON_ATTR_FUNC( int,		GetPrimaryReserveAmmoMax,		"primary reserve ammo max" )
-GET_WEAPON_ATTR_FUNC( int,		GetSecondaryReserveAmmoMax,		"secondary reserve ammo max" )
+GET_WEAPON_ATTR_FUNC( int,		GetPrimaryReserveAmmoMax, 		"primary reserve ammo max" )
+GET_WEAPON_ATTR_FUNC( int,		GetSecondaryReserveAmmoMax, 		"secondary reserve ammo max" )
 
 WeaponRecoilData::WeaponRecoilData()
 {
@@ -5977,26 +5810,16 @@ void WeaponRecoilData::GenerateRecoilTable( RecoilData *data )
 
 void WeaponRecoilData::GetRecoilOffsets( CWeaponCSBase *pWeapon, int iMode, int iIndex, float& fAngle, float &fMagnitude )
 {
-	// Recoil offset tables are indexed by a weapon's definition index.
-	// Look for the existing table, otherwise generate it.
+	// Recoil offset tables are indexed by a weapon's definition index. A table depends only on the
+	// weapon's script data, and there is no item schema to generate them ahead of time, so each is
+	// generated the first time its weapon fires.
 
 	item_definition_index_t iDefIndex = (item_definition_index_t)pWeapon->GetCSWeaponID();
 
-	RecoilData *wepData = nullptr;
-	auto iMapLocation = m_mapRecoilTables.find( iDefIndex );
-	if ( iMapLocation == m_mapRecoilTables.end() )
-	{
-		contract_assert( !"Generating recoil table too late" ); // failed to find recoil table, need to re-generate!
-		wepData = m_mapRecoilTables.insert_or_assign( iDefIndex, std::make_unique< RecoilData >() ).first->second.get();
-		wepData->iItemDefIndex = iDefIndex;
-		GenerateRecoilTable( wepData );
-	}
-	else
-	{
-		wepData = iMapLocation->second.get();
-		contract_assert( wepData );
-		contract_assert( wepData->iItemDefIndex == iDefIndex );
-	}
+	GenerateRecoilPatternForItemDefinition( iDefIndex );
+	RecoilData *wepData = m_mapRecoilTables.find( iDefIndex )->second.get();
+	contract_assert( wepData );
+	contract_assert( wepData->iItemDefIndex == iDefIndex );
 
 	iIndex = iIndex % std::size( wepData->recoilTable[iMode] );
 	fAngle = wepData->recoilTable[iMode][iIndex].fAngle;

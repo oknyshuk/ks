@@ -9,7 +9,6 @@ import ks.core.dbg;
 import ks.core.platform;
 import ks.core.vprof;
 import ks.platform;
-import ks.simd;
 import ks.tier1.byte_reader;
 import ks.tier1.characterset;
 import ks.tier1.commandbuffer;
@@ -120,7 +119,7 @@ public:
 	std::string		m_sSubDir;
 	std::string		m_sAddCommands;
 };
-class CResListGenerator: public IResListGenerator
+class CResListGenerator
 {
 public:
 	enum
@@ -133,11 +132,11 @@ public:
 
 	CResListGenerator();
 
-	virtual void Init( char const *pchBaseDir, char const *pchGameDir );
-	virtual bool IsActive();
-	virtual void Shutdown();
-	virtual bool TickAndFixupCommandLine();
-	virtual bool ShouldContinue();
+	void Init( char const *pchBaseDir, char const *pchGameDir );
+	bool IsActive();
+	void Shutdown();
+	bool TickAndFixupCommandLine();
+	bool ShouldContinue();
 
 private:
 
@@ -167,7 +166,11 @@ private:
 };
 
 static CResListGenerator g_ResListGenerator;
-IResListGenerator *reslistgenerator = &g_ResListGenerator;
+void ResListGenerator_Init( char const *a, char const *b ) { g_ResListGenerator.Init( a, b ); }
+void ResListGenerator_Shutdown() { g_ResListGenerator.Shutdown(); }
+bool ResListGenerator_IsActive() { return g_ResListGenerator.IsActive(); }
+bool ResListGenerator_TickAndFixupCommandLine() { return g_ResListGenerator.TickAndFixupCommandLine(); }
+bool ResListGenerator_ShouldContinue() { return g_ResListGenerator.ShouldContinue(); }
 
 CResListGenerator::CResListGenerator() :
 	m_bInitialized( false ),

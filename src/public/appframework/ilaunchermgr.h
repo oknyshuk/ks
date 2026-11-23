@@ -9,7 +9,6 @@
 
 import std;
 import ks.platform;
-import ks.simd;
 import ks.tier1.iappsystem;
 import ks.tier1.createinterface;
 import ks.tier1.interfaces;
@@ -18,7 +17,6 @@ import ks.desktop;
 
 
 // if you rev this version also update materialsystem/cmaterialsystem.cpp CMaterialSystem::Connect as it defines the string directly
-inline constexpr const char *SDLMGR_INTERFACE_VERSION = "SDLMgrInterface002";
 
 
 class GLMDisplayDB;
@@ -28,14 +26,11 @@ class ILauncherMgr
 public:
 	// The one implementation is CSDLMgr (appframework/sdlmgr.cpp); these forward to it.
 
-	// App system protocol. Not an IAppSystem: CAppSystemGroup drives it by kind (see AppSystemRef).
-	bool Connect( CreateInterfaceFn factory );
+	// Lifetime: the startup code calls Connect, Init, Shutdown, Disconnect in a fixed order.
+	bool Connect();
 	void Disconnect();
-	void *QueryInterface( const char *pInterfaceName );
 	InitReturnVal_t Init();
 	void Shutdown();
-	const AppSystemInfo_t *GetDependencies() { return nullptr; }
-	void Reconnect( CreateInterfaceFn factory, const char *pInterfaceName ) {}
 
 	// Create the window.
 	bool CreateGameWindow( const char *pTitle, bool bWindowed, int width, int height, bool bDesktopFriendlyFullscreen );
@@ -53,6 +48,10 @@ public:
 
 	void SetWindowFullScreen( bool bFullScreen, int nWidth, int nHeight, bool bDesktopFriendlyFullscreen );
 	void PumpWindowsMessageLoop();
+
+	// For long stretches with no frame loop (loading): lets the window system see that we are alive
+	// (answers the compositor's pings) without taking events off the queue the input system drains.
+	void KeepWindowResponsive();
 		
 	void DestroyGameWindow();
 	void SetApplicationIcon( const char *pchAppIconFile );

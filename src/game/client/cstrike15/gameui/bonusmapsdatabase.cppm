@@ -8,13 +8,50 @@ module;
 #include "iachievementmgr.h"
 #include "iengineui.h"
 #include "GameUI/IGameUI.h"
-#include "game/client/IGameClientExports.h"
+// headers the original (pre-split) context of these declarations included
+#include <stddef.h>
+#include "cam_thirdperson.h"
+#include "eiface.h"
+#include "engine/IEngineTrace.h"
+#include "engine/IStaticPropMgr.h"
+#include "engine/ivdebugoverlay.h"
+#include "iclientnetworkable.h"
+#include "iefx.h"
+#include "igameevents.h"
+#include "inputsystem/iinputsystem.h"
+#include "irendertorthelperobject.h"
+#include "ivrenderview.h"
+#include "scenefilecache/ISceneFileCache.h"
+#include "tier2/tier2_logging.h"
+#include "videocfg/videocfg.h"
+#include "cdll_client_int.h"
+#include "client_textmessage.h"
+#include "shake.h"
+#include "vphysics_interface.h"
+#include "cdll_util.h"
+#include "iclientthinkable.h"
+#include "client_thinklist.h"
+#include "iclientalphaproperty.h"
+#include "edict.h"
+#include "client_class.h"
+#include "declare_class.h"
+#include "reflect_annotations.h"
+#include "predictable_entity.h"
+#include "materialsystem/itexture.h"
+#include "rope_physics.h"
+#include "rope_shared.h"
+#include "dt_recv.h"
+#include "dt_send.h"
+#include "networkvar.h"
+#include "view_shared.h"
+#include "viewangleanim.h"
+#include "usermessages_schema.h"
+
 module ks.client:cstrike15.gameui.bonusmapsdatabase;
 
 import std;
 import ks.core.platform;
 import ks.platform;
-import ks.simd;
 import ks.tier1.keyvalues;
 import ks.tier1.vector_ops;
 import ks.tier1.createinterface;
@@ -79,7 +116,7 @@ class CBonusMapsDatabase
 
 public:
 	CBonusMapsDatabase( void );
-	~CBonusMapsDatabase();
+	~CBonusMapsDatabase() noexcept;
 
 	bool ReadBonusMapSaveData( void );
 	bool WriteSaveData( void );
@@ -166,7 +203,6 @@ extern class IBik *bik;
 extern class IEngineUI *engineuifuncs;
 extern class IGameUIFuncs *gameuifuncs;
 extern class IEngineSound *enginesound;
-extern class IAchievementMgr *achievementmgr; 
 
 // Purpose: Defines the interface that the GameUI dll exports
 
@@ -177,18 +213,18 @@ inline constexpr auto MAX_BACKGROUND_MUSIC = 3;
 //-----------------------------------------------------------------------------
 // Purpose: Implementation of GameUI's exposed interface 
 //-----------------------------------------------------------------------------
-class CGameUI : public IGameUI
+class CGameUI
 {
 public:
 	CGameUI();
-	~CGameUI();
+	~CGameUI() noexcept;
 
-	virtual void Initialize( CreateInterfaceFn appFactory );
-	virtual void Connect( CreateInterfaceFn gameFactory );
-	virtual void Start();
-	virtual void Shutdown();
-	virtual void RunFrame();
-	virtual void PostInit();
+	void Initialize( CreateInterfaceFn appFactory );
+	void Connect( CreateInterfaceFn gameFactory );
+	void Start();
+	void Shutdown();
+	void RunFrame();
+	void PostInit();
 
 	// plays the startup mp3 when GameUI starts
 	void PlayGameStartupSound();
@@ -202,40 +238,40 @@ public:
 	void AllowEngineHideGameUI();
 
 	// notifications
-	virtual void OnGameUIActivated();
-	virtual void OnGameUIHidden();
-	virtual void OLD_OnConnectToServer( const char *game, int IP, int port );	// OLD: use OnConnectToServer2
-	virtual void OnConnectToServer2( const char *game, int IP, int connectionPort );
-	virtual void OnDisconnectFromServer();
-	virtual void OnLevelLoadingStarted( const char *levelName, bool bShowProgressDialog );
-	virtual void OnLevelLoadingFinished( bool bError, const char *failureReason, const char *extendedReason );
-	virtual void StartLoadingScreenForCommand( const char* command );
-	virtual void StartLoadingScreenForKeyValues( KeyValues* keyValues );
+	void OnGameUIActivated();
+	void OnGameUIHidden();
+	void OLD_OnConnectToServer( const char *game, int IP, int port );	// OLD: use OnConnectToServer2
+	void OnConnectToServer2( const char *game, int IP, int connectionPort );
+	void OnDisconnectFromServer();
+	void OnLevelLoadingStarted( const char *levelName, bool bShowProgressDialog );
+	void OnLevelLoadingFinished( bool bError, const char *failureReason, const char *extendedReason );
+	void StartLoadingScreenForCommand( const char* command );
+	void StartLoadingScreenForKeyValues( KeyValues* keyValues );
 
 	// progress
-	virtual bool UpdateProgressBar(float progress, const char *statusText, bool showDialog = true );
+	bool UpdateProgressBar(float progress, const char *statusText, bool showDialog = true );
 	// Shows progress desc, returns previous setting... (used with custom progress bars )
-	virtual bool SetShowProgressText( bool show );
-	virtual bool UpdateSecondaryProgressBar(float progress, const wchar_t *desc );
+	bool SetShowProgressText( bool show );
+	bool UpdateSecondaryProgressBar(float progress, const wchar_t *desc );
 
 	// Xbox 360
-	virtual void ShowMessageDialog( const char* messageID, const char* titleID );
+	void ShowMessageDialog( const char* messageID, const char* titleID );
 
-	virtual void CreateCommandMsgBox( const char* pszTitle, const char* pszMessage, bool showOk = true, bool showCancel = false, const char* okCommand = nullptr, const char* cancelCommand = nullptr, const char* closedCommand = nullptr, const char* pszLegend = nullptr );
-	virtual void CreateCommandMsgBoxInSlot( ECommandMsgBoxSlot slot, const char* pszTitle, const char* pszMessage, bool showOk = true, bool showCancel = false, const char* okCommand = nullptr, const char* cancelCommand = nullptr, const char* closedCommand = nullptr, const char* pszLegend = nullptr );
+	void CreateCommandMsgBox( const char* pszTitle, const char* pszMessage, bool showOk = true, bool showCancel = false, const char* okCommand = nullptr, const char* cancelCommand = nullptr, const char* closedCommand = nullptr, const char* pszLegend = nullptr );
+	void CreateCommandMsgBoxInSlot( ECommandMsgBoxSlot slot, const char* pszTitle, const char* pszMessage, bool showOk = true, bool showCancel = false, const char* okCommand = nullptr, const char* cancelCommand = nullptr, const char* closedCommand = nullptr, const char* pszLegend = nullptr );
 
 	// Allows the level loading progress to show map-specific info
-	virtual void SetProgressLevelName( const char *levelName );
+	void SetProgressLevelName( const char *levelName );
 
- 	virtual void NeedConnectionProblemWaitScreen();
+ 	void NeedConnectionProblemWaitScreen();
 
-	virtual void ShowPasswordUI( char const *pchCurrentPW );
+	void ShowPasswordUI( char const *pchCurrentPW );
 
-	virtual bool LoadingProgressWantsIsolatedRender( bool bContextValid );
+	bool LoadingProgressWantsIsolatedRender( bool bContextValid );
 
-	virtual void RestoreTopLevelMenu();
+	void RestoreTopLevelMenu();
 
- 	virtual void SetProgressOnStart();
+ 	void SetProgressOnStart();
  
  	// state
  	bool IsInLevel();
@@ -249,9 +285,9 @@ public:
 	void HideLoadingBackgroundDialog();
 	bool HasLoadingBackgroundDialog();
 
-	virtual bool IsPlayingFullScreenVideo();
+	bool IsPlayingFullScreenVideo();
 
-	virtual bool IsTransitionEffectEnabled();
+	bool IsTransitionEffectEnabled();
 
 	void SetBackgroundMusicDesired( bool bPlayMusic );
 
@@ -267,14 +303,14 @@ public:
 
 private:
 
-	virtual void StartProgressBar();
-	virtual bool ContinueProgressBar(float progressFraction, bool showDialog = true );
-	virtual void StopProgressBar(bool bError, const char *failureReason, const char *extendedReason = nullptr);
-	virtual bool SetProgressBarStatusText(const char *statusText, bool showDialog = true );
+	void StartProgressBar();
+	bool ContinueProgressBar(float progressFraction, bool showDialog = true );
+	void StopProgressBar(bool bError, const char *failureReason, const char *extendedReason = nullptr);
+	bool SetProgressBarStatusText(const char *statusText, bool showDialog = true );
 
 	//!! these functions currently not implemented
-	virtual void SetSecondaryProgressBar(float progress /* range [0..1] */);
-	virtual void SetSecondaryProgressBarText( const wchar_t *desc );
+	void SetSecondaryProgressBar(float progress /* range [0..1] */);
+	void SetSecondaryProgressBarText( const wchar_t *desc );
 
 	bool FindPlatformDirectory(char *platformDir, int bufferSize);
 	void GetUpdateVersion( char *pszProd, char *pszVer);
@@ -324,7 +360,6 @@ private:
 extern CGameUI &GameUI();
 
 // expose client interface
-extern IGameClientExports *GameClientExports();
 
 // Set by the player who "owns" the gameui/settings/etc.
 void SetGameUIActiveSplitScreenPlayerSlot( int nSlot );
@@ -467,7 +502,7 @@ class CGameUiSetActiveSplitScreenPlayerGuard
 {
 public:
 	explicit CGameUiSetActiveSplitScreenPlayerGuard( int slot );
-	~CGameUiSetActiveSplitScreenPlayerGuard();
+	~CGameUiSetActiveSplitScreenPlayerGuard() noexcept;
 private:
 	int	 m_nSaveSlot;
 };
@@ -483,7 +518,7 @@ class CModInfo
 {
 public:
 	CModInfo();
-	~CModInfo();
+	~CModInfo() noexcept;
 	void FreeModInfo();
 
 	// loads mod info from gameinfo.txt
@@ -527,7 +562,6 @@ extern CModInfo &ModInfo();
 
 namespace BaseModUI {
 
-	class CAsyncCtxUIOnDeviceAttached;
 	class CBaseModFrame;
 
 	extern const tokenset_t< const char * > s_characterPortraits[];
@@ -536,46 +570,6 @@ namespace BaseModUI {
 	//
 	//=============================================================================
 
-	//
-	// ISelectStorageDeviceClient
-	//
-	//		Client interface for device selector:
-	//			async flow is as follows:
-	//			client calls into SelectStorageDevice with its parameters established:
-	//				GetCtrlrIndex, ForceSelector, AllowDeclined
-	//			XUI blade shows up (or implicitly determines which device should be picked based on settings).
-	//			if OnSelectError callback fires, then the process failed.
-	//			if OnDeviceNotSelected fires, then the process is over, device not picked
-	//			if OnDeviceFull fires, then device has insufficient capacity and cannot be used
-	//			if OnDeviceSelected fires, then device has been picked and async operations on containers started
-	//				should wait for AfterDeviceMounted callback
-	//			when AfterDeviceMounted callback fires the device is fully mounted and ready
-	//
-	class ISelectStorageDeviceClient
-	{
-	public:
-		virtual int  GetCtrlrIndex() = 0;			// Controller index (0, 1, 2 or 3)
-		virtual bool ForceSelector() = 0;			// Whether device selector should be forcefully shown
-		virtual bool AllowDeclined() = 0;			// Whether declining storage device is allowed
-		virtual bool AllowAnyController() = 0;		// Whether any connected controller can be selecting storage or only game-committed
-
-		enum FailReason_t
-		{
-			FAIL_ERROR,
-			FAIL_NOT_SELECTED,
-			FAIL_FULL,
-			FAIL_CORRUPT
-		};
-		virtual void OnDeviceFail( FailReason_t eReason ) = 0; // Storage device has not been set
-		
-		virtual void OnDeviceSelected() = 0;		// After device has been picked in XUI blade, but before mounting symbolic roots and opening containers
-		virtual void AfterDeviceMounted() = 0;		// After device has been successfully mounted, configs processed, etc.
-	};
-
-	//
-	// CChangeStorageDevice
-	//
-	//		Should be used when user wants to change storage device
 	//
 class CChangeStorageDevice;   // declared only: it was never implemented
 
@@ -586,7 +580,7 @@ class CChangeStorageDevice;   // declared only: it was never implemented
 	{
 	public:
 		CUIGameData();
-		~CUIGameData();
+		~CUIGameData() noexcept;
 
 		static CUIGameData* Get();
 		static void Shutdown();
@@ -619,9 +613,6 @@ class CChangeStorageDevice;   // declared only: it was never implemented
 
 		const char *GetLocalPlayerName( int iController );
 
-		bool SelectStorageDevice( ISelectStorageDeviceClient *pSelectClient );
-		void OnDeviceAttached();
-		void OnCompletedAsyncDeviceAttached( CAsyncCtxUIOnDeviceAttached * job );
 
 		void OnGameUIHidden();
 
@@ -642,29 +633,6 @@ class CChangeStorageDevice;   // declared only: it was never implemented
 
 		void ReloadScheme();
 
-		//
-		// Implementation of async jobs
-		//	An async job is enqueued by calling "ExecuteAsync" with the proper job context.
-		//	Job's function "ExecuteAsync" is called on a separate thread.
-		//	After the job finishes the "Completed" function is called on the
-		//	main thread.
-		//
-		class CAsyncJobContext
-		{
-		public:
-			explicit CAsyncJobContext( float flLeastExecuteTime = 0.0f ) : m_flLeastExecuteTime( flLeastExecuteTime ), m_hThreadHandle( nullptr )  {}
-			virtual ~CAsyncJobContext() {}
-
-			virtual void ExecuteAsync() = 0;		// Executed on the secondary thread
-			virtual void Completed() = 0;			// Executed on the main thread
-
-		public:
-			void * volatile m_hThreadHandle;		// Handle to an async job thread waiting for
-			float m_flLeastExecuteTime;				// Least amount of time this job should keep executing
-		};
-
-		CAsyncJobContext *m_pAsyncJob;
-		void ExecuteAsync( CAsyncJobContext *pAsync );
 
 	private:
 		bool IsActiveSplitScreenPlayerSpectating( void );
@@ -688,7 +656,6 @@ class CChangeStorageDevice;   // declared only: it was never implemented
 		AsyncHandle_t	m_hStorageDeviceChangeHandle;
 		uint			m_iStorageID;
 		int				m_iStorageController;
-		ISelectStorageDeviceClient *m_pSelectStorageClient;
 		void OnSetStorageDeviceId( int iController, uint nDeviceId );
 	};
 

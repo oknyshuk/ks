@@ -3,13 +3,13 @@
 
 import ks.core.scratcharena;
 import ks.platform;
-import ks.simd;
 import ks.tier1.strtools;
 #include "BaseVSShader.h"
 
 #include "screenspaceeffect_vs20.inc"
 #include "floattoscreen_ps20.inc"
 #include "floattoscreen_ps20b.inc"
+#include "shader_classes.h"
 import std;
 
 BEGIN_VS_SHADER_FLAGS( floattoscreen, "Help for floattoscreen", SHADER_NOT_EDITABLE )

@@ -2,8 +2,6 @@
 // Copyright (c) 1996-2005 Valve Corporation
 
 module;
-#include <math.h>
-#include <time.h>
 #include "eiface.h"
 #include "igameevents.h"
 #include "networkvar.h"
@@ -20,11 +18,10 @@ module;
 #include "reflect_annotations.h"
 #include "string_t.h"
 #include "predictable_entity.h"
-#include "entity_dispatch.h"
 module ks.server;
 
-import :entity_dispatch;
 import std;
+import std.compat;
 import ks.core.basetypes;
 import ks.core.dbg;
 import ks.core.threadtools;
@@ -38,7 +35,6 @@ import ks.math.vector;
 import ks.math.vector2d;
 import ks.math.vmatrix;
 import ks.platform;
-import ks.simd;
 import ks.tier1.convar;
 import ks.tier1.exprevaluator;
 import ks.tier1.createinterface;
@@ -47,24 +43,46 @@ import ks.tier1.reflect_wirevar;
 import ks.tier1.registry;
 import ks.tier1.strtools;
 import ks.tier1.vector_ops;
-import :vscript;
-import :sharedvar;
+import :shared_defs;
+import :vscript_glue;
+import :game_system;
+import :weapon_info;
+import :entity_list;
+import :physics;
+import :animating;
+import :combat_character;
+import :breakable;
+import :props;
+import :triggers;
+import :env;
+import :effects;
+import :logic;
 import :player;
+import :gamerules;
+import :entity_io;
+import :entity;
+import :sharedvar;
+import :sound;
+import :tempent;
+import :flex;
 import ks.game.ai_activity;
-import :fish;
-import :baseentity;
-import :nav_4;
-import :entity_2;
+import :entity_handle;
+import :brush;
+import :nav;
+import :reflect_fields;
+import :phys_objects;
 import ks.game.shareddefs;
 import :cstrike15.bot.bot;
-import :entityutil;
+import :functors;
 import ks.game.gamemovement;
 import ks.game.mapentities_shared;
 import ks.core.types;
 import ks.core.wchartypes;
-import :cstrike15.cs_playeranimstate;
 import ks.core.random;
 import :econ.econ_item_schema_minimal;
+import :entity_kinds;
+import :basecombatcharacter_ents;
+import :gamesystem_kinds;
 
 class CBaseCombatCharacter;
 class CBaseCombatWeapon;
@@ -111,40 +129,6 @@ std::vector< std::vector< EHANDLE > > CBaseCombatCharacter::m_aFactions;
 //-----------------------------------------------------------------------------
 // Purpose: 
 //-----------------------------------------------------------------------------
-class CCleanupDefaultRelationShips : public CAutoGameSystem
-{
-public:
-	CCleanupDefaultRelationShips( char const *name ) : CAutoGameSystem( name )
-	{
-	}
-
-	virtual void Shutdown()
-	{
-		if ( CBaseCombatCharacter::m_DefaultRelationship != nullptr )
-		{
-			int iNumClasses = GameRules() ? GameRules()->NumEntityClasses() : LAST_SHARED_ENTITY_CLASS;
-			for ( int i=0; i<iNumClasses; ++i )
-			{
-				delete[] CBaseCombatCharacter::m_DefaultRelationship[ i ];
-			}
-
-			delete[] CBaseCombatCharacter::m_DefaultRelationship;
-			CBaseCombatCharacter::m_DefaultRelationship = nullptr;
-		}
-
-		if ( CBaseCombatCharacter::m_FactionRelationship != nullptr )
-		{
-			for( int i = 0; i < std::ssize( CBaseCombatCharacter::m_aFactions ); i++ )
-			{
-				delete[] CBaseCombatCharacter::m_FactionRelationship[ i ];
-				CBaseCombatCharacter::m_aFactions[ i ].clear(); CBaseCombatCharacter::m_aFactions[ i ].shrink_to_fit();
-			}
-			CBaseCombatCharacter::m_aFactions.clear(); CBaseCombatCharacter::m_aFactions.shrink_to_fit();
-			delete[] CBaseCombatCharacter::m_FactionRelationship;
-			CBaseCombatCharacter::m_FactionRelationship = nullptr;
-		}
-	}
-};
 
 static CCleanupDefaultRelationShips g_CleanupDefaultRelationships( "CCleanupDefaultRelationShips" );
 
@@ -1089,7 +1073,7 @@ void CBaseCombatCharacter::FixupBurningServerRagdoll( CBaseEntity *pRagdoll )
 		return;
 
 	// Move the fire effects entity to the ragdoll
-	CEntityFlame *pFireChild = dynamic_cast<CEntityFlame *>( GetEffectEntity() );
+	CEntityFlame *pFireChild = entity_cast<CEntityFlame>( GetEffectEntity() );
 	if ( pFireChild )
 	{
 		SetEffectEntity( nullptr );
@@ -1240,7 +1224,7 @@ void CBaseCombatCharacter::Event_Killed_Impl( const CTakeDamageInfo &info )
 	ClearLastKnownArea();
 }
 
-void CBaseCombatCharacter::Event_Dying( void )
+void CBaseCombatCharacter::Event_Dying_Impl( void )
 {
 }
 
@@ -1449,7 +1433,7 @@ void CBaseCombatCharacter::Weapon_DropAll( bool bDisallowWeaponPickup )
 static constexpr auto TOSS_HEIGHT_MAX = 300; // altitude of initial trace done to see how high something can be tossed
 
 // The velocity that tosses something from vecSpot1 to land at vecSpot2, or vec3_origin.
-static Vector VecCheckToss( CBaseEntity *pEntity, ITraceFilter *pFilter, Vector vecSpot1, Vector vecSpot2, float flHeightMaxRatio, float flGravityAdj, bool bRandomize, Vector *vecMins = nullptr, Vector *vecMaxs = nullptr )
+static Vector VecCheckToss( CBaseEntity *pEntity, TraceFilterView pFilter, Vector vecSpot1, Vector vecSpot2, float flHeightMaxRatio, float flGravityAdj, bool bRandomize, Vector *vecMins = nullptr, Vector *vecMaxs = nullptr )
 {
 	trace_t			tr;
 	Vector			vecMidPoint;// halfway point between Spot1 and Spot2
@@ -1571,7 +1555,7 @@ static Vector VecCheckToss( CBaseEntity *pEntity, Vector vecSpot1, Vector vecSpo
 // Input  : pWeapon - Weapon to drop/throw.
 //			pvecTarget - Position to throw it at, NULL for none.
 //-----------------------------------------------------------------------------
-void CBaseCombatCharacter::Weapon_Drop( CBaseCombatWeapon *pWeapon, const Vector *pvecTarget /* = NULL */, const Vector *pVelocity /* = NULL */ )
+void CBaseCombatCharacter::Weapon_Drop_Impl( CBaseCombatWeapon *pWeapon, const Vector *pvecTarget /* = NULL */, const Vector *pVelocity /* = NULL */ )
 {
 	if ( !pWeapon )
 		return;
@@ -1721,9 +1705,9 @@ void CBaseCombatCharacter::Weapon_Drop( CBaseCombatWeapon *pWeapon, const Vector
 //-----------------------------------------------------------------------------
 // Lighting origin
 //-----------------------------------------------------------------------------
-void CBaseCombatCharacter::SetLightingOriginRelative( CBaseEntity *pLightingOrigin )
+void CBaseCombatCharacter::SetLightingOriginRelative_Impl( CBaseEntity *pLightingOrigin )
 {
-	BaseClass::SetLightingOriginRelative( pLightingOrigin );
+	BaseClass::SetLightingOriginRelative_Impl( pLightingOrigin );
 	if ( GetActiveWeapon() )
 	{
 		GetActiveWeapon()->SetLightingOriginRelative( pLightingOrigin );
@@ -1734,7 +1718,7 @@ void CBaseCombatCharacter::SetLightingOriginRelative( CBaseEntity *pLightingOrig
 // Purpose:	Add new weapon to the character
 // Input  : New weapon
 //-----------------------------------------------------------------------------
-void CBaseCombatCharacter::Weapon_Equip( CBaseCombatWeapon *pWeapon )
+void CBaseCombatCharacter::Weapon_Equip_Impl( CBaseCombatWeapon *pWeapon )
 {
 	// Add the weapon to my weapon inventory
 	for (int i=0;i<MAX_WEAPONS;i++) 
@@ -1940,7 +1924,7 @@ CBaseCombatWeapon *CBaseCombatCharacter::Weapon_GetWpnForAmmo( int iAmmoIndex )
 // Input  : A weapon
 // Output :	true or false
 //-----------------------------------------------------------------------------
-bool CBaseCombatCharacter::Weapon_CanUse( CBaseCombatWeapon *pWeapon )
+bool CBaseCombatCharacter::Weapon_CanUse_Impl( CBaseCombatWeapon *pWeapon )
 {
 	acttable_t *pTable		= pWeapon->ActivityList();
 	int			actCount	= pWeapon->ActivityListCount();
@@ -2190,7 +2174,7 @@ int CBaseCombatCharacter::OnTakeDamage_Impl( const CTakeDamageInfo &info )
 	}
 }
 
-int CBaseCombatCharacter::OnTakeDamage_Alive( const CTakeDamageInfo &info )
+int CBaseCombatCharacter::OnTakeDamage_Alive_Impl( const CTakeDamageInfo &info )
 {
 	if ( GetFlags() & FL_GODMODE )
 		return 0;
@@ -2260,7 +2244,7 @@ int CBaseCombatCharacter::OnTakeDamage_Dead( const CTakeDamageInfo &info )
 // Input  :
 // Output :
 //-----------------------------------------------------------------------------
-QAngle CBaseCombatCharacter::BodyAngles()
+QAngle CBaseCombatCharacter::BodyAngles_Impl()
 {
 	return GetAbsAngles();
 }
@@ -2667,7 +2651,7 @@ int CBaseCombatCharacter::IRelationPriority( CBaseEntity *pTarget )
 // Input  :
 // Output :
 //-----------------------------------------------------------------------------
-Vector CBaseCombatCharacter::Weapon_ShootPosition( )
+Vector CBaseCombatCharacter::Weapon_ShootPosition_Impl( )
 {
 	Vector forward, right, up;
 
@@ -2690,7 +2674,7 @@ CBaseEntity *CBaseCombatCharacter::FindHealthItem( const Vector &vecPosition, co
 
 	for ( int i = 0; i < count; i++ )
 	{
-		CItem *pItem = dynamic_cast<CItem *>(list[ i ]);
+		CItem *pItem = entity_cast<CItem>(list[ i ]);
 
 		if( pItem )
 		{
@@ -2947,7 +2931,7 @@ void CBaseCombatCharacter::ApplyStressDamage( IPhysicsObject *pPhysics, bool bRe
 // Purpose: 
 // Output : const impactdamagetable_t
 //-----------------------------------------------------------------------------
-const impactdamagetable_t &CBaseCombatCharacter::GetPhysicsImpactDamageTable( void )
+const impactdamagetable_t &CBaseCombatCharacter::GetPhysicsImpactDamageTable_Impl( void )
 {
 	return gDefaultNPCImpactDamageTable;
 }
@@ -3147,7 +3131,7 @@ void CBaseCombatCharacter::InputKilledNPC( inputdata_t &inputdata )
 //-----------------------------------------------------------------------------
 // Purpose: Overload our muzzle flash and send it to any actively held weapon
 //-----------------------------------------------------------------------------
-void CBaseCombatCharacter::DoMuzzleFlash()
+void CBaseCombatCharacter::DoMuzzleFlash_Impl()
 {
 	// Our weapon takes our muzzle flash command
 	CBaseCombatWeapon *pWeapon = GetActiveWeapon();
@@ -3456,7 +3440,7 @@ bool CBaseCombatCharacter::SwitchToNextBestWeapon(CBaseCombatWeapon *pCurrent)
 // Input  :
 // Output : true is switch succeeded
 //-----------------------------------------------------------------------------
-bool CBaseCombatCharacter::Weapon_Switch( CBaseCombatWeapon *pWeapon, int viewmodelindex /*=0*/ ) 
+bool CBaseCombatCharacter::Weapon_Switch_Impl( CBaseCombatWeapon *pWeapon, int viewmodelindex /*=0*/ ) 
 {
 	if ( pWeapon == nullptr )
 		return false;
@@ -3493,7 +3477,7 @@ bool CBaseCombatCharacter::Weapon_Switch( CBaseCombatWeapon *pWeapon, int viewmo
 // Purpose: Returns whether or not we can switch to the given weapon.
 // Input  : pWeapon - 
 //-----------------------------------------------------------------------------
-bool CBaseCombatCharacter::Weapon_CanSwitchTo( CBaseCombatWeapon *pWeapon )
+bool CBaseCombatCharacter::Weapon_CanSwitchTo_Impl( CBaseCombatWeapon *pWeapon )
 {
 	if (IsPlayer())
 	{
@@ -3702,65 +3686,10 @@ make IsVisible fail.  Then checks points in space to get environmental reasons.
 This is LOS, plus invisibility and fog and smoke and such.
 */
 
-enum VisCacheResult_t
-{
-	VISCACHE_UNKNOWN = 0,
-	VISCACHE_IS_VISIBLE,
-	VISCACHE_IS_NOT_VISIBLE,
-};
 
 
-class CCombatCharVisCache : public CAutoGameSystemPerFrame
-{
-public:
-	virtual void FrameUpdatePreEntityThink();
-	virtual void LevelShutdownPreEntity();
 
-private:
-	struct VisCacheKey_t
-	{
-		CHandle< CBaseCombatCharacter >	m_hEntity1;
-		CHandle< CBaseCombatCharacter >	m_hEntity2;
-	};
-
-	struct CVisCacheKeyLess
-	{
-		bool operator()( const VisCacheKey_t &lhs, const VisCacheKey_t &rhs ) const
-		{
-			return ( std::memcmp( &lhs, &rhs, sizeof( VisCacheKey_t ) ) < 0 );
-		}
-	};
-
-	struct VisCacheEntry_t
-	{
-		float							m_flTime;
-		bool							m_bEntity1CanSeeEntity2;
-		bool							m_bEntity2CanSeeEntity1;
-	};
-
-	using VisCacheMap_t = std::map< VisCacheKey_t, VisCacheEntry_t, CVisCacheKeyLess >;
-
-public:
-	// An entry, and whether the caller's pair is stored the other way round.
-	struct VisCacheRef_t
-	{
-		VisCacheMap_t::iterator	m_it;
-		bool					m_bValid;
-		bool					m_bReverse;
-	};
-
-	VisCacheRef_t LookupVisibility( const CBaseCombatCharacter *pChar1, CBaseCombatCharacter *pChar2 );
-	VisCacheResult_t HasVisibility( const VisCacheRef_t &ref ) const;
-	void RegisterVisibility( const VisCacheRef_t &ref, bool bChar1SeesChar2, bool bChar2SeesChar1 );
-
-private:
-	VisCacheMap_t m_VisCache;
-
-	mutable int m_nTestCount;
-	mutable int m_nHitCount;
-};
-
-void CCombatCharVisCache::FrameUpdatePreEntityThink()
+void CCombatCharVisCache::FrameUpdatePreEntityThink_Impl()
 {
 	//	Msg( "test: %d/%d\n", m_nHitCount, m_nTestCount );
 
@@ -3781,7 +3710,7 @@ void CCombatCharVisCache::FrameUpdatePreEntityThink()
 	}
 }
 
-void CCombatCharVisCache::LevelShutdownPreEntity()
+void CCombatCharVisCache::LevelShutdownPreEntity_Impl()
 {
 	m_VisCache.clear();
 }
@@ -3925,35 +3854,6 @@ bool CBaseCombatCharacter::IsAbleToSee( CBaseCombatCharacter *pBCC, FieldOfViewC
 	return false;
 }
 
-class CTraceFilterNoCombatCharacters : public CTraceFilterSimple
-{
-public:
-	CTraceFilterNoCombatCharacters( const IHandleEntity *passentity = nullptr, int collisionGroup = COLLISION_GROUP_NONE )
-		: CTraceFilterSimple( passentity, collisionGroup )
-	{
-	}
-
-	virtual bool ShouldHitEntity( IHandleEntity *pHandleEntity, int contentsMask )
-	{
-		if ( CTraceFilterSimple::ShouldHitEntity( pHandleEntity, contentsMask ) )
-		{
-			CBaseEntity *pEntity = EntityFromEntityHandle( pHandleEntity );
-			if ( !pEntity )
-				return false;
-
-			if ( pEntity->MyCombatCharacterPointer() || pEntity->MyCombatWeaponPointer() )
-				return false;
-
-			// Honor BlockLOS - this lets us see through partially-broken doors, etc
-			if ( !pEntity->BlocksLOS() )
-				return false;
-
-			return true;
-		}
-
-		return false;
-	}
-};
 
 bool CBaseCombatCharacter::ComputeLOS( const Vector &vecEyePosition, const Vector &vecTarget ) const
 {
@@ -4082,4 +3982,23 @@ bool CBaseCombatCharacter::IsLineOfSightClear( const Vector &pos, LineOfSightChe
 	}
 }
 
-KS_ENTITY_ABSTRACT_KIND( CBaseCombatCharacter )
+
+CCleanupDefaultRelationShips::~CCleanupDefaultRelationShips() = default;
+CCombatCharVisCache::~CCombatCharVisCache() = default;
+
+CCleanupDefaultRelationShips::CCleanupDefaultRelationShips( char const *name) : CAutoGameSystem( name )
+{
+	m_kind = GameSystemKindIds::kind_of< CCleanupDefaultRelationShips >;
+}
+
+CCombatCharVisCache::CCombatCharVisCache()
+{
+	m_kind = GameSystemKindIds::kind_of< CCombatCharVisCache >;
+}
+
+
+CTraceFilterNoCombatCharacters::~CTraceFilterNoCombatCharacters() = default;
+
+CTraceFilterNoCombatCharacters::CTraceFilterNoCombatCharacters( const IHandleEntity *passentity, int collisionGroup) : CTraceFilterSimple( passentity, collisionGroup )
+{
+}

@@ -4,7 +4,6 @@
 
 import std;
 import ks.platform;
-import ks.simd;
 
 // Standard maximum +/- value of a joystick axis
 inline constexpr auto MAX_BUTTONSAMPLE = 32768;

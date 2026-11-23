@@ -6,7 +6,6 @@ import ks.core.platform;
 import ks.core.threadtools;
 import ks.core.types;
 import ks.platform;
-import ks.simd;
 import ks.tier1.convar;
 import ks.tier1.fmtstr;
 import ks.tier1.iappsystem;
@@ -16,16 +15,15 @@ import ks.tier1.strtools;
 #include "mm_title.h"
 
 import std;
-#include "gametypes/igametypes.h"
-
-extern IGameTypes *g_pGameTypes;
+#include "gametypes.h"
 
 
-CMatchTitle::CMatchTitle()
+
+IMatchTitle::IMatchTitle()
 {
 }
 
-CMatchTitle::~CMatchTitle()
+IMatchTitle::~IMatchTitle()
 {
 }
 
@@ -34,18 +32,18 @@ CMatchTitle::~CMatchTitle()
 // Init / shutdown
 //
 
-InitReturnVal_t CMatchTitle::Init()
+InitReturnVal_t IMatchTitle::Init()
 {
 	if ( IGameEventManager2 *mgr = g_pMatchExtensions->GetIGameEventManager2() )
 	{
-		mgr->AddListener( this, GameEventCallback_t( std::cw<&CMatchTitle::FireGameEvent>, this ), "server_pre_shutdown", false );
-		mgr->AddListener( this, GameEventCallback_t( std::cw<&CMatchTitle::FireGameEvent>, this ), "game_newmap", false );
-		mgr->AddListener( this, GameEventCallback_t( std::cw<&CMatchTitle::FireGameEvent>, this ), "finale_start", false );
-		mgr->AddListener( this, GameEventCallback_t( std::cw<&CMatchTitle::FireGameEvent>, this ), "round_start", false );
-		mgr->AddListener( this, GameEventCallback_t( std::cw<&CMatchTitle::FireGameEvent>, this ), "round_end", false );
-		mgr->AddListener( this, GameEventCallback_t( std::cw<&CMatchTitle::FireGameEvent>, this ), "difficulty_changed", false );
-		mgr->AddListener( this, GameEventCallback_t( std::cw<&CMatchTitle::FireGameEvent>, this ), "player_connect", false );
-		mgr->AddListener( this, GameEventCallback_t( std::cw<&CMatchTitle::FireGameEvent>, this ), "player_disconnect", false );
+		mgr->AddListener( this, GameEventCallback_t( std::cw<&IMatchTitle::FireGameEvent>, this ), "server_pre_shutdown", false );
+		mgr->AddListener( this, GameEventCallback_t( std::cw<&IMatchTitle::FireGameEvent>, this ), "game_newmap", false );
+		mgr->AddListener( this, GameEventCallback_t( std::cw<&IMatchTitle::FireGameEvent>, this ), "finale_start", false );
+		mgr->AddListener( this, GameEventCallback_t( std::cw<&IMatchTitle::FireGameEvent>, this ), "round_start", false );
+		mgr->AddListener( this, GameEventCallback_t( std::cw<&IMatchTitle::FireGameEvent>, this ), "round_end", false );
+		mgr->AddListener( this, GameEventCallback_t( std::cw<&IMatchTitle::FireGameEvent>, this ), "difficulty_changed", false );
+		mgr->AddListener( this, GameEventCallback_t( std::cw<&IMatchTitle::FireGameEvent>, this ), "player_connect", false );
+		mgr->AddListener( this, GameEventCallback_t( std::cw<&IMatchTitle::FireGameEvent>, this ), "player_disconnect", false );
 	}
 
 
@@ -54,7 +52,7 @@ InitReturnVal_t CMatchTitle::Init()
 	return INIT_OK;
 }
 
-void CMatchTitle::Shutdown()
+void IMatchTitle::Shutdown()
 {
 	if ( IGameEventManager2 *mgr = g_pMatchExtensions->GetIGameEventManager2() )
 	{
@@ -67,18 +65,18 @@ void CMatchTitle::Shutdown()
 // Implementation
 //
 
-uint64 CMatchTitle::GetTitleID()
+uint64 IMatchTitle::GetTitleID()
 {
 	return 0ull;
 }
 
-uint64 CMatchTitle::GetTitleServiceID()
+uint64 IMatchTitle::GetTitleServiceID()
 {
 	return 0ull;
 }
 
 
-uint64 CMatchTitle::GetTitleSettingsFlags()
+uint64 IMatchTitle::GetTitleSettingsFlags()
 {
 	return MATCHTITLE_SETTING_MULTIPLAYER
 		| MATCHTITLE_VOICE_INGAME
@@ -87,18 +85,18 @@ uint64 CMatchTitle::GetTitleSettingsFlags()
 
 
 
-void CMatchTitle::PrepareNetStartupParams( void *pNetStartupParams )
+void IMatchTitle::PrepareNetStartupParams( void *pNetStartupParams )
 {
 
 }
 
-int CMatchTitle::GetTotalNumPlayersSupported()
+int IMatchTitle::GetTotalNumPlayersSupported()
 {
 	return 64; // On PC this is not limited, return max number dedicated servers can ever run with
 }
 
 // Get a guest player name
-char const * CMatchTitle::GetGuestPlayerName( int iUserIndex )
+char const * IMatchTitle::GetGuestPlayerName( int iUserIndex )
 {
 	if ( ILocalize *pLocalize = g_pMatchExtensions->GetILocalize() )
 	{
@@ -115,7 +113,7 @@ char const * CMatchTitle::GetGuestPlayerName( int iUserIndex )
 
 // Sets up all necessary client-side convars and user info before
 // connecting to server
-void CMatchTitle::PrepareClientForConnect( KeyValues *pSettings )
+void IMatchTitle::PrepareClientForConnect( KeyValues *pSettings )
 {
 	int numPlayers = 1;
 
@@ -139,7 +137,7 @@ void CMatchTitle::PrepareClientForConnect( KeyValues *pSettings )
 	}
 }
 
-bool CMatchTitle::StartServerMap( KeyValues *pSettings )
+bool IMatchTitle::StartServerMap( KeyValues *pSettings )
 {
 	int numPlayers = 1;
 
@@ -176,7 +174,7 @@ bool CMatchTitle::StartServerMap( KeyValues *pSettings )
 //
 bool g_bPlayingTrainingMap = false;
 
-void CMatchTitle::OnEvent( KeyValues *pEvent )
+void IMatchTitle::OnEvent( KeyValues *pEvent )
 {
 	char const *szEvent = pEvent->GetName();
 	
@@ -233,7 +231,7 @@ void CMatchTitle::OnEvent( KeyValues *pEvent )
 //
 //
 
-void CMatchTitle::FireGameEvent( IGameEvent *pIGameEvent )
+void IMatchTitle::FireGameEvent( IGameEvent *pIGameEvent )
 {
 	// Parse the game event
 	char const *szGameEvent = pIGameEvent->GetName();
@@ -329,4 +327,7 @@ void CMatchTitle::FireGameEvent( IGameEvent *pIGameEvent )
 }
 
 //-----------------------------------------------------------------------------
-#include "../facade/imatchtitle.inl"
+
+void IMatchTitle::RunFrame()
+{
+}

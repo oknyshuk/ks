@@ -7,7 +7,6 @@ import std;
 import ks.core.basetypes;
 import ks.core.memalloc;
 import ks.platform;
-import ks.simd;
 import ks.tier1.strtools;
 
 // The class declaration helpers that do not depend on networkvar.h (which belongs to the game side
@@ -23,6 +22,7 @@ public:
 	{
 		void *pMem = MemAlloc_Alloc( nSize );
 		V_memset( pMem, 0, nSize );
+		asm volatile( "" : : "r"( pMem ) : "memory" ); // zeroing must survive: with -flifetime-dse GCC drops stores before a constructor
 		return pMem;
 	}
 
@@ -30,6 +30,7 @@ public:
 	{
 		void *pMem = MemAlloc_Alloc( nSize, pFileName, nLine );
 		V_memset( pMem, 0, nSize );
+		asm volatile( "" : : "r"( pMem ) : "memory" ); // zeroing must survive: with -flifetime-dse GCC drops stores before a constructor
 		return pMem;
 	}
 

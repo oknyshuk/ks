@@ -12,7 +12,6 @@
 import ks.core.cmdline;
 import ks.core.platform;
 import ks.platform;
-import ks.simd;
 import ks.tier1.interfaces;
 import ks.tier1.keyvalues;
 #include "TextConsoleUnix.h"
@@ -28,7 +27,7 @@ import std;
 
 inline constexpr const char *CONSOLE_LOG_FILE = "console.log";
 
-bool CTextConsoleUnix::Init( )
+bool CTextConsole::Init( )
 {
 	tty = stdout;
 	
@@ -65,28 +64,27 @@ bool CTextConsoleUnix::Init( )
 		g_pFullFileSystem->RemoveFile( CONSOLE_LOG_FILE, "GAME" );
 	}
 
-	return CTextConsole::Init();
+	return InitBase();
 }
 
 
-void CTextConsoleUnix::ShutDown( void )
+void CTextConsole::ShutDown( void )
 {
 	ks::platform::terminal_restore( termStored );
 	termStored = nullptr;
 
-	CTextConsole::ShutDown();
 }
 
 
 // return 0 if the kb isn't hit
-int CTextConsoleUnix::kbhit( void )
+int CTextConsole::kbhit( void )
 {
   /* Must be in raw or cbreak mode for this to work correctly. */
   return ks::platform::terminal_input_ready();
 }
 
 
-char * CTextConsoleUnix::GetLine( void )
+char * CTextConsole::GetLine( void )
 {
 	if ( !kbhit() ) // early return for 99.999% case :)
 		return nullptr;
@@ -226,7 +224,7 @@ char * CTextConsoleUnix::GetLine( void )
 }
 
 
-void CTextConsoleUnix::PrintRaw( char * pszMsg, int nChars )
+void CTextConsole::PrintRaw( char * pszMsg, int nChars )
 {
 	if ( m_bConDebug )
 	{
@@ -261,7 +259,7 @@ void CTextConsoleUnix::PrintRaw( char * pszMsg, int nChars )
 }
 
 
-void CTextConsoleUnix::Echo( char * pszMsg, int nChars )
+void CTextConsole::Echo( char * pszMsg, int nChars )
 {
 	if ( nChars == 0 )
 	{
@@ -278,7 +276,7 @@ void CTextConsoleUnix::Echo( char * pszMsg, int nChars )
 	}
 }
 
-int CTextConsoleUnix::GetWidth( void )
+int CTextConsole::GetWidth( void )
 {
 	int				nWidth;
 

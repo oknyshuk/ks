@@ -2,8 +2,8 @@
 // Copyright (c) 1996-2005 Valve Corporation
 
 module;
-#include <time.h>
 #include "cmodel.h"
+#include "inputsystem/ButtonCode.h"
 #include "iclientnetworkable.h"
 #include "iclientrenderable.h"
 #include "cdll_client_int.h"
@@ -19,33 +19,54 @@ module;
 #include "reflect_predmap.h"
 #include "reflect_recvtable.h"
 module ks.client;
+import :gamesystem_kinds;
+import :basecombatweapon;
 
+
+import :entity_kinds;
 import ks.core.vprof;
 import ks.math.compressed_vector;
 import ks.math.mathlib;
 import ks.math.vector;
 import ks.math.vmatrix;
 import ks.platform;
-import ks.simd;
 import ks.tier1.keyvalues;
 import ks.tier1.reflect_wirevar;
-import :iinput;
-import :props;
-import :baseanimatedtextureproxy;
-import :sharedvar;
-import :util;
-import :cstrike15.cs_player;
-import :cstrike15.cs_shareddefs;
+import :animating;
+import :brush;
+import :clientmode;
+import :combat_character;
+import :core_types;
+import :cstrike15.gamerules;
+import :cstrike15.hud;
+import :cstrike15.player;
+import :cstrike15.stats;
+import :cstrike15.weapons;
+import :effects;
+import :entity;
+import :entity_core;
+import :entity_handle;
+import :entity_list;
+import :env_lighting;
+import :flex;
+import :game_system;
+import :gamerules;
+import :hud_core;
+import :particles;
+import :player;
+import :reflect_fields;
+import :render;
+import :shared_defs;
+import :vscript_glue;
+import :weapon_info;
 import :precache;
 import ks.game.shareddefs;
 import :achievements_and_stats_interface;
-import :baseentity;
 import :cstrike15.cs_player_shared;
 import :econ.econ_item_schema_minimal;
 import ks.game.gamemovement;
-import :particlemgr;
-import :noopanimcontroller;
 import std;
+import std.compat;
 import ks.core.basetypes;
 import ks.core.dbg;
 import ks.core.numeric;
@@ -74,7 +95,7 @@ using namespace ::ks::reflect;
 //-----------------------------------------------------------------------------
 // Purpose: 
 //-----------------------------------------------------------------------------
-void CBaseCombatWeapon::SetDormant( bool bDormant )
+void CBaseCombatWeapon::SetDormant_Impl( bool bDormant )
 {
 	// If I'm going from active to dormant and I'm carried by another player, holster me.
 	if ( !IsDormant() && bDormant && GetOwner() && !IsCarriedByLocalPlayer() )
@@ -82,15 +103,15 @@ void CBaseCombatWeapon::SetDormant( bool bDormant )
 		Holster( nullptr );
 	}
 
-	BaseClass::SetDormant( bDormant );
+	BaseClass::SetDormant_Impl( bDormant );
 }
 
 //-----------------------------------------------------------------------------
 // Purpose: 
 //-----------------------------------------------------------------------------
-void CBaseCombatWeapon::NotifyShouldTransmit( ShouldTransmitState_t state )
+void CBaseCombatWeapon::NotifyShouldTransmit_Impl( ShouldTransmitState_t state )
 {
-	BaseClass::NotifyShouldTransmit(state);
+	BaseClass::NotifyShouldTransmit_Impl(state);
 
 	if (state == SHOULDTRANSMIT_END)
 	{
@@ -123,9 +144,9 @@ static inline bool ShouldDrawLocalPlayer( CBasePlayer *pl )
 //-----------------------------------------------------------------------------
 // Purpose: 
 //-----------------------------------------------------------------------------
-void CBaseCombatWeapon::OnRestore()
+void CBaseCombatWeapon::OnRestore_Impl()
 {
-	BaseClass::OnRestore();
+	BaseClass::OnRestore_Impl();
 
 	// if the player is holding this weapon, 
 	// mark it as just restored so it won't show as a new pickup
@@ -135,22 +156,22 @@ void CBaseCombatWeapon::OnRestore()
 	}
 }
 
-void CBaseCombatWeapon::UpdateOnRemove( void )
+void CBaseCombatWeapon::UpdateOnRemove_Impl( void )
 {
-	BaseClass::UpdateOnRemove();
+	BaseClass::UpdateOnRemove_Impl();
 }
 
 //-----------------------------------------------------------------------------
 // Purpose: 
 // Input  : bnewentity - 
 //-----------------------------------------------------------------------------
-void CBaseCombatWeapon::OnDataChanged( DataUpdateType_t updateType )
+void CBaseCombatWeapon::OnDataChanged_Impl( DataUpdateType_t updateType )
 {
 	// Must update visibility prior to calling OnDataChanged so that
 	// shadows are dealt with correctly.
 	UpdateVisibility();
 
-	BaseClass::OnDataChanged( updateType );
+	BaseClass::OnDataChanged_Impl( updateType );
 
 	// let the world model know we're updating, in case it wants to as well
 	CBaseWeaponWorldModel *pWeaponWorldModel = GetWeaponWorldModel();
@@ -216,7 +237,7 @@ bool CBaseCombatWeapon::IsCarrierAlive() const
 //-----------------------------------------------------------------------------
 // Should this object cast shadows?
 //-----------------------------------------------------------------------------
-ShadowType_t CBaseCombatWeapon::ShadowCastType()
+ShadowType_t CBaseCombatWeapon::ShadowCastType_Impl()
 {
 	if ( IsEffectActive( /*EF_NODRAW |*/ EF_NOSHADOW ) )
 		return SHADOWS_NONE;
@@ -246,7 +267,7 @@ void CBaseCombatWeapon::Redraw()
 //-----------------------------------------------------------------------------
 // Purpose: Draw the weapon's crosshair
 //-----------------------------------------------------------------------------
-void CBaseCombatWeapon::DrawCrosshair()
+void CBaseCombatWeapon::DrawCrosshair_Impl()
 {
 }
 //-----------------------------------------------------------------------------
@@ -335,9 +356,9 @@ bool CBaseCombatWeapon::GetShootPosition( Vector &vOrigin, QAngle &vAngles )
 	return false;
 }
 
-bool CBaseCombatWeapon::ShouldSuppressForSplitScreenPlayer( int nSlot )
+bool CBaseCombatWeapon::ShouldSuppressForSplitScreenPlayer_Impl( int nSlot )
 {
-	if ( BaseClass::ShouldSuppressForSplitScreenPlayer( nSlot ) )
+	if ( BaseClass::ShouldSuppressForSplitScreenPlayer_Impl( nSlot ) )
 	{
 		return true;
 	}
@@ -366,7 +387,7 @@ bool CBaseCombatWeapon::ShouldSuppressForSplitScreenPlayer( int nSlot )
 // Purpose: 
 // Output : Returns true on success, false on failure.
 //-----------------------------------------------------------------------------
-bool CBaseCombatWeapon::ShouldDraw( void )
+bool CBaseCombatWeapon::ShouldDraw_Impl( void )
 {
 
 	if ( IsEffectActive( EF_NODRAW ) )
@@ -427,7 +448,7 @@ bool CBaseCombatWeapon::IsFirstPersonSpectated( void )
 //----------------------------------------------------------------------------
 // Hooks into the fast path render system
 //----------------------------------------------------------------------------
-IClientModelRenderable*	CBaseCombatWeapon::GetClientModelRenderable()
+IClientModelRenderable*	CBaseCombatWeapon::GetClientModelRenderable_Impl()
 {
 	if ( !m_bReadyToDraw )
 		return 0;
@@ -437,14 +458,14 @@ IClientModelRenderable*	CBaseCombatWeapon::GetClientModelRenderable()
 
 	VerifyAndSetContextSensitiveWeaponModel();
 
-	return BaseClass::GetClientModelRenderable();
+	return BaseClass::GetClientModelRenderable_Impl();
 }
 
 //-----------------------------------------------------------------------------
 // Purpose: Render the weapon. Draw the Viewmodel if the weapon's being carried
 //			by this player, otherwise draw the worldmodel.
 //-----------------------------------------------------------------------------
-int CBaseCombatWeapon::DrawModel( int flags, const RenderableInstance_t &instance )
+int CBaseCombatWeapon::DrawModel_Impl( int flags, const RenderableInstance_t &instance )
 {
 	CVProfScope _( "CBaseCombatWeapon::DrawModel", 0, VPROF_BUDGETGROUP_MODEL_RENDERING, false, BUDGETFLAG_OTHER );
 	if ( !m_bReadyToDraw )
@@ -456,7 +477,7 @@ int CBaseCombatWeapon::DrawModel( int flags, const RenderableInstance_t &instanc
 	if( IsFirstPersonSpectated() )
 		return 0;
 
-	return BaseClass::DrawModel( flags, instance );
+	return BaseClass::DrawModel_Impl( flags, instance );
 }
 
 void CBaseCombatWeapon::ApplyThirdPersonStickers( CBaseAnimating *pWeaponModelTargetOverride )
@@ -570,7 +591,7 @@ void CBaseCombatWeapon::ApplyThirdPersonStickers( CBaseAnimating *pWeaponModelTa
 //-----------------------------------------------------------------------------
 // tool recording
 //-----------------------------------------------------------------------------
-void CBaseCombatWeapon::GetToolRecordingState( KeyValues *msg )
+void CBaseCombatWeapon::GetToolRecordingState_Impl( KeyValues *msg )
 {
 	if ( !ToolsEnabled() )
 		return;
@@ -585,7 +606,6 @@ class CBaseEntity;
 class CBasePlayer;
 class CBaseViewModel;
 class CBaseWeaponWorldModel;
-class FileWeaponInfo_t;
 
 using namespace ::ks::reflect;
 
@@ -649,15 +669,15 @@ void RecvProxy_WeaponWorldmodelCosmetics( const CRecvProxyData *pData, void *pSt
 	}
 }
 
-int CBaseWeaponWorldModel::DrawModel( int flags, const RenderableInstance_t &instance )
+int CBaseWeaponWorldModel::DrawModel_Impl( int flags, const RenderableInstance_t &instance )
 {
 	if ( (flags & STUDIO_RENDER) && ( IsEffectActive(EF_NODRAW) || !ShouldDraw() ) )
 		return 0;
 
-	return BaseClass::DrawModel( flags, instance );
+	return BaseClass::DrawModel_Impl( flags, instance );
 }
 
-void CBaseWeaponWorldModel::OnDataChanged( DataUpdateType_t type )
+void CBaseWeaponWorldModel::OnDataChanged_Impl( DataUpdateType_t type )
 {
 	// make sure world model custom materials and stickers are up-to-date
 	CBaseCombatWeapon *pWeaponParent = m_hCombatWeaponParent->Get();
@@ -686,7 +706,7 @@ void CBaseWeaponWorldModel::OnDataChanged( DataUpdateType_t type )
 		ResetCachedBoneIndices();
 	}
 
-	BaseClass::OnDataChanged( type );
+	BaseClass::OnDataChanged_Impl( type );
 
 	ValidateParent();
 
@@ -708,7 +728,7 @@ float *CBaseWeaponWorldModel::GetRenderClipPlane( void )
 	}
 }
 
-bool CBaseWeaponWorldModel::SetupBones( matrix3x4a_t *pBoneToWorldOut, int nMaxBones, int boneMask, float currentTime )
+bool CBaseWeaponWorldModel::SetupBones_Impl( matrix3x4a_t *pBoneToWorldOut, int nMaxBones, int boneMask, float currentTime )
 {
 	if ( GetMoveParent() && GetMoveParent()->IsPlayer() )
 	{
@@ -733,7 +753,7 @@ bool CBaseWeaponWorldModel::SetupBones( matrix3x4a_t *pBoneToWorldOut, int nMaxB
 			boneMask = BONE_USED_BY_VERTEX_LOD0;
 		}
 
-		return BaseClass::SetupBones( pBoneToWorldOut, nMaxBones, boneMask, currentTime );
+		return BaseClass::SetupBones_Impl( pBoneToWorldOut, nMaxBones, boneMask, currentTime );
 	}
 
 	//AssertMsgOnce( false, "Attempted to SetupBones on a dropped weapon world model with no player parent!\n" );
@@ -772,7 +792,7 @@ CBaseWeaponWorldModel::CBaseWeaponWorldModel( void )
 	SetUseParentLightingOrigin( true ); // don't set up bones when asked for lighting origin, just use parent's one (in this case player)
 }
 
-CBaseWeaponWorldModel::~CBaseWeaponWorldModel( void )
+CBaseWeaponWorldModel::~CBaseWeaponWorldModel() noexcept
 {
 }
 
@@ -877,7 +897,7 @@ bool CBaseWeaponWorldModel::HoldsPlayerAnimations( void )
 	return ( m_nHoldsPlayerAnims == WEAPON_PLAYER_ANIMS_AVAILABLE );
 }
 
-void CBaseWeaponWorldModel::FireEvent( const Vector& origin, const QAngle& angles, int event, const char *options )
+void CBaseWeaponWorldModel::FireEvent_Impl( const Vector& origin, const QAngle& angles, int event, const char *options )
 {
 	if ( event == AE_CL_EJECT_MAG )
 	{
@@ -893,7 +913,7 @@ void CBaseWeaponWorldModel::FireEvent( const Vector& origin, const QAngle& angle
 	}
 }
 
-bool CBaseWeaponWorldModel::ShouldDraw( void )
+bool CBaseWeaponWorldModel::ShouldDraw_Impl( void )
 {
 	CBaseCombatWeapon *pWeaponParent = m_hCombatWeaponParent->Get();
 	if ( !pWeaponParent )
@@ -907,7 +927,7 @@ bool CBaseWeaponWorldModel::ShouldDraw( void )
 	//                       This is seemingly done to simplify the code that deals with local player's active weapon (e.g. ironsight and effects rendering): GetLocalPlayer()->GetActiveWeapon(), when in the In-Eye mode, will always return the weapon to use for local effects (the one in the hands of the observer target).
 	CBaseCombatWeapon *pParentWeaponPlayerPrimary;
 	if ( g_HltvReplaySystem.GetHltvReplayDelay() )
-		pParentWeaponPlayerPrimary = pWeaponParentOwner->CBaseCombatCharacter::GetActiveWeapon(); // the ACTUAL active weapon, not a substitute from another player
+		pParentWeaponPlayerPrimary = pWeaponParentOwner->CBaseCombatCharacter::GetActiveWeapon_Impl(); // the ACTUAL active weapon, not a substitute from another player
 	else
 		pParentWeaponPlayerPrimary = pWeaponParentOwner->GetActiveWeapon();
 
@@ -956,14 +976,19 @@ void CBaseWeaponWorldModel::ApplyCustomMaterialsAndStickers( void )
 	pWeaponParent->ApplyThirdPersonStickers( this );
 }
 
-void CBaseCombatWeapon::UpdateVisibility( void )
+void CBaseCombatWeapon::UpdateVisibility_Impl( void )
 {
 	CBaseWeaponWorldModel *pWeaponWorldModel = GetWeaponWorldModel();
 	if ( pWeaponWorldModel )
 	{
 		pWeaponWorldModel->UpdateVisibility();
 	}
-	BaseClass::UpdateVisibility();
+	BaseClass::UpdateVisibility_Impl();
+}
+
+CEconItemView *CBaseCombatWeapon::GetEconItemView( void )
+{
+	return EntityKinds::dispatch< ^^CBaseCombatWeapon::GetEconItemView_Impl >( this, m_kind );
 }
 
 CBaseCombatWeapon::CBaseCombatWeapon()
@@ -1002,7 +1027,7 @@ CBaseCombatWeapon::CBaseCombatWeapon()
 //-----------------------------------------------------------------------------
 // Purpose: Destructor
 //-----------------------------------------------------------------------------
-CBaseCombatWeapon::~CBaseCombatWeapon( void )
+CBaseCombatWeapon::~CBaseCombatWeapon() noexcept
 {
 
 	CBaseWeaponWorldModel *pWeaponWorldModel = GetWeaponWorldModel();
@@ -1020,9 +1045,9 @@ CBaseCombatWeapon::~CBaseCombatWeapon( void )
 	InvalidateMdlCache();
 }
 
-void CBaseCombatWeapon::Activate( void )
+void CBaseCombatWeapon::Activate_Impl( void )
 {
-	BaseClass::Activate();
+	BaseClass::Activate_Impl();
 
 }
 
@@ -1052,7 +1077,7 @@ void CBaseCombatWeapon::GiveDefaultAmmo( void )
 //-----------------------------------------------------------------------------
 // Purpose: Set mode to world model and start falling to the ground
 //-----------------------------------------------------------------------------
-void CBaseCombatWeapon::Spawn( void )
+void CBaseCombatWeapon::Spawn_Impl( void )
 {
 	Precache();
 
@@ -1104,7 +1129,7 @@ const unsigned char *CBaseCombatWeapon::GetEncryptionKey( void )
 //-----------------------------------------------------------------------------
 // Purpose:
 //-----------------------------------------------------------------------------
-void CBaseCombatWeapon::Precache( void )
+void CBaseCombatWeapon::Precache_Impl( void )
 {
 	m_iPrimaryAmmoType = m_iSecondaryAmmoType = -1;
 
@@ -1182,7 +1207,7 @@ void CBaseCombatWeapon::Precache( void )
 //-----------------------------------------------------------------------------
 // Purpose: Get my data in the file weapon info array
 //-----------------------------------------------------------------------------
-const FileWeaponInfo_t &CBaseCombatWeapon::GetWpnData( void ) const
+const CCSWeaponInfo &CBaseCombatWeapon::GetWpnData( void ) const
 {
 	return *GetFileWeaponInfoFromHandle( m_hWeaponFileInfo );
 }
@@ -1190,7 +1215,7 @@ const FileWeaponInfo_t &CBaseCombatWeapon::GetWpnData( void ) const
 //-----------------------------------------------------------------------------
 // Purpose: 
 //-----------------------------------------------------------------------------
-const char *CBaseCombatWeapon::GetViewModel( int /*viewmodelindex = 0 -- this is ignored in the base class here*/ ) const
+const char *CBaseCombatWeapon::GetViewModel_Impl( int /*viewmodelindex = 0 -- this is ignored in the base class here*/ ) const
 {
 	return GetWpnData().GetViewModel( GetEconItemView(), (
 		( GetOwner() != nullptr && GetOwner()->IsPlayer() ) ? GetOwner()->GetTeamNumber() : 0
@@ -1200,7 +1225,7 @@ const char *CBaseCombatWeapon::GetViewModel( int /*viewmodelindex = 0 -- this is
 //-----------------------------------------------------------------------------
 // Purpose: 
 //-----------------------------------------------------------------------------
-const char *CBaseCombatWeapon::GetWorldModel( void ) const
+const char *CBaseCombatWeapon::GetWorldModel_Impl( void ) const
 {
 	return GetWpnData().GetWorldModel( GetEconItemView(), (
 		( GetOwner() != nullptr && GetOwner()->IsPlayer() ) ? GetOwner()->GetTeamNumber() : 0 
@@ -1319,7 +1344,7 @@ int CBaseCombatWeapon::GetPosition( void ) const
 //-----------------------------------------------------------------------------
 // Purpose: 
 //-----------------------------------------------------------------------------
-const char *CBaseCombatWeapon::GetName( void ) const
+const char *CBaseCombatWeapon::GetName_Impl( void ) const
 {
 	return GetWpnData().szClassName;
 }
@@ -1391,7 +1416,7 @@ CHudTexture const *CBaseCombatWeapon::GetSpriteZoomedAutoaim( void ) const
 //-----------------------------------------------------------------------------
 // Purpose: 
 //-----------------------------------------------------------------------------
-const char *CBaseCombatWeapon::GetShootSound( int iIndex ) const
+const char *CBaseCombatWeapon::GetShootSound_Impl( int iIndex ) const
 {
 	return GetWpnData().aShootSounds[ iIndex ];
 }
@@ -1441,7 +1466,7 @@ bool CBaseCombatWeapon::IsAllowedToSwitch( void )
 //-----------------------------------------------------------------------------
 // Purpose: Return true if this weapon can be selected via the weapon selection
 //-----------------------------------------------------------------------------
-bool CBaseCombatWeapon::CanBeSelected( void )
+bool CBaseCombatWeapon::CanBeSelected_Impl( void )
 {
 	if ( !VisibleInWeaponSelection() )
 		return false;
@@ -1507,7 +1532,7 @@ float CBaseCombatWeapon::GetWeaponIdleTime( void )
 //-----------------------------------------------------------------------------
 // Purpose: Drop/throw the weapon with the given velocity.
 //-----------------------------------------------------------------------------
-void CBaseCombatWeapon::Drop( const Vector &vecVelocity )
+void CBaseCombatWeapon::Drop_Impl( const Vector &vecVelocity )
 {
 }
 
@@ -1515,7 +1540,7 @@ void CBaseCombatWeapon::Drop( const Vector &vecVelocity )
 // Purpose: 
 // Input  : *pPicker - 
 //-----------------------------------------------------------------------------
-void CBaseCombatWeapon::OnPickedUp( CBaseCombatCharacter *pNewOwner )
+void CBaseCombatWeapon::OnPickedUp_Impl( CBaseCombatCharacter *pNewOwner )
 {
 }
 
@@ -1525,13 +1550,13 @@ void CBaseCombatWeapon::OnPickedUp( CBaseCombatCharacter *pNewOwner )
 //			&tr - 
 //			iTracerType - 
 //-----------------------------------------------------------------------------
-void CBaseCombatWeapon::MakeTracer( const Vector &vecTracerSrc, const trace_t &tr, int iTracerType )
+void CBaseCombatWeapon::MakeTracer_Impl( const Vector &vecTracerSrc, const trace_t &tr, int iTracerType )
 {
 	CBaseEntity *pOwner = GetOwner();
 
 	if ( pOwner == nullptr )
 	{
-		BaseClass::MakeTracer( vecTracerSrc, tr, iTracerType );
+		BaseClass::MakeTracer_Impl( vecTracerSrc, tr, iTracerType );
 		return;
 	}
 
@@ -1573,7 +1598,7 @@ void CBaseCombatWeapon::GiveTo( CBaseEntity *pOther )
 // Input  : pOther - the entity that touched me
 // Output :
 //-----------------------------------------------------------------------------
-void CBaseCombatWeapon::DefaultTouch( CBaseEntity *pOther )
+void CBaseCombatWeapon::DefaultTouch_Impl( CBaseEntity *pOther )
 {
 }
 
@@ -1672,10 +1697,10 @@ void CBaseCombatWeapon::Equip( CBaseCombatCharacter *pOwner )
 	VerifyAndSetContextSensitiveWeaponModel();
 }
 
-CStudioHdr* CBaseCombatWeapon::OnNewModel()
+CStudioHdr* CBaseCombatWeapon::OnNewModel_Impl()
 {
 	ClassifyWeaponModel();
-	return BaseClass::OnNewModel();
+	return BaseClass::OnNewModel_Impl();
 }
 
 void CBaseCombatWeapon::ClassifyWeaponModel( void )
@@ -1826,7 +1851,7 @@ void CBaseCombatWeapon::SetViewModelIndex( int index )
 // Purpose: 
 // Input  : iActivity - 
 //-----------------------------------------------------------------------------
-void CBaseCombatWeapon::SendViewModelAnim( int nSequence )
+void CBaseCombatWeapon::SendViewModelAnim_Impl( int nSequence )
 {
 	if ( !IsPredicted() )
 		return;
@@ -1915,7 +1940,7 @@ void CBaseCombatWeapon::SetViewModel()
 // Purpose: Set the desired activity for the weapon and its viewmodel counterpart
 // Input  : iActivity - activity to play
 //-----------------------------------------------------------------------------
-bool CBaseCombatWeapon::SendWeaponAnim( int iActivity )
+bool CBaseCombatWeapon::SendWeaponAnim_Impl( int iActivity )
 {
     iActivity = TranslateViewmodelHandActivity( (Activity)iActivity );
 	//For now, just set the ideal activity and be done with it
@@ -1944,7 +1969,7 @@ bool CBaseCombatWeapon::HasAnyAmmo( void )
 // Purpose: Returns true if the weapon currently has ammo or doesn't need ammo
 // Output :
 //-----------------------------------------------------------------------------
-bool CBaseCombatWeapon::HasPrimaryAmmo( void )
+bool CBaseCombatWeapon::HasPrimaryAmmo_Impl( void )
 {
 	// If I use a clip, and have some ammo in it, then I have ammo
 	if ( UsesClipsForAmmo1() )
@@ -2113,7 +2138,7 @@ bool CBaseCombatWeapon::ReloadOrSwitchWeapons( void )
 //			*szAnimExt - 
 // Output : Returns true on success, false on failure.
 //-----------------------------------------------------------------------------
-bool CBaseCombatWeapon::DefaultDeploy( char *szViewModel, char *szWeaponModel, int iActivity, char *szAnimExt )
+bool CBaseCombatWeapon::DefaultDeploy_Impl( char *szViewModel, char *szWeaponModel, int iActivity, char *szAnimExt )
 {
 	// Msg( "deploy %s at %f\n", GetClassname(), gpGlobals->curtime );
 
@@ -2163,7 +2188,7 @@ selects and deploys each weapon as you pass it. (sjb)
 //-----------------------------------------------------------------------------
 // Purpose: 
 //-----------------------------------------------------------------------------
-bool CBaseCombatWeapon::Deploy( )
+bool CBaseCombatWeapon::Deploy_Impl( )
 {
 	MDLCACHE_CRITICAL_SECTION();
 
@@ -2186,7 +2211,7 @@ Activity CBaseCombatWeapon::GetDrawActivity( void )
 //-----------------------------------------------------------------------------
 // Purpose: 
 //-----------------------------------------------------------------------------
-bool CBaseCombatWeapon::Holster( CBaseCombatWeapon *pSwitchingTo )
+bool CBaseCombatWeapon::Holster_Impl( CBaseCombatWeapon *pSwitchingTo )
 { 
 	MDLCACHE_CRITICAL_SECTION();
 
@@ -2236,7 +2261,7 @@ bool CBaseCombatWeapon::Holster( CBaseCombatWeapon *pSwitchingTo )
 	return true;
 }
 
-	void CBaseCombatWeapon::BoneMergeFastCullBloat( Vector &localMins, Vector &localMaxs, const Vector &thisEntityMins, const Vector &thisEntityMaxs ) const
+	void CBaseCombatWeapon::BoneMergeFastCullBloat_Impl( Vector &localMins, Vector &localMaxs, const Vector &thisEntityMins, const Vector &thisEntityMaxs ) const
 	{
 		// The default behavior pushes it out by BONEMERGE_FASTCULL_BBOX_EXPAND in all directions, but we can do better
 		// since we know the weapon will never point behind him.
@@ -2264,7 +2289,7 @@ void CBaseCombatWeapon::HideThink( void )
 //-----------------------------------------------------------------------------
 // Purpose: 
 //-----------------------------------------------------------------------------
-void CBaseCombatWeapon::ItemPreFrame( void )
+void CBaseCombatWeapon::ItemPreFrame_Impl( void )
 {
 	MaintainIdealActivity();
 }
@@ -2272,7 +2297,7 @@ void CBaseCombatWeapon::ItemPreFrame( void )
 //====================================================================================
 // WEAPON BEHAVIOUR
 //====================================================================================
-void CBaseCombatWeapon::ItemPostFrame( void )
+void CBaseCombatWeapon::ItemPostFrame_Impl( void )
 {
 	CBasePlayer *pOwner = ToBasePlayer( GetOwner() );
 	if (!pOwner)
@@ -2410,7 +2435,7 @@ void CBaseCombatWeapon::HandleFireOnEmpty()
 //-----------------------------------------------------------------------------
 // Purpose: Called each frame by the player PostThink, if the player's not ready to attack yet
 //-----------------------------------------------------------------------------
-void CBaseCombatWeapon::ItemBusyFrame( void )
+void CBaseCombatWeapon::ItemBusyFrame_Impl( void )
 {
 }
 
@@ -2611,13 +2636,13 @@ bool CBaseCombatWeapon::DefaultReload( int iClipSize1, int iClipSize2, int iActi
 //-----------------------------------------------------------------------------
 // Purpose: 
 //-----------------------------------------------------------------------------
-bool CBaseCombatWeapon::Reload( void )
+bool CBaseCombatWeapon::Reload_Impl( void )
 {
 	return DefaultReload( GetMaxClip1(), GetMaxClip2(), m_iReloadActivityIndex );
 }
 
 //=========================================================
-void CBaseCombatWeapon::WeaponIdle( void )
+void CBaseCombatWeapon::WeaponIdle_Impl( void )
 {
 	//Idle again if we've finished
 	if ( HasWeaponIdleTimeElapsed() )
@@ -2755,7 +2780,7 @@ void CBaseCombatWeapon::AbortReload( void )
 //-----------------------------------------------------------------------------
 // Purpose: Primary fire button attack
 //-----------------------------------------------------------------------------
-void CBaseCombatWeapon::PrimaryAttack( void )
+void CBaseCombatWeapon::PrimaryAttack_Impl( void )
 {
 	// If my clip is empty (and I use clips) start reload
 	if ( UsesClipsForAmmo1() && !m_iClip1 ) 
@@ -3031,29 +3056,6 @@ Activity CBaseCombatWeapon::ActivityOverride( Activity baseAct, bool *pRequired 
 	return baseAct;
 }
 
-class CWeaponList : public CAutoGameSystem
-{
-public:
-	CWeaponList( char const *name ) : CAutoGameSystem( name )
-	{
-	}
-
-	virtual void LevelShutdownPostEntity()  
-	{ 
-		m_list.clear();
-	}
-
-	void AddWeapon( CBaseCombatWeapon *pWeapon )
-	{
-		m_list.push_back( pWeapon );
-	}
-
-	void RemoveWeapon( CBaseCombatWeapon *pWeapon )
-	{
-		ks::erase_first( m_list, pWeapon );
-	}
-	std::vector< CBaseCombatWeapon * > m_list;
-};
 
 CWeaponList g_WeaponList( "CWeaponList" );
 
@@ -3233,3 +3235,165 @@ int CBaseCombatWeapon::GetReserveAmmoMax( AmmoPosition_t nAmmoPosition ) const
 	default: contract_assert( 0 ); return 0;
 	}
 }
+
+CWeaponList::CWeaponList( char const *name ) : CAutoGameSystem( name )
+{
+	m_kind = GameSystemKindIds::kind_of< CWeaponList >;
+}
+
+// the former virtuals of CBaseCombatWeapon, dispatched over the entity kinds (entity_kinds.cppm)
+auto CBaseCombatWeapon::AddViewmodelBob( CBaseViewModel *viewmodel, Vector &origin, QAngle &angles ) -> void
+{
+	return EntityKinds::dispatch< ^^CBaseCombatWeapon::AddViewmodelBob_Impl >( this, m_kind, viewmodel, origin, angles );
+}
+
+auto CBaseCombatWeapon::CalcViewmodelBob(  ) -> float
+{
+	return EntityKinds::dispatch< ^^CBaseCombatWeapon::CalcViewmodelBob_Impl >( this, m_kind );
+}
+
+auto CBaseCombatWeapon::CanBeSelected(  ) -> bool
+{
+	return EntityKinds::dispatch< ^^CBaseCombatWeapon::CanBeSelected_Impl >( this, m_kind );
+}
+
+auto CBaseCombatWeapon::CanDeploy(  ) -> bool
+{
+	return EntityKinds::dispatch< ^^CBaseCombatWeapon::CanDeploy_Impl >( this, m_kind );
+}
+
+auto CBaseCombatWeapon::DefaultDeploy( char *szViewModel, char *szWeaponModel, int iActivity, char *szAnimExt ) -> bool
+{
+	return EntityKinds::dispatch< ^^CBaseCombatWeapon::DefaultDeploy_Impl >( this, m_kind, szViewModel, szWeaponModel, iActivity, szAnimExt );
+}
+
+auto CBaseCombatWeapon::DefaultTouch( CBaseEntity *pOther ) -> void
+{
+	return EntityKinds::dispatch< ^^CBaseCombatWeapon::DefaultTouch_Impl >( this, m_kind, pOther );
+}
+
+auto CBaseCombatWeapon::Deploy(  ) -> bool
+{
+	return EntityKinds::dispatch< ^^CBaseCombatWeapon::Deploy_Impl >( this, m_kind );
+}
+
+auto CBaseCombatWeapon::DrawCrosshair(  ) -> void
+{
+	return EntityKinds::dispatch< ^^CBaseCombatWeapon::DrawCrosshair_Impl >( this, m_kind );
+}
+
+auto CBaseCombatWeapon::Drop( const Vector &vecVelocity ) -> void
+{
+	return EntityKinds::dispatch< ^^CBaseCombatWeapon::Drop_Impl >( this, m_kind, vecVelocity );
+}
+
+auto CBaseCombatWeapon::GetName(  ) const -> char const *
+{
+	return EntityKinds::dispatch< ^^CBaseCombatWeapon::GetName_Impl >( this, m_kind );
+}
+
+auto CBaseCombatWeapon::GetOriginalOwnerXuid(  ) const -> uint64
+{
+	return EntityKinds::dispatch< ^^CBaseCombatWeapon::GetOriginalOwnerXuid_Impl >( this, m_kind );
+}
+
+auto CBaseCombatWeapon::GetShootSound( int iIndex ) const -> char const *
+{
+	return EntityKinds::dispatch< ^^CBaseCombatWeapon::GetShootSound_Impl >( this, m_kind, iIndex );
+}
+
+auto CBaseCombatWeapon::GetViewModel( int viewmodelindex ) const -> const char *
+{
+	return EntityKinds::dispatch< ^^CBaseCombatWeapon::GetViewModel_Impl >( this, m_kind, viewmodelindex );
+}
+
+auto CBaseCombatWeapon::GetWeaponID(  ) const -> int
+{
+	return EntityKinds::dispatch< ^^CBaseCombatWeapon::GetWeaponID_Impl >( this, m_kind );
+}
+
+auto CBaseCombatWeapon::GetWorldModel(  ) const -> const char *
+{
+	return EntityKinds::dispatch< ^^CBaseCombatWeapon::GetWorldModel_Impl >( this, m_kind );
+}
+
+auto CBaseCombatWeapon::HasPrimaryAmmo(  ) -> bool
+{
+	return EntityKinds::dispatch< ^^CBaseCombatWeapon::HasPrimaryAmmo_Impl >( this, m_kind );
+}
+
+auto CBaseCombatWeapon::Holster( CBaseCombatWeapon *pSwitchingTo ) -> bool
+{
+	return EntityKinds::dispatch< ^^CBaseCombatWeapon::Holster_Impl >( this, m_kind, pSwitchingTo );
+}
+
+auto CBaseCombatWeapon::IsPredicted(  ) const -> bool
+{
+	return EntityKinds::dispatch< ^^CBaseCombatWeapon::IsPredicted_Impl >( this, m_kind );
+}
+
+auto CBaseCombatWeapon::IsZoomed(  ) const -> bool
+{
+	return EntityKinds::dispatch< ^^CBaseCombatWeapon::IsZoomed_Impl >( this, m_kind );
+}
+
+auto CBaseCombatWeapon::ItemBusyFrame(  ) -> void
+{
+	return EntityKinds::dispatch< ^^CBaseCombatWeapon::ItemBusyFrame_Impl >( this, m_kind );
+}
+
+auto CBaseCombatWeapon::ItemPostFrame(  ) -> void
+{
+	return EntityKinds::dispatch< ^^CBaseCombatWeapon::ItemPostFrame_Impl >( this, m_kind );
+}
+
+auto CBaseCombatWeapon::ItemPreFrame(  ) -> void
+{
+	return EntityKinds::dispatch< ^^CBaseCombatWeapon::ItemPreFrame_Impl >( this, m_kind );
+}
+
+auto CBaseCombatWeapon::OnFireEvent( CBaseViewModel *pViewModel, const Vector& origin, const QAngle& angles, int event, const char *options ) -> bool
+{
+	return EntityKinds::dispatch< ^^CBaseCombatWeapon::OnFireEvent_Impl >( this, m_kind, pViewModel, origin, angles, event, options );
+}
+
+auto CBaseCombatWeapon::OnPickedUp( CBaseCombatCharacter *pNewOwner ) -> void
+{
+	return EntityKinds::dispatch< ^^CBaseCombatWeapon::OnPickedUp_Impl >( this, m_kind, pNewOwner );
+}
+
+auto CBaseCombatWeapon::PrimaryAttack(  ) -> void
+{
+	return EntityKinds::dispatch< ^^CBaseCombatWeapon::PrimaryAttack_Impl >( this, m_kind );
+}
+
+auto CBaseCombatWeapon::Reload(  ) -> bool
+{
+	return EntityKinds::dispatch< ^^CBaseCombatWeapon::Reload_Impl >( this, m_kind );
+}
+
+auto CBaseCombatWeapon::SecondaryAttack(  ) -> void
+{
+	return EntityKinds::dispatch< ^^CBaseCombatWeapon::SecondaryAttack_Impl >( this, m_kind );
+}
+
+auto CBaseCombatWeapon::SendViewModelAnim( int nSequence ) -> void
+{
+	return EntityKinds::dispatch< ^^CBaseCombatWeapon::SendViewModelAnim_Impl >( this, m_kind, nSequence );
+}
+
+auto CBaseCombatWeapon::SendWeaponAnim( int iActivity ) -> bool
+{
+	return EntityKinds::dispatch< ^^CBaseCombatWeapon::SendWeaponAnim_Impl >( this, m_kind, iActivity );
+}
+
+auto CBaseCombatWeapon::SetOriginalOwnerXuid( uint32 _a0, uint32 _a1 ) -> void
+{
+	return EntityKinds::dispatch< ^^CBaseCombatWeapon::SetOriginalOwnerXuid_Impl >( this, m_kind, _a0, _a1 );
+}
+
+auto CBaseCombatWeapon::WeaponIdle(  ) -> void
+{
+	return EntityKinds::dispatch< ^^CBaseCombatWeapon::WeaponIdle_Impl >( this, m_kind );
+}
+

@@ -9,8 +9,8 @@ import ks.core.vprof;
 import ks.math.mathlib;
 import ks.math.ssemath;
 import ks.platform;
-import ks.simd;
 import std;
+import std.compat;
 #include "bitmap/floatbitmap.h"
 
 

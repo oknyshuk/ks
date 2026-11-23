@@ -6,7 +6,6 @@ import std;
 import ks.core.platform;
 import ks.core.types;
 import ks.platform;
-import ks.simd;
 struct TitleDataFieldsDescription_t;
 
 struct UserProfileData
@@ -42,12 +41,12 @@ public:
 
 public:
 	//Info
-	virtual XUID GetXUID() = 0;
-	virtual int GetPlayerIndex() = 0;
+	XUID GetXUID() { return 0; }
+	int GetPlayerIndex() { return -1; }
 
-	virtual char const * GetName() = 0;
+	char const * GetName() { return ""; }
 
-	virtual OnlineState_t GetOnlineState() = 0;
+	OnlineState_t GetOnlineState() { return STATE_OFFLINE; }
 };
 
 struct MatchmakingData;
@@ -56,16 +55,16 @@ class IPlayerRankingDataStore;
 class IPlayerLocal : public IPlayer
 {
 public:
-	virtual const UserProfileData& GetPlayerProfileData() = 0;
+	const UserProfileData& GetPlayerProfileData() { static const UserProfileData s_empty{}; return s_empty; }
 
-	virtual MatchmakingData * GetPlayerMatchmakingData( void ) = 0;
-	virtual void UpdatePlayerMatchmakingData( int mmDataType ) = 0;
-	virtual void ResetPlayerMatchmakingData( int mmDataScope ) = 0;
+	MatchmakingData * GetPlayerMatchmakingData( void ) { return nullptr; }
+	void UpdatePlayerMatchmakingData( int mmDataType ) {}
+	void ResetPlayerMatchmakingData( int mmDataScope ) {}
 
-	virtual const void * GetPlayerTitleData( int iTitleDataIndex ) = 0;
-	virtual void UpdatePlayerTitleData( TitleDataFieldsDescription_t const *fdKey, const void *pvNewTitleData, int numNewBytes ) = 0;
+	const void * GetPlayerTitleData( int iTitleDataIndex ) { return nullptr; }
+	void UpdatePlayerTitleData( TitleDataFieldsDescription_t const *fdKey, const void *pvNewTitleData, int numNewBytes ) {}
 
-	virtual void SetNeedsSave( void ) = 0;
+	void SetNeedsSave( void ) {}
 
-	virtual bool IsTitleDataStorageConnected( void ) = 0;
+	bool IsTitleDataStorageConnected( void ) { return false; }
 };

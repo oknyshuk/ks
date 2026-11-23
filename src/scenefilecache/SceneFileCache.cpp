@@ -11,10 +11,8 @@ import ks.core.memalloc;
 import ks.core.platform;
 import ks.core.wchartypes;
 import ks.platform;
-import ks.simd;
 import ks.tier1.checksum_crc;
 import ks.tier1.iappsystem;
-import ks.tier1.createinterface;
 import ks.tier1.interfaces;
 import ks.tier1.lzmadecoder;
 import ks.tier1.strtools;
@@ -25,53 +23,18 @@ import ks.tier1.strtools;
 
 IFileSystem	*filesystem = nullptr;
 																				
-class CSceneFileCache : public ISceneFileCache
+
+bool ISceneFileCache::Connect()
 {
-public:
-	// App system protocol
-	bool			Connect( CreateInterfaceFn factory );
-	void			Disconnect();
-	void			*QueryInterface( const char *pInterfaceName ) { return nullptr; }
-	InitReturnVal_t Init();
-	void			Shutdown();
-
-	// ISceneFileCache
-	// Physically reloads image from disk
-	void			Reload();
-
-	std::size_t			GetSceneBufferSize( char const *pFilename );
-	bool			GetSceneData( char const *pFilename, byte *buf, std::size_t bufsize );
-
-	// alternate resident image implementation
-	bool			GetSceneCachedData( char const *pFilename, SceneCachedData_t *pData );
-	short			GetSceneCachedSound( int iScene, int iSound );
-	const char		*GetSceneString( short stringId );
-
-private:
-	// alternate implementation - uses a resident baked image of the file cache, contains all the compiled VCDs
-	// single i/o read at startup to mount the image
-	int						FindSceneInImage( const char *pSceneName );
-	bool					GetSceneDataFromImage( const char *pSceneName, int iIndex, byte *pData, std::size_t *pLength );
-
-private:
-	std::vector< std::byte >		m_SceneImageFile;
-};
-
-bool CSceneFileCache::Connect( CreateInterfaceFn factory )
-{
-	if ( (filesystem = (IFileSystem *)factory( FILESYSTEM_INTERFACE_VERSION,nullptr )) == nullptr )
-	{
-		return false;
-	}
-	
+	filesystem = g_pFullFileSystem;
 	return true;
 }
 
-void CSceneFileCache::Disconnect()
+void ISceneFileCache::Disconnect()
 {
 }
 
-InitReturnVal_t CSceneFileCache::Init()
+InitReturnVal_t ISceneFileCache::Init()
 {
 	const char *pSceneImageName = "scenes/scenes"".image";
 
@@ -85,7 +48,7 @@ InitReturnVal_t CSceneFileCache::Init()
 			if ( pHeader->nId != SCENE_IMAGE_ID || 
 				pHeader->nVersion != SCENE_IMAGE_VERSION )
 			{
-				Error( "CSceneFileCache: Bad scene image file %s\n", pSceneImageName );
+				Error( "ISceneFileCache: Bad scene image file %s\n", pSceneImageName );
 			}
 		}
 	}
@@ -93,19 +56,19 @@ InitReturnVal_t CSceneFileCache::Init()
 	return INIT_OK;
 }
 
-void CSceneFileCache::Shutdown()
+void ISceneFileCache::Shutdown()
 {
 	std::vector< std::byte >().swap( m_SceneImageFile );
 }
 
 // Physically reloads image from disk
-void CSceneFileCache::Reload()
+void ISceneFileCache::Reload()
 {
 	Shutdown();
 	Init();
 }
 
-std::size_t CSceneFileCache::GetSceneBufferSize( char const *pFilename )
+std::size_t ISceneFileCache::GetSceneBufferSize( char const *pFilename )
 {
 	std::size_t returnSize = 0;
 
@@ -118,7 +81,7 @@ std::size_t CSceneFileCache::GetSceneBufferSize( char const *pFilename )
 	return returnSize;
 }
 
-bool CSceneFileCache::GetSceneData( char const *pFilename, byte *buf, std::size_t bufsize )
+bool ISceneFileCache::GetSceneData( char const *pFilename, byte *buf, std::size_t bufsize )
 {
 	contract_assert( pFilename );
 	contract_assert( buf );
@@ -133,7 +96,7 @@ bool CSceneFileCache::GetSceneData( char const *pFilename, byte *buf, std::size_
 	return GetSceneDataFromImage( pFilename, FindSceneInImage( fn ), buf, &nLength );
 }
 
-bool CSceneFileCache::GetSceneCachedData( char const *pFilename, SceneCachedData_t * __restrict__ pData )
+bool ISceneFileCache::GetSceneCachedData( char const *pFilename, SceneCachedData_t * __restrict__ pData )
 {
 	int iScene = FindSceneInImage( pFilename );
 	SceneImageHeader_t *pHeader = (SceneImageHeader_t *)m_SceneImageFile.data();
@@ -159,7 +122,7 @@ bool CSceneFileCache::GetSceneCachedData( char const *pFilename, SceneCachedData
 	return true;
 }
 
-short CSceneFileCache::GetSceneCachedSound( int iScene, int iSound )
+short ISceneFileCache::GetSceneCachedSound( int iScene, int iSound )
 {
 	SceneImageHeader_t *pHeader = (SceneImageHeader_t *)m_SceneImageFile.data();
 	if ( !pHeader || iScene < 0 || iScene >= pHeader->nNumScenes )
@@ -180,7 +143,7 @@ short CSceneFileCache::GetSceneCachedSound( int iScene, int iSound )
 	return pSummary->soundStrings[iSound];
 }
 
-const char *CSceneFileCache::GetSceneString( short stringId )
+const char *ISceneFileCache::GetSceneString( short stringId )
 {
 	SceneImageHeader_t *pHeader = (SceneImageHeader_t *)m_SceneImageFile.data();
 	if ( !pHeader || stringId < 0 || stringId >= pHeader->nNumStrings )
@@ -195,7 +158,7 @@ const char *CSceneFileCache::GetSceneString( short stringId )
 //-----------------------------------------------------------------------------
 //  Returns -1 if not found, otherwise [0..n] index.
 //-----------------------------------------------------------------------------
-int CSceneFileCache::FindSceneInImage( const char *pSceneName )
+int ISceneFileCache::FindSceneInImage( const char *pSceneName )
 {
 	SceneImageHeader_t *pHeader = (SceneImageHeader_t *)m_SceneImageFile.data();
 	if ( !pHeader )
@@ -251,7 +214,7 @@ int CSceneFileCache::FindSceneInImage( const char *pSceneName )
 //-----------------------------------------------------------------------------
 //  Returns true if success, false otherwise. Caller must free ouput scene data
 //-----------------------------------------------------------------------------
-bool CSceneFileCache::GetSceneDataFromImage( const char *pFileName, int iScene, byte *pSceneData, std::size_t *pSceneLength )
+bool ISceneFileCache::GetSceneDataFromImage( const char *pFileName, int iScene, byte *pSceneData, std::size_t *pSceneLength )
 {
 	SceneImageHeader_t *pHeader = (SceneImageHeader_t *)m_SceneImageFile.data();
 	if ( !pHeader || iScene < 0 || iScene >= pHeader->nNumScenes )
@@ -310,9 +273,5 @@ bool CSceneFileCache::GetSceneDataFromImage( const char *pFileName, int iScene, 
 	return true;
 }
 
-static CSceneFileCache g_SceneFileCache;
-static InterfaceReg s_Reg_CSceneFileCache_ISceneFileCache( []() -> void * { return static_cast<ISceneFileCache *>( &g_SceneFileCache ); }, SCENE_FILE_CACHE_INTERFACE_VERSION );;
+ISceneFileCache g_SceneFileCache;
 
-
-// The ISceneFileCache members forward to CSceneFileCache
-#include "facade/iscenefilecache.inl"

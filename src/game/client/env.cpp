@@ -2,9 +2,7 @@
 // Copyright (c) 1996-2007 Valve Corporation
 
 module;
-#include <math.h>
 #include <stdarg.h>
-#include <stdio.h>
 #include "client_class.h"
 #include "reflect_recvtable.h"
 #include "edict.h"
@@ -17,7 +15,6 @@ module;
 #include "basehandle.h"
 #include "declare_class.h"
 #include "reflect_annotations.h"
-#include "particlemgr.h"
 #include "engine/ivmodelinfo.h"
 #include "videocfg/videocfg.h"
 #include "cdll_client_int.h"
@@ -25,26 +22,50 @@ module;
 #include "renderparm.h"
 #include "networkvar.h"
 module ks.client;
+import :gamesystem_kinds;
+import :env;
 
+
+import :entity_kinds;
 import ks.math.compressed_vector;
 import ks.math.vector;
 import ks.platform;
-import ks.simd;
 import ks.tier1.convar;
 import ks.tier1.iconvar;
 import ks.tier1.createinterface;
 import ks.tier1.reflect_wirevar;
 import ks.tier1.registry;
-import :props;
-import :baseanimatedtextureproxy;
-import :basetoggle;
-import :baseentity;
-import :util;
+import :animating;
+import :brush;
+import :clientmode;
+import :combat_character;
+import :core_types;
+import :cstrike15.gamerules;
+import :cstrike15.hud;
+import :cstrike15.player;
+import :cstrike15.stats;
+import :cstrike15.weapons;
+import :effects;
+import :entity;
+import :entity_core;
+import :entity_handle;
+import :entity_list;
+import :env_lighting;
+import :flex;
+import :game_system;
+import :gamerules;
+import :hud_core;
+import :particles;
+import :player;
+import :reflect_fields;
+import :render;
+import :shared_defs;
+import :vscript_glue;
+import :weapon_info;
 import :precache;
-import :noopanimcontroller;
-import :iinput;
-import :sharedvar;
+import :smoke;
 import std;
+import std.compat;
 import ks.core.basetypes;
 import ks.core.dbg;
 import ks.core.platform;
@@ -61,7 +82,6 @@ import ks.math.volumeculler;
 import ks.math.vplane;
 import ks.tier1.interfaces;
 import ks.tier1.strtools;
-import :particlemgr;
 import :achievements_and_stats_interface;
 import ks.game.gamemovement;
 import ks.game.mapentities_shared;
@@ -85,7 +105,7 @@ static CSpatialEntityMgr s_EnvAmbientLightMgr;
 
 IMPLEMENT_REFLECT_CLIENTCLASS( CEnvAmbientLight, DT_EnvAmbientLight, CEnvAmbientLight )
 
-void CEnvAmbientLight::ApplyAccumulation( void )
+void CEnvAmbientLight::ApplyAccumulation_Impl( void )
 {
 	Vector rgbVal = BlendedValue();
 
@@ -109,12 +129,12 @@ void CEnvAmbientLight::ApplyAccumulation( void )
 	}
 }
 
-void CEnvAmbientLight::AddToPersonalSpatialEntityMgr( void )
+void CEnvAmbientLight::AddToPersonalSpatialEntityMgr_Impl( void )
 {
 	s_EnvAmbientLightMgr.AddSpatialEntity( this );
 }
 
-void CEnvAmbientLight::RemoveFromPersonalSpatialEntityMgr( void )
+void CEnvAmbientLight::RemoveFromPersonalSpatialEntityMgr_Impl( void )
 {
 	s_EnvAmbientLightMgr.RemoveSpatialEntity( this );
 }
@@ -133,9 +153,9 @@ void CEnvAmbientLight::SetColor( const Vector &vecColor, float flLerpTime )
 	m_colorTimer.Start( flLerpTime );
 }
 
-void CEnvAmbientLight::ClientThink( void )
+void CEnvAmbientLight::ClientThink_Impl( void )
 {
-	BaseClass::ClientThink();
+	BaseClass::ClientThink_Impl();
 
 	if ( m_colorTimer.HasStarted() )
 	{
@@ -261,41 +281,41 @@ CCascadeLight::CCascadeLight() :
 	m_LightColorScale = 255;
 }
 
-CCascadeLight::~CCascadeLight()
+CCascadeLight::~CCascadeLight() noexcept
 {
 	CsmDbgMsg( "CCascadeLight::~CCascadeLight\n" );
 }
 
-void CCascadeLight::Spawn()
+void CCascadeLight::Spawn_Impl()
 {
 	CsmDbgMsg( "CCascadeLight::Spawn\n" );
 
-	BaseClass::Spawn();
+	BaseClass::Spawn_Impl();
 
 	SetNextClientThink( CLIENT_THINK_ALWAYS );
 
 	m_pCascadeLight = this;
 }
 
-void CCascadeLight::Release()
+void CCascadeLight::Release_Impl()
 {
 	CsmDbgMsg( "CCascadeLight::Release\n" );
 
 	m_pCascadeLight = nullptr;
 
-	BaseClass::Release();
+	BaseClass::Release_Impl();
 }
 
-bool CCascadeLight::ShouldDraw()
+bool CCascadeLight::ShouldDraw_Impl()
 {
 	return false;
 }
 
-void CCascadeLight::ClientThink()
+void CCascadeLight::ClientThink_Impl()
 {
 	CVProfScope _( "CCascadeLight::ClientThink", 1, VPROF_BUDGETGROUP_OTHER_UNACCOUNTED, false, 0 );
 
-	BaseClass::ClientThink();
+	BaseClass::ClientThink_Impl();
 }
 
 // 4 cascades plus 1 for the scene frustum itself
@@ -753,6 +773,7 @@ CCascadeLightManager::CCascadeLightManager() :
 	m_bStateIsValid( false ),
 	m_nCurRenderTargetQualityMode( CSMQUALITY_HIGH )
 {
+	m_kind = GameSystemKindIds::kind_of< CCascadeLightManager >;
 	V_memset( &m_flRotX, 0, sizeof( m_flRotX ) );
 	V_memset( &m_flRotY, 0, sizeof( m_flRotY ) );
 		
@@ -760,7 +781,7 @@ CCascadeLightManager::CCascadeLightManager() :
 	m_curViewModelState.m_CSMParallelSplit.Init( m_nDepthTextureResolution / 2, MAX_SUN_LIGHT_SHADOW_CASCADE_SIZE );
 }
 
-CCascadeLightManager::~CCascadeLightManager()
+CCascadeLightManager::~CCascadeLightManager() noexcept
 {
 }
 
@@ -843,27 +864,27 @@ void CCascadeLightManager::ShutdownRenderTargets()
 	CsmDbgMsg( "CCascadeLight::ShutdownRenderTargets\n" );
 }
 
-void CCascadeLightManager::LevelInitPreEntity()
+void CCascadeLightManager::LevelInitPreEntity_Impl()
 {
 	CsmDbgMsg( "CCascadeLight::LevelInitPreEntity\n" );
 }
 
-void CCascadeLightManager::LevelInitPostEntity()
+void CCascadeLightManager::LevelInitPostEntity_Impl()
 {
 	CsmDbgMsg( "CCascadeLight::LevelInitPostEntity\n" );
 }
 
-void CCascadeLightManager::LevelShutdownPreEntity()
+void CCascadeLightManager::LevelShutdownPreEntity_Impl()
 {
 	CsmDbgMsg( "CCascadeLight::LevelShutdownPreEntity\n" );
 }
 
-void CCascadeLightManager::LevelShutdownPostEntity()
+void CCascadeLightManager::LevelShutdownPostEntity_Impl()
 {
 	CsmDbgMsg( "CCascadeLight::LevelShutdownPostEntity\n" );
 }
 
-void CCascadeLightManager::Shutdown()
+void CCascadeLightManager::Shutdown_Impl()
 {
 	CsmDbgMsg( "CCascadeLight::Shutdown\n" );
 
@@ -1397,7 +1418,7 @@ void CCascadeLightManager::RenderViews( CCascadeLightManager::CFullCSMState &sta
 	pRenderContext->CullMode( MATERIAL_CULLMODE_CCW );
 }
 
-void CCascadeLightManager::PreRender()
+void CCascadeLightManager::PreRender_Impl()
 {
 }
 
@@ -1705,7 +1726,7 @@ CEnvDetailController::CEnvDetailController()
 	s_detailController = this;
 }
 
-CEnvDetailController::~CEnvDetailController()
+CEnvDetailController::~CEnvDetailController() noexcept
 {
 	if ( s_detailController == this )
 	{
@@ -1736,31 +1757,6 @@ EHANDLE g_hDOFControllerInUse = INVALID_EHANDLE;
 //-----------------------------------------------------------------------------
 // Purpose: 
 //-----------------------------------------------------------------------------
-class CEnvDOFController : public CBaseEntity
-{
-	[[= ks::reflect::NetTable{ .name = "DT_EnvDOFController" } ]]
-	static constexpr bool ks_class = true;
-
-	DECLARE_CLASS( CEnvDOFController, CBaseEntity );
-public:
-	DECLARE_CLIENTCLASS();
-
-	CEnvDOFController();
-	~CEnvDOFController();
-	virtual void	OnDataChanged( DataUpdateType_t updateType );
-
-private:
-	[[= ks::reflect::Net{} ]] bool  m_bDOFEnabled;
-	[[= ks::reflect::Net{} ]] float m_flNearBlurDepth;
-	[[= ks::reflect::Net{} ]] float m_flNearFocusDepth;
-	[[= ks::reflect::Net{} ]] float m_flFarFocusDepth;
-	[[= ks::reflect::Net{} ]] float m_flFarBlurDepth;
-	[[= ks::reflect::Net{} ]] float m_flNearBlurRadius;
-	[[= ks::reflect::Net{} ]] float m_flFarBlurRadius;
-
-private:
-	CEnvDOFController( const CEnvDOFController & );
-};
 
 IMPLEMENT_REFLECT_CLIENTCLASS( CEnvDOFController, DT_EnvDOFController, CEnvDOFController )
 
@@ -1781,7 +1777,7 @@ CEnvDOFController::CEnvDOFController( void )
 //-----------------------------------------------------------------------------
 // Purpose: 
 //-----------------------------------------------------------------------------
-CEnvDOFController::~CEnvDOFController( void )
+CEnvDOFController::~CEnvDOFController() noexcept
 {
 	if ( g_hDOFControllerInUse == this )
 	{
@@ -1792,9 +1788,9 @@ CEnvDOFController::~CEnvDOFController( void )
 //-----------------------------------------------------------------------------
 // Purpose: 
 //-----------------------------------------------------------------------------
-void CEnvDOFController::OnDataChanged( DataUpdateType_t updateType )
+void CEnvDOFController::OnDataChanged_Impl( DataUpdateType_t updateType )
 {
-	BaseClass::OnDataChanged( updateType );
+	BaseClass::OnDataChanged_Impl( updateType );
 
 	g_bDOFEnabled = m_bDOFEnabled && ( ( m_flNearBlurRadius > 0.0f ) || ( m_flFarBlurRadius > 0.0f ) );
 	g_flDOFNearBlurDepth	= m_flNearBlurDepth;
@@ -1843,61 +1839,6 @@ using namespace ::ks::reflect;
 //-----------------------------------------------------------------------------
 // An entity which emits other entities at points 
 //-----------------------------------------------------------------------------
-class CEnvParticleScript : public CBaseAnimating, public IParticleEffect
-{
-	[[= ks::reflect::NetTable{ .name = "DT_EnvParticleScript" } ]]
-	[[= ks::reflect::From<"m_flSequenceScale", ks::reflect::Net{}>{} ]]
-	static constexpr bool ks_class = true;
-
-public:
-	DECLARE_CLASS( CEnvParticleScript, CBaseAnimating );
-	DECLARE_CLIENTCLASS();
-
-	CEnvParticleScript();
-
-// IParticleEffect overrides.
-public:
-	virtual bool	ShouldSimulate() const { return m_bSimulate; }
-	virtual void	SetShouldSimulate( bool bSim ) { m_bSimulate = bSim; }
-
-	virtual void RenderParticles( CParticleRenderIterator *pIterator );
-	virtual void SimulateParticles( CParticleSimulateIterator *pIterator );
-
-	virtual const Vector &GetSortOrigin();
-
-// CBaseAnimating overrides
-public:
-	// NOTE: Ths enclosed particle effect binding will do all the drawing
-	// But we have to return true, unlike other particle systems, for the animation events to work
-	virtual bool ShouldDraw() { return true; }
-	virtual int	DrawModel( int flags, const RenderableInstance_t &instance ) { return 0; }
-
-	virtual void FireEvent( const Vector& origin, const QAngle& angles, int event, const char *options );
-	virtual void OnPreDataChanged( DataUpdateType_t updateType );
-	virtual void OnDataChanged( DataUpdateType_t updateType );
-	
-private:
-
-	// Creates, destroys particles attached to an attachment
-	void CreateParticle( const char *pAttachmentName, const char *pSpriteName );
-	void DestroyAllParticles( const char *pAttachmentName );
-	void DestroyAllParticles( );
-
-private:
-	struct ParticleScriptParticle_t : public Particle
-	{
-		int m_nAttachment;
-		float m_flSize;
-	};
-
-	CParticleEffectBinding	m_ParticleEffect;
-	float m_flMaxParticleSize;
-	int m_nOldSequence;
-	float m_flSequenceScale;
-	bool m_bSimulate;
-};
-
-REGISTER_EFFECT( CEnvParticleScript );
 
 //-----------------------------------------------------------------------------
 // Datatable
@@ -1916,9 +1857,9 @@ CEnvParticleScript::CEnvParticleScript()
 //-----------------------------------------------------------------------------
 // Check for changed sequence numbers
 //-----------------------------------------------------------------------------
-void CEnvParticleScript::OnPreDataChanged( DataUpdateType_t updateType )
+void CEnvParticleScript::OnPreDataChanged_Impl( DataUpdateType_t updateType )
 {
-	BaseClass::OnPreDataChanged( updateType );
+	BaseClass::OnPreDataChanged_Impl( updateType );
 
 	m_nOldSequence = GetSequence();
 }
@@ -1926,9 +1867,9 @@ void CEnvParticleScript::OnPreDataChanged( DataUpdateType_t updateType )
 //-----------------------------------------------------------------------------
 // Starts up the particle system
 //-----------------------------------------------------------------------------
-void CEnvParticleScript::OnDataChanged( DataUpdateType_t updateType )
+void CEnvParticleScript::OnDataChanged_Impl( DataUpdateType_t updateType )
 {		
-	BaseClass::OnDataChanged( updateType );
+	BaseClass::OnDataChanged_Impl( updateType );
 
 	if( updateType == DATA_UPDATE_CREATED )
 	{
@@ -2041,7 +1982,7 @@ void CEnvParticleScript::DestroyAllParticles( )
 //-----------------------------------------------------------------------------
 // The animation events will create particles on the attachment points
 //-----------------------------------------------------------------------------
-void CEnvParticleScript::FireEvent( const Vector& origin, const QAngle& angles, int event, const char *options )
+void CEnvParticleScript::FireEvent_Impl( const Vector& origin, const QAngle& angles, int event, const char *options )
 {
 	// Handle events to create + destroy particles
 	switch( event )
@@ -2071,13 +2012,13 @@ void CEnvParticleScript::FireEvent( const Vector& origin, const QAngle& angles, 
 	}
 
 	// Fall back
-	BaseClass::FireEvent( origin, angles, event, options );
+	BaseClass::FireEvent_Impl( origin, angles, event, options );
 }
 
 //-----------------------------------------------------------------------------
 // Simulate the particles
 //-----------------------------------------------------------------------------
-void CEnvParticleScript::RenderParticles( CParticleRenderIterator *pIterator )
+void CEnvParticleScript::RenderParticles_Impl( CParticleRenderIterator *pIterator )
 {
 	const ParticleScriptParticle_t* pParticle = (const ParticleScriptParticle_t*)pIterator->GetFirst();
 	while ( pParticle )
@@ -2093,7 +2034,7 @@ void CEnvParticleScript::RenderParticles( CParticleRenderIterator *pIterator )
 	}
 }
 
-void CEnvParticleScript::SimulateParticles( CParticleSimulateIterator *pIterator )
+void CEnvParticleScript::SimulateParticles_Impl( CParticleSimulateIterator *pIterator )
 {
 	ParticleScriptParticle_t* pParticle = (ParticleScriptParticle_t*)pIterator->GetFirst();
 	while ( pParticle )
@@ -2121,7 +2062,7 @@ void CEnvParticleScript::SimulateParticles( CParticleSimulateIterator *pIterator
 	}
 }
 
-const Vector &CEnvParticleScript::GetSortOrigin()
+const Vector &CEnvParticleScript::GetSortOrigin_Impl()
 {
 	return GetAbsOrigin();
 }
@@ -2137,7 +2078,7 @@ IMPLEMENT_REFLECT_CLIENTCLASS( CEnvProjectedTexture, DT_EnvProjectedTexture, CEn
 
 CEnvProjectedTexture *CEnvProjectedTexture::Create( )
 {
-	CEnvProjectedTexture *pEnt = new CEnvProjectedTexture();
+	CEnvProjectedTexture *pEnt = NewEntity< CEnvProjectedTexture >(  );
 
 	pEnt->m_flNearZ = 4.0f;
 	pEnt->m_flFarZ = 2000.0f;
@@ -2172,7 +2113,7 @@ CEnvProjectedTexture::CEnvProjectedTexture( void )
 	AddToEntityList( ENTITY_LIST_SIMULATE );
 }
 
-CEnvProjectedTexture::~CEnvProjectedTexture( void )
+CEnvProjectedTexture::~CEnvProjectedTexture() noexcept
 {
 	ShutDownLightHandle();
 }
@@ -2227,7 +2168,7 @@ void CEnvProjectedTexture::SetRotation( float flRotation )
 // Purpose:
 // Input  : updateType -
 //-----------------------------------------------------------------------------
-void CEnvProjectedTexture::OnDataChanged( DataUpdateType_t updateType )
+void CEnvProjectedTexture::OnDataChanged_Impl( DataUpdateType_t updateType )
 {
 	if ( updateType == DATA_UPDATE_CREATED )
 	{
@@ -2237,7 +2178,7 @@ void CEnvProjectedTexture::OnDataChanged( DataUpdateType_t updateType )
 
 	m_bForceUpdate = true;
 	UpdateLight();
-	BaseClass::OnDataChanged( updateType );
+	BaseClass::OnDataChanged_Impl( updateType );
 }
 
 static ConVar asw_perf_wtf(side_registry(), "asw_perf_wtf", "0", FCVAR_DEVELOPMENTONLY, "Disable updating of projected shadow textures from UpdateLight" );
@@ -2533,11 +2474,11 @@ void CEnvProjectedTexture::UpdateLight( void )
 	m_bIsCurrentlyProjected = true;
 }
 
-bool CEnvProjectedTexture::Simulate( void )
+bool CEnvProjectedTexture::Simulate_Impl( void )
 {
 	UpdateLight();
 
-	BaseClass::Simulate();
+	BaseClass::Simulate_Impl();
 	return true;
 }
 
@@ -2558,35 +2499,6 @@ using namespace ::ks::reflect;
 //-----------------------------------------------------------------------------
 // Purpose: 
 //-----------------------------------------------------------------------------
-class CEnvScreenOverlay : public CBaseEntity
-{
-	[[= ks::reflect::NetTable{ .name = "DT_EnvScreenOverlay" } ]]
-	static constexpr bool ks_class = true;
-
-	DECLARE_CLASS( CEnvScreenOverlay, CBaseEntity );
-public:
-	DECLARE_CLIENTCLASS();
-
-	void	PreDataUpdate( DataUpdateType_t updateType );
-	void	PostDataUpdate( DataUpdateType_t updateType );
-
-	void	HandleOverlaySwitch( void );
-	void	StartOverlays( void );
-	void	StopOverlays( void );
-	void	StartCurrentOverlay( void );
-	void	ClientThink( void );
-
-protected:
-	[[= ks::reflect::Net{ .enc = ks::reflect::WireEnc::String, .varlen = true } ]] char	m_iszOverlayNames[ MAX_SCREEN_OVERLAYS ][255];
-	[[= ks::reflect::Net{ .varlen = true } ]] float	m_flOverlayTimes[ MAX_SCREEN_OVERLAYS ];
-	[[= ks::reflect::Net{} ]] float	m_flStartTime;
-	[[= ks::reflect::Net{} ]] int     m_iDesiredOverlay;
-	[[= ks::reflect::Net{} ]] bool	m_bIsActive;
-	bool	m_bWasActive;
-	int		m_iCachedDesiredOverlay;
-	int		m_iCurrentOverlay;
-	float	m_flCurrentOverlayTime;
-};
 
 IMPLEMENT_REFLECT_CLIENTCLASS( CEnvScreenOverlay, DT_EnvScreenOverlay, CEnvScreenOverlay )
 
@@ -2594,9 +2506,9 @@ IMPLEMENT_REFLECT_CLIENTCLASS( CEnvScreenOverlay, DT_EnvScreenOverlay, CEnvScree
 // Purpose: 
 // Input  : updateType - 
 //-----------------------------------------------------------------------------
-void CEnvScreenOverlay::PreDataUpdate( DataUpdateType_t updateType )
+void CEnvScreenOverlay::PreDataUpdate_Impl( DataUpdateType_t updateType )
 {
-	BaseClass::PreDataUpdate( updateType );
+	BaseClass::PreDataUpdate_Impl( updateType );
 
 	m_bWasActive = m_bIsActive;
 }
@@ -2604,9 +2516,9 @@ void CEnvScreenOverlay::PreDataUpdate( DataUpdateType_t updateType )
 //-----------------------------------------------------------------------------
 // Purpose: 
 //-----------------------------------------------------------------------------
-void CEnvScreenOverlay::PostDataUpdate( DataUpdateType_t updateType )
+void CEnvScreenOverlay::PostDataUpdate_Impl( DataUpdateType_t updateType )
 {
-	BaseClass::PostDataUpdate( updateType );
+	BaseClass::PostDataUpdate_Impl( updateType );
 
 	// If we have a start time now, start the overlays going
 	if ( m_bIsActive && m_flStartTime > 0 && view->GetScreenOverlayMaterial() == nullptr )
@@ -2707,7 +2619,7 @@ void CEnvScreenOverlay::StartCurrentOverlay( void )
 //-----------------------------------------------------------------------------
 // Purpose: 
 //-----------------------------------------------------------------------------
-void CEnvScreenOverlay::ClientThink( void )
+void CEnvScreenOverlay::ClientThink_Impl( void )
 {
 	// If the current overlay's run out, go to the next one
 	if ( m_flCurrentOverlayTime != -1 && m_flCurrentOverlayTime < gpGlobals->curtime )
@@ -2729,21 +2641,6 @@ enum
 //  Screenspace effect
 // ============================================================================
 
-class CEnvScreenEffect : public CBaseEntity
-{
-	[[= ks::reflect::NetTable{ .name = "DT_EnvScreenEffect" } ]]
-	static constexpr bool ks_class = true;
-
-	DECLARE_CLASS( CEnvScreenEffect, CBaseEntity );
-public:
-	DECLARE_CLIENTCLASS();
-
-	virtual void ReceiveMessage( int classID, bf_read &msg );
-
-private:
-	[[= ks::reflect::Net{} ]] float	m_flDuration;
-	[[= ks::reflect::Net{} ]] int		m_nType;
-};
 
 IMPLEMENT_REFLECT_CLIENTCLASS( CEnvScreenEffect, DT_EnvScreenEffect, CEnvScreenEffect )
 
@@ -2752,13 +2649,13 @@ IMPLEMENT_REFLECT_CLIENTCLASS( CEnvScreenEffect, DT_EnvScreenEffect, CEnvScreenE
 // Input  : classID - 
 //			&msg - 
 //-----------------------------------------------------------------------------
-void CEnvScreenEffect::ReceiveMessage( int classID, bf_read &msg )
+void CEnvScreenEffect::ReceiveMessage_Impl( int classID, bf_read &msg )
 {
 	// Make sure our IDs match
 	if ( classID != GetClientClass()->m_ClassID )
 	{
 		// Message is for subclass
-		BaseClass::ReceiveMessage( classID, msg );
+		BaseClass::ReceiveMessage_Impl( classID, msg );
 		return;
 	}
 
@@ -2866,35 +2763,6 @@ EHANDLE g_hTonemapControllerInUse = INVALID_EHANDLE;
 //-----------------------------------------------------------------------------
 // Purpose: 
 //-----------------------------------------------------------------------------
-class CEnvTonemapController : public CBaseEntity
-{
-	[[= ks::reflect::NetTable{ .name = "DT_EnvTonemapController" } ]]
-	static constexpr bool ks_class = true;
-
-	DECLARE_CLASS( CEnvTonemapController, CBaseEntity );
-public:
-	DECLARE_CLIENTCLASS();
-
-	CEnvTonemapController();
-
-//private:
-	[[= ks::reflect::Net{} ]] bool m_bUseCustomAutoExposureMin;
-	[[= ks::reflect::Net{} ]] bool m_bUseCustomAutoExposureMax;
-	[[= ks::reflect::Net{} ]] bool m_bUseCustomBloomScale;
-	[[= ks::reflect::Net{} ]] float m_flCustomAutoExposureMin;
-	[[= ks::reflect::Net{} ]] float m_flCustomAutoExposureMax;
-	[[= ks::reflect::Net{} ]] float m_flCustomBloomScale;
-	[[= ks::reflect::Net{} ]] float m_flCustomBloomScaleMinimum;
-	[[= ks::reflect::Net{} ]] float m_flBloomExponent;
-	[[= ks::reflect::Net{} ]] float m_flBloomSaturation;
-	[[= ks::reflect::Net{} ]] float m_flTonemapPercentTarget;
-	[[= ks::reflect::Net{} ]] float m_flTonemapPercentBrightPixels;
-	[[= ks::reflect::Net{} ]] float m_flTonemapMinAvgLum;
-	[[= ks::reflect::Net{} ]] float m_flTonemapRate;
-
-private:
-	CEnvTonemapController( const CEnvTonemapController & );
-};
 
 IMPLEMENT_REFLECT_CLIENTCLASS( CEnvTonemapController, DT_EnvTonemapController, CEnvTonemapController )
 
@@ -2923,7 +2791,7 @@ void GetTonemapSettingsFromEnvTonemapController( void )
 	CBasePlayer *localPlayer = CBasePlayer::GetLocalPlayer();
 	if ( localPlayer )
 	{
-		CEnvTonemapController *tonemapController = dynamic_cast< CEnvTonemapController * >(localPlayer->m_hTonemapController.Get());
+		CEnvTonemapController *tonemapController = entity_cast<CEnvTonemapController>(localPlayer->m_hTonemapController.Get());
 		if ( tonemapController != nullptr )
 		{
 			g_bUseCustomAutoExposureMin = tonemapController->m_bUseCustomAutoExposureMin;
@@ -3037,11 +2905,11 @@ CEnvWindShared::CEnvWindShared()
 	s_windControllers.push_back( this );
 }
 
-CEnvWindShared::~CEnvWindShared()
+CEnvWindShared::~CEnvWindShared() noexcept
 {
 	if (m_pWindSound)
 	{
-		CSoundEnvelopeController::GetController().Shutdown( m_pWindSound );
+		CSoundEnvelopeController::GetController().ShutdownSound( m_pWindSound );
 	}
 	ks::erase_first( s_windControllers, this );
 }
@@ -3309,3 +3177,5 @@ void CEnvWindShared::SetLocation( const Vector &location )
 {
 	m_location = location;
 }
+
+// the former virtuals of CEnvDetailController, dispatched over the entity kinds (entity_kinds.cppm)

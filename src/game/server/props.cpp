@@ -2,7 +2,6 @@
 // Copyright (c) 1996-2005 Valve Corporation
 
 module;
-#include <math.h>
 #include "eiface.h"
 #include "engine/IEngineTrace.h"
 #include "engine/ivdebugoverlay.h"
@@ -19,9 +18,6 @@ module;
 #include "activitylist.h"
 #include "ai_activity.h"
 #include "baseentity.h"
-#include "entity_dispatch.h"
-#include "entity_dispatch_list.h"
-#include "entity_kinds_dump.h"
 #include "reflect_datamap.h"
 #include "reflect_sendtable.h"
 #include "shareddefs.h"
@@ -31,7 +27,9 @@ module;
 module ks.server;
 
 import std;
+import std.compat;
 import ks.core.basetypes;
+import :nav_obstacle_kinds;
 import ks.core.cmdline;
 import ks.core.dbg;
 import ks.core.numeric;
@@ -46,7 +44,6 @@ import ks.math.ssemath;
 import ks.math.vector;
 import ks.math.vmatrix;
 import ks.platform;
-import ks.simd;
 import ks.tier1.convar;
 import ks.tier1.fmtstr;
 import ks.tier1.iconvar;
@@ -58,21 +55,42 @@ import ks.tier1.registry;
 import ks.tier1.strtools;
 import ks.vstdlib.ikeyvaluessystem;
 import ks.vstdlib.jobthread;
-import :fish;
-import :nav_4;
-import :sharedvar;
-import :vscript;
-import :baseentity;
-import ks.game.ai_activity;
+import :shared_defs;
+import :game_system;
+import :entity_handle;
+import :entity_io;
+import :physics;
+import :animating;
+import :flex;
+import :combat_character;
+import :breakable;
+import :brush;
+import :env;
+import :effects;
+import :tempent;
+import :logic;
 import :player;
-import :entity_dispatch;
-import :entity_kind;
-import :entity_2;
+import :gamerules;
+import :nav;
+import :entity_list;
+import :phys_objects;
+import :props;
+import :entity;
+import :sharedvar;
+import :triggers;
+import :sound;
+import :vscript_glue;
+import :weapon_info;
+import :reflect_fields;
+import ks.game.ai_activity;
 import ks.game.shareddefs;
 import :cstrike15.bot.bot;
-import :entityutil;
+import :functors;
 import ks.game.gamemovement;
 import ks.game.mapentities_shared;
+import :props_ents;
+import :entity_kinds;
+import :gamesystem_kinds;
 
 class CBaseAnimating;
 class CBaseEntity;
@@ -259,7 +277,7 @@ void CBaseProp::Spawn_Impl( void )
 		else if ( iResult == PARSE_SUCCEEDED )
 		{
 			// If we have data, and we're not a physics prop, fail
-			if ( !dynamic_cast<CPhysicsProp*>(this) )
+			if ( !entity_cast<CPhysicsProp>(this) )
 			{
 				DevWarning( "%s at %.0f %.0f %0.f uses model %s, which has propdata which means that it be used on a prop_physics. DELETED.\n", GetClassname(), GetAbsOrigin().x, GetAbsOrigin().y, GetAbsOrigin().z, szModel );
 				UTIL_Remove( this );
@@ -381,7 +399,7 @@ int CBaseProp::ParsePropData( void )
 	if ( !pkvPropData )
 		return PARSE_FAILED_NO_DATA;
 
-	int iResult = g_PropDataSystem.ParsePropFromKV( this, dynamic_cast<IBreakableWithPropData *>(this), pkvPropData, pModelKV );
+	int iResult = g_PropDataSystem.ParsePropFromKV( this, mixin_cast<IBreakableWithPropData>(this), pkvPropData, pModelKV );
 	return iResult;
 }
 
@@ -412,10 +430,6 @@ void CBaseProp::DrawDebugGeometryOverlays_Impl( void )
 	}
 }
 
-class CEnableMotionFixup : public CBaseEntity
-{
-	DECLARE_CLASS( CEnableMotionFixup, CBaseEntity );
-};
 
 LINK_ENTITY_TO_CLASS( point_enable_motion_fixup, CEnableMotionFixup );
 
@@ -467,7 +481,7 @@ void CBreakableProp::ClearEnableMotionPosition()
 
 //-----------------------------------------------------------------------------
 //-----------------------------------------------------------------------------
-void CBreakableProp::Ignite( float flFlameLifetime, bool bNPCOnly, float flSize, bool bCalledByLevelDesigner )
+void CBreakableProp::Ignite_Impl( float flFlameLifetime, bool bNPCOnly, float flSize, bool bCalledByLevelDesigner )
 {
 	if( IsOnFire() )
 		return;
@@ -475,7 +489,7 @@ void CBreakableProp::Ignite( float flFlameLifetime, bool bNPCOnly, float flSize,
 	if( !HasInteraction( PROPINTER_FIRE_FLAMMABLE ) )
 		return;
 
-	BaseClass::Ignite( flFlameLifetime, bNPCOnly, flSize, bCalledByLevelDesigner );
+	BaseClass::Ignite_Impl( flFlameLifetime, bNPCOnly, flSize, bCalledByLevelDesigner );
 
 	if ( g_pGameRules->ShouldBurningPropsEmitLight() )
 	{
@@ -555,21 +569,6 @@ void CBreakableProp::HandleFirstCollisionInteractions( int index, gamevcollision
 		}
 	}
 
-	if ( HasInteraction( PROPINTER_PHYSGUN_NOTIFY_CHILDREN ) )
-	{
-		std::vector< CBaseEntity * > children;
-		GetAllChildren( this, children );
-		for (int i = 0; i < std::ssize( children ); i++ )
-		{
-			CBaseEntity *pent = children[ i ];
-
-			IParentPropInteraction *pPropInter = dynamic_cast<IParentPropInteraction *>( pent );
-			if ( pPropInter )
-			{
-				pPropInter->OnParentCollisionInteraction( COLLISIONINTER_PARENT_FIRST_IMPACT, index, pEvent );
-			}
-		}
-	}
 }
 
 void CBreakableProp::CheckRemoveRagdolls()
@@ -697,7 +696,7 @@ void CC_Prop_Debug( void )
 	// Toggle the prop debug bit on all props
 	for ( CBaseEntity *pEntity = gEntList.FirstEnt(); pEntity != nullptr; pEntity = gEntList.NextEnt(pEntity) )
 	{
-		CBaseProp *pProp = dynamic_cast<CBaseProp*>(pEntity);
+		CBaseProp *pProp = entity_cast<CBaseProp>(pEntity);
 		if ( pProp )
 		{
 			if ( pProp->m_debugOverlays & OVERLAY_PROP_DEBUG )
@@ -731,6 +730,8 @@ IMPLEMENT_REFLECT_DATAMAP( CBreakableProp )
 //-----------------------------------------------------------------------------
 // Constructor: 
 //-----------------------------------------------------------------------------
+CBreakableProp::~CBreakableProp() = default;
+
 CBreakableProp::CBreakableProp()
 {
 	SetFadeDistance( -1.0f, 0.0f );
@@ -738,7 +739,7 @@ CBreakableProp::CBreakableProp()
 	m_flDefaultFadeScale = 1;
 	m_mpBreakMode = MULTIPLAYER_BREAK_DEFAULT;
 	// this is the default unless we are a prop_physics_multiplayer
-	SetPhysicsMode( PHYSICS_MULTIPLAYER_SOLID );
+	SetPhysicsMode_Impl( PHYSICS_MULTIPLAYER_SOLID );	// this class's own, as the virtual call in a constructor was (the mixin kind is set after construction)
 
 	// This defaults to on. Most times mapmakers won't specify a punt sound to play.
 	m_bUsePuntSound = true;
@@ -1174,7 +1175,7 @@ bool CBreakableProp::UpdateHealth( int iNewHealth, CBaseEntity *pActivator )
 //-----------------------------------------------------------------------------
 // Purpose: Advance a ripped-off-animation frame
 //-----------------------------------------------------------------------------
-bool CBreakableProp::OnAttemptPhysGunPickup( CBasePlayer *pPhysGunUser, PhysGunPickup_t reason )
+bool CBreakableProp::OnAttemptPhysGunPickup_Impl( CBasePlayer *pPhysGunUser, PhysGunPickup_t reason )
 {
 	if ( m_nPhysgunState == PHYSGUN_CAN_BE_GRABBED )
 		return true;
@@ -1348,7 +1349,7 @@ void CBreakableProp::RampToDefaultFadeScale()
 //-----------------------------------------------------------------------------
 // Purpose: Keep track of physgun influence
 //-----------------------------------------------------------------------------
-void CBreakableProp::OnPhysGunPickup( CBasePlayer *pPhysGunUser, PhysGunPickup_t reason )
+void CBreakableProp::OnPhysGunPickup_Impl( CBasePlayer *pPhysGunUser, PhysGunPickup_t reason )
 {
 	// Make sure held objects are always visible
 	if ( reason == PICKED_UP_BY_CANNON )
@@ -1376,7 +1377,7 @@ void CBreakableProp::OnPhysGunPickup( CBasePlayer *pPhysGunUser, PhysGunPickup_t
 //-----------------------------------------------------------------------------
 // Purpose: 
 //-----------------------------------------------------------------------------
-void CBreakableProp::OnPhysGunDrop( CBasePlayer *pPhysGunUser, PhysGunDrop_t Reason )
+void CBreakableProp::OnPhysGunDrop_Impl( CBasePlayer *pPhysGunUser, PhysGunDrop_t Reason )
 {
 	SetContextThink( &CBreakableProp::RampToDefaultFadeScale, gpGlobals->curtime + 2.0f, s_pFadeScaleThink );
 
@@ -1393,7 +1394,7 @@ void CBreakableProp::OnPhysGunDrop( CBasePlayer *pPhysGunUser, PhysGunDrop_t Rea
 
 //-----------------------------------------------------------------------------
 //-----------------------------------------------------------------------------
-AngularImpulse CBreakableProp::PhysGunLaunchAngularImpulse()
+AngularImpulse CBreakableProp::PhysGunLaunchAngularImpulse_Impl()
 {
 	if( HasInteraction( PROPINTER_PHYSGUN_LAUNCH_SPIN_NONE ) || HasInteraction( PROPINTER_PHYSGUN_LAUNCH_SPIN_Z ) )
 	{
@@ -1402,7 +1403,7 @@ AngularImpulse CBreakableProp::PhysGunLaunchAngularImpulse()
 		return ang;
 	}
 
-	return CDefaultPlayerPickupVPhysics::PhysGunLaunchAngularImpulse();
+	return CDefaultPlayerPickupVPhysics::PhysGunLaunchAngularImpulse_Impl();
 }
 
 //-----------------------------------------------------------------------------
@@ -1457,7 +1458,7 @@ void CBreakableProp::Precache_Impl()
 
 // Get the root physics object from which all broken pieces will
 // derive their positions and velocities
-IPhysicsObject *CBreakableProp::GetRootPhysicsObjectForBreak()
+IPhysicsObject *CBreakableProp::GetRootPhysicsObjectForBreak_Impl()
 {
 	return VPhysicsGetObject();
 }
@@ -1689,6 +1690,8 @@ IMPLEMENT_REFLECT_SERVERCLASS( CDynamicProp, DT_DynamicProp )
 //-----------------------------------------------------------------------------
 // Purpose: 
 //-----------------------------------------------------------------------------
+CDynamicProp::~CDynamicProp() = default;
+
 CDynamicProp::CDynamicProp()
 {
 	m_nPendingSequence = -1;
@@ -1809,7 +1812,7 @@ void CDynamicProp::BoneFollowerHierarchyChanged()
 //-----------------------------------------------------------------------------
 // Purpose: 
 //-----------------------------------------------------------------------------
-bool CDynamicProp::OverridePropdata( void )
+bool CDynamicProp::OverridePropdata_Impl( void )
 {
 	return ( FClassnameIs(this, "prop_dynamic_override" ) );
 }
@@ -1915,7 +1918,7 @@ bool CDynamicProp::TestCollision_Impl( const Ray_t &ray, unsigned int mask, trac
 	return BaseClass::TestCollision_Impl( ray, mask, trace );
 }
 
-IPhysicsObject *CDynamicProp::GetRootPhysicsObjectForBreak()
+IPhysicsObject *CDynamicProp::GetRootPhysicsObjectForBreak_Impl()
 {
 	if ( m_BoneFollowerManager.GetNumBoneFollowers() )
 	{
@@ -1927,7 +1930,7 @@ IPhysicsObject *CDynamicProp::GetRootPhysicsObjectForBreak()
 		}
 	}
 
-	return BaseClass::GetRootPhysicsObjectForBreak();
+	return BaseClass::GetRootPhysicsObjectForBreak_Impl();
 }
 
 //-----------------------------------------------------------------------------
@@ -1941,7 +1944,7 @@ void CDynamicProp::UpdateOnRemove_Impl( void )
 
 //-----------------------------------------------------------------------------
 //-----------------------------------------------------------------------------
-void CDynamicProp::HandleAnimEvent( animevent_t *pEvent )
+void CDynamicProp::HandleAnimEvent_Impl( animevent_t *pEvent )
 { 
 	switch( pEvent->Event() )
 	{
@@ -1964,7 +1967,7 @@ void CDynamicProp::HandleAnimEvent( animevent_t *pEvent )
 		}
 	}
 
-	BaseClass::HandleAnimEvent( pEvent ); 
+	BaseClass::HandleAnimEvent_Impl( pEvent ); 
 }
 
 int CDynamicProp::ShouldTransmit_Impl( const CCheckTransmitInfo *pInfo )
@@ -1979,7 +1982,7 @@ int CDynamicProp::ShouldTransmit_Impl( const CCheckTransmitInfo *pInfo )
 //-----------------------------------------------------------------------------
 // Purpose: 
 //-----------------------------------------------------------------------------
-void CDynamicProp::NotifyPositionChanged( CBaseEntity *pEntity )
+void CDynamicProp::NotifyPositionChanged_Impl( CBaseEntity *pEntity )
 {
 	contract_assert( pEntity==this );
 	UpdateBoneFollowers();
@@ -2297,24 +2300,6 @@ void CDynamicProp::InputGlowColorBlueValue( inputdata_t &inputdata )
 //-----------------------------------------------------------------------------
 // Purpose: Ornamental prop that follows a studio
 //-----------------------------------------------------------------------------
-class COrnamentProp : public CDynamicProp
-{
-	DECLARE_CLASS( COrnamentProp, CDynamicProp );
-public:
-	DECLARE_DATADESC();
-
-	void Spawn_Impl();
-	void Activate_Impl();
-	void AttachTo( const char *pAttachEntity, CBaseEntity *pActivator = nullptr, CBaseEntity *pCaller = nullptr );
-	void DetachFromOwner();
-
-	// Input handlers
-	[[= ks::reflect::Input{ .name = "SetAttached", .type = FIELD_STRING } ]] void InputSetAttached( inputdata_t &inputdata );
-	[[= ks::reflect::Input{ .name = "Detach", .type = FIELD_VOID } ]] void InputDetach( inputdata_t &inputdata );
-
-private:
-	[[= ks::reflect::Key{ .name = "InitialOwner" } ]] string_t	m_initialOwner;
-};
 
 LINK_ENTITY_TO_CLASS( prop_dynamic_ornament, COrnamentProp );	
 
@@ -2388,7 +2373,7 @@ bool PropIsGib( CBaseEntity *pEntity )
 }
 
 CPhysicsProp::CPhysicsProp( void ) : 
-	INavAvoidanceObstacle( INavAvoidanceObstacle::Kind::PhysicsProp ),
+	INavAvoidanceObstacle( NavObstacleKinds::kind_of< CPhysicsProp > ),
 	m_bHasBeenAwakened( false ), 
 	m_fNextCheckDisableMotionContactsTime( 0 )
 {
@@ -2657,7 +2642,7 @@ bool CPhysicsProp::CanBePickedUpByPhyscannon( void )
 //-----------------------------------------------------------------------------
 // Purpose: 
 //-----------------------------------------------------------------------------
-bool CPhysicsProp::OverridePropdata( void )
+bool CPhysicsProp::OverridePropdata_Impl( void )
 {
 	return ( FClassnameIs(this, "prop_physics_override" ) );
 }
@@ -2741,9 +2726,9 @@ void CPhysicsProp::EnableMotion( void )
 //-----------------------------------------------------------------------------
 // Purpose: 
 //-----------------------------------------------------------------------------
-void CPhysicsProp::OnPhysGunPickup( CBasePlayer *pPhysGunUser, PhysGunPickup_t reason )
+void CPhysicsProp::OnPhysGunPickup_Impl( CBasePlayer *pPhysGunUser, PhysGunPickup_t reason )
 {
-	BaseClass::OnPhysGunPickup( pPhysGunUser, reason );
+	BaseClass::OnPhysGunPickup_Impl( pPhysGunUser, reason );
 
 	IPhysicsObject *pPhysicsObject = VPhysicsGetObject();
 	if ( pPhysicsObject && !pPhysicsObject->IsMoveable() )
@@ -2782,9 +2767,9 @@ void CPhysicsProp::OnPhysGunPickup( CBasePlayer *pPhysGunUser, PhysGunPickup_t r
 //-----------------------------------------------------------------------------
 // Purpose: 
 //-----------------------------------------------------------------------------
-void CPhysicsProp::OnPhysGunDrop( CBasePlayer *pPhysGunUser, PhysGunDrop_t Reason )
+void CPhysicsProp::OnPhysGunDrop_Impl( CBasePlayer *pPhysGunUser, PhysGunDrop_t Reason )
 {
-	BaseClass::OnPhysGunDrop( pPhysGunUser, Reason );
+	BaseClass::OnPhysGunDrop_Impl( pPhysGunUser, Reason );
 
 	if ( Reason == LAUNCHED_BY_CANNON )
 	{
@@ -2817,21 +2802,6 @@ void CPhysicsProp::OnPhysGunDrop( CBasePlayer *pPhysGunUser, PhysGunDrop_t Reaso
 		gameeventmanager->FireEvent( event );
 	}
 	
-	if ( HasInteraction( PROPINTER_PHYSGUN_NOTIFY_CHILDREN ) )
-	{
-		std::vector< CBaseEntity * > children;
-		GetAllChildren( this, children );
-		for (int i = 0; i < std::ssize( children ); i++ )
-		{
-			CBaseEntity *pent = children[ i ];
-
-			IParentPropInteraction *pPropInter = dynamic_cast<IParentPropInteraction *>( pent );
-			if ( pPropInter )
-			{
-				pPropInter->OnParentPhysGunDrop( pPhysGunUser, Reason );
-			}
-		}
-	}
 }
 
 //-----------------------------------------------------------------------------
@@ -2902,7 +2872,7 @@ bool CPhysicsProp::ShouldDisableMotionOnFreeze( void )
 	{
 		IPhysicsObject *pOther = pSnapshot->GetObject(1);
 		pOtherEntity = static_cast<CBaseEntity*>(pOther->GetGameData());
-		CPhysicsProp *pPhysicsProp = dynamic_cast<CPhysicsProp*>(pOtherEntity);
+		CPhysicsProp *pPhysicsProp = entity_cast<CPhysicsProp>(pOtherEntity);
 		if ( pPhysicsProp )	// we're touching another phys prop
 		{
 			// If this phys prop will never go motion disabled, we shouldn't either
@@ -2969,7 +2939,7 @@ void CPhysicsProp::VPhysicsUpdate_Impl( IPhysicsObject *pPhysics )
 //-----------------------------------------------------------------------------
 // Purpose: 
 //-----------------------------------------------------------------------------
-bool CPhysicsProp::IsPotentiallyAbleToObstructNavAreas( void ) const
+bool CPhysicsProp::IsPotentiallyAbleToObstructNavAreas_Impl( void ) const
 {
 	if ( !IsSolid() )
 		return false;
@@ -2989,7 +2959,7 @@ bool CPhysicsProp::IsPotentiallyAbleToObstructNavAreas( void ) const
 //-----------------------------------------------------------------------------
 // Purpose: 
 //-----------------------------------------------------------------------------
-float CPhysicsProp::GetNavObstructionHeight( void ) const
+float CPhysicsProp::GetNavObstructionHeight_Impl( void ) const
 {
 	Extent extent;
 	CollisionProp()->WorldSpaceAABB( &extent.lo, &extent.hi );
@@ -2998,7 +2968,7 @@ float CPhysicsProp::GetNavObstructionHeight( void ) const
 //-----------------------------------------------------------------------------
 // Purpose: 
 //-----------------------------------------------------------------------------
-bool CPhysicsProp::CanObstructNavAreas( void ) const
+bool CPhysicsProp::CanObstructNavAreas_Impl( void ) const
 {
 	if (m_bAwake )
 		return false;
@@ -3028,7 +2998,7 @@ bool CPhysicsProp::CanObstructNavAreas( void ) const
 //-----------------------------------------------------------------------------
 // Purpose: 
 //-----------------------------------------------------------------------------
-void CPhysicsProp::OnNavMeshLoaded( void )
+void CPhysicsProp::OnNavMeshLoaded_Impl( void )
 {
 	if ( !m_bAwake )	// tank walls have a different behavior
 	{
@@ -3368,7 +3338,7 @@ static CBreakableProp *BreakModelCreate_Prop( CBaseEntity *pOwner, breakmodel_t 
 		}
 		pEntity->m_impactEnergyScale = params.impactEnergyScale;	// assume the same material
 		// Inherit the base object's damage modifiers
-		CBreakableProp *pBreakableOwner = dynamic_cast<CBreakableProp *>(pOwner);
+		CBreakableProp *pBreakableOwner = entity_cast<CBreakableProp>(pOwner);
 		if ( pBreakableOwner )
 		{
 			pEntity->SetDmgModBullet( pBreakableOwner->GetDmgModBullet() );
@@ -3403,7 +3373,7 @@ static CBreakableProp *BreakModelCreate_Prop( CBaseEntity *pOwner, breakmodel_t 
 		CBaseAnimating *pAnimating = pOwner ? pOwner->GetBaseAnimating() : nullptr;
 		if ( pAnimating && pAnimating->IsOnFire() )
 		{
-			CEntityFlame *pOwnerFlame = dynamic_cast<CEntityFlame*>( pAnimating->GetEffectEntity() );
+			CEntityFlame *pOwnerFlame = entity_cast<CEntityFlame>( pAnimating->GetEffectEntity() );
 
 			if ( pOwnerFlame )
 			{
@@ -3457,7 +3427,7 @@ CBaseEntity *BreakModelCreateSingle( CBaseEntity *pOwner, breakmodel_t *pModel, 
 		{
 			pEntity->SUB_StartFadeOut( pModel->fadeTime, false );
 
-			CBreakableProp *pProp = dynamic_cast<CBreakableProp *>(pEntity);
+			CBreakableProp *pProp = entity_cast<CBreakableProp>(pEntity);
 			if ( pProp && !pProp->GetNumBreakableChunks() && pProp->m_takedamage == DAMAGE_YES )
 			{
 				pProp->m_takedamage = DAMAGE_EVENTS_ONLY;
@@ -3484,39 +3454,6 @@ CBaseEntity *BreakModelCreateSingle( CBaseEntity *pOwner, breakmodel_t *pModel, 
 	return pEntity;
 }
 
-class CBreakModelsPrecached : public CAutoGameSystem
-{
-public:
-	CBreakModelsPrecached() : CAutoGameSystem( "CBreakModelsPrecached" )
-	{
-	}
-
-	bool IsInList( string_t modelName, int *iBreakableCount )
-	{
-		auto iEntry = m_modelList.find( modelName.ToCStr() );
-		if ( iEntry != m_modelList.end() )
-		{
-			*iBreakableCount = iEntry->second;
-			return true;
-		}
-
-		return false;
-	}
-
-	void AddToList( string_t modelName, int iBreakableCount )
-	{
-		m_modelList.emplace( modelName.ToCStr(), iBreakableCount );
-	}
-
-	void LevelShutdownPostEntity()
-	{
-		m_modelList.clear();
-	}
-
-private:
-	// Pooled model name -> breakable count; pooled strings compare by address.
-	std::map<const char *, int>	m_modelList;
-};
 
 static CBreakModelsPrecached g_BreakModelsPrecached;
 
@@ -3592,7 +3529,7 @@ bool PropBreakableCapEdictsOnCreateAll( std::vector< breakmodel_t > &list, IPhys
 		// Then see if the propdata specifies any breakable pieces
 		else if ( pEntity )
 		{
-			IBreakableWithPropData *pBreakableInterface = dynamic_cast<IBreakableWithPropData*>(pEntity);
+			IBreakableWithPropData *pBreakableInterface = mixin_cast<IBreakableWithPropData>(pEntity);
 			if ( pBreakableInterface && pBreakableInterface->GetBreakableModel() != NULL_STRING && pBreakableInterface->GetBreakableCount() )
 			{
 				numToCreate += pBreakableInterface->GetBreakableCount();
@@ -3625,6 +3562,8 @@ void PlayLockSounds(CBaseEntity *pEdict, locksound_t *pls, int flocked, int fbut
 IMPLEMENT_REFLECT_DATAMAP( CBasePropDoor )
 
 IMPLEMENT_REFLECT_SERVERCLASS( CBasePropDoor, DT_BasePropDoor )
+
+CBasePropDoor::~CBasePropDoor() = default;
 
 CBasePropDoor::CBasePropDoor( void )
 {
@@ -3681,7 +3620,7 @@ void CBasePropDoor::Spawn_Impl()
 }
 
 //-----------------------------------------------------------------------------
-bool CBasePropDoor::IsAbleToCloseAreaPortals( void ) const
+bool CBasePropDoor::IsAbleToCloseAreaPortals_Impl( void ) const
 {
 	return true; 
 }
@@ -3747,7 +3686,7 @@ void CBasePropDoor::Activate_Impl( void )
 		{
 			if ( pTarget != this )
 			{
-				CBasePropDoor *pDoor = dynamic_cast<CBasePropDoor *>(pTarget);
+				CBasePropDoor *pDoor = entity_cast<CBasePropDoor>(pTarget);
 
 				if ( pDoor != nullptr && pDoor->HasSlaves() == false )
 				{
@@ -3763,7 +3702,7 @@ void CBasePropDoor::Activate_Impl( void )
 //-----------------------------------------------------------------------------
 // Purpose: 
 //-----------------------------------------------------------------------------
-void CBasePropDoor::HandleAnimEvent(animevent_t *pEvent)
+void CBasePropDoor::HandleAnimEvent_Impl(animevent_t *pEvent)
 {
 	// Opening is called here via an animation event if the open sequence has one,
 	// otherwise it is called immediately when the open sequence is set.
@@ -3773,7 +3712,7 @@ void CBasePropDoor::HandleAnimEvent(animevent_t *pEvent)
 		return;
 	}
 
-	BaseClass::HandleAnimEvent( pEvent ); 
+	BaseClass::HandleAnimEvent_Impl( pEvent ); 
 }
 
 // Only overwrite str1 if it's NULL_STRING.
@@ -4124,7 +4063,7 @@ void CBasePropDoor::InputUnlock(inputdata_t &inputdata)
 //-----------------------------------------------------------------------------
 // Purpose: Locks the door so that it cannot be opened.
 //-----------------------------------------------------------------------------
-void CBasePropDoor::Lock(void)
+void CBasePropDoor::Lock_Impl(void)
 {
 	m_bLocked = true;
 }
@@ -4132,7 +4071,7 @@ void CBasePropDoor::Lock(void)
 //-----------------------------------------------------------------------------
 // Purpose: Unlocks the door so that it can be opened.
 //-----------------------------------------------------------------------------
-void CBasePropDoor::Unlock(void)
+void CBasePropDoor::Unlock_Impl(void)
 {
 	if (!m_nHardwareType)
 	{
@@ -4654,7 +4593,7 @@ public:
 		}
 	}
 	
-	virtual bool ShouldHitEntity( IHandleEntity *pHandleEntity, int contentsMask )
+	bool ShouldHitEntity( IHandleEntity *pHandleEntity, int contentsMask )
 	{
 		if ( !StandardFilterRules( pHandleEntity, contentsMask ) )
 			return false;
@@ -4885,7 +4824,7 @@ doorCheck_e CPropDoorRotating::GetOpenState( void )
 //-----------------------------------------------------------------------------
 // Purpose: 
 //-----------------------------------------------------------------------------
-void CPropDoorRotating::OnDoorOpened( void )
+void CPropDoorRotating::OnDoorOpened_Impl( void )
 {
 	if ( m_hDoorBlocker != nullptr )
 	{
@@ -4902,9 +4841,9 @@ void CPropDoorRotating::OnDoorOpened( void )
 //-----------------------------------------------------------------------------
 // Purpose: 
 //-----------------------------------------------------------------------------
-void CPropDoorRotating::OnDoorClosed( void )
+void CPropDoorRotating::OnDoorClosed_Impl( void )
 {
-	BaseClass::OnDoorClosed();
+	BaseClass::OnDoorClosed_Impl();
 
 	if ( m_hDoorBlocker != nullptr )
 	{
@@ -4923,7 +4862,7 @@ void CPropDoorRotating::OnDoorClosed( void )
 // Input  : state - Which sides to check, forward, backward, or both.
 // Output : Returns true if the door can close, false if the way is blocked.
 //-----------------------------------------------------------------------------
-bool CPropDoorRotating::DoorCanClose( bool bAutoClose )
+bool CPropDoorRotating::DoorCanClose_Impl( bool bAutoClose )
 {
 	if ( GetMaster() != nullptr )
 		return GetMaster()->DoorCanClose( bAutoClose );
@@ -4938,7 +4877,7 @@ bool CPropDoorRotating::DoorCanClose( bool bAutoClose )
 		// Check all links as well
 		for ( int i = 0; i < numDoors; i++ )
 		{
-			pLinkedDoor = dynamic_cast<CPropDoorRotating *>((CBasePropDoor *)m_hDoorList[i]);
+			pLinkedDoor = entity_cast<CPropDoorRotating>((CBasePropDoor *)m_hDoorList[i]);
 
 			if ( pLinkedDoor != nullptr )
 			{
@@ -4999,7 +4938,7 @@ void CPropDoorRotating::OnRestore_Impl( void )
 }
 
 // extent contains the volume encompassing open + closed states
-void CPropDoorRotating::ComputeDoorExtent( Extent *extent, unsigned int extentType )
+void CPropDoorRotating::ComputeDoorExtent_Impl( Extent *extent, unsigned int extentType )
 {
 	if ( !extent )
 		return;
@@ -5059,7 +4998,7 @@ bool CPropDoorRotating::CheckDoorClear( doorCheck_e state )
 	// If this is a slave door, use our master's activator
 	if ( GetMaster() && m_pActivator == nullptr )
 	{
-		CPropDoorRotating *m_pMasterDoor = dynamic_cast<CPropDoorRotating *>(GetMaster());
+		CPropDoorRotating *m_pMasterDoor = entity_cast<CPropDoorRotating>(GetMaster());
 		if ( m_pMasterDoor )
 			m_pActivator = m_pMasterDoor->GetActivator();
 	}
@@ -5093,7 +5032,7 @@ bool CPropDoorRotating::CheckDoorClear( doorCheck_e state )
 //-----------------------------------------------------------------------------
 // Purpose: Puts the door in its appropriate position for spawning.
 //-----------------------------------------------------------------------------
-void CPropDoorRotating::DoorTeleportToSpawnPosition()
+void CPropDoorRotating::DoorTeleportToSpawnPosition_Impl()
 {
 	QAngle angSpawn;
 
@@ -5179,7 +5118,7 @@ void CPropDoorRotating::AngularMove(const QAngle &vecDestAngle, float flSpeed)
 //-----------------------------------------------------------------------------
 // Purpose: 
 //-----------------------------------------------------------------------------
-void CPropDoorRotating::BeginOpening(CBaseEntity *pOpenAwayFrom)
+void CPropDoorRotating::BeginOpening_Impl(CBaseEntity *pOpenAwayFrom)
 {
 	// Determine the direction to open.
 	QAngle angOpen = m_angRotationOpenForward;
@@ -5322,7 +5261,7 @@ void CPropDoorRotating::BeginOpening(CBaseEntity *pOpenAwayFrom)
 //-----------------------------------------------------------------------------
 // Purpose: 
 //-----------------------------------------------------------------------------
-void CPropDoorRotating::BeginClosing( void )
+void CPropDoorRotating::BeginClosing_Impl( void )
 {
 	if ( m_hDoorBlocker != nullptr )
 	{
@@ -5346,7 +5285,7 @@ void CPropDoorRotating::BeginClosing( void )
 //-----------------------------------------------------------------------------
 // Purpose: 
 //-----------------------------------------------------------------------------
-void CPropDoorRotating::DoorStop( void )
+void CPropDoorRotating::DoorStop_Impl( void )
 {
 	SetLocalAngularVelocity( vec3_angle );
 	SetMoveDoneTime( -1 );
@@ -5355,7 +5294,7 @@ void CPropDoorRotating::DoorStop( void )
 //-----------------------------------------------------------------------------
 // Purpose: Restart a door moving that was temporarily paused
 //-----------------------------------------------------------------------------
-void CPropDoorRotating::DoorResume( void )
+void CPropDoorRotating::DoorResume_Impl( void )
 {
 	// Restart our angular movement
 	AngularMove( m_angGoal, m_flSpeed );
@@ -5370,7 +5309,7 @@ void CPropDoorRotating::DoorResume( void )
 //-----------------------------------------------------------------------------
 // Purpose: Returns how long it will take this door to open.
 //-----------------------------------------------------------------------------
-float CPropDoorRotating::GetOpenInterval()
+float CPropDoorRotating::GetOpenInterval_Impl()
 {
 	// set destdelta to the vector needed to move
 	QAngle vecDestDelta = m_angRotationOpenForward - GetLocalAngles();
@@ -5451,28 +5390,6 @@ void CPropDoorRotating::InputMoveToRotationDistance( inputdata_t &inputdata )
 }
 
 // Debug sphere
-class CPhysSphere : public CPhysicsProp
-{
-	DECLARE_CLASS( CPhysSphere, CPhysicsProp );
-public:
-	virtual bool OverridePropdata() { return true; }
-	bool CreateVPhysics_Impl()
-	{
-		SetSolid( SOLID_BBOX );
-		SetCollisionBounds( -Vector(12,12,12), Vector(12,12,12) );
-		objectparams_t params = g_PhysDefaultObjectParams;
-		params.pGameData = static_cast<void *>(this);
-		IPhysicsObject *pPhysicsObject = physenv->CreateSphereObject( 12, 0, GetAbsOrigin(), GetAbsAngles(), &params, false );
-		if ( pPhysicsObject )
-		{
-			VPhysicsSetObject( pPhysicsObject );
-			SetMoveType( MOVETYPE_VPHYSICS );
-			pPhysicsObject->Wake();
-		}
-	
-		return true;
-	}
-};
 
 void CPropDoorRotating::InputSetSpeed(inputdata_t &inputdata)
 {
@@ -5566,7 +5483,7 @@ int CCSPropExplodingBarrel::OnTakeDamage_Impl( const CTakeDamageInfo &info )
 			return 0;
 
 		// Try to create entity
-		CPhysicsProp *pBarrelTop = dynamic_cast< CPhysicsProp * >( CreateEntityByName( "physics_prop" ) );
+		CPhysicsProp *pBarrelTop = entity_cast<CPhysicsProp>( CreateEntityByName( "physics_prop" ) );
 		if ( pBarrelTop )
 		{
 			char buf[512];
@@ -5689,7 +5606,7 @@ void CPropDoorRotatingBreakable::InputSetBreakable( inputdata_t &inputdata )
 }
 
 //--------------------------------------------------------------------------------------------------------
-bool CPropDoorRotatingBreakable::IsAbleToCloseAreaPortals( void ) const
+bool CPropDoorRotatingBreakable::IsAbleToCloseAreaPortals_Impl( void ) const
 {
 	return m_isAbleToCloseAreaPortals; 
 }
@@ -5813,24 +5730,24 @@ void CPropDoorRotatingBreakable::Spawn_Impl( void )
 //-----------------------------------------------------------------------------
 // Purpose: Locks the door so that it cannot be opened.
 //-----------------------------------------------------------------------------
-void CPropDoorRotatingBreakable::Lock( void )
+void CPropDoorRotatingBreakable::Lock_Impl( void )
 {
 	if ( IsDoorClosed() && m_bBreakable == false )
 	{
 		BlockNav();
 	}
 
-	BaseClass::Lock();
+	BaseClass::Lock_Impl();
 }
 
 //-----------------------------------------------------------------------------
 // Purpose: Unlocks the door so that it can be opened.
 //-----------------------------------------------------------------------------
-void CPropDoorRotatingBreakable::Unlock( void )
+void CPropDoorRotatingBreakable::Unlock_Impl( void )
 {
 	UnblockNav();
 
-	BaseClass::Unlock();
+	BaseClass::Unlock_Impl();
 }
 
 //--------------------------------------------------------------------------------------------------------
@@ -6172,192 +6089,11 @@ LINK_ENTITY_TO_CLASS( prop_sphere, CPhysSphere );
 // ------------------------------------------------------------------------------------------ //
 // Special version of func_physbox.
 // ------------------------------------------------------------------------------------------ //
-class CPhysBoxMultiplayer : public CPhysBox, public IMultiplayerPhysics
-{
-	[[= ks::reflect::NetTable{ .name = "DT_PhysBoxMultiplayer" } ]]
-	static constexpr bool ks_class = true;
-
-public:
-	DECLARE_CLASS( CPhysBoxMultiplayer, CPhysBox );
-
-	virtual int GetMultiplayerPhysicsMode()
-	{
-		return m_iPhysicsMode;
-	}
-
-	virtual float GetMass()
-	{
-		return m_fMass;
-	}
-
-	virtual bool IsAsleep()
-	{
-		return VPhysicsGetObject()->IsAsleep();
-	}
-
-	CNetworkVar( int, m_iPhysicsMode, [[= ks::reflect::Net{ .bits = 1, .flags = SPROP_UNSIGNED } ]] );	// One of the PHYSICS_MULTIPLAYER_ defines.	
-	CNetworkVar( float, m_fMass, [[= ks::reflect::Net{ .bits = 0, .flags = SPROP_NOSCALE } ]] );
-
-	DECLARE_SERVERCLASS();
-
-	void Activate_Impl()
-	{
-		BaseClass::Activate_Impl();
-		SetCollisionGroup( COLLISION_GROUP_PUSHAWAY );
-		m_fMass = VPhysicsGetObject()->GetMass();
-	}
-};
 
 LINK_ENTITY_TO_CLASS( func_physbox_multiplayer, CPhysBoxMultiplayer );
 
 IMPLEMENT_REFLECT_SERVERCLASS( CPhysBoxMultiplayer, DT_PhysBoxMultiplayer )
 
-class CPhysicsPropMultiplayer : public CPhysicsProp, public IMultiplayerPhysics
-{
-	[[= ks::reflect::NetTable{ .name = "DT_PhysicsPropMultiplayer" } ]]
-	static constexpr bool ks_class = true;
-
-	DECLARE_CLASS( CPhysicsPropMultiplayer, CPhysicsProp );
-
-	CNetworkVar( int, m_iPhysicsMode, [[= ks::reflect::Net{ .bits = 2, .flags = SPROP_UNSIGNED } ]] [[= ks::reflect::Key{ .name = "physicsmode" } ]] );	// One of the PHYSICS_MULTIPLAYER_ defines.	
-	CNetworkVar( float, m_fMass, [[= ks::reflect::Net{ .bits = 0, .flags = SPROP_NOSCALE } ]] );
-
-	DECLARE_SERVERCLASS();
-	DECLARE_DATADESC();
-
-   	CPhysicsPropMultiplayer()
-	{
-		m_iPhysicsMode = PHYSICS_MULTIPLAYER_AUTODETECT;
-		m_usingCustomCollisionBounds = false;
-	}
-
-// IBreakableWithPropData:
-	void SetPhysicsMode(int iMode)
-	{
-		m_iPhysicsMode = iMode;
-	}
-
-	int		GetPhysicsMode() { return m_iPhysicsMode; }
-
-// IMultiplayerPhysics:
-	int		GetMultiplayerPhysicsMode() { return m_iPhysicsMode; }
-	float	GetMass() { return m_fMass; }
-	bool	IsAsleep() { return !m_bAwake; }
-
-	bool	IsDebris( void )			{ return ( ( m_spawnflags & SF_PHYSPROP_DEBRIS ) != 0 ); }
-
-	void VPhysicsUpdate_Impl( IPhysicsObject *pPhysics )
-	{
-		BaseClass::VPhysicsUpdate_Impl( pPhysics );
-
-		if ( sv_turbophysics.GetBool() )
-		{
-			// If the object is set to debris, don't let turbo physics change it.
-			if ( IsDebris() )
-				return;
-
-			if ( m_bAwake )
-			{
-				SetCollisionGroup( COLLISION_GROUP_PUSHAWAY );
-			}
-			else if ( m_iPhysicsMode == PHYSICS_MULTIPLAYER_NON_SOLID )
-			{
-				SetCollisionGroup( COLLISION_GROUP_DEBRIS );
-			}
-			else
-			{
-				SetCollisionGroup( COLLISION_GROUP_NONE );
-			}
-		}
-	}
-
-	void Spawn_Impl( void )
-	{
-		BaseClass::Spawn_Impl();
-
-		// if no physicsmode was defined by .QC or propdata.txt, 
-		// use auto detect based on size & mass
-		if ( m_iPhysicsMode == PHYSICS_MULTIPLAYER_AUTODETECT )
-		{
-			if ( VPhysicsGetObject() )
-			{
-				m_iPhysicsMode = GetAutoMultiplayerPhysicsMode( 
-					CollisionProp()->OBBSize(), VPhysicsGetObject()->GetMass() );
-			}
-			else
-			{
-				UTIL_Remove( this );
-				return;
-			}
-		}
-
-		// check if map maker overrides physics mode to force a server-side entity
-		if ( GetSpawnFlags() & SF_PHYSPROP_FORCE_SERVER_SIDE )
-		{
-			SetPhysicsMode( PHYSICS_MULTIPLAYER_NON_SOLID );
-		}
-
-		if ( m_iPhysicsMode == PHYSICS_MULTIPLAYER_CLIENTSIDE )
-		{
-			if ( engine->IsInEditMode() )
-			{
-				// in map edit mode always spawn as server phys prop
-				SetPhysicsMode( PHYSICS_MULTIPLAYER_NON_SOLID );
-			}
-			else
-			{
-				// don't spawn clientside props on server
-				UTIL_Remove( this );
-				return;
-			}
-			
-		}
-
-		if ( GetCollisionGroup() == COLLISION_GROUP_NONE )
-			SetCollisionGroup( COLLISION_GROUP_PUSHAWAY );
-
-		// Items marked as debris should be set as such.
-		if ( IsDebris() )
-		{
-			SetCollisionGroup( COLLISION_GROUP_DEBRIS );
-		}
-
-		m_fMass = VPhysicsGetObject()->GetMass();
-
-		// VPhysicsGetObject() is NULL on the client, which prevents the client from finding a decent
-		// AABB surrounding the collision bounds.  If we've got a VPhysicsGetObject()->GetCollide(), we'll
-		// grab it's unrotated bounds and use it to calculate our collision surrounding bounds.  This
-		// can end up larger than the CollisionProp() would have calculated on its own, but it'll be
-		// identical on the client and the server.
-		m_usingCustomCollisionBounds = false;
-		if ( ( GetSolid() == SOLID_VPHYSICS ) && ( GetMoveType() == MOVETYPE_VPHYSICS ) )
-		{
-			IPhysicsObject *pPhysics = VPhysicsGetObject();
-			if ( pPhysics && pPhysics->GetCollide() )
-			{
-				physcollision->CollideGetAABB( &m_collisionMins.GetForModify(), &m_collisionMaxs.GetForModify(), pPhysics->GetCollide(), vec3_origin, vec3_angle );
-				CollisionProp()->SetSurroundingBoundsType( USE_GAME_CODE );
-				m_usingCustomCollisionBounds = true;
-			}
-		}
-	}
-
-	void ComputeWorldSpaceSurroundingBox_Impl( Vector *mins, Vector *maxs )
-	{
-		contract_assert( m_usingCustomCollisionBounds );
-		contract_assert( mins != nullptr && maxs != nullptr );
-		if ( !mins || !maxs )
-			return;
-
-		// Take our saved collision bounds, and transform into world space
-		TransformAABB( EntityToWorldTransform(), m_collisionMins, m_collisionMaxs, *mins, *maxs );
-	}
-
-private:
-	bool m_usingCustomCollisionBounds;
-	CNetworkVector( m_collisionMins, [[= ks::reflect::Net{ .bits = 0, .flags = SPROP_NOSCALE, .enc = ks::reflect::WireEnc::Vector } ]] );
-	CNetworkVector( m_collisionMaxs, [[= ks::reflect::Net{ .bits = 0, .flags = SPROP_NOSCALE, .enc = ks::reflect::WireEnc::Vector } ]] );
-};
 
 LINK_ENTITY_TO_CLASS( prop_physics_multiplayer, CPhysicsPropMultiplayer );
 
@@ -6367,30 +6103,6 @@ IMPLEMENT_REFLECT_SERVERCLASS( CPhysicsPropMultiplayer, DT_PhysicsPropMultiplaye
 
 static constexpr auto RESPAWNABLE_PROP_DEFAULT_TIME = 60.0f;
 
-class CPhysicsPropRespawnable : public CPhysicsProp
-{
-	DECLARE_CLASS( CPhysicsPropRespawnable, CPhysicsProp );
-	DECLARE_DATADESC();
-
-public:
-
-	CPhysicsPropRespawnable();
-
-	void Spawn_Impl( void );
-	void Event_Killed_Impl( const CTakeDamageInfo &info );
-
-	void	Materialize( void );
-
-private:
-
-	Vector m_vOriginalSpawnOrigin;
-	QAngle m_vOriginalSpawnAngles;
-
-	Vector m_vOriginalMins;
-	Vector m_vOriginalMaxs;
-
-	[[= ks::reflect::Key{ .name = "RespawnTime" } ]] float m_flRespawnTime;
-};
 
 LINK_ENTITY_TO_CLASS( prop_physics_respawnable, CPhysicsPropRespawnable );
 
@@ -6524,7 +6236,7 @@ void CC_Prop_Dynamic_Create( const CCommand &args )
 	MatrixToAngles( entToWorld, angles );
 
 	// Try to create entity
-	CDynamicProp *pProp = dynamic_cast< CDynamicProp * >( CreateEntityByName( "dynamic_prop" ) );
+	CDynamicProp *pProp = entity_cast<CDynamicProp>( CreateEntityByName( "dynamic_prop" ) );
 	if ( pProp )
 	{
 		char buf[512];
@@ -6606,7 +6318,7 @@ CPhysicsProp* CreatePhysicsProp( const char *pModelName, const Vector &vTraceSta
 	CBaseEntity::SetAllowPrecache( true );
 				  
 	// Try to create entity
-	CPhysicsProp *pProp = dynamic_cast< CPhysicsProp * >( CreateEntityByName( pClassName ) );
+	CPhysicsProp *pProp = entity_cast<CPhysicsProp>( CreateEntityByName( pClassName ) );
 	if ( pProp )
 	{
 		char buf[512];
@@ -6658,7 +6370,7 @@ static ConCommand ent_rotate(side_registry(), "ent_rotate", CC_Ent_Rotate, "Rota
 // This is a dummy. The entity is entirely clientside.
 LINK_ENTITY_TO_CLASS( func_proprrespawnzone, CBaseEntity );
 
-bool CBreakableProp::HasPreferredCarryAnglesForPlayer( CBasePlayer *pPlayer)
+bool CBreakableProp::HasPreferredCarryAnglesForPlayer_Impl( CBasePlayer *pPlayer)
 {
 	if ( HasInteraction( PROPINTER_PHYSGUN_LAUNCH_SPIN_Z ) )
 		return true;
@@ -6666,10 +6378,17 @@ bool CBreakableProp::HasPreferredCarryAnglesForPlayer( CBasePlayer *pPlayer)
 	return false; 
 }
 
-KS_ENTITY_ABSTRACT_KIND( CBaseProp )
 
-KS_ENTITY_ABSTRACT_KIND( CBreakableProp )
+CEnableMotionFixup::~CEnableMotionFixup() = default;
+COrnamentProp::~COrnamentProp() = default;
+CPhysSphere::~CPhysSphere() = default;
+CPhysBoxMultiplayer::~CPhysBoxMultiplayer() = default;
+CPhysicsPropMultiplayer::~CPhysicsPropMultiplayer() = default;
+CPhysicsPropRespawnable::~CPhysicsPropRespawnable() = default;
 
-KS_ENTITY_ABSTRACT_KIND( CBasePropDoor )
+CBreakModelsPrecached::~CBreakModelsPrecached() = default;
 
-KS_ENTITY_ABSTRACT_KIND( CPropDoorRotating )
+CBreakModelsPrecached::CBreakModelsPrecached() : CAutoGameSystem( "CBreakModelsPrecached" )
+{
+	m_kind = GameSystemKindIds::kind_of< CBreakModelsPrecached >;
+}

@@ -3,24 +3,24 @@
 
 #include "mm_extensions.h"
 
-CMatchExtensions::CMatchExtensions()
+IMatchExtensions::IMatchExtensions()
 {
 	;
 }
 
-CMatchExtensions::~CMatchExtensions()
+IMatchExtensions::~IMatchExtensions()
 {
 	;
 }
 
-static CMatchExtensions g_MatchExtensions;
-CMatchExtensions *g_pMatchExtensions = &g_MatchExtensions;
+static IMatchExtensions g_MatchExtensions;
+IMatchExtensions *g_pMatchExtensions = &g_MatchExtensions;
 
 //
 // Implementation
 //
 
-void CMatchExtensions::RegisterExtensionInterface( char const *szInterfaceString, void *pvInterface )
+void IMatchExtensions::RegisterExtensionInterface( char const *szInterfaceString, void *pvInterface )
 {
 	contract_assert( szInterfaceString );
 	contract_assert( pvInterface );
@@ -49,7 +49,7 @@ void CMatchExtensions::RegisterExtensionInterface( char const *szInterfaceString
 	OnExtensionInterfaceUpdated( szInterfaceString, pvInterface );
 }
 
-void CMatchExtensions::UnregisterExtensionInterface( char const *szInterfaceString, void *pvInterface )
+void IMatchExtensions::UnregisterExtensionInterface( char const *szInterfaceString, void *pvInterface )
 {
 	contract_assert( szInterfaceString );
 	contract_assert( pvInterface );
@@ -71,7 +71,7 @@ void CMatchExtensions::UnregisterExtensionInterface( char const *szInterfaceStri
 	}
 }
 
-void * CMatchExtensions::GetRegisteredExtensionInterface( char const *szInterfaceString )
+void * IMatchExtensions::GetRegisteredExtensionInterface( char const *szInterfaceString )
 {
 	RegisteredInterface_t &rInfo = m_mapRegisteredInterfaces[ szInterfaceString ];
 	
@@ -85,7 +85,7 @@ void * CMatchExtensions::GetRegisteredExtensionInterface( char const *szInterfac
 // Known interfaces recognition
 //
 
-void CMatchExtensions::OnExtensionInterfaceUpdated( char const *szInterfaceString, void *pvInterface )
+void IMatchExtensions::OnExtensionInterfaceUpdated( char const *szInterfaceString, void *pvInterface )
 {
 	typedef void * Exts_t::* Ext_t;
 
@@ -118,6 +118,5 @@ void CMatchExtensions::OnExtensionInterfaceUpdated( char const *szInterfaceStrin
 }
 
 //-----------------------------------------------------------------------------
-#include "facade/imatchextensions.inl"
 import ks.tier1.interfaces;
 import ks.tier1.strtools;

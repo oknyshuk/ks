@@ -9,7 +9,6 @@ import ks.math.aabb;
 import ks.math.compressed_vector;
 import ks.math.vector;
 import ks.platform;
-import ks.simd;
 import ks.tier1.small_vector;
 
 // This class implements a dynamic AABB tree and allows node insertion, removal and updates.

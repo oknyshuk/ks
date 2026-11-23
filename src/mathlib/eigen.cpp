@@ -6,7 +6,6 @@ import ks.math.mathlib;
 import ks.math.ssequaternion;
 import ks.math.vector;
 import ks.platform;
-import ks.simd;
 
 static matrix3x4_t Transpose(const matrix3x4_t &a)
 {

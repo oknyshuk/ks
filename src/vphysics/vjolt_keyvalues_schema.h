@@ -8,7 +8,6 @@
 // after loading a single KV value.
 import ks.core.platform;
 import ks.platform;
-import ks.simd;
 import ks.tier1.keyvalues;
 import std;
 #include "vcollide_parse.h"
@@ -62,6 +61,6 @@ extern const JoltKVSchemaFunc_t FillSoundProp;
 #define KVSCHEMA_DESC_NO_OFFSET( type ) \
 	0, sizeof( type ), static_cast<size_t>(~0llu)
 
-void ParseJoltKVSchema( KeyValues *pKV, const JoltKVSchemaProp_t *pDescs, uint count, void *pObj, void *pUnknownKeyObj = nullptr, IVPhysicsKeyHandler* pUnknownKeyHandler = nullptr );
-void ParseJoltKVCustom( KeyValues *pKV, void *pUnknownKeyObj, IVPhysicsKeyHandler* pUnknownKeyHandler );
+void ParseJoltKVSchema( KeyValues *pKV, const JoltKVSchemaProp_t *pDescs, uint count, void *pObj, void *pUnknownKeyObj = nullptr, IVPhysicsKeyHandler pUnknownKeyHandler = {} );
+void ParseJoltKVCustom( KeyValues *pKV, void *pUnknownKeyObj, IVPhysicsKeyHandler pUnknownKeyHandler );
 KeyValues *HeaderlessKVBufferToKeyValues( const char *pszBuffer, const char *pszSetName );

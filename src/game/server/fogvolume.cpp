@@ -11,9 +11,6 @@ module;
 #include "studio.h"
 #include "vphysics_interface.h"
 #include "baseentity.h"
-#include "entity_dispatch.h"
-#include "entity_dispatch_list.h"
-#include "entity_kinds_dump.h"
 #include "reflect_datamap.h"
 #include "util.h"
 #include "edict.h"
@@ -25,27 +22,44 @@ import std;
 import ks.math.compressed_vector;
 import ks.math.vector;
 import ks.platform;
-import ks.simd;
 import ks.tier1.convar;
 import ks.tier1.createinterface;
 import ks.tier1.interfaces;
 import ks.tier1.reflect_wirevar;
 import ks.tier1.registry;
 import ks.tier1.vector_ops;
-import :fish;
-import :vscript;
-import :sharedvar;
-import :baseentity;
+import :shared_defs;
+import :game_system;
+import :entity_handle;
+import :entity_io;
+import :physics;
+import :animating;
+import :flex;
+import :combat_character;
+import :breakable;
+import :brush;
+import :env;
+import :effects;
+import :tempent;
+import :logic;
 import :player;
-import :entity_dispatch;
-import :entity_kind;
-import :entityutil;
-import :entity_2;
+import :gamerules;
+import :nav;
+import :vscript_glue;
+import :weapon_info;
+import :entity_list;
+import :props;
+import :triggers;
+import :entity;
+import :sharedvar;
+import :sound;
+import :reflect_fields;
+import :functors;
 import ks.game.shareddefs;
 import :cstrike15.bot.bot;
 import ks.game.gamemovement;
 import ks.game.mapentities_shared;
-import :nav_4;
+import :phys_objects;
 import ks.core.dbg;
 import ks.core.platform;
 import ks.math.mathlib;
@@ -55,6 +69,8 @@ import ks.tier1.keyvalues;
 import ks.tier1.map_ops;
 import ks.tier1.strtools;
 import ks.core.random;
+import :fogvolume_ents;
+import :entity_kinds;
 
 class CColorCorrection;
 class CFogController;
@@ -175,9 +191,9 @@ void CFogVolume::Activate_Impl()
 {
 	BaseClass::Activate_Impl();
 
-	m_hFogController = dynamic_cast< CFogController* >( gEntList.FindEntityByName( nullptr, m_fogName ) );
-	m_hPostProcessController = dynamic_cast< CPostProcessController* >( gEntList.FindEntityByName( nullptr, m_postProcessName ) );
-	m_hColorCorrectionController = dynamic_cast< CColorCorrection* >( gEntList.FindEntityByName( nullptr, m_colorCorrectionName ) );
+	m_hFogController = entity_cast<CFogController>( gEntList.FindEntityByName( nullptr, m_fogName ) );
+	m_hPostProcessController = entity_cast<CPostProcessController>( gEntList.FindEntityByName( nullptr, m_postProcessName ) );
+	m_hColorCorrectionController = entity_cast<CColorCorrection>( gEntList.FindEntityByName( nullptr, m_colorCorrectionName ) );
 
 	if ( !m_bDisabled )
 	{
@@ -529,42 +545,7 @@ using namespace ::ks::reflect;
 //			with the OnFoundEntity output.
 //-----------------------------------------------------------------------------
 
-enum EntFinderMethod_t
-{
-	ENT_FIND_METHOD_NEAREST = 0,
-	ENT_FIND_METHOD_FARTHEST,
-	ENT_FIND_METHOD_RANDOM,
-};
 
-class CPointEntityFinder : public CBaseEntity
-{
-	public: void Activate_Impl( void );
-	private:
-
-	DECLARE_CLASS( CPointEntityFinder, CBaseEntity );
-
-private:
-
-	EHANDLE						m_hEntity;
-	[[= ks::reflect::Key{ .name = "filtername" } ]] string_t					m_iFilterName;
-	CHandle<class CBaseFilter>	m_hFilter;
-	[[= ks::reflect::Key{ .name = "referencename" } ]] string_t					m_iRefName;
-	EHANDLE						m_hReference;
-
-	[[= ks::reflect::Key{ .name = "method" } ]] EntFinderMethod_t			m_FindMethod;
-
-	void FindEntity( void );
-	void FindByDistance( void );
-	void FindByRandom( void );
-
-	// Input handlers
-	[[= ks::reflect::Input{ .name = "FindEntity", .type = FIELD_VOID } ]] void InputFindEntity( inputdata_t &inputdata );
-
-	// Output handlers
-	[[= ks::reflect::Key{ .name = "OnFoundEntity" } ]] COutputEvent m_OnFoundEntity;
-
-	DECLARE_DATADESC();
-};
 
 LINK_ENTITY_TO_CLASS( point_entity_finder, CPointEntityFinder );
 
@@ -575,7 +556,7 @@ void CPointEntityFinder::Activate_Impl( void )
 	// Get the filter, if it exists.
 	if (m_iFilterName != NULL_STRING)
 	{
-		m_hFilter = dynamic_cast<CBaseFilter *>(gEntList.FindEntityByName( nullptr, m_iFilterName ));
+		m_hFilter = entity_cast<CBaseFilter>(gEntList.FindEntityByName( nullptr, m_iFilterName ));
 	}
 
 	BaseClass::Activate_Impl();
@@ -707,3 +688,6 @@ void CPointEntityFinder::InputFindEntity( inputdata_t &inputdata )
 
 	m_OnFoundEntity.FireOutput( inputdata.pActivator, m_hEntity );
 }
+
+
+CPointEntityFinder::~CPointEntityFinder() = default;

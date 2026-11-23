@@ -9,7 +9,6 @@ import ks.math.ssemath;
 import ks.math.vector;
 import ks.math.vector4d;
 import ks.platform;
-import ks.simd;
 #include "r_studiolight.h"
 #include "studiorender.h"
 #include "studiorendercontext.h"
@@ -428,7 +427,7 @@ static int ComputeLightingCommon( const Vector* pAmbient, int lightCount,
 // Compute the lighting at a point and normal
 // Final Lighting is in linear space
 //-----------------------------------------------------------------------------
-void CStudioRenderContext::ComputeLighting( const Vector* pAmbient, int lightCount,
+void IStudioRender::ComputeLighting( const Vector* pAmbient, int lightCount,
 		LightDesc_t* pLights, const Vector& pt, const Vector& normal, Vector& lighting )
 {
 	if ( m_RC.m_Config.fullbright )
@@ -455,7 +454,7 @@ void CStudioRenderContext::ComputeLighting( const Vector* pAmbient, int lightCou
 // Final Lighting is in linear space
 // Uses flDirectionalAmount instead of directional components of lights
 //-----------------------------------------------------------------------------
-void CStudioRenderContext::ComputeLightingConstDirectional( const Vector* pAmbient, int lightCount,
+void IStudioRender::ComputeLightingConstDirectional( const Vector* pAmbient, int lightCount,
 		LightDesc_t* pLights, const Vector& pt, const Vector& normal, Vector& lighting, float flDirectionalAmount )
 {
 	if ( m_RC.m_Config.fullbright )

@@ -5,7 +5,7 @@
 import std;
 #include "shaderapi/ishaderapi.h"
 
-class IMatRenderContextInternal;
+class IMatRenderContext;
 
 // because the GPU/driver can buffer frames we need to allow several queries to be in flight.
 // The game wants to reiusse the queries every frame so we buffer them here to avoid

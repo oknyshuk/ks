@@ -6,11 +6,10 @@ import ks.core.platform;
 import ks.core.types;
 import ks.math.transform;
 import ks.platform;
-import ks.simd;
 #include "resourcefile/resourcestream.h"
 import std;
 
-class CTransform;
+class alignas(16) CTransform;
 class CFeModel;
 struct FeNodeBase_t;
 struct FeSimdNodeBase_t;

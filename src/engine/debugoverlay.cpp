@@ -13,7 +13,6 @@ import ks.math.mathlib;
 import ks.math.vector;
 import ks.math.vmatrix;
 import ks.platform;
-import ks.simd;
 import ks.tier1.convar;
 import ks.tier1.iconvar;
 import ks.tier1.createinterface;
@@ -1252,152 +1251,227 @@ void ClearDeadOverlays( void )
 // Input  :
 // Output :
 //-----------------------------------------------------------------------------
-class CIVDebugOverlay : public IVDebugOverlay, public IVPhysicsDebugOverlay
+void IVDebugOverlay::AddEntityTextOverlay( int ent_index, int line_offset, float duration, int r, int g, int b, int a, const char *format, ... )
 {
-public:
-	char m_text[1024];
+	char text[1024];	// per call, not a shared member: callable from any thread
+	std::va_list args;
+	__builtin_va_start( args, format );
+	V_vsnprintf( text, sizeof( text ), format, args );
+	__builtin_va_end( args );
+	CDebugOverlay::AddEntityTextOverlay( ent_index, line_offset, duration, r, g, b, a, text );
+}
 
-public:
-	void AddEntityTextOverlayV(int ent_index, int line_offset, float duration, int r, int g, int b, int a, const char *format, std::va_list argptr)
-	{
-		V_vsnprintf( m_text, sizeof( m_text ), format, argptr );
+void IVDebugOverlay::AddBoxOverlay( const Vector& origin, const Vector& mins, const Vector& max, QAngle const& angles, int r, int g, int b, int a, float duration )
+{
+	CDebugOverlay::AddBoxOverlay( origin, mins, max, angles, r, g, b, a, duration );
+}
 
-		CDebugOverlay::AddEntityTextOverlay(ent_index, line_offset, duration, r, g, b, a, m_text);
-	}
+void IVDebugOverlay::AddSphereOverlay( const Vector& vOrigin, float flRadius, int nTheta, int nPhi, int r, int g, int b, int a, float flDuration )
+{
+	CDebugOverlay::AddSphereOverlay( vOrigin, flRadius, nTheta, nPhi, r, g, b, a, flDuration, true );
+}
 
-	void AddBoxOverlay(const Vector& origin, const Vector& mins, const Vector& max, QAngle const& angles, int r, int g, int b, int a, float duration)
-	{
-		CDebugOverlay::AddBoxOverlay(origin, mins, max, angles, r, g, b, a, duration);
-	}
+void IVDebugOverlay::AddSweptBoxOverlay( const Vector& start, const Vector& end, const Vector& mins, const Vector& max, const QAngle & angles, int r, int g, int b, int a, float flDuration )
+{
+	CDebugOverlay::AddSweptBoxOverlay( start, end, mins, max, angles, r, g, b, a, flDuration );
+}
 
-	void AddSphereOverlay(const Vector& vOrigin, float flRadius, int nTheta, int nPhi, int r, int g, int b, int a, float flDuration)
-	{
-		CDebugOverlay::AddSphereOverlay( vOrigin, flRadius, nTheta, nPhi, r, g, b, a, flDuration, true );
-	}
+void IVDebugOverlay::AddLineOverlay( const Vector& origin, const Vector& dest, int r, int g, int b, bool noDepthTest, float duration )
+{
+	CDebugOverlay::AddLineOverlay( origin, dest, r, g, b, 255, noDepthTest, duration );
+}
 
-	void AddSweptBoxOverlay(const Vector& start, const Vector& end, const Vector& mins, const Vector& max, const QAngle & angles, int r, int g, int b, int a, float flDuration)
-	{
-		CDebugOverlay::AddSweptBoxOverlay(start, end, mins, max, angles, r, g, b, a, flDuration);
-	}
+void IVDebugOverlay::AddLineOverlay( const Vector& origin, const Vector& dest, int r, int g, int b, int a, float thickness, float duration )
+{
+	Vector vecLocal = ( dest - origin );
+	Vector max = Vector( vecLocal.Length(), thickness * 0.5, thickness * 0.5 );
+	Vector mins = Vector( 0, -thickness * 0.5, -thickness * 0.5 );
+	QAngle angles;
+	VectorAngles( vecLocal.Normalized(), angles );
+	CDebugOverlay::AddBoxOverlay( origin, mins, max, angles, r, g, b, a, duration );
+}
 
-	void AddLineOverlay(const Vector& origin, const Vector& dest, int r, int g, int b, bool noDepthTest, float duration)
-	{
-		CDebugOverlay::AddLineOverlay(origin, dest, r, g, b, 255, noDepthTest, duration);
-	}
+void IVDebugOverlay::AddTriangleOverlay( const Vector& p1, const Vector& p2, const Vector &p3, int r, int g, int b, int a, bool noDepthTest, float duration )
+{
+	CDebugOverlay::AddTriangleOverlay( p1, p2, p3, r, g, b, a, noDepthTest, duration );
+}
 
-	void AddLineOverlay(const Vector& origin, const Vector& dest, int r, int g, int b, int a, float thickness, float duration)
-	{
-		Vector vecLocal = ( dest - origin );
-		Vector max = Vector( vecLocal.Length(), thickness * 0.5, thickness * 0.5 );
-		Vector mins = Vector( 0, -thickness * 0.5, -thickness * 0.5 );
-		QAngle angles;
-		VectorAngles( vecLocal.Normalized(), angles );
-		CDebugOverlay::AddBoxOverlay(origin, mins, max, angles, r, g, b, a, duration);
-	}
+void IVDebugOverlay::AddTextOverlay( const Vector& origin, float duration, const char *format, ... )
+{
+	char text[1024];	// per call, not a shared member: callable from any thread
+	std::va_list args;
+	__builtin_va_start( args, format );
+	V_vsnprintf( text, sizeof( text ), format, args );
+	__builtin_va_end( args );
+	CDebugOverlay::AddTextOverlay( origin, duration, text );
+}
 
-	void AddTriangleOverlay(const Vector& p1, const Vector& p2, const Vector &p3, int r, int g, int b, int a, bool noDepthTest, float duration)
-	{
-		CDebugOverlay::AddTriangleOverlay(p1, p2, p3, r, g, b, a, noDepthTest, duration);
-	}
+void IVDebugOverlay::AddTextOverlay( const Vector& origin, int line_offset, float duration, const char *format, ... )
+{
+	char text[1024];	// per call, not a shared member: callable from any thread
+	std::va_list args;
+	__builtin_va_start( args, format );
+	V_vsnprintf( text, sizeof( text ), format, args );
+	__builtin_va_end( args );
+	CDebugOverlay::AddTextOverlay( origin, line_offset, duration, text );
+}
 
-	void AddTextOverlayV(const Vector& origin, float duration, const char *format, std::va_list argptr)
-	{
-		V_vsnprintf( m_text, sizeof( m_text ), format, argptr );
+void IVDebugOverlay::AddTextOverlayRGB( const Vector& origin, int line_offset, float duration, float r, float g, float b, float alpha, const char *format, ... )
+{
+	char text[1024];	// per call, not a shared member: callable from any thread
+	std::va_list args;
+	__builtin_va_start( args, format );
+	V_vsnprintf( text, sizeof( text ), format, args );
+	__builtin_va_end( args );
+	CDebugOverlay::AddTextOverlay( origin, line_offset, duration, r, g, b, alpha, text );
+}
 
-		CDebugOverlay::AddTextOverlay(origin, duration, m_text);
-	}
+void IVDebugOverlay::AddTextOverlayRGB( const Vector& origin, int line_offset, float flDuration, int r, int g, int b, int alpha, const char *format, ... )
+{
+	char text[1024];	// per call, not a shared member: callable from any thread
+	std::va_list args;
+	__builtin_va_start( args, format );
+	V_vsnprintf( text, sizeof( text ), format, args );
+	__builtin_va_end( args );
+	CDebugOverlay::AddTextOverlay( origin, line_offset, flDuration, r * 1.0f/255.0f, g * 1.0f/255.0f, b * 1.0f/255.0f, alpha * 1.0f/255.0f, text );
+}
 
-	void AddTextOverlayV(const Vector& origin, int line_offset, float duration, const char *format, std::va_list argptr)
-	{
-		V_vsnprintf( m_text, sizeof( m_text ), format, argptr );
+void IVDebugOverlay::AddScreenTextOverlay( float flXPos, float flYPos, float flDuration, int r, int g, int b, int a, const char *text )
+{
+	CDebugOverlay::AddScreenTextOverlay( flXPos, flYPos, flDuration, r, g, b, a, text );
+}
 
-		CDebugOverlay::AddTextOverlay(origin, line_offset, duration, m_text);
-	}
+void IVDebugOverlay::AddGridOverlay( const Vector& origin )
+{
+	CDebugOverlay::AddGridOverlay( origin );
+}
 
-	void AddTextOverlayRGBV(const Vector& origin, int line_offset, float duration, float r, float g, float b, float alpha, const char *format, std::va_list argptr)
-	{
-		V_vsnprintf( m_text, sizeof( m_text ), format, argptr );
+void IVDebugOverlay::AddCoordFrameOverlay( const matrix3x4_t& frame, float flScale, int vColorTable[3][3] )
+{
+	CDebugOverlay::AddCoordFrameOverlay( frame, flScale, vColorTable );
+}
 
-		CDebugOverlay::AddTextOverlay(origin, line_offset, duration, r, g, b, alpha, m_text);
-	}
+int IVDebugOverlay::ScreenPosition( const Vector& point, Vector& screen )
+{
+	return CDebugOverlay::ScreenPosition( point, screen );
+}
 
-	void AddTextOverlayRGBV(const Vector& origin, int line_offset, float flDuration, int r, int g, int b, int alpha, const char *format, std::va_list argptr)
-	{
-		V_vsnprintf( m_text, sizeof( m_text ), format, argptr );
+int IVDebugOverlay::ScreenPosition( float flXPos, float flYPos, Vector& screen )
+{
+	return CDebugOverlay::ScreenPosition( flXPos, flYPos, screen );
+}
 
-		CDebugOverlay::AddTextOverlay( origin, line_offset, flDuration, r * 1.0f/255.0f, g * 1.0f/255.0f, b * 1.0f/255.0f, alpha * 1.0f/255.0f, m_text );
-	}
+OverlayText_t *IVDebugOverlay::GetFirst()
+{
+	return CDebugOverlay::s_pOverlayText;
+}
 
-	void AddScreenTextOverlay(float flXPos, float flYPos,float flDuration, int r, int g, int b, int a, const char *text)
-	{
-		CDebugOverlay::AddScreenTextOverlay( flXPos, flYPos, flDuration, r, g, b, a, text );
-	}
-	
-	void AddGridOverlay(const Vector& origin)
-	{
-		CDebugOverlay::AddGridOverlay( origin );
-	}
+OverlayText_t *IVDebugOverlay::GetNext( OverlayText_t *current )
+{
+	return current->nextOverlayText;
+}
 
-	void AddCoordFrameOverlay(const matrix3x4_t& frame, float flScale, int vColorTable[3][3] = nullptr)
-	{
-		CDebugOverlay::AddCoordFrameOverlay( frame, flScale, vColorTable );
-	}
+void IVDebugOverlay::ClearDeadOverlays()
+{
+	CDebugOverlay::ClearDeadOverlays();
+}
 
-	int ScreenPosition(const Vector& point, Vector& screen)
-	{
-		return CDebugOverlay::ScreenPosition( point, screen );
-	}
+void IVDebugOverlay::ClearAllOverlays()
+{
+	CDebugOverlay::ClearAllOverlays();
+}
 
-	int ScreenPosition(float flXPos, float flYPos, Vector& screen)
-	{
-		return CDebugOverlay::ScreenPosition( flXPos, flYPos, screen );
-	}
+void IVDebugOverlay::AddLineOverlayAlpha( const Vector& origin, const Vector& dest, int r, int g, int b, int a, bool noDepthTest, float duration )
+{
+	CDebugOverlay::AddLineOverlay( origin, dest, r, g, b, a, noDepthTest, duration );
+}
 
-	OverlayText_t *GetFirst( void )
-	{
-		return CDebugOverlay::s_pOverlayText;
-	}
+void IVDebugOverlay::AddBoxOverlay2( const Vector& origin, const Vector& mins, const Vector& maxs, QAngle const& orientation, const Color& faceColor, const Color& edgeColor, float duration )
+{
+	CDebugOverlay::AddBoxOverlay2( origin, mins, maxs, orientation, faceColor, edgeColor, duration );
+}
 
-	OverlayText_t *GetNext( OverlayText_t *current )
-	{
-		return current->nextOverlayText;
-	}
+void IVDebugOverlay::PurgeTextOverlays()
+{
+	CDebugOverlay::PurgeTextOverlays();
+}
 
-	void ClearDeadOverlays( void )
-	{
-		CDebugOverlay::ClearDeadOverlays();
-	}
+void IVDebugOverlay::AddCapsuleOverlay( const Vector &vStart, const Vector &vEnd, const float &flRadius, int r, int g, int b, int a, float flDuration )
+{
+	CDebugOverlay::AddCapsuleOverlay( vStart, vEnd, flRadius, r, g, b, a, flDuration );
+}
 
-	void ClearAllOverlays()
-	{
-		CDebugOverlay::ClearAllOverlays();
-	}
+//-----------------------------------------------------------------------------
+// The physics debug overlay: the subset of IVDebugOverlay that vphysics uses
+//-----------------------------------------------------------------------------
+void IVPhysicsDebugOverlay::AddEntityTextOverlay( int ent_index, int line_offset, float duration, int r, int g, int b, int a, const char *format, ... )
+{
+	char text[1024];	// per call, not a shared member: callable from any thread
+	std::va_list args;
+	__builtin_va_start( args, format );
+	V_vsnprintf( text, sizeof( text ), format, args );
+	__builtin_va_end( args );
+	CDebugOverlay::AddEntityTextOverlay( ent_index, line_offset, duration, r, g, b, a, text );
+}
 
-	void AddLineOverlayAlpha(const Vector& origin, const Vector& dest, int r, int g, int b, int a, bool noDepthTest, float duration)
-	{
-		CDebugOverlay::AddLineOverlay(origin, dest, r, g, b, a, noDepthTest, duration);
-	}
+void IVPhysicsDebugOverlay::AddBoxOverlay( const Vector& origin, const Vector& mins, const Vector& max, QAngle const& orientation, int r, int g, int b, int a, float duration )
+{
+	CDebugOverlay::AddBoxOverlay( origin, mins, max, orientation, r, g, b, a, duration );
+}
 
-	void AddBoxOverlay2( const Vector& origin, const Vector& mins, const Vector& maxs, QAngle const& orientation, const Color& faceColor, const Color& edgeColor, float duration )
-	{
-		CDebugOverlay::AddBoxOverlay2(origin, mins, maxs, orientation, faceColor, edgeColor, duration );
-	}
+void IVPhysicsDebugOverlay::AddTriangleOverlay( const Vector& p1, const Vector& p2, const Vector& p3, int r, int g, int b, int a, bool noDepthTest, float duration )
+{
+	CDebugOverlay::AddTriangleOverlay( p1, p2, p3, r, g, b, a, noDepthTest, duration );
+}
 
-	void PurgeTextOverlays()
-	{
-		CDebugOverlay::PurgeTextOverlays();
-	}
+void IVPhysicsDebugOverlay::AddLineOverlay( const Vector& origin, const Vector& dest, int r, int g, int b, bool noDepthTest, float duration )
+{
+	CDebugOverlay::AddLineOverlay( origin, dest, r, g, b, 255, noDepthTest, duration );
+}
 
-	void AddCapsuleOverlay( const Vector &vStart, const Vector &vEnd, const float &flRadius, int r, int g, int b, int a, float flDuration )
-	{
-		CDebugOverlay::AddCapsuleOverlay( vStart, vEnd, flRadius, r, g, b, a, flDuration );
-	}
-};
+void IVPhysicsDebugOverlay::AddTextOverlay( const Vector& origin, float duration, const char *format, ... )
+{
+	char text[1024];	// per call, not a shared member: callable from any thread
+	std::va_list args;
+	__builtin_va_start( args, format );
+	V_vsnprintf( text, sizeof( text ), format, args );
+	__builtin_va_end( args );
+	CDebugOverlay::AddTextOverlay( origin, duration, text );
+}
 
-#include "facade/ivdebugoverlay.inl"
+void IVPhysicsDebugOverlay::AddTextOverlay( const Vector& origin, int line_offset, float duration, const char *format, ... )
+{
+	char text[1024];	// per call, not a shared member: callable from any thread
+	std::va_list args;
+	__builtin_va_start( args, format );
+	V_vsnprintf( text, sizeof( text ), format, args );
+	__builtin_va_end( args );
+	CDebugOverlay::AddTextOverlay( origin, line_offset, duration, text );
+}
 
+void IVPhysicsDebugOverlay::AddScreenTextOverlay( float flXPos, float flYPos, float flDuration, int r, int g, int b, int a, const char *text )
+{
+	CDebugOverlay::AddScreenTextOverlay( flXPos, flYPos, flDuration, r, g, b, a, text );
+}
 
-static CIVDebugOverlay g_DebugOverlay;
+void IVPhysicsDebugOverlay::AddSweptBoxOverlay( const Vector& start, const Vector& end, const Vector& mins, const Vector& max, const QAngle & angles, int r, int g, int b, int a, float flDuration )
+{
+	CDebugOverlay::AddSweptBoxOverlay( start, end, mins, max, angles, r, g, b, a, flDuration );
+}
 
-static InterfaceReg s_Reg_CIVDebugOverlay_IVDebugOverlay( []() -> void * { return static_cast<IVDebugOverlay *>( &g_DebugOverlay ); }, VDEBUG_OVERLAY_INTERFACE_VERSION );;
-static InterfaceReg s_Reg_CIVDebugOverlay_IVPhysicsDebugOverlay( []() -> void * { return static_cast<IVPhysicsDebugOverlay *>( &g_DebugOverlay ); }, VPHYSICS_DEBUG_OVERLAY_INTERFACE_VERSION );;
+void IVPhysicsDebugOverlay::AddTextOverlayRGB( const Vector& origin, int line_offset, float duration, float r, float g, float b, float alpha, const char *format, ... )
+{
+	char text[1024];	// per call, not a shared member: callable from any thread
+	std::va_list args;
+	__builtin_va_start( args, format );
+	V_vsnprintf( text, sizeof( text ), format, args );
+	__builtin_va_end( args );
+	CDebugOverlay::AddTextOverlay( origin, line_offset, duration, r, g, b, alpha, text );
+}
+
+static IVDebugOverlay g_DebugOverlay;
+static IVPhysicsDebugOverlay g_PhysicsDebugOverlay;
+
+#include "engine_entry.h"
+IVDebugOverlay &ks::eng::debug_overlay() { return g_DebugOverlay; }
+IVPhysicsDebugOverlay &ks::eng::physics_debug_overlay() { return g_PhysicsDebugOverlay; }

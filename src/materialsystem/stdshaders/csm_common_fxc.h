@@ -7,7 +7,7 @@
 #define CSM_MODE_HIGH 				(2)
 #define CSM_MODE_ATI_FETCH4 		(3)
 
-#if defined( SHADER_MODEL_PS_2_B ) && !defined( _GAMECONSOLE ) && !defined( _CONSOLE )
+#if defined( SHADER_MODEL_PS_2_B )
 
 // Register and interpolator usage, per shader
 
@@ -200,9 +200,7 @@ float3 CSMVisualizeSplit( float3 vPositionWs )
 #endif
 }		
 
-#if defined( _GAMECONSOLE ) || defined(_CONSOLE)
-	#include "csm_common_gameconsole_fxc.h"
-#elif defined( SHADER_MODEL_PS_2_B )
+#if defined( SHADER_MODEL_PS_2_B )
 	#include "csm_common_pc_ps2b_fxc.h"
 #else
 	#include "csm_common_pc_fxc.h"

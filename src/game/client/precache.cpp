@@ -3,10 +3,6 @@
 // Copyright (c) Valve Corporation
 
 module;
-#include <stdlib.h>
-#include <stdio.h>
-#include <string.h>
-#include <math.h>
 #include <stdarg.h>
 #include <stddef.h>
 #include <bone_setup.h>
@@ -43,25 +39,49 @@ module;
 #include "materialsystem/imaterialvar.h"
 #include "materialsystem/itexture.h"
 module ks.client;
+import :gamesystem_kinds;
+import :precache_ents;
 
+
+import :entity_kinds;
 import std;
+import std.compat;
 import ks.core.basetypes;
 import ks.core.dbg;
 import ks.platform;
-import ks.simd;
 import ks.tier1.interfaces;
 import ks.tier1.keyvalues;
 import ks.tier1.reflect_wirevar;
 import ks.tier1.strtools;
-import :props;
-import :baseentity;
-import :util;
-import :particlemgr;
+import :animating;
+import :brush;
+import :clientmode;
+import :combat_character;
+import :core_types;
+import :cstrike15.gamerules;
+import :cstrike15.hud;
+import :cstrike15.player;
+import :cstrike15.stats;
+import :cstrike15.weapons;
+import :effects;
+import :entity;
+import :entity_core;
+import :entity_handle;
+import :entity_list;
+import :env_lighting;
+import :flex;
+import :game_system;
+import :gamerules;
+import :hud_core;
+import :particles;
+import :player;
+import :reflect_fields;
+import :render;
+import :shared_defs;
+import :vscript_glue;
+import :weapon_info;
 import :precache;
 import :achievements_and_stats_interface;
-import :iinput;
-import :baseanimatedtextureproxy;
-import :sharedvar;
 import ks.game.mapentities_shared;
 import ks.game.shareddefs;
 import ks.math.compressed_vector;
@@ -74,8 +94,6 @@ import ks.tier1.iconvar;
 import ks.tier1.createinterface;
 import ks.tier1.interpolatedvar;
 import ks.tier1.registry;
-import :cstrike15.cs_player;
-import :noopanimcontroller;
 import :cstrike15.cs_player_shared;
 import ks.game.gamemovement;
 import ks.core.scratcharena;
@@ -144,7 +162,7 @@ static auto s_CacheResource = []( PrecacheResourceType_t nType, const char *pNam
 };
 PrecacheHandler_t g_PrecacheHandler( s_CacheResource );
 
-bool CPrecacheRegister::Init()
+bool CPrecacheRegister::Init_Impl()
 { 
 	return true; 
 }
@@ -152,10 +170,10 @@ bool CPrecacheRegister::Init()
 //-----------------------------------------------------------------------------
 // Level startup, shutdown
 //-----------------------------------------------------------------------------
-void CPrecacheRegister::LevelInitPreEntity()
+void CPrecacheRegister::LevelInitPreEntity_Impl()
 {
 	COM_TimestampedLog( "LevelInitPreEntity - PreCache - Start" );
-	g_pPrecacheSystem->Cache( g_PrecacheHandler, GLOBAL, nullptr, true, RESOURCE_LIST_INVALID, false );
+	g_pPrecacheSystem->Cache( g_PrecacheHandler, CLIENTGLOBAL, nullptr, true, RESOURCE_LIST_INVALID, false );
 	COM_TimestampedLog( "LevelInitPreEntity - PreCache - Finish" );
 
 	//FIXME: Double check this
@@ -165,7 +183,7 @@ void CPrecacheRegister::LevelInitPreEntity()
 	COM_TimestampedLog( "LevelInitPreEntity - CacheUsedMaterials - Finish" );
 }
 
-void CPrecacheRegister::LevelShutdownPostEntity()
+void CPrecacheRegister::LevelShutdownPostEntity_Impl()
 {
 	// FIXME: How to uncache all resources cached during the course of the level?
 	g_pPrecacheSystem->UncacheAll( g_PrecacheHandler );
@@ -450,7 +468,7 @@ CPredictedViewModel::CPredictedViewModel() : m_LagAnglesHistory("CPredictedViewM
 //-----------------------------------------------------------------------------
 // Purpose: 
 //-----------------------------------------------------------------------------
-CPredictedViewModel::~CPredictedViewModel()
+CPredictedViewModel::~CPredictedViewModel() noexcept
 {
 }
 
@@ -462,7 +480,7 @@ extern ConVar	cl_use_new_headbob;
 //-----------------------------------------------------------------------------
 // Purpose:  Adds head bob for off hand models
 //-----------------------------------------------------------------------------
-void CPredictedViewModel::AddViewModelBob( CBasePlayer *owner, Vector& eyePosition, QAngle& eyeAngles )
+void CPredictedViewModel::AddViewModelBob_Impl( CBasePlayer *owner, Vector& eyePosition, QAngle& eyeAngles )
 {
 	if ( cl_use_new_headbob.GetBool() == false )
 		return;
@@ -476,7 +494,7 @@ void CPredictedViewModel::AddViewModelBob( CBasePlayer *owner, Vector& eyePositi
 	}
 }
 
-void CPredictedViewModel::CalcViewModelLag( Vector& origin, QAngle& angles, QAngle& /*original_angles*/ )
+void CPredictedViewModel::CalcViewModelLag_Impl( Vector& origin, QAngle& angles, QAngle& /*original_angles*/ )
 {
 	float interp = cl_wpn_sway_interp.GetFloat();
 	if ( !interp || m_bShouldIgnoreOffsetAndAccuracy )
@@ -631,17 +649,17 @@ void CPredictedViewModel::ApplyViewModelPitchAndDip( CBasePlayer *owner, Vector&
 // 	}
 }
 
-void CPredictedViewModel::CalcViewModelView( CBasePlayer *owner, const Vector& eyePosition, const QAngle& eyeAngles )
+void CPredictedViewModel::CalcViewModelView_Impl( CBasePlayer *owner, const Vector& eyePosition, const QAngle& eyeAngles )
 {
 	if ( cl_use_new_headbob.GetBool() == false )
-		return BaseClass::CalcViewModelView( owner, eyePosition, eyeAngles );
+		return BaseClass::CalcViewModelView_Impl( owner, eyePosition, eyeAngles );
 
 	Vector vecNewOrigin = eyePosition;
 	QAngle vecNewAngles = eyeAngles;
 
 	ApplyViewModelPitchAndDip( owner, vecNewOrigin, vecNewAngles );
 
-	BaseClass::CalcViewModelView( owner, vecNewOrigin, vecNewAngles );
+	BaseClass::CalcViewModelView_Impl( owner, vecNewOrigin, vecNewAngles );
 
 	CWeaponCSBase *pWeapon = ( CWeaponCSBase * )GetOwningWeapon();
 	if ( pWeapon )
@@ -687,12 +705,12 @@ void CPredictedViewModel::CalcViewModelView( CBasePlayer *owner, const Vector& e
 
 }
 
-bool CPredictedViewModel::ShouldPredict( void)
+bool CPredictedViewModel::ShouldPredict_Impl( void)
 {
 	if ( CBasePlayer::IsLocalPlayer( GetOwner() ) )
 		return true;
 
-	return BaseClass::ShouldPredict();
+	return BaseClass::ShouldPredict_Impl();
 }
 
 class CPrediction;
@@ -758,7 +776,7 @@ CPrediction::CPrediction( void ) : m_SavedVars( true )
 	m_flLastServerWorldTimeStamp = -1.0f;
 }
 
-CPrediction::~CPrediction( void )
+CPrediction::~CPrediction() noexcept
 {
 }
 
@@ -1340,6 +1358,8 @@ void CPrediction::PostNetworkDataReceived( int commands_acknowledged )
 //-----------------------------------------------------------------------------
 void CPrediction::SetupMove( CBasePlayer *player, CUserCmd *ucmd, IMoveHelper *pHelper, CMoveData *move ) 
 {
+	player->AvoidPhysicsProps( ucmd );
+
 	CVProfScope _( "CPrediction::SetupMove", 1, VPROF_BUDGETGROUP_OTHER_UNACCOUNTED, false, 0 );
 
 	move->m_bFirstRunOfFunctions = IsFirstTimePredicted();
@@ -2860,7 +2880,7 @@ inline void CPredictionCopy::WatchField( const typedescription_t *pField, const 
 		const char *classname = ent->GetClassname();
 		if ( !classname[0] )
 		{
-			classname = typeid( *ent ).name();
+			classname = EntityKindIds::name_of( ent->m_kind ).data();
 		}
 
 		WatchMsg( pField, "EHandle (0x%p->%s)", (void *)outvalue[ 0 ], classname );
@@ -3233,7 +3253,7 @@ inline void CPredictionCopy::DescribeField( const datamap_t *pCurrentMap, const 
 		const char *classname = ent->GetClassname();
 		if ( !classname[0] )
 		{
-			classname = typeid( *ent ).name();
+			classname = EntityKindIds::name_of( ent->m_kind ).data();
 		}
 
 		OutputFieldDescription( pCurrentMap, pField, difftype, "EHandle (0x%p->%s)", (void *)outvalue[ 0 ], classname );
@@ -4184,7 +4204,7 @@ CValueChangeTrackerScope::CValueChangeTrackerScope( char const *pchContext)
 	g_pChangeTracker->StartTrack( pchContext );
 }
 
-CValueChangeTrackerScope::~CValueChangeTrackerScope()
+CValueChangeTrackerScope::~CValueChangeTrackerScope() noexcept
 {
 	if ( m_bCallEndTrack )
 	{
@@ -4430,35 +4450,6 @@ using namespace ::ks::reflect;
 extern view_id_t CurrentViewID();
 extern bool IsMainView( view_id_t id );
 
-class CProp_Hallucination : public CBaseAnimating
-{
-	[[= ks::reflect::NetTable{ .name = "DT_Prop_Hallucination" } ]]
-	static constexpr bool ks_class = true;
-
-public:
-	DECLARE_CLASS( CProp_Hallucination, CBaseAnimating );
-	DECLARE_CLIENTCLASS();
-
-	virtual void	Spawn( void );
-	virtual void	UpdateOnRemove( void );
-	//virtual bool	ShouldDraw( void );
-	virtual int		DrawModel( int flags, const RenderableInstance_t &instance );
-	virtual ShadowType_t ShadowCastType( void );
-	virtual void OnDataChanged( DataUpdateType_t type );
-	
-	COcclusionQuerySet m_OcclusionSet;
-	int m_iLastDrawCallFrame;
-	bool m_bVisibleInAnyViewLastFrame;
-	//float m_fVisibilityRemaining; //an ill defined measure of how much longer we're visible. When it reaches 0 we no longer show the hallucination until it's recharged to 1. Being occluded before reaching 0 is going to be up in the air on what to do.
-	double m_fLastStateChangeTime;
-	bool m_bVisibleEligible;
-
-	[[= ks::reflect::Net{} ]] bool m_bEnabled;
-	[[= ks::reflect::Net{} ]] float m_fVisibleTime;
-	[[= ks::reflect::Net{} ]] float m_fRechargeTime;
-
-	static CMaterialReference sm_OcclusionProxyMaterial;
-};
 
 CMaterialReference CProp_Hallucination::sm_OcclusionProxyMaterial;
 
@@ -4468,22 +4459,22 @@ IMPLEMENT_REFLECT_CLIENTCLASS( CProp_Hallucination, DT_Prop_Hallucination, CProp
 //ConVar cl_hallucination_visibletime( "cl_hallucination_visibletime", "0.215", FCVAR_CHEAT, "the maximum time (in seconds) from first visible frame to when we stop drawing the hallucination" );
 //ConVar cl_hallucination_rechargetime( "cl_hallucination_rechargetime", "2.0", FCVAR_CHEAT, "How much time must pass without drawing the hallucination before it's eligble to draw again" );
 
-void CProp_Hallucination::Spawn( void )
+void CProp_Hallucination::Spawn_Impl( void )
 {
 	if( !sm_OcclusionProxyMaterial.IsValid() )
 	{
 		sm_OcclusionProxyMaterial.Init( "engine/occlusionproxy", TEXTURE_GROUP_CLIENT_EFFECTS );
 	}
 
-	BaseClass::Spawn();
+	BaseClass::Spawn_Impl();
 }
 
-void CProp_Hallucination::UpdateOnRemove( void )
+void CProp_Hallucination::UpdateOnRemove_Impl( void )
 {
-	BaseClass::UpdateOnRemove();
+	BaseClass::UpdateOnRemove_Impl();
 }
 
-void CProp_Hallucination::OnDataChanged( DataUpdateType_t type )
+void CProp_Hallucination::OnDataChanged_Impl( DataUpdateType_t type )
 {
 	if( !m_bEnabled )
 	{
@@ -4495,14 +4486,14 @@ void CProp_Hallucination::OnDataChanged( DataUpdateType_t type )
 	}
 }
 
-int CProp_Hallucination::DrawModel( int flags, const RenderableInstance_t &instance )
+int CProp_Hallucination::DrawModel_Impl( int flags, const RenderableInstance_t &instance )
 {
 	switch( CurrentViewID() )
 	{
 	case VIEW_SHADOW_DEPTH_TEXTURE:
 		if( m_bVisibleEligible )
 		{
-			return BaseClass::DrawModel( flags, instance );
+			return BaseClass::DrawModel_Impl( flags, instance );
 		}
 
 	default:
@@ -4554,7 +4545,7 @@ int CProp_Hallucination::DrawModel( int flags, const RenderableInstance_t &insta
 		}
 		m_iLastDrawCallFrame = gpGlobals->framecount;
 		m_OcclusionSet.BeginQueryDrawing();
-		int iRetVal = BaseClass::DrawModel( flags, instance );
+		int iRetVal = BaseClass::DrawModel_Impl( flags, instance );
 		m_OcclusionSet.EndQueryDrawing();
 
 		if( !m_bVisibleEligible )
@@ -4566,11 +4557,11 @@ int CProp_Hallucination::DrawModel( int flags, const RenderableInstance_t &insta
 	}
 	else
 	{
-		return BaseClass::DrawModel( flags, instance );
+		return BaseClass::DrawModel_Impl( flags, instance );
 	}
 }
 
-ShadowType_t CProp_Hallucination::ShadowCastType( void )
+ShadowType_t CProp_Hallucination::ShadowCastType_Impl( void )
 {
 	return SHADOWS_NONE;
 }
@@ -4591,7 +4582,7 @@ m_GlowObject( this, Vector( 1.0f, 1.0f, 1.0f ), 0.0f, false, false )
 	m_iCachedFrameCount = -1;
 }
 
-CDynamicProp::~CDynamicProp( void )
+CDynamicProp::~CDynamicProp() noexcept
 {
 }
 
@@ -4617,7 +4608,7 @@ bool CDynamicProp::TestBoneFollowers( const Ray_t &ray, unsigned int fContentsMa
 	return false;
 }
 
-bool CDynamicProp::TestCollision( const Ray_t &ray, unsigned int fContentsMask, trace_t& tr )
+bool CDynamicProp::TestCollision_Impl( const Ray_t &ray, unsigned int fContentsMask, trace_t& tr )
 {
 	if ( IsSolidFlagSet(FSOLID_NOT_SOLID) )
 	{
@@ -4627,12 +4618,12 @@ bool CDynamicProp::TestCollision( const Ray_t &ray, unsigned int fContentsMask, 
 			return TestBoneFollowers( ray, fContentsMask, tr );
 		}
 	}
-	return BaseClass::TestCollision( ray, fContentsMask, tr );
+	return BaseClass::TestCollision_Impl( ray, fContentsMask, tr );
 }
 
-void CDynamicProp::ClientThink( void )
+void CDynamicProp::ClientThink_Impl( void )
 {
-	BaseClass::ClientThink();
+	BaseClass::ClientThink_Impl();
 
 	UpdateGlow();
 }
@@ -4680,7 +4671,7 @@ void CDynamicProp::UpdateGlow( void )
 //-----------------------------------------------------------------------------
 // implements these so ragdolls can handle frustum culling & leaf visibility
 //-----------------------------------------------------------------------------
-void CDynamicProp::GetRenderBounds( Vector& theMins, Vector& theMaxs )
+void CDynamicProp::GetRenderBounds_Impl( Vector& theMins, Vector& theMaxs )
 {
 	if ( m_bUseHitboxesForRenderBox )
 	{
@@ -4707,17 +4698,17 @@ void CDynamicProp::GetRenderBounds( Vector& theMins, Vector& theMaxs )
 		}
 	}
 
-	BaseClass::GetRenderBounds( theMins, theMaxs );
+	BaseClass::GetRenderBounds_Impl( theMins, theMaxs );
 }
 
-unsigned int CDynamicProp::ComputeClientSideAnimationFlags()
+unsigned int CDynamicProp::ComputeClientSideAnimationFlags_Impl()
 {
 	if ( GetSequence() != -1 )
 	{
 		CStudioHdr *pStudioHdr = GetModelPtr();
 		if ( GetSequenceCycleRate(pStudioHdr, GetSequence()) != 0.0f )
 		{
-			return BaseClass::ComputeClientSideAnimationFlags();
+			return BaseClass::ComputeClientSideAnimationFlags_Impl();
 		}
 	}
 
@@ -4732,9 +4723,9 @@ void CDynamicProp::ForceTurnOffGlow( void )
 	UpdateGlow();
 }
 
-void CDynamicProp::OnDataChanged( DataUpdateType_t type )
+void CDynamicProp::OnDataChanged_Impl( DataUpdateType_t type )
 {
-	BaseClass::OnDataChanged( type );
+	BaseClass::OnDataChanged_Impl( type );
 
 //	if ( type == DATA_UPDATE_CREATED )
 	{
@@ -4754,20 +4745,20 @@ CBasePropDoor::CBasePropDoor( void )
 	m_modelChanged = false;
 }
 
-CBasePropDoor::~CBasePropDoor( void )
+CBasePropDoor::~CBasePropDoor() noexcept
 {
 }
 
-void CBasePropDoor::PostDataUpdate( DataUpdateType_t updateType )
+void CBasePropDoor::PostDataUpdate_Impl( DataUpdateType_t updateType )
 {
 	if ( updateType == DATA_UPDATE_CREATED )
 	{
-		BaseClass::PostDataUpdate( updateType );
+		BaseClass::PostDataUpdate_Impl( updateType );
 	}
 	else
 	{
 		const model_t *oldModel = GetModel();
-		BaseClass::PostDataUpdate( updateType );
+		BaseClass::PostDataUpdate_Impl( updateType );
 		const model_t *newModel = GetModel();
 
 		if ( oldModel != newModel )
@@ -4777,9 +4768,9 @@ void CBasePropDoor::PostDataUpdate( DataUpdateType_t updateType )
 	}
 }
 
-void CBasePropDoor::OnDataChanged( DataUpdateType_t type )
+void CBasePropDoor::OnDataChanged_Impl( DataUpdateType_t type )
 {
-	BaseClass::OnDataChanged( type );
+	BaseClass::OnDataChanged_Impl( type );
 
 	bool bCreate = (type == DATA_UPDATE_CREATED) ? true : false;
 	if ( VPhysicsGetObject() && m_modelChanged )
@@ -4791,7 +4782,7 @@ void CBasePropDoor::OnDataChanged( DataUpdateType_t type )
 	VPhysicsShadowDataChanged(bCreate, this);
 }
 
-bool CBasePropDoor::TestCollision( const Ray_t &ray, unsigned int mask, trace_t& trace )
+bool CBasePropDoor::TestCollision_Impl( const Ray_t &ray, unsigned int mask, trace_t& trace )
 {
 	if ( !VPhysicsGetObject() )
 		return false;
@@ -4818,94 +4809,15 @@ bool CBasePropDoor::TestCollision( const Ray_t &ray, unsigned int mask, trace_t&
 }
 
 //just need to reference by classname in portal
-class CPropDoorRotating : public CBasePropDoor
-{
-	[[= ks::reflect::NetTable{ .name = "DT_PropDoorRotating" } ]]
-	static constexpr bool ks_class = true;
-
-public:
-	DECLARE_CLASS( CPropDoorRotating, CBasePropDoor );
-	DECLARE_CLIENTCLASS();
-};
 
 IMPLEMENT_REFLECT_CLIENTCLASS( CPropDoorRotating, DT_PropDoorRotating, CPropDoorRotating )
 
 // ------------------------------------------------------------------------------------------ //
 // Special version of func_physbox.
 // ------------------------------------------------------------------------------------------ //
-class CPhysBoxMultiplayer : public CPhysBox, public IMultiplayerPhysics
-{
-	[[= ks::reflect::NetTable{ .name = "DT_PhysBoxMultiplayer" } ]]
-	static constexpr bool ks_class = true;
-
-public:
-	DECLARE_CLASS( CPhysBoxMultiplayer, CPhysBox );
-
-	virtual int GetMultiplayerPhysicsMode()
-	{
-		return m_iPhysicsMode;
-	}
-
-	virtual float GetMass()
-	{
-		return m_fMass;
-	}
-
-	virtual bool IsAsleep()
-	{
-		contract_assert( 0 );
-		return true;
-	}
-
-	CNetworkVar( int, m_iPhysicsMode, [[= ks::reflect::Net{} ]] );	// One of the PHYSICS_MULTIPLAYER_ defines.	
-	CNetworkVar( float, m_fMass, [[= ks::reflect::Net{} ]] );
-
-	DECLARE_CLIENTCLASS();
-};
 
 IMPLEMENT_REFLECT_CLIENTCLASS( CPhysBoxMultiplayer, DT_PhysBoxMultiplayer, CPhysBoxMultiplayer )
 
-class CPhysicsPropMultiplayer : public CPhysicsProp, public IMultiplayerPhysics
-{
-	[[= ks::reflect::NetTable{ .name = "DT_PhysicsPropMultiplayer" } ]]
-	static constexpr bool ks_class = true;
-
-	DECLARE_CLASS( CPhysicsPropMultiplayer, CPhysicsProp );
-
-	virtual int GetMultiplayerPhysicsMode()
-	{
-		contract_assert( m_iPhysicsMode != PHYSICS_MULTIPLAYER_CLIENTSIDE );
-		contract_assert( m_iPhysicsMode != PHYSICS_MULTIPLAYER_AUTODETECT );
-		return m_iPhysicsMode;
-	}
-
-	virtual float GetMass()
-	{
-		return m_fMass;
-	}
-
-	virtual bool IsAsleep()
-	{
-		return !m_bAwake;
-	}
-
-	virtual void ComputeWorldSpaceSurroundingBox( Vector *mins, Vector *maxs )
-	{
-		contract_assert( mins != nullptr && maxs != nullptr );
-		if ( !mins || !maxs )
-			return;
-
-		// Take our saved collision bounds, and transform into world space
-		TransformAABB( EntityToWorldTransform(), m_collisionMins, m_collisionMaxs, *mins, *maxs );
-	}
-
-	CNetworkVar( int, m_iPhysicsMode, [[= ks::reflect::Net{} ]] );	// One of the PHYSICS_MULTIPLAYER_ defines.	
-	CNetworkVar( float, m_fMass, [[= ks::reflect::Net{} ]] );
-	CNetworkVector( m_collisionMins, [[= ks::reflect::Net{} ]] );
-	CNetworkVector( m_collisionMaxs, [[= ks::reflect::Net{} ]] );
-
-	DECLARE_CLIENTCLASS();
-};
 
 IMPLEMENT_REFLECT_CLIENTCLASS( CPhysicsPropMultiplayer, DT_PhysicsPropMultiplayer, CPhysicsPropMultiplayer )
 
@@ -5071,25 +4983,37 @@ propdata_interaction_s sPropdataInteractionSections[PROPINTER_NUM_INTERACTIONS] 
 	{ "fire_interactions", "melee_immune", "yes", -1, -1 },				// PROPINTER_MELEE_IMMUNE,	
 };
 
+// The key-values symbol table is only usable after static initialization, so
+// resolve these lazily instead of from this file's global constructor.
+static void EnsurePropdataInteractionSymbols()
+{
+	static const bool s_initialized = []
+	{
+		for ( int i = 0; i < PROPINTER_NUM_INTERACTIONS; i++ )
+		{
+			sPropdataInteractionSections[i].m_keySection = KeyValuesSystem()->GetSymbolForString( sPropdataInteractionSections[i].pszSectionName );
+			sPropdataInteractionSections[i].m_keyKeyName = KeyValuesSystem()->GetSymbolForString( sPropdataInteractionSections[i].pszKeyName );
+		}
+		return true;
+	}();
+	(void)s_initialized;
+}
+
 //-----------------------------------------------------------------------------
 // Constructor, destructor
 //-----------------------------------------------------------------------------
-CPropData::CPropData( void ) : 
+CPropData::CPropData( void ) :
 	CAutoGameSystem( "CPropData" )
 {
+	m_kind = GameSystemKindIds::kind_of< CPropData >;
 	m_bPropDataLoaded = false;
 	m_pKVPropData = nullptr;
-	for ( int i = 0; i < PROPINTER_NUM_INTERACTIONS; i++ )
-	{
-		sPropdataInteractionSections[i].m_keySection = KeyValuesSystem()->GetSymbolForString( sPropdataInteractionSections[i].pszSectionName );
-		sPropdataInteractionSections[i].m_keyKeyName = KeyValuesSystem()->GetSymbolForString( sPropdataInteractionSections[i].pszKeyName );
-	}
 }
 
 //-----------------------------------------------------------------------------
 // Inherited from IAutoServerSystem
 //-----------------------------------------------------------------------------
-void CPropData::LevelInitPreEntity( void )
+void CPropData::LevelInitPreEntity_Impl( void )
 {
 	m_BreakableChunks.clear();
 	ParsePropDataFile();
@@ -5098,7 +5022,7 @@ void CPropData::LevelInitPreEntity( void )
 //-----------------------------------------------------------------------------
 // Purpose: 
 //-----------------------------------------------------------------------------
-void CPropData::LevelShutdownPostEntity( void )
+void CPropData::LevelShutdownPostEntity_Impl( void )
 {
 	if ( m_pKVPropData )
 	{
@@ -5161,6 +5085,8 @@ void CPropData::ParsePropDataFile( void )
 //-----------------------------------------------------------------------------
 int CPropData::ParsePropFromKV( CBaseEntity *pProp, IBreakableWithPropData *pBreakableInterface, KeyValues *pSection, KeyValues *pInteractionSection )
 {
+	EnsurePropdataInteractionSymbols();
+
 	if ( !pBreakableInterface )
 		return PARSE_FAILED_BAD_DATA;
 
@@ -5424,7 +5350,7 @@ static const char *FixupModelName( char *pOut, int sizeOut, const char *pModelNa
 //
 //-----------------------------------------------------------------------------
 // list of models to break into
-class CBreakParser : public IVPhysicsKeyHandler
+class CBreakParser
 {
 public:
 	CBreakParser( float defaultBurstScale, int defaultCollisionGroup ) 
@@ -5434,7 +5360,7 @@ public:
 	{
 		FixupModelName( pModel->modelName, sizeof(pModel->modelName), pValue );
 	}
-	virtual void ParseKeyValue( void *pData, const char *pKey, const char *pValue )
+	void ParseKeyValue( void *pData, const char *pKey, const char *pValue )
 	{
 		breakmodel_t *pModel = (breakmodel_t *)pData;
 		if ( !strcmpi( pKey, "model" ) )
@@ -5505,7 +5431,7 @@ public:
 			}
 		}
 	}
-	virtual void SetDefaults( void *pData ) 
+	void SetDefaults( void *pData ) 
 	{
 		breakmodel_t *pModel = (breakmodel_t *)pData;
 		pModel->modelName[0] = 0;
@@ -5857,7 +5783,7 @@ void PropBreakableCreateAll( int modelindex, IPhysicsObject *pPhysics, const bre
 	// Then see if the propdata specifies any breakable pieces
 	else if ( pEntity )
 	{
-		IBreakableWithPropData *pBreakableInterface = dynamic_cast<IBreakableWithPropData*>(pEntity);
+		IBreakableWithPropData *pBreakableInterface = mixin_cast<IBreakableWithPropData>(pEntity);
 		if ( pBreakableInterface && pBreakableInterface->GetBreakableModel() != NULL_STRING && pBreakableInterface->GetBreakableCount() )
 		{
 			breakmodel_t breakModel;
@@ -6050,7 +5976,7 @@ CBaseEntity *CreateGibsFromList( std::vector< breakmodel_t > &list, int modelind
 	}
 	if ( pOwnerEntity )
 	{
-		pOwnerAnim = dynamic_cast<CBaseAnimating*>(pOwnerEntity);
+		pOwnerAnim = entity_cast<CBaseAnimating>(pOwnerEntity);
 		if ( pOwnerAnim )
 		{
 			nSkin = pOwnerAnim->GetSkin();
@@ -6233,7 +6159,7 @@ CBaseEntity *CreateGibsFromList( std::vector< breakmodel_t > &list, int modelind
 	// Then see if the propdata specifies any breakable pieces
 	else if ( pEntity )
 	{
-		IBreakableWithPropData *pBreakableInterface = dynamic_cast<IBreakableWithPropData*>(pEntity);
+		IBreakableWithPropData *pBreakableInterface = mixin_cast<IBreakableWithPropData>(pEntity);
 		if ( pBreakableInterface && pBreakableInterface->GetBreakableModel() != NULL_STRING && pBreakableInterface->GetBreakableCount() )
 		{
 			breakmodel_t breakModel;
@@ -6384,25 +6310,17 @@ using namespace ::ks::reflect;
 //-----------------------------------------------------------------------------
 // Cleanup
 //-----------------------------------------------------------------------------
-void CEntityMaterialProxy::Release( void )
-{ 
-	delete this; 
-}
 
 //-----------------------------------------------------------------------------
 // Helper class to deal with floating point inputs
 //-----------------------------------------------------------------------------
-void CEntityMaterialProxy::OnBind( void *pRenderable )
+CBaseEntity *CEntityMaterialProxy::EntityOfRenderable( void *pRenderable )
 {
 	if( !pRenderable )
-		return;
+		return nullptr;
 
 	IClientRenderable *pRend = ( IClientRenderable* )pRenderable;
-	CBaseEntity *pEnt = EntityCast<CBaseEntity>( pRend->GetIClientUnknown()->GetBaseEntity() );
-	if ( pEnt )
-	{
-		OnBind( pEnt );
-	}
+	return EntityCast<CBaseEntity>( pRend->GetIClientUnknown()->GetBaseEntity() );
 }
 
 class CBaseEntity;
@@ -6412,19 +6330,10 @@ using namespace ::ks::reflect;
 //-----------------------------------------------------------------------------
 // Returns the player health (from 0 to 1)
 //-----------------------------------------------------------------------------
-class CProxyHealth : public CResultProxy
-{
-public:
-	bool Init( IMaterial *pMaterial, KeyValues *pKeyValues );
-	void OnBind( void *pC_BaseEntity );
 
-private:
-	CFloatInput	m_Factor;
-};
-
-bool CProxyHealth::Init( IMaterial *pMaterial, KeyValues *pKeyValues )
+bool CProxyHealth::Init_Impl( IMaterial *pMaterial, KeyValues *pKeyValues )
 {
-	if (!CResultProxy::Init( pMaterial, pKeyValues ))
+	if (!CResultProxy::Init_Impl( pMaterial, pKeyValues ))
 		return false;
 
 	if (!m_Factor.Init( pMaterial, pKeyValues, "scale", 1 ))
@@ -6433,7 +6342,7 @@ bool CProxyHealth::Init( IMaterial *pMaterial, KeyValues *pKeyValues )
 	return true;
 }
 
-void CProxyHealth::OnBind( void *pC_BaseEntity )
+void CProxyHealth::OnBind_Impl( void *pC_BaseEntity )
 {
 	if (!pC_BaseEntity)
 		return;
@@ -6444,7 +6353,6 @@ void CProxyHealth::OnBind( void *pC_BaseEntity )
 	SetFloatResult( pEntity->HealthFraction() * m_Factor.GetFloat() );
 }
 
-EXPOSE_MATERIAL_PROXY( CProxyHealth, Health );
 
 class CBaseCombatWeapon;
 class CBaseEntity;
@@ -6460,26 +6368,17 @@ using namespace ::ks::reflect;
 // Returns the proximity of the player to the entity
 //-----------------------------------------------------------------------------
 
-class CPlayerProximityProxy : public CResultProxy
-{
-public:
-	bool Init( IMaterial *pMaterial, KeyValues *pKeyValues );
-	void OnBind( void *pC_BaseEntity );
 
-private:
-	float	m_Factor;
-};
-
-bool CPlayerProximityProxy::Init( IMaterial *pMaterial, KeyValues *pKeyValues )
+bool CPlayerProximityProxy::Init_Impl( IMaterial *pMaterial, KeyValues *pKeyValues )
 {
-	if (!CResultProxy::Init( pMaterial, pKeyValues ))
+	if (!CResultProxy::Init_Impl( pMaterial, pKeyValues ))
 		return false;
 
 	m_Factor = pKeyValues->GetFloat( "scale", 0.002 );
 	return true;
 }
 
-void CPlayerProximityProxy::OnBind( void *pC_BaseEntity )
+void CPlayerProximityProxy::OnBind_Impl( void *pC_BaseEntity )
 {
 	if (!pC_BaseEntity)
 		return;
@@ -6497,30 +6396,21 @@ void CPlayerProximityProxy::OnBind( void *pC_BaseEntity )
 	SetFloatResult( delta.Length() * m_Factor );
 }
 
-EXPOSE_MATERIAL_PROXY( CPlayerProximityProxy, PlayerProximity );
 
 //-----------------------------------------------------------------------------
 // Returns true if the player's team matches that of the entity the proxy material is attached to
 //-----------------------------------------------------------------------------
 
-class CPlayerTeamMatchProxy : public CResultProxy
-{
-public:
-	bool Init( IMaterial *pMaterial, KeyValues *pKeyValues );
-	void OnBind( void *pC_BaseEntity );
 
-private:
-};
-
-bool CPlayerTeamMatchProxy::Init( IMaterial *pMaterial, KeyValues *pKeyValues )
+bool CPlayerTeamMatchProxy::Init_Impl( IMaterial *pMaterial, KeyValues *pKeyValues )
 {
-	if (!CResultProxy::Init( pMaterial, pKeyValues ))
+	if (!CResultProxy::Init_Impl( pMaterial, pKeyValues ))
 		return false;
 
 	return true;
 }
 
-void CPlayerTeamMatchProxy::OnBind( void *pC_BaseEntity )
+void CPlayerTeamMatchProxy::OnBind_Impl( void *pC_BaseEntity )
 {
 	if (!pC_BaseEntity)
 		return;
@@ -6535,31 +6425,21 @@ void CPlayerTeamMatchProxy::OnBind( void *pC_BaseEntity )
 	SetFloatResult( (pEntity->GetTeamNumber() == pPlayer->GetTeamNumber()) ? 1.0 : 0.0 );
 }
 
-EXPOSE_MATERIAL_PROXY( CPlayerTeamMatchProxy, PlayerTeamMatch );
 
 //-----------------------------------------------------------------------------
 // Returns the player view direction
 //-----------------------------------------------------------------------------
-class CPlayerViewProxy : public CResultProxy
-{
-public:
-	bool Init( IMaterial *pMaterial, KeyValues *pKeyValues );
-	void OnBind( void *pC_BaseEntity );
 
-private:
-	float	m_Factor;
-};
-
-bool CPlayerViewProxy::Init( IMaterial *pMaterial, KeyValues *pKeyValues )
+bool CPlayerViewProxy::Init_Impl( IMaterial *pMaterial, KeyValues *pKeyValues )
 {
-	if (!CResultProxy::Init( pMaterial, pKeyValues ))
+	if (!CResultProxy::Init_Impl( pMaterial, pKeyValues ))
 		return false;
 
 	m_Factor = pKeyValues->GetFloat( "scale", 2 );
 	return true;
 }
 
-void CPlayerViewProxy::OnBind( void *pC_BaseEntity )
+void CPlayerViewProxy::OnBind_Impl( void *pC_BaseEntity )
 {
 	if (!pC_BaseEntity)
 		return;
@@ -6581,31 +6461,21 @@ void CPlayerViewProxy::OnBind( void *pC_BaseEntity )
 	SetFloatResult( DotProduct( forward, delta ) * m_Factor );
 }
 
-EXPOSE_MATERIAL_PROXY( CPlayerViewProxy, PlayerView );
 
 //-----------------------------------------------------------------------------
 // Returns the player speed
 //-----------------------------------------------------------------------------
-class CPlayerSpeedProxy : public CResultProxy
-{
-public:
-	bool Init( IMaterial *pMaterial, KeyValues *pKeyValues );
-	void OnBind( void *pC_BaseEntity );
 
-private:
-	float	m_Factor;
-};
-
-bool CPlayerSpeedProxy::Init( IMaterial *pMaterial, KeyValues *pKeyValues )
+bool CPlayerSpeedProxy::Init_Impl( IMaterial *pMaterial, KeyValues *pKeyValues )
 {
-	if (!CResultProxy::Init( pMaterial, pKeyValues ))
+	if (!CResultProxy::Init_Impl( pMaterial, pKeyValues ))
 		return false;
 
 	m_Factor = pKeyValues->GetFloat( "scale", 0.005 );
 	return true;
 }
 
-void CPlayerSpeedProxy::OnBind( void *pC_BaseEntity )
+void CPlayerSpeedProxy::OnBind_Impl( void *pC_BaseEntity )
 {
 	// Find the player speed....
 	CBaseEntity* pPlayer = CBasePlayer::GetLocalPlayer();
@@ -6616,31 +6486,21 @@ void CPlayerSpeedProxy::OnBind( void *pC_BaseEntity )
 	SetFloatResult( pPlayer->GetLocalVelocity().Length() * m_Factor );
 }
 
-EXPOSE_MATERIAL_PROXY( CPlayerSpeedProxy, PlayerSpeed );
 
 //-----------------------------------------------------------------------------
 // Returns the player position
 //-----------------------------------------------------------------------------
-class CPlayerPositionProxy : public CResultProxy
-{
-public:
-	bool Init( IMaterial *pMaterial, KeyValues *pKeyValues );
-	void OnBind( void *pC_BaseEntity );
 
-private:
-	float	m_Factor;
-};
-
-bool CPlayerPositionProxy::Init( IMaterial *pMaterial, KeyValues *pKeyValues )
+bool CPlayerPositionProxy::Init_Impl( IMaterial *pMaterial, KeyValues *pKeyValues )
 {
-	if (!CResultProxy::Init( pMaterial, pKeyValues ))
+	if (!CResultProxy::Init_Impl( pMaterial, pKeyValues ))
 		return false;
 	  
 	m_Factor = pKeyValues->GetFloat( "scale", 0.005 );
 	return true;
 }
 
-void CPlayerPositionProxy::OnBind( void *pC_BaseEntity )
+void CPlayerPositionProxy::OnBind_Impl( void *pC_BaseEntity )
 {
 	// Find the player speed....
 	CBaseEntity* pPlayer = CBasePlayer::GetLocalPlayer();
@@ -6654,18 +6514,12 @@ void CPlayerPositionProxy::OnBind( void *pC_BaseEntity )
 	m_pResult->SetVecValue( res.Base(), 3 );
 }
 
-EXPOSE_MATERIAL_PROXY( CPlayerPositionProxy, PlayerPosition );
 
 //-----------------------------------------------------------------------------
 // Returns the entity speed
 //-----------------------------------------------------------------------------
-class CEntitySpeedProxy : public CResultProxy
-{
-public:
-	void OnBind( void *pC_BaseEntity );
-};
 
-void CEntitySpeedProxy::OnBind( void *pC_BaseEntity )
+void CEntitySpeedProxy::OnBind_Impl( void *pC_BaseEntity )
 {
 	// Find the view angle between the player and this entity....
 	if (!pC_BaseEntity)
@@ -6678,24 +6532,14 @@ void CEntitySpeedProxy::OnBind( void *pC_BaseEntity )
 	m_pResult->SetFloatValue( pEntity->GetLocalVelocity().Length() );
 }
 
-EXPOSE_MATERIAL_PROXY( CEntitySpeedProxy, EntitySpeed );
 
 //-----------------------------------------------------------------------------
 // Returns a random # from 0 - 1 specific to the entity it's applied to
 //-----------------------------------------------------------------------------
-class CEntityRandomProxy : public CResultProxy
-{
-public:
-	bool Init( IMaterial *pMaterial, KeyValues *pKeyValues );
-	void OnBind( void *pC_BaseEntity );
 
-private:
-	CFloatInput	m_Factor;
-};
-
-bool CEntityRandomProxy::Init( IMaterial *pMaterial, KeyValues *pKeyValues )
+bool CEntityRandomProxy::Init_Impl( IMaterial *pMaterial, KeyValues *pKeyValues )
 {
-	if (!CResultProxy::Init( pMaterial, pKeyValues ))
+	if (!CResultProxy::Init_Impl( pMaterial, pKeyValues ))
 		return false;
 
 	if (!m_Factor.Init( pMaterial, pKeyValues, "scale", 1 ))
@@ -6704,7 +6548,7 @@ bool CEntityRandomProxy::Init( IMaterial *pMaterial, KeyValues *pKeyValues )
 	return true;
 }
 
-void CEntityRandomProxy::OnBind( void *pC_BaseEntity )
+void CEntityRandomProxy::OnBind_Impl( void *pC_BaseEntity )
 {
 	// Find the view angle between the player and this entity....
 	if (!pC_BaseEntity)
@@ -6717,27 +6561,14 @@ void CEntityRandomProxy::OnBind( void *pC_BaseEntity )
 	m_pResult->SetFloatValue( pEntity->ProxyRandomValue() * m_Factor.GetFloat() );
 }
 
-EXPOSE_MATERIAL_PROXY( CEntityRandomProxy, EntityRandom );
 
 //-----------------------------------------------------------------------------
 // StatTrak 'kill odometer' support: given a numerical value expressed as a string, pick a texture frame to represent a given digit
 //-----------------------------------------------------------------------------
-class CStatTrakDigitProxy : public CResultProxy
+
+bool CStatTrakDigitProxy::Init_Impl( IMaterial *pMaterial, KeyValues *pKeyValues )
 {
-public:
-	virtual bool Init( IMaterial *pMaterial, KeyValues *pKeyValues );
-	virtual void OnBind( void *pC_BaseEntity );
-
-	virtual bool HelperOnBindGetStatTrakScore( void *pC_BaseEntity, int *piScore );
-
-private:
-	CFloatInput	m_flDisplayDigit; // the particular digit we want to display
-	CFloatInput	m_flTrimZeros;
-};
-
-bool CStatTrakDigitProxy::Init( IMaterial *pMaterial, KeyValues *pKeyValues )
-{
-	if (!CResultProxy::Init( pMaterial, pKeyValues ))
+	if (!CResultProxy::Init_Impl( pMaterial, pKeyValues ))
 		return false;
 
 	if (!m_flDisplayDigit.Init( pMaterial, pKeyValues, "displayDigit", 0 ))
@@ -6761,7 +6592,7 @@ bool CStatTrakDigitProxy::HelperOnBindGetStatTrakScore( void *pC_BaseEntity, int
 	if ( pEntity )
 	{
 		// StatTrak modules are children of their accompanying viewmodels
-		CBaseViewModel *pViewModel = dynamic_cast< CBaseViewModel* >( pEntity->GetMoveParent() );
+		CBaseViewModel *pViewModel = entity_cast<CBaseViewModel>( pEntity->GetMoveParent() );
 		if ( pViewModel )
 		{
 			CCSPlayer *pPlayer = ToCSPlayer( pViewModel->GetPredictionOwner() );
@@ -6782,10 +6613,10 @@ bool CStatTrakDigitProxy::HelperOnBindGetStatTrakScore( void *pC_BaseEntity, int
 	return true;
 }
 
-void CStatTrakDigitProxy::OnBind( void *pC_BaseEntity )
+void CStatTrakDigitProxy::OnBindImpl( void *pC_BaseEntity, std::function_ref< bool( void *, int * ) > getScore )
 {
 	int nKillEaterAltScore = 0;
-	bool bHasScoreToDisplay = HelperOnBindGetStatTrakScore( pC_BaseEntity, &nKillEaterAltScore );
+	bool bHasScoreToDisplay = getScore( pC_BaseEntity, &nKillEaterAltScore );
 	if ( !bHasScoreToDisplay )
 	{	// Force flashing numbers
 		SetFloatResult( (int) std::fmod( gpGlobals->curtime, 10.0f ) );
@@ -6815,37 +6646,18 @@ void CStatTrakDigitProxy::OnBind( void *pC_BaseEntity )
 	SetFloatResult( nKillEaterAltScore );
 }
 
-EXPOSE_MATERIAL_PROXY( CStatTrakDigitProxy, StatTrakDigit );
 
 //-----------------------------------------------------------------------------
 // StatTrak 'kill odometer' support: given a numerical value expressed as a string, pick a texture frame to represent a given digit
 //-----------------------------------------------------------------------------
-class CStatTrakDigitProxyForModelWeaponPreviewPanel : public CStatTrakDigitProxy
-{
-public:
-	virtual bool HelperOnBindGetStatTrakScore( void *pC_BaseEntity, int *puiScore ) override
-	{
-		/* Removed for partner depot */
-		return false;
-	}
-};
-EXPOSE_MATERIAL_PROXY( CStatTrakDigitProxyForModelWeaponPreviewPanel, StatTrakDigitForModelWeaponPreview );
 
 //-----------------------------------------------------------------------------
 // IronSightAmount proxy
 //-----------------------------------------------------------------------------
-class CIronSightAmountProxy : public CResultProxy
-{
-public:
-	virtual bool Init(IMaterial *pMaterial, KeyValues *pKeyValues);
-	virtual void OnBind(void *pC_BaseEntity);
-private:
-	bool bInvert;
-};
 
-bool CIronSightAmountProxy::Init(IMaterial *pMaterial, KeyValues *pKeyValues)
+bool CIronSightAmountProxy::Init_Impl(IMaterial *pMaterial, KeyValues *pKeyValues)
 {
-	if (!CResultProxy::Init(pMaterial, pKeyValues))
+	if (!CResultProxy::Init_Impl(pMaterial, pKeyValues))
 		return false;
 
 	bInvert = false;
@@ -6856,7 +6668,7 @@ bool CIronSightAmountProxy::Init(IMaterial *pMaterial, KeyValues *pKeyValues)
 	return true;
 }
 
-void CIronSightAmountProxy::OnBind(void *pC_BaseEntity)
+void CIronSightAmountProxy::OnBind_Impl(void *pC_BaseEntity)
 {
 
 	if (!pC_BaseEntity)
@@ -6865,7 +6677,7 @@ void CIronSightAmountProxy::OnBind(void *pC_BaseEntity)
 	CBaseEntity *pEntity = BindArgToEntity(pC_BaseEntity);
 	if (pEntity)
 	{
-		CBaseViewModel *pViewModel = dynamic_cast<CBaseViewModel*>(pEntity);
+		CBaseViewModel *pViewModel = entity_cast<CBaseViewModel>(pEntity);
 		if (pViewModel)
 		{
 			CCSPlayer *pPlayer = ToCSPlayer(pViewModel->GetPredictionOwner());
@@ -6889,25 +6701,14 @@ void CIronSightAmountProxy::OnBind(void *pC_BaseEntity)
 
 }
 
-EXPOSE_MATERIAL_PROXY(CIronSightAmountProxy, IronSightAmount);
 
 //-----------------------------------------------------------------------------
 // StatTrakIllum proxy
 //-----------------------------------------------------------------------------
-class CStatTrakIllumProxy : public CResultProxy
-{
-public:
-	virtual bool Init( IMaterial *pMaterial, KeyValues *pKeyValues );
-	virtual void OnBind( void *pC_BaseEntity );
 
-private:
-	CFloatInput	m_flMinVal;
-	CFloatInput	m_flMaxVal;
-};
-
-bool CStatTrakIllumProxy::Init( IMaterial *pMaterial, KeyValues *pKeyValues )
+bool CStatTrakIllumProxy::Init_Impl( IMaterial *pMaterial, KeyValues *pKeyValues )
 {
-	if (!CResultProxy::Init( pMaterial, pKeyValues ))
+	if (!CResultProxy::Init_Impl( pMaterial, pKeyValues ))
 		return false;
 
 	if (!m_flMinVal.Init( pMaterial, pKeyValues, "minVal", 0.5 ))
@@ -6919,7 +6720,7 @@ bool CStatTrakIllumProxy::Init( IMaterial *pMaterial, KeyValues *pKeyValues )
 	return true;
 }
 
-void CStatTrakIllumProxy::OnBind( void *pC_BaseEntity )
+void CStatTrakIllumProxy::OnBind_Impl( void *pC_BaseEntity )
 {
 
 	if (!pC_BaseEntity)
@@ -6929,7 +6730,7 @@ void CStatTrakIllumProxy::OnBind( void *pC_BaseEntity )
 	if ( pEntity )
 	{
 		// StatTrak modules are children of their accompanying viewmodels
-		CBaseViewModel *pViewModel = dynamic_cast< CBaseViewModel* >( pEntity->GetMoveParent() );
+		CBaseViewModel *pViewModel = entity_cast<CBaseViewModel>( pEntity->GetMoveParent() );
 		if ( pViewModel )
 		{
 			SetFloatResult( Lerp( pViewModel->GetStatTrakGlowMultiplier(), m_flMinVal.GetFloat(), m_flMaxVal.GetFloat() ) );
@@ -6939,24 +6740,12 @@ void CStatTrakIllumProxy::OnBind( void *pC_BaseEntity )
 
 }
 
-EXPOSE_MATERIAL_PROXY( CStatTrakIllumProxy, StatTrakIllum );
 
 //-----------------------------------------------------------------------------
 // WeaponLabelTextProxy
 //-----------------------------------------------------------------------------
-class CWeaponLabelTextProxy : public CResultProxy
-{
-public:
-	bool Init( IMaterial *pMaterial, KeyValues *pKeyValues );
-	void OnBind( void *pC_BaseEntity );
-	virtual bool HelperOnBindGetLabel( void *pC_BaseEntity, const char **p_szLabel );
 
-private:
-	CFloatInput	m_flDisplayDigit;
-	IMaterialVar *m_pTextureOffsetVar;
-};
-
-bool CWeaponLabelTextProxy::Init( IMaterial *pMaterial, KeyValues *pKeyValues )
+bool CWeaponLabelTextProxy::Init_Impl( IMaterial *pMaterial, KeyValues *pKeyValues )
 {
 
 	if (!m_flDisplayDigit.Init( pMaterial, pKeyValues, "displayDigit", 0 ))
@@ -6979,7 +6768,7 @@ bool CWeaponLabelTextProxy::HelperOnBindGetLabel( void *pC_BaseEntity, const cha
 	if ( pEntity )
 	{
 		// uid modules are children of their accompanying viewmodels
-		CBaseViewModel *pViewModel = dynamic_cast< CBaseViewModel* >( pEntity->GetMoveParent() );
+		CBaseViewModel *pViewModel = entity_cast<CBaseViewModel>( pEntity->GetMoveParent() );
 		if ( pViewModel )
 		{
 			CBaseCombatWeapon *pWeapon = pViewModel->GetWeapon();
@@ -6998,11 +6787,11 @@ bool CWeaponLabelTextProxy::HelperOnBindGetLabel( void *pC_BaseEntity, const cha
 	return false;
 }
 
-void CWeaponLabelTextProxy::OnBind( void *pC_BaseEntity )
+void CWeaponLabelTextProxy::OnBindImpl( void *pC_BaseEntity, std::function_ref< bool( void *, const char ** ) > getLabel )
 {
 
 	const char *p_szLabel = nullptr;
-	bool bHasLabel = HelperOnBindGetLabel( pC_BaseEntity, &p_szLabel );
+	bool bHasLabel = getLabel( pC_BaseEntity, &p_szLabel );
 	if (!bHasLabel || !p_szLabel)
 		return;
 
@@ -7034,18 +6823,7 @@ void CWeaponLabelTextProxy::OnBind( void *pC_BaseEntity )
 	m_pTextureOffsetVar->SetMatrixValue( mat );
 }
 
-EXPOSE_MATERIAL_PROXY( CWeaponLabelTextProxy, WeaponLabelText );
 
-class CWeaponLabelTextProxyForModelWeaponPreviewPanel : public CWeaponLabelTextProxy
-{
-public:
-	virtual bool HelperOnBindGetLabel( void *pC_BaseEntity, const char **p_szLabel )
-	{
-		/* Removed for partner depot */
-		return false;
-	}
-};
-EXPOSE_MATERIAL_PROXY( CWeaponLabelTextProxyForModelWeaponPreviewPanel, WeaponLabelTextPreview );
 
 int g_HighlightedSticker = -1;
 int g_PeelSticker = -1;
@@ -7073,20 +6851,10 @@ static ConCommand peel_sticker(side_registry(), "peel_sticker", CC_PeelSticker, 
 //-----------------------------------------------------------------------------
 // Sticker selection proxy
 //-----------------------------------------------------------------------------
-class CStickerSelectionProxy : public CResultProxy
-{
-public:
-	virtual bool Init(IMaterial *pMaterial, KeyValues *pKeyValues);
-	virtual void OnBind(void *pC_BaseEntity);
-	virtual void CheckMyGlobal( void );
-	
-	int m_nStickerIndex;
-	float m_flSelectedness;
-};
 
-bool CStickerSelectionProxy::Init(IMaterial *pMaterial, KeyValues *pKeyValues)
+bool CStickerSelectionProxy::Init_Impl(IMaterial *pMaterial, KeyValues *pKeyValues)
 {
-	if (!CResultProxy::Init(pMaterial, pKeyValues))
+	if (!CResultProxy::Init_Impl(pMaterial, pKeyValues))
 		return false;
 
 	CFloatInput flStickerIndex;
@@ -7108,13 +6876,13 @@ void CStickerSelectionProxy::CheckMyGlobal( void )
 	}
 }
 
-void CStickerSelectionProxy::OnBind(void *pC_BaseEntity)
+void CStickerSelectionProxy::OnBindImpl( void *pC_BaseEntity, std::function_ref< void() > checkMyGlobal )
 {
 
 	//if (!pC_BaseEntity)
 	//	return;
 
-	CheckMyGlobal();
+	checkMyGlobal();
 
 	if ( m_flSelectedness > 0.01f )
 	{
@@ -7128,13 +6896,7 @@ void CStickerSelectionProxy::OnBind(void *pC_BaseEntity)
 
 }
 
-EXPOSE_MATERIAL_PROXY(CStickerSelectionProxy, StickerSelection);
 
-class CStickerPeelProxy : public CStickerSelectionProxy
-{
-public:
-	virtual void CheckMyGlobal( void );
-};
 
 void CStickerPeelProxy::CheckMyGlobal(void)
 {
@@ -7145,7 +6907,6 @@ void CStickerPeelProxy::CheckMyGlobal(void)
 	}
 }
 
-EXPOSE_MATERIAL_PROXY(CStickerPeelProxy, StickerPeel);
 
 //-----------------------------------------------------------------------------
 // CrosshairColor proxy
@@ -7153,24 +6914,16 @@ EXPOSE_MATERIAL_PROXY(CStickerPeelProxy, StickerPeel);
 extern ConVar cl_crosshaircolor_r;
 extern ConVar cl_crosshaircolor_g;
 extern ConVar cl_crosshaircolor_b;
-class CCrossHairColorProxy : public CResultProxy
-{
-public:
-	virtual bool Init(IMaterial *pMaterial, KeyValues *pKeyValues);
-	virtual void OnBind(void *pC_BaseEntity);
 
-	Vector m_vecLocalCrossHairColor;
-};
-
-bool CCrossHairColorProxy::Init(IMaterial *pMaterial, KeyValues *pKeyValues)
+bool CCrossHairColorProxy::Init_Impl(IMaterial *pMaterial, KeyValues *pKeyValues)
 {
-	if (!CResultProxy::Init(pMaterial, pKeyValues))
+	if (!CResultProxy::Init_Impl(pMaterial, pKeyValues))
 		return false;
 	m_vecLocalCrossHairColor.Init();
 	return true;
 }
 
-void CCrossHairColorProxy::OnBind(void *pC_BaseEntity)
+void CCrossHairColorProxy::OnBind_Impl(void *pC_BaseEntity)
 {
 	if ( m_vecLocalCrossHairColor.x != cl_crosshaircolor_r.GetFloat() || 
 		 m_vecLocalCrossHairColor.y != cl_crosshaircolor_g.GetFloat() || 
@@ -7187,32 +6940,24 @@ void CCrossHairColorProxy::OnBind(void *pC_BaseEntity)
 	}
 }
 
-EXPOSE_MATERIAL_PROXY(CCrossHairColorProxy, CrossHairColor);
 
 float g_flEconInspectPreviewTime = 0;
 
-class CEconInspectPreviewTimeProxy : public CResultProxy
-{
-public:
-	bool Init( IMaterial *pMaterial, KeyValues *pKeyValues );
-	void OnBind( void *pC_BaseEntity );
-};
 
-bool CEconInspectPreviewTimeProxy::Init( IMaterial *pMaterial, KeyValues *pKeyValues )
+bool CEconInspectPreviewTimeProxy::Init_Impl( IMaterial *pMaterial, KeyValues *pKeyValues )
 {
-	if ( !CResultProxy::Init( pMaterial, pKeyValues ) )
+	if ( !CResultProxy::Init_Impl( pMaterial, pKeyValues ) )
 		return false;
 
 	return true;
 }
 
-void CEconInspectPreviewTimeProxy::OnBind( void *pC_BaseEntity )
+void CEconInspectPreviewTimeProxy::OnBind_Impl( void *pC_BaseEntity )
 {
 	contract_assert( m_pResult );
 	SetFloatResult( gpGlobals->curtime - g_flEconInspectPreviewTime );
 }
 
-EXPOSE_MATERIAL_PROXY( CEconInspectPreviewTimeProxy, EconInspectPreviewTime );
 
 class CBaseEntity;
 
@@ -7224,23 +6969,8 @@ static constexpr auto DEFAULT_CLOSE_PUPIL_RATE = 0.1;
 //-----------------------------------------------------------------------------
 // Returns the proximity of the player to the entity
 //-----------------------------------------------------------------------------
-class CPupilProxy : public CEntityMaterialProxy
-{
-public:
-	bool Init( IMaterial *pMaterial, KeyValues *pKeyValues );
-	virtual void OnBind( CBaseEntity *pBaseEntity );
-	virtual IMaterial *GetMaterial();
 
-private:
-	IMaterialVar *m_pAnimatedTextureVar;
-	IMaterialVar *m_pAnimatedTextureFrameNumVar;
-	IMaterialVar *m_pLightingVar;
-
-	CFloatInput m_flPupilCloseRate;
-	CFloatInput m_flPupilOpenRate;
-};
-
-bool CPupilProxy::Init( IMaterial *pMaterial, KeyValues *pKeyValues )
+bool CPupilProxy::Init_Impl( IMaterial *pMaterial, KeyValues *pKeyValues )
 {
 	char const* pAnimatedTextureVarName = pKeyValues->GetString( "TextureVar" );
 	if( !pAnimatedTextureVarName )
@@ -7272,7 +7002,7 @@ bool CPupilProxy::Init( IMaterial *pMaterial, KeyValues *pKeyValues )
 	return true;
 }
 
-void CPupilProxy::OnBind( CBaseEntity *pBaseEntity )
+void CPupilProxy::OnBindEntity_Impl( CBaseEntity *pBaseEntity )
 {
 	if (!pBaseEntity || !m_pAnimatedTextureVar )
 		return;
@@ -7319,7 +7049,7 @@ void CPupilProxy::OnBind( CBaseEntity *pBaseEntity )
 	m_pLightingVar->SetFloatValue( flIntensity );
 }
 
-IMaterial *CPupilProxy::GetMaterial()
+IMaterial *CPupilProxy::GetMaterial_Impl()
 {
 	if ( !m_pAnimatedTextureVar )
 		return nullptr;
@@ -7327,4 +7057,8 @@ IMaterial *CPupilProxy::GetMaterial()
 	return m_pAnimatedTextureVar->GetOwningMaterial();
 }
 
-EXPOSE_MATERIAL_PROXY( CPupilProxy, Pupil );
+
+CPrecacheRegister::CPrecacheRegister()
+{
+	m_kind = GameSystemKindIds::kind_of< CPrecacheRegister >;}
+

@@ -105,9 +105,9 @@ void CConnectionlessLanMgr::Update()
 {
 }
 
-void CConnectionlessLanMgr::SendPacket( KeyValues *pMsg, char const *szAddress /*= NULL*/, INetSupport::NetworkSocket_t eSock )
+void CConnectionlessLanMgr::SendPacket( KeyValues *pMsg, char const *szAddress /*= NULL*/, CNetSupport::NetworkSocket_t eSock )
 {
-	char buf[ INetSupport::NC_MAX_ROUTABLE_PAYLOAD ];
+	char buf[ CNetSupport::NC_MAX_ROUTABLE_PAYLOAD ];
 	bf_write msg( buf, sizeof( buf ) );
 
 	msg.WriteLong( CONNECTIONLESS_HEADER );

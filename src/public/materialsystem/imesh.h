@@ -274,25 +274,14 @@ inline CPrimList::CPrimList( int nFirstIndex, int nIndexCount )
 	m_NumIndices = nIndexCount;
 }
 
-// The vertex/index buffer and mesh implementations; every buffer or mesh is created as exactly one
-// of them.  IVertexBuffer, IIndexBuffer and IMesh forward each call to the implementation named by
-// the kind.  Which of the kinds exist depends on the shader API linked into the executable.
-enum class MeshKind : unsigned char
-{
-	VertexBuffer,		// CVertexBufferDx8
-	IndexBuffer,		// CIndexBufferDx8
-	StaticMesh,			// CMeshDX8
-	DynamicMesh,		// CDynamicMeshDX8
-	TempMesh,			// CTempMeshDX8
-	EmptyMesh,			// CEmptyMesh: shaderapiempty
-	QueuedMesh,			// CMatQueuedMesh: records the calls for the render thread
-	QueuedIndexBuffer,	// CMatQueuedIndexBuffer
-};
-
+// The buffer and mesh implementations are a closed set per shader API. IVertexBuffer and
+// IIndexBuffer carry the kind of their set (VertexBufferKinds, IndexBufferKinds); their members, and
+// IMesh's, dispatch on it to the M_Impl of the object's class (imesh_dispatch.h). The queued
+// classes come first in every set, so their kinds are the same in all (cmatqueuedmesh.h).
 class IVertexBuffer
 {
 public:
-	MeshKind Kind() const { return m_Kind; }
+	std::uint16_t Kind() const { return m_Kind; }	// VertexBufferKinds
 
 	// NOTE: The following two methods are only valid for static vertex buffers
 	// Returns the number of vertices and the format of the vertex buffer
@@ -319,17 +308,28 @@ public:
 	// Call this in debug mode to make sure our data is good.
 	void ValidateData( int nVertexCount, const VertexDesc_t & desc );
 
-protected:
-	explicit IVertexBuffer( MeshKind kind ) : m_Kind( kind ) {}
+	// the implementations the members above dispatch to; every class of the set defines them
+	int VertexCount_Impl() const = delete;
+	VertexFormat_t GetVertexFormat_Impl() const = delete;
+	bool IsDynamic_Impl() const = delete;
+	void BeginCastBuffer_Impl( VertexFormat_t format ) = delete;
+	void EndCastBuffer_Impl() = delete;
+	int GetRoomRemaining_Impl() const = delete;
+	bool Lock_Impl( int nVertexCount, bool bAppend, VertexDesc_t &desc ) = delete;
+	void Unlock_Impl( int nVertexCount, VertexDesc_t &desc ) = delete;
+	void Spew_Impl( int nVertexCount, const VertexDesc_t &desc ) = delete;
+	void ValidateData_Impl( int nVertexCount, const VertexDesc_t & desc ) = delete;
 
-private:
-	MeshKind m_Kind;
+protected:
+	explicit IVertexBuffer( std::uint16_t kind ) : m_Kind( kind ) {}
+
+	std::uint16_t m_Kind;
 };
 
 class IIndexBuffer
 {
 public:
-	MeshKind Kind() const { return m_Kind; }
+	std::uint16_t Kind() const { return m_Kind; }	// IndexBufferKinds
 
 	// NOTE: The following two methods are only valid for static index buffers
 	// Returns the number of indices and the format of the index buffer
@@ -365,11 +365,25 @@ public:
 	// For backward compat to IMesh
 	IMesh* GetMesh();
 
-protected:
-	explicit IIndexBuffer( MeshKind kind ) : m_Kind( kind ) {}
+	// the implementations the members above dispatch to; every class of the set defines them
+	int IndexCount_Impl() const = delete;
+	MaterialIndexFormat_t IndexFormat_Impl() const = delete;
+	bool IsDynamic_Impl() const = delete;
+	void IndexBeginCastBuffer_Impl( MaterialIndexFormat_t format ) = delete;
+	void EndCastBuffer_Impl() = delete;
+	int GetRoomRemaining_Impl() const = delete;
+	bool IndexLock_Impl( int nMaxIndexCount, bool bAppend, IndexDesc_t &desc ) = delete;
+	void IndexUnlock_Impl( int nWrittenIndexCount, IndexDesc_t &desc ) = delete;
+	void IndexModifyBegin_Impl( bool bReadOnly, int nFirstIndex, int nIndexCount, IndexDesc_t& desc ) = delete;
+	void IndexModifyEnd_Impl( IndexDesc_t& desc ) = delete;
+	void IndexSpew_Impl( int nIndexCount, const IndexDesc_t &desc ) = delete;
+	void IndexValidateData_Impl( int nIndexCount, const IndexDesc_t &desc ) = delete;
+	IMesh* GetMesh_Impl() = delete;
 
-private:
-	MeshKind m_Kind;
+protected:
+	explicit IIndexBuffer( std::uint16_t kind ) : m_Kind( kind ) {}
+
+	std::uint16_t m_Kind;
 };
 
 //-----------------------------------------------------------------------------
@@ -385,8 +399,6 @@ public:
 class IMesh : public IVertexBuffer, public IIndexBuffer
 {
 public:
-	MeshKind Kind() const { return IVertexBuffer::Kind(); }
-
 	// -----------------------------------
 
 	// Sets/gets the primitive type
@@ -446,8 +458,36 @@ public:
 	ICachedPerFrameMeshData *GetCachedPerFrameMeshData();
 	void ReconstructFromCachedPerFrameMeshData( ICachedPerFrameMeshData *pData );
 
+	// the implementations the members above dispatch to; every class of the set defines them
+	void SetPrimitiveType_Impl( MaterialPrimitiveType_t type ) = delete;
+	void Draw_Impl( int nFirstIndex , int nIndexCount ) = delete;
+	void SetColorMesh_Impl( IMesh *pColorMesh, int nVertexOffset ) = delete;
+	void Draw_Impl( CPrimList *pLists, int nLists ) = delete;
+	void CopyToMeshBuilder_Impl( 
+		int iStartVert,		// Which vertices to copy.
+		int nVerts, 
+		int iStartIndex,	// Which indices to copy.
+		int nIndices, 
+		int indexOffset,	// This is added to each index.
+		CMeshBuilder &builder ) = delete;
+	void MeshSpew_Impl( int nVertexCount, int nIndexCount, const MeshDesc_t &desc ) = delete;
+	void MeshValidateData_Impl( int nVertexCount, int nIndexCount, const MeshDesc_t &desc ) = delete;
+	void LockMesh_Impl( int nVertexCount, int nIndexCount, MeshDesc_t &desc, MeshBuffersAllocationSettings_t *pSettings ) = delete;
+	void MeshModifyBegin_Impl( int nFirstVertex, int nVertexCount, int nFirstIndex, int nIndexCount, MeshDesc_t& desc ) = delete;
+	void MeshModifyEnd_Impl( MeshDesc_t& desc ) = delete;
+	void UnlockMesh_Impl( int nVertexCount, int nIndexCount, MeshDesc_t &desc ) = delete;
+	void ModifyBeginEx_Impl( bool bReadOnly, int nFirstVertex, int nVertexCount, int nFirstIndex, int nIndexCount, MeshDesc_t &desc ) = delete;
+	void SetFlexMesh_Impl( IMesh *pMesh, int nVertexOffset ) = delete;
+	void DisableFlexMesh_Impl() = delete;
+	void MarkAsDrawn_Impl() = delete;
+	void DrawModulated_Impl( const Vector4D &diffuseModulation, int nFirstIndex , int nIndexCount ) = delete;
+	unsigned int ComputeMemoryUsed_Impl() = delete;
+	void * AccessRawHardwareDataStream_Impl( uint8 nRawStreamIndex, uint32 numBytes, uint32 uiFlags, void *pvContext ) = delete;
+	ICachedPerFrameMeshData * GetCachedPerFrameMeshData_Impl() = delete;
+	void ReconstructFromCachedPerFrameMeshData_Impl( ICachedPerFrameMeshData *pData ) = delete;
+
 protected:
-	explicit IMesh( MeshKind kind ) : IVertexBuffer( kind ), IIndexBuffer( kind ) {}
+	IMesh( std::uint16_t vertexBufferKind, std::uint16_t indexBufferKind ) : IVertexBuffer( vertexBufferKind ), IIndexBuffer( indexBufferKind ) {}
 };
 
 
@@ -1225,25 +1265,14 @@ inline void CVertexBuilder::FastVertex( const ModelVertexDX8_t &vertex )
 
 	const void *pRead = &vertex;
 	void *pCurrPos = m_pCurrPosition;
-	__asm__ __volatile__ (
-						  "movq (%0), %%mm0\n"
-						  "movq 8(%0), %%mm1\n"
-						  "movq 16(%0), %%mm2\n"
-						  "movq 24(%0), %%mm3\n"
-						  "movq 32(%0), %%mm4\n"
-						  "movq 40(%0), %%mm5\n"
-						  "movq 48(%0), %%mm6\n"
-						  "movq 56(%0), %%mm7\n"
-						  "movntq %%mm0, (%1)\n"
-						  "movntq %%mm1, 8(%1)\n"
-						  "movntq %%mm2, 16(%1)\n"
-						  "movntq %%mm3, 24(%1)\n"
-						  "movntq %%mm4, 32(%1)\n"
-						  "movntq %%mm5, 40(%1)\n"
-						  "movntq %%mm6, 48(%1)\n"
-						  "movntq %%mm7, 56(%1)\n"
-						  "emms\n"
-						  :: "r" (pRead), "r" (pCurrPos) : "memory");
+	const auto *pSrc = static_cast<const char *>( pRead );
+	auto *pDst = static_cast<long long *>( pCurrPos );
+	for ( int i = 0; i < 8; ++i )
+	{
+		long long nWord;
+		__builtin_memcpy( &nWord, pSrc + i * sizeof nWord, sizeof nWord );
+		_mm_stream_si64( pDst + i, nWord );
+	}
 
 	IncrementFloatPointer( m_pCurrPosition, m_VertexSize_Position );
 	//	m_nVertexCount = ++m_nCurrentVertex;
@@ -1261,16 +1290,10 @@ inline void CVertexBuilder::FastVertexSSE( const ModelVertexDX8_t &vertex )
 
 	const void *pRead = &vertex;
 	void *pCurrPos = m_pCurrPosition;
-	__asm__ __volatile__ (
-						  "movaps (%0), %%xmm0\n"
-						  "movaps 16(%0), %%xmm1\n"
-						  "movaps 32(%0), %%xmm2\n"
-						  "movaps 48(%0), %%xmm3\n"
-						  "movntps %%xmm0, (%1)\n"
-						  "movntps %%xmm1, 16(%1)\n"
-						  "movntps %%xmm2, 32(%1)\n"
-						  "movntps %%xmm3, 48(%1)\n"						  
-						  :: "r" (pRead), "r" (pCurrPos) : "memory");
+	const auto *pSrc = static_cast<const float *>( pRead );
+	auto *pDst = static_cast<float *>( pCurrPos );
+	for ( int i = 0; i < 4; ++i )
+		_mm_stream_ps( pDst + i * 4, _mm_load_ps( pSrc + i * 4 ) );
 
 	IncrementFloatPointer( m_pCurrPosition, m_VertexSize_Position );
 	//	m_nVertexCount = ++m_nCurrentVertex;

@@ -6,7 +6,6 @@ module ks.client;
 import std;
 import ks.core.vprof;
 import ks.platform;
-import ks.simd;
 import ks.tier1.strtools;
 import :cstrike15.bot.bot;
 

@@ -10,7 +10,6 @@ import ks.math.compressed_vector;
 import ks.math.mathlib;
 import ks.math.vector;
 import ks.platform;
-import ks.simd;
 #include "datacache/imdlcache.h"
 #include "studio.h"
 #include "materialsystem/custommaterialowner.h"
@@ -60,7 +59,7 @@ class CMDL : public CCustomMaterialOwner, public IRenderToRTHelperObject
 {
 public:
 	CMDL();
-	virtual ~CMDL();
+	~CMDL();
 	CMDL( CMDL && ) = default;
 	CMDL &operator=( CMDL && ) = default;
 
@@ -87,7 +86,7 @@ public:
 	
 	studiohdr_t *GetStudioHdr();
 
-	virtual bool GetAttachment( int number, matrix3x4_t &matrix );
+	bool GetAttachment( int number, matrix3x4_t &matrix );
 	bool GetAttachment( const char *szAttachment, matrix3x4_t& matrixOut );
 
 	void AdjustTime( float flAmount );
@@ -145,11 +144,11 @@ class CMergedMDL : public IRenderToRTHelperObject
 public:
 	// constructor, destructor
 	CMergedMDL();
-	virtual ~CMergedMDL();
+	~CMergedMDL();
 
 	// Sets the current mdl
-	virtual void SetMDL( MDLHandle_t handle, CCustomMaterialOwner* pCustomMaterialOwner = nullptr, void *pProxyData = nullptr );
-	virtual void SetMDL( const char *pMDLName, CCustomMaterialOwner* pCustomMaterialOwner = nullptr, void *pProxyData = nullptr );
+	void SetMDL( MDLHandle_t handle, CCustomMaterialOwner* pCustomMaterialOwner = nullptr, void *pProxyData = nullptr );
+	void SetMDL( const char *pMDLName, CCustomMaterialOwner* pCustomMaterialOwner = nullptr, void *pProxyData = nullptr );
 	CMDL *GetMDL() { return &m_RootMDL.m_MDL; }
 
 	// Sets the current sequence
@@ -191,9 +190,9 @@ public:
 	void UpdateModelCustomMaterials( MDLHandle_t handle, CCustomMaterialOwner* pCustomMaterialOwner );
 
 protected:
-	virtual void OnPostSetUpBonesPreDraw() {}
-	virtual void OnModelDrawPassStart( int iPass, CStudioHdr *pStudioHdr, int &nFlags ) {}
-	virtual void OnModelDrawPassFinished( int iPass, CStudioHdr *pStudioHdr, int &nFlags ) {}
+	void OnPostSetUpBonesPreDraw() {}
+	void OnModelDrawPassStart( int iPass, CStudioHdr *pStudioHdr, int &nFlags ) {}
+	void OnModelDrawPassFinished( int iPass, CStudioHdr *pStudioHdr, int &nFlags ) {}
 
 protected:
 

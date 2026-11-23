@@ -34,7 +34,6 @@ import ks.core.dbg;
 import ks.core.platform;
 import ks.core.types;
 import ks.platform;
-import ks.simd;
 import ks.tier1.checksum_crc;
 import ks.tier1.convar;
 import ks.tier1.cvar;

@@ -3,7 +3,6 @@
 // Copyright (c) 1996-2005 Valve Corporation
 
 import ks.platform;
-import ks.simd;
 #include "cmodel.h"
 import std;
 #include "ihandleentity.h"
@@ -67,15 +66,14 @@ typedef CGameTrace trace_t;
 
 //=============================================================================
 
+// Opaque to callers; the engine's CTraceListData is the only implementation and defines these.
 class ITraceListData
 {
 public:
-	virtual ~ITraceListData() {}
-
-	virtual void Reset() = 0;
-	virtual bool IsEmpty() = 0;
+	void Reset();
+	bool IsEmpty();
 	// CanTraceRay will return true if the current volume encloses the ray
 	// NOTE: The leaflist trace will NOT check this.  Traces are intersected
 	// against the culled volume exclusively.
-	virtual bool CanTraceRay( const Ray_t &ray ) = 0;
+	bool CanTraceRay( const Ray_t &ray );
 };

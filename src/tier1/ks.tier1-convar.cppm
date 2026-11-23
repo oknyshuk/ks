@@ -10,7 +10,6 @@ import ks.core.color;
 import ks.core.types;
 import ks.core.vprof;
 import ks.platform;
-import ks.simd;
 export import ks.tier1.utlstring;
 export import ks.tier1.icvar;
 

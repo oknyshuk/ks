@@ -1,9 +1,8 @@
 // SPDX-License-Identifier: MIT
 // Copyright (c) 2026 oknyshuk
 
-// CPU frequency measurement, for detecting thermal throttling. The measurement threads the
-// original ran are gone; GetCPUFrequencyResults() reports "no data" (all zero) until something
-// measures again. See tier0/cpumonitoring.cpp.
+// CPU frequency measurement, for detecting thermal throttling. There are no measurement threads:
+// GetCPUFrequencyResults() reports no data (all zero). See tier0/cpumonitoring.cpp.
 
 export module ks.core.cpu;
 

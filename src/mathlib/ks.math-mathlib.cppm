@@ -72,7 +72,7 @@ void GeneratePerspectiveFrustum( const Vector& origin, const Vector &forward, co
 // bool R_CullBoxSkipNear( const Vector& mins, const Vector& maxs, const Frustum_t &frustum );
 void GenerateOrthoFrustum( const Vector &origin, const Vector &forward, const Vector &right, const Vector &up, float flLeft, float flRight, float flBottom, float flTop, float flZNear, float flZFar, VPlane *pPlanesOut );
 
-class CTransform;
+class alignas(16) CTransform;
 class matrix3x4a_t;
 
 struct matrix3x4_t
@@ -655,7 +655,7 @@ inline Quaternion QuaternionAddPitch( const Quaternion &q, float flPitch )
 	// FIXME: I know this can be made *tons* faster, but I just want to get something working quickly
 	// that matches being able to add to the pitch of a QAngles so I can expose Quats to script/game code
 	QAngle ang;
-	QuaternionAngles( q, ang );
+	::QuaternionAngles( q, ang );
 	ang[ PITCH ] += flPitch;
 
 	Quaternion res;
@@ -668,7 +668,7 @@ inline Quaternion QuaternionAddYaw( const Quaternion &q, float flYaw )
 	// FIXME: I know this can be made *tons* faster, but I just want to get something working quickly
 	// that matches being able to add to the yaw of a QAngles so I can expose Quats to script/game code
 	QAngle ang;
-	QuaternionAngles( q, ang );
+	::QuaternionAngles( q, ang );
 	ang[ YAW ] += flYaw;
 
 	Quaternion res;
@@ -681,7 +681,7 @@ inline Quaternion QuaternionAddRoll( const Quaternion &q, float flRoll )
 	// FIXME: I know this can be made *tons* faster, but I just want to get something working quickly
 	// that matches being able to add to the roll of a QAngles so I can expose Quats to script/game code
 	QAngle ang;
-	QuaternionAngles( q, ang );
+	::QuaternionAngles( q, ang );
 	ang[ ROLL ] += flRoll;
 
 	Quaternion res;
@@ -867,7 +867,7 @@ template<> [[gnu::always_inline]] inline QAngle Lerp<QAngle>( float flPercent, c
 
 	// Convert to euler
 	QAngle output;
-	QuaternionAngles( result, output );
+	::QuaternionAngles( result, output );
 	return output;
 }
 
@@ -1361,32 +1361,17 @@ inline float SimpleSplineRemapValClamped( float val, float A, float B, float C, 
 
 [[gnu::always_inline]] inline int RoundFloatToInt(float f)
 {
-	int nResult;
-	__asm __volatile__ (
-		"fistpl %0;": "=m" (nResult): "t" (f) : "st"
-	);
-	return nResult;
+	return _mm_cvtss_si32( _mm_set_ss( f ) );
 }
 
 [[gnu::always_inline]] inline unsigned char RoundFloatToByte(float f)
 {
-	int nResult;
-
-	__asm __volatile__ (
-		"fistpl %0;": "=m" (nResult): "t" (f) : "st"
-	);
-
-	return nResult;
-
+	return RoundFloatToInt( f );
 }
 
 [[gnu::always_inline]] inline unsigned long RoundFloatToUnsignedLong(float f)
 {
-	unsigned char nResult[8];
-	__asm __volatile__ (
-		"fistpl %0;": "=m" (nResult): "t" (f) : "st"
-	);
-	return *((unsigned long*)nResult);
+	return static_cast<unsigned int>( RoundFloatToInt( f ) );
 }
 
 [[gnu::always_inline]] inline bool IsIntegralValue( float flValue, float flTolerance = 0.001f )

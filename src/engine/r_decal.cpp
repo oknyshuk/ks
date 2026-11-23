@@ -37,7 +37,6 @@ import ks.math.vector2d;
 import ks.math.vector4d;
 import ks.math.vmatrix;
 import ks.platform;
-import ks.simd;
 import ks.tier1.convar;
 import ks.tier1.fixed_pool;
 import ks.tier1.iconvar;
@@ -50,8 +49,10 @@ import ks.tier1.vector_ops;
 #include "icliententity.h"
 #include "tier2/tier2.h"
 import std;
+import std.compat;
 #include "collisionutils.h"
 #include "engine/decal_flags.h"
+#include "idispinfo.h"
 
 constexpr auto DECAL_DISTANCE = 4;
 

@@ -13,7 +13,6 @@ import ks.core.platform;
 import ks.core.types;
 import ks.core.vprof;
 import ks.platform;
-import ks.simd;
 import ks.tier1.bit_ops;
 import ks.tier1.bitbuf;
 import ks.tier1.byte_reader;
@@ -69,6 +68,7 @@ import ks.tier1.vector_ops;
 #include "matchmaking/imatchframework.h"
 #include "tier2/tier2.h"
 import std;
+import std.compat;
 
 extern IServerGameDLL	*serverGameDLL;
 extern ConVar sv_lan;
@@ -81,7 +81,7 @@ ConVar	sv_duplicate_playernames_ok( "sv_duplicate_playernames_ok", "0", FCVAR_RE
 // Construction/Destruction
 //////////////////////////////////////////////////////////////////////
 
-CBaseClient::CBaseClient( client_kind_t kind )
+CBaseClient::CBaseClient( client_kind_t kind, int slot, CBaseServer *pServer )
 	: m_GameEventCallback( std::cw<&CBaseClient::FireGameEvent>, this ), m_client_kind( kind )
 {
 	// init all pointers
@@ -103,6 +103,11 @@ CBaseClient::CBaseClient( client_kind_t kind )
 	V_memset( m_SplitScreenUsers, 0, sizeof( m_SplitScreenUsers ) );
 	m_SplitScreenUsers[ 0 ] = this;
 	m_ClientPlatform = CROSSPLAYPLATFORM_THISPLATFORM;
+
+	if ( kind == client_kind_t::hltv )
+		hltv_Init( slot, pServer );
+	else
+		game_Init( slot, pServer );
 }
 
 CBaseClient::~CBaseClient()
@@ -570,7 +575,7 @@ void CBaseClient::SetName(const char * name)
 		{
 			for ( i = 0; i < m_Server->GetClientCount(); i++ )
 			{
-				IClient *client = m_Server->GetClient( i );
+				CBaseClient *client = m_Server->GetClient( i );
 
 				if( !client->IsConnected() || client == this )
 					continue;
@@ -713,11 +718,6 @@ void CBaseClient::ConnectBase( const char *szName, int nUserID, INetChannel *pNe
 	}
 	m_NetChannel = pNetChannel;
 
-	if ( m_NetChannel && m_Server && m_Server->IsMultiplayer() )
-	{
-		m_NetChannel->SetCompressionMode( true );
-	}
-
 	m_ClientPlatform = clientPlatform;
 
 	SetSignonState( SIGNONSTATE_CONNECTED );
@@ -741,7 +741,7 @@ void CBaseClient::PerformDisconnectionBase( const char *pReason )
 	// m_Clients is accessed at the wrong index -- Vitaliy
 	if ( m_nClientSlot < 0 ||
 		m_nClientSlot >= m_Server->GetClientCount() ||
-		m_Server->GetClient( m_nClientSlot ) != ( IClient * ) this )
+		m_Server->GetClient( m_nClientSlot ) != ( CBaseClient * ) this )
 	{
 		return;
 	}
@@ -784,7 +784,7 @@ void CBaseClient::DisconnectBase( const char *fmt )
 	// m_Clients is accessed at the wrong index -- Vitaliy
 	if ( m_nClientSlot < 0 ||
 		 m_nClientSlot >= m_Server->GetClientCount() ||
-		 m_Server->GetClient( m_nClientSlot ) != ( IClient * ) this )
+		 m_Server->GetClient( m_nClientSlot ) != ( CBaseClient * ) this )
 	{
 		return;
 	}
@@ -1330,12 +1330,12 @@ void CBaseClient::EndTrace( bf_write &msg )
 		return;
 	}
 
-	CNetChan *chan = static_cast< CNetChan * >( m_NetChannel );
+	INetChannel *chan = m_NetChannel;
 	if ( chan )
 	{
-		int bufReliable = chan->GetBuffer( CNetChan::BUF_RELIABLE ).GetNumBitsWritten();
-		 int bufUnreliable = chan->GetBuffer( CNetChan::BUF_UNRELIABLE ).GetNumBitsWritten();
-		 int bufVoice = chan->GetBuffer( CNetChan::BUF_VOICE ).GetNumBitsWritten();
+		int bufReliable = chan->GetBuffer( INetChannel::BUF_RELIABLE ).GetNumBitsWritten();
+		 int bufUnreliable = chan->GetBuffer( INetChannel::BUF_UNRELIABLE ).GetNumBitsWritten();
+		 int bufVoice = chan->GetBuffer( INetChannel::BUF_VOICE ).GetNumBitsWritten();
 
 		 TraceNetworkMsg( bufReliable, "[Reliable payload]" );
 		 TraceNetworkMsg( bufUnreliable, "[Unreliable payload]" );
@@ -1972,7 +1972,7 @@ struct SessionClient_t
 {
 	uint64 xSession;
 	int numPlayers;
-	std::vector< IClient * > arrClients;
+	std::vector< CBaseClient * > arrClients;
 
 	bool operator == ( const SessionClient_t & x ) const
 	{
@@ -2027,7 +2027,7 @@ void HostValidateSessionImpl()
 	//
 	for ( int j = 0 ; j < sv.GetClientCount() ; j++ )
 	{
-		IClient *client = sv.GetClient( j );
+		CBaseClient *client = sv.GetClient( j );
 		if( !client )
 			continue;
 		if ( !client->IsConnected() )
@@ -2255,4 +2255,336 @@ bool CBaseClient::IsHumanPlayer() const
 		return false;
 
 	return true;
+}
+
+//-----------------------------------------------------------------------------
+// Members whose implementation depends on the client kind (game / HLTV)
+//-----------------------------------------------------------------------------
+void CBaseClient::ActivatePlayer()
+{
+	if ( m_client_kind == client_kind_t::hltv )
+		ActivatePlayerBase();
+	else
+		game_ActivatePlayer();
+}
+
+bool CBaseClient::CLCMsg_ClientInfo( const ks::net::CCLCMsg_ClientInfo& msg )
+{
+	return m_client_kind == client_kind_t::hltv ? hltv_CLCMsg_ClientInfo( msg ) : game_CLCMsg_ClientInfo( msg );
+}
+
+bool CBaseClient::CLCMsg_CmdKeyValues( const ks::net::CCLCMsg_CmdKeyValues& msg )
+{
+	return m_client_kind == client_kind_t::hltv ? CLCMsg_CmdKeyValuesBase( msg ) : game_CLCMsg_CmdKeyValues( msg );
+}
+
+bool CBaseClient::CLCMsg_FileCRCCheck( const ks::net::CCLCMsg_FileCRCCheck& msg )
+{
+	return m_client_kind == client_kind_t::hltv ? hltv_CLCMsg_FileCRCCheck( msg ) : game_CLCMsg_FileCRCCheck( msg );
+}
+
+bool CBaseClient::CLCMsg_HltvReplay( const ks::net::CCLCMsg_HltvReplay &msg )
+{
+	return m_client_kind == client_kind_t::hltv ? CLCMsg_HltvReplayBase( msg ) : game_CLCMsg_HltvReplay( msg );
+}
+
+bool CBaseClient::CLCMsg_ListenEvents( const ks::net::CCLCMsg_ListenEvents& msg )
+{
+	return m_client_kind == client_kind_t::hltv ? hltv_CLCMsg_ListenEvents( msg ) : CLCMsg_ListenEventsBase( msg );
+}
+
+bool CBaseClient::CLCMsg_Move( const ks::net::CCLCMsg_Move& msg )
+{
+	return m_client_kind == client_kind_t::hltv ? hltv_CLCMsg_Move( msg ) : game_CLCMsg_Move( msg );
+}
+
+bool CBaseClient::CLCMsg_RespondCvarValue( const ks::net::CCLCMsg_RespondCvarValue& msg )
+{
+	return m_client_kind == client_kind_t::hltv ? hltv_CLCMsg_RespondCvarValue( msg ) : game_CLCMsg_RespondCvarValue( msg );
+}
+
+bool CBaseClient::CLCMsg_VoiceData( const ks::net::CCLCMsg_VoiceData& msg )
+{
+	return m_client_kind == client_kind_t::hltv ? hltv_CLCMsg_VoiceData( msg ) : game_CLCMsg_VoiceData( msg );
+}
+
+bool CBaseClient::CanStartHltvReplay()
+{
+	return m_client_kind == client_kind_t::hltv ? CanStartHltvReplayBase() : game_CanStartHltvReplay();
+}
+
+bool CBaseClient::CheckConnect()
+{
+	return m_client_kind == client_kind_t::hltv ? CheckConnectBase() : game_CheckConnect();
+}
+
+void CBaseClient::Clear()
+{
+	if ( m_client_kind == client_kind_t::hltv )
+		ClearBase();
+	else
+		game_Clear();
+}
+
+void CBaseClient::Connect( const char * szName, int nUserID, INetChannel *pNetChannel, bool bFakePlayer, CrossPlayPlatform_t clientPlatform, const ks::net::CMsg_CVars *pVecCvars )
+{
+	if ( m_client_kind == client_kind_t::hltv )
+		ConnectBase( szName, nUserID, pNetChannel, bFakePlayer, clientPlatform, pVecCvars );
+	else
+		game_Connect( szName, nUserID, pNetChannel, bFakePlayer, clientPlatform, pVecCvars );
+}
+
+void CBaseClient::ConnectionClosing( const char *reason )
+{
+	if ( m_client_kind == client_kind_t::hltv )
+		hltv_ConnectionClosing( reason );
+	else
+		game_ConnectionClosing( reason );
+}
+
+void CBaseClient::ConnectionCrashed( const char *reason )
+{
+	if ( m_client_kind == client_kind_t::hltv )
+		hltv_ConnectionCrashed( reason );
+	else
+		game_ConnectionCrashed( reason );
+}
+
+void CBaseClient::Disconnect( const char *reason )
+{
+	if ( m_client_kind == client_kind_t::hltv )
+		DisconnectBase( reason );
+	else
+		game_Disconnect( reason );
+}
+
+bool CBaseClient::ExecuteStringCommand( const char *s )
+{
+	return m_client_kind == client_kind_t::hltv ? hltv_ExecuteStringCommand( s ) : game_ExecuteStringCommand( s );
+}
+
+void CBaseClient::FileDenied( const char *fileName, unsigned int transferID, bool isReplayDemoFile )
+{
+	if ( m_client_kind == client_kind_t::hltv )
+		hltv_FileDenied( fileName, transferID, isReplayDemoFile );
+	else
+		game_FileDenied( fileName, transferID, isReplayDemoFile );
+}
+
+void CBaseClient::FileReceived( const char *fileName, unsigned int transferID, bool isReplayDemoFile )
+{
+	if ( m_client_kind == client_kind_t::hltv )
+		hltv_FileReceived( fileName, transferID, isReplayDemoFile );
+	else
+		game_FileReceived( fileName, transferID, isReplayDemoFile );
+}
+
+void CBaseClient::FileRequested( const char *fileName, unsigned int transferID, bool isReplayDemoFile )
+{
+	if ( m_client_kind == client_kind_t::hltv )
+		hltv_FileRequested( fileName, transferID, isReplayDemoFile );
+	else
+		game_FileRequested( fileName, transferID, isReplayDemoFile );
+}
+
+void CBaseClient::FileSent( const char *fileName, unsigned int transferID, bool isReplayDemoFile )
+{
+	if ( m_client_kind == client_kind_t::hltv )
+		hltv_FileSent( fileName, transferID, isReplayDemoFile );
+	else
+		game_FileSent( fileName, transferID, isReplayDemoFile );
+}
+
+CClientFrame * CBaseClient::GetDeltaFrame( int nTick )
+{
+	return m_client_kind == client_kind_t::hltv ? hltv_GetDeltaFrame( nTick ) : game_GetDeltaFrame( nTick );
+}
+
+int CBaseClient::GetHltvReplayDelay()
+{
+	return m_client_kind == client_kind_t::hltv ? GetHltvReplayDelayBase() : game_GetHltvReplayDelay();
+}
+
+const char * CBaseClient::GetHltvReplayStatus() const
+{
+	return m_client_kind == client_kind_t::hltv ? GetHltvReplayStatusBase() : game_GetHltvReplayStatus();
+}
+
+CBaseClient * CBaseClient::GetPropCullClient()
+{
+	return m_client_kind == client_kind_t::hltv ? GetPropCullClientBase() : game_GetPropCullClient();
+}
+
+bool CBaseClient::IgnoreTempEntity( CEventInfo *event )
+{
+	return m_client_kind == client_kind_t::hltv ? IgnoreTempEntityBase( event ) : game_IgnoreTempEntity( event );
+}
+
+void CBaseClient::Inactivate()
+{
+	if ( m_client_kind == client_kind_t::hltv )
+		InactivateBase();
+	else
+		game_Inactivate();
+}
+
+bool CBaseClient::IsHearingClient( int index ) const
+{
+	return m_client_kind == client_kind_t::hltv ? IsHearingClientBase( index ) : game_IsHearingClient( index );
+}
+
+bool CBaseClient::IsProximityHearingClient( int index ) const
+{
+	return m_client_kind == client_kind_t::hltv ? IsProximityHearingClientBase( index ) : game_IsProximityHearingClient( index );
+}
+
+bool CBaseClient::NETMsg_PlayerAvatarData( const ks::net::CNETMsg_PlayerAvatarData& msg )
+{
+	return m_client_kind == client_kind_t::hltv ? hltv_NETMsg_PlayerAvatarData( msg ) : NETMsg_PlayerAvatarDataBase( msg );
+}
+
+bool CBaseClient::NETMsg_SetConVar( const ks::net::CNETMsg_SetConVar& msg )
+{
+	return m_client_kind == client_kind_t::hltv ? hltv_NETMsg_SetConVar( msg ) : NETMsg_SetConVarBase( msg );
+}
+
+void CBaseClient::PacketEnd()
+{
+	if ( m_client_kind == client_kind_t::hltv )
+		hltv_PacketEnd();
+	else
+		game_PacketEnd();
+}
+
+void CBaseClient::PacketStart( int incoming_sequence, int outgoing_acknowledged )
+{
+	if ( m_client_kind == client_kind_t::hltv )
+		hltv_PacketStart( incoming_sequence, outgoing_acknowledged );
+	else
+		game_PacketStart( incoming_sequence, outgoing_acknowledged );
+}
+
+void CBaseClient::PerformDisconnection( const char *pReason )
+{
+	if ( m_client_kind == client_kind_t::hltv )
+		PerformDisconnectionBase( pReason );
+	else
+		game_PerformDisconnection( pReason );
+}
+
+bool CBaseClient::ProcessSignonStateMsg( int state, int spawncount )
+{
+	return m_client_kind == client_kind_t::hltv ? hltv_ProcessSignonStateMsg( state, spawncount ) : game_ProcessSignonStateMsg( state, spawncount );
+}
+
+void CBaseClient::Reconnect()
+{
+	if ( m_client_kind == client_kind_t::hltv )
+		ReconnectBase();
+	else
+		game_Reconnect();
+}
+
+void CBaseClient::ResetReplayRequestTime()
+{
+	if ( m_client_kind == client_kind_t::hltv )
+		ResetReplayRequestTimeBase();
+	else
+		game_ResetReplayRequestTime();
+}
+
+bool CBaseClient::SVCMsg_UserMessage( const ks::net::CSVCMsg_UserMessage &msg )
+{
+	return m_client_kind == client_kind_t::hltv ? SVCMsg_UserMessageBase( msg ) : game_SVCMsg_UserMessage( msg );
+}
+
+bool CBaseClient::SendNetMsg( INetMessage &msg, bool bForceReliable, bool bVoice )
+{
+	return m_client_kind == client_kind_t::hltv ? SendNetMsgBase( msg, bForceReliable, bVoice ) : game_SendNetMsg( msg, bForceReliable, bVoice );
+}
+
+bool CBaseClient::SendSignonData()
+{
+	return m_client_kind == client_kind_t::hltv ? hltv_SendSignonData() : game_SendSignonData();
+}
+
+bool CBaseClient::SendSnapshot( CClientFrame *pFrame )
+{
+	return m_client_kind == client_kind_t::hltv ? hltv_SendSnapshot( pFrame ) : game_SendSnapshot( pFrame );
+}
+
+void CBaseClient::SetRate( int nRate, bool bForce )
+{
+	if ( m_client_kind == client_kind_t::hltv )
+		hltv_SetRate( nRate, bForce );
+	else
+		game_SetRate( nRate, bForce );
+}
+
+void CBaseClient::SetUpdateRate( float fUpdateRate, bool bForce )
+{
+	if ( m_client_kind == client_kind_t::hltv )
+		hltv_SetUpdateRate( fUpdateRate, bForce );
+	else
+		game_SetUpdateRate( fUpdateRate, bForce );
+}
+
+bool CBaseClient::ShouldSendMessages()
+{
+	return m_client_kind == client_kind_t::hltv ? hltv_ShouldSendMessages() : game_ShouldSendMessages();
+}
+
+void CBaseClient::SpawnPlayer()
+{
+	if ( m_client_kind == client_kind_t::hltv )
+		hltv_SpawnPlayer();
+	else
+		game_SpawnPlayer();
+}
+
+bool CBaseClient::StartHltvReplay( const HltvReplayParams_t &params )
+{
+	return m_client_kind == client_kind_t::hltv ? StartHltvReplayBase( params ) : game_StartHltvReplay( params );
+}
+
+void CBaseClient::StopHltvReplay()
+{
+	if ( m_client_kind == client_kind_t::hltv )
+		StopHltvReplayBase();
+	else
+		game_StopHltvReplay();
+}
+
+bool CBaseClient::UpdateAcknowledgedFramecount( int tick )
+{
+	return m_client_kind == client_kind_t::hltv ? UpdateAcknowledgedFramecountBase( tick ) : game_UpdateAcknowledgedFramecount( tick );
+}
+
+void CBaseClient::UpdateUserSettings()
+{
+	if ( m_client_kind == client_kind_t::hltv )
+		hltv_UpdateUserSettings();
+	else
+		game_UpdateUserSettings();
+}
+
+void CBaseClient::WriteGameSounds( bf_write &buf, int nMaxSounds )
+{
+	if ( m_client_kind == client_kind_t::hltv )
+		WriteGameSoundsBase( buf, nMaxSounds );
+	else
+		game_WriteGameSounds( buf, nMaxSounds );
+}
+
+void CBaseClient::DeleteThis()
+{
+	delete this;
+}
+
+void CBaseClient::FireGameEvent( IGameEvent *event )
+{
+	if ( m_client_kind == client_kind_t::hltv )
+		SendGameEvent( event, false );
+	else
+		game_FireGameEvent( event );
 }

@@ -9,7 +9,6 @@ import ks.core.platform;
 import ks.core.scratcharena;
 import ks.math.ssemath;
 import ks.platform;
-import ks.simd;
 import ks.tier1.convar;
 import ks.tier1.cvar;
 import ks.tier1.iconvar;
@@ -24,6 +23,7 @@ import ks.tier1.uniqueid;
 #include "tier2/tier2.h"
 #include "videocfg/videocfg.h"
 import std;
+import std.compat;
 #include "filesystem.h"
 #include "mathlib/IceKey.H"
 

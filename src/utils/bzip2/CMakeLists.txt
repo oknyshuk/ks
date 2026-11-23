@@ -1,11 +1,7 @@
-add_library(bzip2 STATIC
-    blocksort.c
-    bzip2.c
-    bzlib.c
-    compress.c
-    crctable.c
-    decompress.c
-    huffman.c
-    randtable.c
-)
-target_link_libraries(bzip2 PRIVATE ks_common )
+# SPDX-License-Identifier: MIT
+# Copyright (c) 2026 oknyshuk
+
+# Vendored: a plain archive, not ks_library, so images link it lazily and the
+# CLI's main() in bzip2.c never enters them.
+add_library(bzip2 STATIC)
+ks_sources(bzip2)

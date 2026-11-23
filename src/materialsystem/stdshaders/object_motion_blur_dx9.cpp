@@ -6,6 +6,7 @@
 #include "BaseVSShader.h"
 #include "object_motion_blur_vs20.inc"
 #include "object_motion_blur_ps20b.inc"
+#include "shader_classes.h"
 
 BEGIN_VS_SHADER_FLAGS( ObjectMotionBlur, "Object Motion Blur", SHADER_NOT_EDITABLE )
 	

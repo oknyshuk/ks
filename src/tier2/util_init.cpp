@@ -9,7 +9,6 @@ import ks.core.cmdline;
 import ks.core.progress;
 import ks.math.mathlib;
 import ks.platform;
-import ks.simd;
 import ks.tier1.strtools;
 
 

@@ -5,6 +5,7 @@
 
 #include "writez_vs20.inc"
 #include "white_ps20.inc"
+#include "shader_classes.h"
 
 DEFINE_FALLBACK_SHADER( WriteStencil, WriteStencil_DX9 )
 

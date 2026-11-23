@@ -5,12 +5,12 @@
 
 import ks.core.dbg;
 import ks.platform;
-import ks.simd;
 import ks.tier1.convar;
 import ks.tier1.iconvar;
 #include "BaseVSShader.h"
 #include "depth_of_field_vs20.inc"
 #include "depth_of_field_ps20b.inc"
+#include "shader_classes.h"
 import std;
 
 ConVar mat_dof_max_blur_radius( "mat_dof_max_blur_radius", "10", FCVAR_MATERIAL_SYSTEM_THREAD );

@@ -5,6 +5,7 @@
 #include "black_vs20.inc"
 #include "black_ps20.inc"
 #include "black_ps20b.inc"
+#include "shader_classes.h"
 import ks.math.mathlib;
 import ks.math.vector4d;
 

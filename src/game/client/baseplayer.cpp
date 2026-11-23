@@ -2,11 +2,9 @@
 // Copyright (c) 1996-2005 Valve Corporation
 
 module;
-#include <math.h>
 #include "client_class.h"
 #include "eiface.h"
 #include "igameevents.h"
-#include "igameresources.h"
 #include "inputsystem/iinputsystem.h"
 #include "platforminputdevice.h"
 #include "usermessages_schema.h"
@@ -31,7 +29,10 @@ module;
 #include "studio.h"
 module ks.client;
 
+
+import :entity_kinds;
 import std;
+import std.compat;
 import ks.core.basetypes;
 import ks.core.dbg;
 import ks.core.platform;
@@ -46,7 +47,6 @@ import ks.math.ssemath;
 import ks.math.vector;
 import ks.math.vector2d;
 import ks.platform;
-import ks.simd;
 import ks.tier1.bitbuf;
 import ks.tier1.convar;
 import ks.tier1.cvar;
@@ -60,18 +60,35 @@ import ks.tier1.playerid;
 import ks.tier1.reflect_wirevar;
 import ks.tier1.registry;
 import ks.tier1.strtools;
-import :particlemgr;
-import :iinput;
-import :baseentity;
-import :props;
-import :baseanimatedtextureproxy;
-import :sharedvar;
-import :util;
-import :cstrike15.cs_player;
-import :cstrike15.cs_shareddefs;
+import :animating;
+import :brush;
+import :clientmode;
+import :combat_character;
+import :core_types;
+import :cstrike15.gamerules;
+import :cstrike15.hud;
+import :cstrike15.player;
+import :cstrike15.stats;
+import :cstrike15.weapons;
+import :effects;
+import :entity;
+import :entity_core;
+import :entity_handle;
+import :entity_list;
+import :env_lighting;
+import :flex;
+import :game_system;
+import :gamerules;
+import :hud_core;
+import :particles;
+import :player;
+import :reflect_fields;
+import :render;
+import :shared_defs;
+import :vscript_glue;
+import :weapon_info;
 import :gamevars_shared;
 import :precache;
-import :noopanimcontroller;
 import ks.game.shareddefs;
 import :achievements_and_stats_interface;
 import :cstrike15.cs_player_shared;
@@ -99,8 +116,7 @@ class CBaseWeaponWorldModel;
 class CCSPlayer;
 class CColorCorrection;
 class CPostProcessController;
-class FileWeaponInfo_t;
-class IRagdoll;
+class CRagdoll;
 
 using namespace ::ks::reflect;
 
@@ -122,8 +138,6 @@ static constexpr auto FLASHLIGHT_DISTANCE = 1000;
 static constexpr auto MAX_VGUI_INPUT_MODE_SPEED = 30;
 inline constexpr auto MAX_VGUI_INPUT_MODE_SPEED_SQ = (MAX_VGUI_INPUT_MODE_SPEED*MAX_VGUI_INPUT_MODE_SPEED);
 
-static Vector WALL_MIN(-WALL_OFFSET,-WALL_OFFSET,-WALL_OFFSET);
-static Vector WALL_MAX(WALL_OFFSET,WALL_OFFSET,WALL_OFFSET);
 
 extern ConVar default_fov;
 extern ConVar sensitivity;
@@ -241,7 +255,9 @@ CBasePlayer::CBasePlayer() : m_iv_vecViewOffset( "CBasePlayer::m_iv_vecViewOffse
 	m_StuckLast = 0;
 	m_bWasFrozen = false;
 
-	ResetObserverMode();
+	// Not in the world yet: only reset the state, don't run UpdateVisibility().
+	m_hObserverTarget.Set( 0 );
+	m_iObserverMode = (int)OBS_MODE_NONE;
 
 	m_bActiveCameraMan = false;
 	m_bCameraManXRay = false;
@@ -309,7 +325,7 @@ CBasePlayer::CBasePlayer() : m_iv_vecViewOffset( "CBasePlayer::m_iv_vecViewOffse
 // Purpose: 
 //-----------------------------------------------------------------------------
 extern void UntouchAllTriggerSoundOperator( CBaseEntity *pEntity );
-CBasePlayer::~CBasePlayer()
+CBasePlayer::~CBasePlayer() noexcept
 {
 	if ( this == s_pLocalPlayer[ 0 ] )
 	{
@@ -355,7 +371,7 @@ bool MsgFunc_SendLastKillerDamageToClient( const ks::net::CCSUsrMsg_SendLastKill
 //-----------------------------------------------------------------------------
 // Purpose: 
 //-----------------------------------------------------------------------------
-void CBasePlayer::Spawn( void )
+void CBasePlayer::Spawn_Impl( void )
 {
 	m_UMCMsg_SendLastKillerDamageToClient.Bind< ks::net::CS_UM_SendLastKillerDamageToClient, ks::net::CCSUsrMsg_SendLastKillerDamageToClient >
 		( MsgFunc_SendLastKillerDamageToClient);
@@ -382,7 +398,7 @@ void CBasePlayer::Spawn( void )
 	m_bFiredWeapon = false;
 }
 
-void CBasePlayer::UpdateOnRemove( void )
+void CBasePlayer::UpdateOnRemove_Impl( void )
 {
 
 	if ( m_pPhysicsController )
@@ -411,7 +427,7 @@ void CBasePlayer::UpdateOnRemove( void )
 		m_speechVOIPParticleEffect = nullptr;
 	}
 
-	BaseClass::UpdateOnRemove();
+	BaseClass::UpdateOnRemove_Impl();
 }
 
 //-----------------------------------------------------------------------------
@@ -431,12 +447,12 @@ bool CBasePlayer::AudioStateIsUnderwater( Vector vecMainViewOrigin )
 
 bool CBasePlayer::IsBot( void ) const 
 { 
-	IGameResources* pGR = GameResources();
+	CPlayerResource* pGR = GameResources();
 
 	return ( pGR && pGR->IsFakePlayer( entindex() ) );
 }
 
-CBaseEntity	*CBasePlayer::GetObserverTarget() const	// returns players targer or NULL
+CBaseEntity	*CBasePlayer::GetObserverTarget_Impl() const	// returns players targer or NULL
 {
 	if ( IsHLTV() )
 	{
@@ -479,7 +495,7 @@ void UpdateViewmodelVisibility( CBasePlayer *player )
 }
 
 // Called from Recv Proxy, mainly to reset tone map scale
-void CBasePlayer::SetObserverTarget( EHANDLE hObserverTarget )
+void CBasePlayer::SetObserverTarget_Impl( EHANDLE hObserverTarget )
 {
 	// [msmith] We need to update the view model visibility status of the player we were observing because their view models
 	// may no longer be rendering in our splitscreen viewport.
@@ -533,7 +549,7 @@ void CBasePlayer::SetObserverTarget( EHANDLE hObserverTarget )
 
 }
 
-int CBasePlayer::GetObserverMode() const 
+int CBasePlayer::GetObserverMode_Impl() const 
 { 
 	if ( IsHLTV() )
 	{
@@ -611,7 +627,7 @@ bool CBasePlayer::IsPlayerDead()
 // Purpose: Store original ammo data to see what has changed
 // Input  : bnewentity - 
 //-----------------------------------------------------------------------------
-void CBasePlayer::OnPreDataChanged( DataUpdateType_t updateType )
+void CBasePlayer::OnPreDataChanged_Impl( DataUpdateType_t updateType )
 {
 	for (int i = 0; i < MAX_AMMO_TYPES; ++i)
 	{
@@ -623,12 +639,12 @@ void CBasePlayer::OnPreDataChanged( DataUpdateType_t updateType )
 
 	m_iOldObserverMode = GetObserverMode();
 
-	BaseClass::OnPreDataChanged( updateType );
+	BaseClass::OnPreDataChanged_Impl( updateType );
 }
 
-void CBasePlayer::PreDataUpdate( DataUpdateType_t updateType )
+void CBasePlayer::PreDataUpdate_Impl( DataUpdateType_t updateType )
 {
-	BaseClass::PreDataUpdate( updateType );
+	BaseClass::PreDataUpdate_Impl( updateType );
 
 	m_ubOldEFNoInterpParity = m_ubEFNoInterpParity;
 }
@@ -676,7 +692,7 @@ void CBasePlayer::CheckForLocalPlayer( int nSplitScreenSlot )
 	}
 }
 
-void CBasePlayer::ClientThink()
+void CBasePlayer::ClientThink_Impl()
 {
 	//////////////////////////////////////////////
 	//  spec_lock_to_accountid
@@ -696,7 +712,7 @@ void CBasePlayer::ClientThink()
 
 		if ( GetObserverTarget( ) && ( GetObserverMode( ) == OBS_MODE_IN_EYE || GetObserverMode( ) == OBS_MODE_CHASE ) )
 		{
-			CCSPlayer *pPlayer = dynamic_cast< CCSPlayer* >( GetObserverTarget( ) );
+			CCSPlayer *pPlayer = entity_cast<CCSPlayer>( GetObserverTarget( ) );
 
 			if ( pPlayer )
 			{
@@ -768,7 +784,7 @@ void CBasePlayer::SetAsLocalPlayer()
 // Purpose: 
 // Input  : updateType - 
 //-----------------------------------------------------------------------------
-void CBasePlayer::PostDataUpdate( DataUpdateType_t updateType )
+void CBasePlayer::PostDataUpdate_Impl( DataUpdateType_t updateType )
 {
 	// This has to occur here as opposed to OnDataChanged so that EHandles to the player created
 	//  on this same frame are not stomped because prediction thinks there
@@ -838,7 +854,7 @@ void CBasePlayer::PostDataUpdate( DataUpdateType_t updateType )
 		}
 	}
 
-	BaseClass::PostDataUpdate( updateType );
+	BaseClass::PostDataUpdate_Impl( updateType );
 
 	// Only care about this for local player
 	if ( IsLocalPlayer( this ) )
@@ -1001,19 +1017,19 @@ bool CBasePlayer::CanSetSoundMixer( void )
 	return (GetObserverMode() != OBS_MODE_FREEZECAM);
 }
 
-void CBasePlayer::ReceiveMessage( int classID, bf_read &msg )
+void CBasePlayer::ReceiveMessage_Impl( int classID, bf_read &msg )
 {
 	if ( classID != GetClientClass()->m_ClassID )
 	{
 		// message is for subclass
-		BaseClass::ReceiveMessage( classID, msg );
+		BaseClass::ReceiveMessage_Impl( classID, msg );
 		return;
 	}
 }
 
-void CBasePlayer::OnRestore()
+void CBasePlayer::OnRestore_Impl()
 {
-	BaseClass::OnRestore();
+	BaseClass::OnRestore_Impl();
 
 	if ( IsLocalPlayer( this ) )
 	{
@@ -1038,7 +1054,7 @@ void CBasePlayer::OnRestore()
 // Purpose: Process incoming data
 //-----------------------------------------------------------------------------
 extern bool g_bSpectatingForceCLPredictOff;
-void CBasePlayer::OnDataChanged( DataUpdateType_t updateType )
+void CBasePlayer::OnDataChanged_Impl( DataUpdateType_t updateType )
 {
 	bool isLocalPlayer = IsLocalPlayer( this );
 	if ( isLocalPlayer )
@@ -1046,7 +1062,7 @@ void CBasePlayer::OnDataChanged( DataUpdateType_t updateType )
 		SetPredictionEligible( true );
 	}
 
-	BaseClass::OnDataChanged( updateType );
+	BaseClass::OnDataChanged_Impl( updateType );
 
 	bool bIsLocalOrHltvObserverPlayer = g_HltvReplaySystem.GetHltvReplayDelay() ? HLTVCamera()->GetCurrentTargetEntindex() == this->index : isLocalPlayer;
 
@@ -1070,7 +1086,7 @@ void CBasePlayer::OnDataChanged( DataUpdateType_t updateType )
 				ACTIVE_SPLITSCREEN_PLAYER_GUARD( nSlot );
 
 				// Don't add to ammo pickup if the ammo doesn't do it
-				const FileWeaponInfo_t *pWeaponData = gWR.GetWeaponFromAmmo(i);
+				const CCSWeaponInfo *pWeaponData = gWR.GetWeaponFromAmmo(i);
 
 				if ( !pWeaponData || !( pWeaponData->iFlags & ITEM_FLAG_NOAMMOPICKUPS ) )
 				{
@@ -1196,7 +1212,7 @@ void CBasePlayer::DetermineVguiInputMode( CUserCmd *pCmd )
 //-----------------------------------------------------------------------------
 // Purpose: Input handling
 //-----------------------------------------------------------------------------
-bool CBasePlayer::CreateMove( float flInputSampleTime, CUserCmd *pCmd )
+bool CBasePlayer::CreateMove_Impl( float flInputSampleTime, CUserCmd *pCmd )
 {
 	// Allow the vehicle to clamp the view angles
 	{
@@ -1246,7 +1262,7 @@ bool CBasePlayer::CreateMove( float flInputSampleTime, CUserCmd *pCmd )
 //-----------------------------------------------------------------------------
 // Purpose: Player has changed to a new team
 //-----------------------------------------------------------------------------
-void CBasePlayer::TeamChange( int iNewTeam )
+void CBasePlayer::TeamChange_Impl( int iNewTeam )
 {
 	// Base class does nothing
 }
@@ -1361,7 +1377,7 @@ bool CBasePlayer::IsCameraMan() const
 	return IsActiveCameraMan(); //( HLTVCamera() && ( HLTVCamera()->GetCameraMan() == this ) );
 }
 
-bool CBasePlayer::ShouldInterpolate()
+bool CBasePlayer::ShouldInterpolate_Impl()
 {
 	// always interpolate myself
 	if ( IsLocalPlayer( this ) )
@@ -1371,17 +1387,17 @@ bool CBasePlayer::ShouldInterpolate()
 	if ( HLTVCamera()->GetCameraMan() == this )
 		return true;
 
-	return BaseClass::ShouldInterpolate();
+	return BaseClass::ShouldInterpolate_Impl();
 }
 
-bool CBasePlayer::ShouldDraw()
+bool CBasePlayer::ShouldDraw_Impl()
 {
 	// $FIXME(hpe) this was returning false in splitscreen mode making 2nd player invisible
 	return ( this != GetSplitScreenViewPlayer() || CBasePlayer::ShouldDrawLocalPlayer() || (GetObserverMode() == OBS_MODE_DEATHCAM ) ) &&
-		   BaseClass::ShouldDraw();
+		   BaseClass::ShouldDraw_Impl();
 }
 
-int CBasePlayer::DrawModel( int flags, const RenderableInstance_t &instance )
+int CBasePlayer::DrawModel_Impl( int flags, const RenderableInstance_t &instance )
 {
 	// if local player is spectating this player in first person mode, don't draw it
 	CBasePlayer * player = CBasePlayer::GetLocalPlayer();
@@ -1395,12 +1411,12 @@ int CBasePlayer::DrawModel( int flags, const RenderableInstance_t &instance )
 			return 0;
 	}
 
-	return BaseClass::DrawModel( flags, instance );
+	return BaseClass::DrawModel_Impl( flags, instance );
 }
 
-bool CBasePlayer::ShouldSuppressForSplitScreenPlayer( int nSlot )
+bool CBasePlayer::ShouldSuppressForSplitScreenPlayer_Impl( int nSlot )
 {
-	if ( BaseClass::ShouldSuppressForSplitScreenPlayer( nSlot ) )
+	if ( BaseClass::ShouldSuppressForSplitScreenPlayer_Impl( nSlot ) )
 		return true;
 
 	PlayerRenderMode_t nMode = GetPlayerRenderMode( nSlot );
@@ -1459,7 +1475,7 @@ Vector CBasePlayer::GetChaseCamViewOffset( CBaseEntity *target )
 		return VEC_VIEW;
 	}
 
-	CBaseCSGrenadeProjectile *pGrenade = dynamic_cast< CBaseCSGrenadeProjectile* >( target );
+	CBaseCSGrenadeProjectile *pGrenade = entity_cast<CBaseCSGrenadeProjectile>( target );
 	if ( pGrenade )
 		return Vector( 0, 0, 8 );
 
@@ -1514,7 +1530,7 @@ void CBasePlayer::CalcChaseCamView(Vector& eyeOrigin, QAngle& eyeAngles, float& 
 	}
 #endif*/
 	
-	CBaseCSGrenadeProjectile *pGrenade = dynamic_cast< CBaseCSGrenadeProjectile* >( target );
+	CBaseCSGrenadeProjectile *pGrenade = entity_cast<CBaseCSGrenadeProjectile>( target );
 
 	// QAngle tmpangles;
 
@@ -1659,7 +1675,7 @@ void CBasePlayer::CalcRoamingView(Vector& eyeOrigin, QAngle& eyeAngles, float& f
 //-----------------------------------------------------------------------------
 // Purpose: Calculate the view for the player while he's in freeze frame observer mode
 //-----------------------------------------------------------------------------
-void CBasePlayer::CalcFreezeCamView( Vector& eyeOrigin, QAngle& eyeAngles, float& fov )
+void CBasePlayer::CalcFreezeCamView_Impl( Vector& eyeOrigin, QAngle& eyeAngles, float& fov )
 {
 	CBaseEntity *pTarget = GetObserverTarget();
 	if ( !pTarget )
@@ -1807,12 +1823,12 @@ void CBasePlayer::CalcInEyeCamView(Vector& eyeOrigin, QAngle& eyeAngles, float& 
 	engine->SetViewAngles( eyeAngles );
 }
 
-float CBasePlayer::GetDeathCamInterpolationTime()
+float CBasePlayer::GetDeathCamInterpolationTime_Impl()
 {
 	return DEATH_ANIMATION_TIME;
 }
 
-void CBasePlayer::CalcDeathCamView(Vector& eyeOrigin, QAngle& eyeAngles, float& fov)
+void CBasePlayer::CalcDeathCamView_Impl(Vector& eyeOrigin, QAngle& eyeAngles, float& fov)
 {
 	CBaseEntity	* pKiller = nullptr; 
 
@@ -1832,7 +1848,7 @@ void CBasePlayer::CalcDeathCamView(Vector& eyeOrigin, QAngle& eyeAngles, float& 
 	QAngle aForward = eyeAngles;
 	Vector origin = EyePosition();			
 
-	IRagdoll *pRagdoll = GetRepresentativeRagdoll();
+	CRagdoll *pRagdoll = GetRepresentativeRagdoll();
 	if ( pRagdoll )
 	{
 		origin = pRagdoll->GetRagdollOrigin();
@@ -1939,7 +1955,7 @@ int CBasePlayer::GetSplitScreenSlotForPlayer( CBaseEntity *pl )
 // Purpose: 
 // Input  : bThirdperson - 
 //-----------------------------------------------------------------------------
-void CBasePlayer::ThirdPersonSwitch( bool bThirdperson )
+void CBasePlayer::ThirdPersonSwitch_Impl( bool bThirdperson )
 {
 	// We've switch from first to third, or vice versa.
 	UpdateVisibility();
@@ -1960,7 +1976,7 @@ bool CBasePlayer::ShouldDrawLocalPlayer()
 //----------------------------------------------------------------------------
 // Hooks into the fast path render system
 //----------------------------------------------------------------------------
-IClientModelRenderable *CBasePlayer::GetClientModelRenderable()
+IClientModelRenderable *CBasePlayer::GetClientModelRenderable_Impl()
 {
 
 	// We can enable mostly opaque models to cause players to be rendered in both the opaque and the translucent fast paths
@@ -1973,7 +1989,7 @@ IClientModelRenderable *CBasePlayer::GetClientModelRenderable()
 
 	// Because of alpha sorting issues with smoke when we have mostlyopaque models.
 	// Honor base class eligibility
-	if ( !BaseClass::GetClientModelRenderable() )
+	if ( !BaseClass::GetClientModelRenderable_Impl() )
 		return nullptr;
 
 	// No fast path for firstperson local players
@@ -2030,7 +2046,7 @@ int	CBasePlayer::GetUserID( void ) const
 }
 
 // For weapon prediction
-void CBasePlayer::SetAnimation( PLAYER_ANIM playerAnim )
+void CBasePlayer::SetAnimation_Impl( PLAYER_ANIM playerAnim )
 {
 	// FIXME
 }
@@ -2107,14 +2123,14 @@ void CBasePlayer::PostThink( void )
 //-----------------------------------------------------------------------------
 // Purpose: send various tool messages - viewoffset, and base class messages (flex and bones)
 //-----------------------------------------------------------------------------
-void CBasePlayer::GetToolRecordingState( KeyValues *msg )
+void CBasePlayer::GetToolRecordingState_Impl( KeyValues *msg )
 {
 	if ( !ToolsEnabled() )
 		return;
 
 	CVProfScope _( "CBasePlayer::GetToolRecordingState", 0, VPROF_BUDGETGROUP_TOOLS, false, BUDGETFLAG_OTHER );
 
-	BaseClass::GetToolRecordingState( msg );
+	BaseClass::GetToolRecordingState_Impl( msg );
 
 	msg->SetBool( "baseplayer", true );
 	msg->SetBool( "localplayer", IsLocalPlayer( this ) );
@@ -2157,7 +2173,7 @@ void CBasePlayer::GetToolRecordingState( KeyValues *msg )
 //-----------------------------------------------------------------------------
 // Purpose: Simulate the player for this frame
 //-----------------------------------------------------------------------------
-bool CBasePlayer::Simulate()
+bool CBasePlayer::Simulate_Impl()
 {
 	//Frame updates
 	if ( CBasePlayer::IsLocalPlayer( this ) )
@@ -2178,7 +2194,7 @@ bool CBasePlayer::Simulate()
 		UpdateStepSound( GetGroundSurface(), GetAbsOrigin(), vel );
 	}
 
-	BaseClass::Simulate();
+	BaseClass::Simulate_Impl();
 
 	// Server says don't interpolate this frame, so set previous info to new info.
 	if ( IsEffectActive( EF_NOINTERP ) || Teleported() )
@@ -2212,7 +2228,7 @@ CBaseViewModel *CBasePlayer::GetViewModel( int index /*= 0*/ ) const
 	return vm;
 }
 
-CBaseCombatWeapon	*CBasePlayer::GetActiveWeapon( void ) const
+CBaseCombatWeapon	*CBasePlayer::GetActiveWeapon_Impl( void ) const
 {
 	const CBasePlayer *fromPlayer = this;
 
@@ -2227,7 +2243,7 @@ CBaseCombatWeapon	*CBasePlayer::GetActiveWeapon( void ) const
 		}
 	}
 
-	return fromPlayer->CBaseCombatCharacter::GetActiveWeapon();
+	return fromPlayer->CBaseCombatCharacter::GetActiveWeapon_Impl();
 }
 
 //=========================================================
@@ -2256,7 +2272,7 @@ void CBasePlayer::ResetAutoaim( void )
 	m_fOnTarget = false;
 }
 
-bool CBasePlayer::ShouldPredict( void )
+bool CBasePlayer::ShouldPredict_Impl( void )
 {
 	// Do this before calling into baseclass so prediction data block gets allocated
 	if ( IsLocalPlayer( this ) )
@@ -2269,7 +2285,7 @@ bool CBasePlayer::ShouldPredict( void )
 //-----------------------------------------------------------------------------
 // Purpose: Return the player who will predict this entity
 //-----------------------------------------------------------------------------
-CBasePlayer *CBasePlayer::GetPredictionOwner( void )
+CBasePlayer *CBasePlayer::GetPredictionOwner_Impl( void )
 {
 	return this;
 }
@@ -2278,7 +2294,7 @@ CBasePlayer *CBasePlayer::GetPredictionOwner( void )
 // Purpose: Special processing for player simulation
 // NOTE: Don't chain to BaseClass!!!!
 //-----------------------------------------------------------------------------
-void CBasePlayer::PhysicsSimulate( void )
+void CBasePlayer::PhysicsSimulate_Impl( void )
 {
 	CVProfScope _( "CBasePlayer::PhysicsSimulate", 1, VPROF_BUDGETGROUP_OTHER_UNACCOUNTED, false, 0 );
 	// If we've got a moveparent, we must simulate that first.
@@ -2351,7 +2367,7 @@ void CBasePlayer::SetViewPunchAngle( const QAngle &angle )
 	m_Local.m_viewPunchAngle = angle;
 }
 
-QAngle CBasePlayer::GetAimPunchAngle()
+QAngle CBasePlayer::GetAimPunchAngle_Impl()
 {
 	return m_Local.m_aimPunchAngle.Get();
 }
@@ -2421,7 +2437,7 @@ CBaseEntity* CBasePlayer::GetPotentialUseEntity( void ) const
 // Purpose: 
 // Output : float
 //-----------------------------------------------------------------------------
-float CBasePlayer::GetFOV( void ) const
+float CBasePlayer::GetFOV_Impl( void ) const
 {
 	if ( GetObserverMode() == OBS_MODE_IN_EYE )
 	{
@@ -2625,7 +2641,7 @@ void CBasePlayer::RecvProxy_NonLocalCellOriginZ( const CRecvProxyData *pData, vo
 // Purpose: Remove this player from a vehicle
 
 
-float CBasePlayer::GetMinFOV()	const
+float CBasePlayer::GetMinFOV_Impl()	const
 {
 	if ( gpGlobals->maxClients == 1 )
 	{
@@ -2691,11 +2707,11 @@ void CBasePlayer::ForceSetupBonesAtTimeFakeInterpolation( matrix3x4a_t *pBonesOu
 	SetLocalOrigin( origin );
 }
 
-void CBasePlayer::GetRagdollInitBoneArrays( matrix3x4a_t *pDeltaBones0, matrix3x4a_t *pDeltaBones1, matrix3x4a_t *pCurrentBones, float boneDt )
+void CBasePlayer::GetRagdollInitBoneArrays_Impl( matrix3x4a_t *pDeltaBones0, matrix3x4a_t *pDeltaBones1, matrix3x4a_t *pCurrentBones, float boneDt )
 {
 	if ( !CBasePlayer::IsLocalPlayer( this ) )
 	{
-		BaseClass::GetRagdollInitBoneArrays(pDeltaBones0, pDeltaBones1, pCurrentBones, boneDt);
+		BaseClass::GetRagdollInitBoneArrays_Impl(pDeltaBones0, pDeltaBones1, pCurrentBones, boneDt);
 		return;
 	}
 	ForceSetupBonesAtTimeFakeInterpolation( pDeltaBones0, -boneDt );
@@ -2732,7 +2748,7 @@ void CBasePlayer::GetPredictionErrorSmoothingVector( Vector &vOffset )
 	vOffset = m_vecPredictionError * errorAmount;
 }
 
-IRagdoll* CBasePlayer::GetRepresentativeRagdoll() const
+CRagdoll* CBasePlayer::GetRepresentativeRagdoll_Impl() const
 {
 	return m_pRagdoll;
 }
@@ -2775,7 +2791,7 @@ bool CBasePlayer::ShouldShowVOIPIcon() const
 	return GameRules() && GameRules()->IsMultiplayer() && ( !IsLocalPlayer( this ) || voice_all_icons.GetBool() );
 }
 
-CNewParticleEffect *CBasePlayer::GetVOIPParticleEffect( void )
+CNewParticleEffect *CBasePlayer::GetVOIPParticleEffect_Impl( void )
 {
 	return ParticleProp()->Create( GetVOIPParticleEffectName(), PATTACH_ABSORIGIN_FOLLOW, -1, ( EyePosition() - GetAbsOrigin() ) + Vector( 0.0f, 0.0f, GetClientVoiceMgr()->GetHeadLabelOffset() ) );
 }
@@ -2968,7 +2984,7 @@ CColorCorrection* CBasePlayer::GetActiveColorCorrection() const
 	return m_hColorCorrectionCtrl.Get();
 }
 
-bool CBasePlayer::PreRender( int nSplitScreenPlayerSlot )
+bool CBasePlayer::PreRender_Impl( int nSplitScreenPlayerSlot )
 {
 	if ( !IsVisible() || 
 		!GetClientMode()->ShouldDrawLocalPlayer( this ) )
@@ -3010,7 +3026,7 @@ CrossPlayPlatform_t CBasePlayer::GetCrossPlayPlatform( void ) const
 	return CROSSPLAYPLATFORM_THISPLATFORM;
 }
 
-bool CBasePlayer::ShouldRegenerateOriginFromCellBits() const
+bool CBasePlayer::ShouldRegenerateOriginFromCellBits_Impl() const
 {
 	// Don't use cell bits for local players
 	if ( 
@@ -3028,7 +3044,7 @@ bool CBasePlayer::ShouldRegenerateOriginFromCellBits() const
 		return false;
 	}*/
 
-	return BaseClass::ShouldRegenerateOriginFromCellBits();
+	return BaseClass::ShouldRegenerateOriginFromCellBits_Impl();
 }
 
 //-----------------------------------------------------------------------------
@@ -3052,7 +3068,7 @@ void CBasePlayer::OnTimeJumpAllPlayers()
 	}
 }
 
-void CBasePlayer::OnTimeJump()
+void CBasePlayer::OnTimeJump_Impl()
 {
 }
 
@@ -3191,7 +3207,7 @@ float CBasePlayer::GetTimeBase( void ) const
 	return m_nTickBase * TICK_INTERVAL;
 }
 
-float CBasePlayer::GetPlayerMaxSpeed()
+float CBasePlayer::GetPlayerMaxSpeed_Impl()
 {
 	// player max speed is the lower limit of m_flMaxSpeed and sv_maxspeed
 	float fMaxSpeed = sv_maxspeed.GetFloat();
@@ -3300,7 +3316,7 @@ void CBasePlayer::ItemPostFrame()
 //-----------------------------------------------------------------------------
 // Eye angles
 //-----------------------------------------------------------------------------
-const QAngle &CBasePlayer::EyeAngles( )
+const QAngle &CBasePlayer::EyeAngles_Impl( )
 {
 	// NOTE: Viewangles are measured *relative* to the parent's coordinate system
 	CBaseEntity *pMoveParent = const_cast<CBasePlayer*>(this)->GetMoveParent();
@@ -3325,7 +3341,7 @@ const QAngle &CBasePlayer::EyeAngles( )
 	return angEyeWorld;
 }
 
-const QAngle &CBasePlayer::LocalEyeAngles()
+const QAngle &CBasePlayer::LocalEyeAngles_Impl()
 {
 	return pl.v_angle;
 }
@@ -3333,7 +3349,7 @@ const QAngle &CBasePlayer::LocalEyeAngles()
 //-----------------------------------------------------------------------------
 // Actual Eye position + angles
 //-----------------------------------------------------------------------------
-Vector CBasePlayer::EyePosition( )
+Vector CBasePlayer::EyePosition_Impl( )
 {
 	{
 		if ( IsObserver() )
@@ -3365,7 +3381,7 @@ Vector CBasePlayer::EyePosition( )
 		}
 		else
 		{
-			return BaseClass::EyePosition();
+			return BaseClass::EyePosition_Impl();
 		}
 	}
 }
@@ -3460,7 +3476,7 @@ void CBasePlayer::EyePositionAndVectors( Vector *pPosition, Vector *pForward,
 	}
 }
 
-surfacedata_t * CBasePlayer::GetFootstepSurface( const Vector &origin, const char *surfaceName )
+surfacedata_t * CBasePlayer::GetFootstepSurface_Impl( const Vector &origin, const char *surfaceName )
 {
 	return physprops->GetSurfaceData( physprops->GetSurfaceIndex( surfaceName ) );
 }
@@ -3470,7 +3486,7 @@ surfacedata_t *CBasePlayer::GetLadderSurface( const Vector &origin )
 	return GetFootstepSurface( origin, "ladder" );
 }
 
-void CBasePlayer::UpdateStepSound( surfacedata_t *psurface, const Vector &vecOrigin, const Vector &vecVelocity )
+void CBasePlayer::UpdateStepSound_Impl( surfacedata_t *psurface, const Vector &vecOrigin, const Vector &vecVelocity )
 {
 	bool bWalking;
 	float fvol;
@@ -3722,7 +3738,7 @@ void CBasePlayer::PlayStepSound( Vector &vecOrigin, surfacedata_t *psurface, flo
 	EmitSound( filter, entindex(), ep );
 
 	// Step Suit
-	if (CCSPlayer *pThisCsPlayer = dynamic_cast<CCSPlayer *>(this))
+	if (CCSPlayer *pThisCsPlayer = entity_cast<CCSPlayer>(this))
 	{
 		if (pThisCsPlayer->IsBot() && pThisCsPlayer->HasHeavyArmor())
 		{
@@ -3819,7 +3835,7 @@ void CBasePlayer::SetStepSoundTime( stepsoundtimes_t iStepSoundTime, bool bWalki
 	}
 }
 
-Vector CBasePlayer::Weapon_ShootPosition( )
+Vector CBasePlayer::Weapon_ShootPosition_Impl( )
 {
 	return EyePosition();
 }
@@ -3879,11 +3895,11 @@ void CBasePlayer::Weapon_Drop( CBaseCombatWeapon *pWeapon, const Vector *pvecTar
 // Input  :
 // Output :
 //-----------------------------------------------------------------------------
-bool CBasePlayer::Weapon_Switch( CBaseCombatWeapon *pWeapon, int viewmodelindex /*=0*/ ) 
+bool CBasePlayer::Weapon_Switch_Impl( CBaseCombatWeapon *pWeapon, int viewmodelindex /*=0*/ ) 
 {
 	CBaseCombatWeapon *pLastWeapon = GetActiveWeapon();
 
-	if ( BaseClass::Weapon_Switch( pWeapon, viewmodelindex ))
+	if ( BaseClass::Weapon_Switch_Impl( pWeapon, viewmodelindex ))
 	{
 		if ( pLastWeapon && Weapon_ShouldSetLast( pLastWeapon, GetActiveWeapon() ) )
 		{
@@ -4150,7 +4166,7 @@ CBaseEntity *CBasePlayer::FindUseEntity()
 			float centerZ = CollisionProp()->WorldSpaceCenter().z;
 			delta.z = IntervalDistance( tr.endpos.z, centerZ + CollisionProp()->OBBMins().z, centerZ + CollisionProp()->OBBMaxs().z );
 			float dist = delta.Length();
-			CCSPlayer *pPlayer = dynamic_cast<CCSPlayer*>( pObject );
+			CCSPlayer *pPlayer = entity_cast<CCSPlayer>( pObject );
 			if ( (pPlayer && pPlayer->IsBot() && dist < PLAYER_USE_BOT_RADIUS) || dist < PLAYER_USE_RADIUS )
 			{
 				if ( sv_debug_player_use.GetBool() )
@@ -4376,7 +4392,7 @@ void CBasePlayer::ResetObserverMode()
 //			fov - 
 //-----------------------------------------------------------------------------
 extern Vector g_cameraFollowPos;
-void CBasePlayer::CalcView( Vector &eyeOrigin, QAngle &eyeAngles, float &zNear, float &zFar, float &fov )
+void CBasePlayer::CalcView_Impl( Vector &eyeOrigin, QAngle &eyeAngles, float &zNear, float &zFar, float &fov )
 {
 	if ( IsObserver() )
 	{
@@ -4491,7 +4507,7 @@ void CBasePlayer::CalcPlayerView( Vector& eyeOrigin, QAngle& eyeAngles, float& f
 // Purpose: The main view setup function for vehicles
 
 
-void CBasePlayer::CalcObserverView( Vector& eyeOrigin, QAngle& eyeAngles, float& fov )
+void CBasePlayer::CalcObserverView_Impl( Vector& eyeOrigin, QAngle& eyeAngles, float& fov )
 {
 	switch ( GetObserverMode() )
 	{
@@ -4665,7 +4681,7 @@ void CBasePlayer::CalcViewBob( Vector& eyeOrigin )
 		}
 }
 
-void CBasePlayer::DoMuzzleFlash()
+void CBasePlayer::DoMuzzleFlash_Impl()
 {
 	for ( int i = 0; i < MAX_VIEWMODELS; i++ )
 	{
@@ -4676,7 +4692,7 @@ void CBasePlayer::DoMuzzleFlash()
 		vm->DoMuzzleFlash();
 	}
 
-	BaseClass::DoMuzzleFlash();
+	BaseClass::DoMuzzleFlash_Impl();
 }
 
 float CBasePlayer::GetFOVDistanceAdjustFactor()
@@ -4701,7 +4717,7 @@ float CBasePlayer::GetFOVDistanceAdjustFactor()
 //			&tr - 
 //			iTracerType - 
 //-----------------------------------------------------------------------------
-void CBasePlayer::MakeTracer( const Vector &vecTracerSrc, const trace_t &tr, int iTracerType )
+void CBasePlayer::MakeTracer_Impl( const Vector &vecTracerSrc, const trace_t &tr, int iTracerType )
 {
 	if ( GetActiveWeapon() )
 	{
@@ -4709,7 +4725,7 @@ void CBasePlayer::MakeTracer( const Vector &vecTracerSrc, const trace_t &tr, int
 		return;
 	}
 
-	BaseClass::MakeTracer( vecTracerSrc, tr, iTracerType );
+	BaseClass::MakeTracer_Impl( vecTracerSrc, tr, iTracerType );
 }
 
 void CBasePlayer::SharedSpawn()
@@ -4800,14 +4816,14 @@ void CBasePlayer::AvoidPhysicsProps( CUserCmd *pCmd )
 // Purpose: 
 // Output : const char
 //-----------------------------------------------------------------------------
-const char *CBasePlayer::GetTracerType( void )
+const char *CBasePlayer::GetTracerType_Impl( void )
 {
 	if ( GetActiveWeapon() )
 	{
 		return GetActiveWeapon()->GetTracerType();
 	}
 
-	return BaseClass::GetTracerType();
+	return BaseClass::GetTracerType_Impl();
 }
 
 //-----------------------------------------------------------------------------
@@ -5072,7 +5088,7 @@ void CBasePlayer::SetUseEntity( CBaseEntity *pUseEntity )
 //-----------------------------------------------------------------------------
 // Purpose:
 //-----------------------------------------------------------------------------
-void CBasePlayer::VPhysicsShadowUpdate( IPhysicsObject *pPhysics )
+void CBasePlayer::VPhysicsShadowUpdate_Impl( IPhysicsObject *pPhysics )
 {
 	if ( sv_turbophysics.GetBool() )
 		return;
@@ -5565,3 +5581,145 @@ autoaim_params_t::autoaim_params_t()
 	m_fMaxDeflection = -1.0f;
 	m_bOnTargetQueryOnly = false;
 }
+
+// the former virtuals of CBasePlayer, dispatched over the entity kinds (entity_kinds.cppm)
+auto CBasePlayer::CalcDeathCamView( Vector& eyeOrigin, QAngle& eyeAngles, float& fov ) -> void
+{
+	return EntityKinds::dispatch< ^^CBasePlayer::CalcDeathCamView_Impl >( this, m_kind, eyeOrigin, eyeAngles, fov );
+}
+
+auto CBasePlayer::CalcFreezeCamView( Vector& eyeOrigin, QAngle& eyeAngles, float& fov ) -> void
+{
+	return EntityKinds::dispatch< ^^CBasePlayer::CalcFreezeCamView_Impl >( this, m_kind, eyeOrigin, eyeAngles, fov );
+}
+
+auto CBasePlayer::CalcObserverView( Vector& eyeOrigin, QAngle& eyeAngles, float& fov ) -> void
+{
+	return EntityKinds::dispatch< ^^CBasePlayer::CalcObserverView_Impl >( this, m_kind, eyeOrigin, eyeAngles, fov );
+}
+
+auto CBasePlayer::CalcView( Vector &eyeOrigin, QAngle &eyeAngles, float &zNear, float &zFar, float &fov ) -> void
+{
+	return EntityKinds::dispatch< ^^CBasePlayer::CalcView_Impl >( this, m_kind, eyeOrigin, eyeAngles, zNear, zFar, fov );
+}
+
+auto CBasePlayer::CreateMove( float flInputSampleTime, CUserCmd *pCmd ) -> bool
+{
+	return EntityKinds::dispatch< ^^CBasePlayer::CreateMove_Impl >( this, m_kind, flInputSampleTime, pCmd );
+}
+
+auto CBasePlayer::GetAimPunchAngle(  ) -> QAngle
+{
+	return EntityKinds::dispatch< ^^CBasePlayer::GetAimPunchAngle_Impl >( this, m_kind );
+}
+
+auto CBasePlayer::GetDeathCamInterpolationTime(  ) -> float
+{
+	return EntityKinds::dispatch< ^^CBasePlayer::GetDeathCamInterpolationTime_Impl >( this, m_kind );
+}
+
+auto CBasePlayer::GetFOV(  ) const -> float
+{
+	return EntityKinds::dispatch< ^^CBasePlayer::GetFOV_Impl >( this, m_kind );
+}
+
+auto CBasePlayer::GetFootstepSurface( const Vector &origin, const char *surfaceName ) -> surfacedata_t *
+{
+	return EntityKinds::dispatch< ^^CBasePlayer::GetFootstepSurface_Impl >( this, m_kind, origin, surfaceName );
+}
+
+auto CBasePlayer::GetLastKillerIndex(  ) -> int
+{
+	return EntityKinds::dispatch< ^^CBasePlayer::GetLastKillerIndex_Impl >( this, m_kind );
+}
+
+auto CBasePlayer::GetMinFOV(  ) const -> float
+{
+	return EntityKinds::dispatch< ^^CBasePlayer::GetMinFOV_Impl >( this, m_kind );
+}
+
+auto CBasePlayer::GetObserverInterpState(  ) const -> eObserverInterpState
+{
+	return EntityKinds::dispatch< ^^CBasePlayer::GetObserverInterpState_Impl >( this, m_kind );
+}
+
+auto CBasePlayer::GetObserverMode(  ) const -> int
+{
+	return EntityKinds::dispatch< ^^CBasePlayer::GetObserverMode_Impl >( this, m_kind );
+}
+
+auto CBasePlayer::GetObserverTarget(  ) const -> CBaseEntity *
+{
+	return EntityKinds::dispatch< ^^CBasePlayer::GetObserverTarget_Impl >( this, m_kind );
+}
+
+auto CBasePlayer::GetPlayerMaxSpeed(  ) -> float
+{
+	return EntityKinds::dispatch< ^^CBasePlayer::GetPlayerMaxSpeed_Impl >( this, m_kind );
+}
+
+auto CBasePlayer::GetRepresentativeRagdoll(  ) const -> CRagdoll*
+{
+	return EntityKinds::dispatch< ^^CBasePlayer::GetRepresentativeRagdoll_Impl >( this, m_kind );
+}
+
+auto CBasePlayer::GetVOIPParticleEffect(  ) -> CNewParticleEffect *
+{
+	return EntityKinds::dispatch< ^^CBasePlayer::GetVOIPParticleEffect_Impl >( this, m_kind );
+}
+
+auto CBasePlayer::GetVOIPParticleEffectName(  ) const -> const char *
+{
+	return EntityKinds::dispatch< ^^CBasePlayer::GetVOIPParticleEffectName_Impl >( this, m_kind );
+}
+
+auto CBasePlayer::IsHoldingLookAtWeapon(  ) const -> bool
+{
+	return EntityKinds::dispatch< ^^CBasePlayer::IsHoldingLookAtWeapon_Impl >( this, m_kind );
+}
+
+auto CBasePlayer::IsHoldingTaunt(  ) const -> bool
+{
+	return EntityKinds::dispatch< ^^CBasePlayer::IsHoldingTaunt_Impl >( this, m_kind );
+}
+
+auto CBasePlayer::IsInObserverInterpolation(  ) const -> bool
+{
+	return EntityKinds::dispatch< ^^CBasePlayer::IsInObserverInterpolation_Impl >( this, m_kind );
+}
+
+auto CBasePlayer::OnTimeJump(  ) -> void
+{
+	return EntityKinds::dispatch< ^^CBasePlayer::OnTimeJump_Impl >( this, m_kind );
+}
+
+auto CBasePlayer::SetAnimation( PLAYER_ANIM playerAnim ) -> void
+{
+	return EntityKinds::dispatch< ^^CBasePlayer::SetAnimation_Impl >( this, m_kind, playerAnim );
+}
+
+auto CBasePlayer::SetObserverTarget( EHANDLE hObserverTarget ) -> void
+{
+	return EntityKinds::dispatch< ^^CBasePlayer::SetObserverTarget_Impl >( this, m_kind, hObserverTarget );
+}
+
+auto CBasePlayer::TeamChange( int iNewTeam ) -> void
+{
+	return EntityKinds::dispatch< ^^CBasePlayer::TeamChange_Impl >( this, m_kind, iNewTeam );
+}
+
+auto CBasePlayer::ThirdPersonSwitch( bool bThirdperson ) -> void
+{
+	return EntityKinds::dispatch< ^^CBasePlayer::ThirdPersonSwitch_Impl >( this, m_kind, bThirdperson );
+}
+
+auto CBasePlayer::UpdateStepSound( surfacedata_t *psurface, const Vector &vecOrigin, const Vector &vecVelocity ) -> void
+{
+	return EntityKinds::dispatch< ^^CBasePlayer::UpdateStepSound_Impl >( this, m_kind, psurface, vecOrigin, vecVelocity );
+}
+
+auto CBasePlayer::Weapon_ShootPosition(  ) -> Vector
+{
+	return EntityKinds::dispatch< ^^CBasePlayer::Weapon_ShootPosition_Impl >( this, m_kind );
+}
+

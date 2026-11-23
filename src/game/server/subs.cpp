@@ -2,7 +2,6 @@
 // Copyright (c) 1996-2005 Valve Corporation
 
 module;
-#include <math.h>
 #include "declare_class.h"
 #include "eiface.h"
 #include "networkvar.h"
@@ -12,9 +11,6 @@ module;
 #include "studio.h"
 #include "vphysics_interface.h"
 #include "baseentity.h"
-#include "entity_dispatch.h"
-#include "entity_dispatch_list.h"
-#include "entity_kinds_dump.h"
 #include "reflect_datamap.h"
 #include "reflect_sendtable.h"
 #include "util.h"
@@ -24,27 +20,45 @@ module;
 module ks.server;
 
 import std;
+import std.compat;
 import ks.core.basetypes;
 import ks.core.dbg;
 import ks.math.compressed_vector;
 import ks.math.mathlib;
 import ks.math.vector;
 import ks.platform;
-import ks.simd;
 import ks.tier1.interfaces;
 import ks.tier1.reflect_wirevar;
-import :fish;
-import :vscript;
-import :sharedvar;
-import :baseentity;
+import :shared_defs;
+import :game_system;
+import :entity_handle;
+import :entity_io;
+import :physics;
+import :animating;
+import :flex;
+import :combat_character;
+import :breakable;
+import :brush;
+import :env;
+import :effects;
+import :tempent;
+import :logic;
 import :player;
-import :nav_4;
-import :entity_dispatch;
-import :entity_kind;
-import :entity_2;
+import :gamerules;
+import :nav;
+import :vscript_glue;
+import :weapon_info;
+import :entity_list;
+import :props;
+import :triggers;
+import :entity;
+import :sharedvar;
+import :sound;
+import :reflect_fields;
+import :phys_objects;
 import ks.game.shareddefs;
 import :cstrike15.bot.bot;
-import :entityutil;
+import :functors;
 import ks.game.gamemovement;
 import ks.game.mapentities_shared;
 import ks.core.platform;
@@ -53,12 +67,17 @@ import ks.tier1.convar;
 import ks.tier1.iconvar;
 import ks.tier1.createinterface;
 import ks.tier1.registry;
-import :cstrike15.cs_player;
+import :cstrike15.weapons;
+import :cstrike15.gamerules;
+import :cstrike15.nav;
+import :cstrike15.player;
+import :cstrike15.stats;
 import :cstrike15.bot.cs_bot;
-import :cstrike15.cs_player_2;
 import ks.core.types;
 import ks.core.vprof;
 import ks.math.ssemath;
+import :subs_ents;
+import :entity_kinds;
 
 class CBaseEntity;
 
@@ -73,13 +92,6 @@ void CPointEntity::Spawn_Impl( void )
 //	UTIL_SetSize(this, vec3_origin, vec3_origin);
 }
 
-class CNullEntity : public CBaseEntity
-{
-public:
-	DECLARE_CLASS( CNullEntity, CBaseEntity );
-
-	void Spawn_Impl( void );
-};
 
 // Null Entity, remove on startup
 void CNullEntity::Spawn_Impl( void )
@@ -88,19 +100,6 @@ void CNullEntity::Spawn_Impl( void )
 }
 LINK_ENTITY_TO_CLASS(info_null,CNullEntity);
 
-class CBaseDMStart : public CPointEntity
-{
-public:
-	DECLARE_CLASS( CBaseDMStart, CPointEntity );
-
-	bool IsTriggered_Impl( CBaseEntity *pEntity );
-
-	DECLARE_DATADESC();
-
-	[[= ks::reflect::Key{ .name = "master" } ]] string_t m_Master;
-
-private:
-};
 
 IMPLEMENT_REFLECT_DATAMAP( CBaseDMStart )
 
@@ -369,46 +368,6 @@ struct inputdata_t;
 
 using namespace ::ks::reflect;
 
-class CSun : public CBaseEntity
-{
-	[[= ks::reflect::NetTable{ .name = "DT_Sun", .base = false } ]]
-	[[= ks::reflect::From<"m_clrRender", ks::reflect::Net{ .bits = 32, .flags = SPROP_UNSIGNED }, SendProxy_Color32ToInt32>{} ]]
-	static constexpr bool ks_class = true;
-
-public:
-	DECLARE_CLASS( CSun, CBaseEntity );
-	DECLARE_SERVERCLASS();
-	DECLARE_DATADESC();
-
-	CSun();
-
-	void	Activate_Impl();
-
-	// Input handlers
-	[[= ks::reflect::Input{ .name = "TurnOn", .type = FIELD_VOID } ]] void InputTurnOn( inputdata_t &inputdata );
-	[[= ks::reflect::Input{ .name = "TurnOff", .type = FIELD_VOID } ]] void InputTurnOff( inputdata_t &inputdata );
-	[[= ks::reflect::Input{ .name = "SetColor", .type = FIELD_COLOR32 } ]] void InputSetColor( inputdata_t &inputdata );
-
-	int UpdateTransmitState_Impl();
-
-public:
-	CNetworkVector( m_vDirection, [[= ks::reflect::Net{ .bits = 0, .flags = SPROP_NORMAL, .enc = ks::reflect::WireEnc::Vector } ]] );
-	
-	[[= ks::reflect::Key{ .name = "material" } ]] string_t	m_strMaterial;
-	[[= ks::reflect::Key{ .name = "overlaymaterial" } ]] string_t	m_strOverlayMaterial;
-
-	[[= ks::reflect::Key{ .name = "use_angles" } ]] int		m_bUseAngles;
-	[[= ks::reflect::Key{ .name = "pitch" } ]] float	m_flPitch;
-	[[= ks::reflect::Key{ .name = "angle" } ]] float	m_flYaw;
-	
-	CNetworkVar( int, m_nSize, [[= ks::reflect::Net{ .bits = 10, .flags = SPROP_UNSIGNED } ]] [[= ks::reflect::Key{ .name = "size" } ]] );		// Size of the main core image
-	CNetworkVar( int, m_nOverlaySize, [[= ks::reflect::Net{ .bits = 10, .flags = SPROP_UNSIGNED } ]] [[= ks::reflect::Key{ .name = "overlaysize" } ]] ); // Size for the glow overlay
-	CNetworkVar( color32, m_clrOverlay, [[= ks::reflect::Net{ .bits = 32, .flags = SPROP_UNSIGNED } ]] [[= ks::reflect::Proxy<SendProxy_Color32ToInt32, ks::reflect::WireSide::Send>{} ]] [[= ks::reflect::Key{ .name = "overlaycolor" } ]] );
-	CNetworkVar( bool, m_bOn, [[= ks::reflect::Net{ .bits = 1, .flags = SPROP_UNSIGNED } ]] );
-	CNetworkVar( int, m_nMaterial, [[= ks::reflect::Net{ .bits = 32, .flags = SPROP_UNSIGNED } ]] );
-	CNetworkVar( int, m_nOverlayMaterial, [[= ks::reflect::Net{ .bits = 32, .flags = SPROP_UNSIGNED } ]] );
-	CNetworkVar( float, m_flHDRColorScale, [[= ks::reflect::Net{ .bits = 0, .low = 0.0f, .high = 100.0f, .flags = SPROP_NOSCALE, .wire = "HDRColorScale" } ]] [[= ks::reflect::Key{ .name = "HDRColorScale" } ]] );
-};
 
 IMPLEMENT_REFLECT_SERVERCLASS( CSun, DT_Sun )
 
@@ -537,50 +496,6 @@ using namespace ::ks::reflect;
 //------------------------------------------------------------------------------
 // Purpose : Sunlight shadow control entity
 //------------------------------------------------------------------------------
-class CSunlightShadowControl : public CBaseEntity
-{
-	[[= ks::reflect::NetTable{ .name = "DT_SunlightShadowControl", .base = false } ]]
-	static constexpr bool ks_class = true;
-
-public:
-	DECLARE_CLASS( CSunlightShadowControl, CBaseEntity );
-
-	CSunlightShadowControl();
-
-	void Spawn_Impl( void );
-	using BaseClass::KeyValue_Impl;
-	bool KeyValue_Impl( const char *szKeyName, const char *szValue );
-	bool GetKeyValue_Impl( const char *szKeyName, char *szValue, int iMaxLen );
-	int  UpdateTransmitState_Impl();
-
-	// Inputs
-	[[= ks::reflect::Input{ .name = "SetAngles", .type = FIELD_STRING } ]] void	InputSetAngles( inputdata_t &inputdata );
-	[[= ks::reflect::Input{ .name = "Enable", .type = FIELD_VOID } ]] void	InputEnable( inputdata_t &inputdata );
-	[[= ks::reflect::Input{ .name = "Disable", .type = FIELD_VOID } ]] void	InputDisable( inputdata_t &inputdata );
-	[[= ks::reflect::Input{ .name = "SetTexture", .type = FIELD_STRING } ]] void	InputSetTexture( inputdata_t &inputdata );
-	[[= ks::reflect::Input{ .name = "EnableShadows", .type = FIELD_BOOLEAN } ]] void	InputSetEnableShadows( inputdata_t &inputdata );
-	[[= ks::reflect::Input{ .name = "LightColor", .type = FIELD_COLOR32 } ]] void	InputSetLightColor( inputdata_t &inputdata );
-
-	int	ObjectCaps_Impl( void ) { return BaseClass::ObjectCaps_Impl() & ~FCAP_ACROSS_TRANSITION; }
-
-	DECLARE_SERVERCLASS();
-	DECLARE_DATADESC();
-
-private:
-	CNetworkVector( m_shadowDirection, [[= ks::reflect::Net{ .bits = -1, .flags = SPROP_NOSCALE, .enc = ks::reflect::WireEnc::Vector } ]] );
-
-	CNetworkVar( bool, m_bEnabled, [[= ks::reflect::Net{} ]] [[= ks::reflect::Key{ .name = "enabled" } ]] );
-	[[= ks::reflect::Key{ .name = "StartDisabled" } ]] bool m_bStartDisabled;
-
-	CNetworkString( m_TextureName, MAX_PATH, [[= ks::reflect::Net{} ]] );
-	CNetworkColor32( m_LightColor, [[= ks::reflect::Net{ .bits = 32, .flags = SPROP_UNSIGNED } ]] [[= ks::reflect::Proxy<SendProxy_Color32ToInt32, ks::reflect::WireSide::Send>{} ]] );
-	CNetworkVar( float, m_flColorTransitionTime, [[= ks::reflect::Net{ .bits = 32 } ]] [[= ks::reflect::Key{ .name = "colortransitiontime" } ]] );
-	CNetworkVar( float, m_flSunDistance, [[= ks::reflect::Net{ .bits = 0, .flags = SPROP_NOSCALE } ]] [[= ks::reflect::Key{ .name = "distance" } ]] [[= ks::reflect::Key{ .name = "SetDistance", .input = true } ]] );
-	CNetworkVar( float, m_flFOV, [[= ks::reflect::Net{ .bits = 0, .flags = SPROP_NOSCALE } ]] [[= ks::reflect::Key{ .name = "fov" } ]] [[= ks::reflect::Key{ .name = "SetFOV", .input = true } ]] );
-	CNetworkVar( float, m_flNearZ, [[= ks::reflect::Net{ .bits = 0, .flags = SPROP_NOSCALE } ]] [[= ks::reflect::Key{ .name = "nearz" } ]] [[= ks::reflect::Key{ .name = "SetNearZDistance", .input = true } ]] );
-	CNetworkVar( float, m_flNorthOffset, [[= ks::reflect::Net{ .bits = 0, .flags = SPROP_NOSCALE } ]] [[= ks::reflect::Key{ .name = "northoffset" } ]] [[= ks::reflect::Key{ .name = "SetNorthOffset", .input = true } ]] );
-	CNetworkVar( bool, m_bEnableShadows, [[= ks::reflect::Net{} ]] [[= ks::reflect::Key{ .name = "enableshadows" } ]] );
-};
 
 LINK_ENTITY_TO_CLASS(sunlight_shadow_control, CSunlightShadowControl);
 
@@ -1434,26 +1349,6 @@ void UTIL_RemoveHierarchy( CBaseEntity *pDead )
 	UTIL_Remove( pDead );
 }
 
-class CFuncTankTrain : public CFuncTrackTrain
-{
-public:
-	DECLARE_CLASS( CFuncTankTrain, CFuncTrackTrain );
-
-	void Spawn_Impl( void );
-
-	// Filter out damage messages that don't contain blast damage (impervious to other forms of attack)
-	int	OnTakeDamage_Impl( const CTakeDamageInfo &info );
-	void Event_Killed_Impl( const CTakeDamageInfo &info );
-	void Blocked_Impl( CBaseEntity *pOther )
-	{
-		// FIxme, set speed to zero?
-	}
-	DECLARE_DATADESC();
-
-private:
-
-	[[= ks::reflect::Key{ .name = "OnDeath" } ]] COutputEvent m_OnDeath;
-};
 
 LINK_ENTITY_TO_CLASS( func_tanktrain, CFuncTankTrain );
 
@@ -1492,20 +1387,6 @@ void CFuncTankTrain::Event_Killed_Impl( const CTakeDamageInfo &info )
 //-----------------------------------------------------------------------------
 // Purpose: Changes the target entity for a func_tank or tanktrain_ai
 //-----------------------------------------------------------------------------
-class CTankTargetChange : public CPointEntity
-{
-public:
-	DECLARE_CLASS( CTankTargetChange, CPointEntity );
-
-	void Precache_Impl( void );
-	void Use_Impl( CBaseEntity *pActivator, CBaseEntity *pCaller, USE_TYPE useType, float value );
-
-	DECLARE_DATADESC();
-
-private:
-	variant_t	m_newTarget;
-	[[= ks::reflect::Key{ .name = "newtarget" } ]] string_t	m_newTargetName;
-};
 
 LINK_ENTITY_TO_CLASS( tanktrain_aitarget, CTankTargetChange );
 
@@ -1533,43 +1414,6 @@ void CTankTargetChange::Use_Impl( CBaseEntity *pActivator, CBaseEntity *pCaller,
 }
 
 // UNDONE: Should be just a logical entity, but we act as another static sound channel for the train
-class CTankTrainAI : public CPointEntity
-{
-public:
-	DECLARE_CLASS( CTankTrainAI, CPointEntity );
-
-	virtual ~CTankTrainAI( void );
-
-	void Precache_Impl( void );
-	void Spawn_Impl( void );
-	void Activate_Impl( void );
-	void Think_Impl( void );
-
-	int		SoundEnginePitch( void );
-	void	SoundEngineStart( void );
-	void	SoundEngineStop( void );
-	void	SoundShutdown( void );
-
-	CBaseEntity *FindTarget( string_t target, CBaseEntity *pActivator );
-
-	DECLARE_DATADESC();
-
-	// INPUTS
-	[[= ks::reflect::Input{ .name = "TargetEntity", .type = FIELD_STRING } ]] void InputTargetEntity( inputdata_t &inputdata );
-
-private:
-	CHandle<CFuncTrackTrain>	m_hTrain;
-	EHANDLE			m_hTargetEntity;
-	int				m_soundPlaying;
-
-	CSoundPatch		*m_soundTreads;
-	CSoundPatch		*m_soundEngine;
-
-	[[= ks::reflect::Key{ .name = "startsound" } ]] string_t		m_startSoundName;
-	[[= ks::reflect::Key{ .name = "enginesound" } ]] string_t		m_engineSoundName;
-	[[= ks::reflect::Key{ .name = "movementsound" } ]] string_t		m_movementSoundName;
-	string_t		m_targetEntityName;
-};
 
 LINK_ENTITY_TO_CLASS( tanktrain_ai, CTankTrainAI );
 
@@ -1693,12 +1537,12 @@ void CTankTrainAI::SoundShutdown( void )
 	CSoundEnvelopeController &controller = CSoundEnvelopeController::GetController();
 	if ( m_soundTreads )
 	{
-		controller.Shutdown( m_soundTreads );
+		controller.ShutdownSound( m_soundTreads );
 	}
 
 	if ( m_soundEngine )
 	{
-		controller.Shutdown( m_soundEngine );
+		controller.ShutdownSound( m_soundEngine );
 	}
 	m_soundPlaying = false;	
 }
@@ -1726,7 +1570,7 @@ void CTankTrainAI::Activate_Impl( void )
 		do
 		{
 			pTarget = gEntList.FindEntityByName( pTarget, m_target );
-			pTrain = dynamic_cast<CFuncTrackTrain *>(pTarget);
+			pTrain = entity_cast<CFuncTrackTrain>(pTarget);
 		} while (!pTrain && pTarget);
 	}
 
@@ -1891,4 +1735,10 @@ void CTankTrainAI::Think_Impl( void )
 	}
 }
 
-KS_ENTITY_ABSTRACT_KIND( CBaseToggle )
+
+CNullEntity::~CNullEntity() = default;
+CBaseDMStart::~CBaseDMStart() = default;
+CSun::~CSun() = default;
+CSunlightShadowControl::~CSunlightShadowControl() = default;
+CFuncTankTrain::~CFuncTankTrain() = default;
+CTankTargetChange::~CTankTargetChange() = default;

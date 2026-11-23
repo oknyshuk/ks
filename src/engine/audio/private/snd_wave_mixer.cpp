@@ -2,6 +2,7 @@
 // Copyright (c) 1996-2005 Valve Corporation
 
 import std;
+import std.compat;
 
 
 import ks.core.basetypes;
@@ -10,7 +11,6 @@ import ks.core.platform;
 import ks.core.types;
 import ks.core.vprof;
 import ks.platform;
-import ks.simd;
 import ks.tier1.convar;
 import ks.tier1.strtools;
 
@@ -32,6 +32,7 @@ import ks.tier1.strtools;
 #include "snd_sentence_mixer.h"
 
 #include "audio/private/posix_stubs.h"
+#include "snd_audio_mixer_kinds.h"
 
 extern bool FUseHighQualityPitch( channel_t *pChannel );
 
@@ -45,7 +46,7 @@ extern bool FUseHighQualityPitch( channel_t *pChannel );
 //-----------------------------------------------------------------------------
 // Purpose: maps mixing to the 8/16-bit mono/stereo mixer of the device
 //-----------------------------------------------------------------------------
-void CAudioMixerWavePCM::Mix( channel_t *pChannel, void *pData, int outputOffset, int inputOffset, fixedint fracRate, int outCount, int timecompress )
+void CAudioMixerWavePCM::Mix_Impl( channel_t *pChannel, void *pData, int outputOffset, int inputOffset, fixedint fracRate, int outCount, int timecompress )
 {
 	if ( m_nChannels > 1 )
 	{
@@ -100,7 +101,7 @@ CAudioMixer *CreateWaveMixer( IWaveData *data, int format, int channels, int bit
 // Purpose: Init the base WAVE mixer.
 // Input  : *data - data access object
 //-----------------------------------------------------------------------------
-CAudioMixerWave::CAudioMixerWave( AudioMixerKind kind, IWaveData *data ) : CAudioMixer( kind ), m_pData(data)
+CAudioMixerWave::CAudioMixerWave( std::uint16_t kind, IWaveData *data ) : CAudioMixer( kind ), m_pData(data)
 {
 	m_fsample_index = 0;
 	m_sample_max_loaded = 0;
@@ -124,7 +125,7 @@ CAudioMixerWave::~CAudioMixerWave( void )
 	IWaveData::Delete( m_pData );
 }
 
-bool CAudioMixerWave::IsReadyToMix()
+bool CAudioMixerWave::IsReadyToMix_Impl()
 { 
 	return m_pData->IsReadyToMix(); 
 }
@@ -158,7 +159,7 @@ int	CAudioMixerWave::GetOutputDataFromSource( void **pData, int sampleCount, cha
 // Purpose: calls through the wavedata to get the audio source
 // Output : CAudioSource
 //-----------------------------------------------------------------------------
-CAudioSource *CAudioMixerWave::GetSource( void )
+CAudioSource *CAudioMixerWave::GetSource_Impl( void )
 {
 	if ( m_pData )
 		return &m_pData->Source();
@@ -172,7 +173,7 @@ CAudioSource *CAudioMixerWave::GetSource( void )
 //			to be loaded).
 // Output : int (samples from start of wave)
 //-----------------------------------------------------------------------------
-int CAudioMixerWave::GetSamplePosition( void )
+int CAudioMixerWave::GetSamplePosition_Impl( void )
 {
 	return m_sample_max_loaded;
 }
@@ -181,18 +182,18 @@ int CAudioMixerWave::GetSamplePosition( void )
 // Purpose: 
 // Input  : delaySamples - 
 //-----------------------------------------------------------------------------
-void CAudioMixerWave::SetStartupDelaySamples( int delaySamples )
+void CAudioMixerWave::SetStartupDelaySamples_Impl( int delaySamples )
 {
 	m_delaySamples = delaySamples;
 }
 
-bool CAudioMixerWave::IsSetSampleStartSupported() const
+bool CAudioMixerWave::IsSetSampleStartSupported_Impl() const
 {
 	return true;
 }
 
 // Move the current position to newPosition
-void CAudioMixerWave::SetSampleStart( int newPosition )
+void CAudioMixerWave::SetSampleStart_Impl( int newPosition )
 {
 	CAudioSource *pSource = GetSource();
 	if ( pSource )
@@ -206,7 +207,7 @@ void CAudioMixerWave::SetSampleStart( int newPosition )
 }
 
 // End playback at newEndPosition
-void CAudioMixerWave::SetSampleEnd( int newEndPosition )
+void CAudioMixerWave::SetSampleEnd_Impl( int newEndPosition )
 {
 	// forced end of zero means play the whole sample
 	if ( !newEndPosition )
@@ -227,7 +228,7 @@ void CAudioMixerWave::SetSampleEnd( int newEndPosition )
 // Purpose: Skip source data (read but don't mix).  The mixer must provide the
 //			full amount of samples or have silence in its output stream.
 //-----------------------------------------------------------------------------
-int CAudioMixerWave::SkipSamples( channel_t *pChannel, int sampleCount, int outputRate, int outputOffset )
+int CAudioMixerWave::SkipSamples_Impl( channel_t *pChannel, int sampleCount, int outputRate, int outputOffset )
 {
 	if ( GetSource()->GetType() == CAudioSource::AUDIO_SOURCE_WAV )
 
@@ -553,7 +554,7 @@ int CAudioMixerWave::GetSampleLoadRequest( double rate, int sampleCountOut, bool
 	return sample_load_request;
 }
 
-int CAudioMixerWave::MixDataToDevice( channel_t *pChannel, int sampleCount, int outputRate, int outputOffset )
+int CAudioMixerWave::MixDataToDevice_Impl( channel_t *pChannel, int sampleCount, int outputRate, int outputOffset )
 {
 	return MixDataToDevice_( pChannel, sampleCount, outputRate, outputOffset, false );
 }
@@ -748,152 +749,117 @@ int CAudioMixerWave::MixDataToDevice_( channel_t *pChannel, int sampleCount, int
 }
 
 
-bool CAudioMixerWave::ShouldContinueMixing( void )
+bool CAudioMixerWave::ShouldContinueMixing_Impl( void )
 {
 	return !m_finished;
 }
 
-float CAudioMixerWave::ModifyPitch( float pitch )
+float CAudioMixerWave::ModifyPitch_Impl( float pitch )
 {
 	return pitch;
 }
 
-float CAudioMixerWave::GetVolumeScale( void )
+float CAudioMixerWave::GetVolumeScale_Impl( void )
 {
 	return 1.0f;
 }
 
 
 //-----------------------------------------------------------------------------
-// CAudioMixer dispatch: the mixers are a closed set (AudioMixerKind), so the interface switches on
-// the kind and calls the member of the same name of the mixer's class. A class that does not define
-// one inherits CAudioMixerWave's.
+// CAudioMixer dispatch
 //-----------------------------------------------------------------------------
-#define KS_AUDIO_MIXER_DISPATCH( call ) \
-	switch ( m_Kind ) \
-	{ \
-	case AudioMixerKind::WavePCM: return static_cast< CAudioMixerWavePCM * >( this )->call; \
-	case AudioMixerKind::WaveADPCM: return static_cast< CAudioMixerWaveADPCM * >( this )->call; \
-	case AudioMixerKind::Sentence: return static_cast< CSentenceMixer * >( this )->call; \
-	} \
-	std::unreachable()
-
-#define KS_AUDIO_MIXER_DISPATCH_CONST( call ) \
-	switch ( m_Kind ) \
-	{ \
-	case AudioMixerKind::WavePCM: return static_cast< const CAudioMixerWavePCM * >( this )->call; \
-	case AudioMixerKind::WaveADPCM: return static_cast< const CAudioMixerWaveADPCM * >( this )->call; \
-	case AudioMixerKind::Sentence: return static_cast< const CSentenceMixer * >( this )->call; \
-	} \
-	std::unreachable()
+CAudioMixerWavePCM::CAudioMixerWavePCM( IWaveData *data, int channels, int bits )
+	: CAudioMixerWave( AudioMixerKinds::kind_of< CAudioMixerWavePCM >, data ), m_nChannels( channels ), m_nBits( bits ) {}
 
 void CAudioMixer::Delete( CAudioMixer *pMixer )
 {
 	if ( !pMixer )
 		return;
-	switch ( pMixer->m_Kind )
-	{
-	case AudioMixerKind::WavePCM: delete static_cast< CAudioMixerWavePCM * >( pMixer ); return;
-	case AudioMixerKind::WaveADPCM: delete static_cast< CAudioMixerWaveADPCM * >( pMixer ); return;
-	case AudioMixerKind::Sentence: delete static_cast< CSentenceMixer * >( pMixer ); return;
-	}
-	std::unreachable();
+	AudioMixerKinds::visit( pMixer->m_Kind, [&]< class T >() { delete static_cast< T * >( pMixer ); } );
 }
 
 int CAudioMixer::MixDataToDevice( channel_t *pChannel, int sampleCount, int outputRate, int outputOffset )
 {
-	KS_AUDIO_MIXER_DISPATCH( MixDataToDevice( pChannel, sampleCount, outputRate, outputOffset ) );
+	return AudioMixerKinds::dispatch< ^^CAudioMixer::MixDataToDevice_Impl >( this, m_Kind, pChannel, sampleCount, outputRate, outputOffset );
 }
 
 int CAudioMixer::SkipSamples( channel_t *pChannel, int sampleCount, int outputRate, int outputOffset )
 {
-	KS_AUDIO_MIXER_DISPATCH( SkipSamples( pChannel, sampleCount, outputRate, outputOffset ) );
+	return AudioMixerKinds::dispatch< ^^CAudioMixer::SkipSamples_Impl >( this, m_Kind, pChannel, sampleCount, outputRate, outputOffset );
 }
 
 bool CAudioMixer::ShouldContinueMixing( void )
 {
-	KS_AUDIO_MIXER_DISPATCH( ShouldContinueMixing() );
+	return AudioMixerKinds::dispatch< ^^CAudioMixer::ShouldContinueMixing_Impl >( this, m_Kind );
 }
 
-CAudioSource *CAudioMixer::GetSource( void )
+CAudioSource * CAudioMixer::GetSource( void )
 {
-	KS_AUDIO_MIXER_DISPATCH( GetSource() );
+	return AudioMixerKinds::dispatch< ^^CAudioMixer::GetSource_Impl >( this, m_Kind );
 }
 
 int CAudioMixer::GetSamplePosition( void )
 {
-	KS_AUDIO_MIXER_DISPATCH( GetSamplePosition() );
+	return AudioMixerKinds::dispatch< ^^CAudioMixer::GetSamplePosition_Impl >( this, m_Kind );
 }
 
 float CAudioMixer::ModifyPitch( float pitch )
 {
-	KS_AUDIO_MIXER_DISPATCH( ModifyPitch( pitch ) );
+	return AudioMixerKinds::dispatch< ^^CAudioMixer::ModifyPitch_Impl >( this, m_Kind, pitch );
 }
 
 float CAudioMixer::GetVolumeScale( void )
 {
-	KS_AUDIO_MIXER_DISPATCH( GetVolumeScale() );
+	return AudioMixerKinds::dispatch< ^^CAudioMixer::GetVolumeScale_Impl >( this, m_Kind );
 }
 
-bool CAudioMixer::IsSetSampleStartSupported() const
+bool CAudioMixer::IsSetSampleStartSupported(  ) const
 {
-	KS_AUDIO_MIXER_DISPATCH_CONST( IsSetSampleStartSupported() );
+	return AudioMixerKinds::dispatch< ^^CAudioMixer::IsSetSampleStartSupported_Impl >( this, m_Kind );
 }
 
 void CAudioMixer::SetSampleStart( int newPosition )
 {
-	KS_AUDIO_MIXER_DISPATCH( SetSampleStart( newPosition ) );
+	AudioMixerKinds::dispatch< ^^CAudioMixer::SetSampleStart_Impl >( this, m_Kind, newPosition );
 }
 
 void CAudioMixer::SetSampleEnd( int newEndPosition )
 {
-	KS_AUDIO_MIXER_DISPATCH( SetSampleEnd( newEndPosition ) );
+	AudioMixerKinds::dispatch< ^^CAudioMixer::SetSampleEnd_Impl >( this, m_Kind, newEndPosition );
 }
 
 void CAudioMixer::SetStartupDelaySamples( int delaySamples )
 {
-	KS_AUDIO_MIXER_DISPATCH( SetStartupDelaySamples( delaySamples ) );
+	AudioMixerKinds::dispatch< ^^CAudioMixer::SetStartupDelaySamples_Impl >( this, m_Kind, delaySamples );
 }
 
-int CAudioMixer::GetMixSampleSize()
+int CAudioMixer::GetMixSampleSize(  )
 {
-	KS_AUDIO_MIXER_DISPATCH( GetMixSampleSize() );
+	return AudioMixerKinds::dispatch< ^^CAudioMixer::GetMixSampleSize_Impl >( this, m_Kind );
 }
 
-bool CAudioMixer::IsReadyToMix()
+bool CAudioMixer::IsReadyToMix(  )
 {
-	KS_AUDIO_MIXER_DISPATCH( IsReadyToMix() );
+	return AudioMixerKinds::dispatch< ^^CAudioMixer::IsReadyToMix_Impl >( this, m_Kind );
 }
 
-int CAudioMixer::GetPositionForSave()
+int CAudioMixer::GetPositionForSave(  )
 {
-	KS_AUDIO_MIXER_DISPATCH( GetPositionForSave() );
+	return AudioMixerKinds::dispatch< ^^CAudioMixer::GetPositionForSave_Impl >( this, m_Kind );
 }
 
 void CAudioMixer::SetPositionFromSaved( int savedPosition )
 {
-	KS_AUDIO_MIXER_DISPATCH( SetPositionFromSaved( savedPosition ) );
+	AudioMixerKinds::dispatch< ^^CAudioMixer::SetPositionFromSaved_Impl >( this, m_Kind, savedPosition );
 }
 
-// the two functions of CAudioMixerWave that differ by kind
+// the two functions of the wave mixers that differ by kind
 void CAudioMixerWave::Mix( channel_t *pChannel, void *pData, int outputOffset, int inputOffset, fixedint fracRate, int outCount, int timecompress )
 {
-	switch ( m_Kind )
-	{
-	case AudioMixerKind::WavePCM: static_cast< CAudioMixerWavePCM * >( this )->Mix( pChannel, pData, outputOffset, inputOffset, fracRate, outCount, timecompress ); return;
-	case AudioMixerKind::WaveADPCM: static_cast< CAudioMixerWaveADPCM * >( this )->Mix( pChannel, pData, outputOffset, inputOffset, fracRate, outCount, timecompress ); return;
-	case AudioMixerKind::Sentence: break;	// not a wave mixer
-	}
-	std::unreachable();
+	AudioMixerKinds::dispatch< ^^CAudioMixerWave::Mix_Impl >( this, m_Kind, pChannel, pData, outputOffset, inputOffset, fracRate, outCount, timecompress );
 }
 
 int CAudioMixerWave::GetOutputData( void **pData, int sampleCount, char copyBuf[AUDIOSOURCE_COPYBUF_SIZE] )
 {
-	switch ( m_Kind )
-	{
-	case AudioMixerKind::WavePCM: return static_cast< CAudioMixerWavePCM * >( this )->GetOutputData( pData, sampleCount, copyBuf );
-	case AudioMixerKind::WaveADPCM: return static_cast< CAudioMixerWaveADPCM * >( this )->GetOutputData( pData, sampleCount, copyBuf );
-	case AudioMixerKind::Sentence: break;	// not a wave mixer
-	}
-	std::unreachable();
+	return AudioMixerKinds::dispatch< ^^CAudioMixerWave::GetOutputData_Impl >( this, m_Kind, pData, sampleCount, copyBuf );
 }

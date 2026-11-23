@@ -5,12 +5,10 @@
 
 #include "writez_vs20.inc"
 #include "black_ps20.inc"
+#include "shader_classes.h"
 import ks.tier1.convar;
 import ks.tier1.iconvar;
 
-// Enables alpha blending workaround for an (apparently) weird color/alpha write disable bug on NVidia GL drivers.
-// For NVidia, the actual bug is in glBlitFramebuffer() (it doesn't ignore the currently set colormask), which we fix in glmgr.cpp Blit2(), so I'm disabling this more expensive workaround.
-ConVar gl_nvidia_occlusion_workaround( "gl_nvidia_occlusion_workaround", "0", FCVAR_MATERIAL_SYSTEM_THREAD );
 ConVar gl_amd_occlusion_workaround( "gl_amd_occlusion_workaround", "1", FCVAR_MATERIAL_SYSTEM_THREAD );
 
 DEFINE_FALLBACK_SHADER( Occlusion, Occlusion_DX9 )
@@ -38,20 +36,8 @@ BEGIN_VS_SHADER_FLAGS( Occlusion_DX9, "Help for Occlusion", SHADER_NOT_EDITABLE 
 	{
 		SHADOW_STATE
 		{
-			if ( IsOpenGL() && gl_nvidia_occlusion_workaround.GetBool() )
-			{
-				// Another workaround is to disable color writes but enable alpha writes (with no blending), which this trashes alpha which may be used in some branches.
-				// Without either workaround colorwrite enable somehow doesn't get re-enabled in subsequent passes (even though I can clearly see the engine issuing GL calls to set the mask back to 255,255,255,255)
-				pShaderShadow->EnableColorWrites( true );
-				pShaderShadow->EnableAlphaWrites( true );
-				pShaderShadow->EnableBlending( true );
-				pShaderShadow->BlendFunc( SHADER_BLEND_ZERO, SHADER_BLEND_ONE );
-			}
-			else
-			{
-				pShaderShadow->EnableColorWrites( false );
-				pShaderShadow->EnableAlphaWrites( false );
-			}
+			pShaderShadow->EnableColorWrites( false );
+			pShaderShadow->EnableAlphaWrites( false );
 			pShaderShadow->EnableDepthWrites( false );
 
 			DECLARE_STATIC_VERTEX_SHADER( writez_vs20 );
